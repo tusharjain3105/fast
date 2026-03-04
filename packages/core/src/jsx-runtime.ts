@@ -15,12 +15,14 @@ type Tag = string | ((props: Record<string, unknown>) => Node);
 
 // jsx — used by TS for elements with zero or one child
 export function jsx(type: Tag, { children, ...props }: Props): Node {
+  console.log(`[jsx] tag=${type}`);
   if (children === undefined) return h(type, props as Record<string, unknown>);
   return h(type, props as Record<string, unknown>, children as never);
 }
 
 // jsxs — used by TS for elements with multiple children (children is an array)
 export function jsxs(type: Tag, { children, ...props }: Props): Node {
+  console.log(`[jsxs] tag=${type}`);
   const kids = Array.isArray(children) ? children : [children];
   return h(type, props as Record<string, unknown>, ...(kids as never[]));
 }

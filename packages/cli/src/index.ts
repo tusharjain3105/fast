@@ -43,42 +43,86 @@ switch (command) {
         const transpiler = new Bun.Transpiler({
           loader: "tsx",
           target: "browser",
+          tsconfig: JSON.stringify({
+            compilerOptions: {
+              jsx: "react-jsx",
+              jsxImportSource: "@fast/core",
+            },
+          }),
         });
 
         function remapImports(code: string): string {
-          return code
+          let result = code
+            // 1. Remove all node: imports (even if they don't use 'from')
+            .replace(/["']node:(.*?)["']/g, '"/@fast/core/stubs/node.ts"')
+            // 2. Map @fast/core to its index.ts
             .replace(/from\s+["']@fast\/core["']/g, 'from "/@fast/core/index.ts"')
-            .replace(/from\s+["']@fast\/core\/client["']/g, 'from "/@fast/core/client.ts"');
+            // 3. Map @fast/core subpaths to .ts files
+            .replace(/from\s+["']@fast\/core\/(.*?)["']/g, (match, path) => {
+              if (path.endsWith(".ts") || path.endsWith(".tsx")) return match;
+              return `from "/@fast/core/${path}.ts"`;
+            })
+            // 4. Map relative imports to .ts files (with multiline support)
+            .replace(/(import|export)\s+([\s\S]*?)\s+from\s+["'](\.?\.\/.*?)["']/g, (match, type, stuff, path) => {
+              if (path.endsWith(".ts") || path.endsWith(".tsx") || path.endsWith(".js")) return match;
+              return `${type} ${stuff} from "${path}.ts"`;
+            })
+            .replace(/(import|export)\s+["'](\.?\.\/.*?)["']/g, (match, type, path) => {
+              if (path.endsWith(".ts") || path.endsWith(".tsx") || path.endsWith(".js")) return match;
+              return `${type} "${path}.ts"`;
+            });
+
+          // Hack: Bun's Transpiler in browser mode uses an alias for jsxDEV but doesn't inject the import.
+          const jsxMatch = result.match(/jsxDEV_[a-zA-Z0-9]+/);
+          if (jsxMatch) {
+            const alias = jsxMatch[0];
+            // Only inject it once at the top
+            if (!result.includes("/@fast/core/jsx-dev-runtime.ts")) {
+              result = `import { jsxDEV as ${alias} } from "/@fast/core/jsx-dev-runtime.ts";\n${result}`;
+            }
+          }
+          return result;
+        }
+
+        async function resolveFile(baseDir: string, subPath: string) {
+          const paths = [
+            resolve(baseDir, subPath),
+            resolve(baseDir, `${subPath}.ts`),
+            resolve(baseDir, `${subPath}.tsx`),
+            resolve(baseDir, `${subPath}/index.ts`),
+          ];
+          for (const p of paths) {
+            if (await Bun.file(p).exists()) return p;
+          }
+          return null;
         }
 
         // Serve @fast/core source for client-side hydration
         if (url.pathname.startsWith("/@fast/core/")) {
           const subPath = url.pathname.replace("/@fast/core/", "");
-          const filePath = resolve(import.meta.dir, "../../core/src", subPath);
-          try {
+          const filePath = await resolveFile(resolve(import.meta.dir, "../../core/src"), subPath);
+          if (filePath) {
             const contents = await Bun.file(filePath).text();
             const js = await transpiler.transform(contents);
             return new Response(remapImports(js), {
               headers: { "Content-Type": "application/javascript" },
             });
-          } catch (e) {
-            return new Response("Not Found", { status: 404 });
           }
+          return new Response("Not Found", { status: 404 });
         }
 
         // Serve page components for client-side hydration
         if (url.pathname.startsWith("/pages/")) {
           const subPath = url.pathname.replace("/pages/", "");
-          const filePath = resolve(pagesDir, subPath);
-          try {
+          const filePath = await resolveFile(pagesDir, subPath);
+          if (filePath) {
             const contents = await Bun.file(filePath).text();
             const js = await transpiler.transform(contents);
             return new Response(remapImports(js), {
               headers: { "Content-Type": "application/javascript" },
             });
-          } catch (e) {
-            return new Response("Not Found", { status: 404 });
           }
+          return new Response("Not Found", { status: 404 });
         }
 
         const route = routes.find((r) => r.path === url.pathname);

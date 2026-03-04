@@ -128,6 +128,13 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 
   // Build attribute string.
   let attrStr = "";
+  const hasEvents = props && Object.entries(props).some(([k, v]) => k.startsWith("on") && typeof v === "function");
+
+  if (hasEvents) {
+    const id = _nextSSRId(props);
+    attrStr += ` data-fast-id="${id}"`;
+  }
+
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children" || key === "key") continue;
@@ -202,36 +209,61 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (typeof tag === "function") {
       const flat = (children as unknown[]).flat(Infinity) as Child[];
       const childProp = flat.length === 1 ? flat[0] : flat;
+      // Note: Node usually is HTMLElement | DocumentFragment, but components return Node
       return tag({ ...(props ?? {}), children: childProp });
     }
 
-    const flat = (children as unknown[]).flat(Infinity) as Child[];
-    let hasReactive = false;
-    for (const child of flat) {
-      if (isReactive(child)) {
-        hasReactive = true;
-        break;
-      }
-    }
+    // Match this element with its server-rendered counterpart if it has events
+    const hasEvents = !!(props && Object.entries(props).some(([k, v]) => k.startsWith("on") && typeof v === "function"));
+    if (hasEvents) {
+      const id = _nextSSRId(props);
+      const el = document.querySelector(`[data-fast-id="${id}"]`);
+      console.log(`[fast:hydration] tag=${tag} id=${id} found=${!!el}`);
+      if (el instanceof HTMLElement) {
+        for (const [key, value] of Object.entries(props!)) {
+          if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
+            const eventType = normalizeEventName(key);
+            console.log(`[fast:hydration] attaching listener: ${eventType} to ${tag}`);
+            if (LIFECYCLE_EVENTS.has(eventType)) {
+              registerLifecycle(el, eventType as LifecycleType, value as () => void);
+            } else if (SYNTHETIC_EVENTS.has(eventType)) {
+              switch (eventType) {
+                case "valuechange": registerValueChange(el, value as (v: string) => void); break;
+                case "debouncedchange": registerDebouncedChange(el, value as (v: string) => void, 300); break;
+                case "clickoutside": registerClickOutside(el, value as (e: Event) => void); break;
+                case "visible": registerVisible(el, value as (e: IntersectionObserverEntry) => void); break;
+                case "hidden": registerHidden(el, value as (e: IntersectionObserverEntry) => void); break;
+                case "resize": registerResize(el, value as (e: ResizeObserverEntry) => void); break;
+                case "focuswithin": registerFocusWithin(el, value as (e: FocusEvent) => void); break;
+                case "blurwithin": registerBlurWithin(el, value as (e: FocusEvent) => void); break;
+              }
+            } else {
+              registerEvent(el, eventType, value as EventListener);
+            }
+          }
+        }
 
-    if (hasReactive) {
-      for (const child of flat) {
-        if (isReactive(child)) {
-          _nextSSRId(child);
+        // Special case for <a> SPA interception
+        if (tag === "a" && _spaLinkHandler) {
+          const href = el.getAttribute("href");
+          if (href?.startsWith("/")) {
+             const dataActive = el.getAttribute("data-active") || undefined;
+             _spaLinkHandler(el as HTMLAnchorElement, href, dataActive);
+          }
         }
       }
     }
 
-    // We still need to process children so nesting works and ID counters advance.
+    // Process children to keep ID counters in sync
+    const flat = (children as unknown[]).flat(Infinity) as Child[];
     for (const child of flat) {
-      if (typeof child === "function") {
-        // This shouldn't happen for plain tags but for nested components it might
+      if (isReactive(child)) {
+        _nextSSRId(child);
+      } else if (child instanceof Node) {
+        // This handles cases where a child is a sub-render result (e.g. from Fragment or component)
       }
     }
 
-    // Return a dummy node or similar? Actually, the return value of h() for a tag
-    // in hydration mode isn't used for DOM insertion, but we need to return
-    // *something* that satisfies the Node type if it's a child.
     return document.createDocumentFragment();
   }
 
