@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement shallow Proxy wrapping objects for property-level get/set tracking",
+    "steps": [
+      "Step 1: Create store() factory that wraps an object in a Proxy with get and set traps",
+      "Step 2: get trap — register current property path as dependency in the active tracking context",
+      "Step 3: set trap — notify only subscribers that tracked the specific property being mutated",
+      "Step 4: Write tests verifying that mutating property A does not notify compute() that only reads property B",
+      "Step 5: Verify TypeScript type of returned Proxy matches input type T exactly"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement deep recursive proxying for nested objects",
+    "steps": [
+      "Step 1: In get trap, if accessed value is a plain object, wrap it in a child Proxy before returning",
+      "Step 2: Child Proxy tracks dependencies using the full property path (e.g. address.city)",
+      "Step 3: Mutating a nested property notifies only computes that accessed that exact nested path",
+      "Step 4: Write tests verifying user.address.city mutation does not notify compute reading user.address.zip",
+      "Step 5: Verify deep proxying is lazy — child Proxies are created only when accessed, not upfront"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement array-specific Proxy handling for index, length, and iteration tracking",
+    "steps": [
+      "Step 1: Detect arrays in get trap and apply array-aware Proxy",
+      "Step 2: Track index accesses (list[0]) as individual dependencies",
+      "Step 3: Track length reads as a dependency — notify when array grows or shrinks",
+      "Step 4: Intercept mutation methods (push, pop, splice, sort) — trigger relevant dependents",
+      "Step 5: Write tests verifying list[0] = 'z' does not notify compute reading list[1] or list.length"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement { shallow: true } option to disable deep proxying",
+    "steps": [
+      "Step 1: Accept optional second argument { shallow: boolean } in store()",
+      "Step 2: When shallow is true, get trap returns raw values without wrapping nested objects",
+      "Step 3: Shallow store tracks only top-level property access — not nested paths",
+      "Step 4: Write tests verifying shallow store behaves like state() for nested objects",
+      "Step 5: Verify shallow option is documented via TypeScript overload signature"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Prevent memory leaks — proxy cache ensures same nested object returns same Proxy instance",
+    "steps": [
+      "Step 1: Maintain a WeakMap cache mapping raw objects to their Proxy instances",
+      "Step 2: Before creating a new child Proxy, check the cache and return existing Proxy if found",
+      "Step 3: Using WeakMap ensures Proxy instances are garbage collected with their target objects",
+      "Step 4: Write tests verifying user.address === user.address (same Proxy reference on repeated access)",
+      "Step 5: Verify no memory leak with large deeply nested store() instances using heap snapshot"
+    ],
+    "passes": true
+  }
+]

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement channel() client primitive — connects WebSocket, returns { send(event, data), on(event, handler), state, connected, close(), reconnect() } with typed generics",
+    "steps": [
+      "Step 1: Implement channel<T>(url, options?) that opens a native WebSocket and returns a typed ChannelConnection object",
+      "Step 2: Implement send(event, data) that serialises to JSON envelope { event, data } and calls ws.send(); queue message if not connected",
+      "Step 3: Implement on(event, handler) that registers a listener for matching event field in parsed incoming messages; return unsubscribe function",
+      "Step 4: Expose state = store('connecting'), connected = compute(() => state() === 'open'); wire to WebSocket onopen, onclose, onerror",
+      "Step 5: Write tests with a mock WebSocket asserting typed send produces correct JSON envelope and on() handler receives parsed data"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement ws.ts file-based handler registration — scan pages/**/ws.ts, register each as Elysia WebSocket route; handler exports { open, message, close }",
+    "steps": [
+      "Step 1: Use Bun.Glob to discover all ws.ts files under pages/ and map each to a WebSocket URL path with /ws/ prefix",
+      "Step 2: Dynamically import each ws.ts and extract optional open, message, and close named exports",
+      "Step 3: Register each as an Elysia WebSocket route using app.ws(path, { open, message, close }) passing through handler functions",
+      "Step 4: Silently ignore missing exports — a ws.ts with only message defined must register without error",
+      "Step 5: Write tests asserting a fixture ws.ts is discovered, registered, and the correct handler is invoked on connection/message/close"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement pub-sub helpers on server ws context — ws.join(room), ws.leave(room), ws.broadcast(room, data) wrapping Elysia's native pub-sub",
+    "steps": [
+      "Step 1: Wrap Elysia's ws.subscribe(room), ws.unsubscribe(room), and ws.publish(room, data) as join, leave, and broadcast respectively",
+      "Step 2: Expose join, leave, broadcast on the ws context object passed to open, message, and close handlers",
+      "Step 3: Ensure broadcast does not echo to sender by using Elysia's publish API which excludes the publishing socket",
+      "Step 4: Accept both string and BufferSource in broadcast to align with Bun's native WebSocket pub-sub API",
+      "Step 5: Write tests asserting join adds subscription, broadcast delivers to all joined clients except sender, and leave stops delivery"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement message queue during disconnection — { queue: { enabled, maxSize, strategy } } option buffers outgoing messages; flushes on reconnect",
+    "steps": [
+      "Step 1: When queue.enabled is true and WebSocket is not in OPEN state, push outgoing messages to an in-memory array instead of dropping",
+      "Step 2: Enforce maxSize limit using the configured strategy: 'drop-oldest' removes first element, 'drop-newest' discards new message, 'error' throws",
+      "Step 3: On successful reconnect (state transitions to 'open'), flush the queue in order by calling ws.send() for each message",
+      "Step 4: Clear the queue after successful flush; do not re-queue on flush failure",
+      "Step 5: Write tests asserting messages sent during disconnection are queued and delivered in order after reconnect"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement ping/pong heartbeat and auto-reconnect — server sends ping frame on interval, client responds pong; missing pong triggers reconnect with exponential backoff",
+    "steps": [
+      "Step 1: On server, after WebSocket open, start a ping interval using ws.ping() at the configured heartbeat.interval",
+      "Step 2: On client, implement automatic pong response to server ping frames via the native WebSocket pong mechanism",
+      "Step 3: On server, if pong is not received within heartbeat.timeout after ping, close the connection with code 1001",
+      "Step 4: On client onerror/onclose, implement exponential backoff reconnect logic reusing the same backoff algorithm as live() (PRD-26)",
+      "Step 5: Write tests simulating a missed pong and asserting the server closes the connection and the client reconnects with backoff"
+    ],
+    "passes": false
+  }
+]

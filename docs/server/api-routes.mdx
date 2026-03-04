@@ -1,0 +1,36 @@
+# API Routes
+
+In Fast, the same URL can serve both HTML (for browsers) and JSON (for API clients or SPA navigation).
+
+## Dual-Response GET
+
+When you create a `page.tsx`, Fast handles the HTML rendering. To handle JSON responses or non-GET methods, create a `route.ts` file in the same directory.
+
+```ts
+// pages/users/route.ts
+
+export async function GET({ user }) {
+  // Returns JSON when requested with Accept: application/json
+  // or via SPA navigation
+  const users = await db.select().from(usersTable);
+  return { data: users };
+}
+
+export async function POST(req: Request) {
+  const body = await req.json();
+  const newUser = await db.insert(usersTable).values(body).returning();
+  return { data: newUser };
+}
+```
+
+## Request Context
+
+Fast passes a context object to your route handlers containing:
+- **`user`**: The current authenticated user (from `fast/auth`).
+- **`cookies`**: Access to read/write cookies.
+- **`params`**: Route parameters.
+- **`query`**: Parsed query string.
+
+## SPA Navigation (`X-Fast-Nav`)
+
+When a user clicks a link in a Fast app, the framework sends a request with the `X-Fast-Nav` header. Your route handler's JSON response is used to update the page's data without a full reload.

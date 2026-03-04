@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement state() factory returning { value, subscribe } with read/write support",
+    "steps": [
+      "Step 1: Create state() function accepting an initial value of generic type T",
+      "Step 2: Return object with value getter/setter and subscribe method",
+      "Step 3: Setter notifies all registered subscribers with the new value",
+      "Step 4: Write unit tests covering read, write, and subscribe behaviour",
+      "Step 5: Verify TypeScript inference — state(0) infers state<number> without explicit annotation"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement reactive tracking context — active computation stack for dependency detection",
+    "steps": [
+      "Step 1: Implement a module-level active computation stack (push/pop pattern)",
+      "Step 2: state() getter checks if there is an active computation and registers itself as a dependency",
+      "Step 3: Write tests verifying that reading state inside a tracking context registers the dependency",
+      "Step 4: Verify that reading state outside any tracking context does not register dependencies",
+      "Step 5: Verify nested tracking contexts are isolated — inner compute does not pollute outer"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement batch update mechanism to coalesce multiple state changes into one notification",
+    "steps": [
+      "Step 1: Implement batch() utility that defers subscriber notifications until batch completes",
+      "Step 2: Multiple state.value writes inside batch() emit only one subscriber notification",
+      "Step 3: Batch calls can be nested — notifications only flush when outermost batch ends",
+      "Step 4: Write tests verifying subscriber call count is 1 for N writes inside a single batch",
+      "Step 5: Verify that writes outside batch() still trigger immediate notifications"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "SSR compatibility — state() works on server with no-op subscriptions",
+    "steps": [
+      "Step 1: Detect SSR environment (no globalThis.document)",
+      "Step 2: In SSR mode, subscribe() registers nothing and returns a no-op unsubscribe",
+      "Step 3: value getter and setter work normally on server for data passing purposes",
+      "Step 4: Write tests running state() in a simulated SSR environment",
+      "Step 5: Verify no memory leaks — subscribers list remains empty in SSR mode"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement unsubscribe — subscribe() returns a cleanup function",
+    "steps": [
+      "Step 1: subscribe() returns a function that removes the subscriber from the list",
+      "Step 2: Calling unsubscribe stops further notifications to that specific subscriber",
+      "Step 3: Unsubscribing one listener does not affect other active subscribers",
+      "Step 4: Write tests verifying unsubscribed callbacks are not called after cleanup",
+      "Step 5: Verify calling unsubscribe multiple times is safe (idempotent)"
+    ],
+    "passes": true
+  }
+]

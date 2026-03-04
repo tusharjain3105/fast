@@ -1,0 +1,62 @@
+# Real-time
+
+Fast provides two ways to implement real-time features: **SSE (Server-Sent Events)** for server-to-client updates, and **WebSockets** for bidirectional communication.
+
+## live() — Server-Sent Events
+
+Use `live()` when you only need to push data from the server to the client (e.g., a notification feed).
+
+### Client
+```ts
+import { live } from 'fast';
+
+const feed = live('/api/feed');
+
+feed.data;  // reactive, updates when server emits
+feed.state; // 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+```
+
+### Server (`route.ts`)
+```ts
+export async function GET({ sse }) {
+  return sse(async (emit) => {
+    const unsub = db.subscribe('events', (data) => emit('update', data));
+    return unsub; // called on disconnect
+  });
+}
+```
+
+---
+
+## channel() — WebSockets
+
+Use `channel()` for bidirectional, low-latency communication (e.g., a chat app).
+
+### Client
+```ts
+import { channel } from 'fast';
+
+const chat = channel('/ws/chat/room-1');
+
+chat.send('message', { text: 'Hello!' });
+chat.on('message', (msg) => {
+  messages.push(msg);
+});
+```
+
+### Server (`ws.ts`)
+Create a `ws.ts` file in your route directory:
+
+```ts
+export default {
+  open(ws) {
+    ws.join(ws.params.roomId);
+  },
+  message(ws, event) {
+    ws.broadcast(ws.params.roomId, event);
+  },
+  close(ws) {
+    ws.leave(ws.params.roomId);
+  }
+};
+```

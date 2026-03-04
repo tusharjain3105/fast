@@ -1,0 +1,33 @@
+# compute()
+
+The `compute()` primitive creates a synchronous derived value that automatically tracks its dependencies.
+
+## Usage
+
+```ts
+import { state, store, compute } from 'fast';
+
+const count = state(1);
+const user = store({ firstName: 'John', lastName: 'Doe' });
+
+const doubleCount = compute(() => count.value * 2);
+const fullName = compute(() => `${user.firstName} ${user.lastName}`);
+
+console.log(doubleCount.value); // 2
+```
+
+## Automatic Dependency Tracking
+
+`compute()` automatically tracks any `state()` or `store()` primitives read during the execution of its getter function. 
+
+- If `count.value` changes, `doubleCount` is invalidated and will recompute the next time it's read.
+- If `user.firstName` changes, `fullName` recomputes. If `user.age` (a property not used in the getter) changes, `fullName` does **not** recompute.
+
+## Lazy & Memoized
+
+- **Lazy**: The getter function only runs when `compute().value` is actually read.
+- **Memoized**: The result is cached. Subsequent reads will return the cached value until one of the dependencies changes.
+
+## Best Practices
+
+`compute()` should be used for pure, synchronous transformations of data. Avoid side effects (like API calls or DOM manipulation) inside a `compute()` getter. For async operations, use `query()`.

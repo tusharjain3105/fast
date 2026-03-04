@@ -1,0 +1,30 @@
+# Fast Studio
+
+Fast Studio is a built-in development dashboard that provides deep insights into your application's state, reactivity, and performance.
+
+## Getting Started
+
+Fast Studio starts automatically in development mode on port **3001**.
+
+```bash
+# Start your app
+bun fast dev
+
+# Visit Studio
+http://localhost:3001
+```
+
+## Panels
+
+| Panel | Purpose |
+|---|---|
+| **Route Explorer** | View all registered routes and their rendering modes. |
+| **Reactivity Graph** | Visualize the dependency tree of your signals. |
+| **Component Inspector** | Inspect props, state, and re-renders (if any). |
+| **Form Inspector** | Debug active `form()` instances and validation state. |
+| **Database Viewer** | Query and edit your database directly. |
+| **Real-time Monitor** | Log SSE and WebSocket traffic in real-time. |
+
+## Why it's Awesome
+
+Fast Studio is not just a debugger; it's a visual representation of the Fast philosophy. You can see your fine-grained subscriptions in action, trace how a single `state()` change propagates through the system, and optimize your PPR boundaries with visual feedback.

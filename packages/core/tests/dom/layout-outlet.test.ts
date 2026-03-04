@@ -1,0 +1,532 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  _reinitUrlStore,
+  navigate,
+  Outlet,
+  ProgressBar,
+  registerLifecycle,
+  registerRoutes,
+  setActivePattern,
+  url,
+} from "@fast/core";
+import { _setSSR } from "../../src/reactivity/env";
+import { _routes } from "../../src/router/routes";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function mount(node: Node): HTMLDivElement {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  container.appendChild(node);
+  return container;
+}
+
+function cleanup(container: HTMLElement): void {
+  container.remove();
+}
+
+function resetRouter(): void {
+  _routes.length = 0;
+  setActivePattern("");
+  // Set location BEFORE reinit so the new singleton reads "http://localhost/"
+  if (typeof window !== "undefined") {
+    window.location.href = "http://localhost/";
+  }
+  _reinitUrlStore();
+}
+
+// Simple page components
+function AboutPage(): Node {
+  const el = document.createElement("div");
+  el.className = "page-about";
+  el.textContent = "About";
+  return el;
+}
+
+function ContactPage(): Node {
+  const el = document.createElement("div");
+  el.className = "page-contact";
+  el.textContent = "Contact";
+  return el;
+}
+
+function UserPage({ id }: { id?: string }): Node {
+  const el = document.createElement("div");
+  el.className = "page-user";
+  el.textContent = `User ${id ?? "?"}`;
+  return el;
+}
+
+// ---------------------------------------------------------------------------
+// PRD Item 1: Outlet — basic rendering
+// ---------------------------------------------------------------------------
+describe("Outlet — basic rendering", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  it("renders matched page component for initial pathname", async () => {
+    registerRoutes([{ path: "/about", page: AboutPage }]);
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    expect(container.querySelector(".page-about")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("renders nothing when no route matches", () => {
+    registerRoutes([{ path: "/about", page: AboutPage }]);
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    // url is http://localhost/ by default, no match
+    expect(container.querySelector(".page-about")).toBeNull();
+    cleanup(container);
+  });
+
+  it("swaps page when pathname changes", async () => {
+    registerRoutes([
+      { path: "/about", page: AboutPage },
+      { path: "/contact", page: ContactPage },
+    ]);
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    expect(container.querySelector(".page-about")).not.toBeNull();
+    expect(container.querySelector(".page-contact")).toBeNull();
+
+    navigate("http://localhost/contact");
+    await Promise.resolve();
+
+    expect(container.querySelector(".page-about")).toBeNull();
+    expect(container.querySelector(".page-contact")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("Outlet inserts no wrapper element — content adjacent to anchors", () => {
+    registerRoutes([{ path: "/about", page: AboutPage }]);
+    navigate("http://localhost/about");
+
+    // Must use synchronous navigation for initial test — re-init with target URL
+    resetRouter();
+    _reinitUrlStore();
+    if (typeof window !== "undefined") {
+      window.location.href = "http://localhost/about";
+    }
+    _reinitUrlStore(); // picks up http://localhost/about
+    registerRoutes([{ path: "/about", page: AboutPage }]);
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+
+    // The direct children of container should include only comment anchors and content
+    // — no extra wrapper div from Outlet itself
+    const children = Array.from(container.childNodes);
+    const elements = children.filter((n) => n instanceof Element);
+    expect(elements.length).toBe(1); // only the AboutPage div
+    expect((elements[0] as Element).className).toBe("page-about");
+    cleanup(container);
+  });
+
+  it("updates url.params via setActivePattern when rendering a dynamic route", async () => {
+    registerRoutes([{ path: "/users/:id", page: UserPage }]);
+    navigate("http://localhost/users/42");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+
+    expect(container.querySelector(".page-user")?.textContent).toBe("User 42");
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 2: Layout persistence
+// ---------------------------------------------------------------------------
+describe("Outlet — layout persistence", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  it("fires layout onMount once across multiple page navigations", async () => {
+    let layoutMountCount = 0;
+
+    function TrackedLayout({ children }: { children?: Node }): Node {
+      const el = document.createElement("div");
+      el.className = "layout";
+      registerLifecycle(el, "mount", () => layoutMountCount++);
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    registerRoutes([
+      { path: "/about", page: AboutPage, layout: TrackedLayout },
+      { path: "/contact", page: ContactPage, layout: TrackedLayout },
+    ]);
+
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    // Outlet fires mount internally during initial render — no manual call needed
+
+    expect(layoutMountCount).toBe(1);
+
+    // Navigate within the same layout — layout should NOT remount
+    navigate("http://localhost/contact");
+    await Promise.resolve();
+
+    expect(layoutMountCount).toBe(1);
+    cleanup(container);
+  });
+
+  it("fires layout onUnmount when navigating to a different layout", async () => {
+    let unmountCount = 0;
+
+    function LayoutA({ children }: { children?: Node }): Node {
+      const el = document.createElement("div");
+      el.className = "layout-a";
+      registerLifecycle(el, "unmount", () => unmountCount++);
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    function LayoutB({ children }: { children?: Node }): Node {
+      const el = document.createElement("div");
+      el.className = "layout-b";
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    registerRoutes([
+      { path: "/a", page: AboutPage, layout: LayoutA },
+      { path: "/b", page: ContactPage, layout: LayoutB },
+    ]);
+
+    navigate("http://localhost/a");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+
+    expect(container.querySelector(".layout-a")).not.toBeNull();
+
+    navigate("http://localhost/b");
+    await Promise.resolve();
+
+    expect(unmountCount).toBe(1);
+    expect(container.querySelector(".layout-a")).toBeNull();
+    expect(container.querySelector(".layout-b")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("fires page onMount and onUnmount on each page navigation within same layout", async () => {
+    let aboutMountCount = 0;
+    let aboutUnmountCount = 0;
+
+    function TrackedAbout(): Node {
+      const el = document.createElement("div");
+      el.className = "page-about";
+      registerLifecycle(el, "mount", () => aboutMountCount++);
+      registerLifecycle(el, "unmount", () => aboutUnmountCount++);
+      return el;
+    }
+
+    function SimpleLayout({ children }: { children?: Node }): Node {
+      const el = document.createElement("div");
+      el.className = "layout";
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    registerRoutes([
+      { path: "/about", page: TrackedAbout, layout: SimpleLayout },
+      { path: "/contact", page: ContactPage, layout: SimpleLayout },
+    ]);
+
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+
+    expect(aboutMountCount).toBe(1);
+
+    navigate("http://localhost/contact");
+    await Promise.resolve();
+
+    expect(aboutUnmountCount).toBe(1);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 3: Navigation scenarios
+// ---------------------------------------------------------------------------
+describe("Outlet — navigation scenarios", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  it("scenario 1: param change — same route, params update, no page remount", async () => {
+    let renderCount = 0;
+
+    function CountedUserPage({ id }: { id?: string }): Node {
+      renderCount++;
+      const el = document.createElement("div");
+      el.className = "page-user";
+      el.textContent = `User ${id ?? "?"}`;
+      return el;
+    }
+
+    registerRoutes([{ path: "/users/:id", page: CountedUserPage }]);
+
+    navigate("http://localhost/users/1");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    expect(renderCount).toBe(1);
+    expect(container.querySelector(".page-user")?.textContent).toBe("User 1");
+
+    // Navigate to same route, different param — page component identity unchanged
+    navigate("http://localhost/users/2");
+    await Promise.resolve();
+
+    // Page component function is the same reference → Outlet returns early
+    expect(renderCount).toBe(1);
+    cleanup(container);
+  });
+
+  it("scenario 2: same-layout page change — swaps page, keeps layout", async () => {
+    let layoutRenderCount = 0;
+
+    function CountedLayout({ children }: { children?: Node }): Node {
+      layoutRenderCount++;
+      const el = document.createElement("div");
+      el.className = "layout";
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    registerRoutes([
+      { path: "/about", page: AboutPage, layout: CountedLayout },
+      { path: "/contact", page: ContactPage, layout: CountedLayout },
+    ]);
+
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    expect(layoutRenderCount).toBe(1);
+    expect(container.querySelector(".page-about")).not.toBeNull();
+
+    navigate("http://localhost/contact");
+    await Promise.resolve();
+
+    // Layout should NOT re-render
+    expect(layoutRenderCount).toBe(1);
+    expect(container.querySelector(".page-about")).toBeNull();
+    expect(container.querySelector(".page-contact")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("scenario 3: different layout — unmounts old layout subtree, mounts new", async () => {
+    function LayoutA({ children }: { children?: Node }): Node {
+      const el = document.createElement("div");
+      el.className = "layout-a";
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    function LayoutB({ children }: { children?: Node }): Node {
+      const el = document.createElement("div");
+      el.className = "layout-b";
+      if (children instanceof Node) el.appendChild(children);
+      return el;
+    }
+
+    registerRoutes([
+      { path: "/a", page: AboutPage, layout: LayoutA },
+      { path: "/b", page: ContactPage, layout: LayoutB },
+    ]);
+
+    navigate("http://localhost/a");
+    await Promise.resolve();
+
+    const outlet = Outlet({});
+    const container = mount(outlet);
+    expect(container.querySelector(".layout-a")).not.toBeNull();
+    expect(container.querySelector(".layout-b")).toBeNull();
+
+    navigate("http://localhost/b");
+    await Promise.resolve();
+
+    expect(container.querySelector(".layout-a")).toBeNull();
+    expect(container.querySelector(".layout-b")).not.toBeNull();
+    expect(container.querySelector(".page-contact")).not.toBeNull();
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 4: <a> tag interception
+// ---------------------------------------------------------------------------
+describe("h() — <a> tag interception", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  it("prevents default and calls navigate for same-origin links", async () => {
+    const { h } = await import("@fast/core");
+
+    const anchor = h("a", { href: "/about" }, "About") as HTMLAnchorElement;
+    document.body.appendChild(anchor);
+
+    // dispatchEvent returns false when preventDefault() was called on a cancelable event
+    const dispatched = anchor.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true }),
+    );
+    expect(dispatched).toBe(false);
+
+    // navigate() sets url.pending synchronously — confirms SPA navigation was triggered
+    expect(url.pending).toBe(true);
+    anchor.remove();
+    await Promise.resolve();
+  });
+
+  it("does not intercept external links", async () => {
+    const { h } = await import("@fast/core");
+
+    const anchor = h("a", { href: "https://example.com" }, "External") as HTMLAnchorElement;
+    document.body.appendChild(anchor);
+
+    let defaultPrevented = false;
+    anchor.addEventListener(
+      "click",
+      (e) => {
+        defaultPrevented = e.defaultPrevented;
+      },
+      true,
+    );
+
+    anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+    // External links are not intercepted — default is NOT prevented
+    expect(defaultPrevented).toBe(false);
+    anchor.remove();
+  });
+
+  it("data-active applies class when pathname matches href", async () => {
+    const { h } = await import("@fast/core");
+
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
+    document.body.appendChild(anchor);
+
+    expect(anchor.className).toBe("active");
+    anchor.remove();
+  });
+
+  it("data-active removes class when pathname does not match", async () => {
+    const { h } = await import("@fast/core");
+
+    navigate("http://localhost/contact");
+    await Promise.resolve();
+
+    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
+    document.body.appendChild(anchor);
+
+    expect(anchor.className).toBe("");
+    anchor.remove();
+  });
+
+  it("data-active updates reactively when pathname changes", async () => {
+    const { h } = await import("@fast/core");
+
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
+    document.body.appendChild(anchor);
+    expect(anchor.className).toBe("active");
+
+    navigate("http://localhost/contact");
+    await Promise.resolve();
+
+    expect(anchor.className).toBe("");
+    anchor.remove();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 5: ProgressBar
+// ---------------------------------------------------------------------------
+describe("ProgressBar — pending state indicator", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  it("is hidden initially when url.pending is false", () => {
+    const bar = ProgressBar() as HTMLElement;
+    document.body.appendChild(bar);
+    expect(bar.style.display).toBe("none");
+    bar.remove();
+  });
+
+  it("shows bar when url.pending becomes true", () => {
+    const bar = ProgressBar() as HTMLElement;
+    document.body.appendChild(bar);
+
+    navigate("http://localhost/somewhere");
+    // Synchronously after navigate(), url.pending === true
+    expect(url.pending).toBe(true);
+    expect(bar.style.display).toBe("block");
+    bar.remove();
+  });
+
+  it("hides bar after navigation completes", async () => {
+    const bar = ProgressBar() as HTMLElement;
+    document.body.appendChild(bar);
+
+    navigate("http://localhost/somewhere");
+    expect(bar.style.display).toBe("block");
+
+    await Promise.resolve();
+    expect(url.pending).toBe(false);
+    expect(bar.style.display).toBe("none");
+    bar.remove();
+  });
+
+  it("contains a bar element inside the container", () => {
+    const container = ProgressBar() as HTMLElement;
+    document.body.appendChild(container);
+    const bar = container.querySelector(".fast-progress-bar");
+    expect(bar).not.toBeNull();
+    container.remove();
+  });
+});

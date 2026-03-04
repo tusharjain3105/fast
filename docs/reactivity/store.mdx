@@ -1,0 +1,47 @@
+# store()
+
+The `store()` primitive represents a deep reactive object or array. Unlike `state()`, which uses a `.value` wrapper, `store()` returns a Proxy that intercepts access and mutations directly.
+
+## Usage
+
+```ts
+import { store } from 'fast';
+
+const user = store({ 
+  name: 'John', 
+  settings: { theme: 'dark' } 
+});
+
+// Mutate property directly
+user.name = 'Jane'; // triggers updates for name
+
+// Mutate nested property
+user.settings.theme = 'light'; // triggers updates for settings.theme
+```
+
+## Key Features
+
+- **No `.value`**: You interact with the stores like regular JavaScript objects.
+- **Property-level Granularity**: Updates are targeted. Changing `user.name` does not trigger dependencies that only read `user.settings.theme`.
+- **Deep Reactivity**: Nested objects and arrays are automatically wrapped in proxies when accessed.
+- **Shared Identity**: A WeakMap cache ensures that accessing the same nested object multiple times returns the same Proxy reference.
+
+## Performance Optimization
+
+By default, Fast stores are deep. If you have a very large object and only want top-level reactivity, you can use the shallow option:
+
+```ts
+const s = store({ a: { b: 1 } }, { shallow: true });
+s.a = { b: 2 }; // triggers update
+s.a.b = 3;      // does NOT trigger update
+```
+
+## Arrays
+
+Fast stores handle arrays natively, including methods like `push`, `pop`, `splice`, etc.
+
+```ts
+const list = store(['a', 'b']);
+list.push('c'); // triggers updates for 'length' and iteration
+list[0] = 'z';   // triggers update for index 0
+```

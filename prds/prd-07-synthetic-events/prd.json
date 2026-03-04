@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement onValueChange — fires only when element value actually differs from previous value, skips equal values",
+    "steps": [
+      "Step 1: Implement registerValueChange(element, handler) — attach a native input listener, store previousValue = element.value initially",
+      "Step 2: On each input event, compare element.value to previousValue; call handler only if they differ, then update previousValue",
+      "Step 3: Clean up the input listener on element onUnmount via the lifecycle system",
+      "Step 4: Write tests confirming handler fires when value changes and does not fire when programmatically setting same value",
+      "Step 5: Verify previousValue is per-element (multiple inputs with onValueChange have independent previous value state)"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement onDebouncedChange with modifier syntax onDebouncedChange:300 — configurable delay, fires after typing stops",
+    "steps": [
+      "Step 1: Compiler parses onDebouncedChange:300 prop — extracts event name 'onDebouncedChange' and modifier '300' (ms delay)",
+      "Step 2: Emit registerDebouncedChange(element, handler, 300) call in compiler output",
+      "Step 3: Implement registerDebouncedChange — attach native input listener; use setTimeout to delay handler call; cancel and restart timer on each new input event",
+      "Step 4: Write tests confirming handler fires once after N rapid input events separated by less than the delay",
+      "Step 5: Verify cleanup: clearTimeout is called on element onUnmount so no handler fires after element is removed"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement onClickOutside — fires when a click event target is outside the element's DOM subtree",
+    "steps": [
+      "Step 1: Implement registerClickOutside(element, handler) — attach a capture-phase click listener on document",
+      "Step 2: In the listener, check if element.contains(event.target); if false, call handler with the event",
+      "Step 3: Remove the document listener on element onUnmount",
+      "Step 4: Write tests confirming handler fires when clicking a sibling element and does not fire when clicking inside the element or the element itself",
+      "Step 5: Verify multiple elements can have onClickOutside simultaneously — each fires independently based on its own contains() check"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement observer-backed events: onVisible/onHidden (IntersectionObserver), onResize (ResizeObserver element-level)",
+    "steps": [
+      "Step 1: Implement a shared IntersectionObserver pool keyed by threshold value; registerVisible(element, handler) adds element to pooled observer",
+      "Step 2: onVisible fires when entry.isIntersecting becomes true; onHidden fires when it becomes false",
+      "Step 3: Implement registerResize(element, handler) — create a per-element ResizeObserver, call handler with ResizeObserverEntry on each observation",
+      "Step 4: On element onUnmount, unobserve from IntersectionObserver and disconnect ResizeObserver",
+      "Step 5: Write tests using mocked IntersectionObserver and ResizeObserver confirming handler is called with correct arguments and cleaned up on unmount"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement onFocusWithin/onBlurWithin — fires when focus enters or leaves the element's entire subtree",
+    "steps": [
+      "Step 1: Implement registerFocusWithin(element, handler) — attach focusin listener on element; focusin bubbles so it fires for all descendant focus events",
+      "Step 2: On focusin, check if element already had focus (track via internal flag); if not, call onFocusWithin handler and set flag",
+      "Step 3: Implement registerBlurWithin — attach focusout listener; check event.relatedTarget — if relatedTarget is null or not inside element, call onBlurWithin and clear flag",
+      "Step 4: Write tests simulating focus moving between children within the subtree — confirm onFocusWithin fires once on entry, onBlurWithin fires once on exit",
+      "Step 5: Verify onBlurWithin does not fire when focus moves between two children within the same subtree"
+    ],
+    "passes": true
+  }
+]

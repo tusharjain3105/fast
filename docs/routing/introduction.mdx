@@ -1,0 +1,57 @@
+# Routing in Fast
+
+Fast features a powerful routing system that combines file-based routing with a reactive URL singleton.
+
+## File-Based Routing
+
+Your project structure defines your routes. Create files in the `pages/` directory to automatically register routes.
+
+```
+pages/
+  page.tsx              →  / (Home)
+  dashboard/
+    page.tsx            →  /dashboard
+    users/
+      [id]/
+        page.tsx        →  /dashboard/users/:id
+```
+
+- **`page.tsx`**: Defines the UI for a route.
+- **`[param]`**: Defines a dynamic route parameter.
+- **`layout.tsx`**: Defines a layout that wraps pages in that directory and its subdirectories.
+
+## Fast.url
+
+The `Fast.url` object is a reactive singleton that represents the current state of the browser's URL.
+
+```ts
+import { Fast } from 'fast';
+
+// Reactive properties
+Fast.url.pathname   // e.g., "/users/123"
+Fast.url.params     // e.g., { id: "123" }
+Fast.url.query      // e.g., { search: "query" }
+Fast.url.href       // Full URL string
+```
+
+### Navigation
+
+To navigate, simply update `Fast.url.href`:
+
+```ts
+Fast.url.href.value = '/dashboard';
+```
+
+Because `Fast.url` is reactive, any component or `query()` that depends on the URL will update automatically when the user navigates.
+
+## Native `<a>` Tags
+
+Fast intercepts clicks on native `<a>` tags to perform single-page navigation without a full reload.
+
+```tsx
+<a href="/about">About Us</a>
+```
+
+You can enhance links with special props:
+- `prefetch`: Automatically preloads the route's JS and data on hover.
+- `match="exact"`: Controls how active styling is applied.

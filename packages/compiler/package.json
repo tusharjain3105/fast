@@ -1,0 +1,17 @@
+{
+  "name": "@fast/compiler",
+  "version": "0.0.1",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "bun test"
+  },
+  "dependencies": {
+    "oxc-parser": "latest",
+    "magic-string": "latest"
+  },
+  "devDependencies": {
+    "@oxc-project/types": "^0.116.0",
+    "bun-types": "latest"
+  }
+}

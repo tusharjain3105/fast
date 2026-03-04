@@ -1,0 +1,41 @@
+# Your First Fast App
+
+Let's build a minimal Fast application to understand the core concepts.
+
+## The Minimal Example
+
+Create a file named `index.tsx`. Fast components are just functions that return JSX.
+
+```tsx
+import { state } from 'fast';
+
+function App() {
+  const name = state('World');
+
+  return (
+    <main>
+      <h1>Hello, {name.value}!</h1>
+      <input 
+        value={name.value} 
+        onInput={(e) => name.value = e.target.value} 
+      />
+    </main>
+  );
+}
+
+export default App;
+```
+
+## Key Concept: Components Run Once
+
+In Fast, the `App` function above runs **once** when the component is mounted. It sets up the `name` state and creates the DOM nodes. 
+
+When you type in the input, `name.value` updates. Fast knows exactly which text node in the `<h1>` depends on `name.value` and updates it directly. It does **not** re-execute the `App` function.
+
+## Reactive Bindings
+
+Fast's compiler handles the heavy lifting of wrapping dynamic expressions in reactive containers. You don't need to worry about `useEffect` or manual subscriptions for simple UI updates.
+
+## Next Steps
+
+Now that you've seen a basic app, let's dive into the core [Reactivity Primitives](../reactivity/state.mdx) that power Fast.

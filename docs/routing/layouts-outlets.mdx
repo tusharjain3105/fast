@@ -1,0 +1,40 @@
+# Layouts and Outlets
+
+Layouts allow you to share UI across multiple pages (e.g., sidebars, navbars) and maintain state during navigation.
+
+## Creating a Layout
+
+To create a layout, create a `layout.tsx` file in any directory within `pages/`.
+
+```tsx
+// pages/dashboard/layout.tsx
+import { Outlet } from 'fast';
+
+function DashboardLayout() {
+  return (
+    <div class="dashboard-shell">
+      <nav>
+        <a href="/dashboard">Overview</a>
+        <a href="/dashboard/settings">Settings</a>
+      </nav>
+      
+      <main>
+        {/* Children pages will be rendered here */}
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+export default DashboardLayout;
+```
+
+## How it Works
+
+- **Persistence**: When you navigate between pages that share the same layout (e.g., from `/dashboard` to `/dashboard/settings`), the layout component **remains mounted**. Only the `<Outlet />` content updates.
+- **Nesting**: Layouts can be nested. A `pages/layout.tsx` will wrap a `pages/dashboard/layout.tsx`, which in turn wraps `pages/dashboard/page.tsx`.
+- **The `<Outlet />`**: This is a reactive component that automatically renders the current active child route for that level of the hierarchy.
+
+## Root Layout
+
+The `pages/layout.tsx` file is your Root Layout. It typically contains the `<html>`, `<head>`, and `<body>` tags and common global elements.

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement root-level event delegation — single listener per event type at document root, dispatch to correct element via event.target",
+    "steps": [
+      "Step 1: Implement a module-level delegation registry: Map<eventType, WeakMap<Element, handler>>",
+      "Step 2: registerEvent(element, eventType, handler) adds to registry; if first handler for this type, addEventListener on document",
+      "Step 3: Document listener walks event.composedPath() and calls the first registered handler found",
+      "Step 4: unregisterEvent(element, eventType) removes from WeakMap; if no handlers remain for type, removeEventListener from document",
+      "Step 5: Write tests confirming a single document listener handles clicks on multiple elements, each calling their own handler"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Support both camelCase (onClick) and native lowercase (onclick) event names — compiler normalizes to delegation map",
+    "steps": [
+      "Step 1: Implement normalizeEventName(prop) — strip 'on' prefix, lowercase first char: 'onClick' → 'click', 'onMouseEnter' → 'mouseenter'",
+      "Step 2: Apply normalization in JSX h() factory when processing props whose name starts with 'on' and value is a function",
+      "Step 3: Accept both 'onclick' (native) and 'onClick' (camelCase) in the same normalization pass",
+      "Step 4: Write tests confirming both onClick and onclick props register under the same 'click' delegation entry",
+      "Step 5: Verify that non-bubbling events (focus, blur) detected by a known list are attached directly with addEventListener instead of delegated"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement lifecycle events (onMount, onUnmount) — attached to reactive scheduler, fire on DOM insertion/removal",
+    "steps": [
+      "Step 1: Implement a scheduler lifecycle queue; when an element with onMount is inserted into the live DOM, enqueue its handler",
+      "Step 2: Flush onMount handlers after the current reactive update batch completes (post-patch), in bottom-up child-before-parent order",
+      "Step 3: When an element with onUnmount is about to be removed, call its handler synchronously before removal",
+      "Step 4: Write tests confirming onMount fires after the element is queryable via document.querySelector",
+      "Step 5: Verify onUnmount fires before the element is detached, confirmed by checking element.isConnected inside the handler"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement onRender and onBeforeRender — fire in reactive scheduler update cycle; onBeforeRender returning false cancels the update",
+    "steps": [
+      "Step 1: Integrate onRender and onBeforeRender hooks into the reactive scheduler's patch cycle per element",
+      "Step 2: Before applying a reactive DOM patch to an element, call onBeforeRender if registered; if it returns false, skip the patch",
+      "Step 3: After the DOM patch completes for an element, call onRender if registered",
+      "Step 4: Write tests confirming onBeforeRender returning false prevents the DOM from being updated",
+      "Step 5: Verify onRender receives updated DOM state — element's textContent/attributes reflect new values when handler fires"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Compiler differentiation — known lifecycle event names routed to scheduler, all others routed to delegation",
+    "steps": [
+      "Step 1: Define a compile-time constant set of lifecycle event names: onMount, onUnmount, onRender, onBeforeRender",
+      "Step 2: Compiler checks each JSX event prop name against the lifecycle set at build time",
+      "Step 3: Lifecycle props are emitted as scheduler registration calls; all other event props are emitted as delegation registration calls",
+      "Step 4: Write compiler snapshot tests confirming onMount and onClick generate different output call signatures",
+      "Step 5: Verify that unknown event-like props (e.g., onCustomThing) fall through to delegation rather than erroring"
+    ],
+    "passes": true
+  }
+]

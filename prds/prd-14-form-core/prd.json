@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement form() factory — accept field definitions, return store() with per-field { value, error, touched, dirty } and form-level { valid, submitting }",
+    "steps": [
+      "Step 1: Implement form(config) — iterate config.fields, create a store() per field with { value: initial, error: null, touched: false, dirty: false }",
+      "Step 2: Return a form store merging all field stores plus form-level fields: valid (compute()), submitting (state(false)), submitError (state(null))",
+      "Step 3: dirty is compute(() => field.value !== initialValue) per field — updates reactively when value changes",
+      "Step 4: Write unit tests confirming each field store initializes with correct values and that dirty becomes true when value changes from initial",
+      "Step 5: Verify TypeScript inference — form fields are typed based on the initial value type (string field → value: string, error: string | null)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement configurable validation — validateOn: 'blur' | 'change' | 'submit' | 'blur+change' per field and globally, default is blur+change",
+    "steps": [
+      "Step 1: Accept validateOn at form level (global default) and per-field (override); field-level overrides global",
+      "Step 2: 'change' mode — run field.validate(value) on every value change, update field.error reactively",
+      "Step 3: 'blur' mode — run validate only when field.touched transitions to true (first blur event)",
+      "Step 4: 'blur+change' mode — run validate on blur; after first blur, also run on every subsequent change",
+      "Step 5: Write tests for each validateOn mode confirming validation fires at the correct time and not before"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement submit() — validate all fields, set submitting: true, call onSubmit(values) with clean extracted values object, handle errors",
+    "steps": [
+      "Step 1: submit() runs all field validators synchronously; if any error exists, set field.error and abort — do not call onSubmit",
+      "Step 2: If all fields valid, set submitting: true, extract { fieldName: field.value } values object, call onSubmit(values)",
+      "Step 3: After onSubmit resolves, set submitting: false; after onSubmit rejects, set submitting: false and submitError to the caught error",
+      "Step 4: Write tests confirming onSubmit receives a plain values object (not store references) and submitting is false after resolution",
+      "Step 5: Verify that calling submit() while submitting: true is a no-op — prevents double submission"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement reset() — restore all fields to initial values, clear errors and touched state",
+    "steps": [
+      "Step 1: reset() iterates all fields and sets value back to initial, error: null, touched: false; dirty recomputes to false automatically",
+      "Step 2: Also reset form-level submitError to null and submitting to false",
+      "Step 3: reset() does not fire validation — fields start clean after reset",
+      "Step 4: Write tests confirming all field stores return to initial state after reset() including after a failed submit",
+      "Step 5: Verify that reactive UI bound to field stores updates automatically after reset() without explicit re-render"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bind directive — compiler transforms bind={form.field} on input elements into two-way value binding + onValueChange handler",
+    "steps": [
+      "Step 1: Compiler detects bind={expr} prop on input/textarea/select elements — expr must resolve to a field store object",
+      "Step 2: Emit value={field.value} and onValueChange={(v) => { field.value = v; field.touched = true }} in place of bind prop",
+      "Step 3: Compiler also emits onBlur={() => field.touched = true} to support blur-based validation trigger",
+      "Step 4: Write snapshot tests confirming bind={login.email} on an input emits the correct value, onValueChange, and onBlur props",
+      "Step 5: Write integration tests confirming two-way binding: typing in the input updates field.value, and programmatically setting field.value updates the input's displayed value"
+    ],
+    "passes": false
+  }
+]

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement server-side renderToString() \u2014 execute component tree on server, produce full HTML string with reactive boundary markers",
+    "steps": [
+      "Step 1: Implement renderToString(rootElement, context) \u2014 set rendering mode to 'server', execute component tree, collect HTML string output",
+      "Step 2: h() in server mode returns an HTML string segment instead of a DOM node; children are concatenated strings",
+      "Step 3: Await all query() calls encountered during traversal before resolving the final HTML string",
+      "Step 4: Write tests rendering a simple component tree and confirming the output is a valid HTML string matching expected structure",
+      "Step 5: Verify that component functions execute exactly once during renderToString and do not trigger any DOM APIs"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement reactive boundary marker injection \u2014 add data-fast-id attributes to DOM nodes that wrap compute() expressions",
+    "steps": [
+      "Step 1: During SSR, each compute() expression is evaluated once; the wrapping element receives data-fast-id=\"{uniqueId}\" attribute",
+      "Step 2: Generate stable, deterministic IDs based on component tree path so server and client IDs match after hydration",
+      "Step 3: Serialize the signal values and their IDs into a <script id=\"fast-state\"> JSON tag appended to the HTML",
+      "Step 4: Write tests confirming data-fast-id attributes appear on elements wrapping dynamic expressions and not on static elements",
+      "Step 5: Verify the serialized state JSON contains all signal values needed for client hydration without circular references"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement client-side hydration runtime \u2014 locate data-fast-id markers in server HTML, attach signal subscriptions without re-rendering",
+    "steps": [
+      "Step 1: Implement hydrate(root, signals) \u2014 parse <script id=\"fast-state\"> JSON, restore signal values from server state",
+      "Step 2: Walk the DOM tree, find all elements with data-fast-id, match each to its corresponding compute() expression by ID",
+      "Step 3: Attach signal subscriptions to each marked element \u2014 when signals change, update only that element's content in place",
+      "Step 4: Write tests confirming hydration does not modify DOM structure \u2014 element count and content are identical before and after hydrate()",
+      "Step 5: Verify that after hydration, a signal mutation updates the correct data-fast-id element's content without affecting siblings"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement Fast.server request-scoped context \u2014 populated per request with cookies, headers, session; null on client",
+    "steps": [
+      "Step 1: Implement Fast.server as a module-level variable set to null by default (client default)",
+      "Step 2: At the start of each SSR request, create a FastServerContext object: { cookies, headers, session, request } and assign to Fast.server",
+      "Step 3: After renderToString() resolves, clear Fast.server back to null to prevent cross-request contamination",
+      "Step 4: Write tests confirming Fast.server is populated inside renderToString() and null outside of it",
+      "Step 5: Verify that Fast.server is null on the client \u2014 accessing it in a component that runs on both server and client must not throw"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement SSR query() short-circuit \u2014 when query() fetches a local Fast route during SSR, call route handler directly without HTTP",
+    "steps": [
+      "Step 1: Implement isLocalFastRoute(url) \u2014 checks if the URL matches a registered Fast route on the same server",
+      "Step 2: During SSR, when query() would issue a fetch(), intercept if isLocalFastRoute returns true and call the route handler function directly",
+      "Step 3: Pass Fast.server context (cookies, session) to the direct handler call so auth context is preserved",
+      "Step 4: Write tests confirming that a query() to '/api/user' during SSR calls the handler function and not the network",
+      "Step 5: Verify fallback: if the URL is not a local route, proceed with normal fetch() (useful for external API calls during SSR)"
+    ],
+    "passes": true
+  }
+]

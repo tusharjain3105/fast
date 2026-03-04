@@ -1,0 +1,502 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+// Guard against double-registration when Bun runs all test files in the same process.
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { conditional, ErrorBoundary, For, Match, Show, Switch } from "../../src/dom/control-flow";
+import { h } from "../../src/dom/h";
+import { _setSSR } from "../../src/reactivity/env";
+import { state } from "../../src/reactivity/state";
+
+// All DOM tests require browser mode.
+_setSSR(false);
+
+// Helper: append a node to a fresh <div> and return the container.
+function mount(node: Node): HTMLDivElement {
+  const container = document.createElement("div");
+  container.appendChild(node);
+  return container;
+}
+
+// ---------------------------------------------------------------------------
+// Task 1: Show — conditional mounting
+// ---------------------------------------------------------------------------
+describe("Show — conditional mounting", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("inserts children when when is initially true", () => {
+    const child = h("span", null, "hello");
+    const container = mount(Show({ when: true, children: child }));
+    expect(container.querySelector("span")).not.toBeNull();
+    expect(container.textContent).toBe("hello");
+  });
+
+  it("shows nothing when when is initially false and no fallback", () => {
+    const child = h("span", null, "hidden");
+    const container = mount(Show({ when: false, children: child }));
+    expect(container.querySelector("span")).toBeNull();
+    expect(container.textContent).toBe("");
+  });
+
+  it("shows fallback when when is initially false and fallback provided", () => {
+    const child = h("span", null, "content");
+    const fallback = h("p", null, "fallback");
+    const container = mount(Show({ when: false, fallback, children: child }));
+    expect(container.querySelector("p")).not.toBeNull();
+    expect(container.querySelector("span")).toBeNull();
+    expect(container.textContent).toBe("fallback");
+  });
+
+  it("mounts children when when signal changes from false to true", () => {
+    const visible = state(false);
+    const child = h("span", null, "content");
+    const container = mount(Show({ when: visible, children: child }));
+    expect(container.querySelector("span")).toBeNull();
+
+    visible.value = true;
+    expect(container.querySelector("span")).not.toBeNull();
+    expect(container.textContent).toBe("content");
+  });
+
+  it("unmounts children when when signal changes from true to false", () => {
+    const visible = state(true);
+    const child = h("span", null, "content");
+    const container = mount(Show({ when: visible, children: child }));
+    expect(container.querySelector("span")).not.toBeNull();
+
+    visible.value = false;
+    expect(container.querySelector("span")).toBeNull();
+    expect(container.textContent).toBe("");
+  });
+
+  it("swaps fallback for children and back without re-creating anchor comments", () => {
+    const visible = state(false);
+    const child = h("span", null, "content");
+    const fallback = h("p", null, "fallback");
+    const container = mount(Show({ when: visible, fallback, children: child }));
+
+    // Initial: fallback visible.
+    expect(container.querySelector("p")).not.toBeNull();
+    expect(container.querySelector("span")).toBeNull();
+
+    visible.value = true;
+    expect(container.querySelector("span")).not.toBeNull();
+    expect(container.querySelector("p")).toBeNull();
+
+    visible.value = false;
+    expect(container.querySelector("p")).not.toBeNull();
+    expect(container.querySelector("span")).toBeNull();
+  });
+
+  it("fires onMount on child root element after DOM insertion", () => {
+    let mounted = false;
+    const child = h("div", {
+      onMount: () => {
+        mounted = true;
+      },
+    });
+    const visible = state(false);
+    mount(Show({ when: visible, children: child }));
+
+    expect(mounted).toBe(false);
+    visible.value = true;
+    expect(mounted).toBe(true);
+  });
+
+  it("fires onUnmount on child root element before DOM removal", () => {
+    let unmounted = false;
+    const child = h("div", {
+      onUnmount: () => {
+        unmounted = true;
+      },
+    });
+    const visible = state(true);
+    mount(Show({ when: visible, children: child }));
+
+    expect(unmounted).toBe(false);
+    visible.value = false;
+    expect(unmounted).toBe(true);
+  });
+
+  it("fires onMount then onUnmount in correct order across multiple toggles", () => {
+    const log: string[] = [];
+    const child = h("div", {
+      onMount: () => log.push("mount"),
+      onUnmount: () => log.push("unmount"),
+    });
+    const visible = state(false);
+    mount(Show({ when: visible, children: child }));
+
+    visible.value = true;
+    visible.value = false;
+    visible.value = true;
+    expect(log).toEqual(["mount", "unmount", "mount"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: For — keyed list rendering
+// ---------------------------------------------------------------------------
+describe("For — keyed list rendering", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  type Item = { id: string; label: string };
+
+  function renderItem(item: Item): Node {
+    return h("li", { key: item.id }, item.label);
+  }
+
+  it("renders initial array items", () => {
+    const items = state<Item[]>([
+      { id: "a", label: "Alpha" },
+      { id: "b", label: "Beta" },
+    ]);
+    const container = mount(For({ each: items, children: renderItem }));
+    const lis = container.querySelectorAll("li");
+    expect(lis.length).toBe(2);
+    expect(lis[0].textContent).toBe("Alpha");
+    expect(lis[1].textContent).toBe("Beta");
+  });
+
+  it("adds new items reactively", () => {
+    const items = state<Item[]>([{ id: "a", label: "Alpha" }]);
+    const container = mount(For({ each: items, children: renderItem }));
+    expect(container.querySelectorAll("li").length).toBe(1);
+
+    items.value = [
+      { id: "a", label: "Alpha" },
+      { id: "b", label: "Beta" },
+    ];
+    const lis = container.querySelectorAll("li");
+    expect(lis.length).toBe(2);
+    expect(lis[1].textContent).toBe("Beta");
+  });
+
+  it("removes deleted items reactively", () => {
+    const items = state<Item[]>([
+      { id: "a", label: "Alpha" },
+      { id: "b", label: "Beta" },
+    ]);
+    const container = mount(For({ each: items, children: renderItem }));
+    expect(container.querySelectorAll("li").length).toBe(2);
+
+    items.value = [{ id: "a", label: "Alpha" }];
+    const lis = container.querySelectorAll("li");
+    expect(lis.length).toBe(1);
+    expect(lis[0].textContent).toBe("Alpha");
+  });
+
+  it("does not re-create DOM nodes for unchanged items", () => {
+    const items = state<Item[]>([
+      { id: "a", label: "Alpha" },
+      { id: "b", label: "Beta" },
+    ]);
+    const container = mount(For({ each: items, children: renderItem }));
+    const [firstLi] = Array.from(container.querySelectorAll("li"));
+
+    // Add a third item — item "a" should keep the same DOM node.
+    items.value = [
+      { id: "a", label: "Alpha" },
+      { id: "b", label: "Beta" },
+      { id: "c", label: "Gamma" },
+    ];
+
+    const [newFirstLi] = Array.from(container.querySelectorAll("li"));
+    expect(newFirstLi).toBe(firstLi); // same node reference
+  });
+
+  it("reorders items without re-creating DOM nodes", () => {
+    const items = state<Item[]>([
+      { id: "a", label: "Alpha" },
+      { id: "b", label: "Beta" },
+      { id: "c", label: "Gamma" },
+    ]);
+    const container = mount(For({ each: items, children: renderItem }));
+    const [nodeA, nodeB, nodeC] = Array.from(container.querySelectorAll("li"));
+
+    // Reverse the order.
+    items.value = [
+      { id: "c", label: "Gamma" },
+      { id: "b", label: "Beta" },
+      { id: "a", label: "Alpha" },
+    ];
+
+    const [newFirst, newSecond, newThird] = Array.from(container.querySelectorAll("li"));
+    // Node identity preserved — DOM nodes were moved, not re-created.
+    expect(newFirst).toBe(nodeC);
+    expect(newSecond).toBe(nodeB);
+    expect(newThird).toBe(nodeA);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: Switch / Match — reactive case matching
+// ---------------------------------------------------------------------------
+describe("Switch — reactive case matching", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("renders first truthy Match case", () => {
+    const route = state("home");
+    const container = mount(
+      Switch({
+        children: [
+          Match({
+            when: { value: route.value === "home", subscribe: () => () => {} },
+            children: h("div", null, "Home"),
+          }),
+          Match({
+            when: { value: route.value === "about", subscribe: () => () => {} },
+            children: h("div", null, "About"),
+          }),
+        ],
+      }),
+    );
+    expect(container.textContent).toBe("Home");
+  });
+
+  it("does not render non-matching cases", () => {
+    const container = mount(
+      Switch({
+        children: [
+          Match({ when: false, children: h("div", null, "No") }),
+          Match({ when: true, children: h("div", null, "Yes") }),
+        ],
+      }),
+    );
+    expect(container.querySelectorAll("div").length).toBe(1);
+    expect(container.textContent).toBe("Yes");
+  });
+
+  it("switches to new case when condition changes", () => {
+    const tab = state<"a" | "b">("a");
+    const _isA = {
+      value: false as boolean,
+      subscribe: (cb: (v: boolean) => void) => {
+        return tab.subscribe((v) => cb(v === "a"));
+      },
+    };
+    const _isB = {
+      value: false as boolean,
+      subscribe: (cb: (v: boolean) => void) => {
+        return tab.subscribe((v) => cb(v === "b"));
+      },
+    };
+
+    // Use plain state() to drive Switch conditions
+    const showA = state(true);
+    const showB = state(false);
+    tab.subscribe((v) => {
+      showA.value = v === "a";
+      showB.value = v === "b";
+    });
+
+    const container = mount(
+      Switch({
+        children: [
+          Match({ when: showA, children: h("section", null, "Tab A") }),
+          Match({ when: showB, children: h("section", null, "Tab B") }),
+        ],
+      }),
+    );
+
+    expect(container.textContent).toBe("Tab A");
+
+    tab.value = "b";
+    expect(container.textContent).toBe("Tab B");
+  });
+
+  it("removes stale nodes when switching cases", () => {
+    const showFirst = state(true);
+    const showSecond = state(false);
+    showFirst.subscribe((v) => {
+      showSecond.value = !v;
+    });
+
+    const container = mount(
+      Switch({
+        children: [
+          Match({ when: showFirst, children: h("p", null, "First") }),
+          Match({ when: showSecond, children: h("p", null, "Second") }),
+        ],
+      }),
+    );
+
+    expect(container.querySelectorAll("p").length).toBe(1);
+    expect(container.textContent).toBe("First");
+
+    showFirst.value = false;
+
+    expect(container.querySelectorAll("p").length).toBe(1);
+    expect(container.textContent).toBe("Second");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: ErrorBoundary — error catching
+// ---------------------------------------------------------------------------
+describe("ErrorBoundary — error handling", () => {
+  // ErrorBoundary catches synchronous render errors — no browser mode required
+  // for the error catching itself, but we need DOM for element creation.
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("renders children normally when no error", () => {
+    const container = mount(
+      ErrorBoundary({
+        fallback: (err) => h("p", null, `Error: ${err.message}`),
+        children: () => h("div", null, "safe content"),
+      }),
+    );
+    expect(container.textContent).toBe("safe content");
+    expect(container.querySelector("p")).toBeNull();
+  });
+
+  it("renders fallback when children render function throws", () => {
+    const container = mount(
+      ErrorBoundary({
+        fallback: (err) => h("p", null, `Error: ${err.message}`),
+        children: () => {
+          throw new Error("render failed");
+          // unreachable
+          // biome-ignore lint/correctness/noUnreachable: intentional for test structure
+          return h("div", null);
+        },
+      }),
+    );
+    expect(container.querySelector("p")).not.toBeNull();
+    expect(container.textContent).toContain("render failed");
+    expect(container.querySelector("div")).toBeNull();
+  });
+
+  it("passes the thrown Error object to the fallback function", () => {
+    let caughtErr: Error | null = null;
+    mount(
+      ErrorBoundary({
+        fallback: (err) => {
+          caughtErr = err;
+          return h("span", null, "");
+        },
+        children: () => {
+          throw new Error("specific error");
+          // biome-ignore lint/correctness/noUnreachable: intentional for test structure
+          return h("div", null);
+        },
+      }),
+    );
+    expect(caughtErr).not.toBeNull();
+    expect((caughtErr as unknown as Error)?.message).toBe("specific error");
+  });
+
+  it("wraps non-Error throws in an Error object", () => {
+    let caughtErr: Error | null = null;
+    mount(
+      ErrorBoundary({
+        fallback: (err) => {
+          caughtErr = err;
+          return h("span", null, "");
+        },
+        children: () => {
+          // eslint-disable-next-line @typescript-eslint/only-throw-error
+          throw "string error";
+          // biome-ignore lint/correctness/noUnreachable: intentional for test structure
+          return h("div", null);
+        },
+      }),
+    );
+    expect(caughtErr).toBeInstanceOf(Error);
+    expect((caughtErr as unknown as Error)?.message).toBe("string error");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: conditional() — compiler runtime anchor pattern
+// ---------------------------------------------------------------------------
+describe("conditional — reactive anchor pattern", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("returns a Node containing a comment anchor", () => {
+    const cond = state(true);
+    const frag = conditional(cond, () => h("span", null, "hi"));
+    // The fragment contains at least one comment node (the anchor).
+    const container = mount(frag);
+    const comments = Array.from(container.childNodes).filter(
+      (n) => n.nodeType === Node.COMMENT_NODE,
+    );
+    expect(comments.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("inserts rendered node after anchor when condition is initially truthy", () => {
+    const container = mount(conditional(true, () => h("span", null, "visible")));
+    expect(container.querySelector("span")).not.toBeNull();
+    expect(container.textContent).toBe("visible");
+  });
+
+  it("does not insert node when condition is initially falsy", () => {
+    const container = mount(conditional(false, () => h("span", null, "hidden")));
+    expect(container.querySelector("span")).toBeNull();
+    expect(container.textContent).toBe("");
+  });
+
+  it("inserts node when condition signal changes from false to true", () => {
+    const cond = state(false);
+    const container = mount(conditional(cond, () => h("span", null, "now visible")));
+    expect(container.querySelector("span")).toBeNull();
+
+    cond.value = true;
+    expect(container.querySelector("span")).not.toBeNull();
+    expect(container.textContent).toBe("now visible");
+  });
+
+  it("removes node when condition signal changes from true to false", () => {
+    const cond = state(true);
+    const container = mount(conditional(cond, () => h("span", null, "content")));
+    expect(container.querySelector("span")).not.toBeNull();
+
+    cond.value = false;
+    expect(container.querySelector("span")).toBeNull();
+  });
+
+  it("handles ternary — shows then-branch or else-branch", () => {
+    const cond = state(true);
+    const container = mount(
+      conditional(
+        cond,
+        () => h("div", null, "then"),
+        () => h("div", null, "else"),
+      ),
+    );
+
+    expect(container.textContent).toBe("then");
+
+    cond.value = false;
+    expect(container.textContent).toBe("else");
+
+    cond.value = true;
+    expect(container.textContent).toBe("then");
+  });
+
+  it("parent element is not re-created — only anchor's sibling changes", () => {
+    const cond = state(true);
+    const frag = conditional(cond, () => h("span", null, "a"));
+    const container = mount(frag);
+
+    // Capture the anchor node identity.
+    const anchorNode = Array.from(container.childNodes).find(
+      (n) => n.nodeType === Node.COMMENT_NODE,
+    )!;
+
+    cond.value = false;
+    cond.value = true;
+
+    // The same comment anchor must still be in the container.
+    const anchorAfter = Array.from(container.childNodes).find(
+      (n) => n.nodeType === Node.COMMENT_NODE,
+    )!;
+    expect(anchorAfter).toBe(anchorNode);
+  });
+});

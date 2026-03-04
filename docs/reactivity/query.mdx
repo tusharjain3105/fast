@@ -1,0 +1,41 @@
+# query()
+
+The `query()` primitive is designed for asynchronous data fetching. It provides a reactive state that automatically handles loading, success, and error states.
+
+## Usage
+
+```ts
+import { query } from 'fast';
+
+const product = query(async () => {
+  const response = await fetch(`/api/products/${productId.value}`);
+  return response.json();
+});
+
+// Reacting to query state in JSX
+return (
+  <Show when={product.state === 'success'} fallback={<Skeleton />}>
+    <div>
+      <h1>{product.data.name}</h1>
+      <p>{product.data.description}</p>
+    </div>
+  </Show>
+);
+```
+
+## Core Elements
+
+- **`data`**: The result of the async function (type `T | null`).
+- **`error`**: Any error thrown during fetch (type `Error | null`).
+- **`loading`**: Boolean indicating if a fetch is in progress.
+- **`state`**: A union type: `'idle' | 'loading' | 'success' | 'error'`.
+- **`refetch()`**: Function to manually trigger a new fetch.
+- **`mutate(newData)`**: Optimistically update the query data.
+
+## Automatic Re-fetching
+
+`query()` automatically tracks reactive dependencies used inside its getter. If `productId.value` changes, `query()` will cancel any in-flight requests and start a new fetch for the updated ID.
+
+## Server-Side Rendering (SSR)
+
+During SSR, Fast awaits all `query()` instances synchronously and inlines the results directly into the HTML. This ensures the page is fully populated on first load without a client-side fetch waterfall.

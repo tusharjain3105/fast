@@ -1,0 +1,523 @@
+import type {
+  BinaryExpression,
+  BindingIdentifier,
+  CallExpression,
+  ConditionalExpression,
+  Expression,
+  IdentifierName,
+  IdentifierReference,
+  JSXExpressionContainer,
+  LogicalExpression,
+  MemberExpression,
+  Program,
+  SequenceExpression,
+  TemplateLiteral,
+  UnaryExpression,
+  VariableDeclarator,
+} from "@oxc-project/types";
+import MagicString from "magic-string";
+import { parseSync, Visitor } from "oxc-parser";
+
+// ---------------------------------------------------------------------------
+// AST helpers — reactive .value detection
+// ---------------------------------------------------------------------------
+
+// Returns true if node contains a .value member access (existing signal read).
+// Handles all expression forms that could contain a signal read.
+function containsValueAccess(node: Expression): boolean {
+  switch (node.type) {
+    case "MemberExpression": {
+      const m = node as MemberExpression;
+      if (
+        !m.computed &&
+        m.property.type === "Identifier" &&
+        (m.property as IdentifierName).name === "value"
+      ) {
+        return true;
+      }
+      return containsValueAccess(m.object as Expression);
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      const b = node as BinaryExpression | LogicalExpression;
+      return (
+        containsValueAccess(b.left as Expression) || containsValueAccess(b.right as Expression)
+      );
+    }
+
+    case "ConditionalExpression": {
+      const c = node as ConditionalExpression;
+      return (
+        containsValueAccess(c.test as Expression) ||
+        containsValueAccess(c.consequent as Expression) ||
+        containsValueAccess(c.alternate as Expression)
+      );
+    }
+
+    case "CallExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      const call = node as any;
+      return (
+        containsValueAccess(call.callee) ||
+        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        (call.arguments as any[]).some((a) => a.type !== "SpreadElement" && containsValueAccess(a))
+      );
+    }
+
+    case "UnaryExpression":
+    case "AwaitExpression":
+      return containsValueAccess((node as UnaryExpression).argument as Expression);
+
+    case "TemplateLiteral":
+      return ((node as TemplateLiteral).expressions as Expression[]).some(containsValueAccess);
+
+    case "SequenceExpression":
+      return ((node as SequenceExpression).expressions as Expression[]).some(containsValueAccess);
+
+    default:
+      return false;
+  }
+}
+
+// Returns true for JSX conditionals: {cond && <El/>} or {cond ? <A/> : <B/>}.
+// Does NOT match bare JSX elements ({<Show/>}) — control flow components manage
+// their own reactivity and must not be wrapped.
+function hasConditionalJSX(node: Expression): boolean {
+  switch (node.type) {
+    case "LogicalExpression": {
+      const right = (node as LogicalExpression).right as Expression;
+      return (
+        right.type === "JSXElement" || right.type === "JSXFragment" || hasConditionalJSX(right)
+      );
+    }
+
+    case "ConditionalExpression": {
+      const { consequent, alternate } = node as ConditionalExpression;
+      return (
+        consequent.type === "JSXElement" ||
+        consequent.type === "JSXFragment" ||
+        hasConditionalJSX(consequent as Expression) ||
+        alternate.type === "JSXElement" ||
+        alternate.type === "JSXFragment" ||
+        hasConditionalJSX(alternate as Expression)
+      );
+    }
+
+    default:
+      return false;
+  }
+}
+
+function isStaticLiteral(node: Expression): boolean {
+  return node.type === "Literal";
+}
+
+function isComputeCall(node: Expression): boolean {
+  if (node.type !== "CallExpression") return false;
+  const callee = (node as CallExpression).callee;
+  return callee?.type === "Identifier" && (callee as IdentifierReference).name === "compute";
+}
+
+// ---------------------------------------------------------------------------
+// AST helpers — bare reactive identifier detection and rewriting
+// ---------------------------------------------------------------------------
+
+// Pass 1: collect names of variables declared as state() or compute().
+// e.g. `const name = state("John")` → "name" is reactive.
+function collectReactiveIdentifiers(program: Program): Set<string> {
+  const ids = new Set<string>();
+
+  const visitor = new Visitor({
+    VariableDeclarator(node: VariableDeclarator) {
+      if (
+        node.id?.type === "Identifier" &&
+        node.init?.type === "CallExpression" &&
+        (node.init as CallExpression).callee?.type === "Identifier" &&
+        (((node.init as CallExpression).callee as IdentifierReference).name === "state" ||
+          ((node.init as CallExpression).callee as IdentifierReference).name === "compute")
+      ) {
+        ids.add((node.id as BindingIdentifier).name);
+      }
+    },
+  });
+
+  visitor.visit(program);
+  return ids;
+}
+
+// Returns true if the expression contains a bare reactive identifier (one that
+// does NOT already have .value appended). Skips over foo.value MemberExpressions
+// to avoid matching the object of an already-correct access.
+function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean {
+  if (!ids.size) return false;
+
+  switch (node.type) {
+    case "Identifier":
+      return ids.has((node as IdentifierReference).name);
+
+    case "MemberExpression": {
+      const m = node as MemberExpression;
+      // foo.value — already a reactive read, don't recurse into object
+      if (
+        !m.computed &&
+        m.property?.type === "Identifier" &&
+        (m.property as IdentifierName).name === "value"
+      ) {
+        return false;
+      }
+      return containsReactiveIdentifier(m.object as Expression, ids);
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      const b = node as BinaryExpression | LogicalExpression;
+      return (
+        containsReactiveIdentifier(b.left as Expression, ids) ||
+        containsReactiveIdentifier(b.right as Expression, ids)
+      );
+    }
+
+    case "ConditionalExpression": {
+      const c = node as ConditionalExpression;
+      return (
+        containsReactiveIdentifier(c.test as Expression, ids) ||
+        containsReactiveIdentifier(c.consequent as Expression, ids) ||
+        containsReactiveIdentifier(c.alternate as Expression, ids)
+      );
+    }
+
+    case "TemplateLiteral":
+      return ((node as TemplateLiteral).expressions as Expression[]).some((e) =>
+        containsReactiveIdentifier(e, ids),
+      );
+
+    case "CallExpression": {
+      const call = node as CallExpression;
+      // Recurse into the callee — covers {name.toUpperCase()} where name is
+      // reactive (callee MemberExpression has name as its object) and into
+      // all arguments — covers {fn(name)} where name is a reactive arg.
+      return (
+        containsReactiveIdentifier(call.callee, ids) ||
+        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        (call.arguments as any[]).some(
+          (a) => a.type !== "SpreadElement" && containsReactiveIdentifier(a, ids),
+        )
+      );
+    }
+
+    default:
+      return false;
+  }
+}
+
+// Append .value to every bare reactive identifier found in the expression tree,
+// skipping any that are already the object of a foo.value MemberExpression.
+function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: MagicString): void {
+  if (!ids.size) return;
+
+  switch (node.type) {
+    case "Identifier": {
+      if (ids.has((node as IdentifierReference).name)) {
+        s.appendRight(node.end, ".value");
+      }
+      break;
+    }
+
+    case "MemberExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      const m = node as any;
+      // foo.value — already correct, stop recursing into the object to avoid
+      // producing foo.value.value.
+      if (!m.computed && m.property?.type === "Identifier" && m.property.name === "value") {
+        return;
+      }
+      rewriteReactiveIdentifiers(m.object, ids, s);
+      break;
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      const b = node as any;
+      rewriteReactiveIdentifiers(b.left, ids, s);
+      rewriteReactiveIdentifiers(b.right, ids, s);
+      break;
+    }
+
+    case "ConditionalExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      const c = node as any;
+      rewriteReactiveIdentifiers(c.test, ids, s);
+      rewriteReactiveIdentifiers(c.consequent, ids, s);
+      rewriteReactiveIdentifiers(c.alternate, ids, s);
+      break;
+    }
+
+    case "TemplateLiteral": {
+      for (const expr of (node as TemplateLiteral).expressions as Expression[]) {
+        rewriteReactiveIdentifiers(expr, ids, s);
+      }
+      break;
+    }
+
+    case "CallExpression": {
+      // Don't rewrite inside an existing compute(() => ...) call
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      const call = node as any;
+      if (call.callee?.type === "Identifier" && call.callee.name === "compute") return;
+      // Recurse into the callee to handle {name.toUpperCase()} →
+      // name.value.toUpperCase(). The MemberExpression handler inserts .value
+      // before the method name by appending to the object identifier.
+      rewriteReactiveIdentifiers(call.callee, ids, s);
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      for (const arg of call.arguments as any[]) {
+        if (arg.type !== "SpreadElement") rewriteReactiveIdentifiers(arg, ids, s);
+      }
+      break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+export interface TransformResult {
+  /** Source with reactive JSX expressions wrapped in compute(() => ...) */
+  code: string;
+  /** True if at least one compute() wrap was added */
+  hasComputeWraps: boolean;
+  /** True if at least one event prop was routed to registerEvent / registerLifecycle */
+  hasEventRouting: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Task 5: event prop routing — lifecycle vs delegation differentiation
+// ---------------------------------------------------------------------------
+
+// Compile-time set of lifecycle event names (after "on" prefix is stripped and
+// lowercased). Lifecycle events are routed to registerLifecycle(); all other
+// onX props are routed to registerEvent() (delegation).
+export const LIFECYCLE_EVENT_NAMES = new Set(["mount", "unmount", "render", "beforerender"]);
+
+// Compile-time set of synthetic event names (after "on" prefix strip and
+// lowercase). Synthetic events are routed to their specific registration
+// functions (registerValueChange, registerClickOutside, etc.).
+export const SYNTHETIC_EVENT_NAMES = new Map<string, string>([
+  ["valuechange", "registerValueChange"],
+  ["debouncedchange", "registerDebouncedChange"],
+  ["clickoutside", "registerClickOutside"],
+  ["visible", "registerVisible"],
+  ["hidden", "registerHidden"],
+  ["resize", "registerResize"],
+  ["focuswithin", "registerFocusWithin"],
+  ["blurwithin", "registerBlurWithin"],
+]);
+
+// Inspect the characters immediately before a JSX element's start position to
+// determine whether it is a direct JSX child (i.e., not already inside a
+// {…} expression container). Direct JSX children require an extra {…} wrapper
+// so the IIFE expression is valid JSX.
+function isDirectJSXChild(nodeStart: number, source: string): boolean {
+  let i = nodeStart - 1;
+  while (i >= 0 && /\s/.test(source[i])) i--;
+  if (i < 0) return false;
+  // '>' means we follow a parent's opening tag or a previous sibling's closing tag.
+  return source[i] === ">";
+}
+
+// Extract event JSXAttributes from an opening element.
+// Returns descriptors for every onX prop whose value is an expression.
+// Supports modifier syntax: onDebouncedChange:300 → eventType "debouncedchange", modifier "300"
+function extractEventAttributes(
+  // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+  openingEl: any,
+  source: string,
+): Array<{
+  start: number;
+  end: number;
+  lifecycle: boolean;
+  synthetic: string | null; // registration function name, or null
+  eventType: string;
+  modifier: string | null; // e.g. "300" for onDebouncedChange:300
+  valueText: string;
+}> {
+  const result = [];
+  for (const attr of openingEl.attributes ?? []) {
+    if (attr.type !== "JSXAttribute") continue;
+
+    // Handle both regular names and namespaced names (modifier syntax).
+    // oxc-parser represents onFoo:300 as a JSXNamespacedName with
+    // namespace="onFoo" and name="300".
+    // Note: Due to oxc-parser's strictness, numeric modifiers are pre-processed
+    // from :300 to _300, turning them into JSXIdentifiers.
+    let name = "";
+    let modifier: string | null = null;
+
+    if (attr.name?.type === "JSXNamespacedName") {
+      // onDebouncedChange:300 → namespace = "onDebouncedChange", name = "300"
+      name = attr.name.namespace?.name ?? "";
+      modifier = attr.name.name?.name ?? null;
+    } else {
+      name = attr.name?.name ?? "";
+      // Handle the pre-processed _300 modifier pattern in JSXIdentifiers.
+      const match = name.match(/^(on[A-Z][a-zA-Z]*)_(\d+)$/);
+      if (match) {
+        name = match[1];
+        modifier = match[2];
+      }
+    }
+
+    if (!name.startsWith("on") || name.length <= 2) continue;
+    // Only process expression-container values — skip booleans and strings.
+    if (attr.value?.type !== "JSXExpressionContainer") continue;
+    const expr = attr.value.expression;
+    if (!expr || expr.type === "JSXEmptyExpression") continue;
+
+    const eventType = name.slice(2).toLowerCase();
+    result.push({
+      start: attr.start as number,
+      end: attr.end as number,
+      lifecycle: LIFECYCLE_EVENT_NAMES.has(eventType),
+      synthetic: SYNTHETIC_EVENT_NAMES.get(eventType) ?? null,
+      eventType,
+      modifier,
+      valueText: source.slice(expr.start as number, expr.end as number),
+    });
+  }
+  return result;
+}
+
+// transform(filename, source) — source-to-source transform for TSX files.
+//
+// Three-pass approach:
+//   Pass 1 — collect identifiers assigned from state() or compute() calls.
+//   Pass 2 — route JSX event props to registerEvent() / registerLifecycle().
+//             Each JSX element with onX props is wrapped in an IIFE that calls
+//             the appropriate registration function on the returned element:
+//               <div onMount={f} onClick={g}> becomes
+//               ((__el) => (registerLifecycle(__el,"mount",f),
+//                           registerEvent(__el,"click",g), __el))(h("div",…))
+//   Pass 3 — visit JSXExpressionContainers and wrap reactive reads in compute().
+//
+//   Existing rules (.value access / JSX conditionals):
+//     {signal.value}              → {compute(() => signal.value)}
+//     {a.b.c.value + 1}          → {compute(() => a.b.c.value + 1)}
+//     {visible && <El/>}         → {compute(() => visible && <El/>)}
+//     {ok ? <A/> : <B/>}         → {compute(() => ok ? <A/> : <B/>)}
+//
+//   New rule (bare reactive identifiers):
+//     const name = state("John")
+//     {name}                      → {compute(() => name.value)}
+//     {first + " " + last}        → {compute(() => first.value + " " + last.value)}
+//
+//   Unchanged:
+//     {"static"} / {42}           — literal, not wrapped
+//     {items.length}              — no .value, not reactive, not wrapped
+//     {compute(() => ...)}        — already wrapped, skipped
+//     {<Show/>}                   — control flow component, not wrapped
+export function transform(filename: string, source: string): TransformResult {
+  // Pre-process numeric modifiers: :300 -> _300.
+  // oxc-parser (standard JSX) does not allow numeric modifiers after a colon.
+  // Replacing with underscore keeps string length identical, so AST offsets
+  // match the original 'source' used by MagicString.
+  const preProcessed = source.replace(/:(\d+)(?=[=\s>])/g, "_$1");
+  const { program, errors } = parseSync(filename, preProcessed, {
+    sourceType: "module",
+    lang: "tsx",
+  });
+
+  if (errors.length > 0) {
+    const msg = errors.map((e) => e.message).join("; ");
+    throw new Error(`Parse errors in ${filename}: ${msg}`);
+  }
+
+  // Pass 1 — discover reactive identifiers in this file
+  const reactiveIds = collectReactiveIdentifiers(program);
+
+  const s = new MagicString(source);
+  let hasComputeWraps = false;
+  let hasEventRouting = false;
+
+  // Pass 2 — event prop routing (Task 5)
+  // Visit every JSX element; for those with onX props, extract the handlers,
+  // remove them from the attribute list, and wrap the element in an IIFE that
+  // calls registerEvent() or registerLifecycle() on the returned DOM node.
+  const eventVisitor = new Visitor({
+    // biome-ignore lint/suspicious/noExplicitAny: Visitor pattern
+    JSXElement(node: any) {
+      const eventAttrs = extractEventAttributes(node.openingElement, source);
+      if (eventAttrs.length === 0) return;
+
+      // Build the registration call list.
+      const calls = eventAttrs
+        .map((a) => {
+          if (a.lifecycle) {
+            return `registerLifecycle(__el, "${a.eventType}", ${a.valueText})`;
+          }
+          if (a.synthetic) {
+            // Synthetic events use their specific registration function.
+            // If a modifier is present (e.g. delay for debounce), pass it as
+            // an extra numeric argument.
+            const args = [`__el`, a.valueText];
+            if (a.modifier !== null) args.push(a.modifier);
+            return `${a.synthetic}(${args.join(", ")})`;
+          }
+          return `registerEvent(__el, "${a.eventType}", ${a.valueText})`;
+        })
+        .join(", ");
+
+      // Remove each event attribute from the source (surrounding whitespace is
+      // harmless and keeps positions stable for other MagicString edits).
+      for (const attr of eventAttrs) {
+        s.remove(attr.start, attr.end);
+      }
+
+      // Wrap the JSX element in an IIFE so the registration calls operate on
+      // the concrete DOM node returned by h(). When the element appears as a
+      // direct JSX child (i.e., not already inside a {…} expression container)
+      // we add the outer braces to produce a valid JSX expression container.
+      const directChild = isDirectJSXChild(node.start as number, source);
+      const open = `${directChild ? "{" : ""}((__el) => (${calls}, __el))(`;
+      const close = `)${directChild ? "}" : ""}`;
+
+      s.prependLeft(node.start as number, open);
+      s.appendRight(node.end as number, close);
+      hasEventRouting = true;
+    },
+  });
+
+  eventVisitor.visit(program);
+
+  // Pass 3 — transform JSX expression containers (reactive wrapping)
+  const visitor = new Visitor({
+    JSXExpressionContainer(node: JSXExpressionContainer) {
+      const expr = node.expression;
+
+      if (expr.type === "JSXEmptyExpression") return;
+      if (isComputeCall(expr as Expression)) return;
+      if (isStaticLiteral(expr as Expression)) return;
+
+      const hasDotValue = containsValueAccess(expr as Expression);
+      const hasCondJSX = hasConditionalJSX(expr as Expression);
+      const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
+
+      if (!hasDotValue && !hasCondJSX && !hasBareReactive) return;
+
+      // Rewrite bare reactive identifiers before wrapping — appends .value to
+      // each occurrence that does not already have .value.
+      if (hasBareReactive) {
+        rewriteReactiveIdentifiers(expr as Expression, reactiveIds, s);
+      }
+
+      s.prependLeft(expr.start, "compute(() => ");
+      s.appendRight(expr.end, ")");
+      hasComputeWraps = true;
+    },
+  });
+
+  visitor.visit(program);
+
+  return { code: s.toString(), hasComputeWraps, hasEventRouting };
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement <Outlet> as reactive component — watches Fast.url, renders matched page/sublayout for current route depth",
+    "steps": [
+      "Step 1: Implement Outlet component accepting an optional depth prop (default 0); subscribe to Fast.url.pathname internally",
+      "Step 2: On each pathname change, call matchRoute(pathname) and resolve the component at the given depth level from the matched route",
+      "Step 3: Mount the resolved component into the Outlet's DOM position; on change, unmount previous and mount new component",
+      "Step 4: Write tests confirming Outlet swaps page component when pathname changes between two routes with the same layout",
+      "Step 5: Verify Outlet inserts no wrapper element — matched page DOM is a direct sibling of surrounding content"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement layout persistence — RootLayout stays mounted across all child routes, SubLayout stays mounted within its group",
+    "steps": [
+      "Step 1: Track currently active layout at each depth level; only unmount and replace layout when the matched layout component identity changes",
+      "Step 2: For navigation within the same layout group, skip layout remount — only Outlet's inner content changes",
+      "Step 3: Fire layout onMount only on first mount, not on child page navigation within the same layout",
+      "Step 4: Write tests confirming RootLayout's onMount fires once across multiple page navigations",
+      "Step 5: Verify that navigating from a route under DashboardLayout to one under RootLayout-only triggers DashboardLayout onUnmount"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement three navigation scenarios: same-route param change, same-layout page change, different layout full subtree swap",
+    "steps": [
+      "Step 1: Scenario 1 — param change (/users/1 → /users/2): detect that matched route config is identical, update only Fast.url.params signal without remounting page",
+      "Step 2: Scenario 2 — same-layout page change (/about → /contact): detect same layout but different page component, call Outlet swap (unmount /about, mount /contact)",
+      "Step 3: Scenario 3 — different layout: detect layout component identity changed, unmount entire old layout subtree, mount new layout with its Outlet",
+      "Step 4: Write tests for all three scenarios confirming correct component mount/unmount call counts",
+      "Step 5: Verify scenario 1 produces zero DOM node creations/deletions — only text node or attribute updates via signal bindings"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement <a> tag compiler interception — prevent default, update Fast.url.href, handle prefetch/priority/match/data-active attributes",
+    "steps": [
+      "Step 1: Compiler detects <a href=\"...\"> with a static same-origin href and emits a click handler that calls navigate(href) and preventDefault",
+      "Step 2: prefetch attribute — emit onMouseEnter handler that calls prefetchRoute(href) to preload the page module",
+      "Step 3: priority attribute — emit a call to prefetchRoute(href) immediately on page load (not hover-triggered)",
+      "Step 4: data-active=\"cls\" attribute — emit compute(() => Fast.url.pathname === href ? 'cls' : '') applied to the element's className",
+      "Step 5: Write tests confirming clicking an intercepted <a> does not trigger a full page reload and Fast.url.href updates to the target href"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement ProgressBar integration — Fast.url.pending reactive state available in layout for top-bar loading indicator",
+    "steps": [
+      "Step 1: Confirm Fast.url.pending is a reactive store field accessible inside any layout component without additional setup",
+      "Step 2: Implement a built-in <ProgressBar> component that subscribes to Fast.url.pending and shows/hides a top bar accordingly",
+      "Step 3: <ProgressBar> animates to 70% width while pending, then to 100% and fades out when pending becomes false",
+      "Step 4: Write tests confirming ProgressBar renders the bar element when Fast.url.pending is true and removes it when false",
+      "Step 5: Verify ProgressBar can be optionally included in RootLayout without being required — Fast.url.pending remains reactive regardless"
+    ],
+    "passes": true
+  }
+]

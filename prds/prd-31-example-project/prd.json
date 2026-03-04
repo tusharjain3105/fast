@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Bootstrap packages/example workspace package with @fast/core dependency",
+    "steps": [
+      "Step 1: Create packages/example/package.json with name @fast/example, type module, bun start script pointing to src/index.ts",
+      "Step 2: Add @fast/core as a workspace dependency",
+      "Step 3: Create packages/example/src/index.ts that imports from @fast/core and prints a startup banner",
+      "Step 4: Verify bun run packages/example/src/index.ts exits 0 without errors",
+      "Step 5: Add @fast/example to the root workspace packages list"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Add counter demo exercising state() read/write and batch()",
+    "steps": [
+      "Step 1: Create packages/example/src/demos/counter.ts — state(0) counter with increment/decrement helpers",
+      "Step 2: Use withTracking() to log the counter value whenever it changes",
+      "Step 3: Demonstrate batch() — three increments inside batch() produce one log line",
+      "Step 4: Import and call runCounterDemo() from index.ts",
+      "Step 5: Verify output shows correct values and exactly one batch notification"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Add user-profile demo exercising store() deep reactivity",
+    "steps": [
+      "Step 1: Create packages/example/src/demos/user-profile.ts — store({ name: { first, last }, address: { city, zip } })",
+      "Step 2: Set up withTracking() observers for name.first, name.last, and address.city independently",
+      "Step 3: Mutate each property individually and log which observers fired",
+      "Step 4: Verify that mutating address.city does not fire the name.first observer",
+      "Step 5: Import and call runUserProfileDemo() from index.ts"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Add todo-list demo exercising store() array tracking",
+    "steps": [
+      "Step 1: Create packages/example/src/demos/todo-list.ts — store(['buy milk', 'write tests'])",
+      "Step 2: Track list.length with withTracking() and log on change",
+      "Step 3: Demonstrate push(), pop(), and index assignment — log which observers fire",
+      "Step 4: Verify list[0] = 'x' does not trigger the length observer",
+      "Step 5: Import and call runTodoListDemo() from index.ts"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Ensure example output is deterministic and readable as a manual verification log",
+    "steps": [
+      "Step 1: Each demo prefixes its log output with the demo name (e.g. [counter], [user-profile])",
+      "Step 2: Each log line states what action was taken and what the expected outcome is",
+      "Step 3: Use console.assert() to validate outcomes — failed assertions crash with a clear message",
+      "Step 4: Running bun run packages/example/src/index.ts prints a PASS/FAIL summary line per demo",
+      "Step 5: Add a README.md to packages/example explaining how to run and what to expect"
+    ],
+    "passes": true
+  }
+]

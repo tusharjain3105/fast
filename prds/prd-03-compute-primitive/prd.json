@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement compute() factory with lazy evaluation — only runs getter on first read or after dependency invalidation",
+    "steps": [
+      "Step 1: Create compute() function accepting a synchronous getter of generic type () => T",
+      "Step 2: Store getter result in an internal cache; mark cache as stale initially (never-evaluated)",
+      "Step 3: .value getter checks stale flag — if stale, run getter and cache result; if fresh, return cache",
+      "Step 4: Write unit tests verifying getter is not called on creation, called once on first .value read, and not called again on second .value read",
+      "Step 5: Verify getter is re-called after a dependency changes, and not called again until the next dependency change"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement memoization — cache result, only recompute when a tracked dependency changes",
+    "steps": [
+      "Step 1: Maintain an internal Set of dependency state/store signals registered during getter execution",
+      "Step 2: Subscribe to each dependency internally; when any dep fires, mark cache as stale",
+      "Step 3: Clear and re-collect deps on each re-evaluation so removed deps are unsubscribed",
+      "Step 4: Write tests verifying that N dependency writes between two reads cause only one re-evaluation",
+      "Step 5: Verify that writing to a non-dependency signal does not invalidate the cache"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement dependency auto-tracking — push compute onto tracking stack before running getter, pop after",
+    "steps": [
+      "Step 1: Reuse the module-level active computation stack from PRD-01",
+      "Step 2: Before running getter, push the current compute instance onto the stack",
+      "Step 3: After getter completes (or throws), always pop the stack in a finally block",
+      "Step 4: Write tests confirming that state() reads inside the getter register the compute as a subscriber",
+      "Step 5: Verify that state() reads outside the getter (e.g., in event handlers) do not register spurious dependencies"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement compute().subscribe() for external watchers — notify when computed value changes",
+    "steps": [
+      "Step 1: subscribe(cb) registers an external callback; return an unsubscribe function",
+      "Step 2: When cache is invalidated, re-evaluate getter immediately if subscribers exist, then notify all subscribers with new value",
+      "Step 3: Skip notification if new computed value is strictly equal to previous value (===)",
+      "Step 4: Write tests confirming subscriber fires exactly once when a dep changes and value differs",
+      "Step 5: Verify subscriber does not fire if new computed value equals previous value after dep change"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Handle nested compute() — inner compute tracks its own deps independently from outer",
+    "steps": [
+      "Step 1: Confirm stack-based tracking context naturally supports nesting — inner compute pushes on top of outer",
+      "Step 2: Inner compute's dep registrations only go to the inner instance; outer does not adopt inner deps",
+      "Step 3: Inner compute invalidation does not cascade to outer unless outer reads inner.value inside its own getter",
+      "Step 4: Write tests with outer compute reading inner compute's .value — verify only outer re-evaluates when inner changes",
+      "Step 5: Write tests with two sibling compute() instances confirming their dependency sets are fully isolated"
+    ],
+    "passes": true
+  }
+]

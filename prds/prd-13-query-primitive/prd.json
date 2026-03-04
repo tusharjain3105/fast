@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement query() factory — accepts async getter, auto-tracks dependencies via tracking context, returns store() with { data, loading, error, state }",
+    "steps": [
+      "Step 1: Implement query(getter) — push query instance onto tracking stack, call getter() to collect deps, pop stack",
+      "Step 2: Return a store() with fields: data (T | null), loading (bool), error (Error | null), state ('idle' | 'loading' | 'success' | 'error')",
+      "Step 3: On first execution, set loading: true, state: 'loading', await getter, then update store with result or error",
+      "Step 4: Subscribe to all collected deps; re-run getter when any dep changes",
+      "Step 5: Write tests confirming initial state is 'loading', transitions to 'success' with correct data on resolution, and to 'error' with Error object on rejection"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement discriminated union types: idle | loading | error states with correct data/error nullability",
+    "steps": [
+      "Step 1: Define QueryState<T> as a discriminated union type: { state: 'idle' } | { state: 'loading', data: T | null } | { state: 'success', data: T, error: null } | { state: 'error', data: null, error: Error }",
+      "Step 2: Ensure TypeScript narrows correctly — after checking state === 'success', data is typed as T (not T | null)",
+      "Step 3: Initial state before first run is 'idle' with data: null, error: null",
+      "Step 4: Write TypeScript type tests confirming narrowing works correctly for each state variant",
+      "Step 5: Verify that accessing .data without state check produces T | null in TypeScript — no unsafe non-null assertion needed"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement stale-while-revalidate — keep previous data visible (state: loading, data: T) when deps change and re-fetch begins",
+    "steps": [
+      "Step 1: When a dep changes and re-fetch begins, set state: 'loading' but retain current data value (do not reset to null)",
+      "Step 2: Only clear data to null if there was no previous successful data (first-ever fetch or previous fetch errored)",
+      "Step 3: On re-fetch success, update data and set state: 'success'; on error, set state: 'error' but retain last good data in a separate lastData field",
+      "Step 4: Write tests confirming data remains non-null during re-fetch after a first successful load",
+      "Step 5: Verify that UI built on top of query() can differentiate 'loading with stale data' from 'loading with no data' using state + data nullability"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement AbortController cancellation — abort in-flight fetch when reactive dependency changes before response arrives",
+    "steps": [
+      "Step 1: Create a new AbortController before each getter invocation; pass controller.signal to the getter",
+      "Step 2: When a dep changes while a fetch is in-flight, call controller.abort() on the previous controller before starting the new fetch",
+      "Step 3: If the getter throws an AbortError (from aborted fetch), ignore it — do not update error state",
+      "Step 4: Write tests with a slow async getter confirming that aborting mid-flight does not set state: 'error'",
+      "Step 5: Verify that the resolved data from an aborted fetch is never applied to the store — only the latest fetch's result matters"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement refetch() for manual trigger and mutate(data) for optimistic updates with auto-revert on error",
+    "steps": [
+      "Step 1: Implement refetch() — re-run the getter with current dep values, applying the same loading/success/error state transitions",
+      "Step 2: refetch() creates a new AbortController, cancelling any in-flight request before starting",
+      "Step 3: Implement mutate(newData) — immediately set data: newData, state: 'success'; store the previous data value",
+      "Step 4: After mutate(), trigger a background refetch; if refetch errors, revert data to the pre-mutate value and set state: 'error'",
+      "Step 5: Write tests confirming mutate() updates data immediately and reverts on subsequent refetch failure"
+    ],
+    "passes": true
+  }
+]

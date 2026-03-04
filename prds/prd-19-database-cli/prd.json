@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement bun fast db:push — introspect current schema, diff against database, apply changes directly without migration files; dev-only",
+    "steps": [
+      "Step 1: Register 'db:push' subcommand in the Fast CLI command router",
+      "Step 2: Load db/index.ts, extract the Drizzle instance, and run drizzle-kit push programmatically",
+      "Step 3: Guard against production execution: check NODE_ENV and throw a CLIError with an actionable message if 'production'",
+      "Step 4: Print a diff summary of schema changes before applying and prompt for confirmation in interactive terminals",
+      "Step 5: Write a CLI integration test using a temp SQLite file, asserting table creation after db:push"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bun fast db:migrate — generate migration SQL files from schema diff, apply pending migrations in order, record in migrations table",
+    "steps": [
+      "Step 1: Register 'db:migrate' subcommand and invoke drizzle-kit generate to produce SQL migration files in db/migrations/",
+      "Step 2: Ensure the _migrations tracking table exists, creating it if absent",
+      "Step 3: Read all .sql files from db/migrations/, filter to those not recorded in _migrations, sort lexicographically",
+      "Step 4: Apply each pending migration in order within a transaction; record filename and applied_at timestamp in _migrations on success",
+      "Step 5: Write tests asserting pending migrations are applied in order and already-applied migrations are skipped on re-run"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bun fast db:rollback — revert the last applied migration, update migrations table",
+    "steps": [
+      "Step 1: Register 'db:rollback' subcommand and query _migrations for the most recently applied migration",
+      "Step 2: Locate the corresponding down migration SQL (same filename with .down.sql suffix or embedded rollback block)",
+      "Step 3: Execute the rollback SQL within a transaction and delete the row from _migrations on success",
+      "Step 4: Exit with code 1 and a clear message if no migrations are recorded in _migrations",
+      "Step 5: Write a test that applies two migrations then rolls back one, asserting only the latest is removed from _migrations"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bun fast db:seed — discover and run db/seed.ts file; support --reset flag to clear tables before seeding",
+    "steps": [
+      "Step 1: Register 'db:seed' subcommand, resolve db/seed.ts relative to the project root, and exit with code 1 if not found",
+      "Step 2: When --reset flag is present, truncate all user-defined tables in reverse dependency order before seeding",
+      "Step 3: Import and execute the default export function from db/seed.ts, passing the db instance",
+      "Step 4: Log seed completion with row counts per table if the seed function returns them",
+      "Step 5: Write tests asserting --reset clears existing rows and seed populates expected data in a fixture SQLite database"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bun fast db:studio — launch Drizzle Studio on a separate port, open browser automatically",
+    "steps": [
+      "Step 1: Register 'db:studio' subcommand with an optional --port flag defaulting to 4983",
+      "Step 2: Call drizzle-kit studio programmatically, passing the resolved db configuration and target port",
+      "Step 3: Open the browser to the Studio URL using Bun.spawn(['open', url]) on macOS or the appropriate command on Linux/Windows",
+      "Step 4: Print the Studio URL to stdout and keep the process alive until Ctrl+C",
+      "Step 5: Write a test asserting the subcommand resolves config from db/index.ts and passes the correct port to drizzle-kit studio"
+    ],
+    "passes": false
+  }
+]

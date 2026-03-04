@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement config-based route registration — array of { path, page, layout, guard, render } objects",
+    "steps": [
+      "Step 1: Define RouteConfig TypeScript type: { path: string, page: Component, layout?: Component, guard?: GuardFn, render?: RenderMode, revalidate?: number }",
+      "Step 2: Implement registerRoutes(routes: RouteConfig[]) — validates all paths, compiles each path pattern to a RegExp with named groups",
+      "Step 3: Implement matchRoute(pathname) — iterates registered routes, returns first match with extracted params",
+      "Step 4: Write tests confirming matchRoute('/users/42') against route '/users/:id' returns { route, params: { id: '42' } }",
+      "Step 5: Verify that route ordering is respected — first matching route wins, catch-all routes must be registered last"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement file-based route discovery — scan pages/ directory, map file structure to route config automatically",
+    "steps": [
+      "Step 1: Implement scanPages(dir) build-time function — recursively read pages/ directory, collect all .tsx/.jsx files",
+      "Step 2: Map each file path to a route path: strip pages/ prefix, strip file extension, convert index to /",
+      "Step 3: Detect _layout.tsx files and associate them with their sibling and descendant routes as the layout field",
+      "Step 4: Write tests with a mock file tree confirming correct route path generation for index, named, and nested files",
+      "Step 5: Verify _layout.tsx at pages/users/_layout.tsx is only applied to routes under /users/ and not to /about"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement dynamic param conversion — [id] → :id, [...slug] → wildcard, nested folders → nested routes",
+    "steps": [
+      "Step 1: Implement convertSegment(segment) — '[id]' → ':id', '[...slug]' → '*', plain segments pass through unchanged",
+      "Step 2: Apply convertSegment to each path segment during scanPages and config compilation",
+      "Step 3: Catch-all '[...slug]' segments must be the last segment in the path; emit a build warning if not",
+      "Step 4: Write tests confirming 'pages/users/[id]/posts/[postId].tsx' generates path '/users/:id/posts/:postId'",
+      "Step 5: Verify '[...slug]' generates a wildcard pattern that captures all remaining segments as an array in Fast.url.params.slug"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement route guards — async function receiving context, returning redirect() cancels navigation",
+    "steps": [
+      "Step 1: Define GuardContext type: { pathname, params, query, session, request } and GuardFn: (ctx: GuardContext) => Promise<void | RedirectResult>",
+      "Step 2: Implement redirect(url) helper — returns a typed RedirectResult object, not a thrown error",
+      "Step 3: Run guard before rendering: on server, call guard with request context; on client, call guard during navigate() resolution",
+      "Step 4: If guard returns a RedirectResult, abort current navigation and navigate to the redirect URL instead",
+      "Step 5: Write tests confirming an unauthenticated guard redirects to '/login' and the original page is never rendered"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement Elysia adapter — register all Fast routes into Elysia at startup via async plugin",
+    "steps": [
+      "Step 1: Implement fastElysiaPlugin(routes) as an Elysia plugin — iterate routes and call app.get(route.path, handler) for each",
+      "Step 2: Each route handler calls the Fast SSR pipeline to render the matched page to HTML and returns the response",
+      "Step 3: Static ('static') routes serve pre-built HTML files from the output directory instead of rendering",
+      "Step 4: Attach a wildcard catch-all route at lowest priority for client-side routing fallback (SPA mode)",
+      "Step 5: Write an integration test confirming the Elysia app responds to GET /users/42 with HTML containing the UserPage render output"
+    ],
+    "passes": true
+  }
+]

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement <Portal to=\"body|selector|DOMRef\"> — renders children into target DOM node, default target is document.body",
+    "steps": [
+      "Step 1: Implement Portal component accepting optional to prop (string selector, named target, or DOMRef); default target is document.body",
+      "Step 2: At mount time, resolve target: no to → document.body; string starting with '#' or '.' → document.querySelector(to); plain string → PortalTarget lookup",
+      "Step 3: Render children and append their DOM nodes to the resolved target; leave a comment anchor node at the logical position",
+      "Step 4: Write tests confirming children DOM nodes appear under document.body (not the logical parent) when Portal has no to prop",
+      "Step 5: Verify that if the target selector resolves to null, Portal throws an error catchable by ErrorBoundary"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement <PortalTarget name=\"string\"> — declares a named DOM slot; <Portal to=\"modals\"> renders into matching PortalTarget",
+    "steps": [
+      "Step 1: Implement PortalTarget component accepting name prop; render a sentinel DOM element (e.g., empty div) and register name → element in a module-level registry",
+      "Step 2: Portal to prop matching a plain string (not a selector) looks up the registry to find the PortalTarget element",
+      "Step 3: On PortalTarget unmount, deregister from registry; any Portal targeting it should throw or fall back to document.body",
+      "Step 4: Write tests confirming <Portal to=\"modals\"> appends children to the element rendered by <PortalTarget name=\"modals\">",
+      "Step 5: Verify multiple <Portal to=\"modals\"> instances each append their content to the same PortalTarget in mount order"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement logical event bubbling — events from portaled content bubble through component tree (logical parent), not DOM tree",
+    "steps": [
+      "Step 1: Intercept native events from portaled content at the portal target using a capture-phase listener",
+      "Step 2: Re-dispatch a synthetic equivalent event starting from the comment anchor node at the Portal's logical DOM position",
+      "Step 3: The synthetic event bubbles up through the logical parent elements, triggering their onClick/onInput etc. handlers",
+      "Step 4: Write tests confirming a click inside a portaled modal triggers an onClick handler on the Portal's logical parent div",
+      "Step 5: Verify that the re-dispatched event does not reach unrelated elements outside the logical component tree"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement SSR handling — render portal content inline with data-portal marker attribute during SSR, hydration moves to correct target",
+    "steps": [
+      "Step 1: During SSR renderToString(), render Portal children inline at the logical position wrapped in a <div data-portal=\"targetName\" style=\"display:none\"> marker",
+      "Step 2: Include a hydration script in the HTML that on DOMContentLoaded moves all data-portal elements to their correct target nodes",
+      "Step 3: After moving, remove the data-portal wrapper and display: none so content renders correctly in the target",
+      "Step 4: Write tests confirming SSR output contains data-portal marker and that the hydration script moves content to the correct target",
+      "Step 5: Verify that portaled content is not visible in the wrong position before hydration completes (display: none on marker wrapper)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement automatic cleanup — portaled DOM nodes removed from target when source component unmounts via onUnmount lifecycle",
+    "steps": [
+      "Step 1: Portal registers its portaled DOM nodes in an internal set on mount",
+      "Step 2: Portal's onUnmount lifecycle handler iterates the set and removes each node from the target DOM",
+      "Step 3: Also deregister any event re-dispatch listeners set up for logical event bubbling",
+      "Step 4: Write tests confirming that when the component containing a Portal is unmounted (e.g., via <Show>), the portaled nodes are removed from document.body",
+      "Step 5: Verify no memory leaks — after Portal unmount, no references to the portaled nodes remain in any Fast registry or WeakMap"
+    ],
+    "passes": false
+  }
+]

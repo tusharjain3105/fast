@@ -1,0 +1,41 @@
+# state()
+
+The `state()` primitive represents a shallow reactive value. It is the simplest building block of reactivity in Fast.
+
+## Usage
+
+```ts
+import { state } from 'fast';
+
+const count = state(0);
+
+// Read the value
+console.log(count.value); // 0
+
+// Write the value
+count.value++; // triggers updates
+```
+
+## How it Works
+
+`state()` uses value-level tracking. When you replace the `.value` property, Fast notifies all subscribers that the state has changed.
+
+- **Shallow only**: If you store an object in `state()`, mutating a property of that object will **not** trigger an update. Use `store()` for deep reactivity.
+- **Identity-based**: Fast uses `Object.is()` to check if the value has actually changed before notifying subscribers. Constant reassignment of the same value will not trigger unnecessary re-renders.
+
+## Subscriptions
+
+You can manually subscribe to state changes outside of JSX:
+
+```ts
+const unsubscribe = count.subscribe((nextValue) => {
+  console.log('Count changed to:', nextValue);
+});
+
+// Later...
+unsubscribe();
+```
+
+## SSR Behavior
+
+On the server (SSR), `state()` works for reading and writing values, but subscriptions are disabled to prevent memory leaks and unnecessary processing during HTML generation.

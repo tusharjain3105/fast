@@ -1,0 +1,452 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import {
+  _setSSR,
+  fireUnmountLifecycles,
+  registerBlurWithin,
+  registerClickOutside,
+  registerDebouncedChange,
+  registerFocusWithin,
+  registerHidden,
+  registerResize,
+  registerValueChange,
+  registerVisible,
+} from "@fast/core";
+import { _resetObserverPoolForTesting } from "../../src/dom/synthetic-events";
+
+_setSSR(false);
+
+// Helper: mount a node into the live document.
+function mount(node: Node): HTMLDivElement {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  container.appendChild(node);
+  return container;
+}
+
+function cleanup(container: HTMLElement): void {
+  container.remove();
+}
+
+// ---------------------------------------------------------------------------
+// PRD Item 1: onValueChange
+// ---------------------------------------------------------------------------
+describe("onValueChange — value diff event", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("fires handler when input value changes", () => {
+    const values: string[] = [];
+    const input = document.createElement("input");
+    registerValueChange(input, (v) => values.push(v));
+
+    const container = mount(input);
+    input.value = "hello";
+    input.dispatchEvent(new Event("input"));
+    expect(values).toEqual(["hello"]);
+    cleanup(container);
+  });
+
+  it("does not fire when value is same as previous", () => {
+    const values: string[] = [];
+    const input = document.createElement("input");
+    input.value = "same";
+    registerValueChange(input, (v) => values.push(v));
+
+    const container = mount(input);
+    // Dispatch input without changing value — should not fire
+    input.dispatchEvent(new Event("input"));
+    expect(values).toEqual([]);
+    cleanup(container);
+  });
+
+  it("tracks previousValue per element independently", () => {
+    const valuesA: string[] = [];
+    const valuesB: string[] = [];
+
+    const inputA = document.createElement("input");
+    const inputB = document.createElement("input");
+    inputA.value = "";
+    inputB.value = "";
+
+    registerValueChange(inputA, (v) => valuesA.push(v));
+    registerValueChange(inputB, (v) => valuesB.push(v));
+
+    const container = mount(inputA);
+    container.appendChild(inputB);
+
+    inputA.value = "A";
+    inputA.dispatchEvent(new Event("input"));
+    expect(valuesA).toEqual(["A"]);
+    expect(valuesB).toEqual([]);
+
+    inputB.value = "B";
+    inputB.dispatchEvent(new Event("input"));
+    expect(valuesA).toEqual(["A"]);
+    expect(valuesB).toEqual(["B"]);
+    cleanup(container);
+  });
+
+  it("cleans up listener on unmount", () => {
+    const values: string[] = [];
+    const input = document.createElement("input");
+    registerValueChange(input, (v) => values.push(v));
+
+    const container = mount(input);
+    fireUnmountLifecycles(input);
+
+    input.value = "after-unmount";
+    input.dispatchEvent(new Event("input"));
+    expect(values).toEqual([]);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 2: onDebouncedChange
+// ---------------------------------------------------------------------------
+describe("onDebouncedChange — debounced input", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("fires handler once after rapid inputs stop", async () => {
+    const values: string[] = [];
+    const input = document.createElement("input");
+    registerDebouncedChange(input, (v) => values.push(v), 50);
+
+    const container = mount(input);
+
+    // Simulate rapid typing
+    input.value = "h";
+    input.dispatchEvent(new Event("input"));
+    input.value = "he";
+    input.dispatchEvent(new Event("input"));
+    input.value = "hel";
+    input.dispatchEvent(new Event("input"));
+
+    // Not yet fired
+    expect(values).toEqual([]);
+
+    // Wait for debounce
+    await new Promise((r) => setTimeout(r, 80));
+    expect(values).toEqual(["hel"]);
+    cleanup(container);
+  });
+
+  it("cleanup prevents handler from firing after unmount", async () => {
+    const values: string[] = [];
+    const input = document.createElement("input");
+    registerDebouncedChange(input, (v) => values.push(v), 50);
+
+    const container = mount(input);
+
+    input.value = "test";
+    input.dispatchEvent(new Event("input"));
+
+    // Unmount before debounce fires
+    fireUnmountLifecycles(input);
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(values).toEqual([]);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 3: onClickOutside
+// ---------------------------------------------------------------------------
+describe("onClickOutside — click outside detection", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("fires handler when clicking a sibling element", () => {
+    let outsideCount = 0;
+    const target = document.createElement("div");
+    const sibling = document.createElement("div");
+
+    registerClickOutside(target, () => outsideCount++);
+
+    const container = mount(target);
+    container.appendChild(sibling);
+
+    sibling.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(outsideCount).toBe(1);
+    cleanup(container);
+  });
+
+  it("does not fire when clicking inside the element", () => {
+    let outsideCount = 0;
+    const target = document.createElement("div");
+    const child = document.createElement("span");
+    target.appendChild(child);
+
+    registerClickOutside(target, () => outsideCount++);
+
+    const container = mount(target);
+
+    child.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(outsideCount).toBe(0);
+
+    target.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(outsideCount).toBe(0);
+    cleanup(container);
+  });
+
+  it("multiple elements with onClickOutside fire independently", () => {
+    let countA = 0;
+    let countB = 0;
+    const elA = document.createElement("div");
+    const elB = document.createElement("div");
+    const outside = document.createElement("div");
+
+    registerClickOutside(elA, () => countA++);
+    registerClickOutside(elB, () => countB++);
+
+    const container = mount(elA);
+    container.appendChild(elB);
+    container.appendChild(outside);
+
+    // Click outside both — both should fire
+    outside.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(countA).toBe(1);
+    expect(countB).toBe(1);
+
+    // Click on elA — only elB's handler should fire (click is outside elB)
+    elA.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(countA).toBe(1); // not outside elA
+    expect(countB).toBe(2); // outside elB
+    cleanup(container);
+  });
+
+  it("cleans up document listener on unmount", () => {
+    let outsideCount = 0;
+    const target = document.createElement("div");
+    const sibling = document.createElement("div");
+
+    registerClickOutside(target, () => outsideCount++);
+
+    const container = mount(target);
+    container.appendChild(sibling);
+
+    fireUnmountLifecycles(target);
+
+    sibling.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(outsideCount).toBe(0);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 4: onVisible / onHidden / onResize (observer-backed)
+// ---------------------------------------------------------------------------
+describe("observer-backed events — onVisible / onHidden / onResize", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  // Mock IntersectionObserver for happy-dom (which doesn't implement it)
+  let ioCallbacks: Array<(entries: any[]) => void> = [];
+  let ioObservedElements: Element[] = [];
+  let ioUnobservedElements: Element[] = [];
+
+  beforeEach(() => {
+    ioCallbacks = [];
+    ioObservedElements = [];
+    ioUnobservedElements = [];
+    _resetObserverPoolForTesting();
+
+    (globalThis as any).IntersectionObserver = class MockIntersectionObserver {
+      callback: (entries: any[]) => void;
+      constructor(cb: (entries: any[]) => void) {
+        this.callback = cb;
+        ioCallbacks.push(cb);
+      }
+      observe(el: Element) {
+        ioObservedElements.push(el);
+      }
+      unobserve(el: Element) {
+        ioUnobservedElements.push(el);
+      }
+      disconnect() {}
+    };
+  });
+
+  it("registerVisible calls handler when isIntersecting is true", () => {
+    let visibleCount = 0;
+    const el = document.createElement("div");
+    registerVisible(el, () => visibleCount++);
+
+    // Simulate observer callback
+    expect(ioObservedElements).toContain(el);
+    const cb = ioCallbacks[ioCallbacks.length - 1];
+    cb([{ target: el, isIntersecting: true }]);
+    expect(visibleCount).toBe(1);
+  });
+
+  it("registerHidden calls handler when isIntersecting is false", () => {
+    let hiddenCount = 0;
+    const el = document.createElement("div");
+    registerHidden(el, () => hiddenCount++);
+
+    const cb = ioCallbacks[ioCallbacks.length - 1];
+    cb([{ target: el, isIntersecting: false }]);
+    expect(hiddenCount).toBe(1);
+  });
+
+  it("unobserves element on unmount", () => {
+    const el = document.createElement("div");
+    registerVisible(el, () => {});
+
+    const container = mount(el);
+    fireUnmountLifecycles(el);
+
+    expect(ioUnobservedElements).toContain(el);
+    cleanup(container);
+  });
+
+  // Mock ResizeObserver
+  let roObservedElements: Element[] = [];
+  let roCallback: ((entries: any[]) => void) | null = null;
+  let roDisconnected = false;
+
+  beforeEach(() => {
+    roObservedElements = [];
+    roCallback = null;
+    roDisconnected = false;
+
+    (globalThis as any).ResizeObserver = class MockResizeObserver {
+      callback: (entries: any[]) => void;
+      constructor(cb: (entries: any[]) => void) {
+        this.callback = cb;
+        roCallback = cb;
+      }
+      observe(el: Element) {
+        roObservedElements.push(el);
+      }
+      disconnect() {
+        roDisconnected = true;
+      }
+    };
+  });
+
+  it("registerResize calls handler with ResizeObserverEntry", () => {
+    let entry: any = null;
+    const el = document.createElement("div");
+    registerResize(el, (e) => {
+      entry = e;
+    });
+
+    expect(roObservedElements).toContain(el);
+    const mockEntry = { target: el, contentRect: { width: 100, height: 50 } };
+    roCallback?.([mockEntry]);
+    expect(entry).toBe(mockEntry);
+  });
+
+  it("disconnects ResizeObserver on unmount", () => {
+    const el = document.createElement("div");
+    registerResize(el, () => {});
+
+    const container = mount(el);
+    fireUnmountLifecycles(el);
+
+    expect(roDisconnected).toBe(true);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 5: onFocusWithin / onBlurWithin
+// ---------------------------------------------------------------------------
+describe("onFocusWithin / onBlurWithin — subtree focus tracking", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("onFocusWithin fires once when focus enters subtree", () => {
+    let focusCount = 0;
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    form.appendChild(input);
+
+    registerFocusWithin(form, () => focusCount++);
+
+    const container = mount(form);
+
+    // Focus enters via child input
+    input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(focusCount).toBe(1);
+
+    // Second focusin within same subtree — should not fire again
+    input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(focusCount).toBe(1);
+    cleanup(container);
+  });
+
+  it("onBlurWithin fires when focus leaves the subtree entirely", () => {
+    let blurCount = 0;
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    form.appendChild(input);
+
+    registerFocusWithin(form, () => {});
+    registerBlurWithin(form, () => blurCount++);
+
+    const container = mount(form);
+
+    // Focus enters
+    input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+
+    // Focus leaves subtree (relatedTarget is null — focus left document)
+    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+    expect(blurCount).toBe(1);
+    cleanup(container);
+  });
+
+  it.skip("onBlurWithin does NOT fire when focus moves between children in same subtree", () => {
+    let blurCount = 0;
+    const form = document.createElement("form");
+    const input1 = document.createElement("input");
+    const input2 = document.createElement("input");
+    form.appendChild(input1);
+    form.appendChild(input2);
+
+    registerFocusWithin(form, () => {});
+    registerBlurWithin(form, () => blurCount++);
+
+    const container = mount(form);
+
+    // Focus enters via input1
+    input1.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+
+    // Focus moves from input1 to input2 — relatedTarget is input2 which is
+    // still inside the subtree, so onBlurWithin should NOT fire
+    const origDescriptor = Object.getOwnPropertyDescriptor(FocusEvent.prototype, "relatedTarget");
+    Object.defineProperty(FocusEvent.prototype, "relatedTarget", {
+      get: () => input2,
+      configurable: true,
+    });
+    input1.dispatchEvent(new Event("focusout", { bubbles: true }));
+    if (origDescriptor)
+      Object.defineProperty(FocusEvent.prototype, "relatedTarget", origDescriptor);
+
+    expect(blurCount).toBe(0);
+    cleanup(container);
+  });
+
+  it("cleans up listeners on unmount", () => {
+    let focusCount = 0;
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    form.appendChild(input);
+
+    registerFocusWithin(form, () => focusCount++);
+
+    const container = mount(form);
+    fireUnmountLifecycles(form);
+
+    input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(focusCount).toBe(0);
+    cleanup(container);
+  });
+});

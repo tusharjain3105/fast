@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement JSX factory (h function) that creates real DOM elements directly",
+    "steps": [
+      "Step 1: Implement h(tag, props, ...children) — call document.createElement(tag) for HTML tags",
+      "Step 2: Apply props: set event handlers via addEventListener, set className/style as direct properties, all others via setAttribute",
+      "Step 3: Append children — strings/numbers create TextNode via document.createTextNode; compute() children subscribe and update their TextNode in place",
+      "Step 4: Write unit tests using happy-dom confirming element type, attribute assignment, and text content for static children",
+      "Step 5: Verify that Fragment (<></>) is supported by returning a DocumentFragment containing all children"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement non-reactive component execution — component function runs exactly once",
+    "steps": [
+      "Step 1: When h() receives a function tag (component), call it once with props and use its return value as the DOM output",
+      "Step 2: Confirm no re-execution mechanism exists at the component level — reactivity lives inside signal subscriptions within the output",
+      "Step 3: Write a test where a component contains a state() — verify the component function call count is 1 regardless of state changes",
+      "Step 4: Verify child components are also called exactly once during initial render",
+      "Step 5: Verify props passed to components are plain values (not wrapped) — components receive values, not signals"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Compiler transform: detect signal reads in JSX child expressions and wrap in compute()",
+    "steps": [
+      "Step 1: Implement compiler transform using oxc-parser (Visitor API) + magic-string for targeted source edits",
+      "Step 2: Visit JSXExpressionContainer nodes — if expression contains .value member access, wrap in compute(() => expr)",
+      "Step 3: Static literals (strings, numbers) are never wrapped — pass through as-is",
+      "Step 4: Write transform tests confirming {count.value} becomes compute(() => count.value) in output",
+      "Step 5: Verify that expressions without signal reads (e.g., {items.length} on a plain array) are not wrapped unnecessarily"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Compiler transform: wrap direct conditional rendering in compute() scoped to nearest parent HTML element",
+    "steps": [
+      "Step 1: Detect {condition && <El/>} and {condition ? <A/> : <B/>} patterns in JSX expression containers",
+      "Step 2: Wrap entire conditional expression in compute() so the DOM node is created/destroyed reactively",
+      "Step 3: The compute() result is inserted as a child of the nearest parent HTML element, replacing the placeholder on each change",
+      "Step 4: Write snapshot tests confirming the transform output for both && and ternary conditional patterns",
+      "Step 5: Verify that bare <Show> components are not additionally wrapped — compiler leaves them unchanged"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Configure TypeScript TSX support with jsxImportSource pointing to @fast/core",
+    "steps": [
+      "Step 1: Add jsxImportSource: '@fast/core' and jsx: 'react-jsx' to tsconfig.json compilerOptions",
+      "Step 2: Implement @fast/core/jsx-runtime exporting jsx, jsxs, jsxDEV, and Fragment backed by the h factory",
+      "Step 3: Add exports field to package.json mapping './jsx-runtime' to the runtime file",
+      "Step 4: Declare global JSX namespace in jsx-runtime with Element = Node and IntrinsicElements catch-all",
+      "Step 5: Confirm tsc --noEmit passes with no type errors"
+    ],
+    "passes": true
+  }
+]

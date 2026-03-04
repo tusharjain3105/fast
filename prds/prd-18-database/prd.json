@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement createDb() factory — accepts { adapter, schema, url } config, returns configured Drizzle instance",
+    "steps": [
+      "Step 1: Define CreateDbConfig type with optional adapter, schema, and url fields",
+      "Step 2: Implement createDb() that reads config, resolves the adapter (defaulting to 'sqlite'), and instantiates the appropriate Drizzle driver",
+      "Step 3: Return the Drizzle instance typed against the provided schema for full query type safety",
+      "Step 4: Write unit tests asserting createDb() returns a Drizzle instance with schema-typed query methods for each adapter",
+      "Step 5: Verify createDb() is synchronous and throws a typed ConfigError for unrecognised adapter values"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement SQLite adapter using Bun's native bun:sqlite — default when adapter is 'sqlite' or omitted, url defaults to ':memory:' in test, file path in dev",
+    "steps": [
+      "Step 1: Implement sqliteAdapter(url) that instantiates a bun:sqlite Database and passes it to drizzle-orm/bun-sqlite",
+      "Step 2: Resolve default URL: ':memory:' when NODE_ENV is 'test', './dev.db' otherwise",
+      "Step 3: Expose the raw Database instance on the returned object as db.$client for migration access",
+      "Step 4: Write tests exercising insert and select against an in-memory SQLite database",
+      "Step 5: Verify that each test run gets a fresh ':memory:' database with no state leakage between tests"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement PostgreSQL adapter — wraps Drizzle + postgres.js, activated when adapter is 'postgres'",
+    "steps": [
+      "Step 1: Implement postgresAdapter(url) that calls postgres(url) and passes the client to drizzle-orm/postgres-js",
+      "Step 2: Throw a ConfigError with a clear message if DATABASE_URL is undefined and no url is provided",
+      "Step 3: Expose the raw postgres.js client on db.$client for connection lifecycle management",
+      "Step 4: Write integration tests against a local Postgres instance using a TEST_DATABASE_URL env variable",
+      "Step 5: Verify the adapter is only imported when adapter is 'postgres' to preserve tree-shaking for SQLite-only builds"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Re-export Drizzle schema helpers (table, text, integer, timestamp, etc.) via fast/db — single import source for developers",
+    "steps": [
+      "Step 1: Create fast/db entry point that re-exports createDb and all drizzle-orm schema definition helpers",
+      "Step 2: Include: sqliteTable, pgTable, mysqlTable, text, integer, real, boolean, timestamp, primaryKey, foreignKey, index, relations, eq, and, or, sql",
+      "Step 3: Ensure each helper is re-exported with its original TypeScript types intact",
+      "Step 4: Write a type-check test asserting that schema definitions written solely using fast/db imports compile without errors",
+      "Step 5: Verify fast/db package.json exports map is configured so bundlers can tree-shake unused helpers"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement environment-based adapter switching — adapter and url read from Bun.env.DB_ADAPTER and Bun.env.DATABASE_URL with sensible defaults",
+    "steps": [
+      "Step 1: In createDb(), merge Bun.env.DB_ADAPTER into config.adapter when config.adapter is not explicitly set",
+      "Step 2: Merge Bun.env.DATABASE_URL into config.url when config.url is not explicitly set",
+      "Step 3: Document precedence: explicit config > environment variable > adapter default",
+      "Step 4: Write tests setting Bun.env values and asserting the correct adapter is selected without explicit config",
+      "Step 5: Verify that explicitly passed config always wins over environment variables"
+    ],
+    "passes": false
+  }
+]

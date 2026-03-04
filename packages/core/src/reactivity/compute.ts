@@ -1,0 +1,133 @@
+import { queueNotification, scheduleSubscriberFlush } from "./batch";
+import { getActiveEffect, withTracking } from "./context";
+import { isSSR } from "./env";
+
+export interface Computed<T> {
+  readonly value: T;
+  subscribe(cb: (value: T) => void): () => void;
+}
+
+// compute<T>(getter) — lazy, memoized derived value.
+//
+// The getter is not called until .value is first read. The result is cached
+// and only re-computed when a tracked dependency (state() or store()) changes.
+//
+// Dependency tracking uses the same active-effect stack as state() and store().
+// Before running the getter, compute() pushes a scoped invalidation function
+// onto the stack. Any reads inside the getter register that function as a
+// subscriber. On dep change, the function fires and marks the cache as stale.
+//
+// Generation IDs prevent stale closures from causing spurious re-evaluations:
+// each call to evaluate() increments _evalId. Closures from prior evaluations
+// check the ID before firing — if it no longer matches, they are no-ops.
+// This correctly handles dynamic deps (e.g. conditional reads) without
+// requiring explicit unsubscription from the underlying state/store internals.
+export function compute<T>(getter: () => T): Computed<T> {
+  let _stale = true;
+
+  // Intentionally uninitialized — _stale=true guarantees evaluate() runs
+  // before _cache is ever returned.
+  let _cache = undefined as unknown as T;
+
+  // Incremented on each evaluation. Scoped invalidation closures capture
+  // their creation ID and become no-ops once a newer evaluation has run.
+  let _evalId = 0;
+
+  // Effects registered by an outer compute() via the tracking context.
+  // When this compute's cache is invalidated, we propagate to outer computes
+  // so their caches are also marked stale.
+  const effects = new Set<() => void>();
+
+  // External subscriptions registered via .subscribe().
+  const subscribers = new Set<(value: T) => void>();
+
+  function evaluate(): void {
+    const currentId = ++_evalId;
+
+    // Scoped effect: fires when any dep changes during this evaluation.
+    // The generation check ensures that after a subsequent evaluate(), the
+    // old closure silently does nothing — it represents a now-stale dep set.
+    const scopedEffect = () => {
+      if (_evalId === currentId) queueNotification(notify);
+    };
+
+    // withTracking sets activeEffect to scopedEffect while getter runs.
+    // Any state()/store() read inside getter calls getActiveEffect() and
+    // registers scopedEffect as a subscriber for that signal/path.
+    withTracking(scopedEffect, () => {
+      _cache = getter();
+    });
+
+    _stale = false;
+  }
+
+  // Stable reference — used as the batch queue key so N dep changes inside
+  // one batch() deduplicate to exactly one notify() call.
+  //
+  // Separated into two phases:
+  //   Phase 1 (notify): mark stale, propagate to outer computes, schedule the
+  //     subscriber flush. The flush is deferred when called inside a propagation
+  //     cascade (state.notify / store.notifier wraps effects in runPropagation).
+  //     This prevents the diamond glitch — d reads stale c if flushed too early.
+  //   Phase 2 (flushSubscribers): called after all deps in the graph have been
+  //     invalidated; evaluates once with fully-settled dep values and notifies
+  //     external subscribers only if the result changed.
+  //
+  // Both functions are stable references so the Set deduplicates them when
+  // the same compute is reachable via multiple paths (diamond graph).
+  function notify(): void {
+    _stale = true;
+
+    // Schedule subscriber notification — deferred if inside a propagation scope.
+    if (subscribers.size > 0) {
+      scheduleSubscriberFlush(flushSubscribers);
+    }
+
+    // Propagate stale-marking to any outer compute() that depends on this one.
+    // Snapshot required: evaluate() inside flushSubscribers re-registers a new
+    // scoped effect on this node, which would be visited again without snapshotting,
+    // causing an infinite loop.
+    Array.from(effects).forEach((e) => {
+      e();
+    });
+  }
+
+  function flushSubscribers(): void {
+    const prev = _cache;
+    evaluate();
+    if (!Object.is(_cache, prev)) {
+      Array.from(subscribers).forEach((s) => {
+        s(_cache);
+      });
+    }
+  }
+
+  return {
+    get value(): T {
+      // Register any active outer compute/withTracking effect as a dependent.
+      // Must capture activeEffect BEFORE evaluate() temporarily changes it.
+      if (!isSSR) {
+        const effect = getActiveEffect();
+        if (effect !== null) effects.add(effect);
+      }
+
+      if (_stale) evaluate();
+      return _cache;
+    },
+
+    subscribe(cb: (value: T) => void): () => void {
+      // In SSR, subscriptions are no-ops — value reads still work for data passing.
+      if (isSSR) return () => {};
+
+      // Always re-evaluate on subscribe to ensure reactive deps are tracked.
+      // This is necessary when a compute was evaluated during SSR (where dep
+      // tracking is disabled) and later subscribed to on the client: without
+      // re-evaluation, no scopedEffect is registered on deps and no notification
+      // will ever fire.
+      evaluate();
+
+      subscribers.add(cb);
+      return () => subscribers.delete(cb);
+    },
+  };
+}

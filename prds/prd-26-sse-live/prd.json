@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement live() client primitive — establishes EventSource connection, returns reactive store with { data, state, connected, on(), close(), reconnect() }",
+    "steps": [
+      "Step 1: Implement live(url, options?) that creates an EventSource and returns a LiveConnection object",
+      "Step 2: Expose data = store(null), state = store('connecting'), connected = compute(() => state() === 'open') as reactive properties",
+      "Step 3: Wire EventSource onopen, onmessage, and onerror events to update state and data stores reactively",
+      "Step 4: Implement close() that calls eventSource.close() and sets state to 'closed'; implement reconnect() that creates a new EventSource",
+      "Step 5: Write tests using a mock EventSource asserting state transitions and data updates on message receipt"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement named event channels — on(eventName, handler) subscribes to specific SSE event types; multiple event types on one connection",
+    "steps": [
+      "Step 1: Implement on(eventName, handler) method on LiveConnection that calls eventSource.addEventListener(eventName, handler)",
+      "Step 2: Return an unsubscribe function from on() that calls eventSource.removeEventListener(eventName, handler)",
+      "Step 3: Parse event data as JSON in the listener; fall back to raw string if JSON.parse fails",
+      "Step 4: Support multiple simultaneous on() subscriptions for different event types on the same connection",
+      "Step 5: Write tests asserting named event handlers receive only their event type and unsubscribe removes the listener"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement server-side sse() handler — route handler returns sse(async (emit, { lastEventId }) => { ... }) with cleanup return; emit(event, data, { id })",
+    "steps": [
+      "Step 1: Implement sse(handler) factory that returns an Elysia-compatible route handler setting SSE response headers",
+      "Step 2: Create a readable stream and expose emit(event, data, options) that writes SSE-formatted text to the stream",
+      "Step 3: Detect client disconnect via request.signal.aborted and call the cleanup function returned by the handler",
+      "Step 4: Send ': heartbeat' SSE comment every 25 seconds while the connection is open; clear timer on disconnect",
+      "Step 5: Write integration tests asserting correct SSE header, event format (event:\\ndata:\\n\\n), and cleanup call on disconnect"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement reliability: Last-Event-ID replay — server receives lastEventId on reconnect and replays missed events; automatic heartbeat comment every 25s to prevent proxy timeout",
+    "steps": [
+      "Step 1: Extract the Last-Event-ID request header in the sse() handler and pass it as lastEventId in the handler context",
+      "Step 2: Document the replay pattern in JSDoc with an example showing getMissedEvents(lastEventId) usage",
+      "Step 3: Ensure emit() includes id: field in the SSE output when options.id is provided",
+      "Step 4: Implement the 25-second heartbeat comment send loop and verify it resets on each real event send",
+      "Step 5: Write a test simulating reconnect with Last-Event-ID and asserting the server handler receives the correct lastEventId value"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement exponential backoff reconnection — configurable maxAttempts, backoff strategy, maxDelay, jitter; connection state transitions reflected reactively",
+    "steps": [
+      "Step 1: Implement reconnection logic in live() that triggers on EventSource onerror when state is not 'closed' intentionally",
+      "Step 2: Calculate delay as Math.min(initialDelay * 2^attempt, maxDelay) with optional ±20% jitter",
+      "Step 3: Track attempt count; when attempts >= maxAttempts, set state to 'closed' permanently and stop retrying",
+      "Step 4: Update state store to 'connecting' during backoff delay and 'open' on successful reconnect",
+      "Step 5: Write tests asserting delay increases exponentially, jitter stays within bounds, and state is 'closed' after maxAttempts"
+    ],
+    "passes": false
+  }
+]

@@ -1,0 +1,50 @@
+# Database
+
+Fast provides a lightweight wrapper around **Drizzle ORM** via `fast/db`, optimized for the Bun runtime and SQLite/Postgres.
+
+## Setup
+
+Configure your database in `db/index.ts`:
+
+```ts
+import { createDb } from 'fast/db';
+import * as schema from './schema';
+
+export const db = createDb({
+  adapter: 'sqlite',
+  schema,
+  url: 'fast.db'
+});
+```
+
+## Schema Definition
+
+Use Drizzle's familiar syntax to define your tables in `db/schema.ts`:
+
+```ts
+import { table, text, integer } from 'fast/db';
+
+export const users = table('users', {
+  id: integer().primaryKey().autoincrement(),
+  name: text().notNull(),
+  email: text().unique().notNull(),
+});
+```
+
+## Usage
+
+Import your `db` instance anywhere in your server-side code (route handlers, server-side `query()` functions, etc.):
+
+```ts
+import { db } from '../db';
+import { users } from '../db/schema';
+
+const allUsers = await db.select().from(users);
+```
+
+## CLI Commands
+
+Fast includes commands for managing your database:
+- `bun fast db:push`: Sync your schema directly to the database (great for dev).
+- `bun fast db:migrate`: Generate and run migration files for production.
+- `bun fast db:studio`: Open a visual editor for your database.

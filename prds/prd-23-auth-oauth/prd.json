@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement OAuth provider configuration — Google, GitHub, Discord, Twitter, Apple, Microsoft; each accepts clientId and clientSecret from Bun.env; GET /auth/callback/:provider auto-registered",
+    "steps": [
+      "Step 1: Define OAuthProviderConfig type with clientId, clientSecret, and optional scopes array; implement factory functions for each provider",
+      "Step 2: Configure Better Auth with each OAuth provider, resolving redirect URIs as Bun.env.APP_URL + '/auth/callback/:provider'",
+      "Step 3: Auto-register GET /auth/oauth/:provider (initiate redirect) and GET /auth/callback/:provider (handle callback) in the Elysia plugin",
+      "Step 4: On successful callback, upsert user into auth_users and auth_accounts tables, create session, redirect to configured post-login URL",
+      "Step 5: Write tests mocking OAuth provider responses and asserting user creation, session establishment, and redirect behaviour"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement magic link provider — POST /auth/magic-link/send sends tokenized link via email, GET /auth/magic-link/verify exchanges token for session",
+    "steps": [
+      "Step 1: Implement magicLink({ mailer }) provider factory that configures Better Auth's magic link plugin",
+      "Step 2: POST /auth/magic-link/send: generate a signed, single-use token with 15-minute expiry, store in auth_verifications, send email via mailer",
+      "Step 3: GET /auth/magic-link/verify?token=: validate token against auth_verifications, invalidate after use, create session and redirect",
+      "Step 4: Return 400 on expired or already-used token with a clear error message",
+      "Step 5: Write tests asserting token expiry, single-use enforcement, and successful session creation on valid token"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement OTP provider — POST /auth/otp/send generates 6-digit code, POST /auth/otp/verify validates code and creates session; supports email and SMS via pluggable transport",
+    "steps": [
+      "Step 1: Implement otp({ via, mailer, smsTransport }) provider factory with 'email' and 'sms' via options",
+      "Step 2: POST /auth/otp/send: generate cryptographically random 6-digit code, store hashed with 10-minute expiry and attempt counter in auth_verifications",
+      "Step 3: POST /auth/otp/verify: hash provided code, compare to stored hash, check expiry and attempt count (<= 3); create session on success",
+      "Step 4: Increment attempt counter on each failed verify; invalidate OTP after 3 failed attempts",
+      "Step 5: Write tests covering successful verification, expired OTP, max attempts lockout, and transport selection between email and SMS"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement route guards — auth.required (redirect to /login if no session), auth.guest (redirect to /dashboard if session exists), auth.role(role) and auth.plan(plan) check user fields",
+    "steps": [
+      "Step 1: Implement auth.required as an Elysia before-handler that checks ctx.session and redirects to /login?redirect_to=<current> if absent",
+      "Step 2: Implement auth.guest as an Elysia before-handler that checks ctx.session and redirects to /dashboard if present",
+      "Step 3: Implement auth.role(role) factory returning a before-handler that returns 401 if ctx.user.role !== role",
+      "Step 4: Implement auth.plan(plan) factory returning a before-handler that returns 402 if ctx.user.plan !== plan",
+      "Step 5: Write tests for each guard asserting correct redirect targets, status codes, and redirect_to preservation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement user model extension — createAuth() accepts user.fields config to add custom columns (role, plan, companyId) to the users table schema",
+    "steps": [
+      "Step 1: Accept user.fields in CreateAuthConfig as a Record<string, DrizzleColumnBuilder> using fast/db column helpers",
+      "Step 2: Merge custom fields into the auth_users table schema at createAuth() time",
+      "Step 3: Ensure auth schema auto-migration (PRD-22 task 3) applies the new columns on startup",
+      "Step 4: Extend the User TypeScript type to include custom field names so ctx.user and auth.user are fully typed",
+      "Step 5: Write tests asserting custom fields are persisted on sign-up and returned in GET /auth/session response"
+    ],
+    "passes": false
+  }
+]

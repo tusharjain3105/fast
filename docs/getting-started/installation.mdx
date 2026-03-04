@@ -1,0 +1,54 @@
+# Installation
+
+Fast is built on top of Bun. Before you begin, ensure you have Bun installed on your system.
+
+## Prerequisites
+
+- **Bun**: version 1.0.0 or higher.
+- **Node.js**: (Optional) but recommended for certain tooling compatibility.
+
+If you don't have Bun yet, install it via:
+
+```bash
+curl -fsSL https://bun.sh/install | bash
+```
+
+## Creating a New Project
+
+The easiest way to start a new Fast project is using the Fast CLI:
+
+```bash
+bun create fast my-fast-app
+cd my-fast-app
+```
+
+This will set up a standard project structure with everything you need.
+
+## Manual Installation
+
+If you prefer to add Fast to an existing project:
+
+```bash
+bun add @fast/core
+```
+
+You will also need to configure your `tsconfig.json` to use Fast's JSX factory:
+
+```json
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "fast"
+  }
+}
+```
+
+## Running the Development Server
+
+Start the development server with:
+
+```bash
+bun fast dev
+```
+
+Your app will be running at `http://localhost:3000`, and **Fast Studio** will be available at `http://localhost:3001`.

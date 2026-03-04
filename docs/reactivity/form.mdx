@@ -1,0 +1,59 @@
+# form()
+
+The `form()` primitive handles complex form state, validation, and submission in a reactive way.
+
+## Usage
+
+```ts
+import { form } from 'fast';
+
+const login = form({
+  fields: {
+    email: { 
+      value: '', 
+      validate: (v) => v.includes('@') ? null : 'Invalid email' 
+    },
+    password: { 
+      value: '', 
+      validate: (v) => v.length >= 8 ? null : 'Too short' 
+    }
+  },
+  onSubmit: async (values) => {
+    await api.login(values);
+  }
+});
+```
+
+## Field States
+
+Each field in a form is reactive and exposes:
+- **`value`**: The current input value.
+- **`error`**: The validation error message (string or null).
+- **`touched`**: True if the field has been focused/blurred.
+- **`dirty`**: True if the value has changed from its initial state.
+
+## Global Form State
+
+The `login` object itself provides high-level reactive properties:
+- **`valid`**: True if all fields pass validation.
+- **`submitting`**: True during the execution of `onSubmit`.
+- **`submit()`**: Triggers validation and, if valid, calls `onSubmit`.
+- **`reset()`**: Reverts all fields to their initial values.
+
+## Two-Way Binding
+
+In Fast JSX, you can use the `bind` prop for effortless two-way binding:
+
+```tsx
+<input bind={login.email} type="email" />
+```
+
+This automatically maps `value` and `onValueChange` (or `onInput`) to the form field.
+
+## Validation Modes
+
+You can control when validation occurs using `validateOn`:
+- `'blur'`: Validate when focus leaves the field.
+- `'change'`: Validate on every keystroke.
+- `'submit'`: Validate only when `form.submit()` is called.
+- `'blur+change'`: (Default) Validate on blur, and once touched, validate on every change.

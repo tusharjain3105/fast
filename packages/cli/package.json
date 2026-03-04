@@ -1,0 +1,13 @@
+{
+  "name": "@fast/cli",
+  "version": "0.0.1",
+  "description": "Fast Framework CLI",
+  "type": "module",
+  "main": "src/index.ts",
+  "bin": {
+    "fast": "src/index.ts"
+  },
+  "dependencies": {
+    "kleur": "^4.1.5"
+  }
+}

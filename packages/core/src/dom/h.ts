@@ -1,0 +1,369 @@
+import { _nextSSRId, _ssrStringMode, isSSR } from "../reactivity/env";
+import {
+  LIFECYCLE_EVENTS,
+  type LifecycleType,
+  makeGuardedUpdate,
+  normalizeEventName,
+  registerEvent,
+  registerLifecycle,
+} from "./events";
+import {
+  registerBlurWithin,
+  registerClickOutside,
+  registerDebouncedChange,
+  registerFocusWithin,
+  registerHidden,
+  registerResize,
+  registerValueChange,
+  registerVisible,
+  SYNTHETIC_EVENTS,
+} from "./synthetic-events";
+
+// ---------------------------------------------------------------------------
+// SPA link interceptor hook — registered by layout-outlet.ts on module load.
+// h() calls this for same-origin <a> elements to wire up SPA navigation.
+// ---------------------------------------------------------------------------
+type SpaLinkHandler = (el: HTMLAnchorElement, href: string, dataActive?: string) => void;
+let _spaLinkHandler: SpaLinkHandler | null = null;
+
+export function _registerSpaLinkHandler(fn: SpaLinkHandler): void {
+  _spaLinkHandler = fn;
+}
+
+// Registry that maps DOM nodes to their `key` prop value.
+// Used by <For> for keyed reconciliation without DOM attributes.
+const _nodeKeyMap = new WeakMap<Node, unknown>();
+
+export function _getNodeKey(node: Node): unknown {
+  return _nodeKeyMap.get(node);
+}
+
+// Child value accepted by h() and Fragment.
+// undefined / null / false are silently skipped (like React).
+// Arrays are accepted at runtime via flat() — not reflected in the recursive
+// type to avoid excessive instantiation depth in tsc.
+type Child = string | number | boolean | null | undefined | Node | ReactiveChild;
+
+// Duck-type for Computed<T> and State<T> — both have .value and .subscribe().
+// Avoids importing compute/state to prevent circular dependency chains.
+type ReactiveChild = {
+  readonly value: unknown;
+  subscribe(cb: (v: unknown) => void): () => void;
+};
+
+function isReactive(v: unknown): v is ReactiveChild {
+  return (
+    v !== null &&
+    typeof v === "object" &&
+    "value" in v &&
+    typeof (v as Record<string, unknown>).subscribe === "function"
+  );
+}
+
+// Coerce a reactive value to a string for text node content.
+function stringify(val: unknown): string {
+  if (val === null || val === undefined) return "";
+  return String(val);
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// SSR string-mode helpers — used when _ssrStringMode is true.
+// ---------------------------------------------------------------------------
+
+// HTML void elements — no closing tag.
+const VOID_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+// Internal wrapper that distinguishes already-serialized HTML strings from
+// raw text content. When h() runs in string mode, it returns a SafeHtml
+// object (cast as Node). Parent h() calls detect SafeHtml in the child list
+// and insert it verbatim — no double-escaping.
+class SafeHtml {
+  constructor(readonly html: string) {}
+  toString(): string {
+    return this.html;
+  }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+}
+
+function camelToKebab(s: string): string {
+  return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
+}
+
+// Build an HTML string from tag + props + children in SSR string mode.
+// Returns a string cast as Node to satisfy TypeScript call sites.
+function _hSSR(tag: Tag, props: Props, children: Child[]): string {
+  if (typeof tag === "function") {
+    // Component path — call once, children already processed by outer h() calls.
+    const flat = (children as unknown[]).flat(Infinity) as Child[];
+    const childProp = flat.length === 1 ? flat[0] : flat;
+    const result = tag({ ...(props ?? {}), children: childProp });
+    // result is SafeHtml (from h()) or a string — wrap in SafeHtml so the parent
+    // can detect it is already-serialized HTML.
+    const html = result instanceof SafeHtml ? result.html : String(result);
+    return new SafeHtml(html) as unknown as string;
+  }
+
+  // Build attribute string.
+  let attrStr = "";
+  if (props) {
+    for (const [key, value] of Object.entries(props)) {
+      if (key === "children" || key === "key") continue;
+      // Skip event handlers and data-active (client-only).
+      if (key.startsWith("on") && typeof value === "function") continue;
+      if (key === "data-active") continue;
+
+      if (key === "className") {
+        attrStr += ` class="${escapeAttr(String(value))}"`;
+      } else if (key === "style" && typeof value === "object" && value !== null) {
+        const styleStr = Object.entries(value as Record<string, unknown>)
+          .map(([k, v]) => `${camelToKebab(k)}:${v}`)
+          .join(";");
+        attrStr += ` style="${escapeAttr(styleStr)}"`;
+      } else {
+        attrStr += ` ${key}="${escapeAttr(String(value))}"`;
+      }
+    }
+  }
+
+  // Build child HTML string.
+  let childHtml = "";
+  let hasReactive = false;
+  const flat = (children as unknown[]).flat(Infinity) as Child[];
+
+  for (const child of flat) {
+    if (child === null || child === undefined || child === false) continue;
+    if (child instanceof SafeHtml) {
+      // Result of a nested h() call in SSR mode — already serialized HTML.
+      childHtml += child.html;
+    } else if (isReactive(child)) {
+      hasReactive = true;
+      childHtml += `<!--fast-->${escapeHtml(stringify(child.value))}<!--/fast-->`;
+    } else if (typeof child === "string" || typeof child === "number") {
+      // Raw text content — must be HTML-escaped.
+      childHtml += escapeHtml(String(child));
+    } else {
+      childHtml += String(child);
+    }
+  }
+
+  // Assign a data-fast-id if this element contains reactive children.
+  if (hasReactive) {
+    // Record a snapshot of childHtml as the SSR value for this reactive zone.
+    // The actual signal values are stored individually per <!--fast--> marker.
+    // We re-scan to find the LAST reactive child's value for the ID record.
+    let lastValue: unknown = childHtml;
+    for (const child of flat) {
+      if (isReactive(child)) lastValue = child.value;
+    }
+    const id = _nextSSRId(lastValue);
+    attrStr += ` data-fast-id="${id}"`;
+  }
+
+  if (VOID_TAGS.has(tag)) return new SafeHtml(`<${tag}${attrStr}>`) as unknown as string;
+  return new SafeHtml(`<${tag}${attrStr}>${childHtml}</${tag}>`) as unknown as string;
+}
+
+type Props = Record<string, unknown> | null;
+// Component functions may declare any specific props shape — using `any` here
+// intentionally to allow narrow component signatures at call sites.
+export type FastComponent<T = any> = (props: T) => Node;
+export type Tag = string | FastComponent;
+
+// h(tag, props, ...children) — the Fast JSX factory.
+//
+// - String tag → creates a real DOM element (HTMLElement).
+// - Function tag → calls the component function ONCE with its props and
+//   returns whatever DOM node the component produces. Components are
+//   deliberately non-reactive at the component level; reactivity lives
+//   inside signal subscriptions within the produced DOM.
+export function h(tag: Tag, props: Props, ...children: Child[]): Node {
+  // In SSR string mode, delegate to the string builder instead of DOM APIs.
+  if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
+
+  if (typeof tag === "function") {
+    // Pass children as part of props. Flatten to a single value if exactly one.
+    const flat = (children as unknown[]).flat(Infinity) as Child[];
+    const childProp = flat.length === 1 ? flat[0] : flat;
+    const result = tag({ ...(props ?? {}), children: childProp });
+    // Propagate `key` from the call site to the returned node so <For> can
+    // retrieve it via _getNodeKey without needing to know the component type.
+    if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
+    return result;
+  }
+
+  const el = document.createElement(tag);
+
+  // Track <a>-specific props for SPA link interception (populated below).
+  let _anchorHref: string | null = null;
+  let _anchorDataActive: string | undefined;
+
+  if (props) {
+    for (const [key, value] of Object.entries(props)) {
+      if (key === "children") continue;
+
+      if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
+        const eventType = normalizeEventName(key);
+
+        if (LIFECYCLE_EVENTS.has(eventType)) {
+          // Lifecycle events (onMount, onUnmount, onRender, onBeforeRender) are
+          // registered with the scheduler, never delegated through the DOM.
+          if (!isSSR) registerLifecycle(el, eventType as LifecycleType, value as () => void);
+        } else if (SYNTHETIC_EVENTS.has(eventType)) {
+          // Synthetic events — route to the appropriate registration function.
+          if (!isSSR) {
+            switch (eventType) {
+              case "valuechange":
+                registerValueChange(el, value as (v: string) => void);
+                break;
+              case "debouncedchange":
+                // Modifier (delay) is handled by the compiler, which passes it
+                // as a numeric prop. At runtime through h() without compiler,
+                // default to 300ms.
+                registerDebouncedChange(el, value as (v: string) => void, 300);
+                break;
+              case "clickoutside":
+                registerClickOutside(el, value as (e: Event) => void);
+                break;
+              case "visible":
+                registerVisible(el, value as (e: IntersectionObserverEntry) => void);
+                break;
+              case "hidden":
+                registerHidden(el, value as (e: IntersectionObserverEntry) => void);
+                break;
+              case "resize":
+                registerResize(el, value as (e: ResizeObserverEntry) => void);
+                break;
+              case "focuswithin":
+                registerFocusWithin(el, value as (e: FocusEvent) => void);
+                break;
+              case "blurwithin":
+                registerBlurWithin(el, value as (e: FocusEvent) => void);
+                break;
+            }
+          }
+        } else {
+          // All other onX props go through the delegation system.
+          if (!isSSR) registerEvent(el, eventType, value as EventListener);
+        }
+      } else if (key === "className") {
+        el.className = String(value);
+      } else if (key === "style" && typeof value === "object" && value !== null) {
+        Object.assign(el.style, value);
+      } else if (key === "key") {
+        // Store key in the registry for keyed-list reconciliation (<For>).
+        // Do not write it as a DOM attribute — it is a framework-level concept.
+        _nodeKeyMap.set(el, value);
+      } else if (tag === "a" && key === "data-active") {
+        // Handled by the SPA link handler below — do not set as DOM attribute.
+        if (typeof value === "string") _anchorDataActive = value;
+      } else {
+        el.setAttribute(key, String(value));
+        // Track href for <a> SPA interception.
+        if (tag === "a" && key === "href" && typeof value === "string") {
+          _anchorHref = value;
+        }
+      }
+    }
+
+    // Wire up SPA navigation for same-origin <a> elements.
+    if (
+      tag === "a" &&
+      !isSSR &&
+      _spaLinkHandler !== null &&
+      _anchorHref !== null &&
+      _anchorHref.startsWith("/")
+    ) {
+      _spaLinkHandler(el as HTMLAnchorElement, _anchorHref, _anchorDataActive);
+    }
+  }
+
+  for (const child of (children as unknown[]).flat(Infinity) as Child[]) {
+    appendChildNode(el, child);
+  }
+
+  return el;
+}
+
+function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): void {
+  // Skip falsy non-zero values — mirrors React's convention
+  if (child === null || child === undefined || child === false) return;
+
+  if (typeof child === "string" || typeof child === "number") {
+    parent.appendChild(document.createTextNode(String(child)));
+    return;
+  }
+
+  if (child instanceof Node) {
+    parent.appendChild(child);
+    return;
+  }
+
+  if (isReactive(child)) {
+    // Create a text node seeded with the current computed value.
+    // Subscribe to future changes and update the text node in place — no
+    // virtual DOM diffing, no element replacement for primitive values.
+    //
+    // When the parent is a real Element (not a DocumentFragment) and has
+    // onBeforeRender/onRender lifecycle hooks registered, wrap the DOM patch
+    // in a guarded update that calls those hooks around each reactive change.
+    const textNode = document.createTextNode(stringify(child.value));
+    parent.appendChild(textNode);
+
+    const parentEl = parent instanceof Element ? parent : null;
+    const update = makeGuardedUpdate(parentEl, () => {
+      textNode.textContent = stringify(child.value);
+    });
+
+    child.subscribe(update);
+    return;
+  }
+
+  if (Array.isArray(child)) {
+    for (const item of (child as unknown[]).flat(Infinity)) appendChildNode(parent, item as Child);
+  }
+}
+
+// Fragment renders its children into a DocumentFragment with no wrapper element.
+// Used by JSX's <></> shorthand and by the jsx-runtime for fragment support.
+export function Fragment({ children }: { children?: Child | Child[] }): DocumentFragment {
+  if (_ssrStringMode) {
+    const items = Array.isArray(children) ? children : [children];
+    const html = items
+      .map((c) => {
+        if (c == null || c === false) return "";
+        if (c instanceof SafeHtml) return c.html;
+        if (typeof c === "string" || typeof c === "number") return escapeHtml(String(c));
+        return String(c); // fallback
+      })
+      .join("");
+    return new SafeHtml(html) as unknown as DocumentFragment;
+  }
+
+  const frag = document.createDocumentFragment();
+  const items = Array.isArray(children) ? children : [children];
+  for (const child of items) appendChildNode(frag, child as Child);
+  return frag;
+}

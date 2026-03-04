@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement <SignIn providers={[]} redirectTo=\"\"> — renders provider buttons and email form based on configured providers; calls sign-in routes",
+    "steps": [
+      "Step 1: Implement SignIn component that filters the providers prop to only render UI for providers present in the createAuth() config",
+      "Step 2: Render email/password fields via form() primitive when 'email' is in providers; wire to POST /auth/sign-in/email",
+      "Step 3: Render OAuthButtons for any OAuth providers in the providers array",
+      "Step 4: On successful sign-in, update auth.user/auth.session reactively and navigate to redirectTo",
+      "Step 5: Write component tests asserting correct provider buttons render, form submission calls the right endpoint, and error messages display inline"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement <SignUp providers={[]} redirectTo=\"\"> — renders registration form with email/password; calls sign-up route",
+    "steps": [
+      "Step 1: Implement SignUp component with email and password fields via form() primitive; add confirm-password field with match validation",
+      "Step 2: Wire form submission to POST /auth/sign-up/email; show loading state during pending request",
+      "Step 3: After successful submission with email verification enabled, show a 'check your email' confirmation state instead of redirecting",
+      "Step 4: After successful submission without verification requirement, update auth state and navigate to redirectTo",
+      "Step 5: Write tests asserting password mismatch validation, API error display, and the two post-submit states (verify vs redirect)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement <OAuthButtons providers={[]}> — renders social login buttons, handles OAuth redirect initiation",
+    "steps": [
+      "Step 1: Implement OAuthButtons component that maps provider names to button labels and SVG icons",
+      "Step 2: Each button navigates to GET /auth/oauth/:provider on click, passing current URL as state for post-callback redirect",
+      "Step 3: Show loading state on the clicked button while the redirect is in progress",
+      "Step 4: Accept class, labelClass, and buttonClass props for styling customisation",
+      "Step 5: Write tests asserting correct href generation per provider and that unrecognised providers are filtered out"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement <UserMenu> with composable sub-components: <UserAvatar/>, <UserName/>, <SignOutButton/> — uses auth.user reactive state",
+    "steps": [
+      "Step 1: Implement UserMenu as a container that renders children only when auth.signedIn is true",
+      "Step 2: Implement UserAvatar that renders an <img> from auth.user().image or initials fallback when no image",
+      "Step 3: Implement UserName that renders auth.user().name or auth.user().email as text",
+      "Step 4: Implement SignOutButton that calls POST /auth/sign-out, clears auth.user/auth.session, and navigates to redirectTo",
+      "Step 5: Write tests asserting UserMenu is hidden when signed out, each sub-component renders correct user data, and sign-out clears state"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement <MagicLinkForm/> and <OTPForm/> — two-step forms for passwordless flows; OTPForm handles send + verify in sequence using form() primitive",
+    "steps": [
+      "Step 1: Implement MagicLinkForm with a single email field via form(); wire to POST /auth/magic-link/send; show confirmation state on success",
+      "Step 2: Implement OTPForm step 1 (email/phone input) wired to POST /auth/otp/send; transition to step 2 on success",
+      "Step 3: Implement OTPForm step 2 (6-digit code input) wired to POST /auth/otp/verify; navigate to redirectTo on success",
+      "Step 4: Show attempt count remaining after each failed OTP verify; disable after 3 failures with a retry message",
+      "Step 5: Write tests covering MagicLinkForm confirmation state and OTPForm step transition, error handling, and max-attempts lockout UI"
+    ],
+    "passes": false
+  }
+]

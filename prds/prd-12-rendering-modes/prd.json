@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement static (SSG) mode \u2014 pre-render pages at build time, support params() function for dynamic param enumeration, output static HTML files",
+    "steps": [
+      "Step 1: At build time, identify all routes with render: 'static'; for dynamic routes, call the page's exported params() function to enumerate all param sets",
+      "Step 2: For each param set, call renderToString() with the param values injected into Fast.url.params",
+      "Step 3: Write the rendered HTML string to the output directory as a static file (e.g., /about/index.html)",
+      "Step 4: Write tests with a mock page that exports params() returning [{ id: '1' }, { id: '2' }] and confirm two HTML files are generated",
+      "Step 5: Verify that static pages contain no data-fast-id markers for fully static content \u2014 only fully non-reactive output"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement isr mode \u2014 serve static HTML from CDN, trigger background regeneration after revalidate window expires, never block a request",
+    "steps": [
+      "Step 1: On first request to an ISR route, render and cache the HTML; set Cache-Control: s-maxage={revalidate}, stale-while-revalidate headers",
+      "Step 2: On subsequent requests within revalidate window, serve cached HTML immediately",
+      "Step 3: After revalidate seconds, serve stale HTML for the current request and trigger background re-render; update cache with fresh HTML when complete",
+      "Step 4: Write tests confirming the first request generates HTML, second request returns cached version without re-rendering, third request (after revalidate) still returns immediately",
+      "Step 5: Verify background regeneration updates the cache so the next request after background completion gets fresh HTML"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement <Dynamic> special component for PPR \u2014 marks a subtree as a dynamic hole filled at request time; accepts fallback prop",
+    "steps": [
+      "Step 1: Implement Dynamic component accepting children and fallback props",
+      "Step 2: During static shell pre-render (build time), render fallback in place of children and mark the position with a data-dynamic-id attribute",
+      "Step 3: At request time on the server, render children into the dynamic hole position and stream the result to the client",
+      "Step 4: Write tests confirming the static shell HTML contains fallback content and the data-dynamic-id marker",
+      "Step 5: Verify that the dynamic hole output is streamed and patches the correct data-dynamic-id position on the client"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement ppr mode \u2014 pre-render static shell at build, stream dynamic holes from edge on request, client patches holes via fine-grained reactivity",
+    "steps": [
+      "Step 1: At build time, render the page with Dynamic holes replaced by fallbacks; save as the static shell HTML file",
+      "Step 2: On each request, serve the static shell immediately (zero latency), then open a streaming response for dynamic holes",
+      "Step 3: For each Dynamic hole, render children on the server in parallel; stream each completed hole as an HTML chunk with its data-dynamic-id",
+      "Step 4: On the client, a runtime listener patches each data-dynamic-id position as streamed chunks arrive",
+      "Step 5: Write integration tests confirming static shell is delivered before dynamic holes complete, and all holes are patched correctly"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement auto-detection \u2014 compiler analyzes reactive dependency chain per page, assigns render mode based on whether deps are static, param-based, or auth/session-based",
+    "steps": [
+      "Step 1: Compiler traces all reactive reads inside a page component and its child components; build a dependency graph",
+      "Step 2: If no reactive deps exist \u2192 assign render: 'static'; if only Fast.url.params deps \u2192 assign render: 'isr'",
+      "Step 3: If deps include Fast.server.session, Fast.server.cookies, or any auth-related signal \u2192 assign render: 'ssr'",
+      "Step 4: Emit a build-time report listing each page and its auto-detected render mode for developer visibility",
+      "Step 5: Verify auto-detection is overridden by an explicit render field in route config \u2014 explicit config always wins"
+    ],
+    "passes": true
+  }
+]

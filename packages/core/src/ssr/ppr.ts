@@ -1,0 +1,77 @@
+// ---------------------------------------------------------------------------
+// ssr/ppr.ts — Partial Pre-Rendering (PPR) for Fast.
+//
+// renderPPRShell() pre-renders the static shell at build time: Dynamic holes
+// show their fallback content and are marked with data-dynamic-id.
+//
+// renderPPRHoles() renders the full tree at request time with Dynamic holes
+// capturing their children HTML. Returns a Map<id, html> for streaming.
+//
+// patchDynamicHoles() updates the live DOM by replacing the fallback content
+// of each data-dynamic-id element with the rendered hole HTML.
+// ---------------------------------------------------------------------------
+
+import { _resetDynamicIds, _setPPRHolesCaptureMode, _setPPRShellMode } from "../dom/dynamic";
+import type { FastServerContext } from "./render";
+import { renderToString } from "./render";
+
+// ---------------------------------------------------------------------------
+// renderPPRShell — produce the static shell HTML (fallbacks in Dynamic holes).
+// ---------------------------------------------------------------------------
+export async function renderPPRShell(
+  factory: () => Node | Promise<Node>,
+  ctx?: Partial<FastServerContext>,
+): Promise<string> {
+  _resetDynamicIds();
+  _setPPRShellMode(true);
+  try {
+    return await renderToString(factory, ctx);
+  } finally {
+    _setPPRShellMode(false);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// renderPPRHoles — render just the dynamic hole content.
+// Dynamic components emit <!--dynamic-hole:id-->html<!--/dynamic-hole:id-->
+// markers in the output; we parse those and return the Map.
+// ---------------------------------------------------------------------------
+export async function renderPPRHoles(
+  factory: () => Node | Promise<Node>,
+  ctx?: Partial<FastServerContext>,
+): Promise<Map<string, string>> {
+  _resetDynamicIds();
+  _setPPRHolesCaptureMode(true);
+  let fullHtml = "";
+  try {
+    fullHtml = await renderToString(factory, ctx);
+  } finally {
+    _setPPRHolesCaptureMode(false);
+  }
+
+  // Extract <!--dynamic-hole:id-->...<!--/dynamic-hole:id--> sections.
+  const holes = new Map<string, string>();
+  const pattern = /<!--dynamic-hole:(\w+)-->([\s\S]*?)<!--\/dynamic-hole:\1-->/g;
+  let match: RegExpExecArray | null = pattern.exec(fullHtml);
+  while (match !== null) {
+    holes.set(match[1], match[2]);
+    match = pattern.exec(fullHtml);
+  }
+  return holes;
+}
+
+// ---------------------------------------------------------------------------
+// patchDynamicHoles — replace each [data-dynamic-id] element's inner HTML
+// with the corresponding rendered hole content.
+// ---------------------------------------------------------------------------
+export function patchDynamicHoles(root: Element, holes: Map<string, string>): void {
+  const marked = root.querySelectorAll("[data-dynamic-id]");
+  for (const el of Array.from(marked)) {
+    const id = el.getAttribute("data-dynamic-id");
+    if (!id) continue;
+    const html = holes.get(id);
+    if (html !== undefined) {
+      (el as HTMLElement).innerHTML = html;
+    }
+  }
+}

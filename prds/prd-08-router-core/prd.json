@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement Fast.url as a store() singleton initialized from window.location on client, request URL on server",
+    "steps": [
+      "Step 1: Create Fast.url as a store() with fields: href, pending, from, to — initialized to window.location.href on client",
+      "Step 2: On client, attach a popstate listener to update Fast.url.href when the browser navigates back/forward",
+      "Step 3: On server (no window object), export a createUrlStore(requestUrl) factory instead of a singleton; Fast.url is set per-request in request context",
+      "Step 4: Write client tests confirming Fast.url.href matches window.location.href on init and updates on popstate",
+      "Step 5: Write server tests confirming createUrlStore('/about?q=1') initializes href to the provided URL without accessing window"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement Fast.url.pathname and .hash as compute() derived from href",
+    "steps": [
+      "Step 1: Implement pathname as compute(() => new URL(Fast.url.href).pathname) — updates reactively when href changes",
+      "Step 2: Implement hash as compute(() => new URL(Fast.url.href).hash) — updates reactively when href changes",
+      "Step 3: Hash-only changes (same pathname, different hash) must update hash compute without triggering full route resolution",
+      "Step 4: Write tests confirming pathname and hash update when href is mutated to a new URL",
+      "Step 5: Verify that hash compute returns empty string '' when no hash is present, not undefined or null"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement Fast.url.query as compute() that parses query string into typed object",
+    "steps": [
+      "Step 1: Implement query as compute(() => Object.fromEntries(new URL(Fast.url.href).searchParams)) returning Record<string, string>",
+      "Step 2: Verify multi-value query params use the last occurrence as the value (URLSearchParams default behaviour)",
+      "Step 3: Empty query string returns {} (empty object), not null",
+      "Step 4: Write tests with ?a=1&b=2 confirming { a: '1', b: '2' } output, and with no query string confirming {}",
+      "Step 5: Verify query compute re-evaluates when href changes to a URL with different query string"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement Fast.url.params as compute() populated by route pattern matching against current pathname",
+    "steps": [
+      "Step 1: Implement a setActivePattern(pattern) function called by the router (PRD-09) when a route is matched",
+      "Step 2: params is compute(() => matchPattern(activePattern, Fast.url.pathname)) — re-evaluates when pathname or pattern changes",
+      "Step 3: Implement matchPattern(pattern, pathname) — converts :id segments to named capture groups, returns matched params object",
+      "Step 4: Write tests with pattern '/users/:id/posts/:postId' and pathname '/users/42/posts/7' confirming { id: '42', postId: '7' }",
+      "Step 5: Verify params returns {} when no active pattern is set or when pathname does not match the pattern"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement Fast.url.pending (bool), .from, .to — set during navigation before new route resolves",
+    "steps": [
+      "Step 1: Implement navigate(href) function — set Fast.url.from = current href, Fast.url.to = target href, Fast.url.pending = true",
+      "Step 2: After route guard and data resolution completes, call history.pushState, update Fast.url.href, set pending = false, clear from and to",
+      "Step 3: If a second navigate() call arrives while pending, cancel the previous navigation and start the new one",
+      "Step 4: Write tests confirming pending is true between navigate() call and resolution, and false after",
+      "Step 5: Verify from and to are set correctly during navigation and that from retains the previous href after navigation completes"
+    ],
+    "passes": true
+  }
+]

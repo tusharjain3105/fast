@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement Studio server — Elysia app on port 3001 (configurable), auto-started by bun fast dev, serves Studio UI; tree-shaken from production builds via build-time env check",
+    "steps": [
+      "Step 1: Implement startStudio(config) in src/studio/server.ts that creates a separate Elysia app on the configured port (default 3001)",
+      "Step 2: Call startStudio() from the dev CLI command after the app server starts; print both URLs to stdout",
+      "Step 3: Implement a Bun build plugin that replaces all src/studio/* imports with empty module stubs when NODE_ENV is 'production'",
+      "Step 4: Verify production build excludes Studio: assert studio code size in output bundle is 0 bytes in a build integration test",
+      "Step 5: Write a test asserting Studio server starts on the configured port and responds with 200 on GET /"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement Route Explorer — displays all registered routes with path, HTTP methods, render mode, guard status, and active SSE/WS connection counts; live-updated",
+    "steps": [
+      "Step 1: Expose GET /studio/api/routes on the Studio server returning the current route registry as JSON with path, methods, renderMode, and guard fields",
+      "Step 2: Track active SSE and WebSocket connection counts per route in a shared in-process counter, exposed via the routes API",
+      "Step 3: Implement a Studio UI panel that fetches /studio/api/routes on load and renders a sortable/filterable route table",
+      "Step 4: Use live() to subscribe to a /studio/events stream that emits route:updated events when routes or connection counts change",
+      "Step 5: Write tests asserting the routes API returns all registered routes with correct metadata after app startup"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement API Playground — request builder pre-filled from Route Explorer; set method, headers, cookies, body; send as html/nav/api type; display raw + parsed response",
+    "steps": [
+      "Step 1: Implement a POST /studio/api/proxy endpoint on the Studio server that forwards requests to the app server with configurable method, headers, and body",
+      "Step 2: Accept a requestType parameter ('html' | 'nav' | 'api') in the proxy request and set the appropriate Accept and X-Fast-Nav headers",
+      "Step 3: Return the proxied response as JSON: { status, headers, body, duration } where body is the raw response text",
+      "Step 4: Implement the Studio UI request builder: method selector, URL input, headers editor, body JSON editor, request type toggle, Send button",
+      "Step 5: Display the response in a split panel: raw text on left, parsed JSON tree on right; show status code and duration prominently"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement Server Logs viewer — structured request log with method, route, status code, duration; SSR error display with component stack; hydration mismatch warnings; filter by level and route",
+    "steps": [
+      "Step 1: Implement a request logging middleware in the app server that emits structured log entries via an internal event emitter on each request",
+      "Step 2: Expose GET /studio/events as an SSE stream on the Studio server that relays log entries as 'log' events",
+      "Step 3: Capture SSR errors and hydration mismatches in the Fast render pipeline and emit them as 'error' and 'warning' log entries with component stack",
+      "Step 4: Implement the Studio UI log viewer with a virtualised list (to handle high-volume logs), level badge, and route/status filter controls",
+      "Step 5: Write tests asserting each request generates a log entry in the SSE stream with correct method, path, status, and duration fields"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement zero-config activation — Studio starts with no configuration; bun fast dev prints both app URL and Studio URL; bun fast build excludes all Studio code",
+    "steps": [
+      "Step 1: Ensure startStudio() requires no arguments beyond an optional partial config; all defaults are applied internally",
+      "Step 2: After both servers start, print formatted output: 'App running at: http://localhost:{appPort}' and 'Studio running at: http://localhost:{studioPort}'",
+      "Step 3: Handle Studio port conflicts gracefully: if port 3001 is busy, try 3002, 3003, up to 3010; print the actual port used",
+      "Step 4: Implement the production build exclusion: run bun build on a fixture app and assert no string 'Fast Studio' appears in any output file",
+      "Step 5: Write an end-to-end test that runs bun fast dev and asserts both URLs are printed and both ports respond within 5 seconds"
+    ],
+    "passes": false
+  }
+]

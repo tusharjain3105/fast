@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement lazy() wrapper — accepts dynamic import function, returns a lazy component descriptor",
+    "steps": [
+      "Step 1: Define LazyDescriptor type with { loader: () => Promise<{ default: Component }>, _lazy: true } shape",
+      "Step 2: Implement lazy(loader) function that wraps the import function and attaches metadata flag",
+      "Step 3: Export lazy() from fast/client so it is accessible alongside other primitives",
+      "Step 4: Write unit tests asserting lazy() returns a descriptor with the correct shape and loader reference",
+      "Step 5: Verify lazy() does NOT invoke the import function eagerly at call time"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement <Lazy component={} fallback={}/> — fetches chunk on mount, shows fallback during load, swaps reactively when ready; internally uses query() over the dynamic import",
+    "steps": [
+      "Step 1: Implement Lazy component that calls query(() => descriptor.loader()) on mount using Fast's query() primitive",
+      "Step 2: While query state is 'loading', render the fallback prop",
+      "Step 3: When query resolves, reactively swap fallback for the loaded component and pass through remaining props",
+      "Step 4: Handle query error state by rendering an error boundary fallback or rethrowing to parent boundary",
+      "Step 5: Write integration tests covering loading state, success swap, and error state rendering"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement automatic route-level code splitting — each route's page component is a dynamic import in generated config, Bun splits into separate chunks at build",
+    "steps": [
+      "Step 1: Update route config generator to wrap each page.tsx import in a dynamic import() call instead of a static import",
+      "Step 2: Configure Bun build entrypoints so each dynamic import becomes a separate output chunk",
+      "Step 3: Verify that bun build --splitting produces one chunk per route with no cross-route bundling",
+      "Step 4: Ensure SSR path still receives the resolved module synchronously (await the import before rendering)",
+      "Step 5: Write a build integration test asserting chunk count equals route count for a fixture project"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement prefetch on <a> hover/focus — when pointer enters or focus lands on <a prefetch>, begin chunk fetch; by click time chunk is cached",
+    "steps": [
+      "Step 1: Extend Fast's <a> component to detect the prefetch boolean attribute",
+      "Step 2: On pointerenter and focus events, resolve the href to a route chunk URL and call import() on it",
+      "Step 3: Track in-flight and completed prefetches in a module-level Set to prevent duplicate fetches",
+      "Step 4: Write tests simulating pointerenter and focus events and asserting the import was triggered once",
+      "Step 5: Verify no prefetch occurs on <a> tags without the prefetch attribute"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement production route manifest — build step generates route-manifest.ts with static imports replacing dynamic scans; zero filesystem overhead in production",
+    "steps": [
+      "Step 1: Implement a manifest generator plugin that runs post-build and enumerates all route chunks",
+      "Step 2: Write route-manifest.ts with a static record mapping route paths to their chunk filenames",
+      "Step 3: Replace runtime filesystem scan in the Fast server with a manifest import when NODE_ENV is production",
+      "Step 4: Write a test that runs the build fixture and validates route-manifest.ts matches the actual output chunks",
+      "Step 5: Verify the manifest generator is idempotent — running build twice produces identical manifest content"
+    ],
+    "passes": false
+  }
+]

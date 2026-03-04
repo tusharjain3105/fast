@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement cookie API in route handler context — get(name), set(name, value, options), delete(name) integrated with Elysia's cookie API",
+    "steps": [
+      "Step 1: Wrap Elysia's native cookie context to expose get(name), set(name, value, options), and delete(name) methods",
+      "Step 2: Ensure set() merges provided options with secure defaults (httpOnly default false for general cookies, sameSite default lax)",
+      "Step 3: Ensure delete() sets the cookie with Max-Age=0 and an empty value to trigger browser deletion",
+      "Step 4: Write route handler tests asserting cookie round-trip: set in one request, readable via get in next",
+      "Step 5: Verify delete() results in an absent cookie on subsequent requests"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement headers access in route handlers — read request headers via headers object, write response headers via set.headers",
+    "steps": [
+      "Step 1: Confirm Elysia's native headers and set.headers are available in context; document the access pattern in inline JSDoc",
+      "Step 2: Create a typed helper getHeader(headers, name) that normalises header name to lowercase before lookup",
+      "Step 3: Create a typed helper setHeader(set, name, value) that writes to set.headers with normalised name",
+      "Step 4: Export getHeader and setHeader from fast/server for ergonomic use without raw Elysia API knowledge",
+      "Step 5: Write tests asserting request headers are readable and response headers appear in the HTTP response"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement Fast.server request-scoped context — created per SSR request, carries { cookies, headers, session, user }, destroyed after response",
+    "steps": [
+      "Step 1: Create an AsyncLocalStorage<FastServerContext> instance exported as serverStorage",
+      "Step 2: In the Elysia SSR middleware, call serverStorage.run(ctx, renderPage) so Fast.server is populated during render",
+      "Step 3: Expose Fast.server as a getter that calls serverStorage.getStore() ?? null",
+      "Step 4: Ensure Fast.server returns null in client-side module evaluation (guard with typeof window check)",
+      "Step 5: Write tests asserting Fast.server is populated during SSR render and null outside the storage scope"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement Elysia derive pattern documentation and helpers — deriveUser(cookies), deriveLocale(headers) factory helpers for common patterns",
+    "steps": [
+      "Step 1: Implement deriveUser(session) factory that returns an Elysia plugin using .derive() to attach ctx.user from session data",
+      "Step 2: Implement deriveLocale() factory that returns an Elysia plugin parsing Accept-Language header into a BCP-47 locale string",
+      "Step 3: Export both helpers from fast/server with full TypeScript generics preserving the context type",
+      "Step 4: Write tests for deriveUser asserting ctx.user is null for unauthenticated requests and populated for authenticated ones",
+      "Step 5: Write tests for deriveLocale asserting correct locale parsing from various Accept-Language header formats"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Verify server state isolation — Fast.server is never shared between concurrent requests; write tests simulating concurrent SSR requests",
+    "steps": [
+      "Step 1: Write a test that fires 50 concurrent SSR requests each with a unique user ID in a cookie",
+      "Step 2: Assert each request's Fast.server.cookies.get('userId') returns only its own value, not another request's",
+      "Step 3: Assert no cross-request state bleed occurs when all promises settle",
+      "Step 4: Measure and assert that AsyncLocalStorage overhead adds less than 1ms per request in the concurrent test",
+      "Step 5: Verify Fast.server is null after the request completes (storage scope exited)"
+    ],
+    "passes": false
+  }
+]

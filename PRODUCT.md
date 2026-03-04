@@ -1,0 +1,807 @@
+# Fast — Product Document
+
+> A complete, end-to-end, fine-grained reactive web framework built on Bun.
+
+---
+
+## 1. Vision
+
+Most web frameworks make you choose: performance or developer experience, flexibility or batteries-included, frontend or full-stack. Fast refuses that tradeoff.
+
+Fast is a **complete e2e framework** — one install, one mental model, everything from reactive UI primitives to database integration to a built-in development studio. It is **performant by default** through fine-grained reactivity, not through manual memoization or virtual DOM diffing. And it is **close to the platform** — native HTML elements, native browser APIs, and Bun's native runtime.
+
+---
+
+## 2. Core Principles
+
+| Principle | Meaning |
+|---|---|
+| **Fine-grained by default** | Only what changed updates. No unexpected re-renders. No manual optimization. |
+| **No virtual DOM** | Direct DOM manipulation driven by reactive signal subscriptions. |
+| **Non-reactive component execution** | Components run once. Reactivity lives in primitives, not components. |
+| **Close to native** | Native `<a>` tags, native browser events, native APIs. Minimal abstraction over the platform. |
+| **Batteries included** | Routing, state, forms, database, auth, real-time, studio — all in one. |
+| **Bun-first** | Built for Bun runtime. Uses bun:sqlite, Bun.env, Bun.serve, and Bun's native bundler. |
+| **TypeScript-first** | Every primitive, every API is fully typed. Discriminated unions, not optional nulls. |
+| **No magic** | Everything is explicit and traceable. The compiler does what you'd write by hand. |
+
+---
+
+## 3. Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Runtime | Bun |
+| Language | TypeScript + TSX |
+| Linter / Formatter | Biome |
+| Server | Elysia (preferred), Hono, Express (adapters) |
+| ORM | Drizzle (wrapped via fast/db) |
+| Auth | Better Auth (wrapped via fast/auth) |
+| Bundler | Bun bundler |
+| CSS | Bring your own (framework is CSS-agnostic) |
+
+---
+
+## 4. Architecture Overview
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                        Fast Framework                       │
+│                                                             │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
+│  │   Compiler   │  │  Reactivity  │  │   JSX Factory    │  │
+│  │  (TSX→DOM)   │  │   Engine     │  │  (real DOM ops)  │  │
+│  └──────────────┘  └──────────────┘  └──────────────────┘  │
+│                                                             │
+│  ┌──────────────────────────────────────────────────────┐  │
+│  │                   Core Primitives                     │  │
+│  │   state()   store()   compute()   query()   form()   │  │
+│  └──────────────────────────────────────────────────────┘  │
+│                                                             │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
+│  │    Router    │  │  SSR / SSG   │  │   Real-time      │  │
+│  │  Fast.url   │  │  PPR / ISR   │  │  live() + ch()   │  │
+│  └──────────────┘  └──────────────┘  └──────────────────┘  │
+│                                                             │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
+│  │   Database   │  │     Auth     │  │  Fast Studio    │  │
+│  │   fast/db   │  │  fast/auth  │  │  (dev dashboard) │  │
+│  └──────────────┘  └──────────────┘  └──────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 5. Reactivity Engine
+
+### How it works
+
+Components execute **once**. There is no re-render cycle. Reactivity is handled entirely by primitives. The compiler wraps dynamic JSX expressions in `compute()` at build time — when a signal changes, only the DOM nodes that depend on it are updated.
+
+### Primitives
+
+#### `state(initialValue)` — Shallow reactive value
+```ts
+const count = state(0)
+count.value        // read
+count.value = 1    // write — notifies all subscribers
+count.subscribe((next) => {})  // external subscription — returns unsubscribe fn
+```
+- Value-level tracking only
+- Replacing `.value` triggers updates
+- Mutating a nested object property does NOT trigger (use `store()`)
+- Works at module level — not tied to component lifecycle
+- SSR: value read/write works, subscriptions are no-ops
+
+---
+
+#### `store(initialObject)` — Deep reactive object
+```ts
+const user = store({ first: 'John', last: 'Doe', address: { city: 'NYC' } })
+
+user.first = 'Jane'         // triggers computes reading user.first only
+user.address.city = 'LA'    // triggers computes reading user.address.city only
+
+const list = store(['a', 'b', 'c'])
+list[0] = 'z'               // triggers computes reading index 0 only
+list.push('d')              // triggers computes reading length/iteration
+```
+- Returns a Proxy directly — no `.value` wrapper
+- Property-level granularity via Proxy get/set traps
+- Deep by default — nested objects and arrays recursively proxied
+- Opt-out: `store(obj, { shallow: true })`
+- WeakMap cache prevents duplicate Proxy creation
+
+---
+
+#### `compute(getter)` — Synchronous derived value
+```ts
+const fullName = compute(() => user.first + ' ' + user.last)
+fullName.value       // read (lazy — only runs when read or deps changed)
+fullName.subscribe((next) => {})  // external subscription
+```
+- Auto-tracks any `state()` or `store()` reads inside getter
+- Lazy evaluation — only recomputes when a dependency changes
+- Memoized — same result returned until dependencies invalidate
+- Nested `compute()` calls track independently
+- Only reacts to actual value changes — not object reference changes
+
+**Key distinction:**
+```ts
+compute(() => user.value.first + user.value.last)
+// Reacts to: user.first change, user.last change
+// Ignores:   user.age change
+```
+
+---
+
+#### `query(asyncGetter)` — Async derived value
+```ts
+const user = query(() => fetchUser(Fast.url.params.id))
+
+user.data     // T | null
+user.error    // Error | null
+user.loading  // boolean
+user.state    // 'idle' | 'loading' | 'success' | 'error'
+user.refetch()         // manual trigger
+user.mutate(newData)   // optimistic update with auto-revert on error
+```
+- Auto-tracks reactive dependencies — re-fetches when deps change
+- Discriminated union types — `state === 'success'` narrows `data` to `T` (never null)
+- Stale-while-revalidate — previous data remains visible during re-fetch
+- AbortController cancellation — in-flight requests cancelled when deps change
+- SSR: awaited synchronously, result inlined into HTML — no client re-fetch
+
+---
+
+#### `form(config)` — Reactive form state
+```ts
+const login = form({
+  validateOn: 'blur+change',  // global default
+  fields: {
+    email:    { value: '', validate: (v) => isEmail(v) ? null : 'Invalid' },
+    password: { value: '', validate: (v) => v.length >= 8 ? null : 'Too short', validateOn: 'change' }
+  },
+  onSubmit: async (values) => await api.login(values)
+})
+
+login.email.value      // reactive field value
+login.email.error      // reactive validation error
+login.email.touched    // boolean
+login.email.dirty      // boolean
+login.valid            // computed — true when all fields pass
+login.submitting       // true during onSubmit
+login.submit()
+login.reset()
+```
+
+**Two-way binding:**
+```tsx
+<input bind={login.email} />  // compiler handles value + onValueChange
+```
+
+**Nested + array fields:**
+```ts
+form({
+  fields: {
+    address: {
+      city: { value: '' },
+      zip:  { value: '' }
+    },
+    tags: {
+      type:    'array',
+      initial: [{ label: '' }],
+      fields:  { label: { value: '' } }
+    }
+  }
+})
+
+// Access
+form.address.city.value
+form.tags.items[0].label.value
+form.tags.add({ label: '' })
+form.tags.remove(0)
+form.tags.move(0, 1)
+```
+
+**Validation modes:** `'blur'` | `'change'` | `'submit'` | `'blur+change'` (default)
+
+---
+
+## 6. JSX Compiler
+
+Fast uses a custom TSX compiler configured via `jsxImportSource: 'fast'`.
+
+**Component execution model:**
+- Component functions run **once** — not on every state change
+- The compiler detects signal reads inside JSX expressions
+- Dynamic expressions are wrapped in `compute()` automatically
+- Direct conditionals (`{condition && <El/>}`) are wrapped in `compute()` scoped to the nearest parent HTML element
+
+**Example transform:**
+```tsx
+// Developer writes:
+function Counter() {
+  const count = state(0)
+  return <div>{count.value}</div>
+}
+
+// Compiler produces (conceptually):
+function Counter() {
+  const count = state(0)
+  return h('div', null, compute(() => count.value))
+}
+```
+
+---
+
+## 7. Special Components
+
+Components known to the compiler that enable fine-grained reactive rendering.
+
+| Component | Purpose |
+|---|---|
+| `<Show when={} fallback={}>` | Conditional rendering — mounts/unmounts on reactive condition |
+| `<For each={} key={}>` | List rendering — keyed reconciliation, surgical add/remove/reorder |
+| `<Switch> / <Match when={}>` | Multi-branch conditional — evaluates in order |
+| `<ErrorBoundary fallback={(err) => <El/>}>` | Catches render errors and query() rejections in subtree |
+| `<Portal to="">` | Renders children into a different DOM node (modals, tooltips) |
+| `<PortalTarget name="">` | Declares a named portal slot |
+| `<Outlet>` | Renders matched route component at current nesting depth |
+| `<Lazy component={} fallback={}>` | Renders a lazy-loaded component, shows fallback during chunk fetch |
+| `<Dynamic fallback={}>` | PPR dynamic hole — static shell wraps it, filled at request time |
+
+---
+
+## 8. Event System
+
+### DOM Events — root-level delegation
+```tsx
+<button onClick={handler} />     // camelCase
+<button onclick={handler} />     // native casing — both supported
+```
+Single listener per event type at document root. Compiler routes to correct element via `event.target`.
+
+### Lifecycle Events — scheduler-attached, non-bubbling
+```tsx
+<div onMount={() => {}} />
+<div onUnmount={() => {}} />
+<div onRender={() => {}} />
+<div onBeforeRender={() => false} />  // return false to cancel update
+```
+
+### Synthetic Events
+| Event | Mechanism |
+|---|---|
+| `onValueChange` | Fires only when value differs from previous |
+| `onDebouncedChange:300` | Debounced input, configurable delay via modifier |
+| `onTrimmedChange` | Fires with whitespace-stripped value |
+| `onClickOutside` | Click detected outside element subtree |
+| `onLongPress:500` | Sustained press, configurable duration |
+| `onVisible / onHidden` | IntersectionObserver — viewport enter/leave |
+| `onResize` | ResizeObserver — element dimension change |
+| `onFocusWithin / onBlurWithin` | Focus enters/leaves element subtree |
+
+---
+
+## 9. Router
+
+### `Fast.url` — reactive URL singleton
+```ts
+Fast.url.href       // full URL — writable, navigation via mutation
+Fast.url.pathname   // path only — computed
+Fast.url.query      // parsed query object — computed
+Fast.url.params     // matched route params — computed
+Fast.url.hash       // hash fragment — computed
+Fast.url.pending    // true during navigation chunk load
+Fast.url.from       // previous route
+Fast.url.to         // target route during pending navigation
+```
+
+**Navigation:**
+```ts
+Fast.url.href.value = '/users/2'  // triggers reactive updates everywhere
+```
+
+### Route configuration
+```ts
+// Config-based
+{
+  path: '/dashboard',
+  layout: DashboardLayout,
+  render: 'ssr',
+  guard: auth.required,
+  children: [
+    { path: 'users',     page: UsersPage },
+    { path: 'users/:id', page: UserDetailPage }
+  ]
+}
+```
+
+### File-based routing (auto-generates config)
+```
+pages/
+  layout.tsx              →  RootLayout
+  page.tsx                →  /
+  dashboard/
+    layout.tsx            →  DashboardLayout
+    page.tsx              →  /dashboard
+    users/
+      page.tsx            →  /dashboard/users
+      route.ts            →  API handler
+      [id]/
+        page.tsx          →  /dashboard/users/:id
+        ws.ts             →  WebSocket handler
+```
+
+### Native `<a>` tag — enhanced by compiler
+```tsx
+<a href="/dashboard" prefetch priority="high" match="exact" data-active="active">
+  Dashboard
+</a>
+```
+- Compiler intercepts clicks → SPA navigation via `Fast.url`
+- `prefetch` — preloads route chunk on hover/focus
+- `match` — controls active state matching strategy
+- `data-active` — CSS class applied when route is active
+
+### Layout hierarchy
+```
+RootLayout     → mounts once, never unmounts
+  SubLayout    → mounts per route group
+    Page       → mounts per route
+```
+`<Outlet>` is a reactive compute() on `Fast.url` — only the changed level updates.
+
+### Route guards
+```ts
+guard: auth.required          // built-in
+guard: auth.role('admin')     // role-based
+guard: async ({ cookies }) => {
+  if (!isAuthorized(cookies)) return redirect('/login')
+}
+```
+
+---
+
+## 10. Rendering Modes
+
+| Mode | Trigger | Delivery | Use case |
+|---|---|---|---|
+| `static` | Build time | CDN | Marketing, blog, docs |
+| `isr` | Build + revalidate interval | CDN + background regen | Product pages, content that updates periodically |
+| `ppr` | Build (shell) + request (holes) | CDN shell + edge fill | Product pages with personalization |
+| `ssr` | Every request | Edge/server | Dashboards, auth-gated pages |
+
+### Auto-detection
+The compiler analyzes each page's reactive dependency chain:
+- No `query()` / no runtime signals → `static`
+- `query()` with no runtime deps → `static` (data fetched at build)
+- `query()` depends on `Fast.url.params` → `ppr`
+- Depends on auth/session → `ssr`
+
+### PPR — `<Dynamic>` boundary
+```tsx
+function ProductPage() {
+  return (
+    <div>
+      <ProductDetails />      {/* pre-rendered at build */}
+      <Dynamic fallback={<Skeleton />}>
+        <PersonalizedPrice /> {/* filled at request time */}
+      </Dynamic>
+      <Dynamic client>
+        <HeavyChart />        {/* client-only, never SSR'd */}
+      </Dynamic>
+    </div>
+  )
+}
+```
+
+---
+
+## 11. API Routes
+
+### Dual-response GET
+The same URL serves both HTML and JSON based on request headers:
+
+| Request type | Detection | Response |
+|---|---|---|
+| `html` | `Accept: text/html` | Full SSR HTML |
+| `nav` | `X-Fast-Nav: 1` | JSON partial (layout stays mounted) |
+| `api` | `Accept: application/json` | Raw JSON from route handler |
+
+### File structure
+```
+pages/users/
+  page.tsx   →  GET /users → HTML
+  route.ts   →  GET /users → JSON, POST /users → create
+```
+
+### Route handler
+```ts
+// route.ts
+export async function GET({ user }) {
+  return { data: await db.select().from(users) }
+}
+export async function POST(req: Request) {
+  const body = await req.json()
+  return { data: await db.insert(users).values(body).returning() }
+}
+```
+
+### Server adapters
+```ts
+import { fast } from 'fast/elysia'   // preferred (Bun-native)
+import { fast } from 'fast/hono'
+import { fast } from 'fast/express'
+```
+
+---
+
+## 12. Server State
+
+### Cookies
+```ts
+export async function GET({ cookies }) {
+  cookies.get('theme')
+  cookies.set('theme', 'dark', { httpOnly: true, maxAge: 86400 * 30 })
+  cookies.delete('theme')
+}
+```
+
+### Session
+```ts
+// session.config.ts
+export const session = createSession({
+  adapter: 'cookie',   // or 'database' | 'redis'
+  secret:  Bun.env.SESSION_SECRET,
+  maxAge:  60 * 60 * 24 * 7
+})
+
+// route handler
+const { userId } = await session.get(cookies)
+await session.set(cookies, { userId, role })
+await session.destroy(cookies)
+```
+
+### `Fast.server` — SSR context
+```ts
+// Available during SSR only, null on client
+Fast.server?.cookies
+Fast.server?.headers
+Fast.server?.session
+Fast.server?.user
+```
+
+### Custom request state — Elysia derive
+```ts
+app.derive(async ({ cookies }) => ({
+  user:   await auth.getUser(cookies),
+  locale: detectLocale(cookies)
+}))
+// Available in all route handlers: { user, locale }
+```
+
+---
+
+## 13. Database
+
+### Setup
+```ts
+// db/index.ts
+export const db = createDb({
+  adapter: Bun.env.DB_ADAPTER ?? 'sqlite',
+  schema,
+  url: Bun.env.DATABASE_URL ?? 'fast.db'
+})
+```
+
+### Schema
+```ts
+// db/schema.ts — Drizzle syntax via fast/db
+import { table, text, integer, timestamp } from 'fast/db'
+
+export const users = table('users', {
+  id:        integer().primaryKey().autoincrement(),
+  name:      text().notNull(),
+  email:     text().unique().notNull(),
+  createdAt: timestamp().defaultNow()
+})
+```
+
+### Adapters
+| Adapter | Driver | Use case |
+|---|---|---|
+| `sqlite` | Bun native bun:sqlite | Development, edge, small apps |
+| `postgres` | Drizzle + postgres.js | Production |
+| `mysql` | Drizzle + mysql2 | Production |
+| `libsql` | Drizzle + libsql | Turso edge SQLite |
+
+### CLI
+```bash
+bun fast db:push       # dev — sync schema directly
+bun fast db:migrate    # prod — generate + run migration files
+bun fast db:rollback   # revert last migration
+bun fast db:seed       # run db/seed.ts
+bun fast db:studio     # open Drizzle Studio
+```
+
+---
+
+## 14. Authentication
+
+### Setup
+```ts
+// auth.config.ts
+export const auth = createAuth({
+  providers: [
+    email({ verification: true, passwordReset: true }),
+    google({ clientId: Bun.env.GOOGLE_CLIENT_ID, clientSecret: Bun.env.GOOGLE_CLIENT_SECRET }),
+    github({ clientId: Bun.env.GITHUB_CLIENT_ID, clientSecret: Bun.env.GITHUB_CLIENT_SECRET }),
+    magicLink(),
+    otp({ via: 'email' })
+  ],
+  session: { adapter: 'cookie', maxAge: 60 * 60 * 24 * 7 },
+  user: {
+    fields: {
+      role: text().default('user'),
+      plan: text().default('free')
+    }
+  }
+})
+```
+
+### Auto-generated routes
+```
+POST  /auth/sign-up/email
+POST  /auth/sign-in/email
+POST  /auth/sign-out
+GET   /auth/session
+GET   /auth/callback/:provider
+POST  /auth/magic-link/send
+POST  /auth/otp/send
+POST  /auth/otp/verify
+POST  /auth/password/reset
+POST  /auth/password/reset/confirm
+```
+
+### Reactive auth state
+```ts
+auth.user       // store() — current user or null
+auth.session    // store() — current session or null
+auth.signedIn   // compute() — boolean
+auth.loading    // state() — true during initial check
+```
+
+### Route guards
+```ts
+auth.required         // must be signed in
+auth.guest            // must be signed out
+auth.role('admin')    // must have role
+auth.plan('pro')      // must have plan
+```
+
+### Built-in UI components
+```tsx
+<SignIn providers={['google', 'github', 'email']} redirectTo="/dashboard" />
+<SignUp providers={['google', 'email']} redirectTo="/onboarding" />
+<OAuthButtons providers={['google', 'github']} />
+<UserMenu>
+  <UserAvatar /><UserName /><SignOutButton />
+</UserMenu>
+<MagicLinkForm />
+<OTPForm />
+```
+
+---
+
+## 15. Real-time
+
+### `live()` — Server-Sent Events (server → client)
+```ts
+// Client
+const feed = live('/api/feed', {
+  reconnect: { maxAttempts: 10, backoff: 'exponential', maxDelay: 30_000, jitter: true }
+})
+feed.data      // reactive, updates on SSE event
+feed.state     // 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+feed.on('update', (data) => {})
+feed.close()
+feed.reconnect()
+
+// Server (route.ts)
+export async function GET({ sse }) {
+  return sse(async (emit, { lastEventId }) => {
+    if (lastEventId) {
+      const missed = await db.getEventsSince(lastEventId)
+      missed.forEach(e => emit('update', e.data, { id: e.id }))
+    }
+    const unsub = db.subscribe('feed', (change) => emit('update', change, { id: change.id }))
+    return unsub
+  })
+}
+```
+
+**Reliability:** Last-Event-ID replay, 25s heartbeat, exponential backoff, HTTP/2 multiplexing.
+
+---
+
+### `channel()` — WebSocket (bidirectional)
+```ts
+// Client
+type ChatEvents = {
+  message:  { text: string; userId: string }
+  typing:   { userId: string }
+  presence: { users: string[] }
+}
+const ws = channel<ChatEvents>('/ws/chat/room-1', {
+  queue: { enabled: true, maxSize: 100, strategy: 'drop-old' }
+})
+ws.send('message', { text: 'Hello', userId: '1' })
+ws.on('message', (msg) => messages.push(msg))
+ws.on('presence', (data) => onlineUsers.set(data.users))
+
+// Server (ws.ts)
+export default {
+  open(ws) {
+    ws.join(ws.params.roomId)
+    ws.broadcast(ws.params.roomId, { type: 'presence', users: getOnlineUsers() })
+  },
+  message(ws, event) {
+    ws.broadcast(ws.params.roomId, event)
+  },
+  close(ws) {
+    ws.leave(ws.params.roomId)
+  }
+}
+```
+
+**Reliability:** Message queue during disconnect, ping/pong heartbeat, exponential backoff reconnect.
+
+### Decision guide
+```
+Server pushes only       →  live()    (SSE)
+Bidirectional low-freq   →  live() + fetch POST
+Bidirectional high-freq  →  channel() (WebSocket)
+```
+
+---
+
+## 16. Fast Studio
+
+Built into the framework. Starts automatically on port 3001 in dev. Tree-shaken from production builds.
+
+```bash
+bun fast dev
+# App:    http://localhost:3000
+# Studio: http://localhost:3001
+```
+
+### Panels
+
+| Panel | Features |
+|---|---|
+| **Route Explorer** | All routes, render mode, HTTP methods, guard status, active SSE/WS counts |
+| **API Playground** | Request builder, send as html/nav/api type, response viewer, curl/fetch snippet |
+| **Reactivity Graph** | Live signal dependency tree, highlight dependents, circular dep detection |
+| **Real-time Monitor** | Live SSE/WS event stream, pause/replay, manual emit for testing |
+| **Component Inspector** | Component tree, props, signal subscriptions, re-render count, PPR boundaries |
+| **Form Inspector** | Active form() instances, live field state, validation rules, submit history |
+| **Session & Auth Inspector** | Active sessions, force expire, auth event log |
+| **Database Viewer** | Drizzle Studio embed, migration history, query runner, seed runner, ER diagram |
+| **Server Logs** | Structured request log, SSR errors, hydration mismatch warnings |
+| **Build Analyzer** | Bundle sizes, static/dynamic distribution, PPR boundary visualization |
+
+---
+
+## 17. Project Structure (recommended)
+
+```
+fast-app/
+  pages/
+    layout.tsx              → RootLayout
+    page.tsx                → Home page
+    dashboard/
+      layout.tsx            → DashboardLayout
+      page.tsx              → Dashboard page
+      users/
+        page.tsx            → Users list
+        route.ts            → GET/POST /dashboard/users
+        [id]/
+          page.tsx          → User detail
+          route.ts          → GET/PUT/DELETE /dashboard/users/:id
+          ws.ts             → WebSocket (if needed)
+  db/
+    index.ts                → createDb() config
+    schema.ts               → table definitions
+    seed.ts                 → seed data
+  auth.config.ts            → createAuth() config
+  session.config.ts         → createSession() config
+  server.ts                 → Elysia app entry point
+```
+
+---
+
+## 18. Developer Experience Summary
+
+### One install
+```bash
+bun create fast my-app
+cd my-app
+bun fast dev
+```
+
+### Consistent mental model
+
+| Need | Primitive |
+|---|---|
+| Reactive value | `state()` |
+| Reactive object | `store()` |
+| Derived sync value | `compute()` |
+| Derived async value | `query()` |
+| Form state | `form()` |
+| Global state | module-level `state()` / `store()` |
+| Current URL | `Fast.url` |
+| Server push | `live()` |
+| Bidirectional real-time | `channel()` |
+
+### No framework-specific patterns
+- No hooks
+- No context providers
+- No HOCs
+- No render props
+- No manual memoization
+- No virtual DOM keys (except `<For>`)
+
+---
+
+## 19. V1 Scope
+
+### Included in V1
+- Complete reactivity engine (`state`, `store`, `compute`, `query`, `form`)
+- JSX compiler with fine-grained transform
+- All special components
+- Full event system (DOM + lifecycle + synthetic)
+- Router with file-based + config routing
+- Layout + Outlet system
+- SSR pipeline + selective hydration
+- All four rendering modes (static, isr, ppr, ssr)
+- API routes + dual-response GET
+- Database integration (SQLite, Postgres)
+- Database CLI
+- Session management
+- Server state (`Fast.server`, cookies, headers)
+- Authentication (email, OAuth, magic link, OTP)
+- Auth UI components
+- SSE (`live()`)
+- WebSocket (`channel()`)
+- Lazy loading + code splitting
+- Portal components
+- Error boundaries
+- Fast Studio (core + advanced + database panels)
+
+### Deferred to V2
+- Transitions + animations (`<Transition>`, `<TransitionGroup>`)
+- Suspense boundaries
+- i18n built-in
+- Official CSS-in-JS integration
+- Edge runtime adapters (Cloudflare Workers, Deno Deploy)
+- Native mobile (exploratory)
+
+---
+
+## 20. Positioning
+
+| | React + Next.js | SolidJS | Fast |
+|---|---|---|---|
+| Rendering model | Virtual DOM | Fine-grained | Fine-grained |
+| Component execution | Re-runs on state change | Runs once | Runs once |
+| Full-stack | Yes (Next.js) | No | Yes |
+| Database built-in | No | No | Yes |
+| Auth built-in | No | No | Yes |
+| Real-time built-in | No | No | Yes |
+| Dev studio built-in | No | No | Yes |
+| Runtime | Node/Edge | Browser | Bun |
+| Manual memoization | Required | Not needed | Not needed |
+
+**Fast's unique proposition:** The only framework where fine-grained reactivity, full-stack capabilities, and a built-in development studio ship together as a single coherent product.

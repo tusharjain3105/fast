@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement <Show when={signal} fallback={<El/>}> — mounts/unmounts children based on reactive condition, calls onMount/onUnmount lifecycle",
+    "steps": [
+      "Step 1: Implement Show component accepting when, fallback, and children props; subscribe to when signal internally",
+      "Step 2: On truthy when, insert children into DOM and fire onMount on child root element; on falsy, remove children and fire onUnmount",
+      "Step 3: Render fallback subtree when when is falsy and fallback prop is provided; swap fallback/children without re-creating unchanged subtree",
+      "Step 4: Write tests confirming DOM insertion and removal as when signal changes from false to true and back",
+      "Step 5: Verify onMount fires after DOM insertion and onUnmount fires before DOM removal with correct element reference"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement <For each={arraySignal}> with keyed reconciliation — add/remove/reorder DOM nodes without full re-render, requires key prop",
+    "steps": [
+      "Step 1: Implement For component accepting each (signal of array) and children (render function receiving item and index)",
+      "Step 2: On initial render, call children for each item, store DOM nodes in a Map keyed by item.key",
+      "Step 3: On array signal change, diff old and new key sets — remove nodes for deleted keys, insert nodes for new keys, reorder existing nodes via DOM insertBefore",
+      "Step 4: Write tests confirming that updating one item in the array does not re-create DOM nodes for unchanged items",
+      "Step 5: Verify reordering the array moves DOM nodes without re-creating them, confirmed by checking node identity (===)"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement <Switch> and <Match when={}> — evaluates cases in order, renders first matching, reactive to condition changes",
+    "steps": [
+      "Step 1: Implement Switch component that collects all Match children and evaluates their when props in order",
+      "Step 2: Subscribe to each Match's when condition; on any change, re-evaluate all conditions to find first truthy case",
+      "Step 3: Mount the matched Match's children into the DOM; unmount previously active Match's children",
+      "Step 4: Write tests with three Match cases confirming only the first truthy case is rendered",
+      "Step 5: Verify switching between cases replaces the DOM subtree without leaving stale nodes from the previous match"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement <ErrorBoundary fallback={(err) => <El/>}> — catches errors from rendering, compute(), and query() rejections in subtree",
+    "steps": [
+      "Step 1: Implement ErrorBoundary component that wraps children rendering in a try/catch block",
+      "Step 2: On caught synchronous render error, unmount children subtree, call fallback(err), and mount fallback output",
+      "Step 3: Subscribe to a global query() rejection propagation channel; if a rejected query is inside this boundary's subtree, apply same fallback logic",
+      "Step 4: Write tests triggering a synchronous throw inside a child component and confirming fallback renders with the error object",
+      "Step 5: Verify that errors outside the boundary's subtree are not caught and propagate normally"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Implement compiler fallback for direct conditional rendering — nearest parent HTML element becomes reactive boundary",
+    "steps": [
+      "Step 1: Compiler detects {condition && <El/>} or ternary inside a JSX child position not already inside <Show>/<Switch>",
+      "Step 2: Wrap the conditional expression in a compute() that returns the DOM node or null",
+      "Step 3: Inject a placeholder comment node as anchor; compute() subscriber replaces anchor's nextSibling with new DOM or removes it",
+      "Step 4: Write snapshot tests confirming compiler output for both && and ternary patterns produces anchor + compute() pair",
+      "Step 5: Verify the parent HTML element is not re-created — only the comment anchor's following sibling changes"
+    ],
+    "passes": true
+  }
+]

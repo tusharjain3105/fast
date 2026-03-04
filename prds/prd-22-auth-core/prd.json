@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement createAuth() factory wrapping Better Auth — accept { providers, session, callbacks } config, initialize Better Auth internally",
+    "steps": [
+      "Step 1: Define CreateAuthConfig type with providers array, session config (reusing SessionConfig from PRD-20), and optional callbacks",
+      "Step 2: Validate AUTH_SECRET presence and minimum length at createAuth() call time; throw ConfigError if missing",
+      "Step 3: Initialise Better Auth with the provided providers and session configuration, storing the internal instance",
+      "Step 4: Return an AuthInstance with { plugin, user, session, signedIn, loading } properties",
+      "Step 5: Write unit tests asserting ConfigError on missing secret and that the returned object exposes all required properties"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement email/password provider — sign-up with email verification, sign-in, password reset flow; all endpoints auto-registered in Elysia",
+    "steps": [
+      "Step 1: Configure Better Auth emailPassword plugin with verification: true and resetPassword: true options",
+      "Step 2: Implement sign-up handler: validate email format and password strength, create user, send verification email via configured mailer",
+      "Step 3: Implement sign-in handler: verify credentials, check email verified status, create session, return session cookie",
+      "Step 4: Implement password reset flow: send tokenized reset link on POST /auth/reset-password, validate token and update hash on POST /auth/reset-password/confirm",
+      "Step 5: Write integration tests for sign-up, sign-in with wrong password (401), unverified sign-in (403), and password reset token validation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement auth database schema auto-migration — users, sessions, accounts, verifications tables created/updated on app start",
+    "steps": [
+      "Step 1: Define auth table schemas using drizzle-orm that match Better Auth's expected table structure",
+      "Step 2: On auth.plugin mount, check if auth tables exist and apply schema diff using the project's configured db adapter",
+      "Step 3: Ensure migration is idempotent: running on an existing schema with correct tables produces no changes",
+      "Step 4: Log a structured message listing created/updated tables during startup migration",
+      "Step 5: Write tests asserting that auth tables are created on first run and a second run produces no schema changes"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement reactive auth state — auth.user (store()), auth.session (store()), auth.signedIn (compute()), auth.loading (state()) updated on sign-in/out",
+    "steps": [
+      "Step 1: Initialise auth.user = store<User | null>(null) and auth.session = store<Session | null>(null) on the client",
+      "Step 2: On app mount, call GET /auth/session and populate auth.user and auth.session with the response; set auth.loading to false",
+      "Step 3: Implement auth.signedIn = compute(() => auth.user() !== null) as a derived signal",
+      "Step 4: After sign-in and sign-out calls, update auth.user and auth.session reactively without page reload",
+      "Step 5: Write tests asserting auth.signedIn() is true after a simulated sign-in and false after sign-out"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement auto-generated route registration — POST /auth/sign-up/email, POST /auth/sign-in/email, POST /auth/sign-out, GET /auth/session registered in Elysia plugin",
+    "steps": [
+      "Step 1: Implement auth.plugin as an Elysia plugin that registers all auth routes when app.use(auth.plugin) is called",
+      "Step 2: Register each Better Auth handler as the corresponding Elysia route with correct method and path",
+      "Step 3: Apply input validation schemas (Elysia's t.Object) to request bodies for sign-up and sign-in routes",
+      "Step 4: Attach auth middleware to all auth routes that populates ctx.user and ctx.session via derive",
+      "Step 5: Write tests asserting all seven auth endpoints respond with correct status codes for valid and invalid inputs"
+    ],
+    "passes": false
+  }
+]

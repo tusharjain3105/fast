@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement DB Viewer — embed or link to Drizzle Studio for table browsing and editing; launch on demand rather than always-on to save resources",
+    "steps": [
+      "Step 1: Implement a lazy launch mechanism for Drizzle Studio: only call drizzle-kit studio when the DB Viewer panel is first opened in the Studio UI",
+      "Step 2: Expose POST /studio/api/db/studio/start that starts Drizzle Studio on a sub-port and returns the URL",
+      "Step 3: Render Drizzle Studio in an iframe within the Studio DB Viewer panel, using the returned sub-port URL",
+      "Step 4: Track the Drizzle Studio process; if it crashes, show a restart button in the panel",
+      "Step 5: Write a test asserting Drizzle Studio process is not spawned until the DB Viewer panel triggers the start endpoint"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement migration history viewer — list all migrations with status (applied/pending/rolled back), timestamp, SQL preview; one-click apply or rollback",
+    "steps": [
+      "Step 1: Implement GET /studio/api/db/migrations that reads all .sql files from db/migrations/ and joins with the _migrations tracking table to determine status",
+      "Step 2: Return each migration as { filename, status: 'applied' | 'pending' | 'rolled_back', appliedAt, sql } in the API response",
+      "Step 3: Implement the Studio UI migrations table with status badge, timestamp, SQL expand toggle, Apply button (pending only), and Rollback button (latest applied only)",
+      "Step 4: Wire Apply button to POST /studio/api/db/migrate and Rollback to POST /studio/api/db/rollback; refresh the list after each action",
+      "Step 5: Write tests asserting the API correctly reflects applied vs pending migrations and that rollback disables after all migrations are reverted"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement query runner with performance metrics — execute raw SQL, display results, show execution time; flag slow queries (>100ms) with visual indicator",
+    "steps": [
+      "Step 1: Implement POST /studio/api/db/query accepting { sql, dangerousWrite } and executing the query against the configured database",
+      "Step 2: Measure execution time using performance.now(); return { rows, columns, executionMs, rowCount } in the response",
+      "Step 3: Reject write statements (INSERT, UPDATE, DELETE, DROP, etc.) unless dangerousWrite is true; return 400 with a clear message",
+      "Step 4: Implement the Studio UI query runner: SQL textarea, Run button, results table, execution time display with red badge when > 100ms",
+      "Step 5: Store the last 20 queries in Studio component state and render a history dropdown for one-click re-execution"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement seed runner UI — detect db/seed.ts, show last run timestamp, run with optional --reset flag, display output log",
+    "steps": [
+      "Step 1: Implement GET /studio/api/db/seed/status that checks if db/seed.ts exists and returns { exists, lastRunAt } from Studio local state",
+      "Step 2: Implement POST /studio/api/db/seed accepting { reset: boolean } that spawns the db:seed CLI command and streams stdout/stderr as SSE",
+      "Step 3: Render the Studio UI seed panel: last run timestamp, 'Run Seed' button, 'Reset + Seed' button (with confirmation dialog), and an output log stream panel",
+      "Step 4: Disable seed buttons with a tooltip when db/seed.ts does not exist",
+      "Step 5: Write tests asserting the status endpoint returns correct existence check and that the seed endpoint streams output and updates lastRunAt on completion"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement schema relationship visualizer — auto-generate entity relationship diagram from Drizzle schema; show foreign keys, table sizes, index coverage",
+    "steps": [
+      "Step 1: Implement GET /studio/api/db/schema that introspects the Drizzle schema object and returns { tables, foreignKeys, indexes } as a graph-ready JSON structure",
+      "Step 2: Query live row counts and index coverage per table and include in the schema API response",
+      "Step 3: Implement the Studio UI ER diagram panel using SVG with auto-layout: tables as boxes with column names/types, foreign key arrows between tables",
+      "Step 4: Highlight indexed columns in each table box with a subtle badge; show table row count in the table header",
+      "Step 5: Ensure the diagram renders performantly with 50+ tables by applying viewport culling — only render visible nodes in the SVG viewport"
+    ],
+    "passes": false
+  }
+]

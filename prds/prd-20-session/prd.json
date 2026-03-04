@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement createSession() factory — accepts { adapter, secret, maxAge, secure, sameSite } config, returns { get, set, destroy } API",
+    "steps": [
+      "Step 1: Define SessionConfig type with adapter, secret, maxAge, secure, sameSite, and httpOnly (always true) fields",
+      "Step 2: Validate secret length >= 32 characters at call time; throw a ConfigError with a clear message if shorter",
+      "Step 3: Apply defaults: maxAge = 604800, sameSite = 'lax', secure = NODE_ENV === 'production'",
+      "Step 4: Return a SessionInstance object with get(request), set(response, data), and destroy(response) methods bound to the resolved config",
+      "Step 5: Write unit tests asserting ConfigError on short secret, correct defaults applied, and the returned object exposes the three methods"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement cookie adapter — encodes session as signed JWT in httpOnly cookie; get() decodes and verifies, set() encodes and sets cookie, destroy() clears cookie",
+    "steps": [
+      "Step 1: Implement sign(data, secret, maxAge) using Bun's built-in crypto to produce an HS256 JWT with exp claim",
+      "Step 2: Implement verify(token, secret) that validates signature and exp; return null on any verification failure",
+      "Step 3: Implement get(request): extract cookie by name, call verify(), return parsed payload or null",
+      "Step 4: Implement set(response, data): call sign(), set Set-Cookie header with httpOnly, secure, sameSite, and maxAge attributes",
+      "Step 5: Write tests covering valid token round-trip, expired token returns null, tampered token returns null, and destroy clears cookie"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement database adapter — stores session data in sessions table, cookie holds only session ID; get() queries DB, set() upserts, destroy() deletes row",
+    "steps": [
+      "Step 1: Define sessions table schema: id (uuid), data (jsonb/text), expires_at (timestamp), created_at (timestamp)",
+      "Step 2: Implement get(request): read session ID from cookie, query sessions table, return null if not found or expired",
+      "Step 3: Implement set(response, data): generate uuid session ID, upsert row in sessions table, set session ID cookie with security attributes",
+      "Step 4: Implement destroy(response): delete session row by ID from cookie, clear cookie header",
+      "Step 5: Write tests asserting set() creates a DB row, get() retrieves correct data, destroy() removes row and clears cookie"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement session options — maxAge, secure (auto-true in production), httpOnly (always true), sameSite (default lax)",
+    "steps": [
+      "Step 1: Centralise cookie attribute building in a buildCookieAttributes(config) helper used by both adapters",
+      "Step 2: Force httpOnly: true regardless of any user-supplied value; log a warning if user attempts to set httpOnly: false",
+      "Step 3: Auto-set secure: true when Bun.env.NODE_ENV === 'production' unless explicitly overridden in config",
+      "Step 4: Accept sameSite as 'strict' | 'lax' | 'none'; validate and default to 'lax'",
+      "Step 5: Write tests asserting each option is correctly reflected in the Set-Cookie header for both adapters"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement Elysia derive integration — export deriveSession() helper that wires session into Elysia context so route handlers receive session automatically",
+    "steps": [
+      "Step 1: Implement deriveSession(sessionInstance) that returns an Elysia plugin using .derive()",
+      "Step 2: In the derive callback, call session.get(request) and attach result as context.session with { data, set, destroy } methods",
+      "Step 3: Ensure context.session.set(data) and context.session.destroy() operate on the current response object",
+      "Step 4: Export deriveSession from fast/session alongside createSession",
+      "Step 5: Write an Elysia route test asserting that session data set in one request is readable in a subsequent request"
+    ],
+    "passes": false
+  }
+]

@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement file-based route handler discovery — scan pages/**/route.ts at startup, extract named exports (GET, POST, PUT, DELETE)",
+    "steps": [
+      "Step 1: Use Bun.Glob to find all route.ts files under the pages/ directory recursively",
+      "Step 2: For each discovered file, dynamically import it and extract named exports matching HTTP method names (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS)",
+      "Step 3: Map each file path to a URL path using the same path-to-route convention used for page.tsx files",
+      "Step 4: Build a RouteHandlerMap structure: Record<path, Record<method, handler>>",
+      "Step 5: Write unit tests asserting discovery finds all route.ts files in a fixture pages/ tree and extracts the correct method handlers"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement Elysia route registration from file handlers — register each exported method as corresponding Elysia route at the mapped path",
+    "steps": [
+      "Step 1: Iterate the RouteHandlerMap and call app[method.toLowerCase()](path, handler) for each entry",
+      "Step 2: Wrap each handler to normalise plain object returns to Response.json() and pass through native Response objects",
+      "Step 3: Apply Elysia's error handling so unhandled errors return 500 JSON with { error: message }",
+      "Step 4: Register route.ts handlers before page.tsx handlers so dual-response merging can detect co-location",
+      "Step 5: Write integration tests asserting GET /users, POST /users, and DELETE /users/:id are registered and respond correctly"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement request type detection — getRequestType() returns 'html' | 'nav' | 'api' based on Accept header and X-Fast-Nav header",
+    "steps": [
+      "Step 1: Implement getRequestType(request: Request): 'html' | 'nav' | 'api' function",
+      "Step 2: Return 'nav' if the X-Fast-Nav header is present and equals '1'",
+      "Step 3: Return 'api' if Accept header contains 'application/json' and X-Fast-Nav is absent",
+      "Step 4: Return 'html' as the default when neither condition matches",
+      "Step 5: Write unit tests covering all three detection paths and edge cases like multiple Accept values"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement dual-response GET handler — when both page.tsx and route.ts exist, merge into single Elysia GET route: html→SSR, nav→JSON partial, api→route handler JSON",
+    "steps": [
+      "Step 1: Detect co-location: after discovery, find paths where both a page.tsx and a route.ts GET handler exist",
+      "Step 2: For co-located paths, register a single Elysia GET route that calls getRequestType() to branch",
+      "Step 3: For 'html' type: run SSR render of page.tsx and return full HTML response",
+      "Step 4: For 'nav' type: run SSR render of the page component only and return JSON partial { html, head }",
+      "Step 5: For 'api' type: call the route.ts GET handler directly and return its response; write tests for all three branches"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement server adapter pattern — fast/elysia, fast/hono, fast/express each wrap the same Fast core with adapter-specific request/response translation",
+    "steps": [
+      "Step 1: Define a FastAdapter interface with { handleRequest(req: Request): Promise<Response> } as the core contract",
+      "Step 2: Implement fast/elysia adapter: expose createFastApp() that creates an Elysia instance with all Fast middleware and routes attached",
+      "Step 3: Implement fast/hono adapter: translate Hono Request/Response to Fast's fetch-standard Request/Response interface",
+      "Step 4: Implement fast/express adapter: wrap Express req/res with adapter shim, route all unmatched requests through Fast's handleRequest()",
+      "Step 5: Write adapter tests asserting the same route.ts GET handler returns identical JSON across all three adapters"
+    ],
+    "passes": false
+  }
+]
