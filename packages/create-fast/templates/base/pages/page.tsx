@@ -34,7 +34,7 @@ export default function Page() {
             cursor: "pointer",
           }}
         >
-          Count: {count.value}
+          Count: {count}
         </button>
       </div>
     </div>

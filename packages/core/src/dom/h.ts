@@ -1,4 +1,4 @@
-import { _nextSSRId, _ssrStringMode, isSSR } from "../reactivity/env";
+import { _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -160,7 +160,8 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       childHtml += child.html;
     } else if (isReactive(child)) {
       hasReactive = true;
-      childHtml += `<!--fast-->${escapeHtml(stringify(child.value))}<!--/fast-->`;
+      const id = _nextSSRId(child);
+      childHtml += `<!--fast:${id}-->${escapeHtml(stringify(child.value))}<!--/fast-->`;
     } else if (typeof child === "string" || typeof child === "number") {
       // Raw text content — must be HTML-escaped.
       childHtml += escapeHtml(String(child));
@@ -171,15 +172,7 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 
   // Assign a data-fast-id if this element contains reactive children.
   if (hasReactive) {
-    // Record a snapshot of childHtml as the SSR value for this reactive zone.
-    // The actual signal values are stored individually per <!--fast--> marker.
-    // We re-scan to find the LAST reactive child's value for the ID record.
-    let lastValue: unknown = childHtml;
-    for (const child of flat) {
-      if (isReactive(child)) lastValue = child.value;
-    }
-    const id = _nextSSRId(lastValue);
-    attrStr += ` data-fast-id="${id}"`;
+    attrStr += ' data-fast-hydratable="true"';
   }
 
   if (VOID_TAGS.has(tag)) return new SafeHtml(`<${tag}${attrStr}>`) as unknown as string;
@@ -202,6 +195,45 @@ export type Tag = string | FastComponent;
 export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   // In SSR string mode, delegate to the string builder instead of DOM APIs.
   if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
+
+  if (isHydrating) {
+    // In hydration mode, we re-run the components to capture signals and match them
+    // with server-rendered IDs. We DON'T create real DOM nodes here.
+    if (typeof tag === "function") {
+      const flat = (children as unknown[]).flat(Infinity) as Child[];
+      const childProp = flat.length === 1 ? flat[0] : flat;
+      return tag({ ...(props ?? {}), children: childProp });
+    }
+
+    const flat = (children as unknown[]).flat(Infinity) as Child[];
+    let hasReactive = false;
+    for (const child of flat) {
+      if (isReactive(child)) {
+        hasReactive = true;
+        break;
+      }
+    }
+
+    if (hasReactive) {
+      for (const child of flat) {
+        if (isReactive(child)) {
+          _nextSSRId(child);
+        }
+      }
+    }
+
+    // We still need to process children so nesting works and ID counters advance.
+    for (const child of flat) {
+      if (typeof child === "function") {
+        // This shouldn't happen for plain tags but for nested components it might
+      }
+    }
+
+    // Return a dummy node or similar? Actually, the return value of h() for a tag
+    // in hydration mode isn't used for DOM insertion, but we need to return
+    // *something* that satisfies the Node type if it's a child.
+    return document.createDocumentFragment();
+  }
 
   if (typeof tag === "function") {
     // Pass children as part of props. Flatten to a single value if exactly one.

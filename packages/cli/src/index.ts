@@ -40,12 +40,52 @@ switch (command) {
       port: 3000,
       async fetch(req) {
         const url = new URL(req.url);
+        const transpiler = new Bun.Transpiler({
+          loader: "tsx",
+          target: "browser",
+        });
+
+        function remapImports(code: string): string {
+          return code
+            .replace(/from\s+["']@fast\/core["']/g, 'from "/@fast/core/index.ts"')
+            .replace(/from\s+["']@fast\/core\/client["']/g, 'from "/@fast/core/client.ts"');
+        }
+
+        // Serve @fast/core source for client-side hydration
+        if (url.pathname.startsWith("/@fast/core/")) {
+          const subPath = url.pathname.replace("/@fast/core/", "");
+          const filePath = resolve(import.meta.dir, "../../core/src", subPath);
+          try {
+            const contents = await Bun.file(filePath).text();
+            const js = await transpiler.transform(contents);
+            return new Response(remapImports(js), {
+              headers: { "Content-Type": "application/javascript" },
+            });
+          } catch (e) {
+            return new Response("Not Found", { status: 404 });
+          }
+        }
+
+        // Serve page components for client-side hydration
+        if (url.pathname.startsWith("/pages/")) {
+          const subPath = url.pathname.replace("/pages/", "");
+          const filePath = resolve(pagesDir, subPath);
+          try {
+            const contents = await Bun.file(filePath).text();
+            const js = await transpiler.transform(contents);
+            return new Response(remapImports(js), {
+              headers: { "Content-Type": "application/javascript" },
+            });
+          } catch (e) {
+            return new Response("Not Found", { status: 404 });
+          }
+        }
+
         const route = routes.find((r) => r.path === url.pathname);
 
         if (route) {
           try {
             // Dynamically import the page component
-            // We use a query param to bust the cache (though Bun's import() cache is sticky)
             const module = await import(`${route.filePath}?update=${Date.now()}`);
             const Page = module.default;
 
@@ -53,7 +93,29 @@ switch (command) {
               return new Response("Page component must be a default export", { status: 500 });
             }
 
-            const html = await renderToString(() => Page());
+            const ssrContent = await renderToString(() => Page());
+            const pageRelativePath = route.filePath.replace(pagesDir, "pages");
+
+            const html = `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fast App</title>
+</head>
+<body style="margin:0">
+    <div id="root">${ssrContent}</div>
+    <script type="module">
+        import { hydrateApp } from "/@fast/core/client.ts";
+        import Page from "/${pageRelativePath}";
+        
+        console.log("⚡ Fast: starting hydration...");
+        hydrateApp(Page);
+        console.log("✨ Fast: hydrated!");
+    </script>
+</body>
+</html>`;
+
             return new Response(html, {
               headers: { "Content-Type": "text/html" },
             });

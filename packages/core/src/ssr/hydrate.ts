@@ -1,14 +1,13 @@
 // ---------------------------------------------------------------------------
 // ssr/hydrate.ts — Client-side hydration runtime for Fast.
-//
-// hydrate(root, signals) locates elements marked with data-fast-id, finds the
-// <!--fast-->...<!--/fast--> comment markers inside, and wires a signal
-// subscription that updates the text content between the markers whenever
-// the reactive value changes. No DOM structure is created or removed during
-// hydration — the server-rendered HTML is reused intact.
 // ---------------------------------------------------------------------------
 
-import type { Computed } from "../reactivity/compute";
+import {
+  _getHydrationRegistry,
+  _resetSSRRegistry,
+  _setHydrating,
+} from "../reactivity/env";
+import type { FastComponent } from "../dom/h";
 
 // Coerce signal value to display string.
 function stringify(val: unknown): string {
@@ -16,46 +15,66 @@ function stringify(val: unknown): string {
   return String(val);
 }
 
-export function hydrate(root: Element, signals: Record<string, Computed<unknown>>): void {
-  const marked = root.querySelectorAll("[data-fast-id]");
+export function hydrate(root: Element, signals: Record<string, any>): void {
+  const marked = root.querySelectorAll("[data-fast-hydratable]");
 
   for (const el of Array.from(marked)) {
-    const id = el.getAttribute("data-fast-id");
-    if (!id) continue;
+    // Collect all markers inside this element.
+    const children = Array.from(el.childNodes);
+    const markers: { id: string; start: ChildNode; end?: ChildNode }[] = [];
 
-    const signal = signals[id];
-    if (!signal) continue;
-
-    // Locate the <!--fast--> ... <!--/fast--> comment pair inside this element.
-    // In SSR-rendered HTML, each reactive expression is wrapped in these markers.
-    let startComment: ChildNode | null = null;
-    let endComment: ChildNode | null = null;
-
-    for (const child of Array.from(el.childNodes)) {
-      if (child.nodeType === Node.COMMENT_NODE) {
-        if (child.nodeValue === "fast") startComment = child;
-        else if (child.nodeValue === "/fast") endComment = child;
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i];
+      if (node.nodeType === Node.COMMENT_NODE && node.nodeValue?.startsWith("fast:")) {
+        const id = node.nodeValue.split(":")[1];
+        markers.push({ id, start: node });
+      } else if (node.nodeType === Node.COMMENT_NODE && node.nodeValue === "/fast") {
+        // Find the last marker that hasn't been closed.
+        for (let j = markers.length - 1; j >= 0; j--) {
+          if (!markers[j].end) {
+            markers[j].end = node;
+            break;
+          }
+        }
       }
     }
 
-    if (!startComment || !endComment) continue;
+    for (const marker of markers) {
+      if (!marker.end) continue;
+      const signal = signals[marker.id];
+      if (!signal || typeof signal.subscribe !== "function") continue;
 
-    const start = startComment;
-    const end = endComment;
+      const start = marker.start;
+      const end = marker.end;
 
-    // Subscribe to signal changes. When the value changes, replace all nodes
-    // between the two comment markers with a fresh text node.
-    // This preserves the marker structure so further subscriptions still work.
-    signal.subscribe((val) => {
-      // Remove existing nodes between markers.
-      let node: ChildNode | null = start.nextSibling;
-      while (node && node !== end) {
-        const next: ChildNode | null = node.nextSibling;
-        el.removeChild(node);
-        node = next;
-      }
-      // Insert new text content.
-      el.insertBefore(document.createTextNode(stringify(val)), end);
-    });
+      signal.subscribe((val: unknown) => {
+        let node: ChildNode | null = start.nextSibling;
+        while (node && node !== end) {
+          const next: ChildNode | null = node.nextSibling;
+          el.removeChild(node);
+          node = next;
+        }
+        el.insertBefore(document.createTextNode(stringify(val)), end);
+      });
+    }
+  }
+}
+
+/**
+ * Hydrates an existing server-rendered Fast app.
+ */
+export function hydrateApp(Page: FastComponent): void {
+  _resetSSRRegistry();
+  _setHydrating(true);
+
+  try {
+    // Run the component to populate the hydration registry with signals.
+    Page({});
+
+    const signals = _getHydrationRegistry();
+    hydrate(document.body, signals);
+  } finally {
+    _setHydrating(false);
+    _resetSSRRegistry();
   }
 }
