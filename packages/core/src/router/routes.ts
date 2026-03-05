@@ -23,6 +23,10 @@ export interface RouteConfig<P extends string = string> {
   page: FastComponent<ExtractParams<P>>;
   // biome-ignore lint/suspicious/noExplicitAny: generic component
   layout?: FastComponent<any>;
+  // Nested layout chain: layouts[0] is the outermost, layouts[N] the innermost.
+  // Outlet at depth N renders layouts[N], falling through to page when exhausted.
+  // biome-ignore lint/suspicious/noExplicitAny: generic component
+  layouts?: Array<FastComponent<any>>;
   guard?: GuardFn<ExtractParams<P>>;
   render?: RenderMode;
   revalidate?: number;

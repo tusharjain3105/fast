@@ -1,13 +1,40 @@
 // ---------------------------------------------------------------------------
 // ssr/hydrate.ts — Client-side hydration runtime for Fast.
+//
+// hydrateApp(Page) is the main entry point called from the client bootstrap.
+// It:
+//   1. Re-runs the Page component in hydration mode so h() collects event
+//      handlers mapped to deterministic IDs (e0, e1, ...)
+//   2. Queries the DOM for [data-fast-ev="eN"] elements and attaches handlers
+//   3. Locates reactive text boundaries (<!--fast:ID-->...<!--/fast-->) and
+//      subscribes to signal changes for live updates
 // ---------------------------------------------------------------------------
 
 import {
+  LIFECYCLE_EVENTS,
+  type LifecycleType,
+  registerEvent,
+  registerLifecycle,
+} from "../dom/events";
+import type { FastComponent } from "../dom/h";
+import {
+  registerBlurWithin,
+  registerClickOutside,
+  registerDebouncedChange,
+  registerFocusWithin,
+  registerHidden,
+  registerResize,
+  registerValueChange,
+  registerVisible,
+  SYNTHETIC_EVENTS,
+} from "../dom/synthetic-events";
+import {
+  _getEventHandlerMap,
   _getHydrationRegistry,
+  _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
 } from "../reactivity/env";
-import type { FastComponent } from "../dom/h";
 
 // Coerce signal value to display string.
 function stringify(val: unknown): string {
@@ -15,11 +42,15 @@ function stringify(val: unknown): string {
   return String(val);
 }
 
-export function hydrate(root: Element, signals: Record<string, any>): void {
+/**
+ * Low-level hydration: walks the DOM looking for <!--fast:ID--> / <!--/fast-->
+ * comment marker pairs and subscribes to the corresponding signal for live
+ * text updates. Does NOT create or remove DOM nodes.
+ */
+export function hydrate(root: Element, signals: Record<string, unknown>): void {
   const marked = root.querySelectorAll("[data-fast-hydratable]");
 
   for (const el of Array.from(marked)) {
-    // Collect all markers inside this element.
     const children = Array.from(el.childNodes);
     const markers: { id: string; start: ChildNode; end?: ChildNode }[] = [];
 
@@ -29,7 +60,6 @@ export function hydrate(root: Element, signals: Record<string, any>): void {
         const id = node.nodeValue.split(":")[1];
         markers.push({ id, start: node });
       } else if (node.nodeType === Node.COMMENT_NODE && node.nodeValue === "/fast") {
-        // Find the last marker that hasn't been closed.
         for (let j = markers.length - 1; j >= 0; j--) {
           if (!markers[j].end) {
             markers[j].end = node;
@@ -41,7 +71,9 @@ export function hydrate(root: Element, signals: Record<string, any>): void {
 
     for (const marker of markers) {
       if (!marker.end) continue;
-      const signal = signals[marker.id];
+      const signal = signals[marker.id] as
+        | { subscribe?: (fn: (v: unknown) => void) => void }
+        | undefined;
       if (!signal || typeof signal.subscribe !== "function") continue;
 
       const start = marker.start;
@@ -61,20 +93,85 @@ export function hydrate(root: Element, signals: Record<string, any>): void {
 }
 
 /**
+ * Attach a single event binding to a DOM element, routing through the
+ * correct registration function (delegation, synthetic, or lifecycle).
+ */
+function attachEvent(el: Element, eventType: string, handler: EventListener): void {
+  if (LIFECYCLE_EVENTS.has(eventType)) {
+    registerLifecycle(el, eventType as LifecycleType, handler as () => void);
+  } else if (SYNTHETIC_EVENTS.has(eventType)) {
+    switch (eventType) {
+      case "valuechange":
+        registerValueChange(el as HTMLElement, handler as (v: string) => void);
+        break;
+      case "debouncedchange":
+        registerDebouncedChange(el as HTMLElement, handler as (v: string) => void, 300);
+        break;
+      case "clickoutside":
+        registerClickOutside(el as HTMLElement, handler as (e: Event) => void);
+        break;
+      case "visible":
+        registerVisible(el as HTMLElement, handler as (e: IntersectionObserverEntry) => void);
+        break;
+      case "hidden":
+        registerHidden(el as HTMLElement, handler as (e: IntersectionObserverEntry) => void);
+        break;
+      case "resize":
+        registerResize(el as HTMLElement, handler as (e: ResizeObserverEntry) => void);
+        break;
+      case "focuswithin":
+        registerFocusWithin(el as HTMLElement, handler as (e: FocusEvent) => void);
+        break;
+      case "blurwithin":
+        registerBlurWithin(el as HTMLElement, handler as (e: FocusEvent) => void);
+        break;
+    }
+  } else {
+    registerEvent(el, eventType, handler);
+  }
+}
+
+/**
  * Hydrates an existing server-rendered Fast app.
+ *
+ * This is the main client entry point for SSR apps. It:
+ * 1. Re-executes the Page component in hydration mode — h() collects event
+ *    handlers mapped to deterministic IDs without touching the DOM
+ * 2. Queries the real DOM for [data-fast-ev="eN"] elements and attaches
+ *    the collected handlers
+ * 3. Wires reactive text subscriptions so signal changes update the DOM
  */
 export function hydrateApp(Page: FastComponent): void {
+  const root = document.getElementById("root") || document.body;
+
+  // Phase 1: Re-run the component tree in hydration mode.
+  // h() collects event handlers and reactive subscriptions into registries.
   _resetSSRRegistry();
+  _resetEventRegistry();
   _setHydrating(true);
 
   try {
-    // Run the component to populate the hydration registry with signals.
     Page({});
-
-    const signals = _getHydrationRegistry();
-    hydrate(document.body, signals);
   } finally {
     _setHydrating(false);
-    _resetSSRRegistry();
   }
+
+  // Phase 2: Attach event handlers to server-rendered DOM elements.
+  // Each element with events was tagged with data-fast-ev="eN" during SSR.
+  const eventMap = _getEventHandlerMap();
+  for (const [id, bindings] of Object.entries(eventMap)) {
+    const el = root.querySelector(`[data-fast-ev="${id}"]`);
+    if (!el) continue;
+    for (const { eventType, handler } of bindings) {
+      attachEvent(el, eventType, handler);
+    }
+  }
+
+  // Phase 3: Wire reactive text subscriptions.
+  const signals = _getHydrationRegistry();
+  hydrate(root, signals);
+
+  // Cleanup registries.
+  _resetSSRRegistry();
+  _resetEventRegistry();
 }

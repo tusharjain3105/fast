@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement full SSR→Hydration→SPA lifecycle — server renders HTML, client hydrates without DOM churn, subsequent navigations are SPA-style with no full page reload",
+    "steps": [
+      "Step 1: Create an end-to-end fixture app with a layout, two pages with state(), and a <a> link between them",
+      "Step 2: Serve the app via bun fast dev; verify GET / returns full HTML with server-rendered content and embedded <script id=\"fast-state\">",
+      "Step 3: Client script loads, hydrateApp() runs — verify zero console errors, no DOM element replacement (mutation observer confirms no node additions/removals during hydration)",
+      "Step 4: Click the <a> link — verify SPA navigation occurs (no full page reload, URL updates, new page content appears in Outlet, layout stays mounted)",
+      "Step 5: Write an E2E test using a headless browser confirming all four stages: SSR HTML → hydration → interactive → SPA navigation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement event listener survival across hydration — server-rendered buttons and inputs respond to user interaction immediately after hydration without waiting for any client re-render",
+    "steps": [
+      "Step 1: Fixture app includes a counter button (onClick increments state()) and a text input (onInput updates state())",
+      "Step 2: After hydration, click the button — verify the click handler fires and the displayed count updates reactively",
+      "Step 3: After hydration, type in the input — verify onInput fires and the bound value updates reactively",
+      "Step 4: Measure time-to-interactive: from DOMContentLoaded to first successful click handler execution — target < 100ms for the fixture app",
+      "Step 5: Write E2E tests clicking the button and typing in the input after hydration, asserting DOM text content updates to the correct values"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement full reactive cycle post-hydration — state changes propagate through compute() to DOM, store() property mutations update only affected nodes, query() re-fetches on dependency change",
+    "steps": [
+      "Step 1: Fixture app has: state(count), compute(doubled = count * 2), store(user.name), and query(fetch user by id from Fast.url.params)",
+      "Step 2: Increment count — verify both count display and doubled display update; verify no other DOM nodes are mutated",
+      "Step 3: Mutate user.name — verify only the name display updates, not the unrelated count display",
+      "Step 4: Navigate to a different user ID via Fast.url — verify query() re-fetches and displays new user data",
+      "Step 5: Write integration tests confirming fine-grained reactivity: one state change = one DOM text node update, verified via mutation observer recording"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bun create fast scaffolding — generate a working project skeleton with all config files, example pages, and a dev server that starts on first run",
+    "steps": [
+      "Step 1: Implement the create-fast package CLI that generates: package.json, tsconfig.json, biome.json, server.ts, pages/layout.tsx, pages/page.tsx",
+      "Step 2: Generated package.json includes @fast/core, @fast/compiler, @fast/cli as dependencies with correct scripts: dev, build, start",
+      "Step 3: Generated pages/page.tsx demonstrates state() with a counter and an <a> link to a second page; pages/about/page.tsx is a minimal second page",
+      "Step 4: Running bun install && bun fast dev on the generated project starts the server and serves a working SSR+hydrated counter page",
+      "Step 5: Write a test that runs bun create fast /tmp/test-app and asserts the generated files exist, bun install succeeds, and bun fast dev responds with HTML"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement package public API exports — @fast/core exports all primitives, components, and runtime functions; @fast/core/server exports SSR-only APIs; @fast/core/client exports client-only APIs",
+    "steps": [
+      "Step 1: @fast/core main export: state, store, compute, query, form, Show, For, Switch, Match, ErrorBoundary, Portal, PortalTarget, Lazy, Dynamic, Outlet, Fast",
+      "Step 2: @fast/core/server export: renderToString, createSession, createAuth, createDb, Fast.server context utilities",
+      "Step 3: @fast/core/client export: hydrateApp, mountApp, live, channel, navigate — client-only APIs that reference browser globals",
+      "Step 4: Configure package.json exports map with subpath exports and conditional browser/bun resolution for tree-shaking",
+      "Step 5: Write import-audit tests asserting all documented primitives are importable from their documented paths and that server-only imports are not bundled into client builds"
+    ],
+    "passes": false
+  }
+]

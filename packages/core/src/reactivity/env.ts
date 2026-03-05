@@ -51,3 +51,41 @@ export function _resetSSRRegistry(): void {
   for (const k in _ssrRegistry) delete _ssrRegistry[k];
   for (const k in _hydrationRegistry) delete _hydrationRegistry[k];
 }
+
+// ---------------------------------------------------------------------------
+// Event hydration registry — marker-based approach.
+//
+// During SSR, _hSSR assigns `data-fast-ev="eN"` to elements with event
+// handlers. During client hydration, h() re-runs and collects the same
+// event handlers mapped to the same deterministic IDs. hydrateApp() then
+// queries the DOM for `[data-fast-ev="eN"]` and attaches the handlers.
+// ---------------------------------------------------------------------------
+
+interface EventBinding {
+  eventType: string;
+  handler: EventListener;
+}
+
+let _eventIdCounter = 0;
+const _eventHandlerMap: Record<string, EventBinding[]> = {};
+
+/**
+ * Allocate the next event ID. During SSR, returns the ID to embed in HTML.
+ * During hydration, stores the event bindings for later DOM attachment.
+ */
+export function _nextEventId(bindings?: EventBinding[]): string {
+  const id = `e${_eventIdCounter++}`;
+  if (isHydrating && bindings) {
+    _eventHandlerMap[id] = bindings;
+  }
+  return id;
+}
+
+export function _getEventHandlerMap(): Record<string, EventBinding[]> {
+  return _eventHandlerMap;
+}
+
+export function _resetEventRegistry(): void {
+  _eventIdCounter = 0;
+  for (const k in _eventHandlerMap) delete _eventHandlerMap[k];
+}

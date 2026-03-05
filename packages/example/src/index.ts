@@ -2,6 +2,7 @@ import { runCompilerDemo } from "./demos/compiler";
 import { runControlFlowDemo } from "./demos/control-flow";
 import { runCounterDemo } from "./demos/counter";
 import { runDomDemo } from "./demos/dom";
+import { runFormPrimitiveDemo } from "./demos/form-primitive";
 import { runQueryPrimitiveDemo } from "./demos/query-primitive";
 import { runRenderingModesDemo } from "./demos/rendering-modes";
 import { runRouterConfigDemo } from "./demos/router-config";
@@ -37,6 +38,7 @@ run("synthetic-events", async () => await runSyntheticEventsDemo());
 run("ssr-pipeline", async () => await runSSRPipelineDemo());
 run("rendering-modes", async () => await runRenderingModesDemo());
 run("query-primitive", async () => await runQueryPrimitiveDemo());
+run("form-primitive", runFormPrimitiveDemo);
 
 console.log("\n=== Summary ===");
 for (const { name, passed } of results) {

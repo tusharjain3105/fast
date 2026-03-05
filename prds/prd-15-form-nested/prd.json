@@ -9,7 +9,7 @@
       "Step 4: Write tests confirming form.address.city.value updates reactively and form.address.city.error reflects validation state",
       "Step 5: Verify that form-level valid compute() accounts for all nested field errors — a nested field error makes the form invalid"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Implement length as compute(() => items.length) — reactive to add/remove operations",
       "Step 5: Write tests confirming initial array items are created, each item has correct field stores, and length is reactive"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Write tests confirming add() increases length by 1 with correct initial values, remove() decreases length, and move() changes item order",
       "Step 5: Verify move() preserves store identity — form.contacts[1] after move(0, 1) is the same store object as form.contacts[0] was before"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Write tests with two array items confirming setting an error on item[0].email does not affect item[1].email",
       "Step 5: Verify that removing an item disposes its store — subscriptions on removed item fields no longer fire"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Write tests with a nested validation failure in form.address.zip — confirm zip.error is set and onSubmit is not called",
       "Step 5: Write tests with an array item validation failure in form.contacts[1].email — confirm the correct item's email.error is set"
     ],
-    "passes": false
+    "passes": true
   }
 ]

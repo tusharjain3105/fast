@@ -9,7 +9,7 @@
       "Step 4: Print a diff summary of schema changes before applying and prompt for confirmation in interactive terminals",
       "Step 5: Write a CLI integration test using a temp SQLite file, asserting table creation after db:push"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Apply each pending migration in order within a transaction; record filename and applied_at timestamp in _migrations on success",
       "Step 5: Write tests asserting pending migrations are applied in order and already-applied migrations are skipped on re-run"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Exit with code 1 and a clear message if no migrations are recorded in _migrations",
       "Step 5: Write a test that applies two migrations then rolls back one, asserting only the latest is removed from _migrations"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Log seed completion with row counts per table if the seed function returns them",
       "Step 5: Write tests asserting --reset clears existing rows and seed populates expected data in a fixture SQLite database"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Print the Studio URL to stdout and keep the process alive until Ctrl+C",
       "Step 5: Write a test asserting the subcommand resolves config from db/index.ts and passes the correct port to drizzle-kit studio"
     ],
-    "passes": false
+    "passes": true
   }
 ]

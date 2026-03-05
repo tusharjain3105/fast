@@ -23,6 +23,16 @@ export {
 export { _getNodeKey, Fragment, h } from "./dom/h";
 export type { OutletProps } from "./dom/layout-outlet";
 export { Outlet, ProgressBar } from "./dom/layout-outlet";
+export type { LazyProps } from "./dom/lazy-component";
+export { Lazy } from "./dom/lazy-component";
+export type { PortalProps, PortalTargetProps } from "./dom/portal";
+export {
+  _deregisterPortalTarget,
+  _registerPortalTarget,
+  hydratePortals,
+  Portal,
+  PortalTarget,
+} from "./dom/portal";
 export {
   registerBlurWithin,
   registerClickOutside,
@@ -34,11 +44,18 @@ export {
   registerVisible,
   SYNTHETIC_EVENTS,
 } from "./dom/synthetic-events";
+export type { LazyDescriptor } from "./lazy";
+export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
 export type { Computed } from "./reactivity/compute";
 export { compute } from "./reactivity/compute";
 export { getActiveEffect, withTracking } from "./reactivity/context";
-export { _setSSR } from "./reactivity/env";
+export {
+  _getEventHandlerMap,
+  _nextEventId,
+  _resetEventRegistry,
+  _setSSR,
+} from "./reactivity/env";
 export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivity/form";
 export { bind, form } from "./reactivity/form";
 export type { QueryResult } from "./reactivity/query";
@@ -47,7 +64,20 @@ export type { State } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export type { StoreOptions } from "./reactivity/store";
 export { store } from "./reactivity/store";
+export { generateRouteConfig } from "./router/config-gen";
 export { type GuardContext, type GuardFn, type RedirectResult, redirect } from "./router/guards";
+export type { RouteManifest } from "./router/manifest-gen";
+export {
+  buildManifestFromChunks,
+  buildManifestSource,
+  parseManifestSource,
+} from "./router/manifest-gen";
+export {
+  _clearPrefetchRegistry,
+  _getPrefetchRegistry,
+  registerChunkUrl,
+  triggerPrefetch,
+} from "./router/prefetch";
 export { matchRoute, type RenderMode, type RouteConfig, registerRoutes } from "./router/routes";
 export { scanPages } from "./router/scanner";
 export type { InternalUrlState, UrlStore } from "./router/url";

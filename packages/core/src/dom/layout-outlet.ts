@@ -108,18 +108,28 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     const match = matchRoute(url.pathname);
 
     // Determine which component to render at this depth.
-    // Depth 0: render the layout (if route has one) or the page directly.
-    // Depth 1+: render the page (we are already inside a layout's Outlet).
+    // With nested layouts: layouts[0] is outermost, layouts[N] innermost.
+    // At each depth, render the layout at that index if present,
+    // otherwise render the page. Falls back to single `layout` for compat.
     let nextComponent: AnyComponent | undefined;
+    let isLayout = false;
 
-    if (depth === 0 && match?.route.layout) {
+    const layouts = match?.route.layouts;
+    if (layouts && layouts.length > depth) {
+      // Nested layouts array — pick the layout at this depth
+      nextComponent = layouts[depth] as AnyComponent;
+      isLayout = true;
+    } else if (depth === 0 && !layouts && match?.route.layout) {
+      // Legacy single layout (backwards compat)
       nextComponent = match.route.layout as AnyComponent;
+      isLayout = true;
     } else {
+      // No layout at this depth — render the page
       nextComponent = match?.route.page as AnyComponent | undefined;
     }
 
     // Layout / page persistence: if the same component is already mounted,
-    // skip a full remount. The inner Outlet (depth 1) handles page swaps.
+    // skip a full remount. The inner Outlet handles page swaps.
     // Still update the active pattern so url.params stays current.
     if (nextComponent === currentComponent) {
       if (match) setActivePattern(match.route.path);
@@ -135,11 +145,11 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     const parent = start.parentNode;
     if (!parent) return;
 
-    // For depth-0 layout renders, pass an inner Outlet as the children prop
-    // so the layout can host a reactive page-swap zone via <Outlet depth={1}/>.
+    // If rendering a layout, pass an inner Outlet as the children prop
+    // so the layout can host a reactive page-swap zone.
     let node: Node;
-    if (depth === 0 && match?.route.layout && nextComponent === match.route.layout) {
-      node = (nextComponent as AnyComponent)({ children: Outlet({ depth: 1 }) });
+    if (isLayout) {
+      node = (nextComponent as AnyComponent)({ children: Outlet({ depth: depth + 1 }) });
     } else {
       const params = match ? (match.params as Record<string, unknown>) : {};
       node = (nextComponent as AnyComponent)(params);

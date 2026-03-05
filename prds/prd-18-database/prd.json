@@ -9,7 +9,7 @@
       "Step 4: Write unit tests asserting createDb() returns a Drizzle instance with schema-typed query methods for each adapter",
       "Step 5: Verify createDb() is synchronous and throws a typed ConfigError for unrecognised adapter values"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Write tests exercising insert and select against an in-memory SQLite database",
       "Step 5: Verify that each test run gets a fresh ':memory:' database with no state leakage between tests"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Write integration tests against a local Postgres instance using a TEST_DATABASE_URL env variable",
       "Step 5: Verify the adapter is only imported when adapter is 'postgres' to preserve tree-shaking for SQLite-only builds"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Write a type-check test asserting that schema definitions written solely using fast/db imports compile without errors",
       "Step 5: Verify fast/db package.json exports map is configured so bundlers can tree-shake unused helpers"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Write tests setting Bun.env values and asserting the correct adapter is selected without explicit config",
       "Step 5: Verify that explicitly passed config always wins over environment variables"
     ],
-    "passes": false
+    "passes": true
   }
 ]

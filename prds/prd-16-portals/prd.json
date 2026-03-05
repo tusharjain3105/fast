@@ -9,7 +9,7 @@
       "Step 4: Write tests confirming children DOM nodes appear under document.body (not the logical parent) when Portal has no to prop",
       "Step 5: Verify that if the target selector resolves to null, Portal throws an error catchable by ErrorBoundary"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Write tests confirming <Portal to=\"modals\"> appends children to the element rendered by <PortalTarget name=\"modals\">",
       "Step 5: Verify multiple <Portal to=\"modals\"> instances each append their content to the same PortalTarget in mount order"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Write tests confirming a click inside a portaled modal triggers an onClick handler on the Portal's logical parent div",
       "Step 5: Verify that the re-dispatched event does not reach unrelated elements outside the logical component tree"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Write tests confirming SSR output contains data-portal marker and that the hydration script moves content to the correct target",
       "Step 5: Verify that portaled content is not visible in the wrong position before hydration completes (display: none on marker wrapper)"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Write tests confirming that when the component containing a Portal is unmounted (e.g., via <Show>), the portaled nodes are removed from document.body",
       "Step 5: Verify no memory leaks — after Portal unmount, no references to the portaled nodes remain in any Fast registry or WeakMap"
     ],
-    "passes": false
+    "passes": true
   }
 ]

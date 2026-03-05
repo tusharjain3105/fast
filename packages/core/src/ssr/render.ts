@@ -10,6 +10,7 @@
 
 import {
   _getSSRRegistry,
+  _resetEventRegistry,
   _resetSSRRegistry,
   _setSSR,
   _setSSRStringMode,
@@ -77,6 +78,7 @@ export async function renderToString(
   _setSSR(true);
   _setSSRStringMode(true);
   _resetSSRRegistry();
+  _resetEventRegistry();
 
   server = {
     cookies: {},
@@ -99,6 +101,6 @@ export async function renderToString(
   }
 
   const stateData = _getSSRRegistry();
-  const stateScript = `<script id="fast-state">${JSON.stringify(stateData)}</script>`;
+  const stateScript = `<script id="fast-state" type="application/json">${JSON.stringify(stateData)}</script>`;
   return html + stateScript;
 }

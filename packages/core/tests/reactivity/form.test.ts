@@ -137,9 +137,12 @@ describe("form() — validateOn: 'blur'", () => {
       },
     });
 
-    f.email.value = "changed but not blurred";
+    // Change value without blur — no validation in blur mode
+    f.email.value = "something";
     expect(f.email.error).toBeNull();
 
+    // Reset to empty (invalid) value, then blur — validation runs with current empty value
+    f.email.value = "";
     f.email.touched = true; // simulate blur
     expect(f.email.error).toBe("Required");
   });
@@ -275,9 +278,11 @@ describe("form() — global and field-level validateOn", () => {
       validateOn: "change",
     });
 
-    f.a.value = "";
+    // Setting to a non-initial value triggers change and validation
+    f.a.value = "x";
+    f.a.value = ""; // back to empty — triggers validation → "Required"
     expect(f.a.error).toBe("Required");
-    f.b.value = "typed";
+    f.b.value = "typed"; // non-empty → validates to null
     expect(f.b.error).toBeNull();
   });
 
@@ -542,7 +547,8 @@ describe("form() — reset()", () => {
         },
       },
     });
-    f.email.value = ""; // triggers validation, sets error
+    f.email.value = "x"; // change to non-empty first
+    f.email.value = ""; // change back to empty — triggers validation, sets error
     expect(f.email.error).toBe("Required");
     f.reset();
     expect(f.email.error).toBeNull();

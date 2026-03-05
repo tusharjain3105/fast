@@ -66,7 +66,7 @@ describe("renderToString — basic rendering", () => {
 
   it("skips null / false / undefined children", async () => {
     const html = await renderToString(() => h("div", null, null, false, undefined, "ok") as Node);
-    expect(html).toBe('<div>ok</div><script id="fast-state">{}</script>');
+    expect(html).toBe('<div>ok</div><script id="fast-state" type="application/json">{}</script>');
   });
 
   it("renders void elements without closing tag", async () => {
@@ -93,7 +93,7 @@ describe("renderToString — reactive boundary markers", () => {
           compute(() => name.value),
         ) as Node,
     );
-    expect(html).toContain("data-fast-id=");
+    expect(html).toContain("data-fast-hydratable");
     expect(html).toContain("World");
   });
 
@@ -113,7 +113,7 @@ describe("renderToString — reactive boundary markers", () => {
           compute(() => name.value),
         ) as Node,
     );
-    expect(html).toContain("<!--fast-->");
+    expect(html).toContain("<!--fast:");
     expect(html).toContain("<!--/fast-->");
     expect(html).toContain("Alice");
   });
@@ -128,7 +128,7 @@ describe("renderToString — reactive boundary markers", () => {
           compute(() => name.value),
         ) as Node,
     );
-    expect(html).toContain('<script id="fast-state">');
+    expect(html).toContain('<script id="fast-state" type="application/json">');
     // The state script contains the reactive value
     expect(html).toContain("World");
   });
@@ -136,7 +136,7 @@ describe("renderToString — reactive boundary markers", () => {
   it("does not emit fast-state script for purely static trees", async () => {
     const html = await renderToString(() => h("div", null, "static") as Node);
     // State script still appended but empty
-    expect(html).toContain('<script id="fast-state">{}');
+    expect(html).toContain('<script id="fast-state" type="application/json">{}');
   });
 
   it("IDs are stable and deterministic — reset between renderToString calls", async () => {
@@ -158,8 +158,8 @@ describe("renderToString — reactive boundary markers", () => {
         ) as Node,
     );
     // Both should use the same ID (c0) since counter resets each render
-    const id1 = html1.match(/data-fast-id="([^"]+)"/)?.[1];
-    const id2 = html2.match(/data-fast-id="([^"]+)"/)?.[1];
+    const id1 = html1.match(/<!--fast:(c\d+)-->/)?.[1];
+    const id2 = html2.match(/<!--fast:(c\d+)-->/)?.[1];
     expect(id1).toBe("c0");
     expect(id2).toBe("c0");
   });
@@ -222,15 +222,15 @@ describe("hydrate — client-side hydration", () => {
     container.innerHTML = html.replace(/<script[^>]*>[\s\S]*?<\/script>/g, "");
     document.body.appendChild(container);
 
-    const match = html.match(/data-fast-id="([^"]+)"/);
+    const match = html.match(/<!--fast:(c\d+)-->/);
     const id = match?.[1] ?? "c0";
     hydrate(container, { [id]: sig as Computed<unknown> });
 
     // Mutate signal — hydrated element should update
     name.value = "Fast";
 
-    const span = container.querySelector(`[data-fast-id="${id}"]`);
-    expect(span?.textContent).toContain("Fast");
+    const span = container.querySelector(`[data-fast-hydratable]`);
+    expect(span?.textContent ?? "").toContain("Fast");
     container.remove();
   });
 
@@ -241,10 +241,10 @@ describe("hydrate — client-side hydration", () => {
     const sigB = compute(() => other.value);
 
     const html1 = await renderToString(() => h("span", null, sigA) as Node);
-    const id1 = html1.match(/data-fast-id="([^"]+)"/)?.[1] ?? "c0";
+    const id1 = html1.match(/<!--fast:(c\d+)-->/)?.[1] ?? "c0";
 
     const html2 = await renderToString(() => h("span", null, sigB) as Node);
-    const id2 = html2.match(/data-fast-id="([^"]+)"/)?.[1] ?? "c0";
+    const id2 = html2.match(/<!--fast:(c\d+)-->/)?.[1] ?? "c0";
 
     const container = document.createElement("div");
     const stripped1 = html1.replace(/<script[^>]*>[\s\S]*?<\/script>/g, "");
@@ -260,8 +260,8 @@ describe("hydrate — client-side hydration", () => {
 
     name.value = "Z";
 
-    expect(divA.querySelector(`[data-fast-id="${id1}"]`)?.textContent).toContain("Z");
-    expect(divB.querySelector(`[data-fast-id="${id2}"]`)?.textContent).toContain("B");
+    expect(divA.querySelector(`[data-fast-hydratable]`)?.textContent ?? "").toContain("Z");
+    expect(divB.querySelector(`[data-fast-hydratable]`)?.textContent ?? "").toContain("B");
     container.remove();
   });
 });

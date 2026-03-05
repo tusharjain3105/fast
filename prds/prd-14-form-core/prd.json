@@ -9,7 +9,7 @@
       "Step 4: Write unit tests confirming each field store initializes with correct values and that dirty becomes true when value changes from initial",
       "Step 5: Verify TypeScript inference — form fields are typed based on the initial value type (string field → value: string, error: string | null)"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: 'blur+change' mode — run validate on blur; after first blur, also run on every subsequent change",
       "Step 5: Write tests for each validateOn mode confirming validation fires at the correct time and not before"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Write tests confirming onSubmit receives a plain values object (not store references) and submitting is false after resolution",
       "Step 5: Verify that calling submit() while submitting: true is a no-op — prevents double submission"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Write tests confirming all field stores return to initial state after reset() including after a failed submit",
       "Step 5: Verify that reactive UI bound to field stores updates automatically after reset() without explicit re-render"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Write snapshot tests confirming bind={login.email} on an input emits the correct value, onValueChange, and onBlur props",
       "Step 5: Write integration tests confirming two-way binding: typing in the input updates field.value, and programmatically setting field.value updates the input's displayed value"
     ],
-    "passes": false
+    "passes": true
   }
 ]

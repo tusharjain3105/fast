@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Handle string style in SSR mode — when style prop is a string, emit it as a sanitised HTML attribute without camelCase conversion",
+    "steps": [
+      "Step 1: In _hSSR, extend the style branch to also match typeof value === 'string': add an else-if after the object check",
+      "Step 2: Pass the string value through escapeAttr() and write style=\"{value}\" into the attribute string",
+      "Step 3: Write tests asserting that _hSSR with style=\"color:red\" produces <div style=\"color:red\">",
+      "Step 4: Write tests asserting that style=\"\" produces style=\"\" without error",
+      "Step 5: Confirm existing object-style SSR tests still pass — no regression"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Handle string style in browser mode — when style prop is a string, call el.setAttribute('style', value) on the element",
+    "steps": [
+      "Step 1: In _hBrowser, extend the style branch to also match typeof value === 'string': add an else-if after the object check",
+      "Step 2: Call el.setAttribute('style', value) for string styles — replaces the full style attribute in one call",
+      "Step 3: Write a test asserting h('div', { style: 'color:red' }) produces el.getAttribute('style') === 'color:red'",
+      "Step 4: Write a test asserting an empty string style clears the style attribute",
+      "Step 5: Confirm existing object-style browser tests still pass — no regression"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Widen the TypeScript JSX style prop type to accept string | CSSProperties so TypeScript does not reject string style values",
+    "steps": [
+      "Step 1: Locate where the JSX IntrinsicElements / HTMLAttributes style prop type is declared (jsx-runtime stubs or h.ts type definitions)",
+      "Step 2: Change style?: Partial<CSSStyleDeclaration> to style?: Partial<CSSStyleDeclaration> | string",
+      "Step 3: Verify that <div style=\"color:red\" /> now compiles without a TypeScript error",
+      "Step 4: Verify that <div style={{ color: 'red' }} /> still compiles — the union must preserve the existing object type",
+      "Step 5: Run bun check to confirm no new type errors are introduced by the union widening"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Support reactive string styles — a compute() or state() that resolves to a string must update el.setAttribute on each signal change",
+    "steps": [
+      "Step 1: Trace how the browser prop-handling loop processes reactive props: confirm withTracking wraps the value read so signal changes retrigger the prop setter",
+      "Step 2: Verify that the new string branch is reached on each re-run of the reactive prop update, not just at element creation",
+      "Step 3: Write a test: create a state<string>, pass it as a style prop via compute(), change the state, and assert the element's style attribute updated",
+      "Step 4: Confirm the attribute is replaced (not merged) on each update — setAttribute replaces the whole attribute string",
+      "Step 5: Confirm that switching from a string style to null/undefined removes the style attribute cleanly"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Document and validate both style formats in the example project and confirm no edge-case regressions across the full test suite",
+    "steps": [
+      "Step 1: Add an example component in packages/example/src/demos/ that renders elements with both object and string style props side by side",
+      "Step 2: Run bun run packages/example/src/index.ts and visually confirm both style formats render identically",
+      "Step 3: Run the full bun test suite and confirm 0 failures introduced by the change",
+      "Step 4: Confirm that an object style containing XSS-like values (e.g. { backgroundImage: 'url(javascript:...)' }) is handled the same as before",
+      "Step 5: Confirm that a string style containing unescaped HTML (e.g. '\"><script>') is properly escaped by escapeAttr() in SSR output"
+    ],
+    "passes": false
+  }
+]

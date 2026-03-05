@@ -1,0 +1,62 @@
+[
+  {
+    "category": "functional",
+    "description": "Implement bun fast build command — production build producing optimised client bundles, pre-rendered HTML for static/ISR routes, and server bundle for SSR routes",
+    "steps": [
+      "Step 1: Register 'build' subcommand in the Fast CLI; resolve project root and scan all routes",
+      "Step 2: Run Bun.build for client bundles: entry points per route, splitting: true, minify: true, target: 'browser', sourcemap: 'external'",
+      "Step 3: Apply the Fast compiler plugin and tree-shake development-only code (error overlays, HMR client, Studio imports)",
+      "Step 4: Output client bundles to dist/client/ with content-hashed filenames for long-term caching",
+      "Step 5: Write tests asserting production build output contains minified JS, no development-only code, and content-hashed filenames"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement static pre-rendering — at build time, render all render:'static' pages to HTML files, embed inlined client state, output to dist/static/",
+    "steps": [
+      "Step 1: Identify all routes with render: 'static' or auto-detected as static by the compiler",
+      "Step 2: For each static route, call renderToString() with an empty server context, producing full HTML",
+      "Step 3: Inject the hashed client bundle <script> tags and the <script id=\"fast-state\"> JSON into the HTML",
+      "Step 4: Write each HTML file to dist/static/{path}/index.html matching the route path structure",
+      "Step 5: Write tests asserting static routes produce valid HTML files with correct script tags and that no SSR middleware is needed to serve them"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement server bundle — bundle the SSR entry point and all route handlers into a single dist/server/index.js for production deployment with Bun",
+    "steps": [
+      "Step 1: Compile server.ts + all route.ts handlers + SSR render functions into a single server bundle using Bun.build with target: 'bun'",
+      "Step 2: Embed the route manifest (mapping route paths → client chunk filenames) into the server bundle so it can inject correct script tags",
+      "Step 3: Configure the server bundle to serve static assets from dist/client/ for production",
+      "Step 4: Output to dist/server/index.js; deployable via bun dist/server/index.js",
+      "Step 5: Write tests asserting the server bundle starts without errors and serves both SSR HTML and static assets correctly"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement asset manifest generation — build step outputs manifest.json mapping source module paths to their content-hashed output filenames for server-side script tag injection",
+    "steps": [
+      "Step 1: After Bun.build completes, parse the build output to map each entry point to its output filename with content hash",
+      "Step 2: Write dist/manifest.json: Record<sourcePath, { file: string, css: string[], imports: string[] }>",
+      "Step 3: SSR middleware reads manifest.json to inject the correct <script> and <link> tags for the current page's dependencies",
+      "Step 4: Include CSS assets in the manifest so SSR can inject <link rel=\"stylesheet\"> tags in the HTML head",
+      "Step 5: Write tests asserting manifest.json contains all route entries with correct hashed filenames and that SSR HTML includes the correct script/link tags from the manifest"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Implement bun fast start command — production server that serves pre-built assets and handles SSR routes using the server bundle; zero build at runtime",
+    "steps": [
+      "Step 1: Register 'start' subcommand in the Fast CLI; verify dist/ directory exists or exit with error",
+      "Step 2: Import and run dist/server/index.js which starts the Elysia server with production configuration",
+      "Step 3: Serve dist/static/ files directly for static routes (no SSR overhead); serve dist/client/ assets with Cache-Control: immutable, max-age=31536000",
+      "Step 4: For SSR routes, render on each request using the bundled renderToString and inject script tags from manifest.json",
+      "Step 5: Write tests asserting bun fast start serves static routes from disk, SSR routes render with correct script tags, and client assets have long-cache headers"
+    ],
+    "passes": false
+  }
+]

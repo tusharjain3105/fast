@@ -1,4 +1,4 @@
-import { _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
+import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -28,6 +28,18 @@ let _spaLinkHandler: SpaLinkHandler | null = null;
 
 export function _registerSpaLinkHandler(fn: SpaLinkHandler): void {
   _spaLinkHandler = fn;
+}
+
+// ---------------------------------------------------------------------------
+// Prefetch hook — populated lazily to avoid circular imports.
+// layout-outlet or the router calls _registerPrefetchHandler once at startup.
+// h() invokes this for <a prefetch> elements on pointerenter / focus.
+// ---------------------------------------------------------------------------
+type PrefetchHandler = (href: string) => void;
+let _prefetchHandler: PrefetchHandler | null = null;
+
+export function _registerPrefetchHandler(fn: PrefetchHandler): void {
+  _prefetchHandler = fn;
 }
 
 // Registry that maps DOM nodes to their `key` prop value.
@@ -128,11 +140,15 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 
   // Build attribute string.
   let attrStr = "";
+  let hasEvents = false;
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children" || key === "key") continue;
       // Skip event handlers and data-active (client-only).
-      if (key.startsWith("on") && typeof value === "function") continue;
+      if (key.startsWith("on") && typeof value === "function") {
+        hasEvents = true;
+        continue;
+      }
       if (key === "data-active") continue;
 
       if (key === "className") {
@@ -146,6 +162,12 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         attrStr += ` ${key}="${escapeAttr(String(value))}"`;
       }
     }
+  }
+
+  // Add event marker so hydration can find this element and attach handlers.
+  if (hasEvents) {
+    const eventId = _nextEventId();
+    attrStr += ` data-fast-ev="${eventId}"`;
   }
 
   // Build child HTML string.
@@ -197,41 +219,46 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
 
   if (isHydrating) {
-    // In hydration mode, we re-run the components to capture signals and match them
-    // with server-rendered IDs. We DON'T create real DOM nodes here.
+    // Marker-based hydration: we DON'T walk the DOM here. Instead we
+    // re-run the component tree to collect event handlers and reactive
+    // subscriptions mapped to deterministic IDs. hydrateApp() later
+    // queries the DOM for [data-fast-ev] and attaches them.
+
     if (typeof tag === "function") {
       const flat = (children as unknown[]).flat(Infinity) as Child[];
       const childProp = flat.length === 1 ? flat[0] : flat;
       return tag({ ...(props ?? {}), children: childProp });
     }
 
-    const flat = (children as unknown[]).flat(Infinity) as Child[];
-    let hasReactive = false;
-    for (const child of flat) {
-      if (isReactive(child)) {
-        hasReactive = true;
-        break;
-      }
-    }
-
-    if (hasReactive) {
-      for (const child of flat) {
-        if (isReactive(child)) {
-          _nextSSRId(child);
+    // Collect event handlers for this element and map to the next event ID.
+    const bindings: { eventType: string; handler: EventListener }[] = [];
+    if (props) {
+      for (const [key, value] of Object.entries(props)) {
+        if (key === "children" || key === "key") continue;
+        if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
+          bindings.push({
+            eventType: normalizeEventName(key),
+            handler: value as EventListener,
+          });
         }
       }
     }
 
-    // We still need to process children so nesting works and ID counters advance.
+    // If this element had events, allocate the next event ID and store bindings.
+    if (bindings.length > 0) {
+      _nextEventId(bindings);
+    }
+
+    // Process children to advance ID counters and collect nested handlers.
+    const flat = (children as unknown[]).flat(Infinity) as Child[];
     for (const child of flat) {
-      if (typeof child === "function") {
-        // This shouldn't happen for plain tags but for nested components it might
+      if (child === null || child === undefined || child === false) continue;
+      if (isReactive(child)) {
+        _nextSSRId(child);
       }
     }
 
-    // Return a dummy node or similar? Actually, the return value of h() for a tag
-    // in hydration mode isn't used for DOM insertion, but we need to return
-    // *something* that satisfies the Node type if it's a child.
+    // Return a dummy fragment — we don't touch the real DOM during this phase.
     return document.createDocumentFragment();
   }
 
@@ -248,9 +275,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
   const el = document.createElement(tag);
 
-  // Track <a>-specific props for SPA link interception (populated below).
+  // Track <a>-specific props for SPA link interception and prefetch.
   let _anchorHref: string | null = null;
   let _anchorDataActive: string | undefined;
+  let _anchorPrefetch = false;
 
   if (props) {
     for (const [key, value] of Object.entries(props)) {
@@ -311,6 +339,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (tag === "a" && key === "data-active") {
         // Handled by the SPA link handler below — do not set as DOM attribute.
         if (typeof value === "string") _anchorDataActive = value;
+      } else if (tag === "a" && key === "prefetch") {
+        // Framework-level attribute — triggers chunk prefetch on hover/focus.
+        // Do not write to the DOM; it has no meaning as an HTML attribute.
+        if (value) _anchorPrefetch = true;
       } else {
         el.setAttribute(key, String(value));
         // Track href for <a> SPA interception.
@@ -329,6 +361,19 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       _anchorHref.startsWith("/")
     ) {
       _spaLinkHandler(el as HTMLAnchorElement, _anchorHref, _anchorDataActive);
+    }
+
+    // Wire up chunk prefetching for <a prefetch> elements.
+    // pointerenter / focus are early-intent signals — by click time the chunk
+    // is already cached in memory. Set-based deduplication in triggerPrefetch
+    // ensures no duplicate network requests across multiple hover/focus events.
+    if (tag === "a" && !isSSR && _anchorPrefetch && _anchorHref !== null) {
+      const hrefToFetch = _anchorHref;
+      function _doPrefetch(): void {
+        if (_prefetchHandler !== null) _prefetchHandler(hrefToFetch);
+      }
+      el.addEventListener("pointerenter", _doPrefetch);
+      el.addEventListener("focus", _doPrefetch);
     }
   }
 

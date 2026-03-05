@@ -1,0 +1,11 @@
+{
+  "name": "my-app",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "bun run ../../packages/cli/src/index.ts dev"
+  },
+  "dependencies": {
+    "@fast/core": "workspace:*"
+  }
+}

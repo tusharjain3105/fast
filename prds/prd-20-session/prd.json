@@ -9,7 +9,7 @@
       "Step 4: Return a SessionInstance object with get(request), set(response, data), and destroy(response) methods bound to the resolved config",
       "Step 5: Write unit tests asserting ConfigError on short secret, correct defaults applied, and the returned object exposes the three methods"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Implement set(response, data): call sign(), set Set-Cookie header with httpOnly, secure, sameSite, and maxAge attributes",
       "Step 5: Write tests covering valid token round-trip, expired token returns null, tampered token returns null, and destroy clears cookie"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Implement destroy(response): delete session row by ID from cookie, clear cookie header",
       "Step 5: Write tests asserting set() creates a DB row, get() retrieves correct data, destroy() removes row and clears cookie"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Accept sameSite as 'strict' | 'lax' | 'none'; validate and default to 'lax'",
       "Step 5: Write tests asserting each option is correctly reflected in the Set-Cookie header for both adapters"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Export deriveSession from fast/session alongside createSession",
       "Step 5: Write an Elysia route test asserting that session data set in one request is readable in a subsequent request"
     ],
-    "passes": false
+    "passes": true
   }
 ]

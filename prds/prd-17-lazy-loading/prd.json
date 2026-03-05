@@ -9,7 +9,7 @@
       "Step 4: Write unit tests asserting lazy() returns a descriptor with the correct shape and loader reference",
       "Step 5: Verify lazy() does NOT invoke the import function eagerly at call time"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Handle query error state by rendering an error boundary fallback or rethrowing to parent boundary",
       "Step 5: Write integration tests covering loading state, success swap, and error state rendering"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Ensure SSR path still receives the resolved module synchronously (await the import before rendering)",
       "Step 5: Write a build integration test asserting chunk count equals route count for a fixture project"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Write tests simulating pointerenter and focus events and asserting the import was triggered once",
       "Step 5: Verify no prefetch occurs on <a> tags without the prefetch attribute"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Write a test that runs the build fixture and validates route-manifest.ts matches the actual output chunks",
       "Step 5: Verify the manifest generator is idempotent — running build twice produces identical manifest content"
     ],
-    "passes": false
+    "passes": true
   }
 ]
