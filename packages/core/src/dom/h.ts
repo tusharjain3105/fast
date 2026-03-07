@@ -143,9 +143,17 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   // Build attribute string.
   let attrStr = "";
   let hasEvents = false;
+  let hasProactiveProps = false;
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children" || key === "key") continue;
+
+      let val = value;
+      if (isReactive(value)) {
+        hasProactiveProps = true;
+        val = value.value;
+      }
+
       // Skip event handlers and data-active (client-only).
       if (key.startsWith("on") && typeof value === "function") {
         hasEvents = true;
@@ -154,23 +162,23 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       if (key === "data-active") continue;
 
       if (key === "className") {
-        attrStr += ` class="${escapeAttr(String(value))}"`;
-      } else if (key === "style" && typeof value === "object" && value !== null) {
-        const styleStr = Object.entries(value as Record<string, unknown>)
+        attrStr += ` class="${escapeAttr(String(val))}"`;
+      } else if (key === "style" && typeof val === "object" && val !== null) {
+        const styleStr = Object.entries(val as Record<string, unknown>)
           .map(([k, v]) => `${camelToKebab(k)}:${v}`)
           .join(";");
         attrStr += ` style="${escapeAttr(styleStr)}"`;
-      } else if (key === "style" && typeof value === "string") {
+      } else if (key === "style" && typeof val === "string") {
         // String style — sanitise and emit as-is; no camelCase conversion.
-        attrStr += ` style="${escapeAttr(value)}"`;
+        attrStr += ` style="${escapeAttr(val)}"`;
       } else {
-        attrStr += ` ${key}="${escapeAttr(String(value))}"`;
+        attrStr += ` ${key}="${escapeAttr(String(val))}"`;
       }
     }
   }
 
-  // Add event marker so hydration can find this element and attach handlers.
-  if (hasEvents) {
+  // Add event/prop marker so hydration can find this element and attach handlers.
+  if (hasEvents || hasProactiveProps) {
     const eventId = _nextEventId();
     attrStr += ` data-fast-ev="${eventId}"`;
   }
@@ -236,23 +244,29 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       return tag({ ...(props ?? {}), children: childProp });
     }
 
-    // Collect event handlers for this element and map to the next event ID.
-    const bindings: { eventType: string; handler: EventListener }[] = [];
+    // Collect event handlers and reactive props for this element.
+    const eventBindings: { eventType: string; handler: EventListener }[] = [];
+    const propBindings: { propName: string; value: any }[] = [];
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
         if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
-          bindings.push({
+          eventBindings.push({
             eventType: normalizeEventName(key),
             handler: value as EventListener,
+          });
+        } else if (isReactive(value)) {
+          propBindings.push({
+            propName: key,
+            value: value,
           });
         }
       }
     }
 
-    // If this element had events, allocate the next event ID and store bindings.
-    if (bindings.length > 0) {
-      _nextEventId(bindings);
+    // If this element had events or reactive props, allocate the next ID and store bindings.
+    if (eventBindings.length > 0 || propBindings.length > 0) {
+      _nextEventId(eventBindings, propBindings);
     }
 
     // Process children to advance ID counters and collect nested handlers.
@@ -341,15 +355,38 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         // Reactive prop value — apply immediately and re-apply on every signal change.
         // This covers reactive style strings, className, and generic attributes.
         const reactiveVal = value;
+        let prevStyleKeys = new Set<string>();
+
         function applyReactiveProp(v: unknown): void {
           if (key === "className") {
             el.className = String(v ?? "");
           } else if (key === "style") {
             if (typeof v === "string") {
               el.setAttribute("style", v);
+              prevStyleKeys.clear();
             } else if (typeof v === "object" && v !== null) {
-              Object.assign(el.style, v);
+              // Reconcile style keys: remove old keys not present in new value
+              const nextKeys = new Set(Object.keys(v));
+              for (const k of prevStyleKeys) {
+                if (!nextKeys.has(k)) {
+                  (el as HTMLElement).style[k as any] = "";
+                }
+              }
+              Object.assign((el as HTMLElement).style, v);
+              prevStyleKeys = nextKeys;
+            } else {
+              el.removeAttribute("style");
+              prevStyleKeys.clear();
             }
+          } else if (
+            key === "checked" ||
+            key === "disabled" ||
+            key === "readonly" ||
+            (key === "value" && (tag === "input" || tag === "textarea" || tag === "select"))
+          ) {
+            // Boolean properties and input values must be set as DOM properties,
+            // not attributes, to ensure correct UI state and reactivity.
+            (el as any)[key] = v;
           } else if (v == null) {
             el.removeAttribute(key);
           } else {
@@ -376,6 +413,13 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         // Framework-level attribute — triggers chunk prefetch on hover/focus.
         // Do not write to the DOM; it has no meaning as an HTML attribute.
         if (value) _anchorPrefetch = true;
+      } else if (
+        key === "checked" ||
+        key === "disabled" ||
+        key === "readonly" ||
+        (key === "value" && (tag === "input" || tag === "textarea" || tag === "select"))
+      ) {
+        (el as any)[key] = value;
       } else {
         el.setAttribute(key, String(value));
         // Track href for <a> SPA interception.

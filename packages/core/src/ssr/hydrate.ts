@@ -34,6 +34,7 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
+  _setSSRStringMode,
 } from "../reactivity/env";
 
 // Coerce signal value to display string.
@@ -148,6 +149,7 @@ export function hydrateApp(Page: FastComponent): void {
   // h() collects event handlers and reactive subscriptions into registries.
   _resetSSRRegistry();
   _resetEventRegistry();
+  _setSSRStringMode(false);
   _setHydrating(true);
 
   try {
@@ -156,14 +158,68 @@ export function hydrateApp(Page: FastComponent): void {
     _setHydrating(false);
   }
 
-  // Phase 2: Attach event handlers to server-rendered DOM elements.
-  // Each element with events was tagged with data-fast-ev="eN" during SSR.
+  // Phase 2: Attach event handlers and reactive props to server-rendered DOM elements.
+  // Each element with events or reactive props was tagged with data-fast-ev="eN" during SSR.
   const eventMap = _getEventHandlerMap();
   for (const [id, bindings] of Object.entries(eventMap)) {
-    const el = root.querySelector(`[data-fast-ev="${id}"]`);
+    const selector = `[data-fast-ev="${id}"]`;
+    const el = root.querySelector(selector);
     if (!el) continue;
-    for (const { eventType, handler } of bindings) {
+
+    const { events, props } = bindings;
+
+    // Attach native/synthetic events
+    for (const { eventType, handler } of events) {
       attachEvent(el, eventType, handler);
+    }
+
+    // Subscribe to reactive props (proactive hydration)
+    for (const { propName, value: reactiveVal } of props) {
+      let prevStyleKeys = new Set<string>();
+
+      function applyReactiveProp(v: unknown): void {
+        const key = propName;
+        // The tag name is not directly available here in the loop, but we can 
+        // infer it from the element for value-property special casing.
+        const tagName = el instanceof Element ? el.tagName.toLowerCase() : "";
+
+        if (key === "className") {
+          (el as HTMLElement).className = String(v ?? "");
+        } else if (key === "style") {
+          if (typeof v === "string") {
+            el.setAttribute("style", v);
+            prevStyleKeys.clear();
+          } else if (typeof v === "object" && v !== null) {
+            // Reconcile style keys
+            const nextKeys = new Set(Object.keys(v));
+            for (const k of prevStyleKeys) {
+              if (!nextKeys.has(k)) {
+                (el as HTMLElement).style[k as any] = "";
+              }
+            }
+            Object.assign((el as HTMLElement).style, v);
+            prevStyleKeys = nextKeys;
+          } else {
+            el.removeAttribute("style");
+            prevStyleKeys.clear();
+          }
+        } else if (
+          key === "checked" ||
+          key === "disabled" ||
+          key === "readonly" ||
+          (key === "value" && (tagName === "input" || tagName === "textarea" || tagName === "select"))
+        ) {
+          (el as any)[key] = v;
+        } else if (v == null) {
+          el.removeAttribute(key);
+        } else {
+          el.setAttribute(key, String(v));
+        }
+      }
+      // Apply initial value
+      applyReactiveProp(reactiveVal.value);
+      // Subscribe to changes
+      reactiveVal.subscribe(applyReactiveProp);
     }
   }
 

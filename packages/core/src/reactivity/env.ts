@@ -66,22 +66,30 @@ interface EventBinding {
   handler: EventListener;
 }
 
+interface PropBinding {
+  propName: string;
+  value: any; // Reactive value (compute/state)
+}
+
 let _eventIdCounter = 0;
-const _eventHandlerMap: Record<string, EventBinding[]> = {};
+const _eventHandlerMap: Record<string, { events: EventBinding[]; props: PropBinding[] }> = {};
 
 /**
  * Allocate the next event ID. During SSR, returns the ID to embed in HTML.
- * During hydration, stores the event bindings for later DOM attachment.
+ * During hydration, stores the event/prop bindings for later DOM attachment.
  */
-export function _nextEventId(bindings?: EventBinding[]): string {
+export function _nextEventId(events?: EventBinding[], props?: PropBinding[]): string {
   const id = `e${_eventIdCounter++}`;
-  if (isHydrating && bindings) {
-    _eventHandlerMap[id] = bindings;
+  if (isHydrating && (events || props)) {
+    _eventHandlerMap[id] = {
+      events: events || [],
+      props: props || [],
+    };
   }
   return id;
 }
 
-export function _getEventHandlerMap(): Record<string, EventBinding[]> {
+export function _getEventHandlerMap(): Record<string, { events: EventBinding[]; props: PropBinding[] }> {
   return _eventHandlerMap;
 }
 

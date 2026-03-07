@@ -75,6 +75,23 @@ function containsValueAccess(node: Expression): boolean {
     case "SequenceExpression":
       return ((node as SequenceExpression).expressions as Expression[]).some(containsValueAccess);
 
+    case "ArrayExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).elements.some((e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e));
+    }
+
+    case "ObjectExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).properties.some((p: any) => {
+        if (p.type === "SpreadElement") return containsValueAccess(p.argument);
+        if (p.type === "Property") {
+          if (p.computed && containsValueAccess(p.key)) return true;
+          return containsValueAccess(p.value);
+        }
+        return false;
+      });
+    }
+
     default:
       return false;
   }
@@ -153,6 +170,27 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
         }
       }
     },
+    // biome-ignore lint/suspicious/noExplicitAny: Visitor pattern
+    JSXElement(node: any) {
+      const nameNode = node.openingElement?.name;
+      if (nameNode?.type === "JSXIdentifier" && nameNode.name === "For") {
+        // <For> children are typically {(item) => ...}
+        // oxc-parser represents { ... } as a JSXExpressionContainer inside children
+        for (const child of node.children ?? []) {
+          if (child.type === "JSXExpressionContainer") {
+            const expr = child.expression;
+            if (expr.type === "ArrowFunctionExpression" || expr.type === "FunctionExpression") {
+              // oxc-parser (wasm) params is an array of identifiers/patterns
+              const firstParam = expr.params?.[0];
+              if (firstParam?.type === "Identifier") {
+                // Treat the loop item as a store identifier (reactive via proxy, no .value)
+                storeIds.add(firstParam.name);
+              }
+            }
+          }
+        }
+      }
+    },
   });
 
   visitor.visit(program);
@@ -220,6 +258,23 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       );
     }
 
+    case "ArrayExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).elements.some((e: any) => e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids));
+    }
+
+    case "ObjectExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).properties.some((p: any) => {
+        if (p.type === "SpreadElement") return containsReactiveIdentifier(p.argument, ids);
+        if (p.type === "Property") {
+          if (p.computed && containsReactiveIdentifier(p.key, ids)) return true;
+          return containsReactiveIdentifier(p.value, ids);
+        }
+        return false;
+      });
+    }
+
     default:
       return false;
   }
@@ -273,6 +328,23 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
       );
     }
 
+    case "ArrayExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).elements.some((e: any) => e && containsStoreAccess(e.type === "SpreadElement" ? e.argument : e, storeIds));
+    }
+
+    case "ObjectExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).properties.some((p: any) => {
+        if (p.type === "SpreadElement") return containsStoreAccess(p.argument, storeIds);
+        if (p.type === "Property") {
+          if (p.computed && containsStoreAccess(p.key, storeIds)) return true;
+          return containsStoreAccess(p.value, storeIds);
+        }
+        return false;
+      });
+    }
+
     default:
       return false;
   }
@@ -295,6 +367,10 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
   switch (node.type) {
     case "Identifier": {
       if (ids.has((node as IdentifierReference).name)) {
+        // Special case: if this identifier is a shorthand property in an object,
+        // we must expand it to `key: value.value` to avoid invalid JS `{ key.value }`.
+        // We detect this by checking if the parent is a Property and it's shorthand.
+        // NOTE: We don't have parent pointers here easily, so we handle it in ObjectExpression instead.
         s.appendRight(node.end, ".value");
       }
       break;
@@ -349,6 +425,32 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
       for (const arg of call.arguments as any[]) {
         if (arg.type !== "SpreadElement") rewriteReactiveIdentifiers(arg, ids, s);
+      }
+      break;
+    }
+
+    case "ObjectExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      for (const prop of (node as any).properties) {
+        if (prop.type === "SpreadElement") {
+          rewriteReactiveIdentifiers(prop.argument, ids, s);
+        } else if (prop.type === "Property") {
+          if (prop.shorthand && prop.value.type === "Identifier" && ids.has(prop.value.name)) {
+            // Expand shorthand: { color } -> { color: color.value }
+            s.prependLeft(prop.value.start, `${prop.value.name}: `);
+          }
+          if (prop.computed) rewriteReactiveIdentifiers(prop.key, ids, s);
+          rewriteReactiveIdentifiers(prop.value, ids, s);
+        }
+      }
+      break;
+    }
+
+    case "ArrayExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      for (const el of (node as any).elements) {
+        if (!el) continue;
+        rewriteReactiveIdentifiers(el.type === "SpreadElement" ? el.argument : el, ids, s);
       }
       break;
     }
@@ -592,8 +694,9 @@ export function transform(filename: string, source: string): TransformResult {
         rewriteReactiveIdentifiers(expr as Expression, reactiveIds, s);
       }
 
-      s.prependLeft(expr.start, "compute(() => ");
-      s.appendRight(expr.end, ")");
+      const needsParens = expr.type === "ObjectExpression";
+      s.prependLeft(expr.start, `compute(() => ${needsParens ? "(" : ""}`);
+      s.appendRight(expr.end, `${needsParens ? ")" : ""})`);
       hasComputeWraps = true;
     },
   });
