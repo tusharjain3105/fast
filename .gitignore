@@ -6,3 +6,5 @@ test-app
 my-fast-app
 *.log
 .gemini
+test-results
+temp

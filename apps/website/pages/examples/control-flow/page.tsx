@@ -1,0 +1,428 @@
+import { state, store } from "@fast/core";
+
+const SOURCE_CODE = `// Show — Conditional Rendering
+<Show when={isLoggedIn.value} fallback={<LoginButton />}>
+  <UserMenu />
+</Show>
+
+// For — List Rendering
+<For each={items} key="id">
+  {(item) => <Card item={item} />}
+</For>
+
+// Switch / Match — Multi-branch
+<Switch>
+  <Match when={status === "loading"}>
+    <Spinner />
+  </Match>
+  <Match when={status === "success"}>
+    <SuccessIcon />
+  </Match>
+  <Match when={status === "error"}>
+    <ErrorMessage />
+  </Match>
+</Switch>`;
+
+export default function ControlFlowExample() {
+  // Show demo
+  const visible = state(true);
+
+  // For demo
+  const items = store([
+    { id: 1, text: "First item", color: "#38bdf8" },
+    { id: 2, text: "Second item", color: "#a78bfa" },
+    { id: 3, text: "Third item", color: "#34d399" },
+  ]);
+  let nextItemId = 4;
+
+  // Switch demo
+  const status = state("idle");
+
+  return (
+    <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "3rem 1.5rem" }}>
+      <div style={{ marginBottom: "2rem" }}>
+        <a
+          href="/examples"
+          style={{ fontSize: "0.875rem", color: "#64748b", textDecoration: "none" }}
+        >
+          &#8592; Examples
+        </a>
+        <h1
+          style={{
+            fontSize: "2rem",
+            fontWeight: 700,
+            color: "#f1f5f9",
+            margin: "0.75rem 0 0.5rem",
+            letterSpacing: "-0.025em",
+          }}
+        >
+          Control Flow
+        </h1>
+        <p style={{ color: "#64748b", margin: 0 }}>
+          Conditional rendering, dynamic lists, and multi-branch logic using framework primitives.
+        </p>
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: "1.5rem",
+          alignItems: "start",
+        }}
+      >
+        {/* Demos */}
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+          {/* Show demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#38bdf8",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                &lt;Show&gt;
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  visible.value = !visible.value;
+                }}
+                style={{
+                  padding: "0.375rem 0.75rem",
+                  borderRadius: "0.375rem",
+                  border: "1px solid #334155",
+                  background: "#1e293b",
+                  color: "#e2e8f0",
+                  fontSize: "0.8125rem",
+                  cursor: "pointer",
+                }}
+              >
+                Toggle
+              </button>
+            </div>
+            <div
+              style={{
+                padding: "1rem",
+                borderRadius: "0.5rem",
+                background: "#020617",
+                minHeight: "3rem",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {visible.value ? (
+                <span style={{ color: "#34d399", fontWeight: 500 }}>Content is visible</span>
+              ) : (
+                <span style={{ color: "#64748b", fontStyle: "italic" }}>
+                  Fallback: content is hidden
+                </span>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              when={visible.value ? "true" : "false"} &mdash; mounts/unmounts children without
+              touching siblings.
+            </p>
+          </div>
+
+          {/* For demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#a78bfa",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                &lt;For&gt;
+              </h3>
+              <div style={{ display: "flex", gap: "0.375rem" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const colors = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#f472b6"];
+                    items.push({
+                      id: nextItemId++,
+                      text: `Item ${nextItemId - 1}`,
+                      color: colors[Math.floor(Math.random() * colors.length)],
+                    });
+                  }}
+                  style={{
+                    padding: "0.375rem 0.75rem",
+                    borderRadius: "0.375rem",
+                    border: "none",
+                    background: "#38bdf8",
+                    color: "#020617",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  + Add
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (items.length > 0) items.pop();
+                  }}
+                  style={{
+                    padding: "0.375rem 0.75rem",
+                    borderRadius: "0.375rem",
+                    border: "1px solid #334155",
+                    background: "#1e293b",
+                    color: "#e2e8f0",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  Remove Last
+                </button>
+              </div>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.375rem" }}>
+              {items.length > 0 ? (
+                items.map((item: any) => (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.5rem",
+                      padding: "0.5rem 0.75rem",
+                      borderRadius: "0.375rem",
+                      background: "#020617",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "0.625rem",
+                        height: "0.625rem",
+                        borderRadius: "50%",
+                        background: item.color,
+                      }}
+                    ></div>
+                    <span style={{ fontSize: "0.875rem", color: "#e2e8f0" }}>{item.text}</span>
+                    <span
+                      style={{
+                        marginLeft: "auto",
+                        fontSize: "0.6875rem",
+                        color: "#475569",
+                        fontFamily: "monospace",
+                      }}
+                    >
+                      id:{item.id}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <div
+                  style={{
+                    padding: "1rem",
+                    textAlign: "center",
+                    color: "#475569",
+                    fontSize: "0.875rem",
+                  }}
+                >
+                  No items
+                </div>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              {items.length} items &mdash; only the changed DOM nodes are added/removed.
+            </p>
+          </div>
+
+          {/* Switch demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#fbbf24",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                &lt;Switch&gt; / &lt;Match&gt;
+              </h3>
+            </div>
+            <div style={{ display: "flex", gap: "0.375rem", marginBottom: "1rem" }}>
+              {["idle", "loading", "success", "error"].map((s) => (
+                <button
+                  type="button"
+                  onClick={() => {
+                    status.value = s;
+                  }}
+                  style={{
+                    padding: "0.375rem 0.75rem",
+                    borderRadius: "0.375rem",
+                    border: status.value === s ? "none" : "1px solid #334155",
+                    background:
+                      status.value === s
+                        ? s === "idle"
+                          ? "#475569"
+                          : s === "loading"
+                            ? "#fbbf24"
+                            : s === "success"
+                              ? "#34d399"
+                              : "#ef4444"
+                        : "#1e293b",
+                    color: status.value === s ? "#020617" : "#94a3b8",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                    fontWeight: status.value === s ? 600 : 400,
+                  }}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+            <div
+              style={{
+                padding: "1rem",
+                borderRadius: "0.5rem",
+                background: "#020617",
+                textAlign: "center",
+              }}
+            >
+              {status.value === "idle" && (
+                <span style={{ color: "#94a3b8" }}>Waiting for action...</span>
+              )}
+              {status.value === "loading" && (
+                <span style={{ color: "#fbbf24" }}>Loading data...</span>
+              )}
+              {status.value === "success" && (
+                <span style={{ color: "#34d399" }}>Data loaded successfully!</span>
+              )}
+              {status.value === "error" && (
+                <span style={{ color: "#ef4444" }}>Something went wrong.</span>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              Current: {status} &mdash; only the matched branch renders.
+            </p>
+          </div>
+        </div>
+
+        {/* Source */}
+        <div
+          style={{
+            borderRadius: "0.75rem",
+            background: "#0f172a",
+            border: "1px solid #1e293b",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              padding: "0.75rem 1rem",
+              borderBottom: "1px solid #1e293b",
+              display: "flex",
+              justifyContent: "space-between",
+            }}
+          >
+            <span
+              style={{
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                color: "#64748b",
+                textTransform: "uppercase",
+                letterSpacing: "0.05em",
+              }}
+            >
+              Source Code
+            </span>
+            <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+              control-flow.tsx
+            </span>
+          </div>
+          <pre
+            style={{
+              margin: 0,
+              padding: "1rem",
+              fontSize: "0.8125rem",
+              fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+              color: "#94a3b8",
+              lineHeight: 1.7,
+              overflowX: "auto",
+              whiteSpace: "pre",
+            }}
+          >
+            {SOURCE_CODE}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -398,6 +398,18 @@ export default function Page() {
 
         function remapImports(code: string): string {
           let result = code;
+
+          // Rewrite .css imports to .css?import
+          // Simple regex to find "import ... from '...css'" or "import '...css'"
+          result = result.replace(
+            /(import\s+.*from\s+['"])(.*\.css)(['"])/g,
+            (_match, p1, p2, p3) => `${p1}${p2}?import${p3}`,
+          );
+          result = result.replace(
+            /(import\s*)(['"])(.*\.css)(['"])/g,
+            (_match, p1, p2, p3, p4) => `${p1}${p2}${p3}?import${p4}`,
+          );
+
           // Note: we no longer use regex to rewrite bare specifiers or node: stubs.
           // This is now handled elegantly and natively by the injected <script type="importmap">.
 
@@ -477,6 +489,79 @@ export default function Page() {
 
         // In-memory cache for built NPM modules
         const npmCache = new Map<string, string>();
+        // In-memory cache for processed CSS
+        const cssCache = new Map<string, string>();
+
+        // Serve CSS files and CSS imports
+        if (
+          url.pathname.endsWith(".css") ||
+          (url.searchParams.has("import") && url.pathname.endsWith(".css"))
+        ) {
+          const isImport = url.searchParams.has("import");
+          const filePath = resolve(projectPath, url.pathname.slice(1));
+
+          try {
+            const file = Bun.file(filePath);
+            if (await file.exists()) {
+              let css = await file.text();
+
+              // Optional PostCSS/Tailwind processing
+              if (css.includes('@import "tailwindcss"') || css.includes("@tailwind")) {
+                const cached = cssCache.get(filePath);
+                if (cached) {
+                  css = cached;
+                } else {
+                  try {
+                    // Resolve PostCSS and Tailwind relative to the project being served
+                    const postcssPath = Bun.resolveSync("postcss", projectPath);
+                    const tailwindPath = Bun.resolveSync("@tailwindcss/postcss", projectPath);
+
+                    const postcss = (await import(postcssPath)).default;
+                    const tailwind = (await import(tailwindPath)).default;
+                    const result = await postcss([tailwind]).process(css, { from: filePath });
+                    css = result.css;
+                    cssCache.set(filePath, css);
+                  } catch {
+                    // Fallback to raw CSS if tools are missing
+                    console.warn(
+                      kleur.yellow(
+                        `[css] Tailwind detected but postcss/@tailwindcss/postcss not found in ${projectPath}. Serving raw CSS.`,
+                      ),
+                    );
+                  }
+                }
+              }
+
+              if (isImport) {
+                // Return as JS module that injects CSS
+                const escapedCss = css
+                  .replace(/\\/g, "\\\\")
+                  .replace(/`/g, "\\`")
+                  .replace(/\$/g, "\\$");
+                const js = `
+const id = "${url.pathname}";
+let el = document.getElementById(id);
+if (!el) {
+  el = document.createElement('style');
+  el.id = id;
+  document.head.appendChild(el);
+}
+el.textContent = \`${escapedCss}\`;
+export default undefined;
+`;
+                return new Response(js, {
+                  headers: { "Content-Type": "application/javascript" },
+                });
+              } else {
+                return new Response(css, {
+                  headers: { "Content-Type": "text/css" },
+                });
+              }
+            }
+          } catch (e) {
+            console.error(kleur.red(`[css] Failed to serve CSS ${url.pathname}: ${e}`));
+          }
+        }
 
         // Serve NPM modules
         if (url.pathname.startsWith("/@npm/")) {

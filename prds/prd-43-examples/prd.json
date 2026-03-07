@@ -1,0 +1,49 @@
+[
+  {
+    "category": "functional",
+    "description": "Examples index page and shared example layout",
+    "steps": [
+      "Step 1: Create pages/examples/page.tsx with card grid linking to each example",
+      "Step 2: Build shared example layout (demo panel + code panel)",
+      "Step 3: Create CodeBlock component for syntax-highlighted source display",
+      "Step 4: Add navigation between examples (prev/next)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Counter example (state + compute) and Todo example (store + For + Show)",
+    "steps": [
+      "Step 1: Build counter demo with increment/decrement/reset and doubled compute()",
+      "Step 2: Add render-count proof showing component body ran once",
+      "Step 3: Build todo list with store(), add/remove/toggle functionality",
+      "Step 4: Add filtered views (all/active/completed) using compute()",
+      "Step 5: Display source code for both examples"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Form example (form primitive) and Search example (query primitive)",
+    "steps": [
+      "Step 1: Build form with email + password fields and validation rules",
+      "Step 2: Show dirty/touched/error states live alongside the form",
+      "Step 3: Build search demo with debounced input and query()",
+      "Step 4: Show loading/error/success states from query",
+      "Step 5: Display source code for both examples"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Control Flow example (Show, For, Switch/Match)",
+    "steps": [
+      "Step 1: Build Show demo with toggle button and fallback content",
+      "Step 2: Build For demo with dynamic list (add/remove/reorder)",
+      "Step 3: Build Switch/Match demo with status selector",
+      "Step 4: Display source code for all control flow demos",
+      "Step 5: Add explanatory notes for each control flow primitive"
+    ],
+    "passes": false
+  }
+]

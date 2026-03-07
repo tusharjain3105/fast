@@ -1,0 +1,36 @@
+[
+  {
+    "category": "functional",
+    "description": "Comparison page layout and rendering model section",
+    "steps": [
+      "Step 1: Create pages/compare/page.tsx with section layout",
+      "Step 2: Write rendering model comparison (vDOM vs signals)",
+      "Step 3: Explain React Compiler auto-memoization and its limits",
+      "Step 4: Add visual diagram showing update flow differences"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Side-by-side code comparisons across 6 patterns",
+    "steps": [
+      "Step 1: Counter comparison (useState vs state)",
+      "Step 2: Derived state (useMemo/Compiler vs compute)",
+      "Step 3: Global state and Forms comparisons",
+      "Step 4: Data fetching and expensive-sibling comparisons",
+      "Step 5: Style code blocks with consistent two-column layout"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Feature matrix table and full-stack comparison",
+    "steps": [
+      "Step 1: Build feature matrix table (React 18 vs React 19+Compiler vs Fast)",
+      "Step 2: Write full-stack comparison section (Next.js assembly vs Fast built-in)",
+      "Step 3: Add 'What React Compiler Does and Doesn't Do' section",
+      "Step 4: Add conclusion with fair acknowledgment of React's strengths"
+    ],
+    "passes": false
+  }
+]

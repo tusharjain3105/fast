@@ -75,7 +75,7 @@ function isReactive(v: unknown): v is ReactiveChild {
 }
 
 // Coerce a reactive value to a string for text node content.
-function stringify(val: unknown): string {
+export function stringify(val: unknown): string {
   if (val === null || val === undefined) return "";
   return String(val);
 }
@@ -107,14 +107,14 @@ const VOID_TAGS = new Set([
 // raw text content. When h() runs in string mode, it returns a SafeHtml
 // object (cast as Node). Parent h() calls detect SafeHtml in the child list
 // and insert it verbatim — no double-escaping.
-class SafeHtml {
+export class SafeHtml {
   constructor(readonly html: string) {}
   toString(): string {
     return this.html;
   }
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 

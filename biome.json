@@ -12,6 +12,9 @@
       },
       "suspicious": {
         "useIterableCallbackReturn": "warn"
+      },
+      "a11y": {
+        "noSvgWithoutTitle": "off"
       }
     }
   },
@@ -23,5 +26,10 @@
   },
   "javascript": {
     "globals": ["Bun", "process"]
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
   }
 }

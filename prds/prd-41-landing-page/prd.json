@@ -1,0 +1,35 @@
+[
+  {
+    "category": "functional",
+    "description": "Hero section with tagline, CTAs, and animated code block",
+    "steps": [
+      "Step 1: Create pages/page.tsx with hero layout",
+      "Step 2: Add headline, subtitle, and two CTA buttons",
+      "Step 3: Add code snippet block showing a Fast component",
+      "Step 4: Style with gradient accents and proper typography"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Why Fast feature cards and live interactive demo",
+    "steps": [
+      "Step 1: Create feature card grid (4 cards with icons)",
+      "Step 2: Build live counter demo using state() and compute()",
+      "Step 3: Show that only the reactive text nodes update (not the whole component)",
+      "Step 4: Add render count proof showing component ran once"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Code comparison, primitives grid, and get-started section",
+    "steps": [
+      "Step 1: Build React vs Fast side-by-side code comparison",
+      "Step 2: Create primitives overview grid (state/store/compute/query/form)",
+      "Step 3: Add terminal-style get-started command block",
+      "Step 4: Add footer CTA linking to docs"
+    ],
+    "passes": false
+  }
+]

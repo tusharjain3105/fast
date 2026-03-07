@@ -1,0 +1,38 @@
+[
+  {
+    "category": "functional",
+    "description": "Scaffold apps/website with package.json, tsconfig.json, server.ts, global.css",
+    "steps": [
+      "Step 1: Create apps/website/ directory structure",
+      "Step 2: Create package.json with @fast/core, tailwindcss v4, postcss deps",
+      "Step 3: Create tsconfig.json matching rendering-playground conventions",
+      "Step 4: Create server.ts with PostCSS Tailwind CSS build and /global.css route",
+      "Step 5: Create pages/global.css with @import tailwindcss and @source directive"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Root layout with dark theme, navigation, and responsive design",
+    "steps": [
+      "Step 1: Create _layout.tsx with dark background, nav bar, and footer",
+      "Step 2: Add nav links: Home, Docs, Examples, Compare with active states",
+      "Step 3: Add mobile hamburger menu toggle using state()",
+      "Step 4: Add Ctrl+K search button in nav",
+      "Step 5: Verify layout renders correctly with bun dev"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Ctrl+K search modal shell with keyboard handling",
+    "steps": [
+      "Step 1: Create search modal component with overlay and input",
+      "Step 2: Wire Ctrl+K / Cmd+K keyboard shortcut to toggle modal",
+      "Step 3: Add Escape key to close modal",
+      "Step 4: Add placeholder results list UI",
+      "Step 5: Export search state for use by docs page (PRD-42)"
+    ],
+    "passes": false
+  }
+]

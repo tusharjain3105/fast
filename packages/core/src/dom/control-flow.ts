@@ -1,6 +1,6 @@
-import { isSSR } from "../reactivity/env";
+import { _ssrStringMode, isSSR } from "../reactivity/env";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
-import { _getNodeKey } from "./h";
+import { _getNodeKey, SafeHtml, escapeHtml } from "./h";
 
 // ---------------------------------------------------------------------------
 // Reactive duck-type — matches both State<T> and Computed<T>.
@@ -92,6 +92,19 @@ function toNodeArray(children: Node | Node[] | undefined): Node[] {
 }
 
 export function Show({ when, fallback, children }: ShowProps): Node {
+  if (_ssrStringMode) {
+    const val = readValue(when);
+    const nodes = toNodeArray(val ? children : fallback);
+    const html = nodes
+      .map((n) => {
+        if (n instanceof SafeHtml) return (n as SafeHtml).html;
+        if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
+        return String(n);
+      })
+      .join("");
+    return new SafeHtml(html) as unknown as Node;
+  }
+
   const start = document.createComment("show-start");
   const end = document.createComment("show-end");
 
@@ -166,8 +179,22 @@ export interface ForProps<T> {
 
 export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
   if (typeof renderFn !== "function") {
+    if (_ssrStringMode) return new SafeHtml("") as unknown as Node;
     // Guard against malformed usage — return an empty fragment.
     return document.createDocumentFragment();
+  }
+
+  if (_ssrStringMode) {
+    const items = readValue(each) as T[];
+    const html = items
+      .map((item, i) => {
+        const n = renderFn(item, i);
+        if (n instanceof SafeHtml) return (n as SafeHtml).html;
+        if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
+        return String(n);
+      })
+      .join("");
+    return new SafeHtml(html) as unknown as Node;
   }
 
   const start = document.createComment("for-start");
@@ -250,6 +277,14 @@ export interface MatchProps {
 }
 
 export function Match({ when, children }: MatchProps): Node {
+  if (_ssrStringMode) {
+    const anchor = new SafeHtml("") as unknown as Node;
+    _matchRegistry.set(anchor as any, {
+      when,
+      children: children ?? (new SafeHtml("") as unknown as Node),
+    });
+    return anchor;
+  }
   // Return a lightweight comment as a descriptor placeholder.
   // Switch reads back the `when` condition and children from the registry.
   const anchor = document.createComment("match");
@@ -266,6 +301,33 @@ export interface SwitchProps {
 }
 
 export function Switch({ children }: SwitchProps): Node {
+  if (_ssrStringMode) {
+    const childArray: any[] = children
+      ? Array.isArray(children)
+        ? (children as any[])
+        : [children as any]
+      : [];
+
+    const matches = childArray
+      .filter((n) => _matchRegistry.has(n))
+      .map((n) => _matchRegistry.get(n)!);
+
+    let matched: any = null;
+    for (const m of matches) {
+      if (readValue(m.when)) {
+        matched = m.children;
+        break;
+      }
+    }
+
+    const html = matched
+      ? matched instanceof SafeHtml
+        ? (matched as SafeHtml).html
+        : String(matched)
+      : "";
+    return new SafeHtml(html) as unknown as Node;
+  }
+
   const start = document.createComment("switch-start");
   const end = document.createComment("switch-end");
 
@@ -339,6 +401,18 @@ export interface ErrorBoundaryProps {
 }
 
 export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node {
+  if (_ssrStringMode) {
+    try {
+      const res = typeof children === "function" ? children() : children;
+      if (res instanceof SafeHtml) return res as unknown as Node;
+      return new SafeHtml(String(res ?? "")) as unknown as Node;
+    } catch (err) {
+      const res = fallback(err instanceof Error ? err : new Error(String(err)));
+      if (res instanceof SafeHtml) return res as unknown as Node;
+      return new SafeHtml(String(res ?? "")) as unknown as Node;
+    }
+  }
+
   const anchor = document.createComment("error-boundary");
   const frag = document.createDocumentFragment();
   frag.appendChild(anchor);
@@ -371,6 +445,14 @@ export function conditional(
   renderThen: () => Node | null,
   renderElse?: () => Node | null,
 ): Node {
+  if (_ssrStringMode) {
+    const val = readValue(condition);
+    const n = val ? renderThen() : renderElse ? renderElse() : null;
+    if (!n) return new SafeHtml("") as unknown as Node;
+    if (n instanceof SafeHtml) return n as unknown as Node;
+    return new SafeHtml(String(n)) as unknown as Node;
+  }
+
   const anchor = document.createComment("if");
   const frag = document.createDocumentFragment();
   frag.appendChild(anchor);

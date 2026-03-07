@@ -1,0 +1,50 @@
+[
+  {
+    "category": "functional",
+    "description": "Docs page layout with sticky sidebar and section navigation",
+    "steps": [
+      "Step 1: Create pages/docs/page.tsx with two-column layout",
+      "Step 2: Build sidebar with section links using anchor navigation",
+      "Step 3: Add active-section tracking via scroll position + state()",
+      "Step 4: Make sidebar responsive (collapses on mobile)",
+      "Step 5: Style code blocks with dark monospace theme"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Documentation content sections (Part 1: Core)",
+    "steps": [
+      "Step 1: Write Overview section",
+      "Step 2: Write Getting Started section with install + project structure",
+      "Step 3: Write State Management section (state, store, compute, query, form)",
+      "Step 4: Write Components & JSX section (Show, For, Switch, ErrorBoundary, Portal, Lazy, Dynamic)",
+      "Step 5: Write Events section (DOM, lifecycle, synthetic)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Documentation content sections (Part 2: Full-stack)",
+    "steps": [
+      "Step 1: Write Routing section (Fast.url, file-based, config, guards, layouts)",
+      "Step 2: Write Rendering Modes section (static, ISR, PPR, SSR)",
+      "Step 3: Write API Routes section (dual-response, handlers, server state)",
+      "Step 4: Write Real-time section (live, channel)",
+      "Step 5: Write Database & Auth sections"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Ctrl+K search with full-text indexing and keyboard navigation",
+    "steps": [
+      "Step 1: Build search index from doc section headings and content",
+      "Step 2: Wire Ctrl+K modal to filter results using compute()",
+      "Step 3: Add keyboard navigation (arrow keys, Enter to select)",
+      "Step 4: Navigate to selected section on Enter",
+      "Step 5: Highlight matching text in results"
+    ],
+    "passes": false
+  }
+]

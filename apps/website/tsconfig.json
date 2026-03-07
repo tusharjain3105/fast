@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@fast/core",
+    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "module": "ESNext",
+    "strict": true,
+    "paths": {
+      "@fast/core": ["../../packages/core/src/index.ts"],
+      "@fast/core/*": ["../../packages/core/src/*"]
+    }
+  },
+  "include": ["pages/**/*.tsx", "pages/**/*.ts"]
+}

@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { join } from "node:path";
 import { _resetDynamicIds, Dynamic } from "../../core/src/dom/dynamic";
 import { h } from "../../core/src/dom/h";
 import { _setSSR } from "../../core/src/reactivity/env";
 import { _clearISRCache } from "../../core/src/ssr/isr";
 import { renderForMode } from "../src/render-modes";
+
+const pkgCoreDir = join(import.meta.dir, "../../core");
 
 // ---------------------------------------------------------------------------
 // Task 2: static caching
@@ -20,8 +23,8 @@ describe("renderForMode() — static", () => {
       return h("div", null, String(callCount)) as Node;
     };
 
-    const { content: html1 } = await renderForMode(factory, "static", cache, "/page");
-    const { content: html2 } = await renderForMode(factory, "static", cache, "/page");
+    const { content: html1 } = await renderForMode(factory, "static", cache, "/page", pkgCoreDir);
+    const { content: html2 } = await renderForMode(factory, "static", cache, "/page", pkgCoreDir);
 
     expect(html1).toBe(html2);
     expect(callCount).toBe(1); // factory called only once — cache hit on second call
@@ -31,8 +34,14 @@ describe("renderForMode() — static", () => {
     const cache = new Map<string, string>();
     const factory = () => h("p", null, "hello") as Node;
 
-    const { fromCache: first } = await renderForMode(factory, "static", cache, "/page");
-    const { fromCache: second } = await renderForMode(factory, "static", cache, "/page");
+    const { fromCache: first } = await renderForMode(factory, "static", cache, "/page", pkgCoreDir);
+    const { fromCache: second } = await renderForMode(
+      factory,
+      "static",
+      cache,
+      "/page",
+      pkgCoreDir,
+    );
 
     expect(first).toBe(false);
     expect(second).toBe(true);
@@ -41,8 +50,8 @@ describe("renderForMode() — static", () => {
   it("different cache keys render independently without cross-contamination", async () => {
     const cache = new Map<string, string>();
 
-    await renderForMode(() => h("p", null, "page-a") as Node, "static", cache, "/a");
-    await renderForMode(() => h("p", null, "page-b") as Node, "static", cache, "/b");
+    await renderForMode(() => h("p", null, "page-a") as Node, "static", cache, "/a", pkgCoreDir);
+    await renderForMode(() => h("p", null, "page-b") as Node, "static", cache, "/b", pkgCoreDir);
 
     expect(cache.size).toBe(2);
     expect(cache.get("/a")).toContain("page-a");
@@ -72,7 +81,7 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr");
+    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr", pkgCoreDir);
 
     // Shell (before the patch <script>) must have the marker and fallback
     const shellPart = content.split("<script>")[0];
@@ -94,7 +103,7 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr");
+    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr", pkgCoreDir);
 
     // The holes JSON (inside the <script>) must carry the real content
     expect(content).toContain("Real content");
@@ -113,7 +122,7 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr");
+    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr", pkgCoreDir);
 
     const shellPart = content.split("<script>")[0];
     expect(shellPart).toContain("Static Title");
@@ -128,8 +137,8 @@ describe("renderForMode() — ppr", () => {
         h(Dynamic, { fallback: h("span", null, "s") as Node }, h("p", null, "d") as Node) as Node,
       ) as Node;
 
-    const { fromCache: first } = await renderForMode(factory, "ppr", cache, "/ppr");
-    const { fromCache: second } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { fromCache: first } = await renderForMode(factory, "ppr", cache, "/ppr", pkgCoreDir);
+    const { fromCache: second } = await renderForMode(factory, "ppr", cache, "/ppr", pkgCoreDir);
 
     expect(first).toBe(false);
     expect(second).toBe(false);
@@ -155,10 +164,11 @@ describe("renderForMode() — ppr", () => {
       ) as Node;
     };
 
-    const { content: c1 } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { content: c1 } = await renderForMode(factory, "ppr", cache, "/ppr", pkgCoreDir);
     const shell1 = c1.split("<script>")[0];
 
-    const { content: c2 } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { content: c2 } = await renderForMode(factory, "ppr", cache, "/ppr", pkgCoreDir);
+
     const shell2 = c2.split("<script>")[0];
 
     // Shell HTML must be identical across requests
@@ -183,8 +193,8 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content: c1 } = await renderForMode(factory, "ppr", cache, "/ppr");
-    const { content: c2 } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { content: c1 } = await renderForMode(factory, "ppr", cache, "/ppr", pkgCoreDir);
+    const { content: c2 } = await renderForMode(factory, "ppr", cache, "/ppr", pkgCoreDir);
 
     // Patch scripts should differ because hole content changed
     const script1 = c1.split("<script>")[1];
@@ -209,7 +219,7 @@ describe("renderForMode() — isr", () => {
     const cache = new Map<string, string>();
     const factory = () => h("p", null, "isr-content") as Node;
 
-    const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", 0, 60);
+    const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", pkgCoreDir, 0, 60);
 
     expect(fromCache).toBe(false);
   });
@@ -218,8 +228,8 @@ describe("renderForMode() — isr", () => {
     const cache = new Map<string, string>();
     const factory = () => h("p", null, "isr-content") as Node;
 
-    await renderForMode(factory, "isr", cache, "/isr", 0, 60);
-    const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", 0, 60);
+    await renderForMode(factory, "isr", cache, "/isr", pkgCoreDir, 0, 60);
+    const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", pkgCoreDir, 0, 60);
 
     expect(fromCache).toBe(true);
   });
@@ -229,8 +239,24 @@ describe("renderForMode() — isr", () => {
     let counter = 0;
     const factory = () => h("p", null, `render-${++counter}`) as Node;
 
-    const { content: html1 } = await renderForMode(factory, "isr", cache, "/isr", 0, 60);
-    const { content: html2 } = await renderForMode(factory, "isr", cache, "/isr", 0, 60);
+    const { content: html1 } = await renderForMode(
+      factory,
+      "isr",
+      cache,
+      "/isr",
+      pkgCoreDir,
+      0,
+      60,
+    );
+    const { content: html2 } = await renderForMode(
+      factory,
+      "isr",
+      cache,
+      "/isr",
+      pkgCoreDir,
+      0,
+      60,
+    );
 
     expect(html1).toBe(html2);
   });
@@ -241,7 +267,8 @@ describe("renderForMode() — isr", () => {
     const factory = () => h("p", null, `render-${++counter}`) as Node;
 
     // Prime the cache with a 0-second revalidate window so it's immediately stale.
-    await renderForMode(factory, "isr", cache, "/isr", 0, 0);
+    await renderForMode(factory, "isr", cache, "/isr", pkgCoreDir, 0, 0);
+
     // Wait 1ms so ageSeconds > 0, guaranteeing the entry is stale on the next call.
     await new Promise((r) => setTimeout(r, 1));
 
@@ -251,6 +278,7 @@ describe("renderForMode() — isr", () => {
       "isr",
       cache,
       "/isr",
+      pkgCoreDir,
       0,
       0,
     );
@@ -263,8 +291,8 @@ describe("renderForMode() — isr", () => {
     const cache = new Map<string, string>();
     const factory = () => h("p", null, "isr") as Node;
 
-    await renderForMode(factory, "isr", cache, "/isr", 0, 60);
-    await renderForMode(factory, "isr", cache, "/isr", 0, 60);
+    await renderForMode(factory, "isr", cache, "/isr", pkgCoreDir, 0, 60);
+    await renderForMode(factory, "isr", cache, "/isr", pkgCoreDir, 0, 60);
 
     expect(cache.size).toBe(0);
   });
@@ -285,8 +313,8 @@ describe("renderForMode() — ssr", () => {
       return h("div", null, String(counter)) as Node;
     };
 
-    const { content: html1 } = await renderForMode(factory, "ssr", cache, "/page");
-    const { content: html2 } = await renderForMode(factory, "ssr", cache, "/page");
+    const { content: html1 } = await renderForMode(factory, "ssr", cache, "/page", pkgCoreDir);
+    const { content: html2 } = await renderForMode(factory, "ssr", cache, "/page", pkgCoreDir);
 
     expect(html1).not.toBe(html2);
     expect(counter).toBe(2); // factory called twice
@@ -296,8 +324,8 @@ describe("renderForMode() — ssr", () => {
     const cache = new Map<string, string>();
     const factory = () => h("p", null, "ssr") as Node;
 
-    const { fromCache: first } = await renderForMode(factory, "ssr", cache, "/page");
-    const { fromCache: second } = await renderForMode(factory, "ssr", cache, "/page");
+    const { fromCache: first } = await renderForMode(factory, "ssr", cache, "/page", pkgCoreDir);
+    const { fromCache: second } = await renderForMode(factory, "ssr", cache, "/page", pkgCoreDir);
 
     expect(first).toBe(false);
     expect(second).toBe(false);
@@ -307,8 +335,8 @@ describe("renderForMode() — ssr", () => {
     const cache = new Map<string, string>();
     const factory = () => h("p", null, "ssr") as Node;
 
-    await renderForMode(factory, "ssr", cache, "/page");
-    await renderForMode(factory, "ssr", cache, "/page");
+    await renderForMode(factory, "ssr", cache, "/page", pkgCoreDir);
+    await renderForMode(factory, "ssr", cache, "/page", pkgCoreDir);
 
     expect(cache.size).toBe(0);
   });
