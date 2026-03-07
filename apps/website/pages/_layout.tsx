@@ -326,7 +326,7 @@ export default function RootLayout({ children }: { children?: Node }) {
             {/* Search button */}
             <button
               type="button"
-              // onClick={openSearch}
+              onClick={openSearch}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -373,7 +373,7 @@ export default function RootLayout({ children }: { children?: Node }) {
             {/* Mobile toggle */}
             <button
               type="button"
-              // onClick={toggleMenu}
+              onClick={toggleMenu}
               class="md:hidden"
               style={{
                 padding: "0.5rem",
@@ -422,7 +422,7 @@ export default function RootLayout({ children }: { children?: Node }) {
       {/* ---- Search Modal (style-toggled) ---- */}
       <div
         style={searchOverlayStyle.value}
-        // onActivate={closeSearch}
+        onActivate={closeSearch}
       >
         <div
           style={{
@@ -520,7 +520,7 @@ export default function RootLayout({ children }: { children?: Node }) {
       {/* ---- Global keyboard handler ---- */}
       <div
         style={{ display: "none" }}
-        // onMount={handleKeyboard}
+        onMount={handleKeyboard}
       />
 
       {/* ---- Page content ---- */}

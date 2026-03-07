@@ -503,7 +503,8 @@ function isDirectJSXChild(nodeStart: number, source: string): boolean {
   while (i >= 0 && /\s/.test(source[i])) i--;
   if (i < 0) return false;
   // '>' means we follow a parent's opening tag or a previous sibling's closing tag.
-  return source[i] === ">";
+  // '}' means we follow the end of a JSX expression container (e.g. {foo} or a comment).
+  return source[i] === ">" || source[i] === "}";
 }
 
 // Extract event JSXAttributes from an opening element.

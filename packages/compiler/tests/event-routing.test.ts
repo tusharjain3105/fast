@@ -91,4 +91,18 @@ describe("compiler event routing — lifecycle vs delegation differentiation", (
     expect(code).toContain('registerLifecycle(__el, "unmount", u)');
     expect(code).toContain('registerLifecycle(__el, "render", r)');
   });
+
+  it("handles event registration on element following a comment or expression", () => {
+    const src = `function Foo() {
+      return (
+        <div>
+          {/* comment */}
+          <button onClick={handleClick}>Sign In</button>
+        </div>
+      );
+    }`;
+    const { code } = transform("test.tsx", src);
+    // Should be wrapped in {} because it's a direct child following a comment (})
+    expect(code).toContain('{((__el) => (registerEvent(__el, "click", handleClick), __el))(<button >Sign In</button>)}');
+  });
 });
