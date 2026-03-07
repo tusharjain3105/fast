@@ -275,9 +275,10 @@ describe("batch()", () => {
 // Task 4: SSR compatibility
 // ---------------------------------------------------------------------------
 describe("SSR compatibility", () => {
-  it("value getter works in SSR environment (no document)", () => {
-    // Bun test environment has no document — simulates SSR
-    expect(typeof globalThis.document).toBe("undefined");
+  beforeEach(() => _setSSR(true));
+  afterEach(() => _setSSR(false));
+
+  it("value getter works in SSR environment", () => {
     const count = state(42);
     expect(count.value).toBe(42);
   });

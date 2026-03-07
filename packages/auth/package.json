@@ -1,0 +1,22 @@
+{
+  "name": "@fast/auth",
+  "version": "0.0.1",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.5.3",
+    "@fast/core": "workspace:*",
+    "@fast/db": "workspace:*",
+    "better-auth": "^1.5.3",
+    "drizzle-orm": "^0.45.1"
+  },
+  "devDependencies": {
+    "elysia": "^1.4.27"
+  }
+}

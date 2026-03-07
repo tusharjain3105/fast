@@ -1,0 +1,62 @@
+[
+  {
+    "category": "non-functional",
+    "description": "Concurrent renderPPRShell calls must not corrupt module-level flags or ID counters — each call must produce deterministic, isolated output",
+    "steps": [
+      "Step 1: Write a test that fires two renderPPRShell calls concurrently (Promise.all) with factories that each contain one Dynamic hole",
+      "Step 2: Assert both results independently contain 'data-dynamic-id=\"d0\"' — i.e. each render resets and assigns IDs from zero",
+      "Step 3: Write a second test firing renderPPRShell and renderPPRHoles concurrently on the same factory; assert the shell contains the fallback and the holes Map contains the real content without cross-contamination",
+      "Step 4: Identify that _pprShellMode / _pprHolesCaptureMode are plain module-level booleans with no depth-counter guard (unlike renderToString's _renderDepth); document the known limitation",
+      "Step 5: Verify single-threaded sequential calls remain unaffected by any fix applied to support concurrent safety"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Nested Dynamic holes — a Dynamic inside another Dynamic must assign IDs in depth-first tree order and render fallbacks / children correctly at each level",
+    "steps": [
+      "Step 1: Write a renderPPRShell test with a factory: outer Dynamic (fallback='OuterSkeleton') containing inner Dynamic (fallback='InnerSkeleton') containing real content",
+      "Step 2: Assert outer hole gets id 'd0', inner hole gets id 'd1' (depth-first order); assert both fallbacks appear in shell, real content does not",
+      "Step 3: Run renderPPRHoles on the same factory; assert holes Map has two entries 'd0' and 'd1' with the correct children HTML for each",
+      "Step 4: Call patchDynamicHoles with the parsed shell DOM and both holes; assert outer and inner content are both patched correctly",
+      "Step 5: Verify inner Dynamic is not visible in shell (its fallback is nested inside outer fallback in shell mode)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Dynamic edge cases — missing fallback, missing children, and both missing must not throw and must produce valid HTML output",
+    "steps": [
+      "Step 1: Call renderPPRShell with a Dynamic that has no fallback prop; assert output contains data-dynamic-id and empty content (no crash)",
+      "Step 2: Call renderPPRHoles with a Dynamic that has no children prop; assert the holes Map entry for that id is an empty string (no crash)",
+      "Step 3: Call renderPPRShell and renderPPRHoles with a Dynamic that has neither fallback nor children; assert no throw and output is structurally valid",
+      "Step 4: In DOM (client) mode, call Dynamic({ children: undefined }); assert it returns a DocumentFragment without throwing",
+      "Step 5: In DOM mode, call Dynamic({ children: someNode }); assert it returns the node directly (not wrapped)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Multi-hole deterministic ID consistency — shell and holes render passes must assign identical IDs to the same Dynamic boundaries regardless of call order",
+    "steps": [
+      "Step 1: Build a factory with three Dynamic holes (A, B, C) interleaved with static content; run renderPPRShell, capture the three data-dynamic-id values",
+      "Step 2: Run renderPPRHoles on the same factory (with _resetDynamicIds() called before each pass); assert the holes Map keys exactly match the three IDs from the shell",
+      "Step 3: Swap render order (holes first, then shell) and assert the IDs still match — counter must reset deterministically before each pass",
+      "Step 4: Run patchDynamicHoles with the shell DOM and holes Map; assert all three placeholders are replaced with the correct content in the correct positions",
+      "Step 5: Assert static content (outside Dynamic boundaries) is unchanged after patching"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "PPR rendering modes must not leak state between tests — _pprShellMode, _pprHolesCaptureMode, and _dynamicIdCounter must always be reset to clean state after each renderPPR* call, even on thrown errors",
+    "steps": [
+      "Step 1: Write a test where renderPPRShell factory throws; assert _pprShellMode is false after the error (finally block resets it)",
+      "Step 2: Write a test where renderPPRHoles factory throws; assert _pprHolesCaptureMode is false after the error",
+      "Step 3: Run a full PPR sequence, then run renderToString on a simple component; assert renderToString output contains no data-dynamic-id markers (no state bleed)",
+      "Step 4: Run renderPPRShell followed immediately by a plain renderToString; assert the plain render behaves as normal SSR (Dynamic renders children, not fallback)",
+      "Step 5: Assert that _dynamicIdCounter resets at the start of each renderPPRShell / renderPPRHoles call and not before — confirm counter state mid-render is monotonically increasing"
+    ],
+    "passes": false
+  }
+]

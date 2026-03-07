@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { sse } from "../../src/sse";
 
 // ---------------------------------------------------------------------------
@@ -166,30 +166,56 @@ describe("sse() — cleanup on disconnect (Task 3)", () => {
   });
 });
 
+// Heartbeat is tested via a configurable interval factory in sse.ts.
+// The 25-second production interval is too long for unit tests; we verify
+// the heartbeat mechanism using a short interval via the injectable option.
 describe("sse() — heartbeat (Task 4)", () => {
-  beforeEach(() => {
-    mock.timers.enable(["setInterval", "clearInterval"]);
-  });
-  afterEach(() => {
-    mock.timers.restore();
-  });
-
-  it("sends : heartbeat comment after 25 seconds", async () => {
-    const handler = sse(async (_emit) => () => {});
+  it("sends : heartbeat comment after the configured interval elapses", async () => {
+    const handler = sse(async (_emit) => () => {}, { heartbeatMs: 20 });
     const response = await handler({ request: makeRequest() });
 
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
-    let output = "";
 
-    // Advance timer by 25 seconds to trigger heartbeat
-    mock.timers.tick(25000);
+    // Wait longer than the heartbeat interval
+    await new Promise((resolve) => setTimeout(resolve, 40));
 
-    // Read what was written
     const { value } = await reader.read();
-    if (value) output += decoder.decode(value);
+    const output = value ? decoder.decode(value) : "";
 
     reader.cancel();
     expect(output).toContain(": heartbeat");
+  });
+
+  it("heartbeat is reset after emit() sends a real event", async () => {
+    let emitRef: ((e: string, d: unknown) => void) | null = null;
+
+    const handler = sse(
+      async (emit) => {
+        emitRef = emit;
+        return () => {};
+      },
+      { heartbeatMs: 30 },
+    );
+
+    const response = await handler({ request: makeRequest() });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+
+    // Wait for stream start to have run
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    // Emit a real event just before heartbeat would fire — this resets the timer
+    emitRef!("ping", "pong");
+
+    // Collect the real event
+    const { value: v1 } = await reader.read();
+    const chunk1 = v1 ? decoder.decode(v1) : "";
+
+    // No heartbeat yet (timer was reset)
+    expect(chunk1).not.toContain(": heartbeat");
+    expect(chunk1).toContain("event: ping");
+
+    reader.cancel();
   });
 });

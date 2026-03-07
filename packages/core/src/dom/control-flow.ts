@@ -160,6 +160,7 @@ export interface ForProps<T> {
   each: Reactive<T[]> | T[];
   // children is the render function; h() passes it through as a Child.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  // biome-ignore lint/suspicious/noExplicitAny: children is the render function; h() passes it through as a Child.
   children: ((item: T, index: number) => Node) | any;
 }
 

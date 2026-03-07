@@ -123,27 +123,41 @@ function isComputeCall(node: Expression): boolean {
 // AST helpers — bare reactive identifier detection and rewriting
 // ---------------------------------------------------------------------------
 
-// Pass 1: collect names of variables declared as state() or compute().
-// e.g. `const name = state("John")` → "name" is reactive.
-function collectReactiveIdentifiers(program: Program): Set<string> {
-  const ids = new Set<string>();
+interface ReactiveIdentifiers {
+  /** Identifiers from state() / compute() — need .value appended */
+  signalIds: Set<string>;
+  /** Identifiers from store() — reactive via proxy, do NOT append .value */
+  storeIds: Set<string>;
+  /** Union of both sets for quick lookup */
+  allIds: Set<string>;
+}
+
+// Pass 1: collect names of variables declared as state(), compute(), or store().
+function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
+  const signalIds = new Set<string>();
+  const storeIds = new Set<string>();
 
   const visitor = new Visitor({
     VariableDeclarator(node: VariableDeclarator) {
       if (
         node.id?.type === "Identifier" &&
         node.init?.type === "CallExpression" &&
-        (node.init as CallExpression).callee?.type === "Identifier" &&
-        (((node.init as CallExpression).callee as IdentifierReference).name === "state" ||
-          ((node.init as CallExpression).callee as IdentifierReference).name === "compute")
+        (node.init as CallExpression).callee?.type === "Identifier"
       ) {
-        ids.add((node.id as BindingIdentifier).name);
+        const calleeName = ((node.init as CallExpression).callee as IdentifierReference).name;
+        const varName = (node.id as BindingIdentifier).name;
+        if (calleeName === "state" || calleeName === "compute") {
+          signalIds.add(varName);
+        } else if (calleeName === "store") {
+          storeIds.add(varName);
+        }
       }
     },
   });
 
   visitor.visit(program);
-  return ids;
+  const allIds = new Set([...signalIds, ...storeIds]);
+  return { signalIds, storeIds, allIds };
 }
 
 // Returns true if the expression contains a bare reactive identifier (one that
@@ -209,6 +223,68 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
     default:
       return false;
   }
+}
+
+// Returns true if the expression contains a member access on a store identifier.
+// e.g. user.name, user.address.city where `user` is from store().
+// Store property accesses are reactive via the proxy — they need compute() wrapping
+// but do NOT need .value appended.
+function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
+  if (!storeIds.size) return false;
+
+  switch (node.type) {
+    case "MemberExpression": {
+      const m = node as MemberExpression;
+      // Check if the root object is a store identifier
+      return isRootedInStore(m, storeIds);
+    }
+
+    case "BinaryExpression":
+    case "LogicalExpression": {
+      const b = node as BinaryExpression | LogicalExpression;
+      return (
+        containsStoreAccess(b.left as Expression, storeIds) ||
+        containsStoreAccess(b.right as Expression, storeIds)
+      );
+    }
+
+    case "ConditionalExpression": {
+      const c = node as ConditionalExpression;
+      return (
+        containsStoreAccess(c.test as Expression, storeIds) ||
+        containsStoreAccess(c.consequent as Expression, storeIds) ||
+        containsStoreAccess(c.alternate as Expression, storeIds)
+      );
+    }
+
+    case "TemplateLiteral":
+      return ((node as TemplateLiteral).expressions as Expression[]).some((e) =>
+        containsStoreAccess(e, storeIds),
+      );
+
+    case "CallExpression": {
+      const call = node as CallExpression;
+      return (
+        containsStoreAccess(call.callee, storeIds) ||
+        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        (call.arguments as any[]).some(
+          (a) => a.type !== "SpreadElement" && containsStoreAccess(a, storeIds),
+        )
+      );
+    }
+
+    default:
+      return false;
+  }
+}
+
+// Walk the MemberExpression chain to the root identifier and check if it is a store.
+function isRootedInStore(node: MemberExpression, storeIds: Set<string>): boolean {
+  let current: Expression = node.object as Expression;
+  while (current.type === "MemberExpression") {
+    current = (current as MemberExpression).object as Expression;
+  }
+  return current.type === "Identifier" && storeIds.has((current as IdentifierReference).name);
 }
 
 // Append .value to every bare reactive identifier found in the expression tree,
@@ -307,6 +383,7 @@ export const LIFECYCLE_EVENT_NAMES = new Set(["mount", "unmount", "render", "bef
 export const SYNTHETIC_EVENT_NAMES = new Map<string, string>([
   ["valuechange", "registerValueChange"],
   ["debouncedchange", "registerDebouncedChange"],
+  ["debouncedclick", "registerDebouncedClick"],
   ["clickoutside", "registerClickOutside"],
   ["visible", "registerVisible"],
   ["hidden", "registerHidden"],
@@ -434,7 +511,9 @@ export function transform(filename: string, source: string): TransformResult {
   }
 
   // Pass 1 — discover reactive identifiers in this file
-  const reactiveIds = collectReactiveIdentifiers(program);
+  const { signalIds, storeIds } = collectReactiveIdentifiers(program);
+  // Backwards compat alias: functions that only care about signal ids
+  const reactiveIds = signalIds;
 
   const s = new MagicString(source);
   let hasComputeWraps = false;
@@ -502,11 +581,13 @@ export function transform(filename: string, source: string): TransformResult {
       const hasDotValue = containsValueAccess(expr as Expression);
       const hasCondJSX = hasConditionalJSX(expr as Expression);
       const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
+      const hasStoreAccess = containsStoreAccess(expr as Expression, storeIds);
 
-      if (!hasDotValue && !hasCondJSX && !hasBareReactive) return;
+      if (!hasDotValue && !hasCondJSX && !hasBareReactive && !hasStoreAccess) return;
 
-      // Rewrite bare reactive identifiers before wrapping — appends .value to
+      // Rewrite bare signal identifiers before wrapping — appends .value to
       // each occurrence that does not already have .value.
+      // Store identifiers are NOT rewritten — they are reactive via proxy.
       if (hasBareReactive) {
         rewriteReactiveIdentifiers(expr as Expression, reactiveIds, s);
       }

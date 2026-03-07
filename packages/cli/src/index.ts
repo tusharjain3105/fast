@@ -2,10 +2,13 @@
 import kleur from "kleur";
 import { parseArgs } from "util";
 
-const { positionals } = parseArgs({
+const { positionals, values: globalValues } = parseArgs({
   args: Bun.argv.slice(2),
   allowPositionals: true,
   strict: false,
+  options: {
+    port: { type: "string", short: "p" },
+  },
 });
 
 const command = positionals[0];
@@ -284,7 +287,8 @@ export default function Page() {
     const { watch } = await import("node:fs");
     const { resolve } = await import("node:path");
     const { scanPages } = await import("../../core/src/router/scanner");
-    const { renderToString } = await import("../../core/src/server");
+    const { renderForMode } = await import("./render-modes");
+    const { _clearISRCache } = await import("../../core/src/ssr/isr");
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
@@ -335,8 +339,17 @@ export default function Page() {
 })();
 </script>`;
 
+    const port = parseInt(
+      (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000",
+      10,
+    );
+
+    // Cache for static-mode pages. Keyed by route pathname.
+    // Cleared on every HMR event so edits always produce fresh HTML.
+    const _staticCache = new Map<string, string>();
+
     const server = Bun.serve({
-      port: 3000,
+      port,
       async fetch(req, server) {
         const url = new URL(req.url);
 
@@ -352,23 +365,9 @@ export default function Page() {
         });
 
         function remapImports(code: string): string {
-          let result = code
-            .replace(/from\s+["']@fast\/core["']/g, 'from "/@fast/core/index.ts"')
-            .replace(/from\s+["']@fast\/core\/client["']/g, 'from "/@fast/core/client.ts"')
-            .replace(/from\s+["']@fast\/core\/server["']/g, 'from "/@fast/core/server.ts"')
-            .replace(
-              /from\s+["']@fast\/core\/jsx-runtime["']/g,
-              'from "/@fast/core/jsx-runtime.ts"',
-            )
-            .replace(
-              /from\s+["']@fast\/core\/jsx-dev-runtime["']/g,
-              'from "/@fast/core/jsx-dev-runtime.ts"',
-            )
-            // Handle node: protocol imports — redirect to client stubs
-            .replace(/from\s+["']node:path["']/g, 'from "/@fast/core/stubs/node.ts"')
-            .replace(/from\s+["']node:fs["']/g, 'from "/@fast/core/stubs/node.ts"')
-            .replace(/from\s+["']path["']/g, 'from "/@fast/core/stubs/node.ts"')
-            .replace(/from\s+["']fs["']/g, 'from "/@fast/core/stubs/node.ts"');
+          let result = code;
+          // Note: we no longer use regex to rewrite bare specifiers or node: stubs.
+          // This is now handled elegantly and natively by the injected <script type="importmap">.
 
           // Inject JSX runtime import if Bun transpiler generated jsxDEV_* calls.
           // The transpiler creates a mangled name like jsxDEV_7x81h0kn but doesn't
@@ -376,7 +375,37 @@ export default function Page() {
           const jsxMatch = result.match(/\b(jsxDEV_[a-z0-9]+)\(/);
           if (jsxMatch && !result.includes("import { jsxDEV")) {
             const fnName = jsxMatch[1];
-            result = `import { jsxDEV as ${fnName} } from "/@fast/core/jsx-dev-runtime.ts";\n${result}`;
+            result = `import { jsxDEV as ${fnName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
+          }
+
+          // Auto-inject compiler-generated symbol imports (compute, registerEvent, etc.)
+          {
+            // All symbols the compiler may emit — checked against the transformed output.
+            const AUTO_INJECT_SYMBOLS = [
+              "compute",
+              "registerEvent",
+              "registerLifecycle",
+              "registerValueChange",
+              "registerDebouncedChange",
+              "registerDebouncedClick",
+              "registerClickOutside",
+              "registerVisible",
+              "registerHidden",
+              "registerResize",
+              "registerFocusWithin",
+              "registerBlurWithin",
+            ];
+
+            const needed = AUTO_INJECT_SYMBOLS.filter(
+              (sym) =>
+                new RegExp(`\\b${sym}\\(`).test(result) &&
+                !new RegExp(`\\bimport\\b[^;]*\\b${sym}\\b`).test(result) &&
+                !new RegExp(`\\bfunction\\s+${sym}\\b`).test(result),
+            );
+
+            if (needed.length > 0) {
+              result = `import { ${needed.join(", ")} } from "@fast/core";\n${result}`;
+            }
           }
 
           return result;
@@ -414,13 +443,79 @@ export default function Page() {
           });
         }
 
+        // In-memory cache for built NPM modules
+        const npmCache = new Map<string, string>();
+
+        // Serve NPM modules
+        if (url.pathname.startsWith("/@npm/")) {
+          const pkgPath = url.pathname.replace("/@npm/", "");
+          if (npmCache.has(pkgPath)) {
+            return new Response(npmCache.get(pkgPath), {
+              headers: { "Content-Type": "application/javascript" },
+            });
+          }
+
+          try {
+            // Resolve the package entry point or specific file
+            const resolvedPath = Bun.resolveSync(pkgPath, projectPath);
+
+            // Use Bun.build to convert to ESM for the browser
+            // This handles CJS -> ESM and resolves internal dependencies.
+            // By NOT marking everything external, we bundle the package's
+            // internal files together, making standard requires work.
+            const build = await Bun.build({
+              entrypoints: [resolvedPath],
+              target: "browser",
+              format: "esm",
+            });
+
+            if (build.success && build.outputs.length > 0) {
+              const output = build.outputs[0];
+              const contents = await output.text();
+              const js = remapImports(contents);
+
+              npmCache.set(pkgPath, js);
+              console.log(kleur.dim(`[@npm] built & served: ${pkgPath} -> ${resolvedPath}`));
+              return new Response(js, {
+                headers: { "Content-Type": "application/javascript" },
+              });
+            }
+
+            console.log(
+              kleur.yellow(
+                `[@npm] Build failed for ${pkgPath}: ${build.logs.map((l) => l.message).join(", ")}`,
+              ),
+            );
+          } catch (e) {
+            console.error(
+              kleur.red(`[@npm] Failed to resolve/build "${pkgPath}" in ${projectPath}: ${e}`),
+            );
+          }
+          return new Response(`// NPM module not found or build failed: ${pkgPath}`, {
+            status: 404,
+            headers: { "Content-Type": "application/javascript" },
+          });
+        }
+
         // Serve page components for client-side hydration
         if (url.pathname.startsWith("/pages/")) {
           const subPath = url.pathname.replace("/pages/", "");
           const filePath = resolve(pagesDir, subPath);
           try {
             const contents = await Bun.file(filePath).text();
-            const js = await transpiler.transform(contents);
+            // Run compiler reactive transform on TSX source before Bun transpilation.
+            // This wraps store/state reads in JSX children with compute().
+            const { transform: compilerTransform } = await import("../../compiler/src/index");
+            let source = contents;
+            if (filePath.endsWith(".tsx")) {
+              try {
+                const { code } = compilerTransform(filePath, source);
+                source = code;
+              } catch {
+                // Fall through to raw transpilation if compiler fails
+              }
+            }
+            const js = await transpiler.transform(source);
             return new Response(remapImports(js), {
               headers: { "Content-Type": "application/javascript" },
             });
@@ -431,21 +526,37 @@ export default function Page() {
 
         // Serve other project files (like /store.ts)
         // If it looks like a module import (no extension or .ts/.tsx), try resolving it in the project root
-        if (!url.pathname.includes(".") || url.pathname.endsWith(".ts") || url.pathname.endsWith(".tsx")) {
+        if (
+          !url.pathname.includes(".") ||
+          url.pathname.endsWith(".ts") ||
+          url.pathname.endsWith(".tsx")
+        ) {
           const subPath = url.pathname.replace(/^\//, "");
           const basePath = resolve(projectPath, subPath);
-          
+
           const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
           for (const filePath of candidates) {
             try {
               const file = Bun.file(filePath);
               if (await file.exists()) {
-                const contents = await file.text();
+                let source = await file.text();
                 const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
+                // Run compiler reactive transform on TSX files
+                if (loader === "tsx") {
+                  try {
+                    const { transform: compilerTransform } = await import(
+                      "../../compiler/src/index"
+                    );
+                    const { code } = compilerTransform(filePath, source);
+                    source = code;
+                  } catch {
+                    // Fall through to raw transpilation
+                  }
+                }
                 const js = await new Bun.Transpiler({
                   loader,
                   target: "browser",
-                }).transform(contents);
+                }).transform(source);
                 return new Response(remapImports(js), {
                   headers: { "Content-Type": "application/javascript" },
                 });
@@ -481,15 +592,31 @@ export default function Page() {
               return new Response("Page component must be a default export", { status: 500 });
             }
 
-            let ssrContent: string;
+            // Read the page's declared render mode; default to "ssr".
+            const pageRenderMode =
+              (module.renderMode as "static" | "ppr" | "isr" | "ssr" | undefined) ?? "ssr";
+
             const routeParams = match?.params || {};
+            let renderFactory: () => Node | Promise<Node>;
             if (hasLayout) {
               const layoutModule = await import(`${layoutPath}?update=${Date.now()}`);
               const Layout = layoutModule.default;
-              ssrContent = await renderToString(() => Layout({ children: Page(routeParams) }));
+              renderFactory = () => Layout({ children: Page(routeParams) });
             } else {
-              ssrContent = await renderToString(() => Page(routeParams));
+              renderFactory = () => Page(routeParams);
             }
+
+            const patchDelay = typeof module.pprPatchDelay === "number" ? module.pprPatchDelay : 0;
+            const revalidate = typeof module.revalidate === "number" ? module.revalidate : 60;
+
+            const { content: ssrContent } = await renderForMode(
+              renderFactory,
+              pageRenderMode,
+              _staticCache,
+              url.pathname,
+              patchDelay,
+              revalidate,
+            );
 
             // Generate client-side route registration code.
             // Each page (except _layout.tsx) gets an import + registerRoutes entry.
@@ -497,7 +624,7 @@ export default function Page() {
             const routeEntries: string[] = [];
             for (let i = 0; i < routes.length; i++) {
               const r = routes[i];
-              const relPath = "pages" + r.filePath.replace(pagesDir, "");
+              const relPath = `pages${r.filePath.replace(pagesDir, "")}`;
               routeImports.push(`import Route${i} from "/${relPath}";`);
               routeEntries.push(
                 `{ path: "${r.path}", page: Route${i}${hasLayout ? ", layout: Layout" : ""} }`,
@@ -506,20 +633,58 @@ export default function Page() {
 
             const layoutImport = hasLayout ? `import Layout from "/pages/_layout.tsx";` : "";
 
-            const html = `
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Fast App</title>
-    <style>
-      a.active { color: #fbbf24 !important; }
-    </style>
-</head>
-<body style="margin:0">
-    <div id="root">${ssrContent}</div>
-    <script type="module">
-        import { registerRoutes, Outlet } from "/@fast/core/index.ts";
+            // --- Generate Native Import Map ---
+            const importMap: { imports: Record<string, string> } = {
+              imports: {
+                // Framework internals
+                "@fast/core": "/@fast/core/index.ts",
+                "@fast/core/client": "/@fast/core/client.ts",
+                "@fast/core/server": "/@fast/core/server.ts",
+                "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
+                "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+
+                // Node sub stubs
+                "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
+                async_hooks: "/@fast/core/stubs/async-hooks.ts",
+                "node:path": "/@fast/core/stubs/node.ts",
+                "node:fs": "/@fast/core/stubs/node.ts",
+                "node:fs/promises": "/@fast/core/stubs/node.ts",
+                "fs/promises": "/@fast/core/stubs/node.ts",
+                path: "/@fast/core/stubs/node.ts",
+                fs: "/@fast/core/stubs/node.ts",
+              },
+            };
+
+            // Dynamically load project dependencies
+            try {
+              const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
+              const pkgJson = JSON.parse(pkgJsonStr);
+              const allDeps = {
+                ...(pkgJson.dependencies || {}),
+                ...(pkgJson.devDependencies || {}),
+              };
+
+              for (const dep of Object.keys(allDeps)) {
+                if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
+                // Map the exact package name
+                importMap.imports[dep] = `/@npm/${dep}`;
+                // Map subpaths (deep imports like "prismjs/components/...")
+                importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
+              }
+            } catch (e) {
+              console.warn(`[fast] Failed to read package.json for import map generation: ${e}`);
+            }
+            // --- End Import Map ---
+
+            // Static and ISR pages must not boot the SPA — the client-side Outlet
+            // re-invokes the component with new Date(), overwriting the
+            // cached server HTML and defeating the static/ISR render demo.
+            // Serve the pre-built HTML as-is; navigation is via full page loads.
+            const spaBootScript =
+              pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr"
+                ? ""
+                : `<script type="module">
+        import { registerRoutes, Outlet } from "@fast/core";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
@@ -532,7 +697,22 @@ export default function Page() {
         root.appendChild(Outlet());
 
         console.log("⚡ Fast: SPA mounted!");
-    </script>
+    </script>`;
+
+            const html = `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fast App</title>
+    <style>
+      a.active { color: #fbbf24 !important; }
+    </style>
+    <script type="importmap">${JSON.stringify(importMap, null, 2)}</script>
+</head>
+<body style="margin:0">
+    <div id="root">${ssrContent}</div>
+    ${spaBootScript}
     ${LIVE_RELOAD_SCRIPT}
 </body>
 </html>`;
@@ -564,13 +744,17 @@ export default function Page() {
     });
 
     console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
-    console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}\n`));
+    console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
 
-    // Watch project pages — re-scan routes and trigger reload
+    // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
     watch(pagesDir, { recursive: true }, (event, filename) => {
       if (filename) {
         console.log(kleur.yellow(`[hmr] ${event}: ${filename}`));
         routes = scanPages(pagesDir);
+        // Invalidate static-page and ISR caches so edited pages re-render on next request.
+        _staticCache.clear();
+        _clearISRCache();
         scheduleReload();
       }
     });
@@ -643,7 +827,7 @@ export default function Page() {
   }
 
   case "db:seed": {
-    const { parseArgs: parseDbArgs } = await import("util");
+    const { parseArgs: parseDbArgs } = await import("node:util");
     const { dbSeed, CLIError } = await import("./db");
     const { values: dbValues } = parseDbArgs({
       args: Bun.argv.slice(3),
@@ -666,7 +850,7 @@ export default function Page() {
   }
 
   case "db:studio": {
-    const { parseArgs: parseStudioArgs } = await import("util");
+    const { parseArgs: parseStudioArgs } = await import("node:util");
     const { dbStudio, CLIError } = await import("./db");
     const { values: studioValues } = parseStudioArgs({
       args: Bun.argv.slice(3),
@@ -676,7 +860,7 @@ export default function Page() {
     try {
       await dbStudio({
         projectRoot: process.cwd(),
-        port: parseInt(studioValues.port as string ?? "4983", 10),
+        port: parseInt((studioValues.port as string) ?? "4983", 10),
       });
     } catch (err) {
       if (err instanceof CLIError) {

@@ -6,6 +6,7 @@
 //   - compute() expressions are evaluated once; wrapping elements get
 //     data-fast-id attributes for client hydration
 //   - Fast.server is populated with request-scoped context for the duration
+//     via AsyncLocalStorage, guaranteeing isolation between concurrent requests
 // ---------------------------------------------------------------------------
 
 import {
@@ -17,18 +18,20 @@ import {
   _ssrStringMode,
   isSSR,
 } from "../reactivity/env";
+import type { FastServerContext } from "../server/context";
+import { serverStorage } from "../server/context";
+import type { CookieAPI } from "../server/cookie";
+import { createCookieAPI } from "../server/cookie";
+
+// Re-export so consumers can import FastServerContext from this module path.
+export type { FastServerContext };
 
 // ---------------------------------------------------------------------------
-// Server context — populated per request, null on client.
-// Live export: importers always see the current value.
+// Backward-compatible server export — a live binding that mirrors the
+// AsyncLocalStorage store. Sequential (non-concurrent) code that imports
+// `server` directly continues to work. For concurrent-safe access use
+// `Fast.server` from "@fast/core/server".
 // ---------------------------------------------------------------------------
-export interface FastServerContext {
-  cookies: Record<string, string>;
-  headers: Record<string, string>;
-  session: unknown;
-  request: Request;
-}
-
 export let server: FastServerContext | null = null;
 
 // ---------------------------------------------------------------------------
@@ -63,40 +66,84 @@ export async function ssrFetch(url: string, init?: RequestInit): Promise<Respons
   return fetch(url, init);
 }
 
+// Accept cookies as a CookieAPI or a plain Record for convenience.
+type CookiesInput = CookieAPI | Record<string, string>;
+
+type RenderOptions = {
+  cookies?: CookiesInput;
+  headers?: Record<string, string>;
+  session?: unknown;
+  user?: unknown;
+  locale?: string;
+  request?: Request;
+};
+
+function normalizeCookies(input?: CookiesInput): CookieAPI {
+  if (!input) return createCookieAPI();
+  // Duck-type: if it has .get() it is already a CookieAPI.
+  if (typeof (input as CookieAPI).get === "function") return input as CookieAPI;
+  return createCookieAPI(input as Record<string, string>);
+}
+
 // ---------------------------------------------------------------------------
 // renderToString — executes the component factory in SSR string mode.
 // Always async: the factory may await ssrFetch() calls.
+// Uses AsyncLocalStorage to guarantee request isolation under concurrency.
 // ---------------------------------------------------------------------------
+// Depth counter for concurrent renderToString calls.
+// We save the pre-render env flags once (outermost call) and restore them
+// only when the last concurrent render completes. Without this, concurrent
+// calls corrupt the shared module-level isSSR / _ssrStringMode variables:
+// call[0] saves prevIsSSR=false, sets isSSR=true; call[1] then saves
+// prevIsSSR=true and restores to true on exit, permanently flipping isSSR.
+let _renderDepth = 0;
+let _prevIsSSRBeforeRender = false;
+let _prevStringModeBeforeRender = false;
+
 export async function renderToString(
   factory: () => Node | Promise<Node>,
-  ctx?: Partial<FastServerContext>,
+  ctx?: RenderOptions,
 ): Promise<string> {
-  // Save current environment flags so we can restore after rendering.
-  const prevIsSSR = isSSR;
-  const prevStringMode = _ssrStringMode;
+  // Save env flags only at the outermost concurrent call so concurrent
+  // callers all see the same restore target.
+  if (_renderDepth === 0) {
+    _prevIsSSRBeforeRender = isSSR;
+    _prevStringModeBeforeRender = _ssrStringMode;
+  }
+  _renderDepth++;
 
   _setSSR(true);
   _setSSRStringMode(true);
   _resetSSRRegistry();
   _resetEventRegistry();
 
-  server = {
-    cookies: {},
-    headers: {},
-    session: null,
-    request: new Request("http://localhost/"),
-    ...ctx,
+  const context: FastServerContext = {
+    cookies: normalizeCookies(ctx?.cookies),
+    headers: ctx?.headers ?? {},
+    session: ctx?.session ?? null,
+    user: ctx?.user ?? null,
+    locale: ctx?.locale ?? "en",
+    request: ctx?.request ?? new Request("http://localhost/"),
   };
+
+  // Keep the backward-compat let binding in sync for sequential callers.
+  server = context;
 
   let html: string;
   try {
-    const result = await Promise.resolve(factory());
-    // In string mode, h() returns SafeHtml objects cast as Node.
-    // SafeHtml.toString() returns the serialized HTML — String() unwraps it.
-    html = String(result);
+    // serverStorage.run() ensures Fast.server is isolated per concurrent request.
+    html = await serverStorage.run(context, async () => {
+      const result = await Promise.resolve(factory());
+      // In string mode, h() returns SafeHtml objects cast as Node.
+      // SafeHtml.toString() returns the serialized HTML — String() unwraps it.
+      return String(result);
+    });
   } finally {
-    _setSSR(prevIsSSR);
-    _setSSRStringMode(prevStringMode);
+    _renderDepth--;
+    if (_renderDepth === 0) {
+      _setSSR(_prevIsSSRBeforeRender);
+      _setSSRStringMode(_prevStringModeBeforeRender);
+    }
     server = null;
   }
 

@@ -1,0 +1,148 @@
+import { describe, expect, it } from "bun:test";
+import { transform } from "../src/index";
+
+// ---------------------------------------------------------------------------
+// Store reactivity — compiler wraps store property accesses in compute()
+// without appending .value (unlike state/compute identifiers).
+// ---------------------------------------------------------------------------
+
+describe("transform() — store property access auto-wrapping", () => {
+  it("{user.name} wraps in compute() without .value", () => {
+    const src = `
+      const user = store({ name: "Tushar" });
+      function Foo() { return <p>{user.name}</p>; }
+    `;
+    const { code, hasComputeWraps } = transform("test.tsx", src);
+    expect(code).toContain("compute(() => user.name)");
+    expect(code).not.toContain("user.name.value");
+    expect(hasComputeWraps).toBe(true);
+  });
+
+  it("{user.address.city} wraps nested store property access", () => {
+    const src = `
+      const user = store({ address: { city: "NYC" } });
+      function Foo() { return <p>{user.address.city}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("compute(() => user.address.city)");
+    expect(code).not.toContain(".value");
+  });
+
+  it("{user.name + ' ' + user.email} wraps expression with multiple store accesses", () => {
+    const src = `
+      const user = store({ name: "Tushar", email: "test@example.com" });
+      function Foo() { return <p>{user.name + " " + user.email}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain('compute(() => user.name + " " + user.email)');
+    expect(code).not.toContain(".value");
+  });
+
+  it("event handler onClick={() => user.name} is NOT wrapped", () => {
+    const src = `
+      const user = store({ name: "Tushar" });
+      function Foo() { return <button onClick={() => console.log(user.name)}>click</button>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    // The onClick handler should NOT be wrapped in compute()
+    // Only JSXExpressionContainer children/attributes are wrapped
+    expect(code).not.toContain("compute(() => console.log");
+  });
+
+  it("non-store object property is NOT wrapped", () => {
+    const src = `
+      const config = { theme: "dark" };
+      function Foo() { return <p>{config.theme}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).not.toContain("compute(");
+  });
+
+  it("store property in JSX attribute is wrapped", () => {
+    const src = `
+      const user = store({ name: "Tushar" });
+      function Foo() { return <input placeholder={user.name} />; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("compute(() => user.name)");
+  });
+
+  it("template literal with store access is wrapped", () => {
+    const src = `
+      const user = store({ name: "Tushar" });
+      function Foo() { return <p>{\`Hello \${user.name}!\`}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("compute(");
+    expect(code).toContain("user.name");
+    expect(code).not.toContain(".value");
+  });
+
+  it("conditional with store access is wrapped", () => {
+    const src = `
+      const user = store({ isAdmin: false });
+      function Foo() { return <div>{user.isAdmin && <span>Admin</span>}</div>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("compute(() => user.isAdmin && <span>Admin</span>)");
+  });
+
+  it("ternary with store access is wrapped", () => {
+    const src = `
+      const user = store({ name: "Tushar" });
+      function Foo() { return <p>{user.name ? user.name : "Guest"}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain('compute(() => user.name ? user.name : "Guest")');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Mixed state + store in same file
+// ---------------------------------------------------------------------------
+describe("transform() — mixed state and store identifiers", () => {
+  it("state gets .value, store does not", () => {
+    const src = `
+      const count = state(0);
+      const user = store({ name: "Tushar" });
+      function Foo() { return <p>{count} - {user.name}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    // state identifier gets .value
+    expect(code).toContain("compute(() => count.value)");
+    // store property does NOT get .value
+    expect(code).toContain("compute(() => user.name)");
+    expect(code).not.toContain("user.name.value");
+  });
+
+  it("expression mixing state and store wraps both correctly", () => {
+    const src = `
+      const greeting = state("Hello");
+      const user = store({ name: "Tushar" });
+      function Foo() { return <p>{greeting + " " + user.name}</p>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    // greeting (state) gets .value, user.name (store) does not
+    expect(code).toContain('compute(() => greeting.value + " " + user.name)');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Store outside JSX — should NOT be affected
+// ---------------------------------------------------------------------------
+describe("transform() — store access outside JSX is untouched", () => {
+  it("store property in variable assignment is not wrapped", () => {
+    const src = `
+      const user = store({ name: "Tushar" });
+      function Foo() {
+        const n = user.name;
+        return <p>{n}</p>;
+      }
+    `;
+    const { code } = transform("test.tsx", src);
+    // The variable assignment should be untouched
+    expect(code).toContain("const n = user.name;");
+    // n is a plain string, not reactive, so the JSX expression is not wrapped
+    expect(code).not.toContain("compute(() => n)");
+  });
+});

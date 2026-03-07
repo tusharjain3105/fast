@@ -7,12 +7,12 @@ export type { LazyDescriptor } from "./lazy";
 export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
 export { compute } from "./reactivity/compute";
+export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
+export { live } from "./reactivity/live";
 // Re-export core primitives for client-side use
 export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
-export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
-export { live } from "./reactivity/live";
 
 /**
  * Mount a Fast app client-only (no SSR).

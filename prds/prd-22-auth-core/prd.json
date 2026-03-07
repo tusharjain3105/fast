@@ -9,7 +9,7 @@
       "Step 4: Return an AuthInstance with { plugin, user, session, signedIn, loading } properties",
       "Step 5: Write unit tests asserting ConfigError on missing secret and that the returned object exposes all required properties"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Implement password reset flow: send tokenized reset link on POST /auth/reset-password, validate token and update hash on POST /auth/reset-password/confirm",
       "Step 5: Write integration tests for sign-up, sign-in with wrong password (401), unverified sign-in (403), and password reset token validation"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Log a structured message listing created/updated tables during startup migration",
       "Step 5: Write tests asserting that auth tables are created on first run and a second run produces no schema changes"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: After sign-in and sign-out calls, update auth.user and auth.session reactively without page reload",
       "Step 5: Write tests asserting auth.signedIn() is true after a simulated sign-in and false after sign-out"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Attach auth middleware to all auth routes that populates ctx.user and ctx.session via derive",
       "Step 5: Write tests asserting all seven auth endpoints respond with correct status codes for valid and invalid inputs"
     ],
-    "passes": false
+    "passes": true
   }
 ]

@@ -1,0 +1,105 @@
+// ---------------------------------------------------------------------------
+// cli/render-modes.ts — render dispatch for the dev server.
+//
+// renderForMode() selects the correct SSR path based on the page's declared
+// renderMode and returns the HTML body content to embed in the page shell.
+//
+//   "static" — render once, cache the result; serve from cache on subsequent
+//              requests. Cache is keyed by route path. Invalidated on HMR.
+//
+//   "ppr"    — shell is cached after the first render (keyed "ppr-shell:<path>"),
+//              simulating build-time generation. Holes are rendered fresh on
+//              every request (per-request dynamic content). An inline <script>
+//              patches [data-dynamic-id] elements synchronously.
+//              The SPA is NOT booted for PPR pages — it would wipe the shell.
+//
+//   "ssr"    — call renderToString on every request; never cache.
+// ---------------------------------------------------------------------------
+
+import { handleISRRequest } from "../../core/src/ssr/isr";
+import { renderPPRHoles, renderPPRShell } from "../../core/src/ssr/ppr";
+import { renderToString } from "../../core/src/ssr/render";
+
+export type DevRenderMode = "static" | "ppr" | "isr" | "ssr";
+
+export interface RenderResult {
+  content: string;
+  fromCache: boolean;
+}
+
+export async function renderForMode(
+  factory: () => Node | Promise<Node>,
+  mode: DevRenderMode,
+  staticCache: Map<string, string>,
+  cacheKey: string,
+  // Optional ms delay before hole patching. Only honoured in PPR mode.
+  // Set via `export const pprPatchDelay = 800` in the page file.
+  patchDelay = 0,
+  // Revalidation window in seconds. Only honoured in ISR mode.
+  // Set via `export const revalidate = 60` in the page file.
+  revalidate = 60,
+): Promise<RenderResult> {
+  if (mode === "static") {
+    const cached = staticCache.get(cacheKey);
+    if (cached !== undefined) {
+      return { content: cached, fromCache: true };
+    }
+    const html = await renderToString(factory);
+    staticCache.set(cacheKey, html);
+    return { content: html, fromCache: false };
+  }
+
+  if (mode === "ppr") {
+    // Shell is cached — renders once and reused across requests, simulating
+    // the build-time shell. Keyed separately from static so both can coexist.
+    const shellKey = `ppr-shell:${cacheKey}`;
+    let shell = staticCache.get(shellKey);
+    if (shell === undefined) {
+      shell = await renderPPRShell(factory);
+      staticCache.set(shellKey, shell);
+    }
+
+    // Holes are always rendered fresh — per-request dynamic content.
+    // renderPPRHoles resets dynamic IDs, guaranteeing the same d0/d1/…
+    // assignments as the cached shell pass.
+    const holes = await renderPPRHoles(factory);
+
+    const holesObj: Record<string, string> = {};
+    for (const [id, html] of holes) {
+      holesObj[id] = html;
+    }
+
+    return { content: shell + buildPatchScript(holesObj, patchDelay), fromCache: false };
+  }
+
+  if (mode === "isr") {
+    const { html, cacheStatus } = await handleISRRequest(cacheKey, revalidate, () =>
+      renderToString(factory),
+    );
+    // "miss" = first render (fresh). "hit" and "stale" both serve cached HTML.
+    return { content: html, fromCache: cacheStatus !== "miss" };
+  }
+
+  // SSR: fresh render on every call.
+  const html = await renderToString(factory);
+  return { content: html, fromCache: false };
+}
+
+// ---------------------------------------------------------------------------
+// buildPatchScript — inline script that patches [data-dynamic-id] elements.
+// patchDelay (ms) is page-controlled: pages export `pprPatchDelay` to opt in
+// to a visible skeleton animation in dev. Zero means instant (production-like).
+// ---------------------------------------------------------------------------
+function buildPatchScript(holes: Record<string, string>, patchDelay: number): string {
+  const holesJson = JSON.stringify(holes);
+  const patch = `var root=document.getElementById("root");
+if(!root)return;
+var els=root.querySelectorAll("[data-dynamic-id]");
+for(var i=0;i<els.length;i++){
+  var id=els[i].getAttribute("data-dynamic-id");
+  if(id&&h[id]!==undefined)els[i].innerHTML=h[id];
+}`;
+  return patchDelay > 0
+    ? `<script>(function(){var h=${holesJson};setTimeout(function(){${patch}},${patchDelay});})();</script>`
+    : `<script>(function(){var h=${holesJson};${patch}})();</script>`;
+}

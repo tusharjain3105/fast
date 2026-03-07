@@ -108,7 +108,7 @@ export type LifecycleType = "mount" | "unmount" | "render" | "beforerender";
 // event props to scheduler registration calls instead of delegation calls.
 export const LIFECYCLE_EVENTS = new Set<string>(["mount", "unmount", "render", "beforerender"]);
 
-const _mountHandlers = new WeakMap<Element, () => void>();
+const _mountHandlers = new WeakMap<Element, (el: Element) => void>();
 const _unmountHandlers = new WeakMap<Element, () => void>();
 const _renderHandlers = new WeakMap<Element, () => void>();
 const _beforeRenderHandlers = new WeakMap<Element, () => boolean | undefined>();
@@ -120,7 +120,7 @@ export function registerLifecycle(
 ): void {
   switch (type) {
     case "mount":
-      _mountHandlers.set(el, handler as () => void);
+      _mountHandlers.set(el, handler as (el: Element) => void);
       break;
     case "unmount":
       _unmountHandlers.set(el, handler as () => void);
@@ -152,7 +152,7 @@ export function fireMountLifecycles(root: Element): void {
 
   collect(root);
   for (const el of queue) {
-    _mountHandlers.get(el)?.();
+    _mountHandlers.get(el)?.(el);
   }
 }
 

@@ -25,7 +25,7 @@ export type RouteManifest = Record<string, string>;
 export function buildManifestFromChunks(
   routes: Pick<ScannedRoute, "path" | "filePath">[],
   chunkFiles: string[],
-  pagesDir: string,
+  _pagesDir: string,
 ): RouteManifest {
   const manifest: RouteManifest = {};
 
@@ -85,8 +85,10 @@ export function parseManifestSource(src: string): RouteManifest {
   const lineRe = /^\s*"([^"]+)":\s*"([^"]+)"/gm;
   let match: RegExpExecArray | null;
 
-  while ((match = lineRe.exec(src)) !== null) {
+  match = lineRe.exec(src);
+  while (match !== null) {
     manifest[match[1]] = match[2];
+    match = lineRe.exec(src);
   }
 
   return manifest;

@@ -33,7 +33,7 @@ describe("parseCookieHeader — parsing", () => {
   });
 
   it("trims whitespace around names and values", () => {
-    expect(parseCookieHeader("  x  =  1  ")).toEqual({ x: "1  " });
+    expect(parseCookieHeader("  x  =  1  ")).toEqual({ x: "1" });
   });
 });
 
@@ -127,7 +127,14 @@ describe("createElysiaCookieAPI — Elysia jar wrapper", () => {
 
   it("delete calls .remove() on the jar entry", () => {
     let removeCalled = false;
-    const jar = { session: { value: "x", remove: () => { removeCalled = true; } } };
+    const jar = {
+      session: {
+        value: "x",
+        remove: () => {
+          removeCalled = true;
+        },
+      },
+    };
     const api = createElysiaCookieAPI(jar);
     api.delete("session");
     expect(removeCalled).toBe(true);

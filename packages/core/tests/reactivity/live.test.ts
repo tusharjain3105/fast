@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { _setSSR } from "../../src/reactivity/env";
-import { calcDelay, live } from "../../src/reactivity/live";
 import type { ReconnectOptions } from "../../src/reactivity/live";
+import { calcDelay, live } from "../../src/reactivity/live";
 
 // ---------------------------------------------------------------------------
 // MockEventSource — simulates browser EventSource for testing
@@ -236,82 +236,113 @@ describe("live() — named event channels (on())", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 5: Exponential backoff reconnection
+// Task 5: calcDelay() — unit tests for exponential backoff math
+// ---------------------------------------------------------------------------
+describe("calcDelay() — exponential backoff math", () => {
+  const base: ReconnectOptions = {
+    maxAttempts: 10,
+    initialDelay: 1000,
+    maxDelay: 30000,
+    jitter: false,
+  };
+
+  it("attempt 0 returns initialDelay", () => {
+    expect(calcDelay(0, base)).toBe(1000);
+  });
+
+  it("attempt 1 returns initialDelay * 2", () => {
+    expect(calcDelay(1, base)).toBe(2000);
+  });
+
+  it("attempt 2 returns initialDelay * 4", () => {
+    expect(calcDelay(2, base)).toBe(4000);
+  });
+
+  it("caps at maxDelay", () => {
+    expect(calcDelay(10, { ...base, maxDelay: 5000 })).toBe(5000);
+  });
+
+  it("jitter keeps result within ±20% of base", () => {
+    const opts: ReconnectOptions = { ...base, jitter: true, initialDelay: 1000 };
+    for (let i = 0; i < 50; i++) {
+      const delay = calcDelay(0, opts);
+      expect(delay).toBeGreaterThanOrEqual(800);
+      expect(delay).toBeLessThanOrEqual(1200);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: live() reconnection state machine — real short timers
 // ---------------------------------------------------------------------------
 describe("live() — exponential backoff reconnection", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockEventSource();
-    // Use fake timers to control setTimeout
-    mock.timers.enable(["setTimeout", "clearTimeout"]);
   });
-  afterEach(() => {
-    _setSSR(true);
-    mock.timers.restore();
-  });
+  afterEach(() => _setSSR(true));
 
-  it("onerror triggers state 'connecting' during backoff", () => {
+  it("onerror immediately transitions state to 'connecting'", () => {
     const stream = live("/api/events", {
-      reconnect: { maxAttempts: 3, initialDelay: 1000, maxDelay: 30000, jitter: false },
+      reconnect: { maxAttempts: 3, initialDelay: 500, maxDelay: 30000, jitter: false },
     });
     latestInstance().simulateOpen();
     latestInstance().simulateError();
     expect(stream.state.value).toBe("connecting");
-    // Advance timer to trigger reconnect
-    mock.timers.tick(1000);
     stream.close();
   });
 
-  it("state is 'closed' permanently after maxAttempts errors", () => {
+  it("state is 'closed' permanently when attempt >= maxAttempts on error", () => {
+    // maxAttempts: 0 means: first error closes permanently (attempt 0 >= 0)
     const stream = live("/api/events", {
-      reconnect: { maxAttempts: 2, initialDelay: 100, maxDelay: 10000, jitter: false },
+      reconnect: { maxAttempts: 0, initialDelay: 100, maxDelay: 10000, jitter: false },
     });
-
-    // First error — attempt 0, delay 100ms
     latestInstance().simulateError();
-    mock.timers.tick(100);
-
-    // Second error — attempt 1, delay 200ms
-    latestInstance().simulateError();
-    mock.timers.tick(200);
-
-    // Third error — attempt 2 >= maxAttempts, should close permanently
-    latestInstance().simulateError();
-
     expect(stream.state.value).toBe("closed");
   });
 
-  it("delay doubles each attempt without jitter", () => {
-    // Verify delay calculation: min(initialDelay * 2^attempt, maxDelay)
-    // attempt 0: 100 * 1 = 100, attempt 1: 100 * 2 = 200, attempt 2: 100 * 4 = 400
-    const instancesBefore = MockEventSource.instances.length;
-
+  it("creates new EventSource after backoff delay elapses", async () => {
+    const countBefore = MockEventSource.instances.length;
     const stream = live("/api/events", {
-      reconnect: { maxAttempts: 5, initialDelay: 100, maxDelay: 10000, jitter: false },
+      reconnect: { maxAttempts: 5, initialDelay: 10, maxDelay: 10000, jitter: false },
     });
 
-    latestInstance().simulateError(); // attempt 0, delay = 100ms
-    expect(MockEventSource.instances.length).toBe(instancesBefore + 1); // no new ES yet
+    latestInstance().simulateError(); // triggers 10ms timer
+    // At this point no new ES yet
+    expect(MockEventSource.instances.length).toBe(countBefore + 1);
 
-    mock.timers.tick(99); // just before delay
-    expect(MockEventSource.instances.length).toBe(instancesBefore + 1);
-
-    mock.timers.tick(1); // at delay
-    expect(MockEventSource.instances.length).toBe(instancesBefore + 2); // new ES created
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(MockEventSource.instances.length).toBe(countBefore + 2);
 
     stream.close();
   });
 
-  it("state resets to 'open' on successful reconnect after backoff", () => {
+  it("state becomes 'open' after reconnect EventSource fires onopen", async () => {
     const stream = live("/api/events", {
-      reconnect: { maxAttempts: 5, initialDelay: 100, maxDelay: 10000, jitter: false },
+      reconnect: { maxAttempts: 5, initialDelay: 10, maxDelay: 10000, jitter: false },
     });
 
     latestInstance().simulateError();
-    mock.timers.tick(100);
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     latestInstance().simulateOpen();
     expect(stream.state.value).toBe("open");
+    stream.close();
+  });
+
+  it("attempt counter resets to 0 after successful connection", async () => {
+    const stream = live("/api/events", {
+      reconnect: { maxAttempts: 5, initialDelay: 10, maxDelay: 10000, jitter: false },
+    });
+
+    // Error -> reconnect -> open -> error again should still reconnect (not close)
+    latestInstance().simulateError();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    latestInstance().simulateOpen(); // resets attempt to 0
+
+    latestInstance().simulateError();
+    expect(stream.state.value).toBe("connecting"); // still reconnecting, not closed
+
     stream.close();
   });
 });

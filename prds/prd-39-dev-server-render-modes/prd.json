@@ -1,0 +1,57 @@
+[
+  {
+    "category": "functional",
+    "description": "Extract renderForMode() helper into packages/cli/src/render-modes.ts",
+    "steps": [
+      "Step 1: Create packages/cli/src/render-modes.ts exporting renderForMode(factory, mode, cache, cacheKey)",
+      "Step 2: static mode — check cache.get(cacheKey); on miss call renderToString and store; return { content, fromCache }",
+      "Step 3: ppr mode — call renderPPRShell, call renderPPRHoles, serialise holes to JSON, append inline <script> that patches [data-dynamic-id] elements; return { content, fromCache: false }",
+      "Step 4: ssr mode (default) — call renderToString on every invocation; return { content, fromCache: false }"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Tests: static caching — same HTML on repeated calls, factory invoked once",
+    "steps": [
+      "Step 1: Write packages/cli/tests/render-modes.test.ts",
+      "Step 2: Test static — call renderForMode twice with same cacheKey; assert h1 === h2 and factory ran once",
+      "Step 3: Test static — different cacheKeys render independently (cache.size === 2)",
+      "Step 4: Test static — fromCache is false on first call, true on second",
+      "Step 5: Run bun test packages/cli/tests/render-modes.test.ts; all pass"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Tests: PPR — shell has data-dynamic-id + fallback; patch script embeds real hole content",
+    "steps": [
+      "Step 1: Test ppr — shell segment (before <script>) contains data-dynamic-id and fallback text, NOT real content",
+      "Step 2: Test ppr — content (shell+script) contains real content inside the holes JSON in the patch script",
+      "Step 3: Test ppr — static parts of the tree appear in shell before the patch script",
+      "Step 4: Run bun test packages/cli/tests/render-modes.test.ts; all pass"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Tests: SSR — factory re-invoked on every call; fromCache always false",
+    "steps": [
+      "Step 1: Test ssr — call renderForMode twice; assert h1 !== h2 (counter increments)",
+      "Step 2: Test ssr — fromCache is false on both calls",
+      "Step 3: Run bun test packages/cli/tests/render-modes.test.ts; all pass"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Integrate renderForMode into dev server; add renderMode exports to playground pages",
+    "steps": [
+      "Step 1: In packages/cli/src/index.ts dev case: import renderForMode from ./render-modes; declare _staticCache; call renderForMode instead of renderToString; clear _staticCache on HMR",
+      "Step 2: Add export const renderMode = 'static' to apps/rendering-playground/pages/rendering/static/page.tsx",
+      "Step 3: Add export const renderMode = 'ppr' to apps/rendering-playground/pages/rendering/ppr/page.tsx",
+      "Step 4: Verify bun test packages/cli/tests/render-modes.test.ts still passes"
+    ],
+    "passes": true
+  }
+]

@@ -8,6 +8,7 @@ export interface GuardContext<P = Record<string, string | string[]>> {
   params: P;
   // Request and Session will be fully typed in PRD-11 (SSR)
   request?: Request;
+  // biome-ignore lint/suspicious/noExplicitAny: Request and Session will be fully typed in PRD-11 (SSR)
   session?: any;
 }
 

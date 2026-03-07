@@ -5,7 +5,14 @@ import { serve } from "bun";
 const DOCS_DIR = join(import.meta.dir, "docs");
 const PORT = 3000;
 
-async function getDocsTree(dir: string, prefix = ""): Promise<any[]> {
+interface DocItem {
+  name: string;
+  type: "dir" | "file";
+  path: string;
+  children?: DocItem[];
+}
+
+async function getDocsTree(dir: string, prefix = ""): Promise<DocItem[]> {
   const entries = await readdir(dir, { withFileTypes: true });
   const tree = [];
 
@@ -17,14 +24,15 @@ async function getDocsTree(dir: string, prefix = ""): Promise<any[]> {
       tree.push({
         name: entry.name,
         type: "dir",
+        path: relativePath,
         children: await getDocsTree(fullPath, relativePath),
-      });
+      } satisfies DocItem);
     } else if (entry.name.endsWith(".mdx")) {
       tree.push({
         name: entry.name.replace(".mdx", ""),
         type: "file",
         path: relativePath,
-      });
+      } satisfies DocItem);
     }
   }
   return tree.sort((a, b) => {
@@ -38,10 +46,10 @@ async function getDocsTree(dir: string, prefix = ""): Promise<any[]> {
   });
 }
 
-function renderSidebar(tree: any[], currentPath: string): string {
+function renderSidebar(tree: DocItem[], currentPath: string): string {
   let html = "<ul>";
   for (const item of tree) {
-    if (item.type === "dir") {
+    if (item.type === "dir" && item.children) {
       html += `<li><strong>${item.name.replace("-", " ").toUpperCase()}</strong>${renderSidebar(item.children, currentPath)}</li>`;
     } else {
       const active = currentPath === item.path ? 'class="active"' : "";

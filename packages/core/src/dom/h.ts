@@ -8,9 +8,11 @@ import {
   registerLifecycle,
 } from "./events";
 import {
+  type DebouncedClickValue,
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
+  registerDebouncedClick,
   registerFocusWithin,
   registerHidden,
   registerResize,
@@ -158,6 +160,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
           .map(([k, v]) => `${camelToKebab(k)}:${v}`)
           .join(";");
         attrStr += ` style="${escapeAttr(styleStr)}"`;
+      } else if (key === "style" && typeof value === "string") {
+        // String style — sanitise and emit as-is; no camelCase conversion.
+        attrStr += ` style="${escapeAttr(value)}"`;
       } else {
         attrStr += ` ${key}="${escapeAttr(String(value))}"`;
       }
@@ -204,6 +209,7 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 type Props = Record<string, unknown> | null;
 // Component functions may declare any specific props shape — using `any` here
 // intentionally to allow narrow component signatures at call sites.
+// biome-ignore lint/suspicious/noExplicitAny: Intentional to support generic component signatures
 export type FastComponent<T = any> = (props: T) => Node;
 export type Tag = string | FastComponent;
 
@@ -304,6 +310,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
                 // default to 300ms.
                 registerDebouncedChange(el, value as (v: string) => void, 300);
                 break;
+              case "debouncedclick":
+                registerDebouncedClick(el, value as DebouncedClickValue);
+                break;
               case "clickoutside":
                 registerClickOutside(el, value as (e: Event) => void);
                 break;
@@ -328,10 +337,34 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
           // All other onX props go through the delegation system.
           if (!isSSR) registerEvent(el, eventType, value as EventListener);
         }
+      } else if (isReactive(value)) {
+        // Reactive prop value — apply immediately and re-apply on every signal change.
+        // This covers reactive style strings, className, and generic attributes.
+        const reactiveVal = value;
+        function applyReactiveProp(v: unknown): void {
+          if (key === "className") {
+            el.className = String(v ?? "");
+          } else if (key === "style") {
+            if (typeof v === "string") {
+              el.setAttribute("style", v);
+            } else if (typeof v === "object" && v !== null) {
+              Object.assign(el.style, v);
+            }
+          } else if (v == null) {
+            el.removeAttribute(key);
+          } else {
+            el.setAttribute(key, String(v));
+          }
+        }
+        applyReactiveProp(reactiveVal.value);
+        reactiveVal.subscribe(applyReactiveProp);
       } else if (key === "className") {
         el.className = String(value);
       } else if (key === "style" && typeof value === "object" && value !== null) {
         Object.assign(el.style, value);
+      } else if (key === "style" && typeof value === "string") {
+        // String style — replace the full style attribute in one call.
+        el.setAttribute("style", value);
       } else if (key === "key") {
         // Store key in the registry for keyed-list reconciliation (<For>).
         // Do not write it as a DOM attribute — it is a framework-level concept.

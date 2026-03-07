@@ -1,3 +1,10 @@
+import { store, url } from "@fast/core";
+
+const user = store({
+  name: "Tushar",
+  email: "tusharjain3105@gmail.com",
+});
+
 export default function RootLayout({ children }: { children?: Node }) {
   return (
     <div
@@ -39,6 +46,13 @@ export default function RootLayout({ children }: { children?: Node }) {
         >
           Blogs
         </a>
+        <div>Current Path: {url.pathname}</div>
+        <div>Name: {user.name}</div>
+        <input
+          type="text"
+          defaultValue={user.name}
+          onChange={(e: Event) => (user.name = (e.target as HTMLInputElement).value)}
+        />
       </nav>
       <main style={{ maxWidth: "800px", margin: "0 auto", padding: "3rem 1.5rem" }}>
         {children}

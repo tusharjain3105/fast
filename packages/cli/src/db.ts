@@ -251,9 +251,16 @@ export async function dbSeed(opts: {
 // ---------------------------------------------------------------------------
 
 export type SpawnFn = (args: string[]) => { exited: Promise<number> };
+export type OpenBrowserFn = (url: string) => void;
 
 const defaultSpawn: SpawnFn = (args) =>
   Bun.spawn(args, { stdio: ["inherit", "inherit", "inherit"] });
+
+const defaultOpenBrowser: OpenBrowserFn = (url) => {
+  const opener =
+    process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
+  Bun.spawn([opener, url], { stdio: ["ignore", "ignore", "ignore"] });
+};
 
 export async function dbStudio(
   opts: {
@@ -262,6 +269,7 @@ export async function dbStudio(
     dbInstance?: DbInstance;
   },
   spawnFn: SpawnFn = defaultSpawn,
+  openBrowserFn: OpenBrowserFn = defaultOpenBrowser,
 ): Promise<void> {
   let dbInstance = opts.dbInstance;
 
@@ -283,9 +291,7 @@ export async function dbStudio(
   console.log(kleur.dim("   Press Ctrl+C to stop\n"));
 
   // Open the browser to the Studio URL.
-  const opener =
-    process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
-  Bun.spawn([opener, studioUrl], { stdio: ["ignore", "ignore", "ignore"] });
+  openBrowserFn(studioUrl);
 
   // Spawn the studio process and wait for it to exit (keep-alive until Ctrl+C).
   const proc = spawnFn(["bunx", "drizzle-kit", "studio", `--port=${opts.port}`]);

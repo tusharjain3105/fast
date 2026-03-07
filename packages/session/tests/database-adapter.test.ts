@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it } from "bun:test";
 import { createSession } from "../src/create-session";
 
 // ---------------------------------------------------------------------------
@@ -65,6 +65,7 @@ describe("database adapter — set() / get()", () => {
       adapter: "database",
       secret: SECRET,
       maxAge: -1,
+      // biome-ignore lint/suspicious/noExplicitAny: Private property access for testing
       db: (session as any)._db,
     });
 

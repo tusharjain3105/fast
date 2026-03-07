@@ -2,19 +2,18 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 if (typeof document === "undefined") GlobalRegistrator.register();
 
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Fragment, h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
-import { _setSSR } from "../../src/reactivity/env";
+import { _setSSR, _setSSRStringMode } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
-
-// All DOM tests run in browser mode
-_setSSR(false);
 
 // ---------------------------------------------------------------------------
 // Task 1: h() — creates real DOM elements with props and children
 // ---------------------------------------------------------------------------
 describe("h() — element creation", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
   it("creates an HTMLElement of the correct tag", () => {
     const el = h("div", null) as HTMLElement;
     expect(el.tagName.toLowerCase()).toBe("div");
@@ -94,6 +93,8 @@ describe("h() — element creation", () => {
 // Task 2: Non-reactive component execution — runs exactly once
 // ---------------------------------------------------------------------------
 describe("h() — component function execution", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
   it("calls a function component once and uses its return value", () => {
     let calls = 0;
     function Greeting({ name }: { name: string; children?: unknown }) {
@@ -161,6 +162,8 @@ describe("h() — component function execution", () => {
 // Task 1 (continued): reactive compute() children update the DOM in place
 // ---------------------------------------------------------------------------
 describe("h() — reactive compute() children", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
   it("compute() child renders initial value", () => {
     const s = state("hello");
     const el = h(
@@ -199,5 +202,90 @@ describe("h() — reactive compute() children", () => {
     expect(el.textContent).toBe("X B");
     b.value = "Y";
     expect(el.textContent).toBe("X Y");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1 (PRD-37): string style in SSR mode
+// ---------------------------------------------------------------------------
+describe("h() — string style prop (SSR mode)", () => {
+  beforeEach(() => {
+    _setSSR(true);
+    _setSSRStringMode(true);
+  });
+  afterEach(() => {
+    _setSSRStringMode(false);
+    _setSSR(true);
+  });
+
+  it("emits style attribute from string value", () => {
+    const result = h("div", { style: "color:red;font-size:16px" }) as unknown as string;
+    expect(String(result)).toContain('style="color:red;font-size:16px"');
+  });
+
+  it("emits empty style attribute from empty string", () => {
+    const result = h("div", { style: "" }) as unknown as string;
+    expect(String(result)).toContain('style=""');
+  });
+
+  it("escapes HTML-injectable characters in string style", () => {
+    const result = h("div", { style: 'color:red"><script>' }) as unknown as string;
+    // The injected quote and angle brackets must be escaped
+    expect(String(result)).not.toContain('"><script>');
+    expect(String(result)).toContain("&quot;");
+  });
+
+  it("object style still works — no regression", () => {
+    const result = h("div", { style: { color: "red" } }) as unknown as string;
+    expect(String(result)).toContain('style="color:red"');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 (PRD-37): string style in browser mode
+// ---------------------------------------------------------------------------
+describe("h() — string style prop (browser mode)", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("sets style attribute from string value via setAttribute", () => {
+    const el = h("div", { style: "color:red;font-size:16px" }) as HTMLElement;
+    expect(el.getAttribute("style")).toBe("color:red;font-size:16px");
+  });
+
+  it("empty string style sets an empty style attribute without error", () => {
+    const el = h("div", { style: "" }) as HTMLElement;
+    expect(el.getAttribute("style")).toBe("");
+  });
+
+  it("object style still works — no regression", () => {
+    const el = h("div", { style: { color: "red" } }) as HTMLElement;
+    expect(el.style.color).toBe("red");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 (PRD-37): reactive string styles update via setAttribute
+// ---------------------------------------------------------------------------
+describe("h() — reactive string style prop", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("compute() string style updates setAttribute on signal change", () => {
+    const color = state("red");
+    const el = h("div", { style: compute(() => `color:${color.value}`) }, null) as HTMLElement;
+
+    expect(el.getAttribute("style")).toBe("color:red");
+    color.value = "blue";
+    expect(el.getAttribute("style")).toBe("color:blue");
+  });
+
+  it("setAttribute replaces the full style attribute on each update", () => {
+    const s = state("color:red");
+    const el = h("div", { style: compute(() => s.value) }) as HTMLElement;
+
+    expect(el.getAttribute("style")).toBe("color:red");
+    s.value = "color:blue;font-weight:bold";
+    expect(el.getAttribute("style")).toBe("color:blue;font-weight:bold");
   });
 });

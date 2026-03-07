@@ -13,7 +13,12 @@
 //     return () => unsub()
 //   })
 
-const HEARTBEAT_INTERVAL_MS = 25_000;
+const DEFAULT_HEARTBEAT_MS = 25_000;
+
+export interface SseOptions {
+  /** Override the heartbeat interval in ms (default: 25000). Useful for testing. */
+  heartbeatMs?: number;
+}
 
 export type EmitOptions = { id?: string; retry?: number };
 
@@ -28,11 +33,16 @@ type Cleanup = () => void | Promise<void>;
 
 export type SseHandler = (emit: EmitFunction, context: SseContext) => Cleanup | Promise<Cleanup>;
 
-// sse(handler) returns an Elysia-compatible route handler function.
+// sse(handler, options?) returns an Elysia-compatible route handler function.
 // The returned handler sets correct SSE response headers, exposes an emit()
 // function to the user handler, sends a ':heartbeat' comment every 25 seconds
 // to prevent proxy timeouts, and calls the user's cleanup function on disconnect.
-export function sse(handler: SseHandler): (context: { request: Request }) => Promise<Response> {
+export function sse(
+  handler: SseHandler,
+  options?: SseOptions,
+): (context: { request: Request }) => Promise<Response> {
+  const heartbeatMs = options?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+
   return async (context: { request: Request }): Promise<Response> => {
     const { request } = context;
     const lastEventId = request.headers.get("Last-Event-ID");
@@ -70,7 +80,7 @@ export function sse(handler: SseHandler): (context: { request: Request }) => Pro
     function startHeartbeat(): void {
       heartbeatTimer = setInterval(() => {
         write(": heartbeat\n\n");
-      }, HEARTBEAT_INTERVAL_MS);
+      }, heartbeatMs);
     }
 
     function resetHeartbeat(): void {

@@ -48,8 +48,10 @@ describe("db:push — production guard", () => {
     try {
       const err = await dbPush({ projectRoot: tmpDir }).catch((e) => e as CLIError);
       expect(err).toBeInstanceOf(CLIError);
-      expect(err.message).toMatch(/production/i);
-      expect(err.message).toMatch(/migrate/i);
+      if (err instanceof CLIError) {
+        expect(err.message).toMatch(/production/i);
+        expect(err.message).toMatch(/migrate/i);
+      }
     } finally {
       process.env.NODE_ENV = original;
     }
@@ -60,7 +62,11 @@ describe("db:push — production guard", () => {
     process.env.NODE_ENV = "production";
     try {
       const err = await dbPush({ projectRoot: tmpDir }).catch((e) => e as CLIError);
-      expect(err.exitCode).toBe(1);
+      if (err instanceof CLIError) {
+        expect(err.exitCode).toBe(1);
+      } else {
+        throw new Error("Expected CLIError");
+      }
     } finally {
       process.env.NODE_ENV = original;
     }
@@ -132,7 +138,8 @@ describe("db:push — schema application", () => {
     });
 
     // Reuse same db connection from the dbInstance
-    applySchema(dbInstance._db, dbInstance._config.schema!);
+    if (!dbInstance._config.schema) throw new Error("Schema is missing");
+    applySchema(dbInstance._db, dbInstance._config.schema);
 
     const cols = dbInstance._db.query("PRAGMA table_info(users)").all() as { name: string }[];
     expect(cols.map((c) => c.name)).toContain("email");
@@ -329,7 +336,8 @@ describe("db:seed — seed file discovery and execution", () => {
         }),
       },
     });
-    applySchema(inst._db, inst._config.schema!);
+    if (!inst._config.schema) throw new Error("Schema is missing");
+    applySchema(inst._db, inst._config.schema);
     return inst;
   }
 
@@ -397,7 +405,7 @@ export default function(db: Database) {
 
   it("seed function receives the Database instance", async () => {
     const dbInstance = buildDb();
-    const receivedDb: unknown = null;
+    // const receivedDb: unknown = null;
 
     writeFileSync(
       join(tmpDir, "db", "seed.ts"),
@@ -428,6 +436,8 @@ export default function(db: Database) {
 // ---------------------------------------------------------------------------
 // Task 5: db:studio — config loading and port passing
 // ---------------------------------------------------------------------------
+const noopOpenBrowser = () => {};
+
 describe("db:studio — config resolution and port", () => {
   it("passes the correct port to the spawn function", async () => {
     const spawned: string[][] = [];
@@ -438,7 +448,7 @@ describe("db:studio — config resolution and port", () => {
 
     const dbInstance = createDb({ url: join(tmpDir, "test.db") });
 
-    await dbStudio({ projectRoot: tmpDir, port: 5555, dbInstance }, mockSpawn);
+    await dbStudio({ projectRoot: tmpDir, port: 5555, dbInstance }, mockSpawn, noopOpenBrowser);
 
     expect(spawned).toHaveLength(1);
     expect(spawned[0]).toContain("--port=5555");
@@ -454,7 +464,7 @@ describe("db:studio — config resolution and port", () => {
     const dbInstance = createDb({ url: join(tmpDir, "test.db") });
 
     // Default port = 4983 (caller must pass it; this tests the CLI handler logic)
-    await dbStudio({ projectRoot: tmpDir, port: 4983, dbInstance }, mockSpawn);
+    await dbStudio({ projectRoot: tmpDir, port: 4983, dbInstance }, mockSpawn, noopOpenBrowser);
 
     expect(spawned[0]).toContain("--port=4983");
   });
@@ -468,7 +478,7 @@ describe("db:studio — config resolution and port", () => {
 
     const dbInstance = createDb({ url: join(tmpDir, "test.db") });
 
-    await dbStudio({ projectRoot: tmpDir, port: 4983, dbInstance }, mockSpawn);
+    await dbStudio({ projectRoot: tmpDir, port: 4983, dbInstance }, mockSpawn, noopOpenBrowser);
 
     expect(spawned[0]).toContain("drizzle-kit");
     expect(spawned[0]).toContain("studio");
@@ -488,12 +498,14 @@ export default createDb({ url: "${join(tmpDir, "fixture.db")}" });
 `;
     writeFileSync(join(tmpDir, "db", "index.ts"), dbIndexContent);
 
-    await dbStudio({ projectRoot: tmpDir, port: 4983 }, mockSpawn);
+    await dbStudio({ projectRoot: tmpDir, port: 4983 }, mockSpawn, noopOpenBrowser);
 
     expect(spawned).toHaveLength(1);
   });
 
   it("throws CLIError when db/index.ts is missing and no dbInstance provided", async () => {
-    await expect(dbStudio({ projectRoot: tmpDir, port: 4983 })).rejects.toThrow(CLIError);
+    await expect(
+      dbStudio({ projectRoot: tmpDir, port: 4983 }, undefined, noopOpenBrowser),
+    ).rejects.toThrow(CLIError);
   });
 });

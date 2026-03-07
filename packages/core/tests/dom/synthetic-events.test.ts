@@ -6,11 +6,14 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   _setSSR,
   fireUnmountLifecycles,
+  registerActivate,
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
+  registerDebouncedClick,
   registerFocusWithin,
   registerHidden,
+  registerHotkey,
   registerResize,
   registerValueChange,
   registerVisible,
@@ -447,6 +450,103 @@ describe("onFocusWithin / onBlurWithin — subtree focus tracking", () => {
 
     input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     expect(focusCount).toBe(0);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD Item 6: onDebouncedClick
+// ---------------------------------------------------------------------------
+describe("onDebouncedClick — debounced click", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("fires handler once after rapid clicks stop", async () => {
+    let count = 0;
+    const btn = document.createElement("button");
+    registerDebouncedClick(btn, () => count++, 50);
+
+    const container = mount(btn);
+
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    // Not yet fired
+    expect(count).toBe(0);
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(count).toBe(1);
+    cleanup(container);
+  });
+
+  it("passes the MouseEvent to the handler", async () => {
+    let received: MouseEvent | null = null;
+    const btn = document.createElement("button");
+    registerDebouncedClick(
+      btn,
+      (e) => {
+        received = e;
+      },
+      50,
+    );
+
+    const container = mount(btn);
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(received).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("resets the debounce timer on each click", async () => {
+    let count = 0;
+    const btn = document.createElement("button");
+    registerDebouncedClick(btn, () => count++, 50);
+
+    const container = mount(btn);
+
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    // Still within debounce window — click again to reset
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    // Still within new debounce window — handler must not have fired yet
+    expect(count).toBe(0);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(count).toBe(1);
+    cleanup(container);
+  });
+
+  it("tuple form [handler, delay] uses the embedded delay", async () => {
+    let count = 0;
+    const btn = document.createElement("button");
+    // Pass as tuple — no explicit third arg
+    registerDebouncedClick(btn, [() => count++, 50]);
+
+    const container = mount(btn);
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(count).toBe(0);
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(count).toBe(1);
+    cleanup(container);
+  });
+
+  it("cleanup cancels pending timer and removes listener on unmount", async () => {
+    let count = 0;
+    const btn = document.createElement("button");
+    registerDebouncedClick(btn, () => count++, 50);
+
+    const container = mount(btn);
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    // Unmount before debounce fires
+    fireUnmountLifecycles(btn);
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(count).toBe(0);
     cleanup(container);
   });
 });

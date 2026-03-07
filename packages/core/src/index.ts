@@ -37,6 +37,7 @@ export {
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
+  registerDebouncedClick,
   registerFocusWithin,
   registerHidden,
   registerResize,
@@ -89,6 +90,7 @@ export {
   setActivePattern,
   url,
 } from "./router/url";
+export { Fast } from "./server/context";
 export { detectRenderMode } from "./ssr/auto-detect";
 export { hydrate } from "./ssr/hydrate";
 export type { ISRCacheStatus, ISRResult } from "./ssr/isr";

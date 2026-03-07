@@ -37,7 +37,8 @@ test.describe("Dev Server — SSR Output", () => {
     await expect(stateScript).toBeAttached();
     const content = await stateScript.textContent();
     expect(content).toBeTruthy();
-    const data = JSON.parse(content!);
+    if (!content) throw new Error("state script content is null");
+    const data = JSON.parse(content);
     // c0 is the counter state, c1 is the computed greeting
     expect(data).toHaveProperty("c0");
     expect(data.c0.value).toBe(0);

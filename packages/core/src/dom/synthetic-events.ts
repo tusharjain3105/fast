@@ -19,6 +19,7 @@ import { registerLifecycle } from "./events";
 export const SYNTHETIC_EVENTS = new Set([
   "valuechange",
   "debouncedchange",
+  "debouncedclick",
   "clickoutside",
   "visible",
   "hidden",
@@ -85,7 +86,49 @@ export function registerDebouncedChange(
 }
 
 // ---------------------------------------------------------------------------
-// 3. onClickOutside — fires when click target is outside element's subtree
+// 3. onDebouncedClick — fires once after rapid clicks settle
+// ---------------------------------------------------------------------------
+
+export type DebouncedClickValue =
+  | ((event: MouseEvent) => void)
+  | [(event: MouseEvent) => void, number];
+
+export function registerDebouncedClick(
+  el: Element,
+  handlerOrTuple: DebouncedClickValue,
+  delayMs = 300,
+): void {
+  // Tuple form: [handler, delay] — delay is embedded in the value itself.
+  // This lets JSX consumers write onDebouncedClick={[fn, 500]} without a
+  // separate modifier prop or compiler magic.
+  const handler = Array.isArray(handlerOrTuple) ? handlerOrTuple[0] : handlerOrTuple;
+  const delay = Array.isArray(handlerOrTuple) ? handlerOrTuple[1] : delayMs;
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let lastEvent: MouseEvent | null = null;
+
+  const listener = (event: Event) => {
+    lastEvent = event as MouseEvent;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      // lastEvent is guaranteed non-null here — the timeout was started by a click
+      handler(lastEvent as MouseEvent);
+      lastEvent = null;
+    }, delay);
+  };
+
+  el.addEventListener("click", listener);
+
+  // Cleanup on unmount — cancel pending timer and remove listener
+  registerLifecycle(el, "unmount", () => {
+    if (timer !== null) clearTimeout(timer);
+    el.removeEventListener("click", listener);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. onClickOutside — fires when click target is outside element's subtree
 // ---------------------------------------------------------------------------
 
 export function registerClickOutside(el: Element, handler: (event: Event) => void): void {
@@ -138,7 +181,9 @@ function getOrCreateObserver(threshold: number): IntersectionObserver {
     );
     _observerPool.set(key, observer);
   }
-  return _observerPool.get(key)!;
+  const entry = _observerPool.get(key);
+  if (!entry) throw new Error(`Observer not found for key: ${key}`);
+  return entry;
 }
 
 export function _resetObserverPoolForTesting(): void {

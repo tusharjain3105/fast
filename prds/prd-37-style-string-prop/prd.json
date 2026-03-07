@@ -9,7 +9,7 @@
       "Step 4: Write tests asserting that style=\"\" produces style=\"\" without error",
       "Step 5: Confirm existing object-style SSR tests still pass — no regression"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Write a test asserting an empty string style clears the style attribute",
       "Step 5: Confirm existing object-style browser tests still pass — no regression"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Verify that <div style={{ color: 'red' }} /> still compiles — the union must preserve the existing object type",
       "Step 5: Run bun check to confirm no new type errors are introduced by the union widening"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Confirm the attribute is replaced (not merged) on each update — setAttribute replaces the whole attribute string",
       "Step 5: Confirm that switching from a string style to null/undefined removes the style attribute cleanly"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -57,6 +57,6 @@
       "Step 4: Confirm that an object style containing XSS-like values (e.g. { backgroundImage: 'url(javascript:...)' }) is handled the same as before",
       "Step 5: Confirm that a string style containing unescaped HTML (e.g. '\"><script>') is properly escaped by escapeAttr() in SSR output"
     ],
-    "passes": false
+    "passes": true
   }
 ]

@@ -291,7 +291,7 @@ describe("server context", () => {
     expect(capturedServer).not.toBeNull();
     // Use local const to avoid TypeScript narrowing capturedServer to never.
     const ctx = capturedServer as unknown as FastServerContext;
-    expect(ctx.cookies.token).toBe("abc");
+    expect(ctx.cookies.get("token")).toBe("abc");
     expect(ctx.session).toEqual({ userId: 42 });
   });
 

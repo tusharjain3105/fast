@@ -9,7 +9,7 @@
       "Step 4: Write route handler tests asserting cookie round-trip: set in one request, readable via get in next",
       "Step 5: Verify delete() results in an absent cookie on subsequent requests"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Export getHeader and setHeader from fast/server for ergonomic use without raw Elysia API knowledge",
       "Step 5: Write tests asserting request headers are readable and response headers appear in the HTTP response"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Ensure Fast.server returns null in client-side module evaluation (guard with typeof window check)",
       "Step 5: Write tests asserting Fast.server is populated during SSR render and null outside the storage scope"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Write tests for deriveUser asserting ctx.user is null for unauthenticated requests and populated for authenticated ones",
       "Step 5: Write tests for deriveLocale asserting correct locale parsing from various Accept-Language header formats"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -57,6 +57,6 @@
       "Step 4: Measure and assert that AsyncLocalStorage overhead adds less than 1ms per request in the concurrent test",
       "Step 5: Verify Fast.server is null after the request completes (storage scope exited)"
     ],
-    "passes": false
+    "passes": true
   }
 ]

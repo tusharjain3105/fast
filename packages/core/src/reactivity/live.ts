@@ -34,7 +34,7 @@ const DEFAULT_RECONNECT: ReconnectOptions = {
 // Jitter adds a random ±20% to prevent thundering herd on mass reconnect.
 // Exported for unit testing.
 export function calcDelay(attempt: number, opts: ReconnectOptions): number {
-  const base = Math.min(opts.initialDelay * Math.pow(2, attempt), opts.maxDelay);
+  const base = Math.min(opts.initialDelay * 2 ** attempt, opts.maxDelay);
   if (!opts.jitter) return base;
   const factor = 0.8 + Math.random() * 0.4; // [0.8, 1.2)
   return Math.floor(base * factor);

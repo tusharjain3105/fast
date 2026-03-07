@@ -9,7 +9,7 @@
       "Step 4: Implement close() that calls eventSource.close() and sets state to 'closed'; implement reconnect() that creates a new EventSource",
       "Step 5: Write tests using a mock EventSource asserting state transitions and data updates on message receipt"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Support multiple simultaneous on() subscriptions for different event types on the same connection",
       "Step 5: Write tests asserting named event handlers receive only their event type and unsubscribe removes the listener"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Send ': heartbeat' SSE comment every 25 seconds while the connection is open; clear timer on disconnect",
       "Step 5: Write integration tests asserting correct SSE header, event format (event:\\ndata:\\n\\n), and cleanup call on disconnect"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Implement the 25-second heartbeat comment send loop and verify it resets on each real event send",
       "Step 5: Write a test simulating reconnect with Last-Event-ID and asserting the server handler receives the correct lastEventId value"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Update state store to 'connecting' during backoff delay and 'open' on successful reconnect",
       "Step 5: Write tests asserting delay increases exponentially, jitter stays within bounds, and state is 'closed' after maxAttempts"
     ],
-    "passes": false
+    "passes": true
   }
 ]
