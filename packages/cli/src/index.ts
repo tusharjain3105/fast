@@ -1,6 +1,35 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import kleur from "kleur";
 import { parseArgs } from "util";
+
+function findMonoRoot(startDir: string): string {
+  let curr = startDir;
+  while (curr !== "/" && curr !== ".") {
+    if (existsSync(join(curr, "bun.lock")) || existsSync(join(curr, "bun.lockb"))) {
+      return curr;
+    }
+    const parent = dirname(curr);
+    if (parent === curr) break;
+    curr = parent;
+  }
+  // Fallback to searching for packages/core if lockfile missing
+  curr = startDir;
+  while (curr !== "/" && curr !== ".") {
+    if (existsSync(join(curr, "packages", "core"))) {
+      return curr;
+    }
+    const parent = dirname(curr);
+    if (parent === curr) break;
+    curr = parent;
+  }
+  return startDir;
+}
+
+const monoRoot = findMonoRoot(import.meta.dir);
+const pkgCoreDir = join(monoRoot, "packages", "core");
+const pkgCompilerDir = join(monoRoot, "packages", "compiler");
 
 const { positionals, values: globalValues } = parseArgs({
   args: Bun.argv.slice(2),
@@ -30,7 +59,7 @@ switch (command) {
   // fast create <name>
   // -----------------------------------------------------------------------
   case "create": {
-    const { resolve, join } = await import("node:path");
+    const { join } = await import("node:path");
     const { mkdirSync, writeFileSync, existsSync } = await import("node:fs");
 
     const projectName = positionals[1];
@@ -40,12 +69,11 @@ switch (command) {
       process.exit(1);
     }
 
-    // Resolve the monorepo root (where this CLI lives)
-    const monoRoot = resolve(import.meta.dir, "../../..");
-    const projectDir = join(monoRoot, "examples", projectName);
+    // Resolve the project directory relative to current working directory
+    const projectDir = join(process.cwd(), projectName);
 
     if (existsSync(projectDir)) {
-      console.log(kleur.red(`Error: examples/${projectName} already exists.\n`));
+      console.log(kleur.red(`Error: ${projectName} already exists.\n`));
       process.exit(1);
     }
 
@@ -67,6 +95,8 @@ switch (command) {
           },
           dependencies: {
             "@fast/core": "workspace:*",
+            "@fast/compiler": "workspace:*",
+            "@fast/cli": "workspace:*",
           },
         },
         null,
@@ -89,6 +119,8 @@ switch (command) {
             paths: {
               "@fast/core": ["../../packages/core/src/index.ts"],
               "@fast/core/*": ["../../packages/core/src/*"],
+              "@fast/compiler": ["../../packages/compiler/src/index.ts"],
+              "@fast/compiler/*": ["../../packages/compiler/src/*"],
             },
           },
           include: ["pages/**/*.tsx", "pages/**/*.ts"],
@@ -273,7 +305,7 @@ export default function Page() {
     console.log(kleur.green("  ✓ Created pages/page.tsx"));
     console.log();
     console.log(kleur.cyan("Next steps:"));
-    console.log(kleur.dim(`  cd examples/${projectName}`));
+    console.log(kleur.dim(`  cd ${projectName}`));
     console.log(kleur.dim("  bun install"));
     console.log(kleur.dim("  bun dev"));
     console.log();
@@ -285,20 +317,20 @@ export default function Page() {
   // -----------------------------------------------------------------------
   case "dev": {
     const { watch } = await import("node:fs");
-    const { resolve } = await import("node:path");
-    const { scanPages } = await import("../../core/src/router/scanner");
+    const { resolve: pathResolve } = await import("node:path");
+    const { scanPages } = await import(join(pkgCoreDir, "src/router/scanner"));
     const { renderForMode } = await import("./render-modes");
-    const { _clearISRCache } = await import("../../core/src/ssr/isr");
+    const { _clearISRCache } = await import(join(pkgCoreDir, "src/ssr/isr"));
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
-    const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
-    const pagesDir = resolve(projectPath, "pages");
-    const coreSrcDir = resolve(import.meta.dir, "../../core/src");
+    const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
+    const pagesDir = pathResolve(projectPath, "pages");
+    const coreSrcDir = join(pkgCoreDir, "src");
     console.log(kleur.green(`🚀 Starting Fast development server in ${pagesDir}...`));
 
     let routes = scanPages(pagesDir);
     console.log(
-      kleur.dim(`[debug] discovered routes: ${JSON.stringify(routes.map((r) => r.path))}`),
+      kleur.dim(`[debug] discovered routes: ${JSON.stringify(routes.map((r: any) => r.path))}`),
     );
 
     // ---- Live Reload via WebSocket ----
@@ -414,7 +446,7 @@ export default function Page() {
         // Serve @fast/core source for client-side hydration
         if (url.pathname.startsWith("/@fast/core/")) {
           const subPath = url.pathname.replace("/@fast/core/", "");
-          const basePath = resolve(import.meta.dir, "../../core/src", subPath);
+          const basePath = pathResolve(pkgCoreDir, "src", subPath);
 
           // Try the exact path first, then with .ts extension (Bun strips extensions)
           const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
@@ -505,7 +537,9 @@ export default function Page() {
             const contents = await Bun.file(filePath).text();
             // Run compiler reactive transform on TSX source before Bun transpilation.
             // This wraps store/state reads in JSX children with compute().
-            const { transform: compilerTransform } = await import("../../compiler/src/index");
+            const { transform: compilerTransform } = await import(
+              join(pkgCompilerDir, "src/index")
+            );
             let source = contents;
             if (filePath.endsWith(".tsx")) {
               try {
@@ -545,7 +579,7 @@ export default function Page() {
                 if (loader === "tsx") {
                   try {
                     const { transform: compilerTransform } = await import(
-                      "../../compiler/src/index"
+                      join(pkgCompilerDir, "src/index")
                     );
                     const { code } = compilerTransform(filePath, source);
                     source = code;
@@ -568,10 +602,10 @@ export default function Page() {
         }
 
         // Match SSR routes — serve a SPA shell
-        const { matchRoute } = await import("../../core/src/router/routes");
+        const { matchRoute } = await import(join(pkgCoreDir, "src/router/routes"));
 
         // Populate the private routes array for matching
-        const { _routes, registerRoutes } = await import("../../core/src/router/routes");
+        const { _routes, registerRoutes } = await import(join(pkgCoreDir, "src/router/routes"));
         _routes.length = 0; // Clear existing
         registerRoutes(routes);
 
@@ -585,6 +619,23 @@ export default function Page() {
             // SSR: render the Layout wrapping the matched Page
             const layoutPath = resolve(pagesDir, "_layout.tsx");
             const hasLayout = await Bun.file(layoutPath).exists();
+
+            // In development mode inside the monorepo, we must help Bun resolve '@fast/core'
+            // because apps are in a subfolder and node_modules are at the root.
+            const { plugin } = await import("bun");
+            plugin({
+              name: "monorepo-resolver",
+              setup(build) {
+                build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
+                  const subpath = args.path.replace(/^@fast\/core/, "");
+                  return { path: join(pkgCoreDir, "src", subpath || "index.ts") };
+                });
+                build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
+                  const subpath = args.path.replace(/^@fast\/compiler/, "");
+                  return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
+                });
+              },
+            });
 
             const module = await import(`${route.filePath}?update=${Date.now()}`);
             const Page = module.default;
@@ -614,6 +665,7 @@ export default function Page() {
               pageRenderMode,
               _staticCache,
               url.pathname,
+              pkgCoreDir,
               patchDelay,
               revalidate,
             );

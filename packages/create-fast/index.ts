@@ -35,15 +35,11 @@ async function scaffold() {
     const pkg = JSON.parse(await Bun.file(pkgPath).text());
     pkg.name = projectName;
 
-    // Use local paths for dependencies if we can find them
-    const monorepoRoot = join(import.meta.dir, "../..");
-    const corePath = join(monorepoRoot, "packages/core");
-    const compilerPath = join(monorepoRoot, "packages/compiler");
-    const cliPath = join(monorepoRoot, "packages/cli");
+    // Use workspace:* for monorepo packages
+    pkg.dependencies["@fast/core"] = "workspace:*";
+    pkg.dependencies["@fast/compiler"] = "workspace:*";
+    pkg.dependencies["@fast/cli"] = "workspace:*";
 
-    pkg.dependencies["@fast/core"] = `file:${corePath}`;
-    pkg.dependencies["@fast/compiler"] = `file:${compilerPath}`;
-    pkg.dependencies["@fast/cli"] = `file:${cliPath}`;
     // Remove the generic 'fast' dependency which doesn't exist yet
     delete pkg.dependencies["fast"];
 

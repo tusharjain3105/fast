@@ -28,21 +28,36 @@ export default function RootLayout({ children }: { children?: Node }) {
         <a
           href="/"
           data-active="active"
-          style={{ textDecoration: "none", color: "#64748b", fontWeight: "600", fontSize: "1rem" }}
+          style={{
+            textDecoration: "none",
+            color: "#64748b",
+            fontWeight: "600",
+            fontSize: "1rem",
+          }}
         >
           Home
         </a>
         <a
           href="/about"
           data-active="active"
-          style={{ textDecoration: "none", color: "#64748b", fontWeight: "600", fontSize: "1rem" }}
+          style={{
+            textDecoration: "none",
+            color: "#64748b",
+            fontWeight: "600",
+            fontSize: "1rem",
+          }}
         >
           About Us
         </a>
         <a
           href="/blogs"
           data-active="active"
-          style={{ textDecoration: "none", color: "#64748b", fontWeight: "600", fontSize: "1rem" }}
+          style={{
+            textDecoration: "none",
+            color: "#64748b",
+            fontWeight: "600",
+            fontSize: "1rem",
+          }}
         >
           Blogs
         </a>
@@ -51,7 +66,9 @@ export default function RootLayout({ children }: { children?: Node }) {
         <input
           type="text"
           defaultValue={user.name}
-          onChange={(e: Event) => (user.name = (e.target as HTMLInputElement).value)}
+          onChange={(e: Event) => {
+            user.name = (e.target as HTMLInputElement).value;
+          }}
         />
       </nav>
       <main style={{ maxWidth: "800px", margin: "0 auto", padding: "3rem 1.5rem" }}>

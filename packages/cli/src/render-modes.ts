@@ -16,9 +16,8 @@
 //   "ssr"    — call renderToString on every request; never cache.
 // ---------------------------------------------------------------------------
 
-import { handleISRRequest } from "../../core/src/ssr/isr";
-import { renderPPRHoles, renderPPRShell } from "../../core/src/ssr/ppr";
-import { renderToString } from "../../core/src/ssr/render";
+// Core imports are handled dynamically in renderForMode to avoid relative path issues
+// when the CLI is executed via node_modules symlinks.
 
 export type DevRenderMode = "static" | "ppr" | "isr" | "ssr";
 
@@ -32,13 +31,14 @@ export async function renderForMode(
   mode: DevRenderMode,
   staticCache: Map<string, string>,
   cacheKey: string,
+  pkgCoreDir: string, // Pass pkgCoreDir from the main CLI entry
   // Optional ms delay before hole patching. Only honoured in PPR mode.
-  // Set via `export const pprPatchDelay = 800` in the page file.
   patchDelay = 0,
   // Revalidation window in seconds. Only honoured in ISR mode.
-  // Set via `export const revalidate = 60` in the page file.
   revalidate = 60,
 ): Promise<RenderResult> {
+  const { join } = await import("node:path");
+  const { renderToString } = await import(join(pkgCoreDir, "src/ssr/render"));
   if (mode === "static") {
     const cached = staticCache.get(cacheKey);
     if (cached !== undefined) {
@@ -55,13 +55,15 @@ export async function renderForMode(
     const shellKey = `ppr-shell:${cacheKey}`;
     let shell = staticCache.get(shellKey);
     if (shell === undefined) {
+      const { renderPPRShell } = await import(join(pkgCoreDir, "src/ssr/ppr"));
       shell = await renderPPRShell(factory);
-      staticCache.set(shellKey, shell);
+      staticCache.set(shellKey, shell as string);
     }
 
     // Holes are always rendered fresh — per-request dynamic content.
     // renderPPRHoles resets dynamic IDs, guaranteeing the same d0/d1/…
     // assignments as the cached shell pass.
+    const { renderPPRHoles } = await import(join(pkgCoreDir, "src/ssr/ppr"));
     const holes = await renderPPRHoles(factory);
 
     const holesObj: Record<string, string> = {};
@@ -73,6 +75,7 @@ export async function renderForMode(
   }
 
   if (mode === "isr") {
+    const { handleISRRequest } = await import(join(pkgCoreDir, "src/ssr/isr"));
     const { html, cacheStatus } = await handleISRRequest(cacheKey, revalidate, () =>
       renderToString(factory),
     );
