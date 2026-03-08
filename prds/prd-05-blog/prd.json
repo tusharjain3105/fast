@@ -1,0 +1,43 @@
+[
+  {
+    "category": "functional",
+    "description": "Blog post data model and mock data",
+    "steps": [
+      "Step 1: Create shared blog data file with BlogPost interface and 5 mock posts",
+      "Step 2: Export getter functions for listing (all posts sorted by date) and single post by slug",
+      "Step 3: Verify data integrity — all slugs unique, dates parseable, categories valid"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Blog listing page at /blog with responsive card grid",
+    "steps": [
+      "Step 1: Create apps/website/pages/blog/page.tsx with page header and post card grid",
+      "Step 2: Each card shows category badge, formatted date, title, excerpt, read time",
+      "Step 3: Cards link to /blog/[slug], responsive layout (1/2/3 columns), hover effects",
+      "Step 4: Add category filter pills (All, Release, Deep Dive, etc.) and search input using state() + compute()"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Blog detail page at /blog/[slug] with full post content",
+    "steps": [
+      "Step 1: Create apps/website/pages/blog/[slug]/page.tsx with centered content layout",
+      "Step 2: Display title, metadata row (date, category badge, read time), and body paragraphs",
+      "Step 3: Add back-to-blog navigation link, handle unknown slugs with not-found message"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Add Blog link to site navigation",
+    "steps": [
+      "Step 1: Add Blog entry to NAV_LINKS in _layout.tsx",
+      "Step 2: Add blog-related entries to SEARCH_ITEMS for Cmd+K search",
+      "Step 3: Verify nav link renders correctly on desktop and mobile menu"
+    ],
+    "passes": true
+  }
+]

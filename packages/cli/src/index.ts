@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import kleur from "kleur";
-import { parseArgs } from "util";
 
 function findMonoRoot(startDir: string): string {
   let curr = startDir;
@@ -85,7 +85,7 @@ switch (command) {
     // package.json
     writeFileSync(
       join(projectDir, "package.json"),
-      JSON.stringify(
+      `${JSON.stringify(
         {
           name: projectName,
           version: "0.0.1",
@@ -101,13 +101,13 @@ switch (command) {
         },
         null,
         2,
-      ) + "\n",
+      )}\n`,
     );
 
     // tsconfig.json
     writeFileSync(
       join(projectDir, "tsconfig.json"),
-      JSON.stringify(
+      `${JSON.stringify(
         {
           compilerOptions: {
             jsx: "react-jsx",
@@ -127,7 +127,7 @@ switch (command) {
         },
         null,
         2,
-      ) + "\n",
+      )}\n`,
     );
 
     // pages/page.tsx — demo page
@@ -330,7 +330,12 @@ export default function Page() {
 
     let routes = scanPages(pagesDir);
     console.log(
-      kleur.dim(`[debug] discovered routes: ${JSON.stringify(routes.map((r: any) => r.path))}`),
+      kleur.dim(
+        `[debug] discovered routes: ${JSON.stringify(
+          // biome-ignore lint/suspicious/noExplicitAny: ScannedRoute type is internal
+          routes.map((r: any) => r.path),
+        )}`,
+      ),
     );
 
     // ---- Live Reload via WebSocket ----
@@ -432,10 +437,7 @@ export default function Page() {
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
         }
 
-        const transpiler = new Bun.Transpiler({
-          loader: "tsx",
-          target: "browser",
-        });
+        // Unused transpiler removed (handled in specific loaders)
 
         function remapImports(code: string): string {
           let result = code;
@@ -629,29 +631,49 @@ export default undefined;
         // Serve page components for client-side hydration
         if (url.pathname.startsWith("/pages/")) {
           const subPath = url.pathname.replace("/pages/", "");
-          const filePath = resolve(pagesDir, subPath);
-          try {
-            const contents = await Bun.file(filePath).text();
-            // Run compiler reactive transform on TSX source before Bun transpilation.
-            // This wraps store/state reads in JSX children with compute().
-            const { transform: compilerTransform } = await import(
-              join(pkgCompilerDir, "src/index")
-            );
-            let source = contents;
-            if (filePath.endsWith(".tsx")) {
-              try {
-                const { code } = compilerTransform(filePath, source);
-                source = code;
-              } catch {
-                // Fall through to raw transpilation if compiler fails
+          const basePath = resolve(pagesDir, subPath);
+
+          // Try exact path first, then .ts/.tsx extensions for extensionless imports
+          const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
+          let resolved: string | null = null;
+          let contents: string | null = null;
+          for (const candidate of candidates) {
+            try {
+              const file = Bun.file(candidate);
+              if (await file.exists()) {
+                resolved = candidate;
+                contents = await file.text();
+                break;
               }
+            } catch {
+              // Try next candidate
             }
-            const js = await transpiler.transform(source);
-            return new Response(remapImports(js), {
-              headers: { "Content-Type": "application/javascript" },
-            });
-          } catch {
-            return new Response("Not Found", { status: 404 });
+          }
+
+          if (resolved && contents) {
+            try {
+              // Run compiler reactive transform on TSX source before Bun transpilation.
+              // This wraps store/state reads in JSX children with compute().
+              let source = contents;
+              if (resolved.endsWith(".tsx")) {
+                try {
+                  const { transform: compilerTransform } = await import(
+                    join(pkgCompilerDir, "src/index")
+                  );
+                  const { code } = compilerTransform(resolved, source);
+                  source = code;
+                } catch {
+                  // Fall through to raw transpilation if compiler fails
+                }
+              }
+              const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
+              const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(source);
+              return new Response(remapImports(js), {
+                headers: { "Content-Type": "application/javascript" },
+              });
+            } catch {
+              return new Response("Not Found", { status: 404 });
+            }
           }
         }
 

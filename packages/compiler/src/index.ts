@@ -78,6 +78,7 @@ function containsValueAccess(node: Expression): boolean {
     case "ArrayExpression": {
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
       return (node as any).elements.some(
+        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
         (e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e),
       );
     }
@@ -263,6 +264,7 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
     case "ArrayExpression": {
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
       return (node as any).elements.some(
+        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
         (e: any) =>
           e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids),
       );
@@ -336,6 +338,7 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
     case "ArrayExpression": {
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
       return (node as any).elements.some(
+        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
         (e: any) => e && containsStoreAccess(e.type === "SpreadElement" ? e.argument : e, storeIds),
       );
     }
@@ -710,6 +713,29 @@ export function transform(filename: string, source: string): TransformResult {
   });
 
   visitor.visit(program);
+
+  // Guard: if the user named a variable 'compute', the generated compute(() => ...)
+  // calls would invoke their reactive value as a function, crashing silently.
+  // Fail loudly at compile time so the mistake is immediately visible.
+  if (signalIds.has("compute") || storeIds.has("compute")) {
+    throw new Error(
+      `[Fast compiler] ${filename}: A variable named 'compute' shadows the built-in compute() function. ` +
+        "Rename the variable — e.g. use 'computedValue', 'derived', or any other name.",
+    );
+  }
+
+  // Auto-inject 'import { compute } from "@fast/core"' when the compiler added
+  // compute() wraps and the import is not already present in the source.
+  // This ensures the symbol is always in scope regardless of which pipeline
+  // serves the file (browser dev server, SSR import, etc.).
+  if (hasComputeWraps) {
+    const alreadyImported = /\bimport\b[\s\S]*?\bcompute\b[\s\S]*?from\s*['"]@fast\/core['"]/.test(
+      source,
+    );
+    if (!alreadyImported) {
+      s.prepend('import { compute } from "@fast/core";\n');
+    }
+  }
 
   return { code: s.toString(), hasComputeWraps, hasEventRouting };
 }

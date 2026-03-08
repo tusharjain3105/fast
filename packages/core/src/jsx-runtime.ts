@@ -33,7 +33,6 @@ export const jsxDEV = jsxs;
 // ---------------------------------------------------------------------------
 
 declare global {
-  // biome-ignore lint/style/noNamespace: required for JSX type augmentation
   namespace JSX {
     type Element = Node;
 
@@ -42,7 +41,7 @@ declare global {
     }
 
     interface ElementChildrenAttribute {
-      children: {};
+      children: unknown;
     }
 
     // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { state, store } from "@fast/core";
 
-const SOURCE_CODE = `// Show — Conditional Rendering
+const SOURCE_SPECIAL = `// Show — Conditional Rendering
 <Show when={isLoggedIn.value} fallback={<LoginButton />}>
   <UserMenu />
 </Show>
@@ -23,6 +23,28 @@ const SOURCE_CODE = `// Show — Conditional Rendering
   </Match>
 </Switch>`;
 
+const SOURCE_PLAIN = `// Ternary — Conditional Rendering
+{isLoggedIn.value
+  ? <UserMenu />
+  : <LoginButton />}
+
+// && — Show when truthy
+{isLoggedIn.value && <UserMenu />}
+
+// Array.map — List Rendering
+{items.map((item) => (
+  <Card item={item} />
+))}
+
+// Chained ternary — Multi-branch
+{status === "loading"
+  ? <Spinner />
+  : status === "success"
+    ? <SuccessIcon />
+    : status === "error"
+      ? <ErrorMessage />
+      : null}`;
+
 export default function ControlFlowExample() {
   // Show demo
   const visible = state(true);
@@ -37,6 +59,11 @@ export default function ControlFlowExample() {
 
   // Switch demo
   const status = state("idle");
+
+  // Plain JS demos
+  const showBanner = state(true);
+  const theme = state("light");
+  const tags = store(["Fast", "Reactive", "No VDOM"]);
 
   return (
     <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "3rem 1.5rem" }}>
@@ -59,7 +86,8 @@ export default function ControlFlowExample() {
           Control Flow
         </h1>
         <p style={{ color: "#64748b", margin: 0 }}>
-          Conditional rendering, dynamic lists, and multi-branch logic using framework primitives.
+          Conditional rendering, dynamic lists, and multi-branch logic — with special elements or
+          plain JS.
         </p>
       </div>
 
@@ -373,54 +401,464 @@ export default function ControlFlowExample() {
               Current: {status} &mdash; only the matched branch renders.
             </p>
           </div>
+
+          {/* Plain JS: Ternary demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#f472b6",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                {"{cond ? <A/> : <B/>}"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  showBanner.value = !showBanner.value;
+                }}
+                style={{
+                  padding: "0.375rem 0.75rem",
+                  borderRadius: "0.375rem",
+                  border: "1px solid #334155",
+                  background: "#1e293b",
+                  color: "#e2e8f0",
+                  fontSize: "0.8125rem",
+                  cursor: "pointer",
+                }}
+              >
+                Toggle
+              </button>
+            </div>
+            <div
+              style={{
+                padding: "1rem",
+                borderRadius: "0.5rem",
+                background: "#020617",
+                minHeight: "3rem",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {showBanner.value ? (
+                <span style={{ color: "#f472b6", fontWeight: 500 }}>Banner is visible</span>
+              ) : (
+                <span style={{ color: "#64748b", fontStyle: "italic" }}>Banner is hidden</span>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              Plain ternary — no special element needed. The compiler turns this into a reactive
+              conditional().
+            </p>
+          </div>
+
+          {/* Plain JS: && demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#fb923c",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                {"{cond && <El/>}"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  showBanner.value = !showBanner.value;
+                }}
+                style={{
+                  padding: "0.375rem 0.75rem",
+                  borderRadius: "0.375rem",
+                  border: "1px solid #334155",
+                  background: "#1e293b",
+                  color: "#e2e8f0",
+                  fontSize: "0.8125rem",
+                  cursor: "pointer",
+                }}
+              >
+                Toggle
+              </button>
+            </div>
+            <div
+              style={{
+                padding: "1rem",
+                borderRadius: "0.5rem",
+                background: "#020617",
+                minHeight: "3rem",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {showBanner.value && (
+                <span style={{ color: "#fb923c", fontWeight: 500 }}>
+                  Notification: You have new messages!
+                </span>
+              )}
+              {!showBanner.value && (
+                <span style={{ color: "#64748b", fontStyle: "italic" }}>No notifications</span>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              Logical AND — renders the element only when condition is truthy. No fallback branch.
+            </p>
+          </div>
+
+          {/* Plain JS: .map() demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#2dd4bf",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                {"{arr.map(fn)}"}
+              </h3>
+              <div style={{ display: "flex", gap: "0.375rem" }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const names = ["Signals", "SSR", "Bun", "JSX", "Proxy"];
+                    tags.push(names[Math.floor(Math.random() * names.length)]);
+                  }}
+                  style={{
+                    padding: "0.375rem 0.75rem",
+                    borderRadius: "0.375rem",
+                    border: "none",
+                    background: "#2dd4bf",
+                    color: "#020617",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  + Add
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (tags.length > 0) tags.pop();
+                  }}
+                  style={{
+                    padding: "0.375rem 0.75rem",
+                    borderRadius: "0.375rem",
+                    border: "1px solid #334155",
+                    background: "#1e293b",
+                    color: "#e2e8f0",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "0.5rem",
+                padding: "1rem",
+                borderRadius: "0.5rem",
+                background: "#020617",
+                minHeight: "3rem",
+              }}
+            >
+              {tags.length > 0 ? (
+                tags.map((tag: string, i: number) => (
+                  <span
+                    style={{
+                      padding: "0.25rem 0.75rem",
+                      borderRadius: "9999px",
+                      background: "#134e4a",
+                      color: "#2dd4bf",
+                      fontSize: "0.8125rem",
+                      fontWeight: 500,
+                    }}
+                  >
+                    {tag}
+                  </span>
+                ))
+              ) : (
+                <span
+                  style={{
+                    color: "#475569",
+                    fontSize: "0.875rem",
+                    width: "100%",
+                    textAlign: "center",
+                  }}
+                >
+                  No tags
+                </span>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              Plain .map() — works just like React. The compiler makes it reactive automatically.
+            </p>
+          </div>
+
+          {/* Plain JS: chained ternary demo */}
+          <div
+            style={{
+              padding: "1.5rem",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: "1rem",
+              }}
+            >
+              <h3
+                style={{
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  color: "#c084fc",
+                  margin: 0,
+                  fontFamily: "monospace",
+                }}
+              >
+                {"Chained ternary"}
+              </h3>
+            </div>
+            <div style={{ display: "flex", gap: "0.375rem", marginBottom: "1rem" }}>
+              {["light", "dark", "system"].map((t) => (
+                <button
+                  type="button"
+                  onClick={() => {
+                    theme.value = t;
+                  }}
+                  style={{
+                    padding: "0.375rem 0.75rem",
+                    borderRadius: "0.375rem",
+                    border: theme.value === t ? "none" : "1px solid #334155",
+                    background:
+                      theme.value === t
+                        ? t === "light"
+                          ? "#fef3c7"
+                          : t === "dark"
+                            ? "#475569"
+                            : "#a78bfa"
+                        : "#1e293b",
+                    color: theme.value === t ? (t === "light" ? "#78350f" : "#f1f5f9") : "#94a3b8",
+                    fontSize: "0.8125rem",
+                    cursor: "pointer",
+                    fontWeight: theme.value === t ? 600 : 400,
+                  }}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+            <div
+              style={{
+                padding: "1rem",
+                borderRadius: "0.5rem",
+                background: "#020617",
+                textAlign: "center",
+              }}
+            >
+              {theme.value === "light" ? (
+                <span style={{ color: "#fbbf24" }}>Light mode active</span>
+              ) : theme.value === "dark" ? (
+                <span style={{ color: "#94a3b8" }}>Dark mode active</span>
+              ) : (
+                <span style={{ color: "#c084fc" }}>Following system preference</span>
+              )}
+            </div>
+            <p
+              style={{
+                fontSize: "0.75rem",
+                color: "#475569",
+                marginTop: "0.5rem",
+                marginBottom: 0,
+              }}
+            >
+              Chained ternary — the plain JS equivalent of {"<Switch>/<Match>"}. Works for 2-3
+              branches.
+            </p>
+          </div>
         </div>
 
         {/* Source */}
-        <div
-          style={{
-            borderRadius: "0.75rem",
-            background: "#0f172a",
-            border: "1px solid #1e293b",
-            overflow: "hidden",
-          }}
-        >
+        <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem" }}>
+          {/* Special elements source */}
           <div
             style={{
-              padding: "0.75rem 1rem",
-              borderBottom: "1px solid #1e293b",
-              display: "flex",
-              justifyContent: "space-between",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              overflow: "hidden",
             }}
           >
-            <span
+            <div
               style={{
-                fontSize: "0.75rem",
-                fontWeight: 600,
-                color: "#64748b",
-                textTransform: "uppercase",
-                letterSpacing: "0.05em",
+                padding: "0.75rem 1rem",
+                borderBottom: "1px solid #1e293b",
+                display: "flex",
+                justifyContent: "space-between",
               }}
             >
-              Source Code
-            </span>
-            <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
-              control-flow.tsx
-            </span>
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  color: "#38bdf8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Special Elements
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                control-flow.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOURCE_SPECIAL}
+            </pre>
           </div>
-          <pre
+
+          {/* Plain JS source */}
+          <div
             style={{
-              margin: 0,
-              padding: "1rem",
-              fontSize: "0.8125rem",
-              fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
-              color: "#94a3b8",
-              lineHeight: 1.7,
-              overflowX: "auto",
-              whiteSpace: "pre",
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              overflow: "hidden",
             }}
           >
-            {SOURCE_CODE}
-          </pre>
+            <div
+              style={{
+                padding: "0.75rem 1rem",
+                borderBottom: "1px solid #1e293b",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.75rem",
+                  fontWeight: 600,
+                  color: "#f472b6",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Plain JS Conditionals
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                plain-js.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOURCE_PLAIN}
+            </pre>
+          </div>
         </div>
       </div>
     </div>

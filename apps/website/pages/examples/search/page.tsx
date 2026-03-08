@@ -119,7 +119,7 @@ export default function SearchExample() {
     );
   });
 
-  let debounceTimer: any = null;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   return (
     <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "3rem 1.5rem" }}>
@@ -215,12 +215,12 @@ export default function SearchExample() {
                 outline: "none",
                 boxSizing: "border-box",
               }}
-              onInput={(e: any) => {
+              onInput={(e) => {
                 loading.value = true;
                 queryState.value = "loading";
                 if (debounceTimer) clearTimeout(debounceTimer);
                 debounceTimer = setTimeout(() => {
-                  searchTerm.value = e.target.value;
+                  searchTerm.value = (e.target as HTMLInputElement).value;
                   loading.value = false;
                   queryState.value = searchTerm.value ? "success" : "idle";
                 }, 300);
@@ -278,7 +278,7 @@ export default function SearchExample() {
                 Searching...
               </div>
             ) : results.value.length > 0 ? (
-              results.value.map((item: any) => (
+              results.value.map((item: (typeof MOCK_DATA)[0]) => (
                 <div style={{ padding: "0.75rem", borderRadius: "0.5rem", background: "#020617" }}>
                   <div
                     style={{

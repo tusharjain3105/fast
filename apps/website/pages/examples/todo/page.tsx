@@ -63,12 +63,12 @@ export default function TodoExample() {
 
   const filtered = compute(() => {
     const f = filter.value;
-    if (f === "active") return todos.filter((t: any) => !t.done);
-    if (f === "completed") return todos.filter((t: any) => t.done);
+    if (f === "active") return todos.filter((t: { done: boolean }) => !t.done);
+    if (f === "completed") return todos.filter((t: { done: boolean }) => t.done);
     return [...todos];
   });
 
-  const remaining = compute(() => todos.filter((t: any) => !t.done).length);
+  const remaining = compute(() => todos.filter((t: { done: boolean }) => !t.done).length);
   const total = compute(() => todos.length);
 
   return (
@@ -143,14 +143,14 @@ export default function TodoExample() {
                 fontSize: "0.875rem",
                 outline: "none",
               }}
-              onInput={(e: any) => {
-                inputValue.value = e.target.value;
+              onInput={(e) => {
+                inputValue.value = (e.target as HTMLInputElement).value;
               }}
-              onKeyDown={(e: any) => {
-                if (e.key === "Enter" && inputValue.value.trim()) {
+              onKeyDown={(e) => {
+                if ((e as KeyboardEvent).key === "Enter" && inputValue.value.trim()) {
                   todos.push({ id: nextId++, text: inputValue.value.trim(), done: false });
                   inputValue.value = "";
-                  e.target.value = "";
+                  (e.target as HTMLInputElement).value = "";
                 }
               }}
             />
@@ -221,7 +221,7 @@ export default function TodoExample() {
             }}
           >
             <For each={filtered.value}>
-              {(todo: any) => (
+              {(todo: { id: number; text: string; done: boolean }) => (
                 <div
                   key={todo.id}
                   style={{
@@ -254,7 +254,9 @@ export default function TodoExample() {
                   <button
                     type="button"
                     onClick={() => {
-                      const idx = todos.findIndex((t: any) => t.id === todo.id);
+                      const idx = todos.findIndex(
+                        (t: { id: number; text: string; done: boolean }) => t.id === todo.id,
+                      );
                       if (idx >= 0) todos.splice(idx, 1);
                     }}
                     style={{

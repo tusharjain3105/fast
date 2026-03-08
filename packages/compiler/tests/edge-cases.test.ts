@@ -155,6 +155,25 @@ describe("compiler edge-cases — variable shadowing", () => {
     expect(code).toContain("const doubled = name.value + name.value;");
   });
 
+  it("variable named 'compute' (from state) throws a compile-time error", () => {
+    // Using 'compute' as a variable name would make generated compute(() => ...)
+    // calls invoke the state object as a function — a silent crash.
+    // The compiler must fail loudly instead.
+    const src = `
+      const compute = state(0);
+      function Foo() { return <p>{compute}</p>; }
+    `;
+    expect(() => transform("test.tsx", src)).toThrow("shadows the built-in compute() function");
+  });
+
+  it("variable named 'compute' (from store) throws a compile-time error", () => {
+    const src = `
+      const compute = store({ count: 0 });
+      function Foo() { return <p>{compute.count}</p>; }
+    `;
+    expect(() => transform("test.tsx", src)).toThrow("shadows the built-in compute() function");
+  });
+
   it("function parameter with same name as state var — compiler cannot detect scope", () => {
     // Known limitation: the compiler performs a file-level scan for state()/compute()
     // declarations. It does not track lexical scope. A function parameter named

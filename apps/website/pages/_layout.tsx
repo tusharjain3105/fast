@@ -9,6 +9,7 @@ const NAV_LINKS = [
   { href: "/", label: "Home" },
   { href: "/docs", label: "Docs" },
   { href: "/examples", label: "Examples" },
+  { href: "/blog", label: "Blog" },
   { href: "/compare", label: "Compare" },
 ];
 
@@ -27,6 +28,8 @@ const SEARCH_ITEMS = [
     section: "Pages",
     keywords: "react next compare versus",
   },
+
+  { title: "Blog", href: "/blog", section: "Pages", keywords: "blog posts updates news" },
 
   {
     title: "state()",
@@ -609,7 +612,12 @@ export default function RootLayout({ children }: { children?: Node }) {
                   gap: "0.5rem",
                 }}
               >
-                <span style={{ fontSize: "0.875rem", color: "#64748b" }}>Blog</span>
+                <a
+                  href="/blog"
+                  style={{ fontSize: "0.875rem", color: "#64748b", textDecoration: "none" }}
+                >
+                  Blog
+                </a>
                 <span style={{ fontSize: "0.875rem", color: "#64748b" }}>Changelog</span>
                 <span style={{ fontSize: "0.875rem", color: "#64748b" }}>MIT License</span>
               </div>

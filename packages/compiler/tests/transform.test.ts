@@ -210,3 +210,41 @@ function Foo() {
     expect(code).toContain("compute(() => count.value)");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Auto-import injection — compute import is always present in transformed output
+// ---------------------------------------------------------------------------
+describe("transform() — auto-injects compute import when wraps are added", () => {
+  it("injects import when compute wraps are added and no import exists", () => {
+    const src = `function Foo() { return <div>{count.value}</div>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain('import { compute } from "@fast/core"');
+  });
+
+  it("does NOT inject duplicate import when compute is already imported", () => {
+    const src = `
+      import { compute } from "@fast/core";
+      function Foo() { return <div>{count.value}</div>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    const matches = code.match(/import \{ compute \} from "@fast\/core"/g) ?? [];
+    expect(matches).toHaveLength(1);
+  });
+
+  it("does NOT inject import when compute is imported alongside other symbols", () => {
+    const src = `
+      import { state, compute } from "@fast/core";
+      function Foo() { return <div>{count.value}</div>; }
+    `;
+    const { code } = transform("test.tsx", src);
+    // Only one import line for @fast/core should contain compute
+    const lines = code.split("\n").filter((l) => l.includes("compute") && l.includes("@fast/core"));
+    expect(lines).toHaveLength(1);
+  });
+
+  it("does NOT inject import when no compute wraps are needed", () => {
+    const src = `function Foo() { return <div>static</div>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).not.toContain("import { compute }");
+  });
+});

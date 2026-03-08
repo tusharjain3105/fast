@@ -196,7 +196,27 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     } else if (isReactive(child)) {
       hasReactive = true;
       const id = _nextSSRId(child);
-      childHtml += `<!--fast:${id}-->${escapeHtml(stringify(child.value))}<!--/fast-->`;
+      const val = child.value;
+      if (val instanceof SafeHtml) {
+        // JSX conditional wrapped in compute() — already-serialized HTML.
+        childHtml += `<!--fast:${id}-->${val.html}<!--/fast-->`;
+      } else if (val === false || val === null || val === undefined) {
+        // Falsy conditional — empty marker pair for hydration.
+        childHtml += `<!--fast:${id}--><!--/fast-->`;
+      } else if (Array.isArray(val)) {
+        // Array of JSX elements (e.g., items.map() wrapped in compute).
+        const arrHtml = (val as unknown[])
+          .flat(Infinity)
+          .map((item) => {
+            if (item instanceof SafeHtml) return (item as SafeHtml).html;
+            if (item === null || item === undefined || item === false) return "";
+            return escapeHtml(stringify(item));
+          })
+          .join("");
+        childHtml += `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
+      } else {
+        childHtml += `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
+      }
     } else if (typeof child === "string" || typeof child === "number") {
       // Raw text content — must be HTML-escaped.
       childHtml += escapeHtml(String(child));
@@ -461,6 +481,27 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   return el;
 }
 
+// Insert a reactive value (which may be a Node, array, or primitive) into the
+// DOM before `ref`. Collects inserted nodes into `out` for later removal.
+function insertReactiveContent(
+  parent: Node,
+  ref: Node | null,
+  val: unknown,
+  out: ChildNode[],
+): void {
+  if (val === null || val === undefined || val === false) return;
+  if (Array.isArray(val)) {
+    for (const item of (val as unknown[]).flat(Infinity)) {
+      insertReactiveContent(parent, ref, item, out);
+    }
+    return;
+  }
+  const node: ChildNode =
+    val instanceof Node ? (val as ChildNode) : document.createTextNode(stringify(val));
+  parent.insertBefore(node, ref);
+  out.push(node);
+}
+
 function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): void {
   // Skip falsy non-zero values — mirrors React's convention
   if (child === null || child === undefined || child === false) return;
@@ -476,22 +517,29 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
   }
 
   if (isReactive(child)) {
-    // Create a text node seeded with the current computed value.
-    // Subscribe to future changes and update the text node in place — no
-    // virtual DOM diffing, no element replacement for primitive values.
-    //
-    // When the parent is a real Element (not a DocumentFragment) and has
-    // onBeforeRender/onRender lifecycle hooks registered, wrap the DOM patch
-    // in a guarded update that calls those hooks around each reactive change.
-    const textNode = document.createTextNode(stringify(child.value));
-    parent.appendChild(textNode);
+    // Reactive child — may produce a primitive (string/number) for simple
+    // interpolations, or a DOM Node / array of Nodes when the compiler wraps
+    // JSX conditionals in compute(). Use a comment anchor as a stable
+    // reference point so we can swap between text, Nodes, and empty output.
+    const anchor = document.createComment("");
+    parent.appendChild(anchor);
+
+    let currentNodes: ChildNode[] = [];
+
+    function apply(val: unknown): void {
+      for (const n of currentNodes) n.parentNode?.removeChild(n);
+      currentNodes = [];
+      if (val === null || val === undefined || val === false) return;
+      const p = anchor.parentNode;
+      if (!p) return;
+      const ref = anchor.nextSibling;
+      insertReactiveContent(p, ref, val, currentNodes);
+    }
+
+    apply(child.value);
 
     const parentEl = parent instanceof Element ? parent : null;
-    const update = makeGuardedUpdate(parentEl, () => {
-      textNode.textContent = stringify(child.value);
-    });
-
-    child.subscribe(update);
+    child.subscribe(makeGuardedUpdate(parentEl, () => apply(child.value)));
     return;
   }
 

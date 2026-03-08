@@ -81,13 +81,29 @@ export function hydrate(root: Element, signals: Record<string, unknown>): void {
       const end = marker.end;
 
       signal.subscribe((val: unknown) => {
+        // Remove all nodes between the start/end markers.
         let node: ChildNode | null = start.nextSibling;
         while (node && node !== end) {
           const next: ChildNode | null = node.nextSibling;
           el.removeChild(node);
           node = next;
         }
-        el.insertBefore(document.createTextNode(stringify(val)), end);
+        // Insert new content — may be a primitive, a DOM Node (from JSX
+        // conditionals wrapped in compute()), or an array of either.
+        if (val === null || val === undefined || val === false) return;
+        if (Array.isArray(val)) {
+          for (const item of (val as unknown[]).flat(Infinity)) {
+            if (item === null || item === undefined || item === false) continue;
+            el.insertBefore(
+              item instanceof Node ? item : document.createTextNode(stringify(item)),
+              end,
+            );
+          }
+        } else if (val instanceof Node) {
+          el.insertBefore(val, end);
+        } else {
+          el.insertBefore(document.createTextNode(stringify(val)), end);
+        }
       });
     }
   }

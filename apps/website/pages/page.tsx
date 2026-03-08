@@ -95,7 +95,7 @@ const PRIMITIVES = [
   {
     name: "query()",
     desc: "Async data",
-    example: "const data = query(\n  () => fetch(`/api/${id.value}`)\n);",
+    example: `const data = query(\n  () => fetch(\`/api/\${id.value}\`)\n);`,
   },
   {
     name: "form()",

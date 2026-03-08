@@ -99,7 +99,8 @@ export function Show({ when, fallback, children }: ShowProps): Node {
       .map((n) => {
         if (n instanceof SafeHtml) return (n as SafeHtml).html;
         if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
-        return String(n);
+        if (n === null || n === undefined || n === false) return "";
+        return escapeHtml(String(n));
       })
       .join("");
     return new SafeHtml(html) as unknown as Node;
@@ -191,7 +192,8 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
         const n = renderFn(item, i);
         if (n instanceof SafeHtml) return (n as SafeHtml).html;
         if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
-        return String(n);
+        if (n === null || n === undefined || n === false) return "";
+        return escapeHtml(String(n));
       })
       .join("");
     return new SafeHtml(html) as unknown as Node;
@@ -320,11 +322,10 @@ export function Switch({ children }: SwitchProps): Node {
       }
     }
 
-    const html = matched
-      ? matched instanceof SafeHtml
-        ? (matched as SafeHtml).html
-        : String(matched)
-      : "";
+    let html = "";
+    if (matched) {
+      html = matched instanceof SafeHtml ? (matched as SafeHtml).html : escapeHtml(String(matched));
+    }
     return new SafeHtml(html) as unknown as Node;
   }
 
@@ -450,7 +451,7 @@ export function conditional(
     const n = val ? renderThen() : renderElse ? renderElse() : null;
     if (!n) return new SafeHtml("") as unknown as Node;
     if (n instanceof SafeHtml) return n as unknown as Node;
-    return new SafeHtml(String(n)) as unknown as Node;
+    return new SafeHtml(escapeHtml(String(n))) as unknown as Node;
   }
 
   const anchor = document.createComment("if");
