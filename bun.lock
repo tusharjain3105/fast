@@ -26,6 +26,7 @@
       "name": "website",
       "version": "0.0.1",
       "dependencies": {
+        "@fast/cli": "workspace:*",
         "@fast/core": "workspace:*",
       },
       "devDependencies": {

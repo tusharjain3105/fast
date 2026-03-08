@@ -1,31 +1,31 @@
 [
   {
     "category": "functional",
-    "description": "Add failing tests for ternary and logical expressions in JSX",
+    "description": "Add build time logging to fast build",
     "steps": [
-      "Step 1: Open packages/compiler/tests/transform.test.ts",
-      "Step 2: Add test cases where {state.val ? 'A' : 'B'} is expected to be wrapped in a compute closure",
-      "Step 3: Run the test and verify it fails"
+      "Step 1: In packages/cli/src/index.ts, wrap the client-side `Bun.build()` execution with `performance.now()` markers.",
+      "Step 2: Log the duration in the success message, e.g. '✅ Build complete in {time}ms!'"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Update AST traversal to support ConditionalExpression and LogicalExpression",
+    "description": "Implement standalone binary build support (--compile)",
     "steps": [
-      "Step 1: In packages/compiler/src/index.ts, update `containsValueAccess`, `containsReactiveIdentifier`, and `containsStoreAccess`",
-      "Step 2: Add support for checking `test`, `consequent`, `alternate` in ConditionalExpression",
-      "Step 3: Add support for checking `left` and `right` in LogicalExpression",
-      "Step 4: Run the test again and ensure it passes"
+      "Step 1: Parse the CLI arguments for the `--compile` flag in `case 'build'`.",
+      "Step 2: If `--compile` is enabled, generate a temporary Server entrypoint (`.fast/server.ts`) that imports the Fast server capabilities and all user pages.",
+      "Step 3: Run `Bun.build({ compile: true })` on this generated entrypoint to produce a standalone executable binary.",
+      "Step 4: Output the binary path and confirm it runs standalone."
     ],
-    "passes": false
+    "passes": true
   },
   {
-    "category": "verification",
-    "description": "Verify the fix in apps/website/pages/_layout.tsx",
+    "category": "functional",
+    "description": "Fix CSS injection and @fast/core module resolution in `fast start`.",
     "steps": [
-      "Step 1: Ensure that the `{themeStore.dark ? 'Light' : 'Dark'}` expression correctly toggles dynamically",
-      "Step 2: Confirm no extra compile errors are generated"
+      "Updated `fast build` to generate and compile a `client-entry.ts` script handling SPA routing internally instead of relying on inline dynamic imports.",
+      "Refactored `fast start` HTML generation to serve `<script src='/.fast/dist/client-entry.js'>` directly so browsers use the final compiled JS payload.",
+      "Modified `fast start` to dynamically scan `.fast/dist/client` for emitted CSS chunks and inject them as `<link rel='stylesheet'>` tags within the `<head>`."
     ],
     "passes": true
   }

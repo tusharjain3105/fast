@@ -31,16 +31,11 @@ export async function renderForMode(
   mode: DevRenderMode,
   staticCache: Map<string, string>,
   cacheKey: string,
-  pkgCoreDir: string, // Pass pkgCoreDir from the main CLI entry
-  // Optional styles Set for collection during SSR
   collectedStyles?: Set<string>,
-  // Optional ms delay before hole patching. Only honoured in PPR mode.
   patchDelay = 0,
-  // Revalidation window in seconds. Only honoured in ISR mode.
   revalidate = 60,
 ): Promise<RenderResult> {
-  const { join } = await import("node:path");
-  const { renderToString } = await import(join(pkgCoreDir, "src/ssr/render"));
+  const { renderToString } = await import("../../core/src/ssr/render");
   if (mode === "static") {
     const cached = staticCache.get(cacheKey);
     if (cached !== undefined) {
@@ -57,7 +52,7 @@ export async function renderForMode(
     const shellKey = `ppr-shell:${cacheKey}`;
     let shell = staticCache.get(shellKey);
     if (shell === undefined) {
-      const { renderPPRShell } = await import(join(pkgCoreDir, "src/ssr/ppr"));
+      const { renderPPRShell } = await import("../../core/src/ssr/ppr");
       shell = await renderPPRShell(factory, { styles: collectedStyles });
       staticCache.set(shellKey, shell as string);
     }
@@ -65,7 +60,7 @@ export async function renderForMode(
     // Holes are always rendered fresh — per-request dynamic content.
     // renderPPRHoles resets dynamic IDs, guaranteeing the same d0/d1/…
     // assignments as the cached shell pass.
-    const { renderPPRHoles } = await import(join(pkgCoreDir, "src/ssr/ppr"));
+    const { renderPPRHoles } = await import("../../core/src/ssr/ppr");
     const holes = await renderPPRHoles(factory);
 
     const holesObj: Record<string, string> = {};
@@ -77,7 +72,7 @@ export async function renderForMode(
   }
 
   if (mode === "isr") {
-    const { handleISRRequest } = await import(join(pkgCoreDir, "src/ssr/isr"));
+    const { handleISRRequest } = await import("../../core/src/ssr/isr");
     const { html, cacheStatus } = await handleISRRequest(cacheKey, revalidate, () =>
       renderToString(factory, { styles: collectedStyles }),
     );

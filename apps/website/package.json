@@ -3,10 +3,13 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "dev": "bun run ../../packages/cli/src/index.ts dev"
+    "dev": "bun fast dev",
+    "build": "bun fast build",
+    "start": "bun fast start"
   },
   "dependencies": {
-    "@fast/core": "workspace:*"
+    "@fast/core": "workspace:*",
+    "@fast/cli": "workspace:*"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.2.1",

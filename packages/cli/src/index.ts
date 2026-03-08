@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import kleur from "kleur";
 
+export const _isFastCLI = true;
+
 function findMonoRoot(startDir: string): string {
   let curr = startDir;
   while (curr !== "/" && curr !== ".") {
@@ -32,7 +34,7 @@ const pkgCoreDir = join(monoRoot, "packages", "core");
 const pkgCompilerDir = join(monoRoot, "packages", "compiler");
 
 const { positionals, values: globalValues } = parseArgs({
-  args: Bun.argv.slice(2),
+  args: process.argv.slice(2),
   allowPositionals: true,
   strict: false,
   options: {
@@ -53,6 +55,115 @@ if (!command) {
   console.log("  studio   Open Fast Studio\n");
   process.exit(0);
 }
+
+// Cache for CSS processing (PostCSS/Tailwind is expensive)
+const cssCache = new Map<string, string>();
+
+async function processCSS(filePath: string, projectRoot: string): Promise<string> {
+  try {
+    const file = Bun.file(filePath);
+    if (!(await file.exists())) return "";
+    let css = await file.text();
+
+    // Optional PostCSS/Tailwind processing
+    if (css.includes('@import "tailwindcss"') || css.includes("@tailwind")) {
+      const cached = cssCache.get(filePath);
+      if (cached) {
+        css = cached;
+      } else {
+        try {
+          // Resolve PostCSS and Tailwind relative to the project being served
+          const postcssPath = Bun.resolveSync("postcss", projectRoot);
+          const tailwindPath = Bun.resolveSync("@tailwindcss/postcss", projectRoot);
+
+          const postcss = (await import(postcssPath)).default;
+          const tailwind = (await import(tailwindPath)).default;
+          const result = await postcss([tailwind]).process(css, { from: filePath });
+          css = result.css;
+          cssCache.set(filePath, css);
+        } catch {
+          // Fallback to raw CSS if tools are missing
+          console.warn(
+            kleur.yellow(
+              `[css] Tailwind detected but postcss/@tailwindcss/postcss not found in ${projectRoot}. Serving raw CSS.`,
+            ),
+          );
+        }
+      }
+    }
+    return css;
+  } catch (e) {
+    console.error(kleur.red(`[css] Failed to process CSS ${filePath}: ${e}`));
+    return "";
+  }
+}
+
+// --- Shared Plugins for Bun.build ---
+
+const monorepoStubPlugin: import("bun").BunPlugin = {
+  name: "monorepo-resolver",
+  setup(build) {
+    build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
+      const subpath = args.path.replace(/^@fast\/core/, "");
+      const target = join(pkgCoreDir, "src", subpath || "index.ts");
+      if (existsSync(target)) return { path: target };
+      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
+      if (existsSync(`${target}.tsx`)) return { path: `${target}.tsx` };
+      return { path: target };
+    });
+
+    // Also catch relative imports from cli/src to core/src
+    build.onResolve({ filter: /^\.\.\/\.\.\/core\/src\// }, (args) => {
+      const relPath = args.path.replace(/^\.\.\/\.\.\/core\/src\//, "");
+      const target = join(pkgCoreDir, "src", relPath);
+      if (existsSync(target)) return { path: target };
+      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
+      if (existsSync(`${target}.tsx`)) return { path: `${target}.tsx` };
+      return { path: target };
+    });
+    build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
+      const subpath = args.path.replace(/^@fast\/compiler/, "");
+      const target = join(pkgCompilerDir, "src", subpath || "index.ts");
+      if (existsSync(target)) return { path: target };
+      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
+      return { path: target };
+    });
+  },
+};
+
+const _nodeStubPlugin: import("bun").BunPlugin = {
+  name: "node-stubs",
+  setup(build) {
+    build.onResolve(
+      {
+        filter:
+          /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$/,
+      },
+      (args) => {
+        if (args.path.includes("async_hooks")) {
+          return { path: join(pkgCoreDir, "src/stubs/async-hooks.ts") };
+        }
+        return { path: join(pkgCoreDir, "src/stubs/node.ts") };
+      },
+    );
+  },
+};
+
+const fastCompilerPlugin: import("bun").BunPlugin = {
+  name: "fast-compiler",
+  setup(build) {
+    build.onLoad({ filter: /\.tsx$/ }, async (args: { path: string }) => {
+      const source = await Bun.file(args.path).text();
+      try {
+        const { transform } = await import("../../compiler/src/index");
+        const { code } = transform(args.path, source);
+        return { contents: code, loader: "tsx" };
+      } catch {
+        return { contents: source, loader: "tsx" };
+      }
+    });
+  },
+};
 
 switch (command) {
   // -----------------------------------------------------------------------
@@ -313,30 +424,43 @@ export default function Page() {
   }
 
   // -----------------------------------------------------------------------
-  // fast dev [project-path]
+  // fast dev [project-path] | fast start [project-path]
   // -----------------------------------------------------------------------
-  case "dev": {
+  case "dev":
+  case "start": {
+    const isDev = command === "dev";
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { scanPages } = await import(join(pkgCoreDir, "src/router/scanner"));
+    const { scanPages } = await import("../../core/src/router/scanner");
     const { renderForMode } = await import("./render-modes");
-    const { _clearISRCache } = await import(join(pkgCoreDir, "src/ssr/isr"));
+    const { _clearISRCache } = await import("../../core/src/ssr/isr");
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const pagesDir = pathResolve(projectPath, "pages");
     const coreSrcDir = join(pkgCoreDir, "src");
-    console.log(kleur.green(`🚀 Starting Fast development server in ${pagesDir}...`));
 
-    let routes = scanPages(pagesDir);
-    console.log(
-      kleur.dim(
-        `[debug] discovered routes: ${JSON.stringify(
-          // biome-ignore lint/suspicious/noExplicitAny: ScannedRoute type is internal
-          routes.map((r: any) => r.path),
-        )}`,
-      ),
-    );
+    if (isDev) {
+      console.log(kleur.green(`🚀 Starting Fast development server in ${pagesDir}...`));
+    } else {
+      console.log(kleur.green(`🚀 Starting Fast production server in ${projectPath}...`));
+    }
+
+    const manifestPath = pathResolve(projectPath, ".fast/dist/manifest.ts");
+    if (!isDev && existsSync(manifestPath)) {
+      try {
+        const manifestMod = await import(manifestPath);
+        (globalThis as any).__FAST_MANIFEST__ = manifestMod;
+      } catch (e) {
+        console.warn(kleur.yellow(`[server] Failed to load manifest from ${manifestPath}: ${e}`));
+      }
+    }
+
+    const manifest = (globalThis as any).__FAST_MANIFEST__ as {
+      routes: any[];
+      layout?: { load: () => Promise<any> };
+    };
+    let routes = manifest ? manifest.routes : scanPages(pagesDir);
 
     // ---- Live Reload via WebSocket ----
     const HMR_PATH = "/__fast_hmr";
@@ -363,7 +487,8 @@ export default function Page() {
     }
 
     // Inline script injected into every HTML response
-    const LIVE_RELOAD_SCRIPT = `<script>
+    const LIVE_RELOAD_SCRIPT = isDev
+      ? `<script>
 (function(){
   const ws = new WebSocket("ws://" + location.host + "${HMR_PATH}");
   ws.onmessage = function(e) {
@@ -374,7 +499,8 @@ export default function Page() {
     setTimeout(function() { location.reload(); }, 1000);
   };
 })();
-</script>`;
+</script>`
+      : "";
 
     const port = parseInt(
       (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000",
@@ -385,46 +511,6 @@ export default function Page() {
     // Cleared on every HMR event so edits always produce fresh HTML.
     const _staticCache = new Map<string, string>();
     const npmCache = new Map<string, string>();
-    const cssCache = new Map<string, string>();
-
-    async function processCSS(filePath: string): Promise<string> {
-      try {
-        const file = Bun.file(filePath);
-        if (!(await file.exists())) return "";
-        let css = await file.text();
-
-        // Optional PostCSS/Tailwind processing
-        if (css.includes('@import "tailwindcss"') || css.includes("@tailwind")) {
-          const cached = cssCache.get(filePath);
-          if (cached) {
-            css = cached;
-          } else {
-            try {
-              // Resolve PostCSS and Tailwind relative to the project being served
-              const postcssPath = Bun.resolveSync("postcss", projectPath);
-              const tailwindPath = Bun.resolveSync("@tailwindcss/postcss", projectPath);
-
-              const postcss = (await import(postcssPath)).default;
-              const tailwind = (await import(tailwindPath)).default;
-              const result = await postcss([tailwind]).process(css, { from: filePath });
-              css = result.css;
-              cssCache.set(filePath, css);
-            } catch {
-              // Fallback to raw CSS if tools are missing
-              console.warn(
-                kleur.yellow(
-                  `[css] Tailwind detected but postcss/@tailwindcss/postcss not found in ${projectPath}. Serving raw CSS.`,
-                ),
-              );
-            }
-          }
-        }
-        return css;
-      } catch (e) {
-        console.error(kleur.red(`[css] Failed to process CSS ${filePath}: ${e}`));
-        return "";
-      }
-    }
 
     const server = Bun.serve({
       port,
@@ -498,61 +584,85 @@ export default function Page() {
           return result;
         }
 
-        // Serve @fast/core source for client-side hydration
-        if (url.pathname.startsWith("/@fast/core/")) {
-          const subPath = url.pathname.replace("/@fast/core/", "");
-          const basePath = pathResolve(pkgCoreDir, "src", subPath);
+        // Serve static production assets built by fast build
+        if (!isDev) {
+          const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
+          // Prevent directory traversal
+          const safePath = url.pathname.replace(/^\/+/, "");
+          const distPath = pathResolve(clientDistDir, safePath);
 
-          // Try the exact path first, then with .ts extension (Bun strips extensions)
-          const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
+          if (distPath.startsWith(clientDistDir)) {
+            const file = Bun.file(distPath);
+            if (await file.exists()) {
+              const ext = distPath.split(".").pop();
+              const mimes: Record<string, string> = {
+                js: "application/javascript",
+                css: "text/css",
+                html: "text/html",
+                json: "application/json",
+              };
+              return new Response(file, {
+                headers: { "Content-Type": mimes[ext || ""] || "application/octet-stream" },
+              });
+            }
+          }
+        }
 
-          for (const filePath of candidates) {
+        // --- DEV MODE ASSET SERVING ---
+        // Match dev requests or fallthrough
+        if (isDev) {
+          // Serve @fast/core source for client-side hydration
+          if (url.pathname.startsWith("/@fast/core/")) {
+            const subPath = url.pathname.replace("/@fast/core/", "");
+            const basePath = pathResolve(pkgCoreDir, "src", subPath);
+
+            // Try the exact path first, then with .ts extension (Bun strips extensions)
+            const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
+
+            for (const filePath of candidates) {
+              try {
+                const file = Bun.file(filePath);
+                if (await file.exists()) {
+                  const contents = await file.text();
+                  const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
+                  const js = await new Bun.Transpiler({
+                    loader,
+                    target: "browser",
+                  }).transform(contents);
+                  return new Response(remapImports(js), {
+                    headers: { "Content-Type": "application/javascript" },
+                  });
+                }
+              } catch {
+                // Try next candidate
+              }
+            }
+
+            return new Response(`// Module not found: ${subPath}\nexport default {};`, {
+              headers: { "Content-Type": "application/javascript" },
+            });
+          }
+
+          // Serve CSS files and CSS imports
+          if (
+            url.pathname.endsWith(".css") ||
+            (url.searchParams.has("import") && url.pathname.endsWith(".css"))
+          ) {
+            const isImport = url.searchParams.has("import");
+            const filePath = resolve(projectPath, url.pathname.slice(1));
+
             try {
               const file = Bun.file(filePath);
               if (await file.exists()) {
-                const contents = await file.text();
-                const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
-                const js = await new Bun.Transpiler({
-                  loader,
-                  target: "browser",
-                }).transform(contents);
-                return new Response(remapImports(js), {
-                  headers: { "Content-Type": "application/javascript" },
-                });
-              }
-            } catch {
-              // Try next candidate
-            }
-          }
+                const css = await processCSS(filePath, projectPath);
 
-          return new Response(`// Module not found: ${subPath}\nexport default {};`, {
-            headers: { "Content-Type": "application/javascript" },
-          });
-        }
-
-        // In-memory cache for built NPM modules (moved to dev scope)
-        // In-memory cache for processed CSS (moved to dev scope)
-
-        // Serve CSS files and CSS imports
-        if (
-          url.pathname.endsWith(".css") ||
-          (url.searchParams.has("import") && url.pathname.endsWith(".css"))
-        ) {
-          const isImport = url.searchParams.has("import");
-          const filePath = resolve(projectPath, url.pathname.slice(1));
-
-          try {
-            const file = Bun.file(filePath);
-            if (await file.exists()) {
-              const css = await processCSS(filePath);
-
-              if (isImport) {
-                // Return as JS module that injects CSS
-                const escapedCss = css
-                  .replace(/\\/g, "\\\\")
-                  .replace(/`/g, "\\`")
-                  .replace(/\$/g, "\\$");
-                const js = `
+                if (isImport) {
+                  // Return as JS module that injects CSS
+                  const escapedCss = css
+                    .replace(/\\/g, "\\\\")
+                    .replace(/`/g, "\\`")
+                    .replace(/\$/g, "\\$");
+                  const js = `
 const id = "${url.pathname}";
 let el = document.getElementById(id);
 if (!el) {
@@ -563,168 +673,171 @@ if (!el) {
 el.textContent = \`${escapedCss}\`;
 export default undefined;
 `;
+                  return new Response(js, {
+                    headers: { "Content-Type": "application/javascript" },
+                  });
+                } else {
+                  return new Response(css, {
+                    headers: { "Content-Type": "text/css" },
+                  });
+                }
+              }
+            } catch (e) {
+              console.error(kleur.red(`[css] Failed to serve CSS ${url.pathname}: ${e}`));
+            }
+          }
+
+          // Serve NPM modules
+          if (url.pathname.startsWith("/@npm/")) {
+            const pkgPath = url.pathname.replace("/@npm/", "");
+            if (npmCache.has(pkgPath)) {
+              return new Response(npmCache.get(pkgPath), {
+                headers: { "Content-Type": "application/javascript" },
+              });
+            }
+
+            try {
+              // Resolve the package entry point or specific file
+              const resolvedPath = Bun.resolveSync(pkgPath, projectPath);
+
+              // Use Bun.build to convert to ESM for the browser
+              // This handles CJS -> ESM and resolves internal dependencies.
+              // By NOT marking everything external, we bundle the package's
+              // internal files together, making standard requires work.
+              const build = await Bun.build({
+                entrypoints: [resolvedPath],
+                target: "browser",
+                format: "esm",
+              });
+
+              if (build.success && build.outputs.length > 0) {
+                const output = build.outputs[0];
+                const contents = await output.text();
+                const js = remapImports(contents);
+
+                npmCache.set(pkgPath, js);
+                console.log(kleur.dim(`[@npm] built & served: ${pkgPath} -> ${resolvedPath}`));
                 return new Response(js, {
                   headers: { "Content-Type": "application/javascript" },
                 });
-              } else {
-                return new Response(css, {
-                  headers: { "Content-Type": "text/css" },
-                });
               }
-            }
-          } catch (e) {
-            console.error(kleur.red(`[css] Failed to serve CSS ${url.pathname}: ${e}`));
-          }
-        }
 
-        // Serve NPM modules
-        if (url.pathname.startsWith("/@npm/")) {
-          const pkgPath = url.pathname.replace("/@npm/", "");
-          if (npmCache.has(pkgPath)) {
-            return new Response(npmCache.get(pkgPath), {
+              console.log(
+                kleur.yellow(
+                  `[@npm] Build failed for ${pkgPath}: ${build.logs.map((l) => l.message).join(", ")}`,
+                ),
+              );
+            } catch (e) {
+              console.error(
+                kleur.red(`[@npm] Failed to resolve/build "${pkgPath}" in ${projectPath}: ${e}`),
+              );
+            }
+            return new Response(`// NPM module not found or build failed: ${pkgPath}`, {
+              status: 404,
               headers: { "Content-Type": "application/javascript" },
             });
           }
 
-          try {
-            // Resolve the package entry point or specific file
-            const resolvedPath = Bun.resolveSync(pkgPath, projectPath);
+          // Serve page components for client-side hydration
+          if (url.pathname.startsWith("/pages/")) {
+            const subPath = url.pathname.replace("/pages/", "");
+            const basePath = resolve(pagesDir, subPath);
 
-            // Use Bun.build to convert to ESM for the browser
-            // This handles CJS -> ESM and resolves internal dependencies.
-            // By NOT marking everything external, we bundle the package's
-            // internal files together, making standard requires work.
-            const build = await Bun.build({
-              entrypoints: [resolvedPath],
-              target: "browser",
-              format: "esm",
-            });
-
-            if (build.success && build.outputs.length > 0) {
-              const output = build.outputs[0];
-              const contents = await output.text();
-              const js = remapImports(contents);
-
-              npmCache.set(pkgPath, js);
-              console.log(kleur.dim(`[@npm] built & served: ${pkgPath} -> ${resolvedPath}`));
-              return new Response(js, {
-                headers: { "Content-Type": "application/javascript" },
-              });
-            }
-
-            console.log(
-              kleur.yellow(
-                `[@npm] Build failed for ${pkgPath}: ${build.logs.map((l) => l.message).join(", ")}`,
-              ),
-            );
-          } catch (e) {
-            console.error(
-              kleur.red(`[@npm] Failed to resolve/build "${pkgPath}" in ${projectPath}: ${e}`),
-            );
-          }
-          return new Response(`// NPM module not found or build failed: ${pkgPath}`, {
-            status: 404,
-            headers: { "Content-Type": "application/javascript" },
-          });
-        }
-
-        // Serve page components for client-side hydration
-        if (url.pathname.startsWith("/pages/")) {
-          const subPath = url.pathname.replace("/pages/", "");
-          const basePath = resolve(pagesDir, subPath);
-
-          // Try exact path first, then .ts/.tsx extensions for extensionless imports
-          const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
-          let resolved: string | null = null;
-          let contents: string | null = null;
-          for (const candidate of candidates) {
-            try {
-              const file = Bun.file(candidate);
-              if (await file.exists()) {
-                resolved = candidate;
-                contents = await file.text();
-                break;
-              }
-            } catch {
-              // Try next candidate
-            }
-          }
-
-          if (resolved && contents) {
-            try {
-              // Run compiler reactive transform on TSX source before Bun transpilation.
-              // This wraps store/state reads in JSX children with compute().
-              let source = contents;
-              if (resolved.endsWith(".tsx")) {
-                try {
-                  const { transform: compilerTransform } = await import(
-                    join(pkgCompilerDir, "src/index")
-                  );
-                  const { code } = compilerTransform(resolved, source);
-                  source = code;
-                } catch {
-                  // Fall through to raw transpilation if compiler fails
+            // Try exact path first, then .ts/.tsx extensions for extensionless imports
+            const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
+            let resolved: string | null = null;
+            let contents: string | null = null;
+            for (const candidate of candidates) {
+              try {
+                const file = Bun.file(candidate);
+                if (await file.exists()) {
+                  resolved = candidate;
+                  contents = await file.text();
+                  break;
                 }
+              } catch {
+                // Try next candidate
               }
-              const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
-              const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(source);
-              return new Response(remapImports(js), {
-                headers: { "Content-Type": "application/javascript" },
-              });
-            } catch {
-              return new Response("Not Found", { status: 404 });
             }
-          }
-        }
 
-        // Serve other project files (like /store.ts)
-        // If it looks like a module import (no extension or .ts/.tsx), try resolving it in the project root
-        if (
-          !url.pathname.includes(".") ||
-          url.pathname.endsWith(".ts") ||
-          url.pathname.endsWith(".tsx")
-        ) {
-          const subPath = url.pathname.replace(/^\//, "");
-          const basePath = resolve(projectPath, subPath);
-
-          const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
-          for (const filePath of candidates) {
-            try {
-              const file = Bun.file(filePath);
-              if (await file.exists()) {
-                let source = await file.text();
-                const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
-                // Run compiler reactive transform on TSX files
-                if (loader === "tsx") {
+            if (resolved && contents) {
+              try {
+                // Run compiler reactive transform on TSX source before Bun transpilation.
+                // This wraps store/state reads in JSX children with compute().
+                let source = contents;
+                if (resolved.endsWith(".tsx")) {
                   try {
                     const { transform: compilerTransform } = await import(
                       join(pkgCompilerDir, "src/index")
                     );
-                    const { code } = compilerTransform(filePath, source);
+                    const { code } = compilerTransform(resolved, source);
                     source = code;
                   } catch {
-                    // Fall through to raw transpilation
+                    // Fall through to raw transpilation if compiler fails
                   }
                 }
-                const js = await new Bun.Transpiler({
-                  loader,
-                  target: "browser",
-                }).transform(source);
+                const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
+                const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(
+                  source,
+                );
                 return new Response(remapImports(js), {
                   headers: { "Content-Type": "application/javascript" },
                 });
+              } catch {
+                return new Response("Not Found", { status: 404 });
               }
-            } catch {
-              // Try next candidate
             }
           }
-        }
 
+          // Serve other project files (like /store.ts)
+          // If it looks like a module import (no extension or .ts/.tsx), try resolving it in the project root
+          if (
+            !url.pathname.includes(".") ||
+            url.pathname.endsWith(".ts") ||
+            url.pathname.endsWith(".tsx")
+          ) {
+            const subPath = url.pathname.replace(/^\//, "");
+            const basePath = resolve(projectPath, subPath);
+
+            const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
+            for (const filePath of candidates) {
+              try {
+                const file = Bun.file(filePath);
+                if (await file.exists()) {
+                  let source = await file.text();
+                  const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
+                  // Run compiler reactive transform on TSX files
+                  if (loader === "tsx") {
+                    try {
+                      const { transform: compilerTransform } = await import(
+                        join(pkgCompilerDir, "src/index")
+                      );
+                      const { code } = compilerTransform(filePath, source);
+                      source = code;
+                    } catch {
+                      // Fall through to raw transpilation
+                    }
+                  }
+                  const js = await new Bun.Transpiler({
+                    loader,
+                    target: "browser",
+                  }).transform(source);
+                  return new Response(remapImports(js), {
+                    headers: { "Content-Type": "application/javascript" },
+                  });
+                }
+              } catch {
+                // Try next candidate
+              }
+            }
+          }
+          // End isDev check for dynamic asset serving
+        }
         // Match SSR routes — serve a SPA shell
-        const { matchRoute } = await import(join(pkgCoreDir, "src/router/routes"));
+        const { matchRoute } = await import("../../core/src/router/routes");
 
         // Populate the private routes array for matching
-        const { _routes, registerRoutes } = await import(join(pkgCoreDir, "src/router/routes"));
+        const { _routes, registerRoutes } = await import("../../core/src/router/routes");
         _routes.length = 0; // Clear existing
         registerRoutes(routes);
 
@@ -735,66 +848,105 @@ export default undefined;
 
         if (route) {
           try {
+            const tTotalStart = performance.now();
+            let tCompile = 0;
+
             // SSR: render the Layout wrapping the matched Page
             const layoutPath = resolve(pagesDir, "_layout.tsx");
-            const hasLayout = await Bun.file(layoutPath).exists();
+            const hasLayout = manifest ? !!manifest.layout : await Bun.file(layoutPath).exists();
 
-            // In development mode inside the monorepo, we must help Bun resolve '@fast/core'
-            // because apps are in a subfolder and node_modules are at the root.
-            const { plugin } = await import("bun");
-            const { Fast } = await import(join(pkgCoreDir, "src/server/context"));
-            plugin({
-              name: "monorepo-resolver",
-              setup(build) {
-                build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
-                  const subpath = args.path.replace(/^@fast\/core/, "");
-                  return { path: join(pkgCoreDir, "src", subpath || "index.ts") };
-                });
-                build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
-                  const subpath = args.path.replace(/^@fast\/compiler/, "");
-                  return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
-                });
-                // Collect CSS imports during SSR
-                build.onLoad({ filter: /\.css$/ }, (args) => {
-                  if (Fast.server) {
-                    Fast.server.styles.add(args.path);
-                  }
-                  return { contents: "export default {};", loader: "js" };
-                });
-              },
-            });
+            if (isDev) {
+              const { plugin } = await import("bun");
+              const { Fast } = await import("../../core/src/server/context");
+              plugin({
+                name: "monorepo-runtime-ssr",
+                setup(build) {
+                  // Reuse monorepo resolution
+                  build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
+                    const subpath = args.path.replace(/^@fast\/core/, "");
+                    return { path: join(pkgCoreDir, "src", subpath || "index.ts") };
+                  });
+                  build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
+                    const subpath = args.path.replace(/^@fast\/compiler/, "");
+                    return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
+                  });
+                  // Collect CSS imports during SSR
+                  build.onLoad({ filter: /\.css$/ }, (args) => {
+                    if (Fast.server) {
+                      Fast.server.styles.add(args.path);
+                    }
+                    return { contents: "export default {};", loader: "js" };
+                  });
+                },
+              });
+            }
 
             // Metadata import (cached)
-            const metaModule = await import(route.filePath);
+            const modulePath = isDev
+              ? route.filePath
+              : pathResolve(
+                  projectPath,
+                  ".fast/dist/client/pages",
+                  route.filePath
+                    .replace(pagesDir, "")
+                    .substring(1)
+                    .replace(/\.tsx?$/, ".js"),
+                );
+
+            const manifestRoute = manifest?.routes.find((r: any) => r.path === route.path);
+            const metaModule = (route as any).load
+              ? await (route as any).load()
+              : manifestRoute?.load
+                ? await manifestRoute.load()
+                : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
             const pageRenderMode = metaModule.renderMode || "ssr";
             const patchDelay = metaModule.pprPatchDelay || 0;
             const revalidate = metaModule.revalidate || 60;
 
             const routeParams = match?.params || {};
             const renderFactory = async () => {
-              const module = await import(`${route.filePath}?update=${Date.now()}`);
+              const tCompStart = performance.now();
+              const module = (route as any).load
+                ? await (route as any).load()
+                : manifestRoute?.load
+                  ? await manifestRoute.load()
+                  : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
               const Page = module.default;
               if (!Page) throw new Error("Default export missing in page");
 
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              let Layout: ((props: { children: unknown }) => unknown) | null = null;
               if (hasLayout) {
-                const layoutModule = await import(`${layoutPath}?update=${Date.now()}`);
-                const Layout = layoutModule.default;
+                const finalLayoutPath = isDev
+                  ? layoutPath
+                  : pathResolve(projectPath, ".fast/dist/client/pages/_layout.js");
+                const layoutModule = manifest?.layout
+                  ? await manifest.layout.load()
+                  : await import(
+                      isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
+                    );
+                Layout = layoutModule.default;
+              }
+              tCompile += performance.now() - tCompStart;
+
+              if (Layout) {
                 return Layout({ children: Page(routeParams) });
               }
               return Page(routeParams);
             };
 
             const collectedStyles = new Set<string>();
+            const tSsrStart = performance.now();
             const { content: ssrContent } = await renderForMode(
               renderFactory,
-              pageRenderMode,
+              pageRenderMode as any,
               _staticCache,
               url.pathname,
-              pkgCoreDir,
               collectedStyles,
               patchDelay,
               revalidate,
             );
+            const tSsr = performance.now() - tSsrStart - tCompile;
 
             // Generate client-side route registration code.
             // Each page (except _layout.tsx) gets an import + registerRoutes entry.
@@ -802,55 +954,63 @@ export default undefined;
             const routeEntries: string[] = [];
             for (let i = 0; i < routes.length; i++) {
               const r = routes[i];
-              const relPath = `pages${r.filePath.replace(pagesDir, "")}`;
+              let relPath = `pages${r.filePath.replace(pagesDir, "")}`;
+              if (!isDev) {
+                relPath = relPath.replace(/\.tsx?$/, ".js");
+              }
               routeImports.push(`import Route${i} from "/${relPath}";`);
               routeEntries.push(
                 `{ path: "${r.path}", page: Route${i}${hasLayout ? ", layout: Layout" : ""} }`,
               );
             }
 
-            const layoutImport = hasLayout ? `import Layout from "/pages/_layout.tsx";` : "";
+            const layoutImport = hasLayout
+              ? `import Layout from "/pages/_layout.${isDev ? "tsx" : "js"}";`
+              : "";
 
             // --- Generate Native Import Map ---
-            const importMap: { imports: Record<string, string> } = {
-              imports: {
-                // Framework internals
-                "@fast/core": "/@fast/core/index.ts",
-                "@fast/core/client": "/@fast/core/client.ts",
-                "@fast/core/server": "/@fast/core/server.ts",
-                "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
-                "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+            let importMap: { imports: Record<string, string> } | null = null;
+            if (isDev) {
+              importMap = {
+                imports: {
+                  // Framework internals
+                  "@fast/core": "/@fast/core/index.ts",
+                  "@fast/core/client": "/@fast/core/client.ts",
+                  "@fast/core/server": "/@fast/core/server.ts",
+                  "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
+                  "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
 
-                // Node sub stubs
-                "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
-                async_hooks: "/@fast/core/stubs/async-hooks.ts",
-                "node:path": "/@fast/core/stubs/node.ts",
-                "node:fs": "/@fast/core/stubs/node.ts",
-                "node:fs/promises": "/@fast/core/stubs/node.ts",
-                "fs/promises": "/@fast/core/stubs/node.ts",
-                path: "/@fast/core/stubs/node.ts",
-                fs: "/@fast/core/stubs/node.ts",
-              },
-            };
-
-            // Dynamically load project dependencies
-            try {
-              const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
-              const pkgJson = JSON.parse(pkgJsonStr);
-              const allDeps = {
-                ...(pkgJson.dependencies || {}),
-                ...(pkgJson.devDependencies || {}),
+                  // Node sub stubs
+                  "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
+                  async_hooks: "/@fast/core/stubs/async-hooks.ts",
+                  "node:path": "/@fast/core/stubs/node.ts",
+                  "node:fs": "/@fast/core/stubs/node.ts",
+                  "node:fs/promises": "/@fast/core/stubs/node.ts",
+                  "fs/promises": "/@fast/core/stubs/node.ts",
+                  path: "/@fast/core/stubs/node.ts",
+                  fs: "/@fast/core/stubs/node.ts",
+                },
               };
 
-              for (const dep of Object.keys(allDeps)) {
-                if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
-                // Map the exact package name
-                importMap.imports[dep] = `/@npm/${dep}`;
-                // Map subpaths (deep imports like "prismjs/components/...")
-                importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
+              // Dynamically load project dependencies
+              try {
+                const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
+                const pkgJson = JSON.parse(pkgJsonStr);
+                const allDeps = {
+                  ...(pkgJson.dependencies || {}),
+                  ...(pkgJson.devDependencies || {}),
+                };
+
+                for (const dep of Object.keys(allDeps)) {
+                  if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
+                  // Map the exact package name
+                  importMap.imports[dep] = `/@npm/${dep}`;
+                  // Map subpaths (deep imports like "prismjs/components/...")
+                  importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
+                }
+              } catch (e) {
+                console.warn(`[fast] Failed to read package.json for import map generation: ${e}`);
               }
-            } catch (e) {
-              console.warn(`[fast] Failed to read package.json for import map generation: ${e}`);
             }
             // --- End Import Map ---
 
@@ -858,11 +1018,14 @@ export default undefined;
             // re-invokes the component with new Date(), overwriting the
             // cached server HTML and defeating the static/ISR render demo.
             // Serve the pre-built HTML as-is; navigation is via full page loads.
-            const spaBootScript =
-              pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr"
-                ? ""
-                : `<script type="module">
-        import { registerRoutes, Outlet } from "@fast/core";
+            const isStaticMode =
+              pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr";
+            let spaBootScript = "";
+
+            if (!isStaticMode) {
+              if (isDev) {
+                spaBootScript = `<script type="module">
+        import { registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
@@ -876,14 +1039,36 @@ export default undefined;
 
         console.log("⚡ Fast: SPA mounted!");
     </script>`;
+              } else {
+                spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+              }
+            }
 
-            // Process all CSS files collected during SSR
-            const stylePromises = Array.from(collectedStyles).map((path) => processCSS(path));
-            const contents = await Promise.all(stylePromises);
-            const ssrStyles = contents
-              .filter(Boolean)
-              .map((css) => `<style data-ssr-style>${css}</style>`)
-              .join("\n");
+            // Process all CSS files collected during SSR (Dev) or inject links to built CSS (Prod)
+            let ssrStyles = "";
+            let prodCssLinks = "";
+
+            if (isDev) {
+              const stylePromises = Array.from(collectedStyles).map((path) =>
+                processCSS(path, projectPath),
+              );
+              const contents = await Promise.all(stylePromises);
+              ssrStyles = contents
+                .filter(Boolean)
+                .map((css: string) => `<style data-ssr-style>${css}</style>`)
+                .join("\n");
+            } else {
+              // In production, inject <link> tags for CSS chunks built by 'fast build'
+              try {
+                const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
+                const glob = new Bun.Glob("**/*.css");
+                for await (const file of glob.scan({ cwd: clientDistDir })) {
+                  prodCssLinks += `    <link rel="stylesheet" href="/${file}">\n`;
+                }
+              } catch {
+                // Ignore missing CSS
+              }
+            }
 
             const html = `
 <!DOCTYPE html>
@@ -892,10 +1077,10 @@ export default undefined;
     <meta charset="UTF-8">
     <title>Fast App</title>
     ${ssrStyles}
-    <style>
+${prodCssLinks}    <style>
       a.active { color: #fbbf24 !important; }
     </style>
-    <script type="importmap">${JSON.stringify(importMap, null, 2)}</script>
+    ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
 </head>
 <body style="margin:0">
     <div id="root">${ssrContent}</div>
@@ -903,6 +1088,16 @@ export default undefined;
     ${LIVE_RELOAD_SCRIPT}
 </body>
 </html>`;
+
+            const tTotal = performance.now() - tTotalStart;
+            console.log(
+              kleur.dim(`[200] GET ${url.pathname} — `) +
+                kleur.cyan(`Compile: ${Math.round(tCompile)}ms`) +
+                kleur.dim(" | ") +
+                kleur.magenta(`SSR: ${Math.round(tSsr)}ms`) +
+                kleur.dim(" | ") +
+                kleur.green(`Total: ${Math.round(tTotal)}ms`),
+            );
 
             return new Response(html, {
               headers: { "Content-Type": "text/html" },
@@ -931,33 +1126,270 @@ export default undefined;
     });
 
     console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
-    console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+    if (isDev) {
+      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+    }
     console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
 
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
-    watch(pagesDir, { recursive: true }, (event, filename) => {
-      if (filename) {
-        console.log(kleur.yellow(`[hmr] ${event}: ${filename}`));
-        routes = scanPages(pagesDir);
-        // Invalidate static-page and ISR caches so edited pages re-render on next request.
-        _staticCache.clear();
-        _clearISRCache();
-        scheduleReload();
-      }
-    });
+    if (isDev) {
+      watch(pagesDir, { recursive: true }, (event, filename) => {
+        if (filename) {
+          console.log(kleur.yellow(`[hmr] ${event}: ${filename}`));
+          routes = scanPages(pagesDir);
+          // Invalidate static-page and ISR caches so edited pages re-render on next request.
+          _staticCache.clear();
+          _clearISRCache();
+          scheduleReload();
+        }
+      });
 
-    // Watch framework core source — trigger reload on core changes
-    watch(coreSrcDir, { recursive: true }, (event, filename) => {
-      if (filename) {
-        console.log(kleur.yellow(`[hmr] core: ${event}: ${filename}`));
-        scheduleReload();
-      }
-    });
+      // Watch framework core source — trigger reload on core changes
+      watch(coreSrcDir, { recursive: true }, (event, filename) => {
+        if (filename) {
+          console.log(kleur.yellow(`[hmr] core: ${event}: ${filename}`));
+          scheduleReload();
+        }
+      });
+    }
     break;
   }
-  case "build":
+  case "build": {
     console.log(kleur.yellow("🏗 Building for production..."));
+
+    const { resolve: pathResolve, join } = await import("node:path");
+    const { rm } = await import("node:fs/promises");
+    const { scanPages } = await import("../../core/src/router/scanner");
+
+    const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
+    const pagesDir = pathResolve(projectPath, "pages");
+    const outDir = pathResolve(projectPath, ".fast", "dist");
+
+    // Clear old build
+    await rm(outDir, { recursive: true, force: true }).catch(() => {});
+
+    // Discover routes
+    const routes = scanPages(pagesDir);
+
+    const entrypoints = routes.map((r) => r.filePath);
+
+    // Add layout if exists
+    const layoutPath = pathResolve(pagesDir, "_layout.tsx");
+    if (await Bun.file(layoutPath).exists()) {
+      entrypoints.push(layoutPath);
+    }
+
+    // Generate client-entry.ts so Bun.build incorporates the routing and @fast/core
+    const clientEntryPath = pathResolve(outDir, "client-entry.ts");
+    const routeImports: string[] = [];
+    const routeEntries: string[] = [];
+    for (let i = 0; i < routes.length; i++) {
+      const r = routes[i];
+      // Use absolute path for import resolution in the generated temp file
+      routeImports.push(`import Route${i} from ${JSON.stringify(r.filePath)};`);
+      routeEntries.push(
+        `{ path: "${r.path}", page: Route${i}${(await Bun.file(layoutPath).exists()) ? ", layout: Layout" : ""} }`,
+      );
+    }
+
+    const clientEntrySource = `
+// Auto-generated SPA Boot Script
+import { registerRoutes, Outlet } from "@fast/core";
+${(await Bun.file(layoutPath).exists()) ? `import Layout from ${JSON.stringify(layoutPath)};` : ""}
+${routeImports.join("\n")}
+
+registerRoutes([
+  ${routeEntries.join(",\n  ")}
+]);
+
+const root = document.getElementById("root");
+if (root) {
+  root.innerHTML = "";
+  root.appendChild(Outlet());
+  console.log("⚡ Fast: Production SPA mounted!");
+}
+`;
+    await Bun.write(clientEntryPath, clientEntrySource);
+    entrypoints.push(clientEntryPath);
+
+    // Generate manifest.ts for Standalone Binary SSR
+    const manifestPath = pathResolve(outDir, "manifest.ts");
+    const manifestImports: string[] = [];
+    const manifestEntries: string[] = [];
+    for (let i = 0; i < routes.length; i++) {
+      const r = routes[i];
+      manifestImports.push(`import * as Route${i} from ${JSON.stringify(r.filePath)};`);
+      manifestEntries.push(
+        `{ path: ${JSON.stringify(r.path)}, filePath: ${JSON.stringify(r.filePath)}, load: () => Route${i} }`,
+      );
+    }
+    const manifestSource = `
+// Auto-generated Manifest for Standalone Binary SSR
+${manifestImports.join("\n")}
+
+export const routes = [
+  ${manifestEntries.join(",\n  ")}
+];
+
+${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.stringify(layoutPath)};\nexport const layout = { filePath: ${JSON.stringify(layoutPath)}, load: () => LayoutMod };` : "export const layout = null;"}
+`;
+    await Bun.write(manifestPath, manifestSource);
+
+    // Node stubs for browser build (so server-only code like context.ts doesn't crash)
+    const nodeStubPlugin: import("bun").BunPlugin = {
+      name: "node-stubs",
+      setup(build) {
+        build.onResolve(
+          {
+            filter:
+              /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$/,
+          },
+          (args) => {
+            if (args.path.includes("async_hooks")) {
+              return { path: join(pkgCoreDir, "src/stubs/async-hooks.ts") };
+            }
+            return { path: join(pkgCoreDir, "src/stubs/node.ts") };
+          },
+        );
+      },
+    };
+
+    console.log(kleur.dim(`Compiling ${entrypoints.length} entrypoints to ${outDir}...`));
+
+    const routeTimings = new Map<string, number>();
+
+    // Fast compiler plugin for Bun (temporary version for build that captures timings)
+    const buildCompilerPlugin: import("bun").BunPlugin = {
+      name: "fast-compiler-build",
+      setup(build) {
+        build.onLoad({ filter: /\.tsx$/ }, async (args: { path: string }) => {
+          const tStart = performance.now();
+          const source = await Bun.file(args.path).text();
+          try {
+            const { transform } = await import("../../compiler/src/index");
+            const { code } = transform(args.path, source);
+            routeTimings.set(args.path, performance.now() - tStart);
+            return { contents: code, loader: "tsx" };
+          } catch {
+            return { contents: source, loader: "tsx" };
+          }
+        });
+      },
+    };
+
+    // CSS plugin for processing Tailwind with PostCSS during build
+    const cssPlugin: import("bun").BunPlugin = {
+      name: "fast-css-plugin",
+      setup(build) {
+        build.onLoad({ filter: /\.css$/ }, async (args) => {
+          const contents = await processCSS(args.path, projectPath);
+          return { contents, loader: "css" };
+        });
+      },
+    };
+
+    const buildStartTime = performance.now();
+
+    const buildResult = await Bun.build({
+      entrypoints,
+      outdir: pathResolve(outDir, "client"),
+      target: "browser",
+      format: "esm",
+      splitting: true,
+      minify: true,
+      plugins: [nodeStubPlugin, monorepoStubPlugin, buildCompilerPlugin, cssPlugin],
+    });
+
+    const duration = Math.round(performance.now() - buildStartTime);
+
+    if (!buildResult.success) {
+      console.error(kleur.red(`Build failed after ${duration}ms:`));
+      for (const log of buildResult.logs) console.error(log.message);
+      process.exit(1);
+    } else {
+      console.log(kleur.green(`✅ Build complete in ${duration}ms! Assets saved to ${outDir}\n`));
+
+      console.log(kleur.bold("Pages compiled:"));
+      for (const r of routes) {
+        const tCompile = routeTimings.get(r.filePath) || 0;
+        console.log(
+          kleur.dim(`  [200] GET ${r.path.padEnd(25, " ")} — `) +
+            kleur.cyan(`Compile: ${Math.round(tCompile)}ms`),
+        );
+      }
+      console.log("");
+    }
+
+    // Check for --compile flag to generate standalone binary
+    const isCompile = positionals.includes("--compile") || process.argv.includes("--compile");
+    if (isCompile) {
+      console.log(kleur.yellow("📦 Compiling standalone binary..."));
+
+      const binaryEntry = pathResolve(projectPath, "server-entry.ts");
+      const setupEntry = pathResolve(projectPath, "setup.ts");
+      const setupSource = `
+import * as manifest from ${JSON.stringify(manifestPath)};
+(globalThis as any).__FAST_MANIFEST__ = manifest;
+process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
+console.log("[binary] argv spoofed");
+`;
+      await Bun.write(setupEntry, setupSource);
+
+      const cliPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
+      const entrySource = [
+        "// Fast Standalone Binary Entrypoint",
+        `import ${JSON.stringify(setupEntry)};`,
+        `import { _isFastCLI } from ${JSON.stringify(cliPath)};`,
+        'console.log("⚡ Fast Standalone Server Starting...");',
+        "if (_isFastCLI) {",
+        "  // CLI side effects run on import",
+        "}",
+      ].join("\n");
+
+      await Bun.write(binaryEntry, entrySource);
+
+      const { execSync } = await import("node:child_process");
+      console.log(kleur.dim("Bundling executable... This may take a few seconds."));
+
+      try {
+        const binOutPath = pathResolve(outDir, "bin", "server-entry");
+
+        // 1. First, create a single self-contained bundle for the server entry
+        const bundledResult = await Bun.build({
+          entrypoints: [binaryEntry],
+          target: "bun",
+          packages: "bundle",
+          minify: true,
+          plugins: [monorepoStubPlugin, fastCompilerPlugin],
+        });
+
+        if (bundledResult.success) {
+          const bundledFile = pathResolve(outDir, "server-entry-bundled.js");
+          await Bun.write(bundledFile, bundledResult.outputs[0]);
+
+          // 2. Compile that single file into the binary
+          execSync(`bun build ${bundledFile} --compile --outfile ${binOutPath}`, {
+            stdio: "inherit",
+          });
+          console.log(kleur.green(`✅ Standalone binary generated at ${binOutPath}`));
+
+          // Cleanup temp entries
+          const { unlinkSync } = await import("node:fs");
+          unlinkSync(binaryEntry);
+          unlinkSync(setupEntry);
+          // Keep bundled file for inspection
+          // unlinkSync(bundledFile);
+        } else {
+          console.error(kleur.red("Bundling before compilation failed:"));
+          for (const log of bundledResult.logs) console.error(log.message);
+        }
+      } catch (err) {
+        console.error(kleur.red("Binary compilation failed."), err);
+      }
+    }
+
     break;
+  }
   // -----------------------------------------------------------------------
   // fast db:push / db:migrate / db:rollback / db:seed / db:studio
   // -----------------------------------------------------------------------

@@ -56,7 +56,8 @@ describe("compiler event routing — lifecycle vs delegation differentiation", (
     const src = `function Foo() { return <div onCustomThing={handler} />; }`;
     const { code } = transform("test.tsx", src);
     expect(code).toContain('registerEvent(__el, "customthing", handler)');
-    expect(code).not.toContain("registerLifecycle");
+    // Check for the call pattern, ignoring the auto-injected import
+    expect(code).not.toContain("registerLifecycle(__el");
   });
 
   it("hasEventRouting is true when event props exist", () => {

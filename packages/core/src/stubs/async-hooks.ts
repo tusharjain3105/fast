@@ -17,5 +17,3 @@ export class AsyncLocalStorage<T> {
     return this._store;
   }
 }
-
-export default { AsyncLocalStorage };

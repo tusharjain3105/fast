@@ -764,16 +764,37 @@ export function transform(filename: string, source: string): TransformResult {
     );
   }
 
-  // Auto-inject 'import { compute } from "@fast/core"' when the compiler added
-  // compute() wraps and the import is not already present in the source.
-  // This ensures the symbol is always in scope regardless of which pipeline
-  // serves the file (browser dev server, SSR import, etc.).
-  if (hasComputeWraps) {
-    const alreadyImported = /\bimport\b[\s\S]*?\bcompute\b[\s\S]*?from\s*['"]@fast\/core['"]/.test(
-      source,
-    );
-    if (!alreadyImported) {
-      s.prepend('import { compute } from "@fast/core";\n');
+  // Auto-inject 'import { compute, registerEvent, ... } from "@fast/core"' when the
+  // compiler added wraps and the import is not already present in the source.
+  if (hasComputeWraps || hasEventRouting) {
+    const symbols = [];
+    if (hasComputeWraps) symbols.push("compute");
+    if (hasEventRouting) {
+      symbols.push("registerEvent", "registerLifecycle");
+      // Also inject used synthetic event functions
+      for (const fnName of SYNTHETIC_EVENT_NAMES.values()) {
+        if (s.toString().includes(`${fnName}(`)) {
+          symbols.push(fnName);
+        }
+      }
+    }
+
+    // Filter out symbols already imported from @fast/core
+    const existingImportMatch = source.match(/import\s*{([\s\S]*?)}\s*from\s*['"]@fast\/core['"]/);
+    let symbolsToInject = symbols;
+
+    if (existingImportMatch) {
+      const existingSymbols = existingImportMatch[1].split(",").map((sym) => sym.trim());
+      symbolsToInject = symbols.filter((sym) => !existingSymbols.includes(sym));
+
+      if (symbolsToInject.length > 0) {
+        // Append to existing import
+        const lastSymbolIndex = existingImportMatch.index! + existingImportMatch[0].indexOf("}");
+        s.appendLeft(lastSymbolIndex, `, ${symbolsToInject.join(", ")}`);
+      }
+    } else {
+      // Create new import
+      s.prepend(`import { ${symbolsToInject.join(", ")} } from "@fast/core";\n`);
     }
   }
 
