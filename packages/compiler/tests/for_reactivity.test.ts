@@ -1,4 +1,4 @@
-import { expect, test, describe } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { transform } from "../src/index";
 
 describe("Compiler — For loop reactivity", () => {
@@ -15,6 +15,6 @@ describe("Compiler — For loop reactivity", () => {
     `;
     const result = transform("test.tsx", source);
     // This is WHAT IT SHOULD DO:
-    expect(result.code).toContain('checked={compute(() => todo.done)}');
+    expect(result.code).toContain("checked={compute(() => todo.done)}");
   });
 });

@@ -1,4 +1,4 @@
-import { expect, test, describe } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { transform } from "../src/index";
 
 describe("Todo Example — style reactivity", () => {
@@ -18,7 +18,7 @@ describe("Todo Example — style reactivity", () => {
       );
     `;
     const result = transform("test.tsx", source);
-    expect(result.code).toContain('style={compute(() => ({');
+    expect(result.code).toContain("style={compute(() => ({");
     expect(result.hasComputeWraps).toBe(true);
   });
 });

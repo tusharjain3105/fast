@@ -77,7 +77,9 @@ function containsValueAccess(node: Expression): boolean {
 
     case "ArrayExpression": {
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
-      return (node as any).elements.some((e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e));
+      return (node as any).elements.some(
+        (e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e),
+      );
     }
 
     case "ObjectExpression": {
@@ -260,7 +262,10 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
 
     case "ArrayExpression": {
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
-      return (node as any).elements.some((e: any) => e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids));
+      return (node as any).elements.some(
+        (e: any) =>
+          e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids),
+      );
     }
 
     case "ObjectExpression": {
@@ -330,7 +335,9 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
 
     case "ArrayExpression": {
       // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
-      return (node as any).elements.some((e: any) => e && containsStoreAccess(e.type === "SpreadElement" ? e.argument : e, storeIds));
+      return (node as any).elements.some(
+        (e: any) => e && containsStoreAccess(e.type === "SpreadElement" ? e.argument : e, storeIds),
+      );
     }
 
     case "ObjectExpression": {

@@ -4,6 +4,7 @@ import type { CookieAPI } from "./cookie";
 export interface FastServerContext {
   cookies: CookieAPI;
   headers: Record<string, string>;
+  styles: Set<string>;
   session: unknown;
   user: unknown;
   locale: string;

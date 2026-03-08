@@ -76,6 +76,7 @@ type RenderOptions = {
   user?: unknown;
   locale?: string;
   request?: Request;
+  styles?: Set<string>;
 };
 
 function normalizeCookies(input?: CookiesInput): CookieAPI {
@@ -120,6 +121,7 @@ export async function renderToString(
   const context: FastServerContext = {
     cookies: normalizeCookies(ctx?.cookies),
     headers: ctx?.headers ?? {},
+    styles: ctx?.styles ?? new Set<string>(),
     session: ctx?.session ?? null,
     user: ctx?.user ?? null,
     locale: ctx?.locale ?? "en",

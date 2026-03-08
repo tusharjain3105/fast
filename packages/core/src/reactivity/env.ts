@@ -89,7 +89,10 @@ export function _nextEventId(events?: EventBinding[], props?: PropBinding[]): st
   return id;
 }
 
-export function _getEventHandlerMap(): Record<string, { events: EventBinding[]; props: PropBinding[] }> {
+export function _getEventHandlerMap(): Record<
+  string,
+  { events: EventBinding[]; props: PropBinding[] }
+> {
   return _eventHandlerMap;
 }
 

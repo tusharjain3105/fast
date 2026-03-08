@@ -272,7 +272,7 @@ export default function TodoExample() {
                 </div>
               )}
             </For>
-          </div>  
+          </div>
 
           {/* Stats */}
           <div

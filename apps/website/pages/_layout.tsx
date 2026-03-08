@@ -420,10 +420,7 @@ export default function RootLayout({ children }: { children?: Node }) {
       </nav>
 
       {/* ---- Search Modal (style-toggled) ---- */}
-      <div
-        style={searchOverlayStyle.value}
-        onActivate={closeSearch}
-      >
+      <div style={searchOverlayStyle.value} onActivate={closeSearch}>
         <div
           style={{
             height: "fit-content",
@@ -518,10 +515,7 @@ export default function RootLayout({ children }: { children?: Node }) {
       </div>
 
       {/* ---- Global keyboard handler ---- */}
-      <div
-        style={{ display: "none" }}
-        onMount={handleKeyboard}
-      />
+      <div style={{ display: "none" }} onMount={handleKeyboard} />
 
       {/* ---- Page content ---- */}
       <main>{children}</main>

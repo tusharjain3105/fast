@@ -103,6 +103,8 @@ describe("compiler event routing — lifecycle vs delegation differentiation", (
     }`;
     const { code } = transform("test.tsx", src);
     // Should be wrapped in {} because it's a direct child following a comment (})
-    expect(code).toContain('{((__el) => (registerEvent(__el, "click", handleClick), __el))(<button >Sign In</button>)}');
+    expect(code).toContain(
+      '{((__el) => (registerEvent(__el, "click", handleClick), __el))(<button >Sign In</button>)}',
+    );
   });
 });

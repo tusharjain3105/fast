@@ -1,4 +1,4 @@
-import { expect, test, describe } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { transform } from "../src/index";
 
 describe("TDD — event handlers and reactivity", () => {
@@ -10,8 +10,8 @@ describe("TDD — event handlers and reactivity", () => {
     const result = transform("test.tsx", source);
     // console.log(result.code);
     // It should be wrapped in IIFE for event routing, but NOT compute()
-    expect(result.code).not.toContain('compute(');
-    expect(result.code).toContain('count.value++');
+    expect(result.code).not.toContain("compute(");
+    expect(result.code).toContain("count.value++");
   });
 
   test("does NOT wrap onInput handler in compute() even if it has bare signal", () => {
@@ -20,6 +20,6 @@ describe("TDD — event handlers and reactivity", () => {
       const el = <input onInput={(e) => name.value = e.target.value} />;
     `;
     const result = transform("test.tsx", source);
-    expect(result.code).not.toContain('onInput={compute(');
+    expect(result.code).not.toContain("onInput={compute(");
   });
 });

@@ -1,11 +1,12 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
 if (typeof document === "undefined") GlobalRegistrator.register();
 
-import { expect, test, describe, beforeEach } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { h } from "../../src/dom/h";
-import { state } from "../../src/reactivity/state";
 import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
+import { state } from "../../src/reactivity/state";
 
 describe("Client-side reactive props", () => {
   beforeEach(() => {
@@ -15,14 +16,14 @@ describe("Client-side reactive props", () => {
 
   test("updates style object when internal signal changes", () => {
     const active = state(false);
-    
+
     // Simulating what the compiler produces
     const el = h("div", {
       id: "test-el",
       style: compute(() => ({
         color: active.value ? "red" : "blue",
-        background: active.value ? "yellow" : "green"
-      }))
+        background: active.value ? "yellow" : "green",
+      })),
     }) as HTMLElement;
 
     document.getElementById("root")!.appendChild(el);
@@ -33,7 +34,7 @@ describe("Client-side reactive props", () => {
 
     // Change signal
     active.value = true;
-    
+
     // Verify update
     expect(el.style.color).toBe("red");
     expect(el.style.background).toBe("yellow");
@@ -47,7 +48,7 @@ describe("Client-side reactive props", () => {
   test("renders reactive style string", () => {
     const color = state("red");
     const el = h("div", {
-      style: compute(() => `color: ${color.value}`)
+      style: compute(() => `color: ${color.value}`),
     }) as HTMLElement;
 
     expect(el.style.color).toBe("red");

@@ -1,6 +1,6 @@
 import { _ssrStringMode, isSSR } from "../reactivity/env";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
-import { _getNodeKey, SafeHtml, escapeHtml } from "./h";
+import { _getNodeKey, escapeHtml, SafeHtml } from "./h";
 
 // ---------------------------------------------------------------------------
 // Reactive duck-type — matches both State<T> and Computed<T>.

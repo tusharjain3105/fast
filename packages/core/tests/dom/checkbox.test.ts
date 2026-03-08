@@ -1,11 +1,12 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
 if (typeof document === "undefined") GlobalRegistrator.register();
 
-import { expect, test, describe, beforeEach } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { h } from "../../src/dom/h";
-import { state } from "../../src/reactivity/state";
 import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
+import { state } from "../../src/reactivity/state";
 
 describe("Checkbox reactivity", () => {
   beforeEach(() => {
@@ -15,10 +16,10 @@ describe("Checkbox reactivity", () => {
 
   test("updates checked property when signal changes", () => {
     const done = state(false);
-    
+
     const el = h("input", {
       type: "checkbox",
-      checked: compute(() => done.value)
+      checked: compute(() => done.value),
     }) as HTMLInputElement;
 
     document.getElementById("root")!.appendChild(el);
@@ -33,7 +34,7 @@ describe("Checkbox reactivity", () => {
     // Manually uncheck
     el.click(); // Should toggle to false
     expect(el.checked).toBe(false);
-    
+
     // Changing signal should still work
     done.value = false; // already false visually
     done.value = true;

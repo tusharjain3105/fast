@@ -379,6 +379,47 @@ export default function Page() {
     // Cache for static-mode pages. Keyed by route pathname.
     // Cleared on every HMR event so edits always produce fresh HTML.
     const _staticCache = new Map<string, string>();
+    const npmCache = new Map<string, string>();
+    const cssCache = new Map<string, string>();
+
+    async function processCSS(filePath: string): Promise<string> {
+      try {
+        const file = Bun.file(filePath);
+        if (!(await file.exists())) return "";
+        let css = await file.text();
+
+        // Optional PostCSS/Tailwind processing
+        if (css.includes('@import "tailwindcss"') || css.includes("@tailwind")) {
+          const cached = cssCache.get(filePath);
+          if (cached) {
+            css = cached;
+          } else {
+            try {
+              // Resolve PostCSS and Tailwind relative to the project being served
+              const postcssPath = Bun.resolveSync("postcss", projectPath);
+              const tailwindPath = Bun.resolveSync("@tailwindcss/postcss", projectPath);
+
+              const postcss = (await import(postcssPath)).default;
+              const tailwind = (await import(tailwindPath)).default;
+              const result = await postcss([tailwind]).process(css, { from: filePath });
+              css = result.css;
+              cssCache.set(filePath, css);
+            } catch {
+              // Fallback to raw CSS if tools are missing
+              console.warn(
+                kleur.yellow(
+                  `[css] Tailwind detected but postcss/@tailwindcss/postcss not found in ${projectPath}. Serving raw CSS.`,
+                ),
+              );
+            }
+          }
+        }
+        return css;
+      } catch (e) {
+        console.error(kleur.red(`[css] Failed to process CSS ${filePath}: ${e}`));
+        return "";
+      }
+    }
 
     const server = Bun.serve({
       port,
@@ -487,10 +528,8 @@ export default function Page() {
           });
         }
 
-        // In-memory cache for built NPM modules
-        const npmCache = new Map<string, string>();
-        // In-memory cache for processed CSS
-        const cssCache = new Map<string, string>();
+        // In-memory cache for built NPM modules (moved to dev scope)
+        // In-memory cache for processed CSS (moved to dev scope)
 
         // Serve CSS files and CSS imports
         if (
@@ -503,34 +542,7 @@ export default function Page() {
           try {
             const file = Bun.file(filePath);
             if (await file.exists()) {
-              let css = await file.text();
-
-              // Optional PostCSS/Tailwind processing
-              if (css.includes('@import "tailwindcss"') || css.includes("@tailwind")) {
-                const cached = cssCache.get(filePath);
-                if (cached) {
-                  css = cached;
-                } else {
-                  try {
-                    // Resolve PostCSS and Tailwind relative to the project being served
-                    const postcssPath = Bun.resolveSync("postcss", projectPath);
-                    const tailwindPath = Bun.resolveSync("@tailwindcss/postcss", projectPath);
-
-                    const postcss = (await import(postcssPath)).default;
-                    const tailwind = (await import(tailwindPath)).default;
-                    const result = await postcss([tailwind]).process(css, { from: filePath });
-                    css = result.css;
-                    cssCache.set(filePath, css);
-                  } catch {
-                    // Fallback to raw CSS if tools are missing
-                    console.warn(
-                      kleur.yellow(
-                        `[css] Tailwind detected but postcss/@tailwindcss/postcss not found in ${projectPath}. Serving raw CSS.`,
-                      ),
-                    );
-                  }
-                }
-              }
+              const css = await processCSS(filePath);
 
               if (isImport) {
                 // Return as JS module that injects CSS
@@ -708,6 +720,7 @@ export default undefined;
             // In development mode inside the monorepo, we must help Bun resolve '@fast/core'
             // because apps are in a subfolder and node_modules are at the root.
             const { plugin } = await import("bun");
+            const { Fast } = await import(join(pkgCoreDir, "src/server/context"));
             plugin({
               name: "monorepo-resolver",
               setup(build) {
@@ -719,38 +732,44 @@ export default undefined;
                   const subpath = args.path.replace(/^@fast\/compiler/, "");
                   return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
                 });
+                // Collect CSS imports during SSR
+                build.onLoad({ filter: /\.css$/ }, (args) => {
+                  if (Fast.server) {
+                    Fast.server.styles.add(args.path);
+                  }
+                  return { contents: "export default {};", loader: "js" };
+                });
               },
             });
 
-            const module = await import(`${route.filePath}?update=${Date.now()}`);
-            const Page = module.default;
-            if (!Page) {
-              return new Response("Page component must be a default export", { status: 500 });
-            }
-
-            // Read the page's declared render mode; default to "ssr".
-            const pageRenderMode =
-              (module.renderMode as "static" | "ppr" | "isr" | "ssr" | undefined) ?? "ssr";
+            // Metadata import (cached)
+            const metaModule = await import(route.filePath);
+            const pageRenderMode = metaModule.renderMode || "ssr";
+            const patchDelay = metaModule.pprPatchDelay || 0;
+            const revalidate = metaModule.revalidate || 60;
 
             const routeParams = match?.params || {};
-            let renderFactory: () => Node | Promise<Node>;
-            if (hasLayout) {
-              const layoutModule = await import(`${layoutPath}?update=${Date.now()}`);
-              const Layout = layoutModule.default;
-              renderFactory = () => Layout({ children: Page(routeParams) });
-            } else {
-              renderFactory = () => Page(routeParams);
-            }
+            const renderFactory = async () => {
+              const module = await import(`${route.filePath}?update=${Date.now()}`);
+              const Page = module.default;
+              if (!Page) throw new Error("Default export missing in page");
 
-            const patchDelay = typeof module.pprPatchDelay === "number" ? module.pprPatchDelay : 0;
-            const revalidate = typeof module.revalidate === "number" ? module.revalidate : 60;
+              if (hasLayout) {
+                const layoutModule = await import(`${layoutPath}?update=${Date.now()}`);
+                const Layout = layoutModule.default;
+                return Layout({ children: Page(routeParams) });
+              }
+              return Page(routeParams);
+            };
 
+            const collectedStyles = new Set<string>();
             const { content: ssrContent } = await renderForMode(
               renderFactory,
               pageRenderMode,
               _staticCache,
               url.pathname,
               pkgCoreDir,
+              collectedStyles,
               patchDelay,
               revalidate,
             );
@@ -836,12 +855,21 @@ export default undefined;
         console.log("⚡ Fast: SPA mounted!");
     </script>`;
 
+            // Process all CSS files collected during SSR
+            const stylePromises = Array.from(collectedStyles).map((path) => processCSS(path));
+            const contents = await Promise.all(stylePromises);
+            const ssrStyles = contents
+              .filter(Boolean)
+              .map((css) => `<style data-ssr-style>${css}</style>`)
+              .join("\n");
+
             const html = `
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
     <title>Fast App</title>
+    ${ssrStyles}
     <style>
       a.active { color: #fbbf24 !important; }
     </style>

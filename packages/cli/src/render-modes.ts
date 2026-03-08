@@ -32,6 +32,8 @@ export async function renderForMode(
   staticCache: Map<string, string>,
   cacheKey: string,
   pkgCoreDir: string, // Pass pkgCoreDir from the main CLI entry
+  // Optional styles Set for collection during SSR
+  collectedStyles?: Set<string>,
   // Optional ms delay before hole patching. Only honoured in PPR mode.
   patchDelay = 0,
   // Revalidation window in seconds. Only honoured in ISR mode.
@@ -44,7 +46,7 @@ export async function renderForMode(
     if (cached !== undefined) {
       return { content: cached, fromCache: true };
     }
-    const html = await renderToString(factory);
+    const html = await renderToString(factory, { styles: collectedStyles });
     staticCache.set(cacheKey, html);
     return { content: html, fromCache: false };
   }
@@ -56,7 +58,7 @@ export async function renderForMode(
     let shell = staticCache.get(shellKey);
     if (shell === undefined) {
       const { renderPPRShell } = await import(join(pkgCoreDir, "src/ssr/ppr"));
-      shell = await renderPPRShell(factory);
+      shell = await renderPPRShell(factory, { styles: collectedStyles });
       staticCache.set(shellKey, shell as string);
     }
 
@@ -77,14 +79,14 @@ export async function renderForMode(
   if (mode === "isr") {
     const { handleISRRequest } = await import(join(pkgCoreDir, "src/ssr/isr"));
     const { html, cacheStatus } = await handleISRRequest(cacheKey, revalidate, () =>
-      renderToString(factory),
+      renderToString(factory, { styles: collectedStyles }),
     );
     // "miss" = first render (fresh). "hit" and "stale" both serve cached HTML.
     return { content: html, fromCache: cacheStatus !== "miss" };
   }
 
   // SSR: fresh render on every call.
-  const html = await renderToString(factory);
+  const html = await renderToString(factory, { styles: collectedStyles });
   return { content: html, fromCache: false };
 }
 

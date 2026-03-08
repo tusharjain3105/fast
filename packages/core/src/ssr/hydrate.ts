@@ -179,7 +179,7 @@ export function hydrateApp(Page: FastComponent): void {
 
       function applyReactiveProp(v: unknown): void {
         const key = propName;
-        // The tag name is not directly available here in the loop, but we can 
+        // The tag name is not directly available here in the loop, but we can
         // infer it from the element for value-property special casing.
         const tagName = el instanceof Element ? el.tagName.toLowerCase() : "";
 
@@ -207,7 +207,8 @@ export function hydrateApp(Page: FastComponent): void {
           key === "checked" ||
           key === "disabled" ||
           key === "readonly" ||
-          (key === "value" && (tagName === "input" || tagName === "textarea" || tagName === "select"))
+          (key === "value" &&
+            (tagName === "input" || tagName === "textarea" || tagName === "select"))
         ) {
           (el as any)[key] = v;
         } else if (v == null) {
