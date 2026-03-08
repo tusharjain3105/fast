@@ -1,5 +1,41 @@
 import { compute, state } from "@fast/core";
 
+const SOLID_CODE = `import { createSignal, createResource, Show, For } from "solid-js";
+
+function SearchPage() {
+  const [searchTerm, setSearchTerm] = createSignal("");
+
+  // createResource auto-refetches when searchTerm() changes
+  const [results] = createResource(searchTerm, async (q) => {
+    if (!q) return [];
+    return fetch(\`/api/search?q=\${q}\`)
+      .then(r => r.json());
+  });
+
+  return (
+    <div>
+      <input
+        onInput={(e) => setSearchTerm(e.target.value)}
+        placeholder="Search..."
+      />
+
+      <Show when={results.loading}>
+        <Spinner />
+      </Show>
+
+      <Show when={!results.loading && results()?.length > 0}>
+        <For each={results()}>
+          {(item) => <ResultCard item={item} />}
+        </For>
+      </Show>
+
+      <Show when={results.error}>
+        <p>Error: {results.error?.message}</p>
+      </Show>
+    </div>
+  );
+}`;
+
 const SOURCE_CODE = `import { query, state } from "fast";
 
 function SearchPage() {
@@ -381,6 +417,163 @@ export default function SearchExample() {
           >
             {SOURCE_CODE}
           </pre>
+        </div>
+      </div>
+
+      {/* ---- Fast vs SolidStart ---- */}
+      <div style={{ marginTop: "2rem" }}>
+        <div
+          style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", marginBottom: "1rem" }}
+        >
+          <h2
+            style={{
+              fontSize: "1.25rem",
+              fontWeight: 700,
+              color: "#f1f5f9",
+              margin: 0,
+              letterSpacing: "-0.025em",
+            }}
+          >
+            Fast vs SolidStart
+          </h2>
+          <span style={{ fontSize: "0.8125rem", color: "#64748b" }}>
+            query() vs createResource()
+          </span>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid #1e293b",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#94a3b8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                SolidStart
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                search.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOLID_CODE}
+            </pre>
+          </div>
+
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid rgba(56,189,248,0.2)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid rgba(56,189,248,0.15)",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#38bdf8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Fast
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                search.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOURCE_CODE}
+            </pre>
+          </div>
+        </div>
+
+        <div
+          style={{
+            marginTop: "1rem",
+            padding: "1rem 1.25rem",
+            borderRadius: "0.75rem",
+            background: "#0f172a",
+            border: "1px solid #1e293b",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: "1rem",
+            fontSize: "0.8125rem",
+          }}
+        >
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Async primitive
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: createResource(source, fn)</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: query(fn)</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Read result
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: results() — accessor fn</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: results.data — property</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Debounce
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: manual setTimeout</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: onDebouncedChange:300</code>
+          </div>
         </div>
       </div>
     </div>

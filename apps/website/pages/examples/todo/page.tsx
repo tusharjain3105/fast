@@ -1,5 +1,55 @@
 import { compute, For, state, store } from "@fast/core";
 
+const SOLID_CODE = `import { createSignal, createMemo, For } from "solid-js";
+import { createStore, produce } from "solid-js/store";
+
+function TodoApp() {
+  const [todos, setTodos] = createStore([
+    { id: 1, text: "Learn SolidStart", done: true },
+    { id: 2, text: "Build something", done: false },
+  ]);
+  const [filter, setFilter] = createSignal("all");
+  let nextId = 3;
+
+  // Derived — plain function (createMemo would work too)
+  const filtered = createMemo(() => {
+    const f = filter();
+    if (f === "active") return todos.filter(t => !t.done);
+    if (f === "completed") return todos.filter(t => t.done);
+    return [...todos];
+  });
+
+  const remaining = createMemo(
+    () => todos.filter(t => !t.done).length
+  );
+
+  return (
+    <div>
+      <input onKeyDown={(e) => {
+        if (e.key === "Enter" && e.target.value) {
+          setTodos(todos.length, { id: nextId++, text: e.target.value, done: false });
+          e.target.value = "";
+        }
+      }} />
+      <For each={filtered()}>
+        {(todo) => (
+          <div>
+            <input type="checkbox" checked={todo.done}
+              onChange={() => setTodos(
+                t => t.id === todo.id, "done", d => !d
+              )} />
+            <span>{todo.text}</span>
+            <button onClick={() =>
+              setTodos(t => t.filter(i => i.id !== todo.id))
+            }>x</button>
+          </div>
+        )}
+      </For>
+      <p>{remaining()} items left</p>
+    </div>
+  );
+}`;
+
 const SOURCE_CODE = `import { state, store, compute } from "fast";
 
 function TodoApp() {
@@ -338,6 +388,163 @@ export default function TodoExample() {
           >
             {SOURCE_CODE}
           </pre>
+        </div>
+      </div>
+
+      {/* ---- Fast vs SolidStart ---- */}
+      <div style={{ marginTop: "2rem" }}>
+        <div
+          style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", marginBottom: "1rem" }}
+        >
+          <h2
+            style={{
+              fontSize: "1.25rem",
+              fontWeight: 700,
+              color: "#f1f5f9",
+              margin: 0,
+              letterSpacing: "-0.025em",
+            }}
+          >
+            Fast vs SolidStart
+          </h2>
+          <span style={{ fontSize: "0.8125rem", color: "#64748b" }}>
+            Proxy mutation vs setter functions
+          </span>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid #1e293b",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#94a3b8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                SolidStart
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                todo.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOLID_CODE}
+            </pre>
+          </div>
+
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid rgba(56,189,248,0.2)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid rgba(56,189,248,0.15)",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#38bdf8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Fast
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                todo.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOURCE_CODE}
+            </pre>
+          </div>
+        </div>
+
+        <div
+          style={{
+            marginTop: "1rem",
+            padding: "1rem 1.25rem",
+            borderRadius: "0.75rem",
+            background: "#0f172a",
+            border: "1px solid #1e293b",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: "1rem",
+            fontSize: "0.8125rem",
+          }}
+        >
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Mutate array
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: setTodos(...)</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: todos.push(...)</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Toggle property
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: setTodos(pred, "done", d =&gt; !d)</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: todo.done = !todo.done</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Store import
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: solid-js/store</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: built-in store()</code>
+          </div>
         </div>
       </div>
     </div>

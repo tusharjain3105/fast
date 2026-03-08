@@ -405,3 +405,48 @@ describe("compute() — nested compute()", () => {
     expect(outer.value).toBe(110); // (5*2) + 100
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 6: peek() — untracked read
+// ---------------------------------------------------------------------------
+describe("compute() — peek()", () => {
+  it("returns the current computed value", () => {
+    const s = state(5);
+    const c = compute(() => s.value * 2);
+    expect(c.peek()).toBe(10);
+  });
+
+  it("evaluates a stale compute without tracking", () => {
+    const s = state(1);
+    const c = compute(() => s.value * 3);
+    c.value; // prime
+    s.value = 4; // invalidate
+    expect(c.peek()).toBe(12);
+  });
+
+  it("does not register a tracking dependency on an outer compute", () => {
+    const s = state(1);
+    const inner = compute(() => s.value * 2);
+    let outerCalls = 0;
+
+    const outer = compute(() => {
+      outerCalls++;
+      // peek() should NOT make outer depend on inner
+      return inner.peek() + 100;
+    });
+
+    outer.value; // outerCalls=1
+    s.value = 5; // inner invalidated, but outer should NOT be notified
+    outer.value; // should still be cached — outerCalls=1
+
+    expect(outerCalls).toBe(1);
+  });
+
+  it("works in SSR mode", () => {
+    _setSSR(true);
+    const s = state(3);
+    const c = compute(() => s.value + 1);
+    expect(c.peek()).toBe(4);
+    _setSSR(false);
+  });
+});

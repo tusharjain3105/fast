@@ -4,6 +4,7 @@ import { isSSR } from "./env";
 
 export interface Computed<T> {
   readonly value: T;
+  peek(): T;
   subscribe(cb: (value: T) => void): () => void;
 }
 
@@ -111,6 +112,13 @@ export function compute<T>(getter: () => T): Computed<T> {
         if (effect !== null) effects.add(effect);
       }
 
+      if (_stale) evaluate();
+      return _cache;
+    },
+
+    // Read the current cached value without registering a tracking dependency.
+    // Still evaluates if stale, but does not subscribe the caller.
+    peek(): T {
       if (_stale) evaluate();
       return _cache;
     },

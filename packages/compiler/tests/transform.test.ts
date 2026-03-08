@@ -183,6 +183,18 @@ describe("transform() — wrap JSX conditionals in compute()", () => {
     expect(code).toContain("compute(() => ok ? <A /> : null)");
   });
 
+  it("wraps {cond ? 'A' : 'B'} in compute() even without JSX elements inside", () => {
+    const src = `function Foo() { return <div>{themeStore.dark ? "Light" : "Dark"}</div>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain('compute(() => themeStore.dark ? "Light" : "Dark")');
+  });
+
+  it("wraps {cond && 'A'} in compute() even without JSX elements inside", () => {
+    const src = `function Foo() { return <div>{flag && "A"}</div>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain('compute(() => flag && "A")');
+  });
+
   it("does NOT wrap bare JSX element in expression container", () => {
     // {<Show>...</Show>} — control flow component, no wrapping needed
     const src = `function Foo() { return <div>{<Show when={true}><p>hi</p></Show>}</div>; }`;

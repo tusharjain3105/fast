@@ -4,6 +4,7 @@ import { isSSR } from "./env";
 
 export interface State<T> {
   value: T;
+  peek(): T;
   subscribe(cb: (value: T) => void): () => void;
 }
 
@@ -51,6 +52,11 @@ export function state<T>(initial: T): State<T> {
           effects.add(effect);
         }
       }
+      return _value;
+    },
+
+    // Read the current value without registering a tracking dependency.
+    peek(): T {
       return _value;
     },
 

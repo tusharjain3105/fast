@@ -368,3 +368,46 @@ describe("unsubscribe", () => {
     }).not.toThrow();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 6: peek() — untracked read
+// ---------------------------------------------------------------------------
+describe("state() — peek()", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("returns the current value", () => {
+    const count = state(42);
+    expect(count.peek()).toBe(42);
+  });
+
+  it("reflects the latest written value", () => {
+    const count = state(0);
+    count.value = 10;
+    expect(count.peek()).toBe(10);
+  });
+
+  it("does not register a tracking dependency", () => {
+    const count = state(0);
+    let effectRuns = 0;
+
+    withTracking(
+      () => effectRuns++,
+      () => {
+        // peek() should NOT register the effect
+        count.peek();
+      },
+    );
+
+    count.value = 1;
+    // Effect should not have fired — peek() didn't track
+    expect(effectRuns).toBe(0);
+  });
+
+  it("works in SSR mode", () => {
+    _setSSR(true);
+    const count = state(99);
+    expect(count.peek()).toBe(99);
+    _setSSR(false);
+  });
+});

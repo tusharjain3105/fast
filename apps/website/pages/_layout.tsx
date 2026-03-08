@@ -1,5 +1,6 @@
 import { compute, state } from "@fast/core";
 import "./global.css";
+import { themeStore } from "./theme";
 
 // ---------------------------------------------------------------------------
 // Navigation & search data
@@ -173,6 +174,17 @@ export default function RootLayout({ children }: { children?: Node }) {
   const searchQuery = state("");
   const selectedIdx = state(0);
 
+  const rootStyle = compute(() => ({
+    minHeight: "100vh",
+    background: themeStore.dark ? "#020617" : "#f8fafc",
+    color: themeStore.dark ? "#e2e8f0" : "#0f172a",
+    fontFamily: "ui-sans-serif, system-ui, -apple-system, sans-serif",
+  }));
+
+  const navBg = compute(() => (themeStore.dark ? "rgba(2,6,23,0.8)" : "rgba(248,250,252,0.9)"));
+  const navLinkColor = compute(() => (themeStore.dark ? "#94a3b8" : "#475569"));
+  const logoColor = compute(() => (themeStore.dark ? "#ffffff" : "#0f172a"));
+
   const filteredResults = compute(() => {
     const q = searchQuery.value.toLowerCase().trim();
     if (!q) return SEARCH_ITEMS.slice(0, 8);
@@ -204,6 +216,10 @@ export default function RootLayout({ children }: { children?: Node }) {
 
   // Extract multi-statement handlers into named functions so the compiler
   // does not produce IIFE-wrapped JSX that breaks Bun's browser transpiler.
+  function toggleDark() {
+    themeStore.dark = !themeStore.dark;
+  }
+
   function openSearch() {
     searchOpen.value = true;
     searchQuery.value = "";
@@ -274,16 +290,12 @@ export default function RootLayout({ children }: { children?: Node }) {
   }
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        background: "#020617",
-        color: "#e2e8f0",
-        fontFamily: "ui-sans-serif, system-ui, -apple-system, sans-serif",
-      }}
-    >
+    <div style={rootStyle.value}>
       {/* ---- Navbar ---- */}
-      <nav class="sticky top-0 z-50 border-b border-slate-800/50 bg-slate-950/80 backdrop-blur-xl">
+      <nav
+        class="sticky top-0 z-50 border-b border-slate-800/50 backdrop-blur-xl"
+        style={{ background: navBg.value }}
+      >
         <div class="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           {/* Logo */}
           <a
@@ -293,7 +305,7 @@ export default function RootLayout({ children }: { children?: Node }) {
               alignItems: "center",
               gap: "0.5rem",
               fontWeight: 700,
-              color: "white",
+              color: logoColor.value,
               textDecoration: "none",
               fontSize: "1.125rem",
             }}
@@ -315,7 +327,7 @@ export default function RootLayout({ children }: { children?: Node }) {
                   borderRadius: "0.5rem",
                   fontSize: "0.875rem",
                   fontWeight: 500,
-                  color: "#94a3b8",
+                  color: navLinkColor.value,
                   transition: "color 0.15s",
                 }}
               >
@@ -326,6 +338,24 @@ export default function RootLayout({ children }: { children?: Node }) {
 
           {/* Right side */}
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            {/* Dark mode toggle */}
+            <button
+              type="button"
+              onClick={toggleDark}
+              style={{
+                padding: "0.375rem 0.625rem",
+                borderRadius: "0.5rem",
+                border: "1px solid rgba(51,65,85,0.5)",
+                background: "transparent",
+                color: navLinkColor.value,
+                fontSize: "0.75rem",
+                fontWeight: 500,
+                cursor: "pointer",
+              }}
+            >
+              {themeStore.dark ? "Light" : "Dark"}
+            </button>
+
             {/* Search button */}
             <button
               type="button"

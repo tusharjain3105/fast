@@ -100,28 +100,68 @@ function containsValueAccess(node: Expression): boolean {
   }
 }
 
-// Returns true for JSX conditionals: {cond && <El/>} or {cond ? <A/> : <B/>}.
-// Does NOT match bare JSX elements ({<Show/>}) — control flow components manage
-// their own reactivity and must not be wrapped.
-function hasConditionalJSX(node: Expression): boolean {
+// Returns true if the expression contains a ConditionalExpression or LogicalExpression.
+// We treat all ternaries and logical operators in JSX as reactive by default,
+// because they might depend on imported stores/states that the compiler cannot
+// statically analyze. Extraneous compute wraps for static conditionals are harmless.
+function containsConditionalOrLogical(node: Expression): boolean {
   switch (node.type) {
-    case "LogicalExpression": {
-      const right = (node as LogicalExpression).right as Expression;
+    case "LogicalExpression":
+    case "ConditionalExpression":
+      return true;
+
+    case "BinaryExpression": {
+      const b = node as BinaryExpression;
       return (
-        right.type === "JSXElement" || right.type === "JSXFragment" || hasConditionalJSX(right)
+        containsConditionalOrLogical(b.left as Expression) ||
+        containsConditionalOrLogical(b.right as Expression)
       );
     }
 
-    case "ConditionalExpression": {
-      const { consequent, alternate } = node as ConditionalExpression;
-      return (
-        consequent.type === "JSXElement" ||
-        consequent.type === "JSXFragment" ||
-        hasConditionalJSX(consequent as Expression) ||
-        alternate.type === "JSXElement" ||
-        alternate.type === "JSXFragment" ||
-        hasConditionalJSX(alternate as Expression)
+    case "TemplateLiteral":
+      return ((node as TemplateLiteral).expressions as Expression[]).some(
+        containsConditionalOrLogical,
       );
+
+    case "CallExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      const call = node as any;
+      return (
+        containsConditionalOrLogical(call.callee) ||
+        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        (call.arguments as any[]).some(
+          (a) => a.type !== "SpreadElement" && containsConditionalOrLogical(a),
+        )
+      );
+    }
+
+    case "UnaryExpression":
+    case "AwaitExpression":
+      return containsConditionalOrLogical((node as UnaryExpression).argument as Expression);
+
+    case "SequenceExpression":
+      return ((node as SequenceExpression).expressions as Expression[]).some(
+        containsConditionalOrLogical,
+      );
+
+    case "ArrayExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).elements.some(
+        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
+        (e: any) => e && containsConditionalOrLogical(e.type === "SpreadElement" ? e.argument : e),
+      );
+    }
+
+    case "ObjectExpression": {
+      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      return (node as any).properties.some((p: any) => {
+        if (p.type === "SpreadElement") return containsConditionalOrLogical(p.argument);
+        if (p.type === "Property") {
+          if (p.computed && containsConditionalOrLogical(p.key)) return true;
+          return containsConditionalOrLogical(p.value);
+        }
+        return false;
+      });
     }
 
     default:
@@ -692,11 +732,11 @@ export function transform(filename: string, source: string): TransformResult {
       if (isStaticLiteral(expr as Expression)) return;
 
       const hasDotValue = containsValueAccess(expr as Expression);
-      const hasCondJSX = hasConditionalJSX(expr as Expression);
+      const hasCondLogic = containsConditionalOrLogical(expr as Expression);
       const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
       const hasStoreAccess = containsStoreAccess(expr as Expression, storeIds);
 
-      if (!hasDotValue && !hasCondJSX && !hasBareReactive && !hasStoreAccess) return;
+      if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasStoreAccess) return;
 
       // Rewrite bare signal identifiers before wrapping — appends .value to
       // each occurrence that does not already have .value.

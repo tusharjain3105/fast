@@ -1,5 +1,61 @@
 import { compute, state } from "@fast/core";
 
+const SOLID_CODE = `// SolidStart has no built-in form() primitive.
+// You manually wire createSignal per field, or reach
+// for a third-party library like Modular Forms.
+import { createSignal } from "solid-js";
+
+function LoginForm() {
+  const [email, setEmail] = createSignal("");
+  const [password, setPassword] = createSignal("");
+  const [emailTouched, setEmailTouched] = createSignal(false);
+  const [passwordTouched, setPasswordTouched] = createSignal(false);
+  const [submitting, setSubmitting] = createSignal(false);
+
+  const emailError = () => {
+    if (!emailTouched()) return null;
+    if (!email()) return "Email is required";
+    if (!/^\\S+@\\S+\\.\\S+$/.test(email())) return "Invalid email";
+    return null;
+  };
+
+  const passwordError = () => {
+    if (!passwordTouched()) return null;
+    if (password().length < 8) return "Min 8 characters";
+    return null;
+  };
+
+  const isValid = () =>
+    /^\\S+@\\S+\\.\\S+$/.test(email()) && password().length >= 8;
+
+  const handleSubmit = async () => {
+    setSubmitting(true);
+    await fetch("/auth/sign-in", {
+      method: "POST",
+      body: JSON.stringify({ email: email(), password: password() }),
+    });
+    setSubmitting(false);
+  };
+
+  return (
+    <div>
+      <input type="email"
+        onInput={e => setEmail(e.target.value)}
+        onBlur={() => setEmailTouched(true)} />
+      <span>{emailError()}</span>
+
+      <input type="password"
+        onInput={e => setPassword(e.target.value)}
+        onBlur={() => setPasswordTouched(true)} />
+      <span>{passwordError()}</span>
+
+      <button disabled={!isValid() || submitting()} onClick={handleSubmit}>
+        {submitting() ? "Signing in..." : "Sign in"}
+      </button>
+    </div>
+  );
+}`;
+
 const SOURCE_CODE = `import { form } from "fast";
 
 const loginForm = form({
@@ -342,6 +398,163 @@ export default function FormExample() {
           >
             {SOURCE_CODE}
           </pre>
+        </div>
+      </div>
+
+      {/* ---- Fast vs SolidStart ---- */}
+      <div style={{ marginTop: "2rem" }}>
+        <div
+          style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", marginBottom: "1rem" }}
+        >
+          <h2
+            style={{
+              fontSize: "1.25rem",
+              fontWeight: 700,
+              color: "#f1f5f9",
+              margin: 0,
+              letterSpacing: "-0.025em",
+            }}
+          >
+            Fast vs SolidStart
+          </h2>
+          <span style={{ fontSize: "0.8125rem", color: "#64748b" }}>
+            Built-in form() vs manual signal wiring
+          </span>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid #1e293b",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#94a3b8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                SolidStart
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                form.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOLID_CODE}
+            </pre>
+          </div>
+
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid rgba(56,189,248,0.2)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid rgba(56,189,248,0.15)",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#38bdf8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Fast
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                form.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOURCE_CODE}
+            </pre>
+          </div>
+        </div>
+
+        <div
+          style={{
+            marginTop: "1rem",
+            padding: "1rem 1.25rem",
+            borderRadius: "0.75rem",
+            background: "#0f172a",
+            border: "1px solid #1e293b",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: "1rem",
+            fontSize: "0.8125rem",
+          }}
+        >
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Form primitive
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: none (DIY or library)</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: form() built-in</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Field binding
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: onInput + onBlur manually</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: bind={"{loginForm.email}"}</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Validation config
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: scattered across signals</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: colocated in form()</code>
+          </div>
         </div>
       </div>
     </div>

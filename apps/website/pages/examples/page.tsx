@@ -37,6 +37,30 @@ const EXAMPLES = [
     color: "#f472b6",
     description: "Toggle visibility, render dynamic lists, and multi-branch conditionals.",
   },
+  {
+    href: "/examples/fine-grained",
+    title: "Fine-Grained Reactivity",
+    primitives: "state() + compute()",
+    color: "#fb923c",
+    description:
+      "Random ID, timestamp, and render count frozen at mount — proves only signal-bound DOM nodes update.",
+  },
+  {
+    href: "/examples/independent-signals",
+    title: "Independent Signals",
+    primitives: "state() + compute()",
+    color: "#2dd4bf",
+    description:
+      "Three independent signals (temperature, city, unit). Changing one never touches DOM bound to another.",
+  },
+  {
+    href: "/examples/peek",
+    title: "peek()",
+    primitives: "state.peek() + compute.peek()",
+    color: "#fbbf24",
+    description:
+      "Read a signal without tracking it. Compare .value (tracked) vs .peek() (untracked) side-by-side with re-evaluation counters.",
+  },
 ];
 
 export default function ExamplesPage() {

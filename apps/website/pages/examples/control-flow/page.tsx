@@ -1,5 +1,34 @@
 import { state, store } from "@fast/core";
 
+const SOLID_CONTROL_FLOW = `// SolidStart ships the exact same control-flow elements.
+// The only syntactic difference is how you read signals.
+
+// Show — identical API
+<Show when={isLoggedIn()} fallback={<LoginButton />}>
+  <UserMenu />
+</Show>
+
+// For — identical API
+<For each={items()}>
+  {(item) => <Card item={item} />}
+</For>
+
+// Switch / Match — identical API
+<Switch>
+  <Match when={status() === "loading"}>
+    <Spinner />
+  </Match>
+  <Match when={status() === "success"}>
+    <SuccessIcon />
+  </Match>
+  <Match when={status() === "error"}>
+    <ErrorMessage />
+  </Match>
+</Switch>
+
+// The key difference: read signals by calling them — isLoggedIn()
+// Fast reads them via .value — isLoggedIn.value`;
+
 const SOURCE_SPECIAL = `// Show — Conditional Rendering
 <Show when={isLoggedIn.value} fallback={<LoginButton />}>
   <UserMenu />
@@ -858,6 +887,101 @@ export default function ControlFlowExample() {
             >
               {SOURCE_PLAIN}
             </pre>
+          </div>
+
+          {/* SolidStart comparison */}
+          <div style={{ marginTop: "0.5rem" }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "baseline",
+                gap: "0.75rem",
+                marginBottom: "0.75rem",
+              }}
+            >
+              <h2
+                style={{
+                  fontSize: "1.25rem",
+                  fontWeight: 700,
+                  color: "#f1f5f9",
+                  margin: 0,
+                  letterSpacing: "-0.025em",
+                }}
+              >
+                Fast vs SolidStart
+              </h2>
+              <span style={{ fontSize: "0.8125rem", color: "#64748b" }}>
+                Identical API, different signal syntax
+              </span>
+            </div>
+
+            <div
+              style={{
+                borderRadius: "0.75rem",
+                background: "#0f172a",
+                border: "1px solid rgba(56,189,248,0.15)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  padding: "0.625rem 1rem",
+                  borderBottom: "1px solid rgba(56,189,248,0.15)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: "0.6875rem",
+                    fontWeight: 600,
+                    color: "#94a3b8",
+                    textTransform: "uppercase",
+                    letterSpacing: "0.05em",
+                  }}
+                >
+                  SolidStart
+                </span>
+                <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                  control-flow.tsx
+                </span>
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "1rem",
+                  fontSize: "0.8125rem",
+                  fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                  color: "#94a3b8",
+                  lineHeight: 1.7,
+                  overflowX: "auto",
+                  whiteSpace: "pre",
+                }}
+              >
+                {SOLID_CONTROL_FLOW}
+              </pre>
+            </div>
+
+            <div
+              style={{
+                marginTop: "0.75rem",
+                padding: "1rem 1.25rem",
+                borderRadius: "0.75rem",
+                background: "#0f172a",
+                border: "1px solid #1e293b",
+                fontSize: "0.8125rem",
+              }}
+            >
+              <div style={{ color: "#34d399", fontWeight: 600, marginBottom: "0.5rem" }}>
+                SolidStart inspired Fast's control-flow elements directly
+              </div>
+              <div style={{ color: "#94a3b8", lineHeight: 1.7 }}>
+                {"<Show>, <For>, <Switch>, and <Match> are nearly identical between Fast and Solid. " +
+                  "The only syntactic difference is how signals are read: Solid uses getter functions " +
+                  "(isLoggedIn()) while Fast uses .value (isLoggedIn.value). Both avoid vDOM diffing " +
+                  "on conditional branches — only the matching subtree mounts or unmounts."}
+              </div>
+            </div>
           </div>
         </div>
       </div>

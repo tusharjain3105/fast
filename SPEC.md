@@ -1,25 +1,17 @@
-# Fast Documentation Web App Specification
+# Specification: Reactive Conditional and Logical Expressions
 
-## Overview
-The goal is to replace the current `docs-server.ts` with a fully-featured Documentation Web App built entirely on the `Fast` framework (`fast js`). This will showcase `Fast`'s SSR capabilities, file-based routing, and component architecture while providing a beautiful, modern interface for reading the framework's documentation.
+## Problem Statement
+Currently, top-level reactive expressions like `{count.value}` or `{state.foo}` are auto-wrapped in reactivity by the Fast compiler. However, complex expressions such as `ConditionalExpression` (ternary `A ? B : C`) or `LogicalExpression` (`A && B`, `A || B`) containing reactive variables inside JSX interpolations are not correctly identified as reactive if the outermost node isn't explicitly handled. This leads to them rendering once and never updating (e.g., `{themeStore.dark ? "Light" : "Dark"}`).
 
-## Core Requirements
-- **Location:** The app will reside in `apps/docs` and will be added to the monorepo's workspaces.
-- **Framework:** Must use `@fast/core` and the `Fast` development server (`@fast/cli`).
-- **Content:** Serve the existing `.mdx` documentation from the root `docs/` folder.
-- **Routing:** 
-  - File-based routing using `pages/` structure.
-  - A catch-all route `pages/[...slug]/page.tsx` to handle dynamic doc pages.
-  - Server-side fetching (`query()` or direct server code) to read markdown files and parse them using `marked` and `prismjs`.
-- **Layout:** A persistent sidebar (`pages/layout.tsx`) with dynamic navigation based on the directory structure of the `docs/` folder.
+## Requirements
+The Fast compiler must automatically detect when a JSX expression contains reactive identifiers or store accesses, even if they are nested inside ConditionalExpressions or LogicalExpressions, and wrap them appropriately so they update automatically.
 
-## User Interface Guidelines
-- Modern, fast, and responsive.
-- Matches the elegant UI presented in `docs-server.ts` but implemented as reusable TSX components (e.g., `<Sidebar>`, `<DocViewer>`, `<CodeBlock>`).
-- Dark mode primary theme suitable for developer documentation.
+## Scope
+1. Update AST traversal (`containsValueAccess`, `containsReactiveIdentifier`, `containsStoreAccess`) in `packages/compiler/src/index.ts` to correctly recurse into `ConditionalExpression` and `LogicalExpression`.
+2. Ensure the compiler transforms them correctly without manual `compute` wrapping by the user.
+3. Validate via TDD in `packages/compiler/tests/transform.test.ts`.
 
-## Technical Architecture
-1. **Monorepo Setup:** Add `"apps/*"` to `package.json` workspaces.
-2. **Scaffolding:** Emulate `examples/my-app` configuration in `apps/docs`.
-3. **Data Loading:** Use standard Node `fs/promises` in server-side components/routes to parse the docs tree.
-4. **Markdown Rendering:** Integrate `marked` and `prismjs` natively in the browser or render HTML on the server.
+## Deliverables
+- Comprehensive tests for ternaries and logical operators in JSX interpolations.
+- Updated `packages/compiler/src/index.ts` to fix the reactivity tracking.
+- Verified working example in `apps/website/pages/_layout.tsx`.

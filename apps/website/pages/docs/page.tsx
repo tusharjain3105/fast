@@ -1,4 +1,5 @@
 import { state } from "@fast/core";
+import { themeStore } from "../theme";
 
 // ---------------------------------------------------------------------------
 // Section definitions for sidebar navigation
@@ -37,11 +38,11 @@ function Code({ children }: { children: string }) {
         margin: "1rem 0",
         padding: "1rem 1.25rem",
         borderRadius: "0.5rem",
-        background: "#0f172a",
+        background: themeStore.dark ? "#0f172a" : "#ffffff",
         border: "1px solid #1e293b",
         fontSize: "0.8125rem",
         fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
-        color: "#94a3b8",
+        color: themeStore.dark ? "#94a3b8" : "#475569",
         lineHeight: 1.7,
         overflowX: "auto",
         whiteSpace: "pre",
@@ -58,8 +59,8 @@ function InlineCode({ children }: { children: string }) {
       style={{
         padding: "0.125rem 0.375rem",
         borderRadius: "0.25rem",
-        background: "rgba(56,189,248,0.1)",
-        color: "#7dd3fc",
+        background: themeStore.dark ? "rgba(56,189,248,0.1)" : "rgba(56,189,248,0.15)",
+        color: themeStore.dark ? "#7dd3fc" : "#0284c7",
         fontSize: "0.875em",
         fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
       }}
@@ -76,7 +77,7 @@ function SectionHeading({ id, children }: { id: string; children: string | strin
       style={{
         fontSize: "1.5rem",
         fontWeight: 700,
-        color: "#f1f5f9",
+        color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff",
         marginTop: "3rem",
         marginBottom: "1rem",
         paddingTop: "1rem",
@@ -91,7 +92,12 @@ function SectionHeading({ id, children }: { id: string; children: string | strin
 
 function Callout({ type, children }: { type: "info" | "tip" | "warn"; children: any }) {
   const colors = {
-    info: { bg: "rgba(56,189,248,0.06)", border: "#38bdf8", icon: "i", label: "Note" },
+    info: {
+      bg: "rgba(56,189,248,0.06)",
+      border: themeStore.dark ? "#38bdf8" : "#0ea5e9",
+      icon: "i",
+      label: "Note",
+    },
     tip: { bg: "rgba(52,211,153,0.06)", border: "#34d399", icon: "✓", label: "Tip" },
     warn: { bg: "rgba(251,191,36,0.06)", border: "#fbbf24", icon: "!", label: "Warning" },
   };
@@ -105,7 +111,7 @@ function Callout({ type, children }: { type: "info" | "tip" | "warn"; children: 
         borderLeft: `3px solid ${c.border}`,
         background: c.bg,
         fontSize: "0.875rem",
-        color: "#cbd5e1",
+        color: themeStore.dark ? "#cbd5e1" : "#334155",
         lineHeight: 1.6,
       }}
     >
@@ -127,7 +133,7 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
     >
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
         <thead>
-          <tr style={{ background: "#0f172a" }}>
+          <tr style={{ background: themeStore.dark ? "#0f172a" : "#ffffff" }}>
             <th
               style={{
                 textAlign: "left",
@@ -169,9 +175,11 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
               <td
                 style={{
                   padding: "0.625rem 1rem",
-                  color: "#7dd3fc",
+                  color: themeStore.dark ? "#7dd3fc" : "#0284c7",
                   fontFamily: "monospace",
-                  borderBottom: "1px solid rgba(30,41,59,0.5)",
+                  borderBottom: themeStore.dark
+                    ? "1px solid rgba(30,41,59,0.5)"
+                    : "1px solid rgba(226,232,240,0.8)",
                 }}
               >
                 {row.name}
@@ -181,7 +189,9 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
                   padding: "0.625rem 1rem",
                   color: "#a78bfa",
                   fontFamily: "monospace",
-                  borderBottom: "1px solid rgba(30,41,59,0.5)",
+                  borderBottom: themeStore.dark
+                    ? "1px solid rgba(30,41,59,0.5)"
+                    : "1px solid rgba(226,232,240,0.8)",
                 }}
               >
                 {row.type}
@@ -189,8 +199,10 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
               <td
                 style={{
                   padding: "0.625rem 1rem",
-                  color: "#94a3b8",
-                  borderBottom: "1px solid rgba(30,41,59,0.5)",
+                  color: themeStore.dark ? "#94a3b8" : "#475569",
+                  borderBottom: themeStore.dark
+                    ? "1px solid rgba(30,41,59,0.5)"
+                    : "1px solid rgba(226,232,240,0.8)",
                 }}
               >
                 {row.desc}
@@ -231,7 +243,9 @@ export default function DocsPage() {
           height: "calc(100vh - 7rem)",
           overflowY: "auto",
           paddingRight: "1rem",
-          borderRight: "1px solid rgba(30,41,59,0.5)",
+          borderRight: themeStore.dark
+            ? "1px solid rgba(30,41,59,0.5)"
+            : "1px solid rgba(226,232,240,0.8)",
         }}
       >
         <div style={{ marginBottom: "1.5rem" }}>
@@ -259,8 +273,20 @@ export default function DocsPage() {
                 padding: "0.375rem 0.75rem",
                 borderRadius: "0.375rem",
                 fontSize: "0.8125rem",
-                color: activeSection.value === s.id ? "#7dd3fc" : "#94a3b8",
-                background: activeSection.value === s.id ? "rgba(56,189,248,0.08)" : "transparent",
+                color:
+                  activeSection.value === s.id
+                    ? themeStore.dark
+                      ? "#7dd3fc"
+                      : "#0284c7"
+                    : themeStore.dark
+                      ? "#94a3b8"
+                      : "#475569",
+                background:
+                  activeSection.value === s.id
+                    ? themeStore.dark
+                      ? "rgba(56,189,248,0.08)"
+                      : "rgba(56,189,248,0.15)"
+                    : "transparent",
                 textDecoration: "none",
                 fontWeight: activeSection.value === s.id ? 500 : 400,
               }}
@@ -279,7 +305,7 @@ export default function DocsPage() {
             style={{
               fontSize: "2.25rem",
               fontWeight: 700,
-              color: "#f1f5f9",
+              color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff",
               letterSpacing: "-0.025em",
               margin: "0 0 0.75rem",
             }}
@@ -297,14 +323,30 @@ export default function DocsPage() {
 
         <SectionHeading id="overview">Overview</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast is a complete web framework built on Bun. Its core idea is{" "}
-          <strong style={{ color: "#f1f5f9" }}>fine-grained reactivity</strong> — your components
-          execute once, and only the specific DOM nodes that depend on changed data are updated.
-          There is no virtual DOM, no diffing pass, and no manual memoization.
+          <strong
+            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
+          >
+            fine-grained reactivity
+          </strong>{" "}
+          — your components execute once, and only the specific DOM nodes that depend on changed
+          data are updated. There is no virtual DOM, no diffing pass, and no manual memoization.
         </p>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Unlike frameworks that re-run your component function on every state change, Fast compiles
           your JSX into direct DOM operations wired to reactive signals. The result is predictable
           performance that does not degrade as your component tree grows.
@@ -340,7 +382,7 @@ export default function DocsPage() {
               style={{
                 padding: "1rem",
                 borderRadius: "0.5rem",
-                background: "#0f172a",
+                background: themeStore.dark ? "#0f172a" : "#ffffff",
                 border: "1px solid #1e293b",
               }}
             >
@@ -349,12 +391,19 @@ export default function DocsPage() {
                   margin: "0 0 0.375rem",
                   fontSize: "0.875rem",
                   fontWeight: 600,
-                  color: "#38bdf8",
+                  color: themeStore.dark ? "#38bdf8" : "#0ea5e9",
                 }}
               >
                 {item.title}
               </h4>
-              <p style={{ margin: 0, fontSize: "0.8125rem", color: "#94a3b8", lineHeight: 1.5 }}>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: "0.8125rem",
+                  color: themeStore.dark ? "#94a3b8" : "#475569",
+                  lineHeight: 1.5,
+                }}
+              >
                 {item.desc}
               </p>
             </div>
@@ -367,7 +416,13 @@ export default function DocsPage() {
 
         <SectionHeading id="getting-started">Getting Started</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Create a new Fast project and start the dev server in three commands:
         </p>
 
@@ -375,7 +430,13 @@ export default function DocsPage() {
 cd my-app
 bun fast dev`}</Code>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           This scaffolds a project with the recommended structure:
         </p>
 
@@ -402,9 +463,21 @@ bun fast dev`}</Code>
           inside <InlineCode>pages/</InlineCode> and a route is automatically registered.
         </Callout>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Every component is a regular function that returns JSX. The key difference from React:
-          your function body runs <strong style={{ color: "#f1f5f9" }}>exactly once</strong>.
+          your function body runs{" "}
+          <strong
+            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
+          >
+            exactly once
+          </strong>
+          .
         </p>
 
         <Code>{`import { state } from "fast";
@@ -426,7 +499,13 @@ function Counter() {
 
         <SectionHeading id="state">state() — Reactive Values</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>state(initial)</InlineCode> creates a reactive value container. Read and write
           through <InlineCode>.value</InlineCode>. When the value changes, every DOM node or{" "}
           <InlineCode>compute()</InlineCode> that read it is notified automatically.
@@ -475,7 +554,13 @@ unsub();`}</Code>
           Setting the same value twice does not trigger an update.
         </Callout>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           State works at module level — it is not tied to component lifecycle. This means global
           state is just a module-level <InlineCode>state()</InlineCode>:
         </p>
@@ -500,7 +585,13 @@ function Header() {
 
         <SectionHeading id="store">store() — Reactive Objects</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>store(object)</InlineCode> returns a deeply reactive Proxy. Unlike{" "}
           <InlineCode>state()</InlineCode>, you access properties directly — no{" "}
           <InlineCode>.value</InlineCode> wrapper. Each property is tracked independently, so
@@ -561,7 +652,13 @@ todos[0].done = true;                                 // index 0 subscribers not
 
         <SectionHeading id="compute">compute() — Derived State</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>compute(getter)</InlineCode> creates a read-only reactive value derived from
           other signals. It automatically tracks which signals the getter reads and only
           re-evaluates when those specific dependencies change.
@@ -579,11 +676,27 @@ console.log(fullName.value); // "John Doe"
 firstName.value = "Jane";
 console.log(fullName.value); // "Jane Doe" — recomputed automatically`}</Code>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
-          Computed values are <strong style={{ color: "#f1f5f9" }}>lazy</strong> — the getter does
-          not run until <InlineCode>.value</InlineCode> is first read. They are also{" "}
-          <strong style={{ color: "#f1f5f9" }}>memoized</strong> — reading the value multiple times
-          without a dependency change returns the cached result.
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
+          Computed values are{" "}
+          <strong
+            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
+          >
+            lazy
+          </strong>{" "}
+          — the getter does not run until <InlineCode>.value</InlineCode> is first read. They are
+          also{" "}
+          <strong
+            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
+          >
+            memoized
+          </strong>{" "}
+          — reading the value multiple times without a dependency change returns the cached result.
         </p>
 
         <Code>{`const count = state(0);
@@ -606,7 +719,13 @@ const parity = compute(() => isEven.value ? "even" : "odd");
 
         <SectionHeading id="query">query() — Async Data</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>query(asyncGetter)</InlineCode> manages the lifecycle of asynchronous
           operations. It tracks loading, error, and success states reactively, and automatically
           re-fetches when its reactive dependencies change.
@@ -628,7 +747,13 @@ users.state    // "idle" | "loading" | "success" | "error"
 users.refetch();           // trigger a re-fetch
 users.mutate(newData);     // optimistic update`}</Code>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           When a query reads reactive values inside its getter, it automatically re-fetches when
           those values change. In-flight requests are cancelled via{" "}
           <InlineCode>AbortController</InlineCode>.
@@ -678,7 +803,13 @@ userId.value = 2; // triggers new fetch, user.data shows old user until new one 
 
         <SectionHeading id="form">form() — Form State</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>form(config)</InlineCode> creates a reactive form with validation,
           dirty/touched tracking, and submit handling. Each field is a reactive object with its own
           value, error, and metadata.
@@ -706,7 +837,13 @@ const login = form({
   },
 });`}</Code>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Each field exposes reactive properties:
         </p>
 
@@ -739,7 +876,13 @@ const login = form({
           ]}
         />
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Two-way binding eliminates boilerplate:
         </p>
 
@@ -769,7 +912,13 @@ const login = form({
 
         <SectionHeading id="show">{"<Show>"} — Conditional Rendering</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>{"<Show>"}</InlineCode> mounts or unmounts its children based on a reactive
           condition. Unlike a ternary in JSX, <InlineCode>{"<Show>"}</InlineCode> avoids recreating
           DOM nodes on every toggle — it preserves the subtree and only inserts or removes it.
@@ -809,7 +958,13 @@ const isLoggedIn = state(false);
 
         <SectionHeading id="for">{"<For>"} — List Rendering</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>{"<For>"}</InlineCode> renders a reactive list with keyed reconciliation. When
           items are added, removed, or reordered, only the affected DOM nodes change — the rest stay
           untouched.
@@ -857,7 +1012,13 @@ const items = store([
 
         <SectionHeading id="switch">{"<Switch> / <Match>"} — Multi-branch</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>{"<Switch>"}</InlineCode> evaluates <InlineCode>{"<Match>"}</InlineCode>{" "}
           conditions in order and renders the first one that passes. Functionally similar to a
           switch statement, but reactive — the rendered branch updates automatically when the
@@ -886,7 +1047,13 @@ const status = state<"loading" | "success" | "error">("loading");
 
         <SectionHeading id="error-boundary">{"<ErrorBoundary>"} — Error Handling</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>{"<ErrorBoundary>"}</InlineCode> catches errors thrown during rendering or
           inside <InlineCode>query()</InlineCode> rejections within its subtree. It prevents the
           entire page from crashing and shows a fallback UI instead.
@@ -919,7 +1086,13 @@ const status = state<"loading" | "success" | "error">("loading");
 
         <SectionHeading id="portal">{"<Portal>"} — DOM Teleportation</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>{"<Portal>"}</InlineCode> renders its children into a different DOM node than
           where it appears in the component tree. Useful for modals, tooltips, and dropdowns that
           need to break out of overflow or z-index contexts.
@@ -944,7 +1117,13 @@ const status = state<"loading" | "success" | "error">("loading");
 
         <SectionHeading id="dynamic">{"<Dynamic>"} — PPR Boundaries</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>{"<Dynamic>"}</InlineCode> defines a Partial Pre-Rendering boundary. The
           content outside <InlineCode>{"<Dynamic>"}</InlineCode> is pre-rendered as a static shell
           at build time and served from a CDN. The content inside is filled at request time on the
@@ -986,7 +1165,13 @@ const status = state<"loading" | "success" | "error">("loading");
 
         <SectionHeading id="events">Events</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast uses root-level event delegation — a single listener per event type at the document
           root. Both camelCase and native casing are supported.
         </p>
@@ -995,7 +1180,7 @@ const status = state<"loading" | "success" | "error">("loading");
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1009,14 +1194,20 @@ const status = state<"loading" | "success" | "error">("loading");
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
           Lifecycle Events
         </h3>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Attached to individual elements. Non-bubbling. Run on the scheduler, not during render.
         </p>
 
@@ -1030,14 +1221,20 @@ const status = state<"loading" | "success" | "error">("loading");
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
           Synthetic Events
         </h3>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Higher-level events built on native APIs. Configurable via modifiers.
         </p>
 
@@ -1051,7 +1248,7 @@ const status = state<"loading" | "success" | "error">("loading");
         >
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
             <thead>
-              <tr style={{ background: "#0f172a" }}>
+              <tr style={{ background: themeStore.dark ? "#0f172a" : "#ffffff" }}>
                 <th
                   style={{
                     textAlign: "left",
@@ -1097,9 +1294,11 @@ const status = state<"loading" | "success" | "error">("loading");
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#7dd3fc",
+                      color: themeStore.dark ? "#7dd3fc" : "#0284c7",
                       fontFamily: "monospace",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.event}
@@ -1107,8 +1306,10 @@ const status = state<"loading" | "success" | "error">("loading");
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#94a3b8",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      color: themeStore.dark ? "#94a3b8" : "#475569",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.desc}
@@ -1125,7 +1326,13 @@ const status = state<"loading" | "success" | "error">("loading");
 
         <SectionHeading id="routing">Routing</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast supports both file-based and config-based routing. File-based routing is the default
           — drop a <InlineCode>page.tsx</InlineCode> into a folder and it becomes a route.
         </p>
@@ -1134,14 +1341,20 @@ const status = state<"loading" | "success" | "error">("loading");
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
           Fast.url — Reactive URL
         </h3>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           <InlineCode>Fast.url</InlineCode> is a reactive singleton representing the current URL.
           Every property is a reactive signal.
         </p>
@@ -1160,14 +1373,20 @@ Fast.url.href.value = "/users/2";`}</Code>
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
           Enhanced {"<a>"} Tags
         </h3>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           The compiler enhances native anchor tags with SPA navigation, prefetching, and active
           state matching. No special <InlineCode>{"<Link>"}</InlineCode> component needed.
         </p>
@@ -1185,14 +1404,20 @@ Fast.url.href.value = "/users/2";`}</Code>
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
           Layouts
         </h3>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Layouts wrap pages and persist across navigation. The root layout mounts once and never
           unmounts. Nested layouts mount per route group.
         </p>
@@ -1224,7 +1449,7 @@ export default function DashboardLayout({ children }) {
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1246,7 +1471,13 @@ guard: async ({ cookies }) => {
 
         <SectionHeading id="rendering-modes">Rendering Modes</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast supports four rendering modes. The compiler can auto-detect the appropriate mode by
           analyzing each page's dependency chain, or you can set it explicitly.
         </p>
@@ -1261,7 +1492,7 @@ guard: async ({ cookies }) => {
         >
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
             <thead>
-              <tr style={{ background: "#0f172a" }}>
+              <tr style={{ background: themeStore.dark ? "#0f172a" : "#ffffff" }}>
                 <th
                   style={{
                     textAlign: "left",
@@ -1316,10 +1547,12 @@ guard: async ({ cookies }) => {
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#7dd3fc",
+                      color: themeStore.dark ? "#7dd3fc" : "#0284c7",
                       fontFamily: "monospace",
                       fontWeight: 600,
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.mode}
@@ -1327,8 +1560,10 @@ guard: async ({ cookies }) => {
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#94a3b8",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      color: themeStore.dark ? "#94a3b8" : "#475569",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.when}
@@ -1336,8 +1571,10 @@ guard: async ({ cookies }) => {
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#94a3b8",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      color: themeStore.dark ? "#94a3b8" : "#475569",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.best}
@@ -1352,7 +1589,7 @@ guard: async ({ cookies }) => {
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1388,7 +1625,13 @@ function DashboardPage() {
 
         <SectionHeading id="realtime">Real-time</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast provides two real-time primitives: <InlineCode>live()</InlineCode> for
           server-to-client streaming via SSE, and <InlineCode>channel()</InlineCode> for
           bidirectional WebSocket communication.
@@ -1398,7 +1641,7 @@ function DashboardPage() {
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1438,7 +1681,7 @@ export async function GET({ sse }) {
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1488,7 +1731,13 @@ export default {
 
         <SectionHeading id="database">Database</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast wraps Drizzle ORM and provides database adapters for SQLite (Bun native), PostgreSQL,
           MySQL, and LibSQL (Turso). Zero config for development — SQLite works out of the box.
         </p>
@@ -1524,7 +1773,7 @@ export const posts = table("posts", {
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1547,7 +1796,7 @@ bun fast db:studio     # Open Drizzle Studio`}</Code>
         >
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
             <thead>
-              <tr style={{ background: "#0f172a" }}>
+              <tr style={{ background: themeStore.dark ? "#0f172a" : "#ffffff" }}>
                 <th
                   style={{
                     textAlign: "left",
@@ -1594,9 +1843,11 @@ bun fast db:studio     # Open Drizzle Studio`}</Code>
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#7dd3fc",
+                      color: themeStore.dark ? "#7dd3fc" : "#0284c7",
                       fontFamily: "monospace",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.adapter}
@@ -1604,9 +1855,11 @@ bun fast db:studio     # Open Drizzle Studio`}</Code>
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#94a3b8",
+                      color: themeStore.dark ? "#94a3b8" : "#475569",
                       fontFamily: "monospace",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.driver}
@@ -1614,8 +1867,10 @@ bun fast db:studio     # Open Drizzle Studio`}</Code>
                   <td
                     style={{
                       padding: "0.625rem 1rem",
-                      color: "#94a3b8",
-                      borderBottom: "1px solid rgba(30,41,59,0.5)",
+                      color: themeStore.dark ? "#94a3b8" : "#475569",
+                      borderBottom: themeStore.dark
+                        ? "1px solid rgba(30,41,59,0.5)"
+                        : "1px solid rgba(226,232,240,0.8)",
                     }}
                   >
                     {row.use}
@@ -1632,7 +1887,13 @@ bun fast db:studio     # Open Drizzle Studio`}</Code>
 
         <SectionHeading id="auth">Authentication</SectionHeading>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Fast wraps Better Auth to provide authentication with zero boilerplate. Configure
           providers, and routes plus reactive client state are generated automatically.
         </p>
@@ -1663,7 +1924,7 @@ export const auth = createAuth({
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1685,14 +1946,20 @@ POST  /auth/password/reset/confirm`}</Code>
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
           Reactive Auth State
         </h3>
 
-        <p style={{ color: "#cbd5e1", lineHeight: 1.7, margin: "0.75rem 0" }}>
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
           Auth state is exposed as reactive signals, so your UI updates automatically when the user
           signs in or out.
         </p>
@@ -1715,7 +1982,7 @@ auth.loading    // state() — true during initial check
           style={{
             fontSize: "1.125rem",
             fontWeight: 600,
-            color: "#e2e8f0",
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
             margin: "1.5rem 0 0.75rem",
           }}
         >
@@ -1758,11 +2025,22 @@ auth.loading    // state() — true during initial check
           }}
         >
           <h3
-            style={{ fontSize: "1.25rem", fontWeight: 700, color: "#f1f5f9", margin: "0 0 0.5rem" }}
+            style={{
+              fontSize: "1.25rem",
+              fontWeight: 700,
+              color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff",
+              margin: "0 0 0.5rem",
+            }}
           >
             Ready to build?
           </h3>
-          <p style={{ color: "#94a3b8", margin: "0 0 1.25rem", fontSize: "0.9375rem" }}>
+          <p
+            style={{
+              color: themeStore.dark ? "#94a3b8" : "#475569",
+              margin: "0 0 1.25rem",
+              fontSize: "0.9375rem",
+            }}
+          >
             Explore the interactive examples to see these APIs in action.
           </p>
           <a
@@ -1771,7 +2049,7 @@ auth.loading    // state() — true during initial check
               display: "inline-block",
               padding: "0.75rem 1.5rem",
               borderRadius: "0.5rem",
-              background: "#38bdf8",
+              background: themeStore.dark ? "#38bdf8" : "#0ea5e9",
               color: "#020617",
               fontWeight: 600,
               fontSize: "0.875rem",

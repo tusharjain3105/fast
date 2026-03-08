@@ -1,44 +1,32 @@
 [
   {
-    "category": "setup",
-    "description": "Scaffold the apps/docs directory & update monorepo workspaces",
+    "category": "functional",
+    "description": "Add failing tests for ternary and logical expressions in JSX",
     "steps": [
-      "Step 1: Update root package.json workspaces to include 'apps/*'",
-      "Step 2: Create apps/docs folder and its package.json referencing @fast/core",
-      "Step 3: Run bun install to link dependencies",
-      "Step 4: Verify dev script works"
-    ],
-    "passes": false
-  },
-  {
-    "category": "routing_and_layout",
-    "description": "Implement root layout and navigation sidebar",
-    "steps": [
-      "Step 1: Create apps/docs/pages/layout.tsx",
-      "Step 2: Port the sidebar styling and logic from docs-server.ts into TSX components",
-      "Step 3: Verify the layout renders correctly"
+      "Step 1: Open packages/compiler/tests/transform.test.ts",
+      "Step 2: Add test cases where {state.val ? 'A' : 'B'} is expected to be wrapped in a compute closure",
+      "Step 3: Run the test and verify it fails"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Implement dynamic document loader and renderer",
+    "description": "Update AST traversal to support ConditionalExpression and LogicalExpression",
     "steps": [
-      "Step 1: Create apps/docs/pages/[...slug]/page.tsx (or equivalent catch-all)",
-      "Step 2: Use server-side fs to read the .mdx files from ../../docs",
-      "Step 3: Integrate marked and prismjs to render the markdown content safely",
-      "Step 4: Verify navigation between docs works correctly"
+      "Step 1: In packages/compiler/src/index.ts, update `containsValueAccess`, `containsReactiveIdentifier`, and `containsStoreAccess`",
+      "Step 2: Add support for checking `test`, `consequent`, `alternate` in ConditionalExpression",
+      "Step 3: Add support for checking `left` and `right` in LogicalExpression",
+      "Step 4: Run the test again and ensure it passes"
     ],
     "passes": false
   },
   {
-    "category": "polish",
-    "description": "Implement global CSS and syntax highlighting",
+    "category": "verification",
+    "description": "Verify the fix in apps/website/pages/_layout.tsx",
     "steps": [
-      "Step 1: Add a global stylesheet or fast-compatible styling approach for markdown elements",
-      "Step 2: Verify code blocks syntax highlighting works",
-      "Step 3: Ensure responsive layout"
+      "Step 1: Ensure that the `{themeStore.dark ? 'Light' : 'Dark'}` expression correctly toggles dynamically",
+      "Step 2: Confirm no extra compile errors are generated"
     ],
-    "passes": false
+    "passes": true
   }
 ]

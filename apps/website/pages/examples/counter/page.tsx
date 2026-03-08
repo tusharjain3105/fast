@@ -1,5 +1,32 @@
 import { compute, state } from "@fast/core";
 
+const SOLID_CODE = `import { createSignal, createMemo } from "solid-js";
+
+// Component still re-runs on signal change in Solid.
+// Only the subscribed DOM expressions update (similar to Fast).
+let mountCount = 0;
+
+function Counter() {
+  mountCount++;
+
+  const [count, setCount] = createSignal(0);
+  const doubled = createMemo(() => count() * 2);
+  const isEven = createMemo(() => count() % 2 === 0);
+
+  return (
+    <div>
+      <p>Count: {count()}</p>          {/* call () to read */}
+      <p>Doubled: {doubled()}</p>
+      <p>{isEven() ? "Even" : "Odd"}</p>
+      <p>Mounted: {mountCount} time(s)</p>
+
+      <button onClick={() => setCount(c => c - 1)}>-</button>
+      <button onClick={() => setCount(c => c + 1)}>+</button>
+      <button onClick={() => setCount(0)}>Reset</button>
+    </div>
+  );
+}`;
+
 const SOURCE_CODE = `import { state, compute } from "fast";
 
 // Component runs ONCE. Never re-executes.
@@ -304,6 +331,173 @@ export default function CounterExample() {
             <strong style={{ color: "#38bdf8" }}>compute(fn)</strong> creates a derived value that
             auto-tracks dependencies. It is lazy (only re-evaluates when read) and memoized (cached
             until deps change).
+          </div>
+        </div>
+      </div>
+
+      {/* ---- Fast vs SolidStart ---- */}
+      <div style={{ marginTop: "2rem" }}>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "baseline",
+            gap: "0.75rem",
+            marginBottom: "1rem",
+          }}
+        >
+          <h2
+            style={{
+              fontSize: "1.25rem",
+              fontWeight: 700,
+              color: "#f1f5f9",
+              margin: 0,
+              letterSpacing: "-0.025em",
+            }}
+          >
+            Fast vs SolidStart
+          </h2>
+          <span style={{ fontSize: "0.8125rem", color: "#64748b" }}>
+            Both are fine-grained reactive — different syntax
+          </span>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+          {/* SolidStart panel */}
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid #1e293b",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid #1e293b",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#94a3b8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                SolidStart
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                counter.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOLID_CODE}
+            </pre>
+          </div>
+
+          {/* Fast panel */}
+          <div
+            style={{
+              borderRadius: "0.75rem",
+              background: "#0f172a",
+              border: "1px solid rgba(56,189,248,0.2)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                padding: "0.625rem 1rem",
+                borderBottom: "1px solid rgba(56,189,248,0.15)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "0.6875rem",
+                  fontWeight: 600,
+                  color: "#38bdf8",
+                  textTransform: "uppercase",
+                  letterSpacing: "0.05em",
+                }}
+              >
+                Fast
+              </span>
+              <span style={{ fontSize: "0.6875rem", fontFamily: "monospace", color: "#475569" }}>
+                counter.tsx
+              </span>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: "1rem",
+                fontSize: "0.8125rem",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                color: "#94a3b8",
+                lineHeight: 1.7,
+                overflowX: "auto",
+                whiteSpace: "pre",
+              }}
+            >
+              {SOURCE_CODE}
+            </pre>
+          </div>
+        </div>
+
+        {/* Diff callout */}
+        <div
+          style={{
+            marginTop: "1rem",
+            padding: "1rem 1.25rem",
+            borderRadius: "0.75rem",
+            background: "#0f172a",
+            border: "1px solid #1e293b",
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr 1fr",
+            gap: "1rem",
+            fontSize: "0.8125rem",
+          }}
+        >
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Read a signal
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: count()</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: count.value</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Write a signal
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: setCount(n)</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: count.value = n</code>
+          </div>
+          <div>
+            <div style={{ color: "#64748b", marginBottom: "0.25rem", fontWeight: 600 }}>
+              Full-stack runtime
+            </div>
+            <code style={{ color: "#94a3b8" }}>Solid: Vinxi / Node.js</code>
+            <br />
+            <code style={{ color: "#38bdf8" }}>Fast: Bun (native)</code>
           </div>
         </div>
       </div>
