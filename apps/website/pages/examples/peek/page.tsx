@@ -35,16 +35,14 @@ export default function PeekExample() {
   const peeked = compute(() => {
     return count.value * multiplier.peek();
   });
-  
+
   peeked.subscribe(() => {
     peekedEvals.value++;
-  })
+  });
 
   return (
     <ExampleShell currentHref="/examples/peek">
-      <div
-        style={{ maxWidth: "72rem", margin: "0 auto", padding: "3rem 1.5rem" }}
-      >
+      <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "3rem 1.5rem" }}>
         {/* Header */}
         <div style={{ marginBottom: "2rem" }}>
           <h1
@@ -59,10 +57,9 @@ export default function PeekExample() {
             peek()
           </h1>
           <p style={{ color: "#64748b", margin: 0 }}>
-            Read a signal's current value{" "}
-            <strong style={{ color: "#94a3b8" }}>without</strong> creating a
-            reactive dependency. Useful for event handlers, logging, and
-            one-shot reads inside compute().
+            Read a signal's current value <strong style={{ color: "#94a3b8" }}>without</strong>{" "}
+            creating a reactive dependency. Useful for event handlers, logging, and one-shot reads
+            inside compute().
           </p>
         </div>
 
@@ -371,8 +368,8 @@ export default function PeekExample() {
                 lineHeight: 1.6,
               }}
             >
-              Change <strong style={{ color: "#a78bfa" }}>multiplier</strong> —
-              the tracked compute re-evaluates, but the peeked one does not.
+              Change <strong style={{ color: "#a78bfa" }}>multiplier</strong> — the tracked compute
+              re-evaluates, but the peeked one does not.
             </p>
           </div>
 
@@ -420,8 +417,7 @@ export default function PeekExample() {
                 margin: 0,
                 padding: "1rem",
                 fontSize: "0.8125rem",
-                fontFamily:
-                  "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
+                fontFamily: "'SF Mono', 'Cascadia Code', 'Fira Code', monospace",
                 color: "#94a3b8",
                 lineHeight: 1.7,
                 overflowX: "auto",
@@ -467,10 +463,9 @@ export default function PeekExample() {
                 lineHeight: 1.6,
               }}
             >
-              <strong style={{ color: "#fbbf24" }}>.peek()</strong> reads the
-              current value of a state or compute without registering a tracking
-              dependency. The caller will <em>not</em> re-run when that signal
-              changes.
+              <strong style={{ color: "#fbbf24" }}>.peek()</strong> reads the current value of a
+              state or compute without registering a tracking dependency. The caller will{" "}
+              <em>not</em> re-run when that signal changes.
             </div>
             <div
               style={{
@@ -479,10 +474,9 @@ export default function PeekExample() {
                 lineHeight: 1.6,
               }}
             >
-              <strong style={{ color: "#38bdf8" }}>Use cases:</strong> event
-              handlers that read a signal once, logging current values, breaking
-              circular dependencies, and intentionally skipping reactivity for
-              performance.
+              <strong style={{ color: "#38bdf8" }}>Use cases:</strong> event handlers that read a
+              signal once, logging current values, breaking circular dependencies, and intentionally
+              skipping reactivity for performance.
             </div>
             <div
               style={{
@@ -491,11 +485,9 @@ export default function PeekExample() {
                 lineHeight: 1.6,
               }}
             >
-              <strong style={{ color: "#34d399" }}>
-                Both state() and compute()
-              </strong>{" "}
-              expose peek(). On compute(), it still evaluates a stale cache — it
-              just doesn't subscribe the reader.
+              <strong style={{ color: "#34d399" }}>Both state() and compute()</strong> expose
+              peek(). On compute(), it still evaluates a stale cache — it just doesn't subscribe the
+              reader.
             </div>
           </div>
         </div>
