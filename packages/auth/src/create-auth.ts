@@ -114,6 +114,12 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
     const ba = getBetterAuth();
     // Disable Elysia's body parsing for auth routes so Better Auth receives
     // the original request with an unread body stream.
+    // `type: "none"` is the correct option: it routes through Elysia's `if (content)`
+    // branch where no case matches "none", leaving the body stream untouched.
+    // `parse: "none"` looks equivalent but in dynamic mode (aot: false) the fallback
+    // parser still fires (`if (body === void 0) switch(contentType)`), draining the
+    // stream before our clone reaches Better Auth. Elysia v1.4 dropped `type` from
+    // LocalHook types while keeping the runtime handling — hence the cast.
     // Cast to unknown then Elysia because the wildcard route inflates the
     // generic type parameters beyond what the declared return type expects.
     return app.all(
@@ -121,6 +127,8 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
       // Clone the request so Elysia's internals don't drain the body stream
       // before Better Auth reads it.
       ({ request }: { request: Request }) => ba.handler(request.clone()),
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia v1.4 omits `type` from LocalHook types but runtime still handles it
+      { type: "none" } as any,
     ) as unknown as Elysia;
   }
 
