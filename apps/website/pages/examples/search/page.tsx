@@ -87,7 +87,7 @@ function SearchPage() {
   return (
     <div>
       <input
-        onDebouncedChange:300={(v) => {
+        onDebouncedChange={(v) => {
           searchTerm.value = v;
         }}
         placeholder="Search..."
@@ -668,7 +668,7 @@ export default function SearchExample() {
               <br />
               <code style={{ color: "#94a3b8" }}>Solid: manual setTimeout</code>
               <br />
-              <code style={{ color: "#38bdf8" }}>Fast: onDebouncedChange:300</code>
+              <code style={{ color: "#38bdf8" }}>Fast: onDebouncedChange</code>
             </div>
           </div>
         </div>

@@ -137,11 +137,14 @@ const _nodeStubPlugin: import("bun").BunPlugin = {
     build.onResolve(
       {
         filter:
-          /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$/,
+          /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$|^bun:sqlite$/,
       },
       (args) => {
         if (args.path.includes("async_hooks")) {
           return { path: join(pkgCoreDir, "src/stubs/async-hooks.ts") };
+        }
+        if (args.path === "bun:sqlite") {
+          return { path: join(pkgCoreDir, "src/stubs/bun-sqlite.ts") };
         }
         return { path: join(pkgCoreDir, "src/stubs/node.ts") };
       },
@@ -1038,6 +1041,9 @@ export default undefined;
                   "fs/promises": "/@fast/core/stubs/node.ts",
                   path: "/@fast/core/stubs/node.ts",
                   fs: "/@fast/core/stubs/node.ts",
+
+                  // Bun-only API stubs
+                  "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
                 },
               };
 
@@ -1378,11 +1384,14 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         build.onResolve(
           {
             filter:
-              /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$/,
+              /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$|^bun:sqlite$/,
           },
           (args) => {
             if (args.path.includes("async_hooks")) {
               return { path: join(pkgCoreDir, "src/stubs/async-hooks.ts") };
+            }
+            if (args.path === "bun:sqlite") {
+              return { path: join(pkgCoreDir, "src/stubs/bun-sqlite.ts") };
             }
             return { path: join(pkgCoreDir, "src/stubs/node.ts") };
           },

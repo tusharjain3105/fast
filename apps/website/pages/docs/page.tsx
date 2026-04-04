@@ -1276,10 +1276,10 @@ const status = state<"loading" | "success" | "error">("loading");
             <tbody>
               {[
                 { event: "onValueChange", desc: "Fires only when value differs from previous" },
-                { event: "onDebouncedChange:300", desc: "Debounced input, configurable delay" },
+                { event: "onDebouncedChange", desc: "Debounced input, configurable delay" },
                 { event: "onTrimmedChange", desc: "Fires with whitespace-stripped value" },
                 { event: "onClickOutside", desc: "Click detected outside element subtree" },
-                { event: "onLongPress:500", desc: "Sustained press, configurable duration" },
+                { event: "onLongPress", desc: "Sustained press, configurable duration" },
                 {
                   event: "onVisible / onHidden",
                   desc: "IntersectionObserver — viewport enter/leave",

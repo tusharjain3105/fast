@@ -950,7 +950,7 @@ Fast provides higher-level events built on native browser APIs.
 | Event | Description |
 |---|---|
 | `onValueChange` | Fires only when the value differs from the previous value |
-| `onDebouncedChange:300` | Debounced input — configurable delay in milliseconds |
+| `onDebouncedChange` | Debounced input — configurable delay in milliseconds |
 | `onTrimmedChange` | Fires with whitespace-stripped value |
 | `onClickOutside` | Click detected outside the element's subtree |
 | `onLongPress:500` | Sustained press — configurable duration |
@@ -959,7 +959,7 @@ Fast provides higher-level events built on native browser APIs.
 | `onFocusWithin` / `onBlurWithin` | Focus enters/leaves the element's subtree |
 
 ```tsx
-<input onDebouncedChange:300={(value) => search(value)} />
+<input onDebouncedChange={(value) => search(value)} />
 
 <div onClickOutside={closeDropdown}>
   <Dropdown />

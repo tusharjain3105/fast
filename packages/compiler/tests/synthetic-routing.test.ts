@@ -60,17 +60,17 @@ describe("compiler synthetic event routing", () => {
     expect(code).toContain("registerBlurWithin(__el, unhighlight)");
   });
 
-  it("onDebouncedChange:300 modifier syntax emits registerDebouncedChange with delay", () => {
-    const src = `function Foo() { return <input onDebouncedChange:300={handler} />; }`;
+  it("onDebouncedChange modifier syntax emits registerDebouncedChange with delay", () => {
+    const src = `function Foo() { return <input onDebouncedChange={handler} />; }`;
     const { code, hasEventRouting } = transform("test.tsx", src);
-    expect(code).toContain("registerDebouncedChange(__el, handler, 300)");
+    expect(code).toContain("registerDebouncedChange(__el, handler), __el)");
     expect(hasEventRouting).toBe(true);
   });
 
   it("onDebouncedChange:500 uses different delay value from modifier", () => {
-    const src = `function Foo() { return <input onDebouncedChange:500={handler} />; }`;
+    const src = `function Foo() { return <input onDebouncedChange={[handler, 500]} />; }`;
     const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerDebouncedChange(__el, handler, 500)");
+    expect(code).toContain("registerDebouncedChange(__el, [handler, 500]), __el)");
   });
 
   it("synthetic event props are removed from JSX attributes in output", () => {

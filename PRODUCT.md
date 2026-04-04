@@ -274,10 +274,10 @@ Single listener per event type at document root. Compiler routes to correct elem
 | Event | Mechanism |
 |---|---|
 | `onValueChange` | Fires only when value differs from previous |
-| `onDebouncedChange:300` | Debounced input, configurable delay via modifier |
+| `onDebouncedChange` | Debounced input, configurable delay via modifier |
 | `onTrimmedChange` | Fires with whitespace-stripped value |
 | `onClickOutside` | Click detected outside element subtree |
-| `onLongPress:500` | Sustained press, configurable duration |
+| `onLongPress` | Sustained press, configurable duration |
 | `onVisible / onHidden` | IntersectionObserver — viewport enter/leave |
 | `onResize` | ResizeObserver — element dimension change |
 | `onFocusWithin / onBlurWithin` | Focus enters/leaves element subtree |

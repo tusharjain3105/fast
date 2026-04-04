@@ -559,7 +559,7 @@ function isDirectJSXChild(nodeStart: number, source: string): boolean {
 
 // Extract event JSXAttributes from an opening element.
 // Returns descriptors for every onX prop whose value is an expression.
-// Supports modifier syntax: onDebouncedChange:300 → eventType "debouncedchange", modifier "300"
+// Supports modifier syntax: onDebouncedChange → eventType "debouncedchange"
 function extractEventAttributes(
   // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
   openingEl: any,
@@ -570,7 +570,7 @@ function extractEventAttributes(
   lifecycle: boolean;
   synthetic: string | null; // registration function name, or null
   eventType: string;
-  modifier: string | null; // e.g. "300" for onDebouncedChange:300
+  modifier: string | null; // e.g. onDebouncedChange
   valueText: string;
 }> {
   const result = [];
