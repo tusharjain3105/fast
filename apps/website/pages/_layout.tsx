@@ -242,8 +242,8 @@ export default function RootLayout({ children }: { children?: Node }) {
     e.stopPropagation();
   }
 
-  function handleSearchInput(e: any) {
-    searchQuery.value = e.target.value;
+  function handleSearchInput(e: InputEvent) {
+    searchQuery.value = (e.target as HTMLInputElement).value;
     selectedIdx.value = 0;
   }
 
@@ -523,7 +523,7 @@ export default function RootLayout({ children }: { children?: Node }) {
 
           {/* Results */}
           <div style={{ maxHeight: "20rem", overflowY: "auto", padding: "0.5rem" }}>
-            {filteredResults.value.map((item: any, i: number) => (
+            {filteredResults.value.map((item, i: number) => (
               <a
                 href={item.href}
                 onClick={handleSearchResultClick}

@@ -26,7 +26,7 @@ describe("Client-side reactive props", () => {
       })),
     }) as HTMLElement;
 
-    document.getElementById("root")!.appendChild(el);
+    document.getElementById("root")?.appendChild(el);
 
     // Initial state
     expect(el.style.color).toBe("blue");

@@ -1,5 +1,14 @@
+import type { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { ConfigError, createDb, integer, sqliteTable, text } from "../src/index";
+
+// SQLiteDb — the exact intersection drizzle() returns for the bun-sqlite adapter.
+// `$client` lives on the intersection, not on BunSQLiteDatabase itself, so we
+// must include it here to avoid TS2339 when accessing it in tests.
+type SQLiteDb<TSchema extends Record<string, unknown>> = BunSQLiteDatabase<TSchema> & {
+  $client: Database;
+};
 
 // ---------------------------------------------------------------------------
 // Task 1: createDb() factory
@@ -54,18 +63,25 @@ describe("createDb() — factory", () => {
 describe("createDb() — sqlite adapter", () => {
   it("uses :memory: when url is not provided", () => {
     // In test env NODE_ENV=test, default url should be :memory:
-    const db = createDb({ adapter: "sqlite", schema: { users } });
+    // Cast to SQLiteDb so $client is typed as Database (not the Sql<{}> union branch)
+    const db = createDb({ adapter: "sqlite", schema: { users } }) as SQLiteDb<{
+      users: typeof users;
+    }>;
     expect(db.$client).toBeDefined();
   });
 
   it("exposes the raw bun:sqlite Database instance as db.$client", () => {
-    const db = createDb({ adapter: "sqlite", schema: { users } });
-    // $client is the raw Database from bun:sqlite
+    const db = createDb({ adapter: "sqlite", schema: { users } }) as SQLiteDb<{
+      users: typeof users;
+    }>;
     expect(typeof db.$client.query).toBe("function");
   });
 
   it("supports insert and select against in-memory database", () => {
-    const db = createDb({ adapter: "sqlite", schema: { users } });
+    // Cast to SQLiteDb to resolve the BunSQLiteDatabase | PostgresJsDatabase union
+    const db = createDb({ adapter: "sqlite", schema: { users } }) as SQLiteDb<{
+      users: typeof users;
+    }>;
 
     // Create table manually via raw client (no migrations in unit test)
     db.$client.run("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
@@ -78,8 +94,13 @@ describe("createDb() — sqlite adapter", () => {
   });
 
   it("each createDb() call gets a fresh :memory: database — no state leakage", () => {
-    const db1 = createDb({ adapter: "sqlite", schema: { users } });
-    const db2 = createDb({ adapter: "sqlite", schema: { users } });
+    // Cast to SQLiteDb to resolve the BunSQLiteDatabase | PostgresJsDatabase union
+    const db1 = createDb({ adapter: "sqlite", schema: { users } }) as SQLiteDb<{
+      users: typeof users;
+    }>;
+    const db2 = createDb({ adapter: "sqlite", schema: { users } }) as SQLiteDb<{
+      users: typeof users;
+    }>;
 
     db1.$client.run(
       "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
@@ -99,7 +120,9 @@ describe("createDb() — sqlite adapter", () => {
   });
 
   it("accepts an explicit file url", () => {
-    const db = createDb({ adapter: "sqlite", url: ":memory:", schema: { users } });
+    const db = createDb({ adapter: "sqlite", url: ":memory:", schema: { users } }) as SQLiteDb<{
+      users: typeof users;
+    }>;
     expect(db.$client).toBeDefined();
   });
 });

@@ -1,5 +1,6 @@
 // Client entry point — import from "@fast/core/client"
 
+export { conditional, ErrorBoundary, For, Match, Show, Switch } from "./dom/control-flow";
 export { registerEvent, registerLifecycle } from "./dom/events";
 export { Fragment, h } from "./dom/h";
 export { Outlet } from "./dom/layout-outlet";
@@ -19,6 +20,8 @@ export {
 export type { LazyDescriptor } from "./lazy";
 export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
+export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
+export { channel } from "./reactivity/channel";
 export { compute } from "./reactivity/compute";
 export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
 export { live } from "./reactivity/live";

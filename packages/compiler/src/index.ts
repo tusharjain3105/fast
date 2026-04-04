@@ -789,7 +789,8 @@ export function transform(filename: string, source: string): TransformResult {
 
       if (symbolsToInject.length > 0) {
         // Append to existing import
-        const lastSymbolIndex = existingImportMatch.index! + existingImportMatch[0].indexOf("}");
+        const lastSymbolIndex =
+          (existingImportMatch.index ?? 0) + existingImportMatch[0].indexOf("}");
         s.appendLeft(lastSymbolIndex, `, ${symbolsToInject.join(", ")}`);
       }
     } else {

@@ -434,7 +434,10 @@ describe("form() — submit()", () => {
     });
 
     await f.submit();
-    expect(received).toEqual({ email: "test@example.com", name: "Alice" });
+    expect(received as unknown as Record<string, unknown>).toEqual({
+      email: "test@example.com",
+      name: "Alice",
+    });
   });
 
   it("onSubmit receives plain values (not state object references)", async () => {

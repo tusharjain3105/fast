@@ -22,7 +22,7 @@ describe("Checkbox reactivity", () => {
       checked: compute(() => done.value),
     }) as HTMLInputElement;
 
-    document.getElementById("root")!.appendChild(el);
+    document.getElementById("root")?.appendChild(el);
 
     // Initial state
     expect(el.checked).toBe(false);

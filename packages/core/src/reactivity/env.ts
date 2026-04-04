@@ -68,7 +68,9 @@ interface EventBinding {
 
 interface PropBinding {
   propName: string;
-  value: any; // Reactive value (compute/state)
+  // Reactive value (compute/state) — typed as a duck-type to avoid importing
+  // compute/state here and creating circular dependency chains.
+  value: { readonly value: unknown; subscribe(cb: (v: unknown) => void): () => void };
 }
 
 let _eventIdCounter = 0;

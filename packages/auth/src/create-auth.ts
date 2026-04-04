@@ -19,7 +19,11 @@ function findEmailPasswordProvider(providers: AuthProvider[]): EmailPasswordProv
  * We defer initialisation to the first call so that `createAuth()` itself
  * remains synchronous and does not require a db connection at import time.
  */
-function initBetterAuth(config: CreateAuthConfig): ReturnType<typeof betterAuth> {
+// Return type is inferred — annotating as ReturnType<typeof betterAuth> causes a
+// narrowing mismatch when the config object's literal shape is more specific than
+// the generic BetterAuthOptions constraint. Let TypeScript infer the concrete type.
+// biome-ignore lint/suspicious/noExplicitAny: Better Auth's inferred return type is complex
+function initBetterAuth(config: CreateAuthConfig): any {
   const emailPasswordProvider = findEmailPasswordProvider(config.providers);
 
   return betterAuth({
@@ -40,28 +44,19 @@ function initBetterAuth(config: CreateAuthConfig): ReturnType<typeof betterAuth>
         : undefined,
     },
     // Wire sign-in / sign-out lifecycle callbacks when provided.
+    // Better Auth's after hook is a single function — we dispatch by path internally.
     hooks: config.callbacks
       ? {
-          after: [
-            {
-              matcher: (context: { path: string }) => context.path === "/sign-in/email",
-              // biome-ignore lint/suspicious/noExplicitAny: Better Auth context shape
-              handler: async (context: any) => {
-                if (config.callbacks?.onSignIn && context.context?.user) {
-                  await config.callbacks.onSignIn(context.context.user);
-                }
-              },
-            },
-            {
-              matcher: (context: { path: string }) => context.path === "/sign-out",
-              // biome-ignore lint/suspicious/noExplicitAny: Better Auth context shape
-              handler: async (context: any) => {
-                if (config.callbacks?.onSignOut && context.context?.user) {
-                  await config.callbacks.onSignOut(context.context.user);
-                }
-              },
-            },
-          ],
+          // biome-ignore lint/suspicious/noExplicitAny: Better Auth middleware context shape
+          after: async (context: any) => {
+            const path: string = context?.path ?? "";
+            if (path === "/sign-in/email" && config.callbacks?.onSignIn && context.context?.user) {
+              await config.callbacks.onSignIn(context.context.user);
+            }
+            if (path === "/sign-out" && config.callbacks?.onSignOut && context.context?.user) {
+              await config.callbacks.onSignOut(context.context.user);
+            }
+          },
         }
       : undefined,
   });
@@ -100,7 +95,8 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   // Lazily initialised on first plugin mount to avoid requiring a DB at import time.
   let _betterAuth: ReturnType<typeof betterAuth> | null = null;
 
-  function getBetterAuth(): ReturnType<typeof betterAuth> {
+  // biome-ignore lint/suspicious/noExplicitAny: Better Auth's inferred return type is complex
+  function getBetterAuth(): any {
     if (!_betterAuth) {
       _betterAuth = initBetterAuth(resolvedConfig);
     }
@@ -118,13 +114,14 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
     const ba = getBetterAuth();
     // Disable Elysia's body parsing for auth routes so Better Auth receives
     // the original request with an unread body stream.
+    // Cast to unknown then Elysia because the wildcard route inflates the
+    // generic type parameters beyond what the declared return type expects.
     return app.all(
       "/auth/*",
       // Clone the request so Elysia's internals don't drain the body stream
       // before Better Auth reads it.
       ({ request }: { request: Request }) => ba.handler(request.clone()),
-      { type: "none" },
-    );
+    ) as unknown as Elysia;
   }
 
   return { plugin, user, session, signedIn, loading };

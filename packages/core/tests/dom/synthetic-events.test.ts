@@ -248,7 +248,7 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
   afterEach(() => _setSSR(true));
 
   // Mock IntersectionObserver for happy-dom (which doesn't implement it)
-  let ioCallbacks: Array<(entries: any[]) => void> = [];
+  let ioCallbacks: Array<(entries: IntersectionObserverEntry[]) => void> = [];
   let ioObservedElements: Element[] = [];
   let ioUnobservedElements: Element[] = [];
 
@@ -258,20 +258,21 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
     ioUnobservedElements = [];
     _resetObserverPoolForTesting();
 
-    (globalThis as any).IntersectionObserver = class MockIntersectionObserver {
-      callback: (entries: any[]) => void;
-      constructor(cb: (entries: any[]) => void) {
-        this.callback = cb;
-        ioCallbacks.push(cb);
-      }
-      observe(el: Element) {
-        ioObservedElements.push(el);
-      }
-      unobserve(el: Element) {
-        ioUnobservedElements.push(el);
-      }
-      disconnect() {}
-    };
+    (globalThis as unknown as Record<string, unknown>).IntersectionObserver =
+      class MockIntersectionObserver {
+        callback: (entries: IntersectionObserverEntry[]) => void;
+        constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+          this.callback = cb;
+          ioCallbacks.push(cb);
+        }
+        observe(el: Element) {
+          ioObservedElements.push(el);
+        }
+        unobserve(el: Element) {
+          ioUnobservedElements.push(el);
+        }
+        disconnect() {}
+      };
   });
 
   it("registerVisible calls handler when isIntersecting is true", () => {
@@ -282,7 +283,7 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
     // Simulate observer callback
     expect(ioObservedElements).toContain(el);
     const cb = ioCallbacks[ioCallbacks.length - 1];
-    cb([{ target: el, isIntersecting: true }]);
+    cb([{ target: el, isIntersecting: true } as unknown as IntersectionObserverEntry]);
     expect(visibleCount).toBe(1);
   });
 
@@ -292,7 +293,7 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
     registerHidden(el, () => hiddenCount++);
 
     const cb = ioCallbacks[ioCallbacks.length - 1];
-    cb([{ target: el, isIntersecting: false }]);
+    cb([{ target: el, isIntersecting: false } as unknown as IntersectionObserverEntry]);
     expect(hiddenCount).toBe(1);
   });
 
@@ -309,7 +310,7 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
 
   // Mock ResizeObserver
   let roObservedElements: Element[] = [];
-  let roCallback: ((entries: any[]) => void) | null = null;
+  let roCallback: ((entries: ResizeObserverEntry[]) => void) | null = null;
   let roDisconnected = false;
 
   beforeEach(() => {
@@ -317,9 +318,9 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
     roCallback = null;
     roDisconnected = false;
 
-    (globalThis as any).ResizeObserver = class MockResizeObserver {
-      callback: (entries: any[]) => void;
-      constructor(cb: (entries: any[]) => void) {
+    (globalThis as unknown as Record<string, unknown>).ResizeObserver = class MockResizeObserver {
+      callback: (entries: ResizeObserverEntry[]) => void;
+      constructor(cb: (entries: ResizeObserverEntry[]) => void) {
         this.callback = cb;
         roCallback = cb;
       }
@@ -333,16 +334,21 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
   });
 
   it("registerResize calls handler with ResizeObserverEntry", () => {
-    let entry: any = null;
+    let entry: ResizeObserverEntry | null = null;
     const el = document.createElement("div");
     registerResize(el, (e) => {
       entry = e;
     });
 
     expect(roObservedElements).toContain(el);
-    const mockEntry = { target: el, contentRect: { width: 100, height: 50 } };
+    const mockEntry = {
+      target: el,
+      contentRect: { width: 100, height: 50 },
+    } as unknown as ResizeObserverEntry;
     roCallback?.([mockEntry]);
-    expect(entry).toBe(mockEntry);
+    // entry is ResizeObserverEntry | null — assert non-null before identity check
+    expect(entry).not.toBeNull();
+    expect(entry as unknown as ResizeObserverEntry).toBe(mockEntry);
   });
 
   it("disconnects ResizeObserver on unmount", () => {

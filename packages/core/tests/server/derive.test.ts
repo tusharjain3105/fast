@@ -9,7 +9,8 @@ describe("deriveUser — unauthenticated request", () => {
   it("attaches null user when no session cookie is present", async () => {
     const app = new Elysia()
       .use(deriveUser(async () => null))
-      .get("/me", ({ user }: { user: unknown }) => ({ user }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/me", (ctx: any) => ({ user: ctx.user }));
 
     const response = await app.handle(new Request("http://localhost/me"));
     const data = (await response.json()) as { user: unknown };
@@ -26,7 +27,8 @@ describe("deriveUser — authenticated request", () => {
 
     const app = new Elysia()
       .use(deriveUser(getUser))
-      .get("/me", ({ user }: { user: unknown }) => ({ user }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/me", (ctx: any) => ({ user: ctx.user }));
 
     const sessionJson = JSON.stringify({ userId: 42 });
     const response = await app.handle(
@@ -43,7 +45,8 @@ describe("deriveUser — authenticated request", () => {
   it("attaches null user when session cookie JSON is invalid", async () => {
     const app = new Elysia()
       .use(deriveUser(async () => ({ id: 1 })))
-      .get("/me", ({ user }: { user: unknown }) => ({ user }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/me", (ctx: any) => ({ user: ctx.user }));
 
     const response = await app.handle(
       new Request("http://localhost/me", {
@@ -62,7 +65,8 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("defaults to 'en' when Accept-Language header is absent", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      .get("/", ({ locale }: { locale: string }) => ({ locale }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(new Request("http://localhost/"));
     const data = (await response.json()) as { locale: string };
@@ -72,7 +76,8 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("returns the primary locale from a simple Accept-Language value", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      .get("/", ({ locale }: { locale: string }) => ({ locale }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
       new Request("http://localhost/", {
@@ -86,7 +91,8 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("returns the highest-quality locale from a weighted list", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      .get("/", ({ locale }: { locale: string }) => ({ locale }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
       new Request("http://localhost/", {
@@ -100,7 +106,8 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("returns 'en' when Accept-Language is only a wildcard", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      .get("/", ({ locale }: { locale: string }) => ({ locale }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
       new Request("http://localhost/", {
@@ -114,7 +121,8 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("handles a complex multi-locale Accept-Language header", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      .get("/", ({ locale }: { locale: string }) => ({ locale }));
+      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
       new Request("http://localhost/", {

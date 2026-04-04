@@ -266,7 +266,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
     // Collect event handlers and reactive props for this element.
     const eventBindings: { eventType: string; handler: EventListener }[] = [];
-    const propBindings: { propName: string; value: any }[] = [];
+    const propBindings: { propName: string; value: ReactiveChild }[] = [];
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
@@ -389,7 +389,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
               const nextKeys = new Set(Object.keys(v));
               for (const k of prevStyleKeys) {
                 if (!nextKeys.has(k)) {
-                  (el as HTMLElement).style[k as any] = "";
+                  // CSSStyleDeclaration supports index access with string keys at runtime;
+                  // TypeScript's type does not expose it so we go through setProperty.
+                  (el as HTMLElement).style.setProperty(camelToKebab(k), "");
                 }
               }
               Object.assign((el as HTMLElement).style, v);
@@ -406,7 +408,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
           ) {
             // Boolean properties and input values must be set as DOM properties,
             // not attributes, to ensure correct UI state and reactivity.
-            (el as any)[key] = v;
+            (el as HTMLElement & Record<string, unknown>)[key] = v;
           } else if (v == null) {
             el.removeAttribute(key);
           } else {
@@ -439,7 +441,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         key === "readonly" ||
         (key === "value" && (tag === "input" || tag === "textarea" || tag === "select"))
       ) {
-        (el as any)[key] = value;
+        // These must be set as DOM properties (not attributes) for correct behaviour.
+        (el as HTMLElement & Record<string, unknown>)[key] = value;
       } else {
         el.setAttribute(key, String(value));
         // Track href for <a> SPA interception.
@@ -450,13 +453,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     }
 
     // Wire up SPA navigation for same-origin <a> elements.
-    if (
-      tag === "a" &&
-      !isSSR &&
-      _spaLinkHandler !== null &&
-      _anchorHref !== null &&
-      _anchorHref.startsWith("/")
-    ) {
+    if (tag === "a" && !isSSR && _spaLinkHandler !== null && _anchorHref?.startsWith("/")) {
       _spaLinkHandler(el as HTMLAnchorElement, _anchorHref, _anchorDataActive);
     }
 

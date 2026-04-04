@@ -1,4 +1,6 @@
 export { fastElysiaPlugin } from "./adapters/elysia";
+export type { ColumnDef, DbInstance, TableDef } from "./db";
+export { column, createDb, table } from "./db";
 export type {
   ErrorBoundaryProps,
   ForProps,
@@ -48,6 +50,8 @@ export {
 export type { LazyDescriptor } from "./lazy";
 export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
+export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
+export { channel } from "./reactivity/channel";
 export type { Computed } from "./reactivity/compute";
 export { compute } from "./reactivity/compute";
 export { getActiveEffect, withTracking } from "./reactivity/context";

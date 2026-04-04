@@ -27,7 +27,7 @@ class MockEventSource {
 
   addEventListener(type: string, listener: EventListener): void {
     if (!this._listeners.has(type)) this._listeners.set(type, new Set());
-    this._listeners.get(type)!.add(listener as (e: MessageEvent) => void);
+    this._listeners.get(type)?.add(listener as (e: MessageEvent) => void);
   }
 
   removeEventListener(type: string, listener: EventListener): void {

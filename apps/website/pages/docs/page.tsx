@@ -90,7 +90,7 @@ function SectionHeading({ id, children }: { id: string; children: string | strin
   );
 }
 
-function Callout({ type, children }: { type: "info" | "tip" | "warn"; children: any }) {
+function Callout({ type, children }: { type: "info" | "tip" | "warn"; children: unknown }) {
   const colors = {
     info: {
       bg: "rgba(56,189,248,0.06)",

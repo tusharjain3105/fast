@@ -99,7 +99,7 @@ export function Show({ when, fallback, children }: ShowProps): Node {
       .map((n) => {
         if (n instanceof SafeHtml) return (n as SafeHtml).html;
         if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
-        if (n === null || n === undefined || n === false) return "";
+        if (n === null || n === undefined || Boolean(n) === false) return "";
         return escapeHtml(String(n));
       })
       .join("");
@@ -280,12 +280,15 @@ export interface MatchProps {
 
 export function Match({ when, children }: MatchProps): Node {
   if (_ssrStringMode) {
-    const anchor = new SafeHtml("") as unknown as Node;
-    _matchRegistry.set(anchor as any, {
+    // In SSR string mode we use a Comment-shaped sentinel object so the WeakMap
+    // key type is satisfied. SafeHtml is cast through Comment only for registry
+    // bookkeeping — the actual HTML is produced by Switch, not this anchor.
+    const anchor = new SafeHtml("") as unknown as Comment;
+    _matchRegistry.set(anchor, {
       when,
       children: children ?? (new SafeHtml("") as unknown as Node),
     });
-    return anchor;
+    return anchor as unknown as Node;
   }
   // Return a lightweight comment as a descriptor placeholder.
   // Switch reads back the `when` condition and children from the registry.
@@ -304,17 +307,24 @@ export interface SwitchProps {
 
 export function Switch({ children }: SwitchProps): Node {
   if (_ssrStringMode) {
-    const childArray: any[] = children
+    // Cast through Comment so the WeakMap key type is satisfied — the same
+    // sentinel trick used in Match's SSR path above.
+    const childArray: Comment[] = children
       ? Array.isArray(children)
-        ? (children as any[])
-        : [children as any]
+        ? (children as Comment[])
+        : [children as unknown as Comment]
       : [];
 
     const matches = childArray
-      .filter((n) => _matchRegistry.has(n))
-      .map((n) => _matchRegistry.get(n)!);
+      .filter((n): n is Comment => _matchRegistry.has(n))
+      .map((n) => {
+        // _matchRegistry.has(n) was just checked above, so the entry always exists.
+        const entry = _matchRegistry.get(n);
+        if (!entry) throw new Error("Invariant: missing Match registry entry");
+        return entry;
+      });
 
-    let matched: any = null;
+    let matched: Node | null = null;
     for (const m of matches) {
       if (readValue(m.when)) {
         matched = m.children;

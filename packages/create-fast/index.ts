@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import kleur from "kleur";
-import { parseArgs } from "util";
 
 const { positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -41,7 +41,7 @@ async function scaffold() {
     pkg.dependencies["@fast/cli"] = "workspace:*";
 
     // Remove the generic 'fast' dependency which doesn't exist yet
-    delete pkg.dependencies["fast"];
+    delete pkg.dependencies.fast;
 
     // Update scripts to use local cli
     pkg.scripts.dev = "fast dev";

@@ -27,6 +27,7 @@ export type EmitFunction = (event: string, data: unknown, options?: EmitOptions)
 export interface SseContext {
   lastEventId: string | null;
   request: Request;
+  close: () => void;
 }
 
 type Cleanup = () => void | Promise<void>;
@@ -59,6 +60,16 @@ export function sse(
       } catch {
         // Stream already closed — client disconnected. Safe to ignore.
       }
+    }
+
+    function close(): void {
+      if (streamController === null) return;
+      try {
+        streamController.close();
+      } catch {
+        // Already closed.
+      }
+      stopAll();
     }
 
     // emit(event, data, options?) — write a single SSE event to the stream.
@@ -104,7 +115,7 @@ export function sse(
         startHeartbeat();
 
         // Run user handler — receives emit() and context, returns cleanup fn.
-        cleanup = await handler(emit, { lastEventId, request });
+        cleanup = await handler(emit, { lastEventId, request, close });
 
         // Detect client disconnect via AbortSignal (supported by Bun and modern runtimes).
         request.signal.addEventListener("abort", async () => {

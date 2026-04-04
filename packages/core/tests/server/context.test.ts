@@ -17,6 +17,7 @@ describe("Fast.server — inside storage scope", () => {
     const ctx: FastServerContext = {
       cookies: createCookieAPI({ session: "s1" }),
       headers: { "x-custom": "1" },
+      styles: new Set(),
       session: { userId: 99 },
       user: null,
       locale: "en",
@@ -29,14 +30,15 @@ describe("Fast.server — inside storage scope", () => {
     });
 
     expect(captured).not.toBeNull();
-    expect((captured as FastServerContext).cookies.get("session")).toBe("s1");
-    expect((captured as FastServerContext).session).toEqual({ userId: 99 });
+    expect((captured as unknown as FastServerContext).cookies.get("session")).toBe("s1");
+    expect((captured as unknown as FastServerContext).session).toEqual({ userId: 99 });
   });
 
   it("is null again after storage scope exits", () => {
     const ctx: FastServerContext = {
       cookies: createCookieAPI(),
       headers: {},
+      styles: new Set(),
       session: null,
       user: null,
       locale: "en",
@@ -55,6 +57,7 @@ describe("Fast.server — inside storage scope", () => {
     const ctxA: FastServerContext = {
       cookies: createCookieAPI({ id: "A" }),
       headers: {},
+      styles: new Set(),
       session: null,
       user: null,
       locale: "en",
@@ -63,6 +66,7 @@ describe("Fast.server — inside storage scope", () => {
     const ctxB: FastServerContext = {
       cookies: createCookieAPI({ id: "B" }),
       headers: {},
+      styles: new Set(),
       session: null,
       user: null,
       locale: "en",

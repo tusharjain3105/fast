@@ -431,7 +431,7 @@ export default function Page() {
     const isDev = command === "dev";
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { scanPages } = await import("../../core/src/router/scanner");
+    const { scanPages, scanWebSockets } = await import("../../core/src/router/scanner");
     const { renderForMode } = await import("./render-modes");
     const { _clearISRCache } = await import("../../core/src/ssr/isr");
 
@@ -450,28 +450,52 @@ export default function Page() {
     if (!isDev && existsSync(manifestPath)) {
       try {
         const manifestMod = await import(manifestPath);
-        (globalThis as any).__FAST_MANIFEST__ = manifestMod;
+        (globalThis as Record<string, unknown>).__FAST_MANIFEST__ = manifestMod;
       } catch (e) {
         console.warn(kleur.yellow(`[server] Failed to load manifest from ${manifestPath}: ${e}`));
       }
     }
 
-    const manifest = (globalThis as any).__FAST_MANIFEST__ as {
-      routes: any[];
-      layout?: { load: () => Promise<any> };
+    type PageModule = Record<string, unknown>;
+    type LoadableRoute = import("../../core/src/router/scanner").ScannedRoute & {
+      load?: () => Promise<PageModule>;
     };
+    interface FastManifest {
+      routes: LoadableRoute[];
+      layout?: { load: () => Promise<PageModule> };
+    }
+    const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
+      | FastManifest
+      | undefined;
     let routes = manifest ? manifest.routes : scanPages(pagesDir);
+    const wsRoutes = isDev ? scanWebSockets(pagesDir) : [];
 
     // ---- Live Reload via WebSocket ----
     const HMR_PATH = "/__fast_hmr";
-    const wsClients = new Set<unknown>();
+
+    // Discriminated union for all WebSocket connection flavours.
+    // Used as the generic data type for Bun.serve<WsData>() so that
+    // ws.data is always well-typed instead of `never`.
+    type WsData =
+      | { isHMR: true }
+      | {
+          isUserWS: true;
+          filePath: string;
+          path: string;
+          _pingInterval?: ReturnType<typeof setInterval>;
+          _updatePong?: () => void;
+        };
+
+    const wsClients = new Set<import("bun").ServerWebSocket<WsData>>();
 
     function broadcastReload() {
       for (const ws of wsClients) {
-        try {
-          (ws as { send: (msg: string) => void }).send("reload");
-        } catch {
-          /* client disconnected */
+        if ("isHMR" in ws.data) {
+          try {
+            ws.send("reload");
+          } catch {
+            /* client disconnected */
+          }
         }
       }
     }
@@ -512,15 +536,42 @@ export default function Page() {
     const _staticCache = new Map<string, string>();
     const npmCache = new Map<string, string>();
 
-    const server = Bun.serve({
+    const server = Bun.serve<WsData>({
       port,
       async fetch(req, server) {
         const url = new URL(req.url);
 
+        // Check if it's a scanned WebSocket route
+        const wsRoute = wsRoutes.find((r) => r.path === url.pathname);
+        if (wsRoute) {
+          const ok = server.upgrade(req, {
+            data: {
+              filePath: wsRoute.filePath,
+              path: wsRoute.path,
+              isUserWS: true,
+            },
+          });
+          return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+        }
+
         // WebSocket upgrade for live reload
         if (url.pathname === HMR_PATH) {
-          const ok = server.upgrade(req);
+          const ok = server.upgrade(req, { data: { isHMR: true } });
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+        }
+
+        // --- API Middleware Hook ---
+        const apiPath = pathResolve(projectPath, "pages/api.ts");
+        if (existsSync(apiPath)) {
+          try {
+            const apiMod = await import(`${apiPath}?update=${Date.now()}`);
+            if (apiMod.default && typeof apiMod.default === "function") {
+              const res = await apiMod.default(req, server);
+              if (res instanceof Response) return res;
+            }
+          } catch (e) {
+            console.error(kleur.red(`[api] Error in pages/api.ts: ${e}`));
+          }
         }
 
         // Unused transpiler removed (handled in specific loaders)
@@ -842,9 +893,7 @@ export default undefined;
         registerRoutes(routes);
 
         const match = matchRoute(url.pathname);
-        const route = match?.route as
-          | import("../../core/src/router/scanner").ScannedRoute
-          | undefined;
+        const route = match?.route as LoadableRoute | undefined;
 
         if (route) {
           try {
@@ -893,9 +942,9 @@ export default undefined;
                     .replace(/\.tsx?$/, ".js"),
                 );
 
-            const manifestRoute = manifest?.routes.find((r: any) => r.path === route.path);
-            const metaModule = (route as any).load
-              ? await (route as any).load()
+            const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
+            const metaModule = route.load
+              ? await route.load()
               : manifestRoute?.load
                 ? await manifestRoute.load()
                 : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
@@ -906,8 +955,8 @@ export default undefined;
             const routeParams = match?.params || {};
             const renderFactory = async () => {
               const tCompStart = performance.now();
-              const module = (route as any).load
-                ? await (route as any).load()
+              const module = route.load
+                ? await route.load()
                 : manifestRoute?.load
                   ? await manifestRoute.load()
                   : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
@@ -939,7 +988,7 @@ export default undefined;
             const tSsrStart = performance.now();
             const { content: ssrContent } = await renderForMode(
               renderFactory,
-              pageRenderMode as any,
+              pageRenderMode as import("./render-modes").DevRenderMode,
               _staticCache,
               url.pathname,
               collectedStyles,
@@ -1113,17 +1162,104 @@ ${prodCssLinks}    <style>
         return new Response("Not Found", { status: 404 });
       },
       websocket: {
-        open(ws) {
-          wsClients.add(ws);
+        async open(ws) {
+          // Narrow via discriminant key — `isHMR` branch
+          if ("isHMR" in ws.data) {
+            wsClients.add(ws);
+            return;
+          }
+          // `isUserWS` branch
+          if ("isUserWS" in ws.data) {
+            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
+            const handler = await import(userWs.data.filePath);
+
+            // Heartbeat implementation (consistent with Elysia adapter)
+            const interval = 30000;
+            const timeout = 5000;
+            let lastPong = Date.now();
+
+            const pingInterval = setInterval(() => {
+              if (Date.now() - lastPong > interval + timeout) {
+                userWs.close(1001, "Heartbeat timeout");
+                clearInterval(pingInterval);
+                return;
+              }
+              userWs.ping();
+            }, interval);
+
+            userWs.data._pingInterval = pingInterval;
+            userWs.data._updatePong = () => {
+              lastPong = Date.now();
+            };
+
+            if (handler.open) {
+              handler.open({
+                ws: augmentWs(userWs),
+                data: userWs.data,
+              });
+            }
+          }
         },
-        close(ws) {
-          wsClients.delete(ws);
+        async message(ws, data) {
+          if ("isUserWS" in ws.data) {
+            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
+            const handler = await import(userWs.data.filePath);
+            if (handler.message) {
+              handler.message({
+                ws: augmentWs(userWs),
+                data,
+              });
+            }
+          }
         },
-        message() {
-          /* client doesn't send messages */
+        async close(ws, code, reason) {
+          if ("isHMR" in ws.data) {
+            wsClients.delete(ws);
+            return;
+          }
+          if ("isUserWS" in ws.data) {
+            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
+            if (userWs.data._pingInterval) clearInterval(userWs.data._pingInterval);
+
+            const handler = await import(userWs.data.filePath);
+            if (handler.close) {
+              handler.close({
+                ws: augmentWs(userWs),
+                code,
+                reason,
+              });
+            }
+          }
+        },
+        async pong(ws) {
+          if ("isUserWS" in ws.data) {
+            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
+            if (userWs.data._updatePong) {
+              userWs.data._updatePong();
+            }
+          }
         },
       },
     });
+
+    /**
+     * Augments the Bun WS object with pub-sub helpers.
+     */
+    function augmentWs(ws: import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>) {
+      return {
+        ...ws,
+        join(room: string) {
+          ws.subscribe(room);
+        },
+        leave(room: string) {
+          ws.unsubscribe(room);
+        },
+        broadcast(room: string, data: string | ArrayBuffer | Bun.ArrayBufferView) {
+          // Bun's publish(room, data) excludes the sender by default.
+          server.publish(room, data);
+        },
+      };
+    }
 
     console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
     if (isDev) {

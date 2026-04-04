@@ -29,10 +29,10 @@ describe("Router Guards", () => {
     registerRoutes([
       {
         path: "/protected",
-        page: () => null as any,
+        page: () => null as unknown as Node,
         guard: async () => redirect("/login"),
       },
-      { path: "/login", page: () => null as any },
+      { path: "/login", page: () => null as unknown as Node },
     ]);
 
     navigate("http://localhost/protected");

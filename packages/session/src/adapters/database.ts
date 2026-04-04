@@ -57,7 +57,9 @@ export function databaseAdapter<TData extends Record<string, unknown>>(
 
   function ensureOnce(): void {
     if (tableEnsured) return;
-    ensureTable(client!);
+    // client is guaranteed defined here — the early throw above guards this path
+    if (!client) return;
+    ensureTable(client);
     tableEnsured = true;
   }
 

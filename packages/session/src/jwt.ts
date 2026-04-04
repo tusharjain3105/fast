@@ -53,7 +53,8 @@ export async function verifyJwt(
     const valid = await crypto.subtle.verify(
       "HMAC",
       key,
-      base64urlDecode(sig),
+      // Cast required: Uint8Array<ArrayBufferLike> vs BufferSource mismatch in strict TS libs
+      base64urlDecode(sig) as unknown as BufferSource,
       encoder.encode(signingInput),
     );
     if (!valid) return null;

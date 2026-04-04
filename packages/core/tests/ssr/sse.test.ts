@@ -6,7 +6,9 @@ import { sse } from "../../src/sse";
 // ---------------------------------------------------------------------------
 
 async function collectStream(response: Response, maxChunks = 10): Promise<string> {
-  const reader = response.body!.getReader();
+  // reader may be undefined if body is null — guard with early return
+  const reader = response.body?.getReader();
+  if (!reader) return "";
   const decoder = new TextDecoder();
   let result = "";
   let chunks = 0;
@@ -131,7 +133,9 @@ describe("sse() — Last-Event-ID replay (Task 4)", () => {
     });
 
     await handler({ request: makeRequest({ lastEventId: "evt-100" }) });
-    expect(receivedId).toBe("evt-100");
+    // receivedId is string | null — assert non-null before comparison
+    expect(receivedId).not.toBeNull();
+    expect(receivedId as unknown as string).toBe("evt-100");
   });
 });
 
@@ -153,6 +157,7 @@ describe("sse() — cleanup on disconnect (Task 3)", () => {
     const response = await handler({ request });
 
     // Start reading to ensure stream start() has run
+    // reader may be undefined if body is null — use non-null assertion since SSE always has a body
     const reader = response.body!.getReader();
     // Give the microtask queue time to process the stream start
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -174,6 +179,7 @@ describe("sse() — heartbeat (Task 4)", () => {
     const handler = sse(async (_emit) => () => {}, { heartbeatMs: 20 });
     const response = await handler({ request: makeRequest() });
 
+    // SSE always produces a body — use non-null assertion
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
 
@@ -188,17 +194,20 @@ describe("sse() — heartbeat (Task 4)", () => {
   });
 
   it("heartbeat is reset after emit() sends a real event", async () => {
-    let emitRef: ((e: string, d: unknown) => void) | null = null;
+    // Use a wrapper object so TypeScript control-flow analysis does not
+    // narrow emitRef to `never` inside the async callback closure.
+    const ref: { emit: ((e: string, d: unknown) => void) | null } = { emit: null };
 
     const handler = sse(
       async (emit) => {
-        emitRef = emit;
+        ref.emit = emit;
         return () => {};
       },
       { heartbeatMs: 30 },
     );
 
     const response = await handler({ request: makeRequest() });
+    // SSE always produces a body — use non-null assertion
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
 
@@ -206,7 +215,7 @@ describe("sse() — heartbeat (Task 4)", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
 
     // Emit a real event just before heartbeat would fire — this resets the timer
-    emitRef!("ping", "pong");
+    if (ref.emit !== null) ref.emit("ping", "pong");
 
     // Collect the real event
     const { value: v1 } = await reader.read();

@@ -308,7 +308,7 @@ describe("PPR mode", () => {
 
     const shellId = shell.match(/data-dynamic-id="([^"]+)"/)?.[1];
     expect(shellId).toBeDefined();
-    expect(holes.has(shellId!)).toBe(true);
+    expect(holes.has(shellId as NonNullable<string>)).toBe(true);
   });
 
   it("patchDynamicHoles replaces fallback content with hole HTML", async () => {

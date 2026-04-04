@@ -43,6 +43,12 @@ function stringify(val: unknown): string {
   return String(val);
 }
 
+// Convert a camelCase style property name to its CSS kebab-case equivalent.
+// Used to remove individual style properties via CSSStyleDeclaration.setProperty().
+function camelToKebab(s: string): string {
+  return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
+}
+
 /**
  * Low-level hydration: walks the DOM looking for <!--fast:ID--> / <!--/fast-->
  * comment marker pairs and subscribes to the corresponding signal for live
@@ -119,22 +125,28 @@ function attachEvent(el: Element, eventType: string, handler: EventListener): vo
   } else if (SYNTHETIC_EVENTS.has(eventType)) {
     switch (eventType) {
       case "valuechange":
-        registerValueChange(el as HTMLElement, handler as (v: string) => void);
+        registerValueChange(el as HTMLElement, handler as unknown as (v: string) => void);
         break;
       case "debouncedchange":
-        registerDebouncedChange(el as HTMLElement, handler as (v: string) => void, 300);
+        registerDebouncedChange(el as HTMLElement, handler as unknown as (v: string) => void, 300);
         break;
       case "clickoutside":
         registerClickOutside(el as HTMLElement, handler as (e: Event) => void);
         break;
       case "visible":
-        registerVisible(el as HTMLElement, handler as (e: IntersectionObserverEntry) => void);
+        registerVisible(
+          el as HTMLElement,
+          handler as unknown as (e: IntersectionObserverEntry) => void,
+        );
         break;
       case "hidden":
-        registerHidden(el as HTMLElement, handler as (e: IntersectionObserverEntry) => void);
+        registerHidden(
+          el as HTMLElement,
+          handler as unknown as (e: IntersectionObserverEntry) => void,
+        );
         break;
       case "resize":
-        registerResize(el as HTMLElement, handler as (e: ResizeObserverEntry) => void);
+        registerResize(el as HTMLElement, handler as unknown as (e: ResizeObserverEntry) => void);
         break;
       case "focuswithin":
         registerFocusWithin(el as HTMLElement, handler as (e: FocusEvent) => void);
@@ -179,8 +191,11 @@ export function hydrateApp(Page: FastComponent): void {
   const eventMap = _getEventHandlerMap();
   for (const [id, bindings] of Object.entries(eventMap)) {
     const selector = `[data-fast-ev="${id}"]`;
-    const el = root.querySelector(selector);
-    if (!el) continue;
+    const elOrNull = root.querySelector(selector);
+    if (!elOrNull) continue;
+    // Capture as a non-null reference so closures below (applyReactiveProp) don't
+    // require TypeScript to re-prove the null check across function boundaries.
+    const el: Element = elOrNull;
 
     const { events, props } = bindings;
 
@@ -210,7 +225,8 @@ export function hydrateApp(Page: FastComponent): void {
             const nextKeys = new Set(Object.keys(v));
             for (const k of prevStyleKeys) {
               if (!nextKeys.has(k)) {
-                (el as HTMLElement).style[k as any] = "";
+                // CSSStyleDeclaration supports string-keyed property removal via setProperty.
+                (el as HTMLElement).style.setProperty(camelToKebab(k), "");
               }
             }
             Object.assign((el as HTMLElement).style, v);
@@ -226,7 +242,8 @@ export function hydrateApp(Page: FastComponent): void {
           (key === "value" &&
             (tagName === "input" || tagName === "textarea" || tagName === "select"))
         ) {
-          (el as any)[key] = v;
+          // Boolean properties and input values must be set as DOM properties.
+          (el as HTMLElement & Record<string, unknown>)[key] = v;
         } else if (v == null) {
           el.removeAttribute(key);
         } else {

@@ -27,9 +27,13 @@ interface InternalField<T> {
 }
 
 // A leaf field definition: has a 'value' key.
+// validate is typed with a wide parameter so callers can use concrete types like
+// (v: string) => ... without TS complaining about incompatibility.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyLeafDef = {
   value: unknown;
-  validate?: (v: never) => string | null;
+  // biome-ignore lint/suspicious/noExplicitAny: intentionally wide for user-defined validators
+  validate?: (v: any) => string | null;
   validateOn?: ValidateOn;
 };
 
@@ -50,8 +54,13 @@ interface FormMeta {
   reset(): void;
 }
 
-export type FormInstance<F extends Record<string, AnyLeafDef>> = {
-  [K in keyof F]: FormField<FieldValue<F[K]>>;
+// AnyFieldDef covers leaf defs, array defs, or nested group defs (recursive object).
+// This is intentionally wide so the public form() overload can accept schemas with
+// nested groups and array fields without TS complaining about unknown properties.
+type AnyFieldDef = AnyLeafDef | AnyArrayDef | Record<string, unknown>;
+
+export type FormInstance<F extends Record<string, AnyFieldDef>> = {
+  [K in keyof F]: F[K] extends AnyLeafDef ? FormField<FieldValue<F[K]>> : unknown;
 } & FormMeta;
 
 // ---------------------------------------------------------------------------
@@ -337,10 +346,10 @@ function processFieldDefs(
 // Creates per-field reactive stores (value, error, touched) and a computed
 // dirty flag per leaf field. The top-level valid field is a compute() over all
 // leaf field errors (including nested and array items).
-export function form<F extends Record<string, AnyLeafDef>>(config: {
+export function form<F extends Record<string, AnyFieldDef>>(config: {
   fields: F;
   validateOn?: ValidateOn;
-  onSubmit?: (values: { [K in keyof F]: FieldValue<F[K]> }) => Promise<void> | void;
+  onSubmit?: (values: { [K in keyof F]: unknown }) => Promise<void> | void;
 }): FormInstance<F> {
   const globalValidateOn: ValidateOn = config.validateOn ?? "blur+change";
 
@@ -400,7 +409,7 @@ export function form<F extends Record<string, AnyLeafDef>>(config: {
     _submitError.value = null;
 
     try {
-      await config.onSubmit?.(values as { [K in keyof F]: FieldValue<F[K]> });
+      await config.onSubmit?.(values as { [K in keyof F]: unknown });
     } catch (err) {
       _submitError.value = err;
     } finally {

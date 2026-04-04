@@ -127,5 +127,5 @@ function formatDate(dateStr: string): string {
   return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 }
 
-export { CATEGORY_COLORS, CATEGORY_LABELS, formatDate, getAllPosts, getPostBySlug };
 export type { BlogPost };
+export { CATEGORY_COLORS, CATEGORY_LABELS, formatDate, getAllPosts, getPostBySlug };

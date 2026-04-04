@@ -9,7 +9,7 @@
       "Step 4: Expose state = store('connecting'), connected = compute(() => state() === 'open'); wire to WebSocket onopen, onclose, onerror",
       "Step 5: Write tests with a mock WebSocket asserting typed send produces correct JSON envelope and on() handler receives parsed data"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Silently ignore missing exports — a ws.ts with only message defined must register without error",
       "Step 5: Write tests asserting a fixture ws.ts is discovered, registered, and the correct handler is invoked on connection/message/close"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Accept both string and BufferSource in broadcast to align with Bun's native WebSocket pub-sub API",
       "Step 5: Write tests asserting join adds subscription, broadcast delivers to all joined clients except sender, and leave stops delivery"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Clear the queue after successful flush; do not re-queue on flush failure",
       "Step 5: Write tests asserting messages sent during disconnection are queued and delivered in order after reconnect"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: On client onerror/onclose, implement exponential backoff reconnect logic reusing the same backoff algorithm as live() (PRD-26)",
       "Step 5: Write tests simulating a missed pong and asserting the server closes the connection and the client reconnects with backoff"
     ],
-    "passes": false
+    "passes": true
   }
 ]

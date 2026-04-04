@@ -7,6 +7,11 @@ export interface ScannedRoute extends RouteConfig {
   filePath: string;
 }
 
+export interface WebSocketRoute {
+  path: string;
+  filePath: string;
+}
+
 /**
  * Converts a file-system path segment into a router segment.
  * e.g., '[id]' -> ':id'
@@ -54,13 +59,16 @@ export function scanPages(dir: string): ScannedRoute[] {
         // We insert a dummy function to represent the imported layout component
         layoutMap.set(currentDir, function Layout() {
           return null;
-        });
+        } as unknown as FastComponent<any>);
       }
     }
 
     // Second pass: process pages and subdirectories
     for (const file of files) {
-      if (file === "_layout.tsx" || file === "_layout.jsx") continue;
+      // Skip _layout files (handled above), ws files, and any _-prefixed helper modules.
+      // Files starting with _ are private shared modules (e.g. _shell.tsx), not pages.
+      if (file === "_layout.tsx" || file === "_layout.jsx" || file === "ws.ts") continue;
+      if (file.startsWith("_")) continue;
 
       const fullPath = join(currentDir, file);
       const stat = fs.statSync(fullPath);
@@ -105,7 +113,7 @@ export function scanPages(dir: string): ScannedRoute[] {
           page: function Page() {
             return null;
           } as unknown as RouteConfig["page"], // Cast dummy component
-          layout: closestLayout,
+          layout: closestLayout ?? undefined,
           filePath: fullPath,
         });
       }
@@ -125,4 +133,45 @@ export function scanPages(dir: string): ScannedRoute[] {
   });
 
   return routes;
+}
+
+/**
+ * Scans for ws.ts files under the pages/ directory.
+ * Returns a list of WebSocketRoute objects.
+ * pages/chat/ws.ts -> /ws/chat
+ * pages/ws.ts -> /ws
+ */
+export function scanWebSockets(dir: string): WebSocketRoute[] {
+  const wsRoutes: WebSocketRoute[] = [];
+
+  function walk(currentDir: string, routePrefix = "") {
+    let files: string[] = [];
+    try {
+      files = fs.readdirSync(currentDir) as string[];
+    } catch {
+      return;
+    }
+
+    for (const file of files) {
+      const fullPath = join(currentDir, file);
+      const stat = fs.statSync(fullPath);
+
+      if (stat.isDirectory()) {
+        walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
+      } else if (file === "ws.ts" || file === "ws.js") {
+        let routePath = `/ws${routePrefix}`;
+        // Ensure /ws instead of /ws/ for root
+        if (routePath.endsWith("/") && routePath.length > 3) {
+          routePath = routePath.slice(0, -1);
+        }
+        wsRoutes.push({
+          path: routePath,
+          filePath: fullPath,
+        });
+      }
+    }
+  }
+
+  walk(dir);
+  return wsRoutes;
 }

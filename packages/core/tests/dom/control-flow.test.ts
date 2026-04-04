@@ -488,7 +488,7 @@ describe("conditional — reactive anchor pattern", () => {
     // Capture the anchor node identity.
     const anchorNode = Array.from(container.childNodes).find(
       (n) => n.nodeType === Node.COMMENT_NODE,
-    )!;
+    ) as NonNullable<ChildNode>;
 
     cond.value = false;
     cond.value = true;
@@ -496,7 +496,7 @@ describe("conditional — reactive anchor pattern", () => {
     // The same comment anchor must still be in the container.
     const anchorAfter = Array.from(container.childNodes).find(
       (n) => n.nodeType === Node.COMMENT_NODE,
-    )!;
+    ) as NonNullable<ChildNode>;
     expect(anchorAfter).toBe(anchorNode);
   });
 });

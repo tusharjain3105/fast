@@ -1,5 +1,8 @@
 // Server entry point — import from "@fast/core/server"
 
+export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from "./db";
+export { column, createDb, table } from "./db";
+
 export { Fast, serverStorage } from "./server/context";
 export type { CookieAPI, CookieSetOptions } from "./server/cookie";
 export {

@@ -33,10 +33,10 @@ describe("Hydration — reactive props", () => {
     _setSSR(true);
     _setSSRStringMode(true);
     const html = await renderToString(App);
-    document.getElementById("root")!.innerHTML = html;
+    (document.getElementById("root") as NonNullable<HTMLElement>).innerHTML = html;
 
     // Verify initial SSR state
-    const el = document.getElementById("test-el")!;
+    const el = document.getElementById("test-el") as NonNullable<HTMLElement>;
     expect(el.style.color).toBe("red");
 
     // 2. Hydrate

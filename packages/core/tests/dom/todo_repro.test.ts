@@ -33,7 +33,7 @@ describe("Todo-like style reactivity", () => {
     };
 
     const el = App() as HTMLElement;
-    document.getElementById("root")!.appendChild(el);
+    document.getElementById("root")?.appendChild(el);
 
     // Initial state: 'all' is active
     expect(el.style.background).toBe("#2563eb");

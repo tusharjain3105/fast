@@ -1,6 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import fs from "node:fs";
-import { convertSegment, scanPages } from "../../src/router/scanner";
+import { convertSegment, type ScannedRoute, scanPages } from "../../src/router/scanner";
 
 describe("Route Scanner", () => {
   it("converts path segments into dynamic/catch-all formats", () => {
@@ -17,29 +17,33 @@ describe("Route Scanner", () => {
       "/mock-pages/users": ["index.tsx", "[id].tsx"],
     };
 
-    const mockStat = spyOn(fs, "statSync").mockImplementation(((p: any) => {
-      const pathStr = p.toString();
+    const mockStat = spyOn(fs, "statSync").mockImplementation(((p: unknown) => {
+      const pathStr = String(p);
       return {
         isDirectory: () => !!mockDirTree[pathStr],
       } as unknown as fs.Stats;
-    }) as any);
+    }) as unknown as typeof fs.statSync);
 
     const mockReaddir = spyOn(fs, "readdirSync").mockImplementation(((p: unknown) => {
       const pathStr = String(p);
-      return (mockDirTree[pathStr] || []) as any;
-    }) as any);
+      return (mockDirTree[pathStr] ?? []) as unknown as fs.Dirent[];
+    }) as unknown as typeof fs.readdirSync);
 
     const routes = scanPages("/mock-pages");
 
     expect(routes).toHaveLength(4); // /, /about, /users, /users/:id
 
-    const rootLayout = routes.find((r: any) => r.path === "/")?.layout;
+    const rootLayout = routes.find((r: ScannedRoute) => r.path === "/")?.layout;
     expect(rootLayout).toBeDefined();
 
-    const aboutRoute = routes.find((r: any) => r.path === "/about")!;
+    const aboutRoute = routes.find(
+      (r: ScannedRoute) => r.path === "/about",
+    ) as NonNullable<ScannedRoute>;
     expect(aboutRoute.layout).toBeDefined();
 
-    const userRoute = routes.find((r: any) => r.path === "/users/:id")!;
+    const userRoute = routes.find(
+      (r: ScannedRoute) => r.path === "/users/:id",
+    ) as NonNullable<ScannedRoute>;
     expect(userRoute).toBeDefined();
 
     // Cleanup
@@ -56,11 +60,11 @@ describe("Route Scanner", () => {
 
     const mockStat = spyOn(fs, "statSync").mockImplementation(((p: unknown) => ({
       isDirectory: () => !!mockDirTree[String(p)],
-    })) as any);
+    })) as unknown as typeof fs.statSync);
 
     const mockReaddir = spyOn(fs, "readdirSync").mockImplementation(((p: unknown) => {
-      return (mockDirTree[String(p)] || []) as any;
-    }) as any);
+      return (mockDirTree[String(p)] ?? []) as unknown as fs.Dirent[];
+    }) as unknown as typeof fs.readdirSync);
 
     const consoleSpy = spyOn(console, "warn");
 

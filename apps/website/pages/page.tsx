@@ -213,6 +213,25 @@ export default function HomePage() {
           >
             View Examples
           </a>
+          <a
+            href="/sse"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.5rem",
+              padding: "0.75rem 1.5rem",
+              borderRadius: "0.5rem",
+              background: "rgba(56,189,248,0.1)",
+              color: "#38bdf8",
+              fontWeight: 600,
+              fontSize: "0.9375rem",
+              textDecoration: "none",
+              border: "1px solid rgba(56,189,248,0.2)",
+              transition: "background 0.15s",
+            }}
+          >
+            SSE Showcase
+          </a>
         </div>
       </section>
 
