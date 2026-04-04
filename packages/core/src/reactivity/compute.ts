@@ -119,7 +119,9 @@ export function compute<T>(getter: () => T): Computed<T> {
     // Read the current cached value without registering a tracking dependency.
     // Still evaluates if stale, but does not subscribe the caller.
     peek(): T {
-      if (_stale) evaluate();
+      if (_stale) {
+        return withTracking(null, getter);
+      }
       return _cache;
     },
 

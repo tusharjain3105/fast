@@ -8,11 +8,11 @@ let activeEffect: Effect | null = null;
 // Run fn inside a tracking scope. Any state() reads inside fn will register
 // effect as a subscriber. Restores the previous active effect on exit so
 // nested withTracking() calls are fully isolated.
-export function withTracking(effect: Effect, fn: () => void): void {
+export function withTracking<T>(effect: Effect | null, fn: () => T): T {
   const previous = activeEffect;
   activeEffect = effect;
   try {
-    fn();
+    return fn();
   } finally {
     activeEffect = previous;
   }
