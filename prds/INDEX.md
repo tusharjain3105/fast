@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **29 / 38 complete**
+Progress: **30 / 38 complete**
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -41,19 +41,16 @@ Progress: **29 / 38 complete**
 | 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ⬜ Pending |
 | 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ⬜ Pending |
 | 37 | [prd-37-style-string-prop](./prd-37-style-string-prop/) | String-based `style` Prop Support | ✅ Complete |
-| 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ⬜ Pending |
+| 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ✅ Complete |
 
 ## In-Progress (0)
 
-## Pending (9)
+## Pending (8)
 
 ### With SPEC.md
 - **28** — Fast Studio Core
 - **29** — Fast Studio Advanced
 - **30** — Fast Studio Database
-
-### With SPEC.md (continued)
-- **38** — PPR Stability Tests
 
 ### No SPEC.md yet
 - **32** — Hydration Lifecycle
