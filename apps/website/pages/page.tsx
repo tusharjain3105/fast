@@ -23,7 +23,13 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
           borderBottom: "1px solid #1e293b",
         }}
       >
-        <span style={{ fontSize: "0.75rem", fontFamily: "monospace", color: "#475569" }}>
+        <span
+          style={{
+            fontSize: "0.75rem",
+            fontFamily: "monospace",
+            color: "#475569",
+          }}
+        >
           {lang ?? "tsx"}
         </span>
       </div>
@@ -81,7 +87,11 @@ const FEATURES = [
 ];
 
 const PRIMITIVES = [
-  { name: "state()", desc: "Reactive value", example: "const count = state(0);\ncount.value++;" },
+  {
+    name: "state()",
+    desc: "Reactive value",
+    example: "const count = state(0);\ncount.value++;",
+  },
   {
     name: "store()",
     desc: "Reactive object",
@@ -175,7 +185,12 @@ export default function HomePage() {
           DOM nodes update. No virtual DOM. No manual memoization. No hooks rules.
         </p>
         <div
-          style={{ display: "flex", gap: "0.75rem", justifyContent: "center", flexWrap: "wrap" }}
+          style={{
+            display: "flex",
+            gap: "0.75rem",
+            justifyContent: "center",
+            flexWrap: "wrap",
+          }}
         >
           <a
             href="/docs"
@@ -236,7 +251,13 @@ export default function HomePage() {
       </section>
 
       {/* ---- Hero code snippet ---- */}
-      <section style={{ maxWidth: "48rem", margin: "0 auto 5rem", padding: "0 1.5rem" }}>
+      <section
+        style={{
+          maxWidth: "48rem",
+          margin: "0 auto 5rem",
+          padding: "0 1.5rem",
+        }}
+      >
         <CodeBlock
           lang="tsx"
           code={`function Counter() {
@@ -256,7 +277,13 @@ export default function HomePage() {
       </section>
 
       {/* ---- Why Fast ---- */}
-      <section style={{ maxWidth: "72rem", margin: "0 auto 5rem", padding: "0 1.5rem" }}>
+      <section
+        style={{
+          maxWidth: "72rem",
+          margin: "0 auto 5rem",
+          padding: "0 1.5rem",
+        }}
+      >
         <h2
           style={{
             fontSize: "2rem",
@@ -297,7 +324,14 @@ export default function HomePage() {
               >
                 {f.title}
               </h3>
-              <p style={{ fontSize: "0.875rem", color: "#94a3b8", lineHeight: 1.6, margin: 0 }}>
+              <p
+                style={{
+                  fontSize: "0.875rem",
+                  color: "#94a3b8",
+                  lineHeight: 1.6,
+                  margin: 0,
+                }}
+              >
                 {f.description}
               </p>
             </div>
@@ -306,7 +340,13 @@ export default function HomePage() {
       </section>
 
       {/* ---- Live Interactive Demo ---- */}
-      <section style={{ maxWidth: "48rem", margin: "0 auto 5rem", padding: "0 1.5rem" }}>
+      <section
+        style={{
+          maxWidth: "48rem",
+          margin: "0 auto 5rem",
+          padding: "0 1.5rem",
+        }}
+      >
         <h2
           style={{
             fontSize: "2rem",
@@ -320,7 +360,12 @@ export default function HomePage() {
           Try It Live
         </h2>
         <p
-          style={{ textAlign: "center", color: "#64748b", marginBottom: "2rem", fontSize: "1rem" }}
+          style={{
+            textAlign: "center",
+            color: "#64748b",
+            marginBottom: "2rem",
+            fontSize: "1rem",
+          }}
         >
           This counter uses real <code style={{ color: "#38bdf8" }}>state()</code> and{" "}
           <code style={{ color: "#38bdf8" }}>compute()</code>. The component body ran{" "}
@@ -392,7 +437,12 @@ export default function HomePage() {
             </button>
           </div>
           <div
-            style={{ display: "flex", justifyContent: "center", gap: "2rem", fontSize: "0.875rem" }}
+            style={{
+              display: "flex",
+              justifyContent: "center",
+              gap: "2rem",
+              fontSize: "0.875rem",
+            }}
           >
             <span style={{ color: "#64748b" }}>
               Doubled: <span style={{ color: "#a78bfa", fontWeight: 600 }}>{doubled}</span>
@@ -405,7 +455,13 @@ export default function HomePage() {
       </section>
 
       {/* ---- React vs Fast ---- */}
-      <section style={{ maxWidth: "72rem", margin: "0 auto 5rem", padding: "0 1.5rem" }}>
+      <section
+        style={{
+          maxWidth: "72rem",
+          margin: "0 auto 5rem",
+          padding: "0 1.5rem",
+        }}
+      >
         <h2
           style={{
             fontSize: "2rem",
@@ -429,7 +485,13 @@ export default function HomePage() {
         >
           React re-renders the entire component. Fast updates only the DOM nodes that changed.
         </p>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "1rem",
+          }}
+        >
           <div>
             <div
               style={{
@@ -502,7 +564,13 @@ export default function HomePage() {
       </section>
 
       {/* ---- Primitives Grid ---- */}
-      <section style={{ maxWidth: "72rem", margin: "0 auto 5rem", padding: "0 1.5rem" }}>
+      <section
+        style={{
+          maxWidth: "72rem",
+          margin: "0 auto 5rem",
+          padding: "0 1.5rem",
+        }}
+      >
         <h2
           style={{
             fontSize: "2rem",
@@ -553,7 +621,13 @@ export default function HomePage() {
               >
                 {p.name}
               </div>
-              <div style={{ fontSize: "0.8125rem", color: "#64748b", marginBottom: "0.75rem" }}>
+              <div
+                style={{
+                  fontSize: "0.8125rem",
+                  color: "#64748b",
+                  marginBottom: "0.75rem",
+                }}
+              >
                 {p.desc}
               </div>
               <pre
@@ -612,7 +686,8 @@ export default function HomePage() {
             }}
           >
             <span style={{ color: "#64748b" }}>$</span>{" "}
-            <span style={{ color: "#38bdf8" }}>bun create fast</span> my-app{"\n"}
+            <span style={{ color: "#38bdf8" }}>bun create fast</span> my-app
+            {"\n"}
             <span style={{ color: "#64748b" }}>$</span> cd my-app{"\n"}
             <span style={{ color: "#64748b" }}>$</span>{" "}
             <span style={{ color: "#38bdf8" }}>bun fast dev</span>
@@ -623,7 +698,12 @@ export default function HomePage() {
           </pre>
         </div>
         <div
-          style={{ marginTop: "2rem", display: "flex", gap: "0.75rem", justifyContent: "center" }}
+          style={{
+            marginTop: "2rem",
+            display: "flex",
+            gap: "0.75rem",
+            justifyContent: "center",
+          }}
         >
           <a
             href="/docs"
