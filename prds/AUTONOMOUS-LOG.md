@@ -36,4 +36,7 @@ _(updated as work proceeds; newest at bottom)_
 - **PRD-32 (32.1–4) ✅** — added hydration unit tests locking the landed lifecycle
   (event attach, reactive-text reattach, zero DOM churn) + implemented 32.4 mismatch
   detection (structural: warn on missing expected element; text: self-heal + dev warn).
-  6 tests. Suite 908 green. Task 32.5 (control-flow adoption) attempted next.
+  6 tests. Suite 908 green. (commit 695b3d8)
+- **PRD-32.5 control-flow adoption — DEFERRED** (conservative). Needs a new
+  bidirectional SSR↔hydration marker scheme touching core control-flow (900+ tests);
+  too churny to force unattended. Documented in prd-32 SPEC "Status". Follow-up PRD.

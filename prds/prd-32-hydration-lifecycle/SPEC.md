@@ -61,6 +61,22 @@ builds its key→node map from existing DOM so later mutations are surgical.
 - Mismatch warnings are stripped from production builds
 - Hydration registry persists across the whole pass (not reset mid-walk)
 
+## Status
+- **32.1–32.4 — done** (event attach, reactive-text reattach, zero DOM churn, mismatch
+  detection with text self-heal + structural warn).
+- **32.5 control-flow adoption — DEFERRED** (conservative guardrail, unattended run).
+  Rationale: `hydrateApp` Phase 1 re-runs the component tree only to collect event
+  handlers/props by id, then binds them to existing DOM — the returned tree is
+  discarded and never mounted. So `Show`/`For`/`Switch` currently do **not** re-subscribe
+  to their live server-rendered region after hydration (their server DOM is static
+  post-hydration). Implementing adoption requires a **new bidirectional marker scheme**:
+  SSR must emit per-instance anchors (`<!--show:id-->…<!--/show-->`, `<!--for:id-->` +
+  `data-fast-key` per item, `data-fast-match`) that do not exist today, **and** the
+  components must locate + re-subscribe to those live regions during the hydration walk.
+  That spans SSR output, the hydration walk, and core control-flow — high regression
+  risk against 900+ control-flow tests. Tracked as a dedicated follow-up PRD; left
+  `passes: false` in `prd.json`.
+
 ## Out of Scope
 - Streaming/progressive hydration; islands selection heuristics
 - Server-side changes (covered by the SSR pipeline / PRD-11)
