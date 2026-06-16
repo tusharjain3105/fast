@@ -1,3 +1,5 @@
+import type { ColumnDef } from "@fast/core/server";
+
 // biome-ignore lint/suspicious/noExplicitAny: drizzle db instances vary by adapter
 type AnyDb = any;
 
@@ -9,17 +11,41 @@ type AnyDb = any;
 // dependency on drizzle-kit or external migration files.
 // ---------------------------------------------------------------------------
 
-const CREATE_STATEMENTS = [
-  `CREATE TABLE IF NOT EXISTS "user" (
-    "id"             TEXT PRIMARY KEY NOT NULL,
-    "name"           TEXT NOT NULL,
-    "email"          TEXT NOT NULL UNIQUE,
-    "email_verified" INTEGER NOT NULL DEFAULT 0,
-    "image"          TEXT,
-    "created_at"     INTEGER NOT NULL,
-    "updated_at"     INTEGER NOT NULL
-  )`,
+const SQL_TYPE: Record<ColumnDef["type"], string> = {
+  integer: "INTEGER",
+  text: "TEXT",
+  real: "REAL",
+  blob: "BLOB",
+};
 
+/** Renders a custom user column to its SQL fragment (column name = field key). */
+function customColumnSQL(name: string, def: ColumnDef): string {
+  let sql = `"${name}" ${SQL_TYPE[def.type]}`;
+  if (def.notNull) sql += " NOT NULL";
+  if (def.unique) sql += " UNIQUE";
+  return sql;
+}
+
+/** Builds the user CREATE statement, appending any custom-field columns. */
+function userCreateStatement(customFields?: Record<string, ColumnDef>): string {
+  const columns = [
+    `"id"             TEXT PRIMARY KEY NOT NULL`,
+    `"name"           TEXT NOT NULL`,
+    `"email"          TEXT NOT NULL UNIQUE`,
+    `"email_verified" INTEGER NOT NULL DEFAULT 0`,
+    `"image"          TEXT`,
+    `"created_at"     INTEGER NOT NULL`,
+    `"updated_at"     INTEGER NOT NULL`,
+  ];
+  if (customFields) {
+    for (const [name, def] of Object.entries(customFields)) {
+      columns.push(customColumnSQL(name, def));
+    }
+  }
+  return `CREATE TABLE IF NOT EXISTS "user" (\n    ${columns.join(",\n    ")}\n  )`;
+}
+
+const OTHER_CREATE_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS "session" (
     "id"          TEXT PRIMARY KEY NOT NULL,
     "expires_at"  INTEGER NOT NULL,
@@ -62,8 +88,11 @@ const CREATE_STATEMENTS = [
  *
  * Idempotent — safe to call on every app start.
  * Supports SQLite drizzle instances (bun:sqlite) only for now.
+ *
+ * `customFields` (PRD-23) appends extra columns to the user table so the
+ * schema, migration, and Better Auth additionalFields stay in sync.
  */
-export function migrateAuth(db: AnyDb): void {
+export function migrateAuth(db: AnyDb, customFields?: Record<string, ColumnDef>): void {
   // Access the underlying bun:sqlite Database via drizzle's internal session.
   const client: { exec: (sql: string) => void } = db.session?.client ?? db.$client ?? db._client;
 
@@ -73,7 +102,8 @@ export function migrateAuth(db: AnyDb): void {
     );
   }
 
-  for (const sql of CREATE_STATEMENTS) {
+  client.exec(userCreateStatement(customFields));
+  for (const sql of OTHER_CREATE_STATEMENTS) {
     client.exec(sql);
   }
 }

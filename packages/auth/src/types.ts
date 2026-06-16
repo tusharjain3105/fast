@@ -1,4 +1,5 @@
 import type { Computed, State } from "@fast/core";
+import type { ColumnBuilder } from "@fast/core/server";
 import type { Elysia } from "elysia";
 
 // ---------------------------------------------------------------------------
@@ -17,7 +18,64 @@ export interface EmailPasswordProvider {
   options: EmailPasswordOptions;
 }
 
-export type AuthProvider = EmailPasswordProvider;
+/** Social/OAuth providers supported via Better Auth's built-in socialProviders. */
+export type OAuthProviderId = "google" | "github" | "discord" | "twitter" | "apple" | "microsoft";
+
+export interface OAuthOptions {
+  clientId: string;
+  clientSecret: string;
+  /** Extra OAuth scopes beyond the provider defaults. */
+  scopes?: string[];
+}
+
+export interface OAuthProvider {
+  type: "oauth";
+  provider: OAuthProviderId;
+  clientId: string;
+  clientSecret: string;
+  scopes?: string[];
+}
+
+/** Payload handed to a magic-link transport. */
+export interface MagicLinkPayload {
+  email: string;
+  url: string;
+  token: string;
+}
+
+export interface MagicLinkOptions {
+  /** Deliver the magic link. Omit in dev to log the link to the console. */
+  sendMagicLink?: (data: MagicLinkPayload) => void | Promise<void>;
+}
+
+export interface MagicLinkProvider {
+  type: "magicLink";
+  sendMagicLink?: (data: MagicLinkPayload) => void | Promise<void>;
+}
+
+export type OtpVia = "email" | "sms";
+
+/** Payload handed to an OTP transport. */
+export interface OtpPayload {
+  email: string;
+  otp: string;
+  type: string;
+}
+
+export interface OtpOptions {
+  /** Delivery channel. Default: "email". */
+  via?: OtpVia;
+  /** Deliver the code. Omit in dev to log the code to the console. */
+  sendOTP?: (data: OtpPayload) => void | Promise<void>;
+}
+
+export interface OtpProvider {
+  type: "otp";
+  via: OtpVia;
+  sendOTP?: (data: OtpPayload) => void | Promise<void>;
+}
+
+export type AuthProvider = EmailPasswordProvider | OAuthProvider | MagicLinkProvider | OtpProvider;
 
 // ---------------------------------------------------------------------------
 // Config
@@ -34,12 +92,48 @@ export interface CreateAuthCallbacks {
   onSignOut?: (user: AuthUser) => Promise<void> | void;
 }
 
+/** Redirect targets used by route guards. */
+export interface AuthPages {
+  login: string;
+  dashboard: string;
+}
+
+/** Extends the user table with custom columns (e.g. role, plan, companyId). */
+export interface UserModelConfig {
+  fields?: Record<string, ColumnBuilder>;
+}
+
 export interface CreateAuthConfig {
   providers: AuthProvider[];
   session: AuthSessionConfig;
   callbacks?: CreateAuthCallbacks;
+  /** Override guard redirect targets. Defaults: /login and /dashboard. */
+  pages?: Partial<AuthPages>;
+  /** Extend the user model with custom fields. */
+  user?: UserModelConfig;
   // biome-ignore lint/suspicious/noExplicitAny: drizzle db instance type varies
   db?: any;
+}
+
+// ---------------------------------------------------------------------------
+// Route guards
+// ---------------------------------------------------------------------------
+
+/** Context a guard reads — session/user are populated earlier in the pipeline. */
+export interface GuardRequestContext {
+  request: Request;
+  session?: unknown;
+  user?: { role?: string; plan?: string; [key: string]: unknown } | null;
+}
+
+/** A guard short-circuits with a Response, or returns undefined to proceed. */
+export type Guard = (ctx: GuardRequestContext) => Response | undefined;
+
+export interface AuthGuards {
+  required: Guard;
+  guest: Guard;
+  role: (role: string) => Guard;
+  plan: (plan: string) => Guard;
 }
 
 // ---------------------------------------------------------------------------
@@ -53,6 +147,9 @@ export interface AuthUser {
   name: string;
   createdAt: Date;
   updatedAt: Date;
+  // Custom fields (config.user.fields) are accessible here; strong per-field
+  // typing via a generic is deferred (see PRD-23 out-of-scope notes).
+  [key: string]: unknown;
 }
 
 export interface AuthSession {
@@ -77,4 +174,12 @@ export interface AuthInstance {
   signedIn: Computed<boolean>;
   /** True while the initial session check is in flight on page load. */
   loading: State<boolean>;
+  /** Route guard: redirect to login when no session. */
+  required: Guard;
+  /** Route guard: redirect to dashboard when a session exists. */
+  guest: Guard;
+  /** Route guard factory: 401 unless user.role matches. */
+  role: (role: string) => Guard;
+  /** Route guard factory: 402 unless user.plan matches. */
+  plan: (plan: string) => Guard;
 }

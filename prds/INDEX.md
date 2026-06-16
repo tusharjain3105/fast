@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **27 / 38 complete**
+Progress: **28 / 38 complete**
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -26,7 +26,7 @@ Progress: **27 / 38 complete**
 | 20 | [prd-20-session](./prd-20-session/) | Session Management | ✅ Complete |
 | 21 | [prd-21-server-state](./prd-21-server-state/) | Server State | ✅ Complete |
 | 22 | [prd-22-auth-core](./prd-22-auth-core/) | Authentication Core | ✅ Complete |
-| 23 | [prd-23-auth-oauth](./prd-23-auth-oauth/) | Auth OAuth + Guards | ⬜ Pending |
+| 23 | [prd-23-auth-oauth](./prd-23-auth-oauth/) | Auth OAuth + Guards | ✅ Complete |
 | 24 | [prd-24-auth-ui](./prd-24-auth-ui/) | Auth UI Components | ⬜ Pending |
 | 25 | [prd-25-api-routes](./prd-25-api-routes/) | API Routes + Dual-Response GET | ✅ Complete |
 | 26 | [prd-26-sse-live](./prd-26-sse-live/) | live() SSE Primitive | ✅ Complete |
@@ -45,10 +45,9 @@ Progress: **27 / 38 complete**
 
 ## In-Progress (0)
 
-## Pending (11)
+## Pending (10)
 
 ### With SPEC.md
-- **23** — Auth OAuth + Guards
 - **24** — Auth UI Components
 - **28** — Fast Studio Core
 - **29** — Fast Studio Advanced
