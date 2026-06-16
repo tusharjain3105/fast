@@ -1,31 +1,31 @@
 [
   {
     "category": "functional",
-    "description": "Implement state restoration from server-serialised JSON — parse <script id=\"fast-state\"> on load, initialise all client-side state()/store() instances with server values before first render",
+    "description": "Implement state restoration from server-serialised JSON \u2014 parse <script id=\"fast-state\"> on load, initialise all client-side state()/store() instances with server values before first render",
     "steps": [
       "Step 1: On client entry, locate <script id=\"fast-state\" type=\"application/json\"> in the document and JSON.parse its content into a Record<string, unknown>",
-      "Step 2: Implement restoreState(signals, serverState) — iterate the server state map, match keys to signal IDs, call signal.value = serverState[id] for state() and Object.assign for store()",
+      "Step 2: Implement restoreState(signals, serverState) \u2014 iterate the server state map, match keys to signal IDs, call signal.value = serverState[id] for state() and Object.assign for store()",
       "Step 3: Restore must happen BEFORE any compute() evaluates so derived values see server-consistent inputs on first run",
       "Step 4: Write unit tests confirming state(0) initialised via restore to 5 returns 5 on first .value read without triggering subscribers",
       "Step 5: Write unit tests confirming store() properties are restored correctly and nested properties maintain proxy tracking after restore"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement event listener attachment during hydration — walk server-rendered DOM, match elements to component output, attach delegated and lifecycle event handlers without DOM mutation",
+    "description": "Implement event listener attachment during hydration \u2014 walk server-rendered DOM, match elements to component output, attach delegated and lifecycle event handlers without DOM mutation",
     "steps": [
       "Step 1: During hydration walk, for each element with data-fast-id, reconstruct the component's event handler map by re-executing the component function in hydration mode",
-      "Step 2: In hydration mode, h() does NOT create new DOM elements — it locates existing elements by matching tag + position (depth-first tree order) and attaches event handlers",
+      "Step 2: In hydration mode, h() does NOT create new DOM elements \u2014 it locates existing elements by matching tag + position (depth-first tree order) and attaches event handlers",
       "Step 3: Attach delegated events (onClick, onInput, etc.) via the delegation registry referencing the existing DOM element",
       "Step 4: Write tests confirming a button rendered on the server with onClick responds to click events after hydration without the button being replaced in the DOM",
-      "Step 5: Verify element identity — the DOM nodes after hydration are the exact same Node references as the server-rendered HTML (===), confirming zero DOM churn"
+      "Step 5: Verify element identity \u2014 the DOM nodes after hydration are the exact same Node references as the server-rendered HTML (===), confirming zero DOM churn"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement reactive binding reattachment — reconnect compute() subscriptions to existing text nodes and attribute bindings on server-rendered elements using comment markers",
+    "description": "Implement reactive binding reattachment \u2014 reconnect compute() subscriptions to existing text nodes and attribute bindings on server-rendered elements using comment markers",
     "steps": [
       "Step 1: Parse <!--fast:{id}--> / <!--/fast--> comment pairs in server HTML to identify reactive text boundaries",
       "Step 2: For each marker pair, locate the signal by ID from the hydration registry; attach a subscribe() callback that replaces content between markers on signal change",
@@ -33,26 +33,26 @@
       "Step 4: Write tests confirming that after hydration, changing a state() value updates the correct text node content between its comment markers",
       "Step 5: Write tests confirming reactive class bindings update the element's className when the bound signal changes after hydration"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement hydration mismatch detection — compare server-rendered DOM structure against client component output, warn on text/attribute/structure mismatches in development mode",
+    "description": "Implement hydration mismatch detection \u2014 compare server-rendered DOM structure against client component output, warn on text/attribute/structure mismatches in development mode",
     "steps": [
-      "Step 1: During hydration walk, compare each expected h() output node against the actual server DOM node — check tag name, key attributes, and text content",
+      "Step 1: During hydration walk, compare each expected h() output node against the actual server DOM node \u2014 check tag name, key attributes, and text content",
       "Step 2: On mismatch, emit a structured console.warn in development mode with: expected vs actual, component name, and DOM path",
       "Step 3: On text-only mismatch, patch the existing text node to match client value (self-healing) and continue hydration",
       "Step 4: On structural mismatch (missing/extra elements), fall back to full client render for that subtree and warn with a 'hydration bailout' message",
       "Step 5: Write tests simulating server/client text mismatch confirming the warning is emitted and the text is patched; write tests simulating structural mismatch confirming bailout to client render"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement control flow component hydration — <Show>, <For>, <Switch> reattach to existing server-rendered conditional/list DOM without re-creating nodes",
+    "description": "Implement control flow component hydration \u2014 <Show>, <For>, <Switch> reattach to existing server-rendered conditional/list DOM without re-creating nodes",
     "steps": [
       "Step 1: During hydration, <Show> identifies its server-rendered subtree via data-fast-show={id} marker; attaches signal subscription to toggle visibility without re-mounting if condition hasn't changed",
-      "Step 2: <For> identifies its server-rendered list items via data-fast-for={id} and data-fast-key={key} markers on each item; builds the key→node map from existing DOM nodes",
+      "Step 2: <For> identifies its server-rendered list items via data-fast-for={id} and data-fast-key={key} markers on each item; builds the key\u2192node map from existing DOM nodes",
       "Step 3: <Switch>/<Match> identifies the active case via data-fast-match={caseId} marker; attaches signal subscription to swap cases reactively",
       "Step 4: Write tests confirming <For> hydration preserves existing list item DOM nodes and subsequent array mutation performs surgical add/remove",
       "Step 5: Write tests confirming <Show> hydration with initially-true condition does not unmount/remount children, and toggling to false after hydration correctly removes them"

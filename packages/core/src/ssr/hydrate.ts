@@ -50,6 +50,29 @@ function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
 }
 
+// Hydration-mismatch warnings are development-only. Defaults to dev (warn) when
+// the environment can't be determined — safe in the browser where `process` is
+// usually absent.
+function isDev(): boolean {
+  try {
+    // biome-ignore lint/suspicious/noExplicitAny: optional process global in the browser
+    return (globalThis as any).process?.env?.NODE_ENV !== "production";
+  } catch {
+    return true;
+  }
+}
+
+// Returns the concatenated text currently between two marker comment nodes.
+function textBetween(start: ChildNode, end: ChildNode): string {
+  let text = "";
+  let node: ChildNode | null = start.nextSibling;
+  while (node && node !== end) {
+    text += node.textContent ?? "";
+    node = node.nextSibling;
+  }
+  return text;
+}
+
 /**
  * Low-level hydration: walks the DOM looking for <!--fast:ID--> / <!--/fast-->
  * comment marker pairs and subscribes to the corresponding signal for live
@@ -80,12 +103,35 @@ export function hydrate(root: Element, signals: Record<string, unknown>): void {
     for (const marker of markers) {
       if (!marker.end) continue;
       const signal = signals[marker.id] as
-        | { subscribe?: (fn: (v: unknown) => void) => void }
+        | { value?: unknown; subscribe?: (fn: (v: unknown) => void) => void }
         | undefined;
       if (!signal || typeof signal.subscribe !== "function") continue;
 
       const start = marker.start;
       const end = marker.end;
+
+      // Hydration mismatch (text) self-heal: if the server-rendered text between
+      // the markers disagrees with the signal's current value, patch it to the
+      // client value and warn in dev. Skip when the value is a Node/array
+      // (compute() returning DOM) — only primitive text is self-healed here.
+      if ("value" in signal && typeof signal.value !== "object" && signal.value !== undefined) {
+        const expected = stringify(signal.value);
+        const current = textBetween(start, end);
+        if (current !== expected) {
+          let node: ChildNode | null = start.nextSibling;
+          while (node && node !== end) {
+            const next: ChildNode | null = node.nextSibling;
+            el.removeChild(node);
+            node = next;
+          }
+          el.insertBefore(document.createTextNode(expected), end);
+          if (isDev()) {
+            console.warn(
+              `[fast] hydration mismatch (text ${marker.id}): server "${current}" != client "${expected}" — patched`,
+            );
+          }
+        }
+      }
 
       signal.subscribe((val: unknown) => {
         // Remove all nodes between the start/end markers.
@@ -203,7 +249,16 @@ export function hydrateApp(Page: FastComponent): void {
   for (const [id, bindings] of Object.entries(eventMap)) {
     const selector = `[data-fast-ev="${id}"]`;
     const elOrNull = root.querySelector(selector);
-    if (!elOrNull) continue;
+    if (!elOrNull) {
+      // Hydration mismatch (structural): the client expected an interactive
+      // element the server DOM doesn't contain. Warn in dev and skip.
+      if (isDev()) {
+        console.warn(
+          `[fast] hydration mismatch: expected element [data-fast-ev="${id}"] not found in server DOM`,
+        );
+      }
+      continue;
+    }
     // Capture as a non-null reference so closures below (applyReactiveProp) don't
     // require TypeScript to re-prove the null check across function boundaries.
     const el: Element = elOrNull;
