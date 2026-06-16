@@ -40,3 +40,10 @@ _(updated as work proceeds; newest at bottom)_
 - **PRD-32.5 control-flow adoption — DEFERRED** (conservative). Needs a new
   bidirectional SSR↔hydration marker scheme touching core control-flow (900+ tests);
   too churny to force unattended. Documented in prd-32 SPEC "Status". Follow-up PRD.
+- **PRD-34 Dev Server ✅** — 34.1–4 were already landed (e2e-covered); implemented
+  34.5: new `packages/cli/src/error-overlay.ts` (pure, testable) → styled SSR error
+  page (message + source-mapped `vscode://` stack links) wired into the dev catch
+  block, + client `ERROR_OVERLAY_SCRIPT` (window error/rejection → dismissable overlay)
+  injected into the dev shell. 5 tests. Suite 913 green.
+  _Note: full inline source maps in dev bundles (Bun.Transpiler) not added — the
+  error page linkifies stack frames instead; low-risk future enhancement._

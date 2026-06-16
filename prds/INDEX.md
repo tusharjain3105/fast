@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **30 / 38 complete**
+Progress: **31 / 38 complete** (+ PRD-32 partial: 32.1–4 done, 32.5 deferred)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -35,9 +35,9 @@ Progress: **30 / 38 complete**
 | 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced | ⬜ Pending |
 | 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ⬜ Pending |
 | 31 | [prd-31-example-project](./prd-31-example-project/) | Example Project | ✅ Complete |
-| 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | ⬜ Pending |
+| 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | 🟡 32.1-4 done, 32.5 deferred |
 | 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | ⬜ Pending |
-| 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ⬜ Pending |
+| 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ✅ Complete |
 | 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ⬜ Pending |
 | 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ⬜ Pending |
 | 37 | [prd-37-style-string-prop](./prd-37-style-string-prop/) | String-based `style` Prop Support | ✅ Complete |

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import kleur from "kleur";
+import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
 
 export const _isFastCLI = true;
 
@@ -542,7 +543,8 @@ export default function Page() {
     setTimeout(function() { location.reload(); }, 1000);
   };
 })();
-</script>`
+</script>
+${ERROR_OVERLAY_SCRIPT}`
       : "";
 
     const port = parseInt(
@@ -1263,8 +1265,12 @@ ${prodCssLinks}    <style>
             });
           } catch (err) {
             console.error(err);
-            return new Response(`Error rendering page: ${err}`, {
+            // Dev: return a styled error page with message + source-mapped stack.
+            // Production: a terse 500 (no internals leaked).
+            const body = isDev ? renderErrorPage(err) : "Internal Server Error";
+            return new Response(body, {
               status: 500,
+              headers: { "Content-Type": "text/html; charset=utf-8" },
             });
           }
         }

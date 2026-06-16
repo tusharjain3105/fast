@@ -1,7 +1,7 @@
 [
   {
     "category": "functional",
-    "description": "Implement bun fast dev command — start Elysia server with SSR middleware, serve client bundles, watch for file changes and trigger rebuild; print app URL on startup",
+    "description": "Implement bun fast dev command \u2014 start Elysia server with SSR middleware, serve client bundles, watch for file changes and trigger rebuild; print app URL on startup",
     "steps": [
       "Step 1: Register 'dev' subcommand in the Fast CLI; resolve the project root and locate server.ts or pages/ directory",
       "Step 2: Start the Elysia app server with all registered routes (page.tsx SSR + route.ts API handlers) on the configured port (default 3000)",
@@ -9,11 +9,11 @@
       "Step 4: Serve built client bundles from an in-memory or temp output directory at /_fast/ prefix",
       "Step 5: Write integration test asserting bun fast dev starts, serves HTML at /, and responds within 3 seconds"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement file watcher with incremental rebuild — watch pages/, src/, db/ directories; on .ts/.tsx change, rebuild only affected module and its dependents; send reload signal to client",
+    "description": "Implement file watcher with incremental rebuild \u2014 watch pages/, src/, db/ directories; on .ts/.tsx change, rebuild only affected module and its dependents; send reload signal to client",
     "steps": [
       "Step 1: Use Bun.watch or chokidar to watch the project source directories for .ts, .tsx, and .css file changes",
       "Step 2: On file change, determine which routes/modules are affected using a dependency graph built during initial build",
@@ -21,11 +21,11 @@
       "Step 4: Send a 'reload' event via an SSE connection (/_fast/hmr) to connected browsers; browser receives event and reloads the changed module or full page",
       "Step 5: Write tests confirming a file change triggers rebuild and the HMR SSE stream emits a reload event with the changed module path"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement dev-mode HTML shell — inject Fast client runtime, HMR SSE client, and development-only scripts into SSR HTML output; include source maps for debugging",
+    "description": "Implement dev-mode HTML shell \u2014 inject Fast client runtime, HMR SSE client, and development-only scripts into SSR HTML output; include source maps for debugging",
     "steps": [
       "Step 1: In dev mode, append <script src=\"/_fast/client.js\" type=\"module\"></script> to the SSR HTML body for the client entry module",
       "Step 2: Append <script src=\"/_fast/hmr-client.js\" type=\"module\"></script> that connects to /_fast/hmr SSE and handles reload/module-update events",
@@ -33,11 +33,11 @@
       "Step 4: Inject a small inline script that reports hydration timing via performance.mark('fast:hydrated') for dev tooling",
       "Step 5: Write tests confirming the dev HTML output includes both client.js and hmr-client.js script tags and that source maps are served with correct Content-Type"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement dev-mode error overlay — on SSR render error or client runtime error, display a full-screen overlay with error message, component stack, and source-mapped file location",
+    "description": "Implement dev-mode error overlay \u2014 on SSR render error or client runtime error, display a full-screen overlay with error message, component stack, and source-mapped file location",
     "steps": [
       "Step 1: On SSR error, return an HTML error page with the error message, stack trace, and file:line link instead of a generic 500",
       "Step 2: On client error caught by the global error handler, inject a full-screen overlay div with formatted error details",
@@ -45,11 +45,11 @@
       "Step 4: Overlay includes a 'Dismiss' button that removes it and a 'source' indicator highlighting the error origin in the component tree",
       "Step 5: Write tests confirming a thrown error during SSR returns an HTML page containing the error message and a source-mapped stack trace"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement dev bundling pipeline — on startup, run Bun.build for client entry with splitting enabled, JSX transform configured, and @fast/core aliased to workspace package",
+    "description": "Implement dev bundling pipeline \u2014 on startup, run Bun.build for client entry with splitting enabled, JSX transform configured, and @fast/core aliased to workspace package",
     "steps": [
       "Step 1: Implement buildClientDev(routes) using Bun.build API: entry points = generated client entry per route, splitting: true, target: 'browser', format: 'esm'",
       "Step 2: Configure the JSX transform via jsxImportSource: '@fast/core' in the Bun.build options",
@@ -57,6 +57,6 @@
       "Step 4: Output bundles to a temp directory; serve them via the Elysia static file middleware at /_fast/ prefix",
       "Step 5: Write tests asserting Bun.build produces client chunks, the JSX transform is applied (no raw JSX in output), and the compiler plugin wraps signal reads in compute()"
     ],
-    "passes": false
+    "passes": true
   }
 ]
