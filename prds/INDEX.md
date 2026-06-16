@@ -47,14 +47,12 @@ Progress: **30 / 38 complete**
 
 ## Pending (8)
 
-### With SPEC.md
+### With SPEC.md (all pending now have SPEC + prd.json)
 - **28** — Fast Studio Core
 - **29** — Fast Studio Advanced
 - **30** — Fast Studio Database
-
-### No SPEC.md yet
-- **32** — Hydration Lifecycle
+- **32** — Hydration Lifecycle *(partially landed: client-runtime hydration pipeline)*
 - **33** — Client Bootstrap
-- **34** — Dev Server
+- **34** — Dev Server *(partially landed: dev bundling + SSR in CLI)*
 - **35** — Build Pipeline
 - **36** — Framework Integration
