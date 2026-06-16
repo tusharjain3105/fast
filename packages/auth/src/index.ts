@@ -1,3 +1,15 @@
+export { getActiveAuth, setActiveAuth } from "./active-auth";
+export { OAuthButtons, type OAuthButtonsProps } from "./components/oauth-buttons";
+export { MagicLinkForm, OTPForm, type OTPFormProps } from "./components/passwordless-forms";
+export { SignIn, type SignInProps } from "./components/sign-in";
+export { SignUp, type SignUpProps } from "./components/sign-up";
+export {
+  SignOutButton,
+  type SignOutButtonProps,
+  UserAvatar,
+  UserMenu,
+  UserName,
+} from "./components/user-menu";
 export { createAuth } from "./create-auth";
 export { ConfigError } from "./errors";
 export { createGuards } from "./guards";

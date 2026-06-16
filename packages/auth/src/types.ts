@@ -166,6 +166,8 @@ export interface AuthSession {
 export interface AuthInstance {
   /** Elysia plugin — mount with app.use(auth.plugin) to register all auth routes. */
   plugin: (app: Elysia) => Elysia;
+  /** Configured provider ids ("email", "google", "magicLink", "otp", ...) for UI filtering. */
+  providers: string[];
   /** Reactive current user — null when not signed in. Client-only. */
   user: State<AuthUser | null>;
   /** Reactive current session — null when not signed in. Client-only. */

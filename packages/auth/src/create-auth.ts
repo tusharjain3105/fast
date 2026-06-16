@@ -4,6 +4,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink as betterMagicLink } from "better-auth/plugins/magic-link";
 import type { Elysia } from "elysia";
+import { setActiveAuth } from "./active-auth";
 import { createAuthState } from "./auth-state";
 import { ConfigError } from "./errors";
 import { createGuards } from "./guards";
@@ -29,6 +30,18 @@ function isProduction(): boolean {
 
 function findEmailPasswordProvider(providers: AuthProvider[]): EmailPasswordProvider | undefined {
   return providers.find((p): p is EmailPasswordProvider => p.type === "emailPassword");
+}
+
+/** Normalises configured providers into UI-facing ids (email/google/magicLink/otp/...). */
+function listProviderIds(providers: AuthProvider[]): string[] {
+  const ids: string[] = [];
+  for (const provider of providers) {
+    if (provider.type === "emailPassword") ids.push("email");
+    else if (provider.type === "oauth") ids.push(provider.provider);
+    else if (provider.type === "magicLink") ids.push("magicLink");
+    else if (provider.type === "otp") ids.push("otp");
+  }
+  return ids;
 }
 
 function findMagicLinkProvider(providers: AuthProvider[]): MagicLinkProvider | undefined {
@@ -292,8 +305,9 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
     ) as unknown as Elysia;
   }
 
-  return {
+  const instance: AuthInstance = {
     plugin,
+    providers: listProviderIds(config.providers),
     user,
     session,
     signedIn,
@@ -303,4 +317,9 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
     role: guards.role,
     plan: guards.plan,
   };
+
+  // Register as the active instance so prop-free UI components can find it.
+  setActiveAuth(instance);
+
+  return instance;
 }

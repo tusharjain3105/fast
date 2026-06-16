@@ -1,62 +1,80 @@
 [
   {
-    "category": "functional",
-    "description": "Implement <SignIn providers={[]} redirectTo=\"\"> — renders provider buttons and email form based on configured providers; calls sign-in routes",
+    "id": 0,
+    "category": "infrastructure",
+    "service": "@fast/auth",
+    "description": "Active-auth registry + provider exposure — createAuth() registers a module-level active instance and exposes auth.providers; components read it (optional auth prop override)",
     "steps": [
-      "Step 1: Implement SignIn component that filters the providers prop to only render UI for providers present in the createAuth() config",
-      "Step 2: Render email/password fields via form() primitive when 'email' is in providers; wire to POST /auth/sign-in/email",
-      "Step 3: Render OAuthButtons for any OAuth providers in the providers array",
-      "Step 4: On successful sign-in, update auth.user/auth.session reactively and navigate to redirectTo",
-      "Step 5: Write component tests asserting correct provider buttons render, form submission calls the right endpoint, and error messages display inline"
+      "Step 1: Write failing tests asserting createAuth() exposes a providers list (configured provider ids) and that getActiveAuth() returns the most recently created instance; setActiveAuth/getActiveAuth reset cleanly between tests",
+      "Step 2: Add active-auth.ts with setActiveAuth/getActiveAuth (module-level), add providers to AuthInstance, and register the instance in createAuth()",
+      "Step 3: Run bun test + bun check; confirm green"
     ],
-    "passes": false
+    "passes": true
   },
   {
+    "id": 1,
     "category": "functional",
-    "description": "Implement <SignUp providers={[]} redirectTo=\"\"> — renders registration form with email/password; calls sign-up route",
+    "service": "@fast/auth",
+    "description": "<SignIn providers redirectTo> — provider-filtered email form (form()) + OAuthButtons; calls POST /auth/sign-in/email; updates auth state and navigates on success",
     "steps": [
-      "Step 1: Implement SignUp component with email and password fields via form() primitive; add confirm-password field with match validation",
-      "Step 2: Wire form submission to POST /auth/sign-up/email; show loading state during pending request",
-      "Step 3: After successful submission with email verification enabled, show a 'check your email' confirmation state instead of redirecting",
-      "Step 4: After successful submission without verification requirement, update auth state and navigate to redirectTo",
-      "Step 5: Write tests asserting password mismatch validation, API error display, and the two post-submit states (verify vs redirect)"
+      "Step 1: Write failing component tests (happy-dom + _setSSR(false) + mocked fetch): only configured providers render; submit posts to /auth/sign-in/email with email+password; inline error on failure; loading during pending",
+      "Step 2: Implement SignIn.tsx using form() for email/password and rendering OAuthButtons for configured OAuth providers; filter the providers prop against getActiveAuth().providers",
+      "Step 3: On success set auth.user/auth.session from the response and navigate(redirectTo); show submitError inline",
+      "Step 4: Apply class/style + labelClass/inputClass/buttonClass/errorClass; ARIA labels on inputs",
+      "Step 5: Run bun test + bun check; confirm green"
     ],
-    "passes": false
+    "passes": true
   },
   {
+    "id": 2,
     "category": "functional",
-    "description": "Implement <OAuthButtons providers={[]}> — renders social login buttons, handles OAuth redirect initiation",
+    "service": "@fast/auth",
+    "description": "<SignUp providers redirectTo requireEmailVerification> — email+password+confirm form; calls POST /auth/sign-up/email; verify-vs-redirect post-submit states",
     "steps": [
-      "Step 1: Implement OAuthButtons component that maps provider names to button labels and SVG icons",
-      "Step 2: Each button navigates to GET /auth/oauth/:provider on click, passing current URL as state for post-callback redirect",
-      "Step 3: Show loading state on the clicked button while the redirect is in progress",
-      "Step 4: Accept class, labelClass, and buttonClass props for styling customisation",
-      "Step 5: Write tests asserting correct href generation per provider and that unrecognised providers are filtered out"
+      "Step 1: Write failing tests: password/confirm mismatch validation; submit posts to /auth/sign-up/email; API error displays inline; verification-on shows 'check your email', verification-off navigates",
+      "Step 2: Implement SignUp.tsx via form() with confirm-password match validation and loading state",
+      "Step 3: After success: when requireEmailVerification, render the confirmation state; otherwise set auth state and navigate(redirectTo)",
+      "Step 4: Run bun test + bun check; confirm green"
     ],
-    "passes": false
+    "passes": true
   },
   {
+    "id": 3,
     "category": "functional",
-    "description": "Implement <UserMenu> with composable sub-components: <UserAvatar/>, <UserName/>, <SignOutButton/> — uses auth.user reactive state",
+    "service": "@fast/auth",
+    "description": "<OAuthButtons providers> — one button per configured provider; POST /auth/sign-in/social then redirect to returned url; per-button loading; filters unconfigured providers",
     "steps": [
-      "Step 1: Implement UserMenu as a container that renders children only when auth.signedIn is true",
-      "Step 2: Implement UserAvatar that renders an <img> from auth.user().image or initials fallback when no image",
-      "Step 3: Implement UserName that renders auth.user().name or auth.user().email as text",
-      "Step 4: Implement SignOutButton that calls POST /auth/sign-out, clears auth.user/auth.session, and navigates to redirectTo",
-      "Step 5: Write tests asserting UserMenu is hidden when signed out, each sub-component renders correct user data, and sign-out clears state"
+      "Step 1: Write failing tests: one button per configured provider; click posts to /auth/sign-in/social with { provider, callbackURL }; the returned url is handed to the redirect; unrecognised/unconfigured providers filtered out",
+      "Step 2: Implement OAuthButtons.tsx mapping provider -> label/icon; click handler posts and redirects via a small redirect indirection (stubbable in tests)",
+      "Step 3: Per-button loading state during the in-flight request; class/labelClass/buttonClass props",
+      "Step 4: Run bun test + bun check; confirm green"
     ],
-    "passes": false
+    "passes": true
   },
   {
+    "id": 4,
     "category": "functional",
-    "description": "Implement <MagicLinkForm/> and <OTPForm/> — two-step forms for passwordless flows; OTPForm handles send + verify in sequence using form() primitive",
+    "service": "@fast/auth",
+    "description": "<UserMenu> + <UserAvatar>/<UserName>/<SignOutButton> — composable, reactive to auth.user; SignOutButton posts /auth/sign-out and clears state",
     "steps": [
-      "Step 1: Implement MagicLinkForm with a single email field via form(); wire to POST /auth/magic-link/send; show confirmation state on success",
-      "Step 2: Implement OTPForm step 1 (email/phone input) wired to POST /auth/otp/send; transition to step 2 on success",
-      "Step 3: Implement OTPForm step 2 (6-digit code input) wired to POST /auth/otp/verify; navigate to redirectTo on success",
-      "Step 4: Show attempt count remaining after each failed OTP verify; disable after 3 failures with a retry message",
-      "Step 5: Write tests covering MagicLinkForm confirmation state and OTPForm step transition, error handling, and max-attempts lockout UI"
+      "Step 1: Write failing tests: UserMenu hidden when signed out (Show on auth.signedIn); UserAvatar renders img from user.image or initials fallback; UserName renders name or email; SignOutButton posts /auth/sign-out, clears auth.user/session, navigates",
+      "Step 2: Implement the components reading the active auth state; wrap reactive reads in compute()/Show so they update without the PRD-04 compiler; sub-components work standalone",
+      "Step 3: Run bun test + bun check; confirm green"
     ],
-    "passes": false
+    "passes": true
+  },
+  {
+    "id": 5,
+    "category": "functional",
+    "service": "@fast/auth",
+    "description": "<MagicLinkForm> and <OTPForm> — passwordless flows against Better Auth routes; confirmation + two-step states with client-side attempt lockout",
+    "steps": [
+      "Step 1: Write failing tests: MagicLinkForm posts /auth/sign-in/magic-link and shows confirmation; OTPForm step 1 posts /auth/email-otp/send-verification-otp then transitions to step 2; step 2 posts /auth/sign-in/email-otp and navigates; failed verifies decrement a client attempt counter and lock the UI after 3",
+      "Step 2: Implement MagicLinkForm.tsx (single email field, confirmation state)",
+      "Step 3: Implement OTPForm.tsx (two steps via local state; 6-digit code; attempt counter + lockout message)",
+      "Step 4: Export all components from index.ts; add @happy-dom/global-registrator devDep if not resolvable from the auth package",
+      "Step 5: Run the full bun test suite + bun check; confirm green and types clean; update prds/INDEX.md to mark PRD-24 complete"
+    ],
+    "passes": true
   }
 ]
