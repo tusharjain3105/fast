@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **25 / 38 complete**
+Progress: **27 / 38 complete**
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -28,9 +28,9 @@ Progress: **25 / 38 complete**
 | 22 | [prd-22-auth-core](./prd-22-auth-core/) | Authentication Core | ✅ Complete |
 | 23 | [prd-23-auth-oauth](./prd-23-auth-oauth/) | Auth OAuth + Guards | ⬜ Pending |
 | 24 | [prd-24-auth-ui](./prd-24-auth-ui/) | Auth UI Components | ⬜ Pending |
-| 25 | [prd-25-api-routes](./prd-25-api-routes/) | API Routes + Dual-Response GET | ⬜ Pending |
+| 25 | [prd-25-api-routes](./prd-25-api-routes/) | API Routes + Dual-Response GET | ✅ Complete |
 | 26 | [prd-26-sse-live](./prd-26-sse-live/) | live() SSE Primitive | ✅ Complete |
-| 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ⬜ Pending |
+| 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ✅ Complete |
 | 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core | ⬜ Pending |
 | 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced | ⬜ Pending |
 | 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ⬜ Pending |
@@ -45,13 +45,11 @@ Progress: **25 / 38 complete**
 
 ## In-Progress (0)
 
-## Pending (13)
+## Pending (11)
 
 ### With SPEC.md
 - **23** — Auth OAuth + Guards
 - **24** — Auth UI Components
-- **25** — API Routes + Dual-Response GET
-- **27** — channel() WebSocket Primitive
 - **28** — Fast Studio Core
 - **29** — Fast Studio Advanced
 - **30** — Fast Studio Database

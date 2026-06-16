@@ -1,7 +1,18 @@
 import fs from "node:fs";
 import { join } from "node:path";
 import type { FastComponent } from "../dom/h";
-import type { RouteConfig } from "./routes";
+import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
+
+// HTTP method names a route.ts may export. Order is irrelevant to behaviour.
+const HTTP_METHODS: readonly HttpMethod[] = [
+  "GET",
+  "POST",
+  "PUT",
+  "DELETE",
+  "PATCH",
+  "HEAD",
+  "OPTIONS",
+];
 
 export interface ScannedRoute extends RouteConfig {
   filePath: string;
@@ -174,4 +185,62 @@ export function scanWebSockets(dir: string): WebSocketRoute[] {
 
   walk(dir);
   return wsRoutes;
+}
+
+/**
+ * Scans for `route.ts` files under the pages/ directory and extracts their
+ * exported HTTP-method handlers (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS).
+ *
+ * Path mapping reuses the page convention (`[id]` -> `:id`, `[...slug]` -> `*`);
+ * the `route` filename itself contributes no segment, so:
+ *   pages/route.ts          -> /
+ *   pages/users/route.ts    -> /users
+ *   pages/users/[id]/route.ts -> /users/:id
+ *
+ * Each module is dynamically imported once at scan time (startup only) so the
+ * actual handler functions are available for registration.
+ */
+export async function scanRouteHandlers(dir: string): Promise<RouteHandler[]> {
+  const discovered: Array<{ filePath: string; routePath: string }> = [];
+
+  function walk(currentDir: string, routePrefix = ""): void {
+    let files: string[] = [];
+    try {
+      files = fs.readdirSync(currentDir) as string[];
+    } catch {
+      return;
+    }
+
+    for (const file of files) {
+      const fullPath = join(currentDir, file);
+      const stat = fs.statSync(fullPath);
+
+      if (stat.isDirectory()) {
+        walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
+      } else if (file === "route.ts" || file === "route.js") {
+        // The route file itself adds no segment; an empty prefix is the root.
+        discovered.push({ filePath: fullPath, routePath: routePrefix === "" ? "/" : routePrefix });
+      }
+    }
+  }
+
+  walk(dir);
+
+  const handlers: RouteHandler[] = [];
+  for (const { filePath, routePath } of discovered) {
+    const module = (await import(filePath)) as Record<string, unknown>;
+    for (const method of HTTP_METHODS) {
+      const handler = module[method];
+      if (typeof handler === "function") {
+        handlers.push({
+          path: routePath,
+          method,
+          handler: handler as RouteHandler["handler"],
+          filePath,
+        });
+      }
+    }
+  }
+
+  return handlers;
 }

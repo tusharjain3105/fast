@@ -1,4 +1,6 @@
 export { fastElysiaPlugin } from "./adapters/elysia";
+export { invokeRouteHandler } from "./adapters/handler";
+export type { FastAdapter } from "./adapters/types";
 export type { ColumnDef, DbInstance, TableDef } from "./db";
 export { column, createDb, table } from "./db";
 export type {
@@ -83,8 +85,16 @@ export {
   registerChunkUrl,
   triggerPrefetch,
 } from "./router/prefetch";
-export { matchRoute, type RenderMode, type RouteConfig, registerRoutes } from "./router/routes";
-export { scanPages } from "./router/scanner";
+export {
+  type HttpMethod,
+  matchRoute,
+  type RenderMode,
+  type RouteConfig,
+  type RouteHandler,
+  type RouteHandlerContext,
+  registerRoutes,
+} from "./router/routes";
+export { scanPages, scanRouteHandlers } from "./router/scanner";
 export type { InternalUrlState, UrlStore } from "./router/url";
 export {
   _reinitUrlStore,
@@ -95,6 +105,7 @@ export {
   url,
 } from "./router/url";
 export { Fast } from "./server/context";
+export { getRequestType, type RequestType } from "./server/request-type";
 export { detectRenderMode } from "./ssr/auto-detect";
 export { hydrate } from "./ssr/hydrate";
 export type { ISRCacheStatus, ISRResult } from "./ssr/isr";

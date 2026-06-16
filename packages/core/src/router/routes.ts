@@ -34,6 +34,33 @@ export interface RouteConfig<P extends string = string> {
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }
 
+export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+
+/**
+ * Context passed to a file-based `route.ts` handler. Mirrors the subset of the
+ * Elysia handler context that route handlers depend on; kept loose so handlers
+ * can destructure `params`, `query`, `body`, and reach the raw `request`.
+ */
+export interface RouteHandlerContext {
+  request: Request;
+  params: Record<string, string>;
+  query: Record<string, string>;
+  // biome-ignore lint/suspicious/noExplicitAny: request body is handler-defined
+  body?: any;
+  [key: string]: unknown;
+}
+
+/**
+ * A single file-based route handler: one exported HTTP method from a `route.ts`.
+ * A `route.ts` exporting GET + POST yields two RouteHandler entries.
+ */
+export interface RouteHandler {
+  path: string;
+  method: HttpMethod;
+  handler: (context: RouteHandlerContext) => unknown;
+  filePath: string;
+}
+
 export interface CompiledRoute {
   path: string;
   // biome-ignore lint/suspicious/noExplicitAny: internal registry
