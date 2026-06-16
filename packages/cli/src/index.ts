@@ -32,6 +32,8 @@ function findMonoRoot(startDir: string): string {
 const monoRoot = findMonoRoot(import.meta.dir);
 const pkgCoreDir = join(monoRoot, "packages", "core");
 const pkgCompilerDir = join(monoRoot, "packages", "compiler");
+const pkgDbDir = join(monoRoot, "packages", "db");
+const pkgAuthDir = join(monoRoot, "packages", "auth");
 
 const { positionals, values: globalValues } = parseArgs({
   args: process.argv.slice(2),
@@ -128,6 +130,20 @@ const monorepoStubPlugin: import("bun").BunPlugin = {
       if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
       return { path: target };
     });
+    build.onResolve({ filter: /^@fast\/db(\/.*)?$/ }, (args) => {
+      const subpath = args.path.replace(/^@fast\/db/, "");
+      const target = join(pkgDbDir, "src", subpath || "index.ts");
+      if (existsSync(target)) return { path: target };
+      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
+      return { path: target };
+    });
+    build.onResolve({ filter: /^@fast\/auth(\/.*)?$/ }, (args) => {
+      const subpath = args.path.replace(/^@fast\/auth/, "");
+      const target = join(pkgAuthDir, "src", subpath || "index.ts");
+      if (existsSync(target)) return { path: target };
+      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
+      return { path: target };
+    });
   },
 };
 
@@ -137,7 +153,7 @@ const _nodeStubPlugin: import("bun").BunPlugin = {
     build.onResolve(
       {
         filter:
-          /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$|^bun:sqlite$/,
+          /^node:.*$|^bun:.*$|^(async_hooks|path|fs|fs\/promises|crypto|net|tls|os|http|https|stream|buffer|zlib|url|util|punycode|querystring|string_decoder|timers|events|vm|process|perf_hooks|child_process|worker_threads)$/,
       },
       (args) => {
         if (args.path.includes("async_hooks")) {
@@ -579,8 +595,51 @@ export default function Page() {
 
         // Unused transpiler removed (handled in specific loaders)
 
-        function remapImports(code: string): string {
+        function remapImports(code: string, currentFilePath: string): string {
           let result = code;
+
+          // Resolve relative imports (./ or ../) to their absolute project-root relative path.
+          // This allows the browser to handle deep directory structures correctly.
+          result = result.replace(
+            /(import\s+.*from\s+['"]|import\s+['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
+            (_match, p1, p2, p3, p4) => {
+              const relativePath = p2 + p3;
+              const resolved = resolve(dirname(currentFilePath), relativePath);
+
+              // Correctly map monorepo source directories to their server-side aliases
+              const monorepoMappings = [
+                { dir: join(pkgCoreDir, "src"), alias: "/@fast/core" },
+                { dir: join(pkgDbDir, "src"), alias: "/@fast/db" },
+                { dir: join(pkgAuthDir, "src"), alias: "/@fast/auth" },
+                { dir: join(pkgCompilerDir, "src"), alias: "/@fast/compiler" },
+              ];
+
+              let projectRelative = "";
+              for (const mapping of monorepoMappings) {
+                if (resolved.startsWith(mapping.dir)) {
+                  projectRelative = resolved.replace(mapping.dir, mapping.alias);
+                  break;
+                }
+              }
+
+              // Fallback to project-relative resolution if not in a monorepo package
+              if (!projectRelative) {
+                projectRelative = resolved.replace(projectPath, "");
+                // Ensure it's absolute from the root (not a bare specifier)
+                if (!projectRelative.startsWith("/")) projectRelative = `/${projectRelative}`;
+              }
+
+              // Append extension if missing (to ensure browser resolves correct file)
+              if (!projectRelative.includes(".")) {
+                if (existsSync(`${resolved}.ts`)) projectRelative += ".ts";
+                else if (existsSync(`${resolved}.tsx`)) projectRelative += ".tsx";
+                else if (existsSync(join(resolved, "index.ts"))) projectRelative += "/index.ts";
+                else if (existsSync(join(resolved, "index.tsx"))) projectRelative += "/index.tsx";
+              }
+
+              return `${p1}${projectRelative}${p4}`;
+            },
+          );
 
           // Rewrite .css imports to .css?import
           // Simple regex to find "import ... from '...css'" or "import '...css'"
@@ -683,7 +742,7 @@ export default function Page() {
                     loader,
                     target: "browser",
                   }).transform(contents);
-                  return new Response(remapImports(js), {
+                  return new Response(remapImports(js, filePath), {
                     headers: { "Content-Type": "application/javascript" },
                   });
                 }
@@ -762,12 +821,13 @@ export default undefined;
                 entrypoints: [resolvedPath],
                 target: "browser",
                 format: "esm",
+                plugins: [monorepoStubPlugin, _nodeStubPlugin],
               });
 
               if (build.success && build.outputs.length > 0) {
                 const output = build.outputs[0];
                 const contents = await output.text();
-                const js = remapImports(contents);
+                const js = remapImports(contents, resolvedPath);
 
                 npmCache.set(pkgPath, js);
                 console.log(kleur.dim(`[@npm] built & served: ${pkgPath} -> ${resolvedPath}`));
@@ -778,13 +838,22 @@ export default undefined;
 
               console.log(
                 kleur.yellow(
-                  `[@npm] Build failed for ${pkgPath}: ${build.logs.map((l) => l.message).join(", ")}`,
+                  `[@npm] Build failed for ${pkgPath}:\n${build.logs.map((l) => `  - ${l.message}`).join("\n")}`,
                 ),
               );
             } catch (e) {
+              const errorMsg = e instanceof Error ? e.message : String(e);
+              const detail =
+                e && typeof e === "object" && "errors" in e
+                  ? (e as any).errors.map((err: any) => `  - ${err.message}`).join("\n")
+                  : "";
+
               console.error(
-                kleur.red(`[@npm] Failed to resolve/build "${pkgPath}" in ${projectPath}: ${e}`),
+                kleur.red(
+                  `[@npm] Failed to resolve/build "${pkgPath}" in ${projectPath}: ${errorMsg}`,
+                ),
               );
+              if (detail) console.error(kleur.dim(detail));
             }
             return new Response(`// NPM module not found or build failed: ${pkgPath}`, {
               status: 404,
@@ -834,7 +903,7 @@ export default undefined;
                 const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(
                   source,
                 );
-                return new Response(remapImports(js), {
+                return new Response(remapImports(js, resolved), {
                   headers: { "Content-Type": "application/javascript" },
                 });
               } catch {
@@ -853,7 +922,13 @@ export default undefined;
             const subPath = url.pathname.replace(/^\//, "");
             const basePath = resolve(projectPath, subPath);
 
-            const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
+            const candidates = [
+              basePath,
+              `${basePath}.ts`,
+              `${basePath}.tsx`,
+              join(basePath, "index.ts"),
+              join(basePath, "index.tsx"),
+            ];
             for (const filePath of candidates) {
               try {
                 const file = Bun.file(filePath);
@@ -876,7 +951,7 @@ export default undefined;
                     loader,
                     target: "browser",
                   }).transform(source);
-                  return new Response(remapImports(js), {
+                  return new Response(remapImports(js, filePath), {
                     headers: { "Content-Type": "application/javascript" },
                   });
                 }
@@ -965,6 +1040,19 @@ export default undefined;
                   : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
               const Page = module.default;
               if (!Page) throw new Error("Default export missing in page");
+
+              // Await any module-level query() _ssrPromises so data is ready
+              // before renderToString executes the component tree.
+              const ssrPromises: Promise<void>[] = [];
+              for (const key of Object.keys(module)) {
+                const val = module[key];
+                if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
+                  ssrPromises.push(val._ssrPromise);
+                }
+              }
+              if (ssrPromises.length > 0) {
+                await Promise.allSettled(ssrPromises);
+              }
 
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               let Layout: ((props: { children: unknown }) => unknown) | null = null;
@@ -1079,7 +1167,22 @@ export default undefined;
 
             if (!isStaticMode) {
               if (isDev) {
-                spaBootScript = `<script type="module">
+                if (pageRenderMode === "ssr") {
+                  spaBootScript = `<script type="module">
+        import { registerRoutes, hydrateApp, Outlet } from "@fast/core/client";
+        ${layoutImport}
+        ${routeImports.join("\n        ")}
+
+        // Register all file-system routes for client-side navigation
+        registerRoutes([${routeEntries.join(", ")}]);
+
+        // Hydrate the existing SSR DOM instead of wiping it
+        hydrateApp(Outlet);
+
+        console.log("⚡ Fast: Hydrated!");
+    </script>`;
+                } else {
+                  spaBootScript = `<script type="module">
         import { registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
@@ -1087,13 +1190,14 @@ export default undefined;
         // Register all file-system routes for client-side navigation
         registerRoutes([${routeEntries.join(", ")}]);
 
-        // Mount SPA: the Outlet subscribes to url.pathname and swaps pages
+        // Mount SPA (Wipe DOM - CSR mode)
         const root = document.getElementById("root");
         root.innerHTML = "";
         root.appendChild(Outlet());
 
         console.log("⚡ Fast: SPA mounted!");
     </script>`;
+                }
               } else {
                 spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
               }

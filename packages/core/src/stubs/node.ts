@@ -40,6 +40,40 @@ if (typeof window !== "undefined") {
     writeFileSync: noop,
     existsSync: () => false,
   };
+  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  const bufferInstance = {
+    length: 0,
+    toString: () => "",
+    fill: () => bufferInstance,
+    write: () => 0,
+  };
+
+  const bufferInstanceProxy = new Proxy(bufferInstance, {
+    get(target: any, prop) {
+      if (prop === Symbol.toPrimitive) return (hint: string) => (hint === "number" ? 0 : "");
+      if (prop === "toString") return () => "";
+      if (prop === "valueOf") return () => 0;
+      if (prop in target) return target[prop];
+      return () => target; // Catch-all for writeUInt32BE, etc.
+    },
+  });
+
+  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  (window as any).Buffer = new Proxy(
+    {
+      from: () => bufferInstanceProxy,
+      alloc: () => bufferInstanceProxy,
+      allocUnsafe: () => bufferInstanceProxy,
+      concat: () => bufferInstanceProxy,
+      isBuffer: () => false,
+    },
+    {
+      get(target: any, prop) {
+        if (prop in target) return target[prop];
+        return () => bufferInstanceProxy;
+      },
+    },
+  );
 }
 
 export const readdirSync = () => [];
@@ -63,6 +97,51 @@ export const promises = {
   exists,
 };
 
+// --- Missing Exports ---
+export const performance =
+  typeof window !== "undefined" ? window.performance : { now: () => Date.now() };
+export const Buffer = typeof window !== "undefined" ? (window as any).Buffer : {};
+export const platform = () => "browser";
+export const arch = () => "x64";
+export const freemem = () => 0;
+export const totalmem = () => 0;
+export const uptime = () => 0;
+export const homedir = () => "/";
+export const tmpdir = () => "/tmp";
+export const cpus = () => [];
+export const type = () => "Browser";
+export const release = () => "0.0.0";
+export const hostname = () => "localhost";
+export const loadavg = () => [0, 0, 0];
+export const networkInterfaces = () => ({});
+export const userInfo = () => ({});
+
+// Stream stubs
+export class Readable {
+  pipe() {
+    return this;
+  }
+  on() {
+    return this;
+  }
+  push() {
+    return false;
+  }
+}
+export class Writable {
+  write() {
+    return true;
+  }
+  end() {
+    return this;
+  }
+  on() {
+    return this;
+  }
+}
+export class Duplex extends Readable {}
+export class Transform extends Duplex {}
+
 export default {
   resolve,
   join,
@@ -80,4 +159,24 @@ export default {
   writeFile,
   exists,
   promises,
+  performance,
+  Buffer,
+  platform,
+  arch,
+  freemem,
+  totalmem,
+  uptime,
+  homedir,
+  tmpdir,
+  cpus,
+  type,
+  release,
+  hostname,
+  loadavg,
+  networkInterfaces,
+  userInfo,
+  Readable,
+  Writable,
+  Duplex,
+  Transform,
 };

@@ -42,14 +42,27 @@ export function _getSSRRegistry(): Record<string, unknown> {
   return { ..._ssrRegistry };
 }
 
+export function _updateSSRId(id: string, value: unknown): void {
+  if (isSSR) {
+    _ssrRegistry[id] = value;
+  }
+}
+
 export function _getHydrationRegistry(): Record<string, unknown> {
   return { ..._hydrationRegistry };
+}
+
+export function _setHydrationData(data: Record<string, unknown>): void {
+  for (const k in data) {
+    _hydrationRegistry[k] = data[k];
+  }
 }
 
 export function _resetSSRRegistry(): void {
   _ssrIdCounter = 0;
   for (const k in _ssrRegistry) delete _ssrRegistry[k];
-  for (const k in _hydrationRegistry) delete _hydrationRegistry[k];
+  // Note: we do NOT reset _hydrationRegistry here because it's populated once
+  // at the start of hydration and must persist until all components have run.
 }
 
 // ---------------------------------------------------------------------------

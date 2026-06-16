@@ -34,6 +34,7 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
+  _setHydrationData,
   _setSSRStringMode,
 } from "../reactivity/env";
 
@@ -173,8 +174,18 @@ function attachEvent(el: Element, eventType: string, handler: EventListener): vo
 export function hydrateApp(Page: FastComponent): void {
   const root = document.getElementById("root") || document.body;
 
+  // Phase 0: Parse SSR state for hydration
+  const stateEl = document.getElementById("fast-state");
+  if (stateEl) {
+    try {
+      const data = JSON.parse(stateEl.textContent || "{}");
+      _setHydrationData(data);
+    } catch (e) {
+      console.error("[fast] Failed to parse SSR hydration state:", e);
+    }
+  }
+
   // Phase 1: Re-run the component tree in hydration mode.
-  // h() collects event handlers and reactive subscriptions into registries.
   _resetSSRRegistry();
   _resetEventRegistry();
   _setSSRStringMode(false);

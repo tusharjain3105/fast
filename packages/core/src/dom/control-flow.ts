@@ -186,7 +186,7 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
   }
 
   if (_ssrStringMode) {
-    const items = readValue(each) as T[];
+    const items = (readValue(each) ?? []) as T[];
     const html = items
       .map((item, i) => {
         const n = renderFn(item, i);
