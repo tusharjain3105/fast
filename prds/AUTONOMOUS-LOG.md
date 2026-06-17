@@ -47,3 +47,11 @@ _(updated as work proceeds; newest at bottom)_
   injected into the dev shell. 5 tests. Suite 913 green.
   _Note: full inline source maps in dev bundles (Bun.Transpiler) not added — the
   error page linkifies stack frames instead; low-risk future enhancement._
+- **PRD-33 Client Bootstrap (33.1-3, 33.5) ✅** — added to `@fast/core/client`:
+  `bootstrap()` (hydrate-vs-mount selection), `initRouter()` (same-origin `<a>`
+  click interception; popstate + initial href already handled by the url store),
+  `navFetch()` (X-Fast-Nav helper), `installErrorHandlers()` (window error/rejection).
+  `navigate()` (guard + history) was already landed. 8 tests. Suite 921 green.
+  _33.4 nav-fetch full integration (apply partial → swap Outlet → hydrate new
+  content) deferred — depends on the Outlet-swap + build chunking; the navFetch
+  helper is done + tested._

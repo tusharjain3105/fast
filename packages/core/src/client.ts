@@ -29,19 +29,120 @@ export { live } from "./reactivity/live";
 export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
 export { registerRoutes } from "./router/routes";
+export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
+
+import { navigate } from "./router/url";
+import { hydrateApp } from "./ssr/hydrate";
+
+type ClientComponent = (props: Record<string, unknown>) => Node;
 
 /**
  * Mount a Fast app client-only (no SSR).
  * Use this when there is no server-rendered HTML to hydrate.
  */
-export function mountApp(
-  Page: (props: Record<string, unknown>) => Node,
-  container?: Element,
-): void {
+export function mountApp(Page: ClientComponent, container?: Element): void {
   const root = container || document.getElementById("app") || document.body;
   const result = Page({});
   if (result instanceof Node) {
     root.appendChild(result);
   }
+}
+
+// Guard so repeated bootstrap()/initRouter() calls attach the click listener once.
+let _routerInitialised = false;
+
+/**
+ * Wires SPA link interception: same-origin <a> clicks call navigate() instead of
+ * a full page load. Back/forward (popstate) and initial href are already handled
+ * by the url store, so this only adds click interception.
+ */
+export function initRouter(): void {
+  if (typeof window === "undefined" || _routerInitialised) return;
+  _routerInitialised = true;
+
+  document.addEventListener("click", (event: MouseEvent) => {
+    // Respect modified clicks and already-handled events.
+    if (
+      event.defaultPrevented ||
+      (event.button ?? 0) !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    const target = event.target as Element | null;
+    const anchor = (target?.closest?.("a") ?? null) as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const href = anchor.getAttribute("href");
+    if (!href) return;
+    // Skip new-tab/download links.
+    const targetAttr = anchor.getAttribute("target");
+    if (targetAttr && targetAttr !== "_self") return;
+    if (anchor.hasAttribute("download")) return;
+    // Same-origin only — let the browser handle external links. Guard the parse:
+    // an unparseable base/href means we can't be sure it's same-origin, so defer
+    // to the browser rather than intercept.
+    let resolved: URL;
+    try {
+      resolved = new URL(href, window.location.href);
+    } catch {
+      return;
+    }
+    if (resolved.origin !== window.location.origin) return;
+
+    event.preventDefault();
+    navigate(resolved.pathname + resolved.search + resolved.hash);
+  });
+}
+
+/**
+ * Client entry: hydrate when the server embedded state, otherwise client-mount.
+ * Returns the chosen mode (useful for tests/instrumentation).
+ */
+export function bootstrap(Page: ClientComponent, container?: Element): "hydrate" | "mount" {
+  initRouter();
+  if (typeof document !== "undefined" && document.getElementById("fast-state")) {
+    hydrateApp(Page);
+    return "hydrate";
+  }
+  mountApp(Page, container);
+  return "mount";
+}
+
+export interface NavPartial {
+  html: string;
+  head?: { title?: string; meta?: unknown[] };
+  state?: Record<string, unknown>;
+}
+
+/**
+ * Fetches a route as a Fast navigation (X-Fast-Nav: 1) so the server returns a
+ * JSON partial (PRD-25 dual-response) rather than a full HTML document.
+ */
+export async function navFetch(href: string): Promise<NavPartial> {
+  const res = await fetch(href, { headers: { "X-Fast-Nav": "1" } });
+  return (await res.json()) as NavPartial;
+}
+
+export interface FastErrorInfo {
+  message: string;
+  error?: unknown;
+}
+
+/**
+ * Installs global handlers for uncaught errors and unhandled promise rejections,
+ * routing them to the provided handler (e.g. a root ErrorBoundary fallback).
+ */
+export function installErrorHandlers(onError: (info: FastErrorInfo) => void): void {
+  if (typeof window === "undefined") return;
+  window.addEventListener("error", (event: ErrorEvent) => {
+    onError({ message: event.message || "Uncaught error", error: event.error });
+  });
+  window.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
+    const reason = event.reason as { message?: string } | undefined;
+    onError({ message: reason?.message ?? String(event.reason), error: event.reason });
+  });
 }
