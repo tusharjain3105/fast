@@ -21,7 +21,7 @@
       "Step 4: Measure time-to-interactive: from DOMContentLoaded to first successful click handler execution — target < 100ms for the fixture app",
       "Step 5: Write E2E tests clicking the button and typing in the input after hydration, asserting DOM text content updates to the correct values"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

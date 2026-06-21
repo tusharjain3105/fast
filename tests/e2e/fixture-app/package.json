@@ -1,0 +1,11 @@
+{
+  "name": "fast-e2e-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fast/core": "workspace:*",
+    "@fast/cli": "workspace:*",
+    "@fast/compiler": "workspace:*"
+  }
+}

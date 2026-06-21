@@ -606,8 +606,14 @@ ${ERROR_OVERLAY_SCRIPT}`
 
           // Resolve relative imports (./ or ../) to their absolute project-root relative path.
           // This allows the browser to handle deep directory structures correctly.
+          //
+          // Both `import ... from` AND `export ... from` re-exports must be rewritten:
+          // index.ts/client.ts are almost entirely `export { x } from "./y"`. If those
+          // keep extensionless paths while `import` paths get `.ts`, the SAME module loads
+          // at two URLs (/foo and /foo.ts) → two module instances → split module-level
+          // state (e.g. the hydration registry), which silently breaks hydration.
           result = result.replace(
-            /(import\s+.*from\s+['"]|import\s+['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
+            /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
             (_match, p1, p2, p3, p4) => {
               const relativePath = p2 + p3;
               const resolved = resolve(dirname(currentFilePath), relativePath);
@@ -1020,6 +1026,24 @@ export default undefined;
                     const subpath = args.path.replace(/^@fast\/compiler/, "");
                     return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
                   });
+                  // Apply the Fast compiler to .tsx during SSR so server-rendered
+                  // output matches the client: compute-wrapping of store/.value/
+                  // expression bindings (and event prop handling) must be identical
+                  // on both sides or the reactive-text marker IDs diverge and
+                  // hydration silently fails to re-subscribe.
+                  // Filter allows the dev cache-buster query (page.tsx?update=…);
+                  // strip it before reading the file from disk.
+                  build.onLoad({ filter: /\.tsx(\?.*)?$/ }, async (args) => {
+                    const filePathOnly = args.path.split("?")[0];
+                    const source = await Bun.file(filePathOnly).text();
+                    try {
+                      const { transform } = await import("../../compiler/src/index");
+                      const { code } = transform(filePathOnly, source);
+                      return { contents: code, loader: "tsx" };
+                    } catch {
+                      return { contents: source, loader: "tsx" };
+                    }
+                  });
                   // Collect CSS imports during SSR
                   build.onLoad({ filter: /\.css$/ }, (args) => {
                     if (Fast.server) {
@@ -1191,12 +1215,15 @@ export default undefined;
               if (isDev) {
                 if (pageRenderMode === "ssr") {
                   spaBootScript = `<script type="module">
-        import { registerRoutes, hydrateApp, Outlet } from "@fast/core/client";
+        import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
         // Register all file-system routes for client-side navigation
         registerRoutes([${routeEntries.join(", ")}]);
+
+        // Intercept same-origin <a> clicks for SPA navigation (no full reload)
+        initRouter();
 
         // Hydrate the existing SSR DOM instead of wiping it
         hydrateApp(Outlet);

@@ -571,7 +571,10 @@ function extractEventAttributes(
   synthetic: string | null; // registration function name, or null
   eventType: string;
   modifier: string | null; // e.g. onDebouncedChange
+  valueIsArray: boolean;
   valueText: string;
+  exprStart: number;
+  exprEnd: number;
 }> {
   const result = [];
   for (const attr of openingEl.attributes ?? []) {
@@ -613,7 +616,13 @@ function extractEventAttributes(
       synthetic: SYNTHETIC_EVENT_NAMES.get(eventType) ?? null,
       eventType,
       modifier,
+      // Array-syntax modifiers (onDebouncedChange={[fn, 500]}) encode a config
+      // tuple, not a plain handler — they must be extracted so the register call
+      // receives the array; h() can't attach an array as a listener.
+      valueIsArray: expr.type === "ArrayExpression",
       valueText: source.slice(expr.start as number, expr.end as number),
+      exprStart: expr.start as number,
+      exprEnd: expr.end as number,
     });
   }
   return result;
@@ -673,17 +682,33 @@ export function transform(filename: string, source: string): TransformResult {
   let hasEventRouting = false;
 
   // Pass 2 — event prop routing (Task 5)
-  // Visit every JSX element; for those with onX props, extract the handlers,
-  // remove them from the attribute list, and wrap the element in an IIFE that
-  // calls registerEvent() or registerLifecycle() on the returned DOM node.
+  // Visit every JSX element; only events that carry a MODIFIER (e.g.
+  // onDebouncedChange:300) are extracted into an IIFE that calls the synthetic
+  // registration function with the modifier arg — h() can't recover the modifier
+  // from a prop. Plain onX handlers are LEFT as props so h() handles them
+  // uniformly: tagging data-fast-ev on SSR, collecting into the event map on
+  // hydration, and attaching listeners on CSR. (Extracting plain events broke
+  // hydration: the client's registerEvent attached to a throwaway element while
+  // h collected nothing — see PRD-36 event-hydration investigation.)
+  //
+  // All onX handler expression ranges are recorded so Pass 3 never compute-wraps
+  // a handler body (which would otherwise happen for e.g. () => count.value++).
+  const eventHandlerExprStarts = new Set<number>();
   const eventVisitor = new Visitor({
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
     JSXElement(node: any) {
       const eventAttrs = extractEventAttributes(node.openingElement, source);
       if (eventAttrs.length === 0) return;
 
+      for (const a of eventAttrs) eventHandlerExprStarts.add(a.exprStart);
+
+      // Only modifier-carrying or array-config events need compile-time
+      // extraction; plain function handlers stay as props for h() to wire.
+      const toExtract = eventAttrs.filter((a) => a.modifier !== null || a.valueIsArray);
+      if (toExtract.length === 0) return;
+
       // Build the registration call list.
-      const calls = eventAttrs
+      const calls = toExtract
         .map((a) => {
           if (a.lifecycle) {
             return `registerLifecycle(__el, "${a.eventType}", ${a.valueText})`;
@@ -700,9 +725,9 @@ export function transform(filename: string, source: string): TransformResult {
         })
         .join(", ");
 
-      // Remove each event attribute from the source (surrounding whitespace is
-      // harmless and keeps positions stable for other MagicString edits).
-      for (const attr of eventAttrs) {
+      // Remove each extracted event attribute from the source (surrounding
+      // whitespace is harmless and keeps positions stable for other edits).
+      for (const attr of toExtract) {
         s.remove(attr.start, attr.end);
       }
 
@@ -728,6 +753,10 @@ export function transform(filename: string, source: string): TransformResult {
       const expr = node.expression;
 
       if (expr.type === "JSXEmptyExpression") return;
+      // Event-handler attribute values (onClick={() => count.value++}) must NOT
+      // be compute-wrapped — they are plain functions handled by h(), and their
+      // bodies legitimately contain .value reads.
+      if (eventHandlerExprStarts.has(expr.start as number)) return;
       if (isComputeCall(expr as Expression)) return;
       if (isStaticLiteral(expr as Expression)) return;
 

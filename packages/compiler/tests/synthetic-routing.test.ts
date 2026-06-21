@@ -3,7 +3,13 @@ import { describe, expect, it } from "bun:test";
 import { SYNTHETIC_EVENT_NAMES, transform } from "../src/index";
 
 // ---------------------------------------------------------------------------
-// PRD Item 2 & general: Compiler routing for synthetic events
+// Synthetic event routing.
+//
+// Plain synthetic handlers (onValueChange={fn}, onClickOutside={fn}, …) are left
+// as JSX props — h() routes them to the right register* function at runtime
+// (SSR-tag / hydration-collect / CSR-attach). Only events carrying a MODIFIER
+// (onDebouncedChange:500) or an array config ({[fn, 500]}) are extracted, since
+// h() can't recover those extra args from a plain prop.
 // ---------------------------------------------------------------------------
 
 describe("compiler synthetic event routing", () => {
@@ -18,88 +24,40 @@ describe("compiler synthetic event routing", () => {
     expect(SYNTHETIC_EVENT_NAMES.get("blurwithin")).toBe("registerBlurWithin");
   });
 
-  it("onValueChange emits registerValueChange call", () => {
+  it("plain onValueChange is left as a prop (h routes it at runtime)", () => {
     const src = `function Foo() { return <input onValueChange={handler} />; }`;
     const { code, hasEventRouting } = transform("test.tsx", src);
-    expect(code).toContain("registerValueChange(__el, handler)");
-    expect(hasEventRouting).toBe(true);
+    expect(code).toContain("onValueChange={handler}");
+    expect(code).not.toContain("registerValueChange(__el");
+    expect(hasEventRouting).toBe(false);
   });
 
-  it("onClickOutside emits registerClickOutside call", () => {
+  it("plain onClickOutside is left as a prop", () => {
     const src = `function Foo() { return <div onClickOutside={handleClose} />; }`;
     const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerClickOutside(__el, handleClose)");
+    expect(code).toContain("onClickOutside={handleClose}");
+    expect(code).not.toContain("registerClickOutside(__el");
   });
 
-  it("onVisible emits registerVisible call", () => {
-    const src = `function Foo() { return <img onVisible={lazyLoad} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerVisible(__el, lazyLoad)");
-  });
-
-  it("onHidden emits registerHidden call", () => {
-    const src = `function Foo() { return <video onHidden={pauseVideo} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerHidden(__el, pauseVideo)");
-  });
-
-  it("onResize emits registerResize call", () => {
-    const src = `function Foo() { return <div onResize={handleResize} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerResize(__el, handleResize)");
-  });
-
-  it("onFocusWithin emits registerFocusWithin call", () => {
-    const src = `function Foo() { return <form onFocusWithin={highlight} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerFocusWithin(__el, highlight)");
-  });
-
-  it("onBlurWithin emits registerBlurWithin call", () => {
-    const src = `function Foo() { return <form onBlurWithin={unhighlight} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerBlurWithin(__el, unhighlight)");
-  });
-
-  it("onDebouncedChange modifier syntax emits registerDebouncedChange with delay", () => {
-    const src = `function Foo() { return <input onDebouncedChange={handler} />; }`;
+  it("array-config onDebouncedChange IS extracted with its tuple", () => {
+    const src = `function Foo() { return <input onDebouncedChange={[handler, 500]} />; }`;
     const { code, hasEventRouting } = transform("test.tsx", src);
-    expect(code).toContain("registerDebouncedChange(__el, handler), __el)");
+    expect(code).toContain("registerDebouncedChange(__el, [handler, 500])");
     expect(hasEventRouting).toBe(true);
   });
 
-  it("onDebouncedChange:500 uses different delay value from modifier", () => {
-    const src = `function Foo() { return <input onDebouncedChange={[handler, 500]} />; }`;
+  it("modifier-syntax onDebouncedChange:500 IS extracted with delay arg", () => {
+    const src = `function Foo() { return <input onDebouncedChange:500={handler} />; }`;
     const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerDebouncedChange(__el, [handler, 500]), __el)");
+    expect(code).toContain("registerDebouncedChange(__el, handler, 500)");
   });
 
-  it("synthetic event props are removed from JSX attributes in output", () => {
-    const src = `function Foo() { return <input onValueChange={fn} type="text" />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).not.toContain("onValueChange={fn}");
-    expect(code).toContain('type="text"');
-  });
-
-  it("mix of synthetic and lifecycle events on same element route correctly", () => {
-    const src = `function Foo() { return <div onMount={init} onClickOutside={close}>hi</div>; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "mount", init)');
-    expect(code).toContain("registerClickOutside(__el, close)");
-  });
-
-  it("mix of synthetic and regular DOM events route correctly", () => {
+  it("mix of plain synthetic and plain DOM event both stay as props", () => {
     const src = `function Foo() { return <input onValueChange={onChange} onClick={onClick} />; }`;
     const { code } = transform("test.tsx", src);
-    expect(code).toContain("registerValueChange(__el, onChange)");
-    expect(code).toContain('registerEvent(__el, "click", onClick)');
-  });
-
-  it("non-synthetic events still route to registerEvent", () => {
-    const src = `function Foo() { return <button onClick={fn}>go</button>; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerEvent(__el, "click", fn)');
-    expect(code).not.toContain("registerValueChange");
-    expect(code).not.toContain("registerClickOutside");
+    expect(code).toContain("onValueChange={onChange}");
+    expect(code).toContain("onClick={onClick}");
+    expect(code).not.toContain("registerValueChange(__el");
+    expect(code).not.toContain("registerEvent(__el");
   });
 });
