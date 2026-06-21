@@ -575,6 +575,83 @@ ${ERROR_OVERLAY_SCRIPT}`
       studioConfigInput as boolean | { path?: string } | undefined,
       isDev,
     );
+
+    // Next-style floating dev launcher — injected into every page in dev when Studio is
+    // enabled. Self-contained vanilla JS (no framework deps): a draggable "⚡ Studio"
+    // pill that opens Studio in a new tab; ✕ minimizes it to a dot; position + state
+    // persist in localStorage. Absent from production builds (Studio is dev-only).
+    const studioLauncherScript = studioCfg.enabled
+      ? `<script>
+(function(){
+  if (window.__FAST_STUDIO_LAUNCHER__) return;
+  window.__FAST_STUDIO_LAUNCHER__ = true;
+  var MOUNT = ${JSON.stringify(studioCfg.mountPath)};
+  var KEY = "__fast_studio_launcher";
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var collapsed = !!saved.collapsed;
+
+  var el = document.createElement("div");
+  el.id = "__fast-studio-launcher";
+  var ico = document.createElement("span"); ico.textContent = "⚡"; ico.style.fontSize = "14px";
+  var lbl = document.createElement("span"); lbl.textContent = "Studio";
+  var hide = document.createElement("span"); hide.textContent = "✕";
+  hide.style.cssText = "margin-left:4px;opacity:.5;font-size:11px";
+  el.appendChild(ico); el.appendChild(lbl); el.appendChild(hide);
+
+  function style(){
+    el.style.cssText = [
+      "position:fixed","z-index:2147483646","display:flex","align-items:center","gap:6px",
+      "background:#0b0d12","color:#e6e8ec","border:1px solid #2a3040","border-radius:9999px",
+      "font:600 12px/1 ui-sans-serif,system-ui,sans-serif","box-shadow:0 4px 14px rgba(0,0,0,.45)",
+      "cursor:grab","user-select:none","-webkit-user-select:none",
+      collapsed ? "padding:8px" : "padding:8px 12px"
+    ].join(";");
+    lbl.style.display = collapsed ? "none" : "inline";
+    hide.style.display = collapsed ? "none" : "inline";
+    el.title = collapsed ? "Click to expand Fast Studio launcher" : "Open Fast Studio — drag to move, ✕ to minimize";
+    if (saved.left != null && saved.top != null) {
+      el.style.left = saved.left + "px"; el.style.top = saved.top + "px"; el.style.right = "auto"; el.style.bottom = "auto";
+    } else {
+      el.style.right = "16px"; el.style.bottom = "16px"; el.style.left = "auto"; el.style.top = "auto";
+    }
+  }
+  function persist(){ try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+
+  var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  el.addEventListener("pointerdown", function(e){
+    if (e.button !== 0) return;
+    dragging = true; moved = false;
+    var r = el.getBoundingClientRect(); ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    el.style.cursor = "grabbing";
+  });
+  el.addEventListener("pointermove", function(e){
+    if (!dragging) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+    var nx = Math.max(0, Math.min(window.innerWidth - el.offsetWidth, ox + dx));
+    var ny = Math.max(0, Math.min(window.innerHeight - el.offsetHeight, oy + dy));
+    el.style.left = nx + "px"; el.style.top = ny + "px"; el.style.right = "auto"; el.style.bottom = "auto";
+  });
+  el.addEventListener("pointerup", function(){
+    if (!dragging) return;
+    dragging = false; el.style.cursor = "grab";
+    if (moved) { var r = el.getBoundingClientRect(); saved.left = Math.round(r.left); saved.top = Math.round(r.top); persist(); }
+  });
+  el.addEventListener("click", function(e){
+    if (moved) { moved = false; return; }
+    if (e.target === hide) { collapsed = true; saved.collapsed = true; persist(); style(); return; }
+    if (collapsed) { collapsed = false; saved.collapsed = false; persist(); style(); return; }
+    window.open(MOUNT, "_blank");
+  });
+
+  style();
+  function mount(){ if (document.body) document.body.appendChild(el); }
+  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
+})();
+</script>`
+      : "";
     // Structured request-log buffer feeding the Studio Server Logs panel.
     const studioLogs = studioCfg.enabled ? createLogBuffer() : null;
 
@@ -1583,6 +1660,7 @@ ${prodCssLinks}    <style>
     <div id="root">${ssrContent}</div>
     ${spaBootScript}
     ${LIVE_RELOAD_SCRIPT}
+    ${studioLauncherScript}
 </body>
 </html>`;
 
