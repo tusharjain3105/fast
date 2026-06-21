@@ -39,7 +39,7 @@ Progress: **35 / 45 complete** (+ PRD-32/33 partials; website PRDs 40–44 pendi
 | 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | 🟡 33.1-3,5 done; 33.4 nav-fetch integ deferred |
 | 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ✅ Complete |
 | 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ✅ Complete |
-| 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ⬜ Pending |
+| 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | 🟡 36.4–5 done; 36.1–3 (E2E) pending |
 | 37 | [prd-37-style-string-prop](./prd-37-style-string-prop/) | String-based `style` Prop Support | ✅ Complete |
 | 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ✅ Complete |
 | 45 | [prd-45-oxc-migration](./prd-45-oxc-migration/) | Biome → oxc Migration | ✅ Complete |

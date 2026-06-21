@@ -35,13 +35,26 @@ asserting one-change-one-node-update.
 
 ### `bun create fast`
 The `create-fast` CLI generates `package.json` (deps `@fast/core`/`@fast/compiler`/
-`@fast/cli`, scripts `dev`/`build`/`start`), `tsconfig.json`, `.oxlintrc.json`, `.oxfmtrc.json`, `server.ts`,
-`pages/_layout.tsx`, `pages/page.tsx` (counter + link), `pages/about/page.tsx`. After
-`bun install && bun fast dev`, the SSR+hydrated counter works.
+`@fast/cli`, scripts `dev`/`build`/`start`), `tsconfig.json`, `.oxlintrc.json`, `.oxfmtrc.json`,
+`pages/_layout.tsx`, `pages/page.tsx` (counter + link to `/about`), `pages/about/page.tsx`.
+After `bun install && bun fast dev`, the SSR+hydrated counter works.
+
+- **No `server.ts`:** the `fast` CLI *is* the server (`fast dev` / `fast start` scan
+  `pages/`), matching every existing app — a hand-authored `server.ts` would duplicate
+  the CLI's route scanning, so it is intentionally omitted.
+- **Test note:** the generated app uses `workspace:*` deps, which only resolve inside the
+  monorepo (the packages aren't published to npm yet) — so a `/tmp` project can't
+  `bun install`. The file-generation test runs in `/tmp`; the live `fast dev` serve test
+  scaffolds into a repo-local dir and links the `@fast/*` packages into `node_modules`
+  (exactly what `bun install` produces for a workspace member), then asserts the SSR
+  HTML contains the counter.
 
 ### Public API exports
 - `@fast/core`: `state, store, compute, query, form, Show, For, Switch, Match, ErrorBoundary, Portal, PortalTarget, Lazy, Dynamic, Outlet, Fast`
-- `@fast/core/server`: `renderToString, createSession, createAuth, createDb`, `Fast.server` utils
+- `@fast/core/server`: `renderToString, createDb`, `Fast.server` utils.
+  - **Note:** `createSession` / `createAuth` are exported from `@fast/session` / `@fast/auth`,
+    NOT re-exported through core — `@fast/auth` depends on `@fast/core`, so re-exporting
+    would create a core→auth→core cycle. Consumers import them from their own packages.
 - `@fast/core/client`: `hydrateApp, mountApp, live, channel, navigate`
 - `package.json` `exports` map with browser/bun conditions for tree-shaking.
 
