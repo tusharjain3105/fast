@@ -2,7 +2,9 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+
 import kleur from "kleur";
+
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
 
 export const _isFastCLI = true;
@@ -454,6 +456,8 @@ export default function Page() {
     const { scanPages, scanWebSockets } = await import("../../core/src/router/scanner");
     const { renderForMode } = await import("./render-modes");
     const { _clearISRCache } = await import("../../core/src/ssr/isr");
+    // PRD-35.5 — production static-file serving + immutable client-asset caching.
+    const { staticFilePath, IMMUTABLE_CACHE_CONTROL } = await import("./build");
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
@@ -716,9 +720,26 @@ ${ERROR_OVERLAY_SCRIPT}`
                 html: "text/html",
                 json: "application/json",
               };
-              return new Response(file, {
-                headers: { "Content-Type": mimes[ext || ""] || "application/octet-stream" },
-              });
+              const headers: Record<string, string> = {
+                "Content-Type": mimes[ext || ""] || "application/octet-stream",
+              };
+              // Content-hashed client code (js/css) is safe to cache forever.
+              if (ext === "js" || ext === "css") {
+                headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL;
+              }
+              return new Response(file, { headers });
+            }
+          }
+
+          // PRD-35.2/35.5 — serve pre-rendered static pages directly (no SSR).
+          // A request for a route path (e.g. /about) maps to
+          // .fast/dist/static/about/index.html when that route was pre-rendered.
+          const staticDir = pathResolve(projectPath, ".fast", "dist", "static");
+          const staticHtml = staticFilePath(url.pathname, staticDir);
+          if (staticHtml) {
+            const htmlFile = Bun.file(staticHtml);
+            if (await htmlFile.exists()) {
+              return new Response(htmlFile, { headers: { "Content-Type": "text/html" } });
             }
           }
         }
@@ -1056,7 +1077,6 @@ export default undefined;
                 await Promise.allSettled(ssrPromises);
               }
 
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
               let Layout: ((props: { children: unknown }) => unknown) | null = null;
               if (hasLayout) {
                 const finalLayoutPath = isDev
@@ -1552,6 +1572,13 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
       format: "esm",
       splitting: true,
       minify: true,
+      // Content-hash shared chunks and CSS assets (where the bulk of code lives)
+      // so they can be served immutable. Entry stubs keep stable, route-namespaced
+      // paths so the SPA boot script and asset manifest can reference them.
+      naming: {
+        chunk: "[name]-[hash].[ext]",
+        asset: "[name]-[hash].[ext]",
+      },
       plugins: [nodeStubPlugin, monorepoStubPlugin, buildCompilerPlugin, cssPlugin],
     });
 
@@ -1573,6 +1600,93 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         );
       }
       console.log("");
+
+      // -------------------------------------------------------------------
+      // PRD-35.4 — Asset manifest: map each route source → its built assets
+      // so the server can inject the correct <script>/<link> tags.
+      // -------------------------------------------------------------------
+      const {
+        generateAssetManifest,
+        writeAssetManifest,
+        prerenderStaticRoutes,
+        buildServerBundle,
+      } = await import("./build");
+
+      const clientOutDir = pathResolve(outDir, "client");
+      const assetManifest = generateAssetManifest(
+        routes.map((r) => ({ path: r.path, filePath: r.filePath })),
+        buildResult.outputs.map((o) => ({ path: o.path, kind: o.kind })),
+        clientOutDir,
+        projectPath,
+      );
+      const manifestJsonPath = writeAssetManifest(assetManifest, outDir);
+      console.log(kleur.dim(`📦 Asset manifest → ${manifestJsonPath}`));
+
+      // -------------------------------------------------------------------
+      // PRD-35.2 — Static pre-render: render render:'static' routes to HTML
+      // files under dist/static so they can be served without SSR.
+      // -------------------------------------------------------------------
+      const staticRoutes: Array<{
+        path: string;
+        filePath: string;
+        render: "static";
+        // oxlint-disable-next-line typescript/no-explicit-any -- page component shape varies
+        page: (params: Record<string, string | string[]>) => any;
+        // oxlint-disable-next-line typescript/no-explicit-any -- optional params() enumerator
+        params?: () => any;
+      }> = [];
+      for (const r of routes) {
+        try {
+          const mod = await import(r.filePath);
+          if ((mod.renderMode ?? "ssr") !== "static") continue;
+          if (typeof mod.default !== "function") continue;
+          staticRoutes.push({
+            path: r.path,
+            filePath: r.filePath,
+            render: "static",
+            page: mod.default,
+            params: mod.params,
+          });
+        } catch (err) {
+          console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
+        }
+      }
+      if (staticRoutes.length > 0) {
+        const staticResults = await prerenderStaticRoutes(staticRoutes, {
+          outputDir: pathResolve(outDir, "static"),
+          manifest: assetManifest,
+        });
+        for (const res of staticResults) {
+          console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
+        }
+      }
+
+      // -------------------------------------------------------------------
+      // PRD-35.3 — Server bundle: a single runnable dist/server/index.js that
+      // boots the production server (Bun target), embedding the route manifest.
+      // -------------------------------------------------------------------
+      const serverBootPath = pathResolve(outDir, "server-boot.ts");
+      const cliEntryPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
+      const serverBootSource = `// Auto-generated by Fast build — production server entry.
+import * as manifest from ${JSON.stringify(manifestPath)};
+(globalThis as any).__FAST_MANIFEST__ = manifest;
+process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
+import ${JSON.stringify(cliEntryPath)};
+`;
+      await Bun.write(serverBootPath, serverBootSource);
+      const serverResult = await buildServerBundle({
+        entry: serverBootPath,
+        outFile: pathResolve(outDir, "server", "index.js"),
+        plugins: [monorepoStubPlugin, fastCompilerPlugin],
+      });
+      if (serverResult.success) {
+        console.log(kleur.dim(`🚀 Server bundle → ${pathResolve(outDir, "server", "index.js")}`));
+      } else {
+        console.warn(kleur.yellow("  ⚠ Server bundle failed:"));
+        for (const log of serverResult.logs) console.warn(`    ${log.message}`);
+      }
+      const { unlink } = await import("node:fs/promises");
+      await unlink(serverBootPath).catch(() => {});
     }
 
     // Check for --compile flag to generate standalone binary

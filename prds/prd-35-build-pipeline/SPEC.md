@@ -7,6 +7,28 @@ client bundles; pre-rendered HTML for `static`/ISR routes; a single server bundl
 SSR routes; and an asset manifest mapping modules → hashed files for script/link
 injection. `bun fast start` serves that output with zero build at runtime.
 
+## Implementation note — "extend existing" decision (2026-06-21)
+
+A `build` command and a `start` alias (`case "dev": case "start"`) already existed in
+`packages/cli/src/index.ts` using a **`.fast/dist/`** output convention (not a
+top-level `dist/`). Rather than refactor toward the literal `dist/` paths in this SPEC,
+we **extended the existing pipeline** and amended the SPEC to match reality. Concretely:
+
+- **Output root is `.fast/dist/`** — `client/`, `static/`, `server/`, `manifest.json`.
+  References to `dist/...` below map onto `.fast/dist/...`.
+- **Content hashing**: shared chunks and CSS assets are content-hashed
+  (`[name]-[hash].[ext]`) and served `Cache-Control: immutable`. **Entry stubs keep
+  stable, route-namespaced paths** (`pages/<route>/page.js`) so the SPA boot script and
+  the asset manifest can reference predictable URLs; the bulk of cacheable code lives in
+  the hashed chunks they import.
+- **Server bundle** is emitted at `.fast/dist/server/index.js` (a generated boot entry
+  that loads the route manifest and starts the production server via `Bun.build`
+  `target:"bun"`). The optional `--compile` standalone-binary path is unchanged.
+- New, unit-tested helpers live in `packages/cli/src/build.ts`
+  (`generateAssetManifest`, `writeAssetManifest`, `injectAssetTags`,
+  `prerenderStaticRoutes`, `buildServerBundle`, `staticFilePath`,
+  `IMMUTABLE_CACHE_CONTROL`); tests in `packages/cli/tests/build.test.ts`.
+
 ## Current Status (existing building blocks)
 
 `renderStaticPage`/`buildStaticPages` exist (PRD-12) and the route manifest generator
