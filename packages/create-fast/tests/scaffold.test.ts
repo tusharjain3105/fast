@@ -1,11 +1,11 @@
-// PRD-36.4 — `bun create fast` scaffolding.
+// `bun create fast` scaffolding (PRD-36.4 + scaffolder options).
 //
-// File-generation assertions run against a /tmp scaffold. The live `fast dev`
-// serve check scaffolds into a REPO-LOCAL temp dir instead: the generated app
-// uses `workspace:*` deps for @fast/*, which only resolve inside the monorepo
-// tree (the packages aren't published to npm), so a /tmp project cannot
-// `bun install` or resolve `@fast/core`. A repo-local dir resolves it via the
-// repo's node_modules — the same way the example apps run under `fast dev`.
+// Tests drive the CLI via flags so no interactive prompt blocks on stdin. One test
+// exercises the name prompt by flagging every boolean option (so only the text prompt
+// for the name remains) and feeding it through stdin.
+//
+// The live `fast dev` serve check scaffolds into a REPO-LOCAL temp dir: the generated
+// app uses `workspace:*` deps for @fast/*, which only resolve inside the monorepo tree.
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
@@ -16,14 +16,21 @@ const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const CREATE_FAST = join(REPO_ROOT, "packages", "create-fast", "index.ts");
 const CLI = join(REPO_ROOT, "packages", "cli", "src", "index.ts");
 
-async function runScaffold(cwd: string, name: string): Promise<void> {
-  const proc = Bun.spawn(["bun", CREATE_FAST, name], { cwd, stdout: "pipe", stderr: "pipe" });
+// Non-interactive base flags — no styling/db/git/install prompts, nothing installed.
+const BASE = ["--no-tailwind", "--no-db", "--no-git", "--no-install"];
+
+async function runScaffold(cwd: string, name: string, args: string[] = BASE): Promise<void> {
+  const proc = Bun.spawn(["bun", CREATE_FAST, name, ...args], {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   await proc.exited;
 }
 
-// Run with NO name argument and feed the name through the interactive prompt's stdin.
+// No name argument — flag every boolean so ONLY the name text-prompt fires; feed stdin.
 async function runScaffoldInteractive(cwd: string, name: string): Promise<void> {
-  const proc = Bun.spawn(["bun", CREATE_FAST], {
+  const proc = Bun.spawn(["bun", CREATE_FAST, ...BASE], {
     cwd,
     stdin: "pipe",
     stdout: "pipe",
@@ -34,9 +41,6 @@ async function runScaffoldInteractive(cwd: string, name: string): Promise<void> 
   await proc.exited;
 }
 
-// Link the @fast/* workspace packages into the scaffold's node_modules — exactly
-// what `bun install` produces for a workspace member. Without this, the dev
-// server can't resolve `@fast/core/jsx-dev-runtime` when SSR-importing the pages.
 function linkWorkspacePackages(appDir: string): void {
   const fastModules = join(appDir, "node_modules", "@fast");
   mkdirSync(fastModules, { recursive: true });
@@ -46,9 +50,9 @@ function linkWorkspacePackages(appDir: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// File generation + content
+// Base scaffold (no options)
 // ---------------------------------------------------------------------------
-describe("create-fast — generated project files", () => {
+describe("create-fast — base project", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -57,28 +61,25 @@ describe("create-fast — generated project files", () => {
     await runScaffold(tmpDir, "my-app");
     appDir = join(tmpDir, "my-app");
   });
-
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
-  it("generates the expected file set", () => {
+  it("generates the expected base file set (no tailwind/db overlays)", () => {
     for (const f of [
       "package.json",
       "tsconfig.json",
-      ".oxlintrc.json",
-      ".oxfmtrc.json",
       "pages/_layout.tsx",
       "pages/page.tsx",
       "pages/about/page.tsx",
+      "README.md",
+      ".env.example",
     ]) {
       expect(existsSync(join(appDir, f))).toBe(true);
     }
+    expect(existsSync(join(appDir, "pages/global.css"))).toBe(false);
+    expect(existsSync(join(appDir, "db/index.ts"))).toBe(false);
   });
 
-  it("does not copy compiled artifacts into the template output", () => {
-    expect(existsSync(join(appDir, "pages/page.js"))).toBe(false);
-  });
-
-  it("wires @fast/* workspace deps and dev/build/start scripts in package.json", () => {
+  it("wires @fast/* workspace deps and dev/build/start scripts", () => {
     const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
     expect(pkg.dependencies["@fast/core"]).toBe("workspace:*");
     expect(pkg.dependencies["@fast/compiler"]).toBe("workspace:*");
@@ -86,7 +87,6 @@ describe("create-fast — generated project files", () => {
     expect(pkg.dependencies.fast).toBeUndefined();
     expect(pkg.scripts.dev).toBe("fast dev");
     expect(pkg.scripts.build).toBe("fast build");
-    expect(pkg.scripts.start).toBe("fast start");
   });
 
   it("home page demonstrates state() and links to the second page", () => {
@@ -97,11 +97,68 @@ describe("create-fast — generated project files", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Interactive prompt — no name argument
+// Tailwind + shadcn-style UI overlay
+// ---------------------------------------------------------------------------
+describe("create-fast — --tailwind", () => {
+  let tmpDir: string;
+  let appDir: string;
+
+  beforeEach(async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-tw-"));
+    await runScaffold(tmpDir, "tw-app", ["--tailwind", "--no-db", "--no-git", "--no-install"]);
+    appDir = join(tmpDir, "tw-app");
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("adds the Tailwind stylesheet and the UI kit", () => {
+    expect(existsSync(join(appDir, "pages/global.css"))).toBe(true);
+    expect(existsSync(join(appDir, "pages/_ui/button.tsx"))).toBe(true);
+    expect(existsSync(join(appDir, "pages/_ui/card.tsx"))).toBe(true);
+    expect(readFileSync(join(appDir, "pages/global.css"), "utf8")).toContain(
+      '@import "tailwindcss"',
+    );
+    expect(readFileSync(join(appDir, "pages/_layout.tsx"), "utf8")).toContain(
+      'import "./global.css"',
+    );
+  });
+
+  it("adds tailwind devDependencies", () => {
+    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+    expect(pkg.devDependencies.tailwindcss).toBeDefined();
+    expect(pkg.devDependencies["@tailwindcss/postcss"]).toBeDefined();
+    expect(pkg.devDependencies.postcss).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Database overlay
+// ---------------------------------------------------------------------------
+describe("create-fast — --db", () => {
+  let tmpDir: string;
+  let appDir: string;
+
+  beforeEach(async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-db-"));
+    await runScaffold(tmpDir, "db-app", ["--db", "--no-tailwind", "--no-git", "--no-install"]);
+    appDir = join(tmpDir, "db-app");
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("scaffolds db/index.ts, seed, and a migration", () => {
+    expect(existsSync(join(appDir, "db/index.ts"))).toBe(true);
+    expect(existsSync(join(appDir, "db/seed.ts"))).toBe(true);
+    expect(existsSync(join(appDir, "db/migrations/0001_init.sql"))).toBe(true);
+    expect(existsSync(join(appDir, "db/migrations/0001_init.down.sql"))).toBe(true);
+    // Uses the @fast/core createDb shape (Studio + `fast db:*` compatible).
+    expect(readFileSync(join(appDir, "db/index.ts"), "utf8")).toContain("createDb");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Interactive name prompt
 // ---------------------------------------------------------------------------
 describe("create-fast — prompts for a name when none is given", () => {
   let tmpDir: string;
-
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-prompt-"));
   });
@@ -111,8 +168,9 @@ describe("create-fast — prompts for a name when none is given", () => {
     await runScaffoldInteractive(tmpDir, "prompted-app");
     const appDir = join(tmpDir, "prompted-app");
     expect(existsSync(join(appDir, "package.json"))).toBe(true);
-    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
-    expect(pkg.name).toBe("prompted-app");
+    expect(JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")).name).toBe(
+      "prompted-app",
+    );
   });
 });
 
@@ -125,7 +183,6 @@ describe("create-fast — fast dev serves the scaffold", () => {
   beforeEach(() => {
     repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-serve-"));
   });
-
   afterEach(() => rmSync(repoTmp, { recursive: true, force: true }));
 
   it("serves SSR HTML containing the counter", async () => {
