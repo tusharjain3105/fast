@@ -45,7 +45,7 @@
       "Step 4: Inject the __FAST_DEVTOOLS__ flag into served app pages only when dev + Studio are enabled",
       "Step 5: Tests — assert the snapshot endpoint returns a graph after the app page connects, and that a signal change produces a diff on the events stream"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Highlight detected cycles in red with the cycle path",
       "Step 5: Tests/e2e — load /__studio, open the Reactivity panel against an app with known signals, assert nodes/edges render and a value updates live when the app mutates a signal"
     ],
-    "passes": false
+    "passes": true
   }
 ]

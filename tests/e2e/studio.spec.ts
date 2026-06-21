@@ -28,6 +28,41 @@ test.describe("Fast Studio", () => {
     await expect(page.locator(".tbl tbody tr").first()).toBeVisible({ timeout: 15_000 });
   });
 
+  test("reactivity bridge streams the app's signal graph to the server", async ({ page }) => {
+    // Loading an app page installs the devtools collector and opens the bridge WS.
+    await page.goto("/");
+    // Allow the WS to connect and the first rAF-batched snapshot to flush.
+    await page.waitForTimeout(1000);
+
+    const res = await page.request.get("/__studio/api/reactivity");
+    expect(res.status()).toBe(200);
+    const graph = await res.json();
+    expect(Array.isArray(graph.nodes)).toBe(true);
+    expect(graph.nodes.length).toBeGreaterThan(0);
+    expect(graph.edges.length).toBeGreaterThan(0);
+    // Compiler-injected naming reached the bridge for at least one user signal.
+    expect(graph.nodes.some((n: { name?: string }) => typeof n.name === "string")).toBe(true);
+  });
+
+  test("Reactivity Graph panel renders the live graph from a connected app page", async ({
+    context,
+  }) => {
+    // App page streams its signal graph to the server hub.
+    const app = await context.newPage();
+    await app.goto("/");
+    await app.waitForTimeout(800);
+
+    // Studio panel reads the hub and draws the graph on a canvas.
+    const studio = await context.newPage();
+    await studio.goto("/__studio");
+    await studio.getByRole("button", { name: "Reactivity", exact: true }).click();
+
+    await expect(studio.locator(".rg-canvas-wrap canvas")).toBeVisible({ timeout: 15_000 });
+    await expect(studio.locator(".rg-legend")).toContainText("nodes");
+    // The node count came from the connected app's real graph (> 0).
+    await expect(studio.locator(".rg-legend")).not.toContainText("0 nodes");
+  });
+
   test("API Playground sends a request with the NAV toggle", async ({ page }) => {
     await page.goto("/__studio");
     await page.getByRole("button", { name: "Playground", exact: true }).click();

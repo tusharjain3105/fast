@@ -502,6 +502,7 @@ export default function Page() {
     // ws.data is always well-typed instead of `never`.
     type WsData =
       | { isHMR: true }
+      | { isReactivity: true }
       | {
           isUserWS: true;
           filePath: string;
@@ -577,6 +578,12 @@ ${ERROR_OVERLAY_SCRIPT}`
     // Structured request-log buffer feeding the Studio Server Logs panel.
     const studioLogs = studioCfg.enabled ? createLogBuffer() : null;
 
+    // Reactivity hub — receives the app page's live signal graph over a WebSocket and
+    // relays it to the Studio Reactivity Graph panel (PRD-29 task 4).
+    const { createReactivityHub } = await import("./studio/reactivity");
+    const reactivityHub = studioCfg.enabled ? createReactivityHub() : null;
+    const reactivityWsPath = `${studioCfg.mountPath}/reactivity`;
+
     // Compile + serve a Studio UI client module from the CLI package. Studio UI files
     // import only bare @fast/core specifiers (resolved by the shell's import map), so
     // we run the Fast compiler + browser transpile + import re-injection — no
@@ -613,6 +620,8 @@ ${ERROR_OVERLAY_SCRIPT}`
       mountPath: studioCfg.mountPath,
       logBuffer: studioLogs ?? undefined,
       serveClientAsset: studioCfg.enabled ? serveStudioClientAsset : undefined,
+      getReactivitySnapshot: reactivityHub ? () => reactivityHub.snapshot() : undefined,
+      subscribeReactivity: reactivityHub ? (fn) => reactivityHub.subscribe(fn) : undefined,
       getRoutes: studioCfg.enabled
         ? async () => {
             const { collectRoutes } = await import("./studio/routes");
@@ -672,6 +681,13 @@ ${ERROR_OVERLAY_SCRIPT}`
       port,
       async fetch(req, server) {
         const url = new URL(req.url);
+
+        // Fast Studio reactivity bridge — the app page streams its signal graph here.
+        // Upgraded before the studio handler (which would 404 unknown studio paths).
+        if (reactivityHub && url.pathname === reactivityWsPath) {
+          const ok = server.upgrade(req, { data: { isReactivity: true } });
+          return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+        }
 
         // Fast Studio — same-origin dashboard. Handled before app routing so the
         // reserved /__studio prefix can never be shadowed by a user route.
@@ -1364,6 +1380,7 @@ export default undefined;
                   // Framework internals
                   "@fast/core": "/@fast/core/index.ts",
                   "@fast/core/client": "/@fast/core/client.ts",
+                  "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
                   "@fast/core/server": "/@fast/core/server.ts",
                   "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
                   "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
@@ -1413,11 +1430,17 @@ export default undefined;
               pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr";
             let spaBootScript = "";
 
+            // Studio devtools: a side-effecting import placed BEFORE the page modules so
+            // the reactivity collector is installed before any app signal is created.
+            const studioBridgeImport = studioCfg.enabled
+              ? `import "@fast/core/studio-bridge";\n        `
+              : "";
+
             if (!isStaticMode) {
               if (isDev) {
                 if (pageRenderMode === "ssr") {
                   spaBootScript = `<script type="module">
-        import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
+        ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
@@ -1434,7 +1457,7 @@ export default undefined;
     </script>`;
                 } else {
                   spaBootScript = `<script type="module">
-        import { registerRoutes, Outlet } from "@fast/core/client";
+        ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
@@ -1491,6 +1514,7 @@ ${prodCssLinks}    <style>
       a.active { color: #fbbf24 !important; }
     </style>
     ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
+    ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
 </head>
 <body style="margin:0">
     <div id="root">${ssrContent}</div>
@@ -1583,6 +1607,16 @@ ${prodCssLinks}    <style>
           }
         },
         async message(ws, data) {
+          if ("isReactivity" in ws.data) {
+            if (reactivityHub && typeof data === "string") {
+              try {
+                reactivityHub.ingest(JSON.parse(data));
+              } catch {
+                /* malformed bridge message — ignore */
+              }
+            }
+            return;
+          }
           if ("isUserWS" in ws.data) {
             const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
             const handler = await import(userWs.data.filePath);
@@ -1597,6 +1631,11 @@ ${prodCssLinks}    <style>
         async close(ws, code, reason) {
           if ("isHMR" in ws.data) {
             wsClients.delete(ws);
+            return;
+          }
+          if ("isReactivity" in ws.data) {
+            // App page navigated away/reloaded — drop the stale graph.
+            reactivityHub?.clear();
             return;
           }
           if ("isUserWS" in ws.data) {

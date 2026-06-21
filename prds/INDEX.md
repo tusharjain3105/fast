@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **39 / 45 complete** (website PRDs 40–44 pending SPECs)
+Progress: **40 / 45 complete** (website PRDs 40–44 pending SPECs)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -32,7 +32,7 @@ Progress: **39 / 45 complete** (website PRDs 40–44 pending SPECs)
 | 26 | [prd-26-sse-live](./prd-26-sse-live/) | live() SSE Primitive | ✅ Complete |
 | 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ✅ Complete |
 | 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core (Tier 1 MVP) | ✅ Complete |
-| 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced | ⬜ Pending |
+| 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced — Reactivity Graph | ✅ Complete |
 | 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ⬜ Pending |
 | 31 | [prd-31-example-project](./prd-31-example-project/) | Example Project | ✅ Complete |
 | 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | ✅ Complete |
@@ -46,8 +46,12 @@ Progress: **39 / 45 complete** (website PRDs 40–44 pending SPECs)
 
 ## In-Progress (0)
 
-## Pending (2)
+## Pending (1)
 
 ### With SPEC.md (all pending now have SPEC + prd.json)
-- **29** — Fast Studio Advanced (Reactivity Graph — needs core-engine instrumentation + browser→Studio bridge)
 - **30** — Fast Studio Database (largely wraps existing `db:studio` / `cli/src/db.ts`)
+
+> Note: PRD-29 was reimagined to focus on the Reactivity Graph + engine instrumentation
+> (the framework-unique, high-risk part). The other originally-bundled inspectors
+> (Real-time Monitor, Session/Auth, Component, Form) are deferred to a later Studio tier
+> — they introspect existing infra and carry no engine-instrumentation risk.

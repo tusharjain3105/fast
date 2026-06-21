@@ -30,7 +30,23 @@ interface LogEntry {
   error?: string;
 }
 
-type Panel = "routes" | "logs" | "playground";
+interface GraphNode {
+  id: string;
+  type: "state" | "store" | "compute" | "query";
+  name?: string;
+  value: unknown;
+}
+interface GraphEdge {
+  from: string;
+  to: string;
+}
+type GraphDiff =
+  | { kind: "add"; node: GraphNode }
+  | { kind: "remove"; id: string }
+  | { kind: "change"; id: string; value: unknown }
+  | { kind: "edges"; consumerId: string; producerIds: string[] };
+
+type Panel = "routes" | "logs" | "reactivity" | "playground";
 type Prefill = { path: string; method: string } | null;
 
 // Shared app state. Fast's idiom for cross-component state is module-level signals
@@ -65,6 +81,7 @@ function Sidebar(): Node {
       <div className="brand">⚡ Fast Studio</div>
       {navItem("routes", "Routes")}
       {navItem("logs", "Logs")}
+      {navItem("reactivity", "Reactivity")}
       {navItem("playground", "Playground")}
     </nav>
   ) as Node;
@@ -406,6 +423,276 @@ function PlaygroundPanel(): Node {
 }
 
 // ---------------------------------------------------------------------------
+// Reactivity Graph — live dependency graph drawn on a canvas (h() has no SVG
+// namespace, and a graph is inherently imperative to draw). The panel uses Fast
+// for its shell/state; the canvas is redrawn on snapshot, live diffs, and clicks.
+// ---------------------------------------------------------------------------
+const TYPE_COLUMN: Record<GraphNode["type"], number> = { state: 0, store: 1, compute: 2, query: 3 };
+const TYPE_COLOR: Record<GraphNode["type"], string> = {
+  state: "#3b82f6",
+  store: "#f59e0b",
+  compute: "#22c55e",
+  query: "#a855f7",
+};
+const COL_W = 220;
+const ROW_H = 56;
+const NODE_W = 170;
+const NODE_H = 38;
+
+function ReactivityPanel(): Node {
+  const mountPath = studioMountPath;
+  const nodeCount = state(0);
+
+  let nodes: GraphNode[] = [];
+  let edges: GraphEdge[] = [];
+  const pos = new Map<string, { x: number; y: number }>();
+  let selected: string | null = null;
+  let cycleIds = new Set<string>();
+
+  const canvas = h("canvas", {
+    style: { display: "block", cursor: "pointer" },
+  }) as unknown as HTMLCanvasElement;
+
+  function layout(): void {
+    pos.clear();
+    const perColumn = new Map<number, number>();
+    // Stable order: by type column, then name/id.
+    const sorted = nodes.slice().sort((a, b) => {
+      const c = TYPE_COLUMN[a.type] - TYPE_COLUMN[b.type];
+      return c !== 0 ? c : (a.name ?? a.id).localeCompare(b.name ?? b.id);
+    });
+    for (const n of sorted) {
+      const col = TYPE_COLUMN[n.type];
+      const row = perColumn.get(col) ?? 0;
+      perColumn.set(col, row + 1);
+      pos.set(n.id, { x: col * COL_W + 30, y: row * ROW_H + 30 });
+    }
+    const maxRows = Math.max(1, ...Array.from(perColumn.values()));
+    const dpr = window.devicePixelRatio || 1;
+    const w = 4 * COL_W + 60;
+    const h2 = maxRows * ROW_H + 60;
+    canvas.width = w * dpr;
+    canvas.height = h2 * dpr;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h2}px`;
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function detectCycles(): Set<string> {
+    const adj = new Map<string, string[]>();
+    for (const e of edges) (adj.get(e.to) ?? adj.set(e.to, []).get(e.to))!.push(e.from);
+    const inCycle = new Set<string>();
+    const st = new Map<string, number>(); // 0 visiting, 1 done
+    const stack: string[] = [];
+    function visit(id: string): void {
+      const s = st.get(id);
+      if (s === 1) return;
+      if (s === 0) {
+        const i = stack.indexOf(id);
+        if (i !== -1) for (const x of stack.slice(i)) inCycle.add(x);
+        return;
+      }
+      st.set(id, 0);
+      stack.push(id);
+      for (const p of adj.get(id) ?? []) visit(p);
+      stack.pop();
+      st.set(id, 1);
+    }
+    for (const n of nodes) if (!st.has(n.id)) visit(n.id);
+    return inCycle;
+  }
+
+  function neighborsOf(id: string): Set<string> {
+    const set = new Set<string>([id]);
+    for (const e of edges) {
+      if (e.from === id) set.add(e.to);
+      if (e.to === id) set.add(e.from);
+    }
+    return set;
+  }
+
+  let drawScheduled = false;
+  function scheduleDraw(): void {
+    if (drawScheduled) return;
+    drawScheduled = true;
+    requestAnimationFrame(() => {
+      drawScheduled = false;
+      draw();
+    });
+  }
+
+  function draw(): void {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const dpr = window.devicePixelRatio || 1;
+    ctx.clearRect(0, 0, canvas.width / dpr, canvas.height / dpr);
+    const active = selected ? neighborsOf(selected) : null;
+
+    // Edges (producer → consumer).
+    for (const e of edges) {
+      const a = pos.get(e.from);
+      const b = pos.get(e.to);
+      if (!a || !b) continue;
+      const dim = active && !(active.has(e.from) && active.has(e.to));
+      ctx.strokeStyle = dim ? "#1e2230" : "#4b5563";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(a.x + NODE_W, a.y + NODE_H / 2);
+      ctx.lineTo(b.x, b.y + NODE_H / 2);
+      ctx.stroke();
+    }
+
+    // Nodes.
+    for (const n of nodes) {
+      const p = pos.get(n.id);
+      if (!p) continue;
+      const dim = active && !active.has(n.id);
+      const isCycle = cycleIds.has(n.id);
+      ctx.globalAlpha = dim ? 0.3 : 1;
+      ctx.fillStyle = "#11141b";
+      ctx.strokeStyle = isCycle ? "#ef4444" : TYPE_COLOR[n.type];
+      ctx.lineWidth = n.id === selected ? 2.5 : isCycle ? 2 : 1.2;
+      roundRect(ctx, p.x, p.y, NODE_W, NODE_H, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = TYPE_COLOR[n.type];
+      ctx.font = "10px ui-monospace, monospace";
+      ctx.fillText(n.type, p.x + 8, p.y + 13);
+      ctx.fillStyle = "#e6e8ec";
+      ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText(truncate(n.name ?? n.id, 22), p.x + 8, p.y + 26);
+      ctx.fillStyle = "#8b929e";
+      ctx.fillText(truncate(formatValue(n.value), 24), p.x + 8, p.y + 35);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function hitTest(cx: number, cy: number): string | null {
+    for (const n of nodes) {
+      const p = pos.get(n.id);
+      if (p && cx >= p.x && cx <= p.x + NODE_W && cy >= p.y && cy <= p.y + NODE_H) return n.id;
+    }
+    return null;
+  }
+
+  canvas.addEventListener("click", (ev: MouseEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    const id = hitTest(ev.clientX - rect.left, ev.clientY - rect.top);
+    selected = id === selected ? null : id;
+    scheduleDraw();
+  });
+
+  function applyDiffs(diffs: GraphDiff[]): void {
+    let structural = false;
+    for (const d of diffs) {
+      if (d.kind === "add") {
+        const i = nodes.findIndex((n) => n.id === d.node.id);
+        if (i === -1) nodes.push(d.node);
+        else nodes[i] = d.node;
+        structural = true;
+      } else if (d.kind === "remove") {
+        nodes = nodes.filter((n) => n.id !== d.id);
+        edges = edges.filter((e) => e.from !== d.id && e.to !== d.id);
+        structural = true;
+      } else if (d.kind === "change") {
+        const n = nodes.find((x) => x.id === d.id);
+        if (n) n.value = d.value;
+      } else if (d.kind === "edges") {
+        edges = edges.filter((e) => e.to !== d.consumerId);
+        for (const from of d.producerIds) edges.push({ from, to: d.consumerId });
+        structural = true;
+      }
+    }
+    if (structural) {
+      cycleIds = detectCycles();
+      layout();
+      nodeCount.value = nodes.length;
+    }
+    scheduleDraw();
+  }
+
+  // Initial snapshot, then live diffs.
+  fetch(`${mountPath}/api/reactivity`)
+    .then((r) => r.json())
+    .then((snap: { nodes: GraphNode[]; edges: GraphEdge[] }) => {
+      nodes = snap.nodes ?? [];
+      edges = snap.edges ?? [];
+      cycleIds = detectCycles();
+      layout();
+      nodeCount.value = nodes.length;
+      scheduleDraw();
+    })
+    .catch(() => {});
+  const conn = live(`${mountPath}/reactivity-events`);
+  conn.on("message", (diffs) => applyDiffs(diffs as GraphDiff[]));
+
+  return (
+    <section className="panel">
+      <h1>
+        Reactivity Graph <span className="conn-dot" title="live" />
+      </h1>
+      <div className="rg-legend">
+        <span className="dim">{compute(() => `${nodeCount.value} nodes`)}</span>
+        <span className="rg-key" style={{ color: TYPE_COLOR.state }}>
+          ● state
+        </span>
+        <span className="rg-key" style={{ color: TYPE_COLOR.store }}>
+          ● store
+        </span>
+        <span className="rg-key" style={{ color: TYPE_COLOR.compute }}>
+          ● compute
+        </span>
+        <span className="rg-key" style={{ color: TYPE_COLOR.query }}>
+          ● query
+        </span>
+        <span className="rg-key" style={{ color: "#ef4444" }}>
+          ● cycle
+        </span>
+      </div>
+      <Show
+        when={compute(() => nodeCount.value > 0)}
+        fallback={
+          <div className="empty">
+            Waiting for an app page to connect… open your app in another tab.
+          </div>
+        }
+      >
+        <div className="rg-canvas-wrap">{canvas}</div>
+      </Show>
+    </section>
+  ) as Node;
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+function formatValue(v: unknown): string {
+  if (typeof v === "string") return `"${v}"`;
+  if (v === null) return "null";
+  if (typeof v === "object") return Array.isArray(v) ? `[${v.length}]` : "{…}";
+  return String(v);
+}
+
+// ---------------------------------------------------------------------------
 // Shell
 // ---------------------------------------------------------------------------
 function StudioApp(): Node {
@@ -418,6 +705,9 @@ function StudioApp(): Node {
         </Show>
         <Show when={compute(() => activePanel.value === "logs")}>
           <LogsPanel />
+        </Show>
+        <Show when={compute(() => activePanel.value === "reactivity")}>
+          <ReactivityPanel />
         </Show>
         <Show when={compute(() => activePanel.value === "playground")}>
           <PlaygroundPanel />

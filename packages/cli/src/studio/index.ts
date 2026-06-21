@@ -48,6 +48,11 @@ export interface StudioContext {
   // Compile + serve a Studio UI client module (PRD-28 task 4). `assetPath` is the path
   // after the `/_client/` segment (e.g. "app.tsx").
   serveClientAsset?: (assetPath: string) => Promise<Response | undefined>;
+  // Reactivity graph snapshot + live diff stream (PRD-29 task 4).
+  // oxlint-disable-next-line typescript/no-explicit-any -- graph shape lives in core
+  getReactivitySnapshot?: () => any;
+  // oxlint-disable-next-line typescript/no-explicit-any -- diff shape lives in core
+  subscribeReactivity?: (listener: (diffs: any) => void) => () => void;
 }
 
 /**
@@ -86,6 +91,24 @@ export function createStudioHandler(
     // Server Logs live stream (PRD-28 task 3).
     if (req.method === "GET" && pathname === `${mountPath}/events` && ctx.logBuffer) {
       return logEventStream(ctx.logBuffer);
+    }
+
+    // Reactivity graph snapshot (PRD-29 task 4).
+    if (
+      req.method === "GET" &&
+      pathname === `${mountPath}/api/reactivity` &&
+      ctx.getReactivitySnapshot
+    ) {
+      return jsonResponse(ctx.getReactivitySnapshot());
+    }
+
+    // Reactivity graph live diff stream (PRD-29 task 4).
+    if (
+      req.method === "GET" &&
+      pathname === `${mountPath}/reactivity-events` &&
+      ctx.subscribeReactivity
+    ) {
+      return diffEventStream(ctx.subscribeReactivity);
     }
 
     // Studio UI client modules, compiled on the fly (PRD-28 task 4).
@@ -164,6 +187,37 @@ const STUDIO_IMPORT_MAP = {
 };
 
 /**
+ * SSE stream of reactivity-graph diffs to the Studio UI. Subscribes to the hub; each
+ * batch of diffs is written as a `data:` event. Torn down on client disconnect.
+ */
+// oxlint-disable-next-line typescript/no-explicit-any -- diff shape lives in core
+function diffEventStream(subscribe: (listener: (diffs: any) => void) => () => void): Response {
+  let unsubscribe: (() => void) | null = null;
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      unsubscribe = subscribe((diffs) => {
+        try {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(diffs)}\n\n`));
+        } catch {
+          unsubscribe?.();
+        }
+      });
+    },
+    cancel() {
+      unsubscribe?.();
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    },
+  });
+}
+
+/**
  * The Studio HTML shell. Boots the Studio UI (a Fast app) client-side: the import map
  * resolves `@fast/core*` to the dev server's source endpoints, and the entry module is
  * compiled on demand at `{mount}/_client/app.tsx`.
@@ -218,6 +272,9 @@ function renderShell(mountPath: string): string {
     .snippet { background: #11141b; border: 1px solid #1e2230; border-radius: 6px; padding: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 0; }
     .snippet.error { color: #fca5a5; border-color: #4c1d24; }
     .pg-status { font-weight: 600; margin: 14px 0 4px; }
+    .rg-legend { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; font-size: 12px; }
+    .rg-key { font-size: 12px; }
+    .rg-canvas-wrap { overflow: auto; border: 1px solid #1e2230; border-radius: 8px; background: #0b0d12; max-height: calc(100vh - 140px); }
   </style>
   <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
