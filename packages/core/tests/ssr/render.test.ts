@@ -3,8 +3,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import type { Computed } from "@fast/core";
 import { _setSSR, compute, h, state } from "@fast/core";
+
 import { hydrate } from "../../src/ssr/hydrate";
 import type { FastServerContext } from "../../src/ssr/render";
 import { registerSSRRoute, renderToString, server, ssrFetch } from "../../src/ssr/render";
@@ -44,7 +46,7 @@ describe("renderToString — basic rendering", () => {
   it("does not trigger DOM APIs — no event registration", async () => {
     let listenerAdded = false;
     const origAdd = EventTarget.prototype.addEventListener;
-    // biome-ignore lint/suspicious/noExplicitAny: patching prototype for spy
+    // oxlint-disable-next-line typescript/no-explicit-any -- patching prototype for spy
     EventTarget.prototype.addEventListener = function (...args: any[]) {
       listenerAdded = true;
       return (origAdd as (...a: unknown[]) => void).apply(this, args);

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { join } from "node:path";
+
 import type { FastComponent } from "../dom/h";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
 
@@ -53,7 +54,7 @@ export function scanPages(dir: string): ScannedRoute[] {
 
   // Map of directory path to its _layout.tsx component (represented as a string/symbol for now since we aren't actually importing them in the mock)
   // In a real build step, you would generate imports. For this runtime scanner, we just record a placeholder/function.
-  // biome-ignore lint/suspicious/noExplicitAny: generic layout map
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic layout map
   const layoutMap = new Map<string, FastComponent<any>>();
 
   function walk(currentDir: string, routePrefix = "") {

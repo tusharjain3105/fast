@@ -33,7 +33,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 |---|---|
 | Runtime | Bun |
 | Language | TypeScript + TSX |
-| Linter / Formatter | Biome |
+| Linter / Formatter | oxlint / oxfmt |
 | Server | Elysia (preferred), Hono, Express (adapters) |
 | ORM | Drizzle (wrapped via fast/db) |
 | Auth | Better Auth (wrapped via fast/auth) |

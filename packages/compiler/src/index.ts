@@ -56,11 +56,11 @@ function containsValueAccess(node: Expression): boolean {
     }
 
     case "CallExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const call = node as any;
       return (
         containsValueAccess(call.callee) ||
-        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
         (call.arguments as any[]).some((a) => a.type !== "SpreadElement" && containsValueAccess(a))
       );
     }
@@ -76,15 +76,15 @@ function containsValueAccess(node: Expression): boolean {
       return ((node as SequenceExpression).expressions as Expression[]).some(containsValueAccess);
 
     case "ArrayExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).elements.some(
-        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
         (e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e),
       );
     }
 
     case "ObjectExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
         if (p.type === "SpreadElement") return containsValueAccess(p.argument);
         if (p.type === "Property") {
@@ -124,11 +124,11 @@ function containsConditionalOrLogical(node: Expression): boolean {
       );
 
     case "CallExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const call = node as any;
       return (
         containsConditionalOrLogical(call.callee) ||
-        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
         (call.arguments as any[]).some(
           (a) => a.type !== "SpreadElement" && containsConditionalOrLogical(a),
         )
@@ -145,15 +145,15 @@ function containsConditionalOrLogical(node: Expression): boolean {
       );
 
     case "ArrayExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).elements.some(
-        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
         (e: any) => e && containsConditionalOrLogical(e.type === "SpreadElement" ? e.argument : e),
       );
     }
 
     case "ObjectExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
         if (p.type === "SpreadElement") return containsConditionalOrLogical(p.argument);
         if (p.type === "Property") {
@@ -213,7 +213,7 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
         }
       }
     },
-    // biome-ignore lint/suspicious/noExplicitAny: Visitor pattern
+    // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
     JSXElement(node: any) {
       const nameNode = node.openingElement?.name;
       if (nameNode?.type === "JSXIdentifier" && nameNode.name === "For") {
@@ -294,7 +294,7 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       // all arguments — covers {fn(name)} where name is a reactive arg.
       return (
         containsReactiveIdentifier(call.callee, ids) ||
-        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
         (call.arguments as any[]).some(
           (a) => a.type !== "SpreadElement" && containsReactiveIdentifier(a, ids),
         )
@@ -302,16 +302,16 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
     }
 
     case "ArrayExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).elements.some(
-        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
         (e: any) =>
           e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids),
       );
     }
 
     case "ObjectExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
         if (p.type === "SpreadElement") return containsReactiveIdentifier(p.argument, ids);
         if (p.type === "Property") {
@@ -368,7 +368,7 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
       const call = node as CallExpression;
       return (
         containsStoreAccess(call.callee, storeIds) ||
-        // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
         (call.arguments as any[]).some(
           (a) => a.type !== "SpreadElement" && containsStoreAccess(a, storeIds),
         )
@@ -376,15 +376,15 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
     }
 
     case "ArrayExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).elements.some(
-        // biome-ignore lint/suspicious/noExplicitAny: AST nodes from oxc-parser
+        // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
         (e: any) => e && containsStoreAccess(e.type === "SpreadElement" ? e.argument : e, storeIds),
       );
     }
 
     case "ObjectExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
         if (p.type === "SpreadElement") return containsStoreAccess(p.argument, storeIds);
         if (p.type === "Property") {
@@ -427,7 +427,7 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
     }
 
     case "MemberExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const m = node as any;
       // foo.value — already correct, stop recursing into the object to avoid
       // producing foo.value.value.
@@ -440,7 +440,7 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
 
     case "BinaryExpression":
     case "LogicalExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const b = node as any;
       rewriteReactiveIdentifiers(b.left, ids, s);
       rewriteReactiveIdentifiers(b.right, ids, s);
@@ -448,7 +448,7 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
     }
 
     case "ConditionalExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const c = node as any;
       rewriteReactiveIdentifiers(c.test, ids, s);
       rewriteReactiveIdentifiers(c.consequent, ids, s);
@@ -465,14 +465,14 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
 
     case "CallExpression": {
       // Don't rewrite inside an existing compute(() => ...) call
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const call = node as any;
       if (call.callee?.type === "Identifier" && call.callee.name === "compute") return;
       // Recurse into the callee to handle {name.toUpperCase()} →
       // name.value.toUpperCase(). The MemberExpression handler inserts .value
       // before the method name by appending to the object identifier.
       rewriteReactiveIdentifiers(call.callee, ids, s);
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const arg of call.arguments as any[]) {
         if (arg.type !== "SpreadElement") rewriteReactiveIdentifiers(arg, ids, s);
       }
@@ -480,7 +480,7 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
     }
 
     case "ObjectExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const prop of (node as any).properties) {
         if (prop.type === "SpreadElement") {
           rewriteReactiveIdentifiers(prop.argument, ids, s);
@@ -497,7 +497,7 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
     }
 
     case "ArrayExpression": {
-      // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+      // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const el of (node as any).elements) {
         if (!el) continue;
         rewriteReactiveIdentifiers(el.type === "SpreadElement" ? el.argument : el, ids, s);
@@ -561,7 +561,7 @@ function isDirectJSXChild(nodeStart: number, source: string): boolean {
 // Returns descriptors for every onX prop whose value is an expression.
 // Supports modifier syntax: onDebouncedChange → eventType "debouncedchange"
 function extractEventAttributes(
-  // biome-ignore lint/suspicious/noExplicitAny: AST narrowing
+  // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
   openingEl: any,
   source: string,
 ): Array<{
@@ -677,7 +677,7 @@ export function transform(filename: string, source: string): TransformResult {
   // remove them from the attribute list, and wrap the element in an IIFE that
   // calls registerEvent() or registerLifecycle() on the returned DOM node.
   const eventVisitor = new Visitor({
-    // biome-ignore lint/suspicious/noExplicitAny: Visitor pattern
+    // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
     JSXElement(node: any) {
       const eventAttrs = extractEventAttributes(node.openingElement, source);
       if (eventAttrs.length === 0) return;

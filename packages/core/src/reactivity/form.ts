@@ -29,10 +29,9 @@ interface InternalField<T> {
 // A leaf field definition: has a 'value' key.
 // validate is typed with a wide parameter so callers can use concrete types like
 // (v: string) => ... without TS complaining about incompatibility.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyLeafDef = {
   value: unknown;
-  // biome-ignore lint/suspicious/noExplicitAny: intentionally wide for user-defined validators
+  // oxlint-disable-next-line typescript/no-explicit-any -- intentionally wide for user-defined validators
   validate?: (v: any) => string | null;
   validateOn?: ValidateOn;
 };

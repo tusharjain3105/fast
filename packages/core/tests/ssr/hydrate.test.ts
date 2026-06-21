@@ -3,7 +3,9 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR, compute, h, state } from "@fast/core";
+
 import { hydrate, hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
@@ -37,7 +39,7 @@ async function renderAndMount(component: () => Node): Promise<void> {
 function captureWarnings(fn: () => void): string[] {
   const warns: string[] = [];
   const original = console.warn;
-  // biome-ignore lint/suspicious/noExplicitAny: test spy
+  // oxlint-disable-next-line typescript/no-explicit-any -- test spy
   console.warn = (...args: any[]) => {
     warns.push(args.join(" "));
   };

@@ -237,7 +237,7 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 type Props = Record<string, unknown> | null;
 // Component functions may declare any specific props shape — using `any` here
 // intentionally to allow narrow component signatures at call sites.
-// biome-ignore lint/suspicious/noExplicitAny: Intentional to support generic component signatures
+// oxlint-disable-next-line typescript/no-explicit-any -- Intentional to support generic component signatures
 export type FastComponent<T = any> = (props: T) => Node;
 export type Tag = string | FastComponent;
 

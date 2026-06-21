@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { For, form, Show, state } from "@fast/core";
+
 import type { CartItem } from "../../lib/cart";
 import { cart, cartCount, clearCart, subtotal, tax, total } from "../../lib/cart";
 
@@ -81,7 +82,6 @@ export default function CheckoutPage() {
     type = "text",
     placeholder = "",
     id,
-    // biome-ignore lint/suspicious/noExplicitAny: form field type is complex
   }: {
     label: string;
     field: any;

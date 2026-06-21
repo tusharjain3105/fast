@@ -55,7 +55,7 @@ function camelToKebab(s: string): string {
 // usually absent.
 function isDev(): boolean {
   try {
-    // biome-ignore lint/suspicious/noExplicitAny: optional process global in the browser
+    // oxlint-disable-next-line typescript/no-explicit-any -- optional process global in the browser
     return (globalThis as any).process?.env?.NODE_ENV !== "production";
   } catch {
     return true;

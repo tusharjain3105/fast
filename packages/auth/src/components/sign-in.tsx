@@ -1,4 +1,5 @@
 import { compute, form, navigate, Show } from "@fast/core";
+
 import { getActiveAuth } from "../active-auth";
 import type { AuthInstance } from "../types";
 import { OAuthButtons } from "./oauth-buttons";
@@ -11,7 +12,7 @@ export interface SignInProps {
   /** Where to navigate after a successful sign-in. */
   redirectTo?: string;
   class?: string;
-  // biome-ignore lint/suspicious/noExplicitAny: style accepts an object or string
+  // oxlint-disable-next-line typescript/no-explicit-any -- style accepts an object or string
   style?: any;
   labelClass?: string;
   inputClass?: string;

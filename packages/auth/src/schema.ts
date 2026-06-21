@@ -66,7 +66,7 @@ export const verification = sqliteTable("verification", {
 export const authSchema = { user, session, account, verification };
 
 /** Maps a Fast ColumnDef to its drizzle sqlite column builder (column name = field key). */
-// biome-ignore lint/suspicious/noExplicitAny: drizzle column builder union is large
+// oxlint-disable-next-line typescript/no-explicit-any -- drizzle column builder union is large
 function columnDefToDrizzle(name: string, def: ColumnDef): any {
   switch (def.type) {
     case "integer":
@@ -80,7 +80,7 @@ function columnDefToDrizzle(name: string, def: ColumnDef): any {
   }
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: chained drizzle builder
+// oxlint-disable-next-line typescript/no-explicit-any -- chained drizzle builder
 function applyModifiers(col: any, def: ColumnDef): any {
   let built = col;
   if (def.notNull) built = built.notNull();
@@ -95,7 +95,7 @@ function applyModifiers(col: any, def: ColumnDef): any {
 export function buildAuthSchema(customFields?: Record<string, ColumnDef>) {
   if (!customFields || Object.keys(customFields).length === 0) return authSchema;
 
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous drizzle columns
+  // oxlint-disable-next-line typescript/no-explicit-any -- heterogeneous drizzle columns
   const extra: Record<string, any> = {};
   for (const [name, def] of Object.entries(customFields)) {
     extra[name] = columnDefToDrizzle(name, def);

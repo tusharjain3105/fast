@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **31 / 38 complete** (+ PRD-32 partial: 32.1–4 done, 32.5 deferred)
+Progress: **35 / 45 complete** (+ PRD-32/33 partials; website PRDs 40–44 pending SPECs)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -38,10 +38,11 @@ Progress: **31 / 38 complete** (+ PRD-32 partial: 32.1–4 done, 32.5 deferred)
 | 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | 🟡 32.1-4 done, 32.5 deferred |
 | 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | 🟡 33.1-3,5 done; 33.4 nav-fetch integ deferred |
 | 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ✅ Complete |
-| 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ⬜ Pending |
+| 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ✅ Complete |
 | 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ⬜ Pending |
 | 37 | [prd-37-style-string-prop](./prd-37-style-string-prop/) | String-based `style` Prop Support | ✅ Complete |
 | 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ✅ Complete |
+| 45 | [prd-45-oxc-migration](./prd-45-oxc-migration/) | Biome → oxc Migration | ✅ Complete |
 
 ## In-Progress (0)
 

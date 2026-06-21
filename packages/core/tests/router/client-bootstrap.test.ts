@@ -3,14 +3,16 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR } from "@fast/core";
+
 import { bootstrap, h, initRouter, installErrorHandlers, navFetch } from "../../src/client";
 
 beforeEach(() => {
   _setSSR(false);
   // happy-dom defaults to about:blank (origin "null"); give it a real origin so
   // same-origin link resolution works like a browser.
-  // biome-ignore lint/suspicious/noExplicitAny: happy-dom test global
+  // oxlint-disable-next-line typescript/no-explicit-any -- happy-dom test global
   (window as any).happyDOM?.setURL?.("http://localhost/");
 });
 afterEach(() => {
@@ -81,7 +83,7 @@ describe("navFetch()", () => {
   it("sends X-Fast-Nav: 1 and returns the parsed partial", async () => {
     let sentHeader: string | null = null;
     const original = globalThis.fetch;
-    // biome-ignore lint/suspicious/noExplicitAny: fetch stub
+    // oxlint-disable-next-line typescript/no-explicit-any -- fetch stub
     globalThis.fetch = (async (_url: any, init: any) => {
       sentHeader = init?.headers?.["X-Fast-Nav"] ?? null;
       return new Response(JSON.stringify({ html: "<p>hi</p>", head: { title: "T" } }), {

@@ -7,7 +7,7 @@ export interface SessionConfig {
   secure?: boolean;
   sameSite?: SameSite;
   /** Database adapter only — a fast/db DbInstance */
-  // biome-ignore lint/suspicious/noExplicitAny: generic DB instance type
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic DB instance type
   db?: any;
 }
 
@@ -18,7 +18,7 @@ export interface ResolvedSessionConfig {
   secure: boolean;
   sameSite: SameSite;
   cookieName: string;
-  // biome-ignore lint/suspicious/noExplicitAny: generic DB instance type
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic DB instance type
   db?: any;
 }
 

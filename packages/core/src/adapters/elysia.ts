@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
+
 import type { Elysia } from "elysia";
+
 import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
 import type { WebSocketRoute } from "../router/scanner";
 import { getRequestType } from "../server/request-type";
@@ -9,9 +11,9 @@ import { invokeRouteHandler } from "./handler";
 // type is large and version-specific.
 interface ElysiaContext {
   request: Request;
-  // biome-ignore lint/suspicious/noExplicitAny: Elysia params/query/body are loosely typed
+  // oxlint-disable-next-line typescript/no-explicit-any -- Elysia params/query/body are loosely typed
   params: Record<string, any>;
-  // biome-ignore lint/suspicious/noExplicitAny: Elysia query is loosely typed
+  // oxlint-disable-next-line typescript/no-explicit-any -- Elysia query is loosely typed
   query: Record<string, any>;
   body?: unknown;
   set: { headers: Record<string, string> };
@@ -81,7 +83,7 @@ export function fastElysiaPlugin(
         if (method === "GET" && pagePaths.has(path)) continue;
 
         const verb = method.toLowerCase() as Lowercase<HttpMethod>;
-        // biome-ignore lint/suspicious/noExplicitAny: dynamic Elysia verb dispatch
+        // oxlint-disable-next-line typescript/no-explicit-any -- dynamic Elysia verb dispatch
         (app as any)[verb](path, (context: ElysiaContext) =>
           invokeRouteHandler(handler, toHandlerContext(context)),
         );
@@ -193,7 +195,7 @@ async function runGuard(route: RouteConfig, context: ElysiaContext): Promise<Res
     params: context.params as Record<string, string>,
     request: context.request,
   };
-  // biome-ignore lint/suspicious/noExplicitAny: guard generic over route params
+  // oxlint-disable-next-line typescript/no-explicit-any -- guard generic over route params
   const result = await route.guard(guardCtx as any);
   if (result?._isRedirect) return Response.redirect(result.url, 302);
   return null;

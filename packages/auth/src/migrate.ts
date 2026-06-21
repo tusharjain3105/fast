@@ -1,6 +1,6 @@
 import type { ColumnDef } from "@fast/core/server";
 
-// biome-ignore lint/suspicious/noExplicitAny: drizzle db instances vary by adapter
+// oxlint-disable-next-line typescript/no-explicit-any -- drizzle db instances vary by adapter
 type AnyDb = any;
 
 // ---------------------------------------------------------------------------

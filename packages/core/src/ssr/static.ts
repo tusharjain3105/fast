@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { join } from "node:path";
+
 import type { RouteConfig } from "../router/routes";
 import { renderToString } from "./render";
 
@@ -58,7 +59,7 @@ export async function buildStaticPages(
     // Determine param sets to enumerate. Check route.params first, then
     // the page component's own .params() export (SPEC: "page's exported params()").
     // Static routes with no params get one empty param set (renders once).
-    // biome-ignore lint/suspicious/noExplicitAny: accessing optional .params on component
+    // oxlint-disable-next-line typescript/no-explicit-any -- accessing optional .params on component
     const paramsFn = route.params ?? (route.page as any).params;
     const paramSets: Array<Record<string, string>> = paramsFn
       ? await Promise.resolve(paramsFn())

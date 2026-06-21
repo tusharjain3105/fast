@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { fastElysiaPlugin } from "../../src/adapters/elysia";
 import type { RouteHandler } from "../../src/router/routes";
 
-// biome-ignore lint/suspicious/noExplicitAny: test stub page component
+// oxlint-disable-next-line typescript/no-explicit-any -- test stub page component
 const page = () => null as any;
 
 const apiHandlers: RouteHandler[] = [

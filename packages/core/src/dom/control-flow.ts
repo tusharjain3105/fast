@@ -36,7 +36,7 @@ function insertBefore(ref: Node, node: Node): void {
 
 // Remove all nodes between `start` and `end` (exclusive) from the DOM.
 function clearBetween(start: Comment, end: Comment): void {
-  // biome-ignore lint/style/noNonNullAssertion: DOM structure guarantee
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
   const parent = start.parentNode!;
   let node = start.nextSibling;
   while (node && node !== end) {
@@ -48,7 +48,7 @@ function clearBetween(start: Comment, end: Comment): void {
 
 // Insert `node` immediately after `anchor`.
 function insertAfter(anchor: Node, node: Node): void {
-  // biome-ignore lint/style/noNonNullAssertion: DOM structure guarantee
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
   const parent = anchor.parentNode!;
   const next = anchor.nextSibling;
   if (next) {
@@ -173,8 +173,7 @@ export function Show({ when, fallback, children }: ShowProps): Node {
 export interface ForProps<T> {
   each: Reactive<T[]> | T[];
   // children is the render function; h() passes it through as a Child.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  // biome-ignore lint/suspicious/noExplicitAny: children is the render function; h() passes it through as a Child.
+  // oxlint-disable-next-line typescript/no-explicit-any -- children is the render function; h() passes it through as a Child.
   children: ((item: T, index: number) => Node) | any;
 }
 
@@ -210,7 +209,7 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
   const nodeMap = new Map<unknown, Node>();
 
   function update(items: T[]): void {
-    // biome-ignore lint/style/noNonNullAssertion: DOM structure guarantee
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
     const parent = start.parentNode!;
 
     // Build the ordered list of keys for this update.
@@ -245,7 +244,7 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
     let insertionPoint: Node = end;
     for (let i = newKeys.length - 1; i >= 0; i--) {
       const key = newKeys[i];
-      // biome-ignore lint/style/noNonNullAssertion: map guarantee
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- map guarantee
       const node = nodeMap.get(key)!;
       if (node.nextSibling !== insertionPoint || node.parentNode !== parent) {
         parent.insertBefore(node, insertionPoint);
@@ -355,13 +354,13 @@ export function Switch({ children }: SwitchProps): Node {
 
   const matches = childArray
     .filter((n): n is Comment => n instanceof Comment && _matchRegistry.has(n))
-    // biome-ignore lint/style/noNonNullAssertion: match guarantee
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- match guarantee
     .map((n) => _matchRegistry.get(n)!);
 
   let activeChildren: Node | null = null;
 
   function evaluate(): void {
-    // biome-ignore lint/style/noNonNullAssertion: DOM structure guarantee
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
     const parent = start.parentNode!;
 
     // Find the first truthy match.

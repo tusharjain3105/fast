@@ -4,6 +4,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { conditional, ErrorBoundary, For, Match, Show, Switch } from "../../src/dom/control-flow";
 import { h } from "../../src/dom/h";
 import { _setSSR } from "../../src/reactivity/env";
@@ -362,7 +363,7 @@ describe("ErrorBoundary — error handling", () => {
         children: () => {
           throw new Error("render failed");
           // unreachable
-          // biome-ignore lint/correctness/noUnreachable: intentional for test structure
+          // oxlint-disable-next-line no-unreachable -- intentional for test structure
           return h("div", null);
         },
       }),
@@ -382,7 +383,7 @@ describe("ErrorBoundary — error handling", () => {
         },
         children: () => {
           throw new Error("specific error");
-          // biome-ignore lint/correctness/noUnreachable: intentional for test structure
+          // oxlint-disable-next-line no-unreachable -- intentional for test structure
           return h("div", null);
         },
       }),
@@ -400,9 +401,8 @@ describe("ErrorBoundary — error handling", () => {
           return h("span", null, "");
         },
         children: () => {
-          // eslint-disable-next-line @typescript-eslint/only-throw-error
           throw "string error";
-          // biome-ignore lint/correctness/noUnreachable: intentional for test structure
+          // oxlint-disable-next-line no-unreachable -- intentional for test structure
           return h("div", null);
         },
       }),

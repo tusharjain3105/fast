@@ -10,20 +10,20 @@ export const extname = (path: string) => path.substring(path.lastIndexOf("."));
 
 // Stub globals for browser
 if (typeof window !== "undefined") {
-  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  // oxlint-disable-next-line typescript/no-explicit-any -- Stubs require any to mock globals
   (window as any).process = {
     cwd: () => "/",
     env: {},
     browser: true,
   };
-  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  // oxlint-disable-next-line typescript/no-explicit-any -- Stubs require any to mock globals
   (window as any).Bun = {
     file: () => ({
       exists: () => Promise.resolve(false),
       text: () => Promise.resolve(""),
     }),
   };
-  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  // oxlint-disable-next-line typescript/no-explicit-any -- Stubs require any to mock globals
   (window as any).process = {
     cwd: () => "/",
     env: {},
@@ -32,7 +32,7 @@ if (typeof window !== "undefined") {
   // Add common no-ops to prevent "is not a function" errors
   const noop = () => ({});
   const noopArr = () => [];
-  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  // oxlint-disable-next-line typescript/no-explicit-any -- Stubs require any to mock globals
   (window as any).fs = {
     readdirSync: noopArr,
     statSync: () => ({ isDirectory: () => false }),
@@ -40,7 +40,6 @@ if (typeof window !== "undefined") {
     writeFileSync: noop,
     existsSync: () => false,
   };
-  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
   const bufferInstance = {
     length: 0,
     toString: () => "",
@@ -58,7 +57,7 @@ if (typeof window !== "undefined") {
     },
   });
 
-  // biome-ignore lint/suspicious/noExplicitAny: Stubs require any to mock globals
+  // oxlint-disable-next-line typescript/no-explicit-any -- Stubs require any to mock globals
   (window as any).Buffer = new Proxy(
     {
       from: () => bufferInstanceProxy,

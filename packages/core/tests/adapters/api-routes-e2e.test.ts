@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { fastElysiaPlugin } from "../../src/adapters/elysia";
 import { scanRouteHandlers } from "../../src/router/scanner";
 
@@ -17,7 +19,7 @@ function write(relPath: string, content: string): void {
   writeFileSync(full, content);
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: test stub page component
+// oxlint-disable-next-line typescript/no-explicit-any -- test stub page component
 const page = () => null as any;
 
 describe("API routes — end-to-end (scan -> register -> serve)", () => {

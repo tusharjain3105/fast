@@ -56,7 +56,7 @@ export interface OutletProps {
   depth?: number;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: page components receive dynamic params
+// oxlint-disable-next-line typescript/no-explicit-any -- page components receive dynamic params
 type AnyComponent = (props: any) => Node;
 
 export function Outlet({ depth = 0 }: OutletProps = {}): Node {

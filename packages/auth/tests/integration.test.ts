@@ -1,8 +1,10 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
+
 import { column } from "@fast/core/server";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
+
 // Exercise the package's public entry point — confirms exports are wired.
 import { createAuth, emailPassword, github, google, magicLink, otp } from "../src/index";
 import { authSchema } from "../src/schema";
@@ -43,7 +45,7 @@ async function notFound(app: Elysia, path: string, method = "GET"): Promise<bool
 // ---------------------------------------------------------------------------
 describe("auth integration — combined provider config", () => {
   let app: Elysia;
-  // biome-ignore lint/suspicious/noExplicitAny: auth instance type is broad here
+  // oxlint-disable-next-line typescript/no-explicit-any -- auth instance type is broad here
   let auth: any;
   beforeAll(() => {
     ({ app, auth } = makeApp());

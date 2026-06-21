@@ -111,7 +111,7 @@ export interface CreateAuthConfig {
   pages?: Partial<AuthPages>;
   /** Extend the user model with custom fields. */
   user?: UserModelConfig;
-  // biome-ignore lint/suspicious/noExplicitAny: drizzle db instance type varies
+  // oxlint-disable-next-line typescript/no-explicit-any -- drizzle db instance type varies
   db?: any;
 }
 

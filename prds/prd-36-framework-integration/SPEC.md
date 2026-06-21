@@ -35,7 +35,7 @@ asserting one-change-one-node-update.
 
 ### `bun create fast`
 The `create-fast` CLI generates `package.json` (deps `@fast/core`/`@fast/compiler`/
-`@fast/cli`, scripts `dev`/`build`/`start`), `tsconfig.json`, `biome.json`, `server.ts`,
+`@fast/cli`, scripts `dev`/`build`/`start`), `tsconfig.json`, `.oxlintrc.json`, `.oxfmtrc.json`, `server.ts`,
 `pages/_layout.tsx`, `pages/page.tsx` (counter + link), `pages/about/page.tsx`. After
 `bun install && bun fast dev`, the SSR+hydrated counter works.
 

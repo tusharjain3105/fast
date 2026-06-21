@@ -39,7 +39,7 @@
     "category": "functional",
     "description": "Implement bun create fast scaffolding — generate a working project skeleton with all config files, example pages, and a dev server that starts on first run",
     "steps": [
-      "Step 1: Implement the create-fast package CLI that generates: package.json, tsconfig.json, biome.json, server.ts, pages/layout.tsx, pages/page.tsx",
+      "Step 1: Implement the create-fast package CLI that generates: package.json, tsconfig.json, .oxlintrc.json, .oxfmtrc.json, server.ts, pages/layout.tsx, pages/page.tsx",
       "Step 2: Generated package.json includes @fast/core, @fast/compiler, @fast/cli as dependencies with correct scripts: dev, build, start",
       "Step 3: Generated pages/page.tsx demonstrates state() with a counter and an <a> link to a second page; pages/about/page.tsx is a minimal second page",
       "Step 4: Running bun install && bun fast dev on the generated project starts the server and serves a working SSR+hydrated counter page",

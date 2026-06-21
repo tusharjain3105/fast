@@ -6,7 +6,7 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 export interface MockCall {
   url: string;
   method: string;
-  // biome-ignore lint/suspicious/noExplicitAny: request bodies are handler-defined
+  // oxlint-disable-next-line typescript/no-explicit-any -- request bodies are handler-defined
   body: any;
 }
 
@@ -21,7 +21,7 @@ export interface MockResponse {
  */
 export function installFetchMock(responder: (call: MockCall) => MockResponse): MockCall[] {
   const calls: MockCall[] = [];
-  // biome-ignore lint/suspicious/noExplicitAny: minimal fetch stub
+  // oxlint-disable-next-line typescript/no-explicit-any -- minimal fetch stub
   globalThis.fetch = (async (input: any, init: any = {}) => {
     const url = typeof input === "string" ? input : input.url;
     const method = (init?.method as string) ?? "GET";

@@ -1,0 +1,53 @@
+[
+  {
+    "category": "non-functional",
+    "description": "Adopt oxlint as the linter — add oxlint dependency and an .oxlintrc.json that maps Biome's rule set and globals",
+    "steps": [
+      "Step 1: Add oxlint@1.70.0 as a dev dependency",
+      "Step 2: Create .oxlintrc.json mapping Biome rules (eslint/no-undef, no-unused-vars, eslint/array-callback-return, typescript/no-explicit-any) and globals (Bun, process via env.node)",
+      "Step 3: Add a 'lint' script running oxlint",
+      "Step 4: Verify oxlint resolves the config and runs without crashing, reporting the expected rule set"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Migrate the 119 biome-ignore directives to oxlint-disable syntax with a rule-name remap",
+    "steps": [
+      "Step 1: Codemod // biome-ignore lint/<cat>/<rule> → // oxlint-disable-next-line <oxlint-rule> (110× noExplicitAny → typescript/no-explicit-any, plus style/correctness remaps)",
+      "Step 2: Triage the delta between Biome's and oxlint's findings; fix or suppress as appropriate",
+      "Step 3: Verify oxlint passes clean, including --report-unused-disable-directives (no stale suppressions)"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Adopt oxfmt as the formatter and reformat the repository in one isolated commit",
+    "steps": [
+      "Step 1: Add oxfmt@0.55.0 (pinned) and config (printWidth 100, double quotes, import sorting + Tailwind enabled)",
+      "Step 2: Run a whole-repo reformat and stage it as a single 'style: reformat with oxfmt' change",
+      "Step 3: Verify oxfmt --check is clean and bun test stays at 938 pass / 0 fail (formatting is behavior-neutral)"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Remove Biome and rewire the lint/format pipeline and documentation",
+    "steps": [
+      "Step 1: Remove @biomejs/biome and delete biome.json; rewrite the 'check' script to oxlint && oxfmt && tsc --noEmit (CI uses oxfmt --check)",
+      "Step 2: Update .husky/pre-commit to the new pipeline",
+      "Step 3: Update root CLAUDE.md formatting guidance (replace 'enforced by Biome' and bun run format references with oxc)"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Validation gate — confirm the full pipeline and test suite are green with no residual Biome",
+    "steps": [
+      "Step 1: Run bun run check end-to-end (oxlint + oxfmt + tsc) and confirm it passes",
+      "Step 2: Run bun test and confirm 938 pass / 0 fail",
+      "Step 3: Confirm no residual biome references remain (grep -rn biome across repo excluding lockfile history)"
+    ],
+    "passes": true
+  }
+]

@@ -36,7 +36,7 @@ export function databaseAdapter<TData extends Record<string, unknown>>(
   config: ResolvedSessionConfig,
 ): SessionInstance<TData> {
   // Extract the underlying Bun SQLite client from the drizzle instance
-  // biome-ignore lint/suspicious/noExplicitAny: drizzle $client is typed differently per adapter
+  // oxlint-disable-next-line typescript/no-explicit-any -- drizzle $client is typed differently per adapter
   const client = (config.db as any)?.$client as
     | {
         run: (sql: string) => void;
@@ -67,7 +67,7 @@ export function databaseAdapter<TData extends Record<string, unknown>>(
     config,
 
     // Expose db for test introspection (prefixed to signal internal use)
-    // biome-ignore lint/suspicious/noExplicitAny: internal test access
+    // oxlint-disable-next-line typescript/no-explicit-any -- internal test access
     ...({ _db: config.db } as any),
 
     async get(request: Request): Promise<TData | null> {

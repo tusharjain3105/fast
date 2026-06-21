@@ -4,6 +4,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink as betterMagicLink } from "better-auth/plugins/magic-link";
 import type { Elysia } from "elysia";
+
 import { setActiveAuth } from "./active-auth";
 import { createAuthState } from "./auth-state";
 import { ConfigError } from "./errors";
@@ -100,9 +101,9 @@ function validatePasswordlessTransports(providers: AuthProvider[]): void {
 }
 
 /** Builds the Better Auth plugin list for configured passwordless providers. */
-// biome-ignore lint/suspicious/noExplicitAny: Better Auth plugin return types are heterogeneous
+// oxlint-disable-next-line typescript/no-explicit-any -- Better Auth plugin return types are heterogeneous
 function collectAuthPlugins(providers: AuthProvider[]): any[] {
-  // biome-ignore lint/suspicious/noExplicitAny: see above
+  // oxlint-disable-next-line typescript/no-explicit-any -- see above
   const plugins: any[] = [];
 
   const magicLinkProvider = findMagicLinkProvider(providers);
@@ -124,9 +125,9 @@ function collectAuthPlugins(providers: AuthProvider[]): any[] {
  */
 function collectSocialProviders(
   providers: AuthProvider[],
-  // biome-ignore lint/suspicious/noExplicitAny: Better Auth's SocialProviders shape is keyed/complex
+  // oxlint-disable-next-line typescript/no-explicit-any -- Better Auth's SocialProviders shape is keyed/complex
 ): Record<string, any> | undefined {
-  // biome-ignore lint/suspicious/noExplicitAny: see above
+  // oxlint-disable-next-line typescript/no-explicit-any -- see above
   const social: Record<string, any> = {};
   for (const provider of providers) {
     if (provider.type !== "oauth") continue;
@@ -172,7 +173,7 @@ function buildAdditionalFields(
 // Return type is inferred — annotating as ReturnType<typeof betterAuth> causes a
 // narrowing mismatch when the config object's literal shape is more specific than
 // the generic BetterAuthOptions constraint. Let TypeScript infer the concrete type.
-// biome-ignore lint/suspicious/noExplicitAny: Better Auth's inferred return type is complex
+// oxlint-disable-next-line typescript/no-explicit-any -- Better Auth's inferred return type is complex
 function initBetterAuth(config: CreateAuthConfig): any {
   const emailPasswordProvider = findEmailPasswordProvider(config.providers);
 
@@ -211,7 +212,7 @@ function initBetterAuth(config: CreateAuthConfig): any {
     // Better Auth's after hook is a single function — we dispatch by path internally.
     hooks: config.callbacks
       ? {
-          // biome-ignore lint/suspicious/noExplicitAny: Better Auth middleware context shape
+          // oxlint-disable-next-line typescript/no-explicit-any -- Better Auth middleware context shape
           after: async (context: any) => {
             const path: string = context?.path ?? "";
             if (path === "/sign-in/email" && config.callbacks?.onSignIn && context.context?.user) {
@@ -262,7 +263,7 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   // Lazily initialised on first plugin mount to avoid requiring a DB at import time.
   let _betterAuth: ReturnType<typeof betterAuth> | null = null;
 
-  // biome-ignore lint/suspicious/noExplicitAny: Better Auth's inferred return type is complex
+  // oxlint-disable-next-line typescript/no-explicit-any -- Better Auth's inferred return type is complex
   function getBetterAuth(): any {
     if (!_betterAuth) {
       _betterAuth = initBetterAuth(resolvedConfig);
@@ -300,7 +301,7 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
       // Clone the request so Elysia's internals don't drain the body stream
       // before Better Auth reads it.
       ({ request }: { request: Request }) => ba.handler(request.clone()),
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia v1.4 omits `type` from LocalHook types but runtime still handles it
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia v1.4 omits `type` from LocalHook types but runtime still handles it
       { type: "none" } as any,
     ) as unknown as Elysia;
   }

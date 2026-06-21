@@ -1,6 +1,8 @@
 import "./_setup";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR, h } from "@fast/core";
+
 import { _resetActiveAuth } from "../../src/active-auth";
 import { SignOutButton, UserAvatar, UserMenu, UserName } from "../../src/components/user-menu";
 import { createAuth } from "../../src/create-auth";
@@ -23,7 +25,7 @@ function setupAuth() {
   });
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: test user fixtures
+// oxlint-disable-next-line typescript/no-explicit-any -- test user fixtures
 function signIn(auth: any, over: Record<string, unknown> = {}): void {
   auth.user.value = {
     id: "u1",

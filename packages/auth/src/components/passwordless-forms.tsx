@@ -1,4 +1,5 @@
 import { compute, form, navigate, Show, state } from "@fast/core";
+
 import { getActiveAuth } from "../active-auth";
 import type { AuthInstance } from "../types";
 
@@ -7,7 +8,7 @@ const MAX_OTP_ATTEMPTS = 3;
 interface PasswordlessProps {
   redirectTo?: string;
   class?: string;
-  // biome-ignore lint/suspicious/noExplicitAny: style accepts an object or string
+  // oxlint-disable-next-line typescript/no-explicit-any -- style accepts an object or string
   style?: any;
   labelClass?: string;
   inputClass?: string;

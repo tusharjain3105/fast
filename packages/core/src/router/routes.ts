@@ -21,11 +21,11 @@ export type ExtractParams<T extends string> = string extends T
 export interface RouteConfig<P extends string = string> {
   path: P;
   page: FastComponent<ExtractParams<P>>;
-  // biome-ignore lint/suspicious/noExplicitAny: generic component
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
   layout?: FastComponent<any>;
   // Nested layout chain: layouts[0] is the outermost, layouts[N] the innermost.
   // Outlet at depth N renders layouts[N], falling through to page when exhausted.
-  // biome-ignore lint/suspicious/noExplicitAny: generic component
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
   layouts?: Array<FastComponent<any>>;
   guard?: GuardFn<ExtractParams<P>>;
   render?: RenderMode;
@@ -45,7 +45,7 @@ export interface RouteHandlerContext {
   request: Request;
   params: Record<string, string>;
   query: Record<string, string>;
-  // biome-ignore lint/suspicious/noExplicitAny: request body is handler-defined
+  // oxlint-disable-next-line typescript/no-explicit-any -- request body is handler-defined
   body?: any;
   [key: string]: unknown;
 }
@@ -63,11 +63,11 @@ export interface RouteHandler {
 
 export interface CompiledRoute {
   path: string;
-  // biome-ignore lint/suspicious/noExplicitAny: internal registry
+  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   page: FastComponent<any>;
-  // biome-ignore lint/suspicious/noExplicitAny: internal registry
+  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   layout?: FastComponent<any>;
-  // biome-ignore lint/suspicious/noExplicitAny: internal registry
+  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   guard?: GuardFn<any>;
   render?: RenderMode;
   revalidate?: number;
@@ -114,7 +114,7 @@ export function compileRoutePath(path: string): { regex: RegExp; paramNames: str
  * Registers an array of configuration-based routes.
  * The order of registration dictates the matching priority (first exact match wins).
  */
-// biome-ignore lint/suspicious/noExplicitAny: generic config
+// oxlint-disable-next-line typescript/no-explicit-any -- generic config
 export function registerRoutes<const T extends readonly RouteConfig<any>[]>(routes: T): void {
   for (const route of routes) {
     const { regex, paramNames } = compileRoutePath(route.path);
@@ -154,7 +154,7 @@ export function matchRoute(pathname: string): RouteMatchResult | null {
         }
       }
 
-      // biome-ignore lint/suspicious/noExplicitAny: cast to generic result
+      // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
       return { route: route as any, params: params as any };
     }
   }
