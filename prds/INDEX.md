@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **40 / 45 complete** (website PRDs 40–44 pending SPECs)
+Progress: **41 / 45 complete** (website PRDs 40–44 pending SPECs)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -33,7 +33,7 @@ Progress: **40 / 45 complete** (website PRDs 40–44 pending SPECs)
 | 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ✅ Complete |
 | 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core (Tier 1 MVP) | ✅ Complete |
 | 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced — Reactivity Graph | ✅ Complete |
-| 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ⬜ Pending |
+| 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ✅ Complete |
 | 31 | [prd-31-example-project](./prd-31-example-project/) | Example Project | ✅ Complete |
 | 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | ✅ Complete |
 | 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | ✅ Complete |
@@ -46,12 +46,14 @@ Progress: **40 / 45 complete** (website PRDs 40–44 pending SPECs)
 
 ## In-Progress (0)
 
-## Pending (1)
+## Pending (0)
 
-### With SPEC.md (all pending now have SPEC + prd.json)
-- **30** — Fast Studio Database (largely wraps existing `db:studio` / `cli/src/db.ts`)
-
+> The entire Fast Studio set (PRD-28/29/30) is complete. Studio is served same-origin at
+> `/__studio` with Route Explorer, Server Logs, API Playground, a live Reactivity Graph
+> (engine-instrumented), and a Database panel (schema/migrations/query/seed).
+>
 > Note: PRD-29 was reimagined to focus on the Reactivity Graph + engine instrumentation
 > (the framework-unique, high-risk part). The other originally-bundled inspectors
 > (Real-time Monitor, Session/Auth, Component, Form) are deferred to a later Studio tier
-> — they introspect existing infra and carry no engine-instrumentation risk.
+> — they introspect existing infra and carry no engine-instrumentation risk. Remaining
+> repo work is the website PRDs 40–44 (pending SPECs).

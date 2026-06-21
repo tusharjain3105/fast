@@ -615,10 +615,73 @@ ${ERROR_OVERLAY_SCRIPT}`
       }
     };
 
+    // Database panel provider — lazily loads the project's db/index.ts (memoized).
+    // Every method degrades to { available: false } when no database is configured.
+    const dbMigrationsDir = pathResolve(projectPath, "db", "migrations");
+    let _dbInstance: import("../../core/src/db").DbInstance | null | undefined;
+    const loadDbInstance = async (): Promise<import("../../core/src/db").DbInstance | null> => {
+      if (_dbInstance !== undefined) return _dbInstance;
+      const dbIndexPath = pathResolve(projectPath, "db", "index.ts");
+      if (!existsSync(dbIndexPath)) {
+        _dbInstance = null;
+        return null;
+      }
+      const mod = await import(dbIndexPath);
+      _dbInstance = (mod.default ?? null) as import("../../core/src/db").DbInstance | null;
+      return _dbInstance;
+    };
+    const studioDbProvider = {
+      async getInfo() {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        return { available: true, adapter: "sqlite", url: db._config.url };
+      },
+      async getSchema() {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        const { collectSchema } = await import("./studio/db");
+        return { available: true, ...collectSchema(db) };
+      },
+      async getMigrations() {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        const { listMigrations } = await import("./studio/db");
+        return { available: true, migrations: listMigrations(dbMigrationsDir, db) };
+      },
+      async runQuery(sql: string, dangerousWrite: boolean) {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        const { runQuery } = await import("./studio/db");
+        return runQuery(db, sql, { dangerousWrite });
+      },
+      async migrate() {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        const { dbMigrate } = await import("./db");
+        await dbMigrate({ dbPath: db._config.url, migrationsDir: dbMigrationsDir });
+        return { ok: true };
+      },
+      async rollback() {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        const { dbRollback } = await import("./db");
+        await dbRollback({ dbPath: db._config.url, migrationsDir: dbMigrationsDir });
+        return { ok: true };
+      },
+      async seed(reset: boolean) {
+        const db = await loadDbInstance();
+        if (!db) return { available: false };
+        const { dbSeed } = await import("./db");
+        await dbSeed({ projectRoot: projectPath, reset });
+        return { ok: true };
+      },
+    };
+
     const studioHandler = createStudioHandler({
       enabled: studioCfg.enabled,
       mountPath: studioCfg.mountPath,
       logBuffer: studioLogs ?? undefined,
+      dbProvider: studioCfg.enabled ? studioDbProvider : undefined,
       serveClientAsset: studioCfg.enabled ? serveStudioClientAsset : undefined,
       getReactivitySnapshot: reactivityHub ? () => reactivityHub.snapshot() : undefined,
       subscribeReactivity: reactivityHub ? (fn) => reactivityHub.subscribe(fn) : undefined,

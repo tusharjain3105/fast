@@ -63,6 +63,28 @@ test.describe("Fast Studio", () => {
     await expect(studio.locator(".rg-legend")).not.toContainText("0 nodes");
   });
 
+  test("Database panel renders the schema and runs a query", async ({ page }) => {
+    await page.goto("/__studio");
+    await page.getByRole("button", { name: "Database", exact: true }).click();
+
+    // Schema tables from the fixture db/index.ts render.
+    await expect(page.locator(".db-table")).toHaveCount(2, { timeout: 15_000 });
+    await expect(page.locator(".db-tables")).toContainText("users");
+    await expect(page.locator(".db-tables")).toContainText("posts");
+
+    // Migration history shows the fixture migration.
+    await expect(page.locator(".db-mig")).toContainText("001_init.sql");
+
+    // Query runner: the default SELECT runs and returns a row.
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.locator(".db-result .pg-status")).toContainText("rows", { timeout: 15_000 });
+
+    // A write is rejected without the dangerous-write toggle.
+    await page.locator(".db-section textarea").fill("DELETE FROM users");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.locator(".db-result .snippet.error")).toBeVisible();
+  });
+
   test("API Playground sends a request with the NAV toggle", async ({ page }) => {
     await page.goto("/__studio");
     await page.getByRole("button", { name: "Playground", exact: true }).click();

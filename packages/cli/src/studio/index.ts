@@ -53,6 +53,21 @@ export interface StudioContext {
   getReactivitySnapshot?: () => any;
   // oxlint-disable-next-line typescript/no-explicit-any -- diff shape lives in core
   subscribeReactivity?: (listener: (diffs: any) => void) => () => void;
+  // Database panel data + actions (PRD-30). Each call lazily loads the project's
+  // db/index.ts; returns an { available: false } shape when no DB is configured.
+  dbProvider?: StudioDbProvider;
+}
+
+// oxlint-disable-next-line typescript/no-explicit-any -- DB shapes live in cli/studio/db
+type Json = any;
+export interface StudioDbProvider {
+  getInfo(): Promise<Json>;
+  getSchema(): Promise<Json>;
+  getMigrations(): Promise<Json>;
+  runQuery(sql: string, dangerousWrite: boolean): Promise<Json>;
+  migrate(): Promise<Json>;
+  rollback(): Promise<Json>;
+  seed(reset: boolean): Promise<Json>;
 }
 
 /**
@@ -111,6 +126,34 @@ export function createStudioHandler(
       return diffEventStream(ctx.subscribeReactivity);
     }
 
+    // Database panel (PRD-30).
+    if (ctx.dbProvider) {
+      const db = ctx.dbProvider;
+      if (req.method === "GET" && pathname === `${mountPath}/api/db`) {
+        return jsonResponse(db.getInfo());
+      }
+      if (req.method === "GET" && pathname === `${mountPath}/api/db/schema`) {
+        return jsonResponse(db.getSchema());
+      }
+      if (req.method === "GET" && pathname === `${mountPath}/api/db/migrations`) {
+        return jsonResponse(db.getMigrations());
+      }
+      if (req.method === "POST" && pathname === `${mountPath}/api/db/query`) {
+        return dbAction(req, (body) =>
+          db.runQuery(String(body.sql ?? ""), Boolean(body.dangerousWrite)),
+        );
+      }
+      if (req.method === "POST" && pathname === `${mountPath}/api/db/migrate`) {
+        return dbAction(req, () => db.migrate());
+      }
+      if (req.method === "POST" && pathname === `${mountPath}/api/db/rollback`) {
+        return dbAction(req, () => db.rollback());
+      }
+      if (req.method === "POST" && pathname === `${mountPath}/api/db/seed`) {
+        return dbAction(req, (body) => db.seed(Boolean(body.reset)));
+      }
+    }
+
     // Studio UI client modules, compiled on the fly (PRD-28 task 4).
     if (
       req.method === "GET" &&
@@ -127,6 +170,29 @@ export function createStudioHandler(
 
 function notFound(): Response {
   return new Response("Not Found", { status: 404 });
+}
+
+/** Run a DB action that reads a JSON body, returning its result (or a JSON error). */
+async function dbAction(
+  req: Request,
+  // oxlint-disable-next-line typescript/no-explicit-any -- body shape is action-defined
+  action: (body: any) => Promise<unknown>,
+): Promise<Response> {
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    /* empty/invalid body — actions tolerate defaults */
+  }
+  try {
+    return new Response(JSON.stringify(await action(body)), {
+      headers: { "Content-Type": "application/json" },
+    });
+  } catch (e) {
+    return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 }
 
 /** JSON response helper that awaits a possibly-async data source. */
@@ -275,6 +341,19 @@ function renderShell(mountPath: string): string {
     .rg-legend { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; font-size: 12px; }
     .rg-key { font-size: 12px; }
     .rg-canvas-wrap { overflow: auto; border: 1px solid #1e2230; border-radius: 8px; background: #0b0d12; max-height: calc(100vh - 140px); }
+    .db-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+    .db-section h2 { font-size: 13px; margin: 0 0 10px; color: #c2c8d2; }
+    .db-section h3 { font-size: 12px; margin: 12px 0 6px; color: #8b929e; }
+    .db-tables { display: flex; flex-direction: column; gap: 10px; }
+    .db-table { border: 1px solid #1e2230; border-radius: 8px; overflow: hidden; }
+    .db-table-head { display: flex; justify-content: space-between; padding: 6px 10px; background: #11141b; border-bottom: 1px solid #1e2230; }
+    .db-col { display: flex; gap: 8px; align-items: center; padding: 3px 10px; font-size: 12px; }
+    .db-mig { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+    .db-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+    .db-danger { display: flex; gap: 5px; align-items: center; color: #fca5a5; font-size: 12px; }
+    .db-result { margin-top: 10px; }
+    .db-fks { margin-top: 8px; }
+    @media (max-width: 820px) { .db-grid { grid-template-columns: 1fr; } }
   </style>
   <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>

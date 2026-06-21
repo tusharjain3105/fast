@@ -46,8 +46,33 @@ type GraphDiff =
   | { kind: "change"; id: string; value: unknown }
   | { kind: "edges"; consumerId: string; producerIds: string[] };
 
-type Panel = "routes" | "logs" | "reactivity" | "playground";
+type Panel = "routes" | "logs" | "reactivity" | "database" | "playground";
 type Prefill = { path: string; method: string } | null;
+
+interface SchemaColumn {
+  name: string;
+  type: string;
+  primaryKey: boolean;
+  notNull: boolean;
+  unique: boolean;
+}
+interface SchemaTable {
+  name: string;
+  columns: SchemaColumn[];
+  rowCount: number;
+}
+interface FkEdge {
+  from: string;
+  to: string;
+  column: string;
+  references: string;
+}
+interface MigrationInfo {
+  filename: string;
+  status: "applied" | "pending";
+  appliedAt?: string;
+  hasDown: boolean;
+}
 
 // Shared app state. Fast's idiom for cross-component state is module-level signals
 // (see PRODUCT.md) — passing a signal as a JSX prop makes the compiler wrap it in
@@ -82,6 +107,7 @@ function Sidebar(): Node {
       {navItem("routes", "Routes")}
       {navItem("logs", "Logs")}
       {navItem("reactivity", "Reactivity")}
+      {navItem("database", "Database")}
       {navItem("playground", "Playground")}
     </nav>
   ) as Node;
@@ -693,6 +719,206 @@ function formatValue(v: unknown): string {
 }
 
 // ---------------------------------------------------------------------------
+// Database
+// ---------------------------------------------------------------------------
+function DatabasePanel(): Node {
+  const mountPath = studioMountPath;
+  const info = query<{ available: boolean; url?: string }>(() =>
+    fetch(`${mountPath}/api/db`).then((r) => r.json()),
+  );
+  const schema = query<{ tables?: SchemaTable[]; fkEdges?: FkEdge[] }>(() =>
+    fetch(`${mountPath}/api/db/schema`).then((r) => r.json()),
+  );
+  const migrations = query<{ migrations?: MigrationInfo[] }>(() =>
+    fetch(`${mountPath}/api/db/migrations`).then((r) => r.json()),
+  );
+
+  const tables = compute(() => schema.data.value?.tables ?? []);
+  const fkEdges = compute(() => schema.data.value?.fkEdges ?? []);
+  const migs = compute(() => migrations.data.value?.migrations ?? []);
+
+  const sql = state("SELECT 1");
+  const dangerousWrite = state(false);
+  const queryResult = state<{
+    columns?: string[];
+    rows?: Array<Record<string, unknown>>;
+    durationMs?: number;
+    error?: string;
+  } | null>(null);
+  const actionMsg = state("");
+
+  async function post(path: string, body?: unknown): Promise<Record<string, unknown>> {
+    const res = await fetch(`${mountPath}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return (await res.json()) as Record<string, unknown>;
+  }
+
+  async function runSql(): Promise<void> {
+    queryResult.value = await post("/api/db/query", {
+      sql: sql.value,
+      dangerousWrite: dangerousWrite.value,
+    });
+  }
+  async function doMigrate(): Promise<void> {
+    const r = await post("/api/db/migrate");
+    actionMsg.value = r.error ? String(r.error) : "Migrations applied.";
+    migrations.refetch();
+    schema.refetch();
+  }
+  async function doRollback(): Promise<void> {
+    const r = await post("/api/db/rollback");
+    actionMsg.value = r.error ? String(r.error) : "Rolled back last migration.";
+    migrations.refetch();
+    schema.refetch();
+  }
+  async function doSeed(reset: boolean): Promise<void> {
+    const r = await post("/api/db/seed", { reset });
+    actionMsg.value = r.error ? String(r.error) : reset ? "Reset + seeded." : "Seeded.";
+    schema.refetch();
+  }
+
+  const tableCard = (t: SchemaTable): Node =>
+    (
+      <div className="db-table" key={t.name}>
+        <div className="db-table-head">
+          <span className="mono">{t.name}</span>
+          <span className="dim">{`${t.rowCount} rows`}</span>
+        </div>
+        <For each={t.columns}>
+          {(c: SchemaColumn) =>
+            (
+              <div className="db-col" key={c.name}>
+                <span className="mono">{c.name}</span>
+                <span className="dim mono">{c.type}</span>
+                {c.primaryKey ? <span className="badge badge-page">pk</span> : null}
+                {c.unique && !c.primaryKey ? <span className="badge badge-ws">uniq</span> : null}
+              </div>
+            ) as Node
+          }
+        </For>
+      </div>
+    ) as Node;
+
+  return (
+    <section className="panel">
+      <h1>Database</h1>
+      <Show
+        when={compute(() => info.data.value?.available === true)}
+        fallback={
+          <div className="empty">
+            No database configured. Add a <span className="mono">db/index.ts</span> exporting{" "}
+            <span className="mono">createDb(...)</span>.
+          </div>
+        }
+      >
+        <div className="db-grid">
+          <div className="db-section">
+            <h2>Schema</h2>
+            <div className="db-tables">
+              <For each={tables}>{(t: SchemaTable) => tableCard(t)}</For>
+            </div>
+            <Show when={compute(() => fkEdges.value.length > 0)}>
+              <div className="db-fks">
+                <h3>Foreign keys</h3>
+                <For each={fkEdges}>
+                  {(e: FkEdge) =>
+                    (
+                      <div className="dim mono">{`${e.from}.${e.column} → ${e.to}.${e.references}`}</div>
+                    ) as Node
+                  }
+                </For>
+              </div>
+            </Show>
+          </div>
+
+          <div className="db-section">
+            <h2>Migrations</h2>
+            <div className="db-actions">
+              <button className="btn-sm" onClick={() => void doMigrate()}>
+                Apply pending
+              </button>
+              <button className="btn-sm" onClick={() => void doRollback()}>
+                Rollback last
+              </button>
+              <button className="btn-sm" onClick={() => void doSeed(false)}>
+                Run seed
+              </button>
+              <button className="btn-sm" onClick={() => void doSeed(true)}>
+                Reset + seed
+              </button>
+            </div>
+            <Show when={compute(() => actionMsg.value !== "")}>
+              <div className="dim">{actionMsg}</div>
+            </Show>
+            <For each={migs}>
+              {(m: MigrationInfo) =>
+                (
+                  <div className="db-mig" key={m.filename}>
+                    <span className="mono">{m.filename}</span>
+                    <span className={`badge badge-${m.status === "applied" ? "api" : "ws"}`}>
+                      {m.status}
+                    </span>
+                  </div>
+                ) as Node
+              }
+            </For>
+          </div>
+
+          <div className="db-section">
+            <h2>Query runner</h2>
+            <textarea
+              className="mono"
+              rows={3}
+              onInput={(ev: Event) => (sql.value = (ev.target as HTMLTextAreaElement).value)}
+            >
+              SELECT 1
+            </textarea>
+            <div className="db-actions">
+              <button className="btn" onClick={() => void runSql()}>
+                Run
+              </button>
+              <label className="db-danger">
+                <input
+                  type="checkbox"
+                  onChange={(ev: Event) =>
+                    (dangerousWrite.value = (ev.target as HTMLInputElement).checked)
+                  }
+                />
+                dangerous write
+              </label>
+            </div>
+            <Show when={compute(() => queryResult.value !== null)}>
+              <div className="db-result">
+                <Show when={compute(() => Boolean(queryResult.value?.error))}>
+                  <pre className="snippet error">
+                    {compute(() => queryResult.value?.error ?? "")}
+                  </pre>
+                </Show>
+                <Show when={compute(() => !queryResult.value?.error)}>
+                  <div className="pg-status">
+                    {compute(() => {
+                      const ms = queryResult.value?.durationMs ?? 0;
+                      const slow = ms > 100 ? " · SLOW" : "";
+                      return `${queryResult.value?.rows?.length ?? 0} rows · ${ms}ms${slow}`;
+                    })}
+                  </div>
+                  <pre className="snippet">
+                    {compute(() => JSON.stringify(queryResult.value?.rows ?? [], null, 2))}
+                  </pre>
+                </Show>
+              </div>
+            </Show>
+          </div>
+        </div>
+      </Show>
+    </section>
+  ) as Node;
+}
+
+// ---------------------------------------------------------------------------
 // Shell
 // ---------------------------------------------------------------------------
 function StudioApp(): Node {
@@ -708,6 +934,9 @@ function StudioApp(): Node {
         </Show>
         <Show when={compute(() => activePanel.value === "reactivity")}>
           <ReactivityPanel />
+        </Show>
+        <Show when={compute(() => activePanel.value === "database")}>
+          <DatabasePanel />
         </Show>
         <Show when={compute(() => activePanel.value === "playground")}>
           <PlaygroundPanel />
