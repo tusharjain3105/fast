@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
+import prompts from "prompts";
 
 const { positionals } = parseArgs({
   args: Bun.argv.slice(2),
@@ -13,11 +14,23 @@ const { positionals } = parseArgs({
   strict: false,
 });
 
-const projectName = positionals[0];
+let projectName = positionals[0] as string | undefined;
 
+// No name given on the command line — prompt for it interactively.
 if (!projectName) {
-  console.log(kleur.red("Please specify a project name:"));
-  console.log(kleur.cyan("  bun create fast my-app"));
+  const response = await prompts({
+    type: "text",
+    name: "name",
+    message: "What is your project named?",
+    initial: "my-fast-app",
+    validate: (value: string) => (value.trim().length > 0 ? true : "Project name is required"),
+  });
+  projectName = (response.name as string | undefined)?.trim();
+}
+
+// Still empty (prompt cancelled with Ctrl+C, or blank) — abort cleanly.
+if (!projectName) {
+  console.log(kleur.red("\nAborted — a project name is required."));
   process.exit(1);
 }
 

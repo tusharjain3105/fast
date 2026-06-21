@@ -21,6 +21,19 @@ async function runScaffold(cwd: string, name: string): Promise<void> {
   await proc.exited;
 }
 
+// Run with NO name argument and feed the name through the interactive prompt's stdin.
+async function runScaffoldInteractive(cwd: string, name: string): Promise<void> {
+  const proc = Bun.spawn(["bun", CREATE_FAST], {
+    cwd,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  proc.stdin.write(`${name}\n`);
+  await proc.stdin.end();
+  await proc.exited;
+}
+
 // Link the @fast/* workspace packages into the scaffold's node_modules — exactly
 // what `bun install` produces for a workspace member. Without this, the dev
 // server can't resolve `@fast/core/jsx-dev-runtime` when SSR-importing the pages.
@@ -80,6 +93,26 @@ describe("create-fast — generated project files", () => {
     const page = readFileSync(join(appDir, "pages/page.tsx"), "utf8");
     expect(page).toContain("state(");
     expect(page).toContain('href="/about"');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Interactive prompt — no name argument
+// ---------------------------------------------------------------------------
+describe("create-fast — prompts for a name when none is given", () => {
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-prompt-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("scaffolds using the name entered at the prompt", async () => {
+    await runScaffoldInteractive(tmpDir, "prompted-app");
+    const appDir = join(tmpDir, "prompted-app");
+    expect(existsSync(join(appDir, "package.json"))).toBe(true);
+    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+    expect(pkg.name).toBe("prompted-app");
   });
 });
 
