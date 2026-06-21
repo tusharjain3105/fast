@@ -1,30 +1,36 @@
 # Fast Studio
 
-Fast Studio is a built-in development dashboard that provides deep insights into your application's state, reactivity, and performance.
+Fast Studio is a built-in development dashboard that gives you deep insight into your
+application's routes, requests, reactivity, and database.
 
-## Getting Started
+## Getting started
 
-Fast Studio starts automatically in development mode on port **3001**.
+Studio starts automatically with the dev server — **same-origin**, on the same port as
+your app. There is no second process to launch.
 
 ```bash
-# Start your app
 bun fast dev
-
-# Visit Studio
-http://localhost:3001
 ```
+
+Open **http://localhost:3000/__studio**.
+
+See [Open Fast Studio](../getting-started/studio.mdx) in the Get Started section for a
+full walkthrough.
 
 ## Panels
 
 | Panel | Purpose |
 |---|---|
-| **Route Explorer** | View all registered routes and their rendering modes. |
-| **Reactivity Graph** | Visualize the dependency tree of your signals. |
-| **Component Inspector** | Inspect props, state, and re-renders (if any). |
-| **Form Inspector** | Debug active `form()` instances and validation state. |
-| **Database Viewer** | Query and edit your database directly. |
-| **Real-time Monitor** | Log SSE and WebSocket traffic in real-time. |
+| **Routes** | All registered page / API / WebSocket routes with render mode, methods, guards, nav flag, and live WS counts. |
+| **Logs** | Live, structured request log (page SSR, API, errors) with level / status / path filters. |
+| **Reactivity** | Live dependency graph of your `state` / `store` / `compute` / `query` signals, with values, edges, and cycle detection. |
+| **Database** | Schema with row counts and foreign keys, migration apply/rollback, SQL query runner, and seed runner. |
+| **Playground** | Request workbench with an HTML / NAV / API toggle and `curl`/`fetch` snippet export. |
 
-## Why it's Awesome
+## Why it's awesome
 
-Fast Studio is not just a debugger; it's a visual representation of the Fast philosophy. You can see your fine-grained subscriptions in action, trace how a single `state()` change propagates through the system, and optimize your PPR boundaries with visual feedback.
+Fast Studio is a visual representation of the Fast philosophy. The Reactivity panel lets
+you watch fine-grained subscriptions in action — trace how a single `state()` change
+propagates through the graph, spot accidental dependencies, and catch cycles. All of the
+instrumentation behind it is tree-shaken from production builds, so it costs nothing when
+you ship.

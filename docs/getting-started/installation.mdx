@@ -1,54 +1,84 @@
 # Installation
 
-Fast is built on top of Bun. Before you begin, ensure you have Bun installed on your system.
+Fast is built on **Bun**. Before you begin, make sure you have Bun installed.
 
 ## Prerequisites
 
-- **Bun**: version 1.0.0 or higher.
-- **Node.js**: (Optional) but recommended for certain tooling compatibility.
+- **Bun** — version 1.0 or higher.
 
-If you don't have Bun yet, install it via:
+If you don't have Bun yet, install it with:
 
 ```bash
 curl -fsSL https://bun.sh/install | bash
 ```
 
-## Creating a New Project
+## Create a new project
 
-The easiest way to start a new Fast project is using the Fast CLI:
-
-```bash
-bun create fast my-fast-app
-cd my-fast-app
-```
-
-This will set up a standard project structure with everything you need.
-
-## Manual Installation
-
-If you prefer to add Fast to an existing project:
+The fastest way to start is the Fast CLI scaffolder:
 
 ```bash
-bun add @fast/core
+bun create fast my-app
+cd my-app
+bun install
 ```
 
-You will also need to configure your `tsconfig.json` to use Fast's JSX factory:
+This generates a minimal, ready-to-run project:
+
+```text
+my-app/
+  package.json
+  tsconfig.json
+  pages/
+    page.tsx        → your home route ("/")
+```
+
+Fast is **file-based**: every `page.tsx` under `pages/` becomes a route. The generated
+`tsconfig.json` is already wired to Fast's JSX runtime:
 
 ```json
 {
   "compilerOptions": {
     "jsx": "react-jsx",
-    "jsxImportSource": "fast"
+    "jsxImportSource": "@fast/core"
   }
 }
 ```
 
-## Running the Development Server
+## Add Fast to an existing project
 
-Start the development server with:
+```bash
+bun add @fast/core @fast/compiler @fast/cli
+```
+
+Then set the JSX runtime in your `tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@fast/core"
+  }
+}
+```
+
+## Run the development server
 
 ```bash
 bun fast dev
 ```
 
-Your app will be running at `http://localhost:3000`, and **Fast Studio** will be available at `http://localhost:3001`.
+You'll see both URLs printed on start:
+
+```text
+🌍 Server active at http://localhost:3000
+🎨 Studio active at http://localhost:3000/__studio
+```
+
+- **App** → [http://localhost:3000](http://localhost:3000)
+- **Fast Studio** → [http://localhost:3000/__studio](http://localhost:3000/__studio)
+
+Studio runs **same-origin** on the dev server — there's no second port or separate
+process to start. To use a different port: `bun fast dev --port 4000` (Studio follows at
+`/__studio` on the same port).
+
+Next: build [Your First App](./minimal-app.mdx).
