@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { transform } from "../src/index";
 
 // ---------------------------------------------------------------------------
@@ -98,7 +99,7 @@ describe("transform() — wrap signal reads in compute()", () => {
   });
 
   it("wraps template literal containing .value", () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: test pattern
+    // oxlint-disable-next-line no-template-curly-in-string -- test pattern
     const src = "function Foo() { return <div>{`Hello ${name.value}!`}</div>; }";
     const { code } = transform("test.tsx", src);
     expect(code).toContain("compute(");

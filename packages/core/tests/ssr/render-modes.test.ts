@@ -5,7 +5,9 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { _setSSR, h } from "@fast/core";
+
 import { _resetDynamicIds, Dynamic } from "../../src/dom/dynamic";
 import type { RenderMode } from "../../src/router/routes";
 import { detectRenderMode } from "../../src/ssr/auto-detect";

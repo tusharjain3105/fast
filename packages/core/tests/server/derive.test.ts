@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { deriveLocale, deriveUser } from "../../src/server/derive";
 
 // ---------------------------------------------------------------------------
@@ -9,7 +11,7 @@ describe("deriveUser — unauthenticated request", () => {
   it("attaches null user when no session cookie is present", async () => {
     const app = new Elysia()
       .use(deriveUser(async () => null))
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/me", (ctx: any) => ({ user: ctx.user }));
 
     const response = await app.handle(new Request("http://localhost/me"));
@@ -27,7 +29,7 @@ describe("deriveUser — authenticated request", () => {
 
     const app = new Elysia()
       .use(deriveUser(getUser))
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/me", (ctx: any) => ({ user: ctx.user }));
 
     const sessionJson = JSON.stringify({ userId: 42 });
@@ -45,7 +47,7 @@ describe("deriveUser — authenticated request", () => {
   it("attaches null user when session cookie JSON is invalid", async () => {
     const app = new Elysia()
       .use(deriveUser(async () => ({ id: 1 })))
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/me", (ctx: any) => ({ user: ctx.user }));
 
     const response = await app.handle(
@@ -65,7 +67,7 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("defaults to 'en' when Accept-Language header is absent", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(new Request("http://localhost/"));
@@ -76,7 +78,7 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("returns the primary locale from a simple Accept-Language value", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
@@ -91,7 +93,7 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("returns the highest-quality locale from a weighted list", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
@@ -106,7 +108,7 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("returns 'en' when Accept-Language is only a wildcard", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(
@@ -121,7 +123,7 @@ describe("deriveLocale — Accept-Language parsing", () => {
   it("handles a complex multi-locale Accept-Language header", async () => {
     const app = new Elysia()
       .use(deriveLocale())
-      // biome-ignore lint/suspicious/noExplicitAny: Elysia derive context shape varies at runtime
+      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia derive context shape varies at runtime
       .get("/", (ctx: any) => ({ locale: ctx.locale }));
 
     const response = await app.handle(

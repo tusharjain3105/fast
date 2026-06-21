@@ -1,0 +1,16 @@
+{
+  "name": "aura-home",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev": "bun run ../../packages/cli/src/index.ts dev",
+    "build": "bun run ../../packages/cli/src/index.ts build",
+    "start": "bun run ../../packages/cli/src/index.ts start",
+    "seed": "bun run db/seed.ts"
+  },
+  "dependencies": {
+    "@fast/core": "workspace:*",
+    "@fast/db": "workspace:*",
+    "@fast/auth": "workspace:*"
+  }
+}

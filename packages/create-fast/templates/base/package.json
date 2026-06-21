@@ -6,13 +6,17 @@
   "scripts": {
     "dev": "fast dev",
     "build": "fast build",
-    "start": "fast start"
+    "start": "fast start",
+    "lint": "oxlint",
+    "format": "oxfmt --write ."
   },
   "dependencies": {
     "fast": "latest"
   },
   "devDependencies": {
     "bun-types": "latest",
+    "oxfmt": "0.55.0",
+    "oxlint": "1.70.0",
     "typescript": "latest"
   }
 }

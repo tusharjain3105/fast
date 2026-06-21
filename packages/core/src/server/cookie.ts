@@ -68,7 +68,7 @@ export function createCookieAPIFromHeader(cookieHeader: string): CookieAPI {
 
 // Wrap Elysia's native cookie jar in the CookieAPI interface.
 // The jar entries are Cookie instances with .value, .remove(), and option properties.
-// biome-ignore lint/suspicious/noExplicitAny: Elysia Cookie shape varies across versions
+// oxlint-disable-next-line typescript/no-explicit-any -- Elysia Cookie shape varies across versions
 export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI {
   return {
     get(name: string): string | undefined {

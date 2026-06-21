@@ -21,29 +21,61 @@ export type ExtractParams<T extends string> = string extends T
 export interface RouteConfig<P extends string = string> {
   path: P;
   page: FastComponent<ExtractParams<P>>;
-  // biome-ignore lint/suspicious/noExplicitAny: generic component
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
   layout?: FastComponent<any>;
   // Nested layout chain: layouts[0] is the outermost, layouts[N] the innermost.
   // Outlet at depth N renders layouts[N], falling through to page when exhausted.
-  // biome-ignore lint/suspicious/noExplicitAny: generic component
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
   layouts?: Array<FastComponent<any>>;
   guard?: GuardFn<ExtractParams<P>>;
   render?: RenderMode;
   revalidate?: number;
+  // Opt into server-driven navigation (PRD-33.4): on SPA nav the client fetches
+  // a server-rendered partial for this route instead of re-running it in the
+  // browser. Enables pages with server-only data without a full reload.
+  serverNav?: boolean;
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }
 
+export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+
+/**
+ * Context passed to a file-based `route.ts` handler. Mirrors the subset of the
+ * Elysia handler context that route handlers depend on; kept loose so handlers
+ * can destructure `params`, `query`, `body`, and reach the raw `request`.
+ */
+export interface RouteHandlerContext {
+  request: Request;
+  params: Record<string, string>;
+  query: Record<string, string>;
+  // oxlint-disable-next-line typescript/no-explicit-any -- request body is handler-defined
+  body?: any;
+  [key: string]: unknown;
+}
+
+/**
+ * A single file-based route handler: one exported HTTP method from a `route.ts`.
+ * A `route.ts` exporting GET + POST yields two RouteHandler entries.
+ */
+export interface RouteHandler {
+  path: string;
+  method: HttpMethod;
+  handler: (context: RouteHandlerContext) => unknown;
+  filePath: string;
+}
+
 export interface CompiledRoute {
   path: string;
-  // biome-ignore lint/suspicious/noExplicitAny: internal registry
+  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   page: FastComponent<any>;
-  // biome-ignore lint/suspicious/noExplicitAny: internal registry
+  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   layout?: FastComponent<any>;
-  // biome-ignore lint/suspicious/noExplicitAny: internal registry
+  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   guard?: GuardFn<any>;
   render?: RenderMode;
   revalidate?: number;
+  serverNav?: boolean;
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
   _regex: RegExp;
   _paramNames: string[];
@@ -87,7 +119,7 @@ export function compileRoutePath(path: string): { regex: RegExp; paramNames: str
  * Registers an array of configuration-based routes.
  * The order of registration dictates the matching priority (first exact match wins).
  */
-// biome-ignore lint/suspicious/noExplicitAny: generic config
+// oxlint-disable-next-line typescript/no-explicit-any -- generic config
 export function registerRoutes<const T extends readonly RouteConfig<any>[]>(routes: T): void {
   for (const route of routes) {
     const { regex, paramNames } = compileRoutePath(route.path);
@@ -127,7 +159,7 @@ export function matchRoute(pathname: string): RouteMatchResult | null {
         }
       }
 
-      // biome-ignore lint/suspicious/noExplicitAny: cast to generic result
+      // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
       return { route: route as any, params: params as any };
     }
   }

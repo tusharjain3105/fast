@@ -9,7 +9,7 @@
       "Step 4: Output client bundles to dist/client/ with content-hashed filenames for long-term caching",
       "Step 5: Write tests asserting production build output contains minified JS, no development-only code, and content-hashed filenames"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Write each HTML file to dist/static/{path}/index.html matching the route path structure",
       "Step 5: Write tests asserting static routes produce valid HTML files with correct script tags and that no SSR middleware is needed to serve them"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Output to dist/server/index.js; deployable via bun dist/server/index.js",
       "Step 5: Write tests asserting the server bundle starts without errors and serves both SSR HTML and static assets correctly"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Include CSS assets in the manifest so SSR can inject <link rel=\"stylesheet\"> tags in the HTML head",
       "Step 5: Write tests asserting manifest.json contains all route entries with correct hashed filenames and that SSR HTML includes the correct script/link tags from the manifest"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: For SSR routes, render on each request using the bundled renderToString and inject script tags from manifest.json",
       "Step 5: Write tests asserting bun fast start serves static routes from disk, SSR routes render with correct script tags, and client assets have long-cache headers"
     ],
-    "passes": false
+    "passes": true
   }
 ]

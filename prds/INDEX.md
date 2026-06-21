@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **25 / 38 complete**
+Progress: **41 / 45 complete** (website PRDs 40–44 pending SPECs)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -26,42 +26,34 @@ Progress: **25 / 38 complete**
 | 20 | [prd-20-session](./prd-20-session/) | Session Management | ✅ Complete |
 | 21 | [prd-21-server-state](./prd-21-server-state/) | Server State | ✅ Complete |
 | 22 | [prd-22-auth-core](./prd-22-auth-core/) | Authentication Core | ✅ Complete |
-| 23 | [prd-23-auth-oauth](./prd-23-auth-oauth/) | Auth OAuth + Guards | ⬜ Pending |
-| 24 | [prd-24-auth-ui](./prd-24-auth-ui/) | Auth UI Components | ⬜ Pending |
-| 25 | [prd-25-api-routes](./prd-25-api-routes/) | API Routes + Dual-Response GET | ⬜ Pending |
+| 23 | [prd-23-auth-oauth](./prd-23-auth-oauth/) | Auth OAuth + Guards | ✅ Complete |
+| 24 | [prd-24-auth-ui](./prd-24-auth-ui/) | Auth UI Components | ✅ Complete |
+| 25 | [prd-25-api-routes](./prd-25-api-routes/) | API Routes + Dual-Response GET | ✅ Complete |
 | 26 | [prd-26-sse-live](./prd-26-sse-live/) | live() SSE Primitive | ✅ Complete |
-| 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ⬜ Pending |
-| 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core | ⬜ Pending |
-| 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced | ⬜ Pending |
-| 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ⬜ Pending |
+| 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ✅ Complete |
+| 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core (Tier 1 MVP) | ✅ Complete |
+| 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced — Reactivity Graph | ✅ Complete |
+| 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ✅ Complete |
 | 31 | [prd-31-example-project](./prd-31-example-project/) | Example Project | ✅ Complete |
-| 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | ⬜ Pending |
-| 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | ⬜ Pending |
-| 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ⬜ Pending |
-| 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ⬜ Pending |
-| 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ⬜ Pending |
+| 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | ✅ Complete |
+| 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | ✅ Complete |
+| 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ✅ Complete |
+| 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ✅ Complete |
+| 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ✅ Complete |
 | 37 | [prd-37-style-string-prop](./prd-37-style-string-prop/) | String-based `style` Prop Support | ✅ Complete |
-| 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ⬜ Pending |
+| 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ✅ Complete |
+| 45 | [prd-45-oxc-migration](./prd-45-oxc-migration/) | Biome → oxc Migration | ✅ Complete |
 
 ## In-Progress (0)
 
-## Pending (13)
+## Pending (0)
 
-### With SPEC.md
-- **23** — Auth OAuth + Guards
-- **24** — Auth UI Components
-- **25** — API Routes + Dual-Response GET
-- **27** — channel() WebSocket Primitive
-- **28** — Fast Studio Core
-- **29** — Fast Studio Advanced
-- **30** — Fast Studio Database
-
-### With SPEC.md (continued)
-- **38** — PPR Stability Tests
-
-### No SPEC.md yet
-- **32** — Hydration Lifecycle
-- **33** — Client Bootstrap
-- **34** — Dev Server
-- **35** — Build Pipeline
-- **36** — Framework Integration
+> The entire Fast Studio set (PRD-28/29/30) is complete. Studio is served same-origin at
+> `/__studio` with Route Explorer, Server Logs, API Playground, a live Reactivity Graph
+> (engine-instrumented), and a Database panel (schema/migrations/query/seed).
+>
+> Note: PRD-29 was reimagined to focus on the Reactivity Graph + engine instrumentation
+> (the framework-unique, high-risk part). The other originally-bundled inspectors
+> (Real-time Monitor, Session/Auth, Component, Form) are deferred to a later Studio tier
+> — they introspect existing infra and carry no engine-instrumentation risk. Remaining
+> repo work is the website PRDs 40–44 (pending SPECs).

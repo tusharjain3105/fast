@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { transform } from "../src/index";
 
 // ---------------------------------------------------------------------------
@@ -74,18 +75,18 @@ describe("compiler edge-cases — method call on reactive identifier", () => {
 // Template literal with reactive identifiers
 // ---------------------------------------------------------------------------
 describe("compiler edge-cases — template literal with reactive identifier", () => {
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: test pattern
+  // oxlint-disable-next-line no-template-curly-in-string -- test pattern
   it("{`Hello ${name}!`} wraps and rewrites name to name.value", () => {
     const src = `
       const name = state("John");
       function Foo() { return <p>{\`Hello \${name}!\`}</p>; }
     `;
     const { code } = transform("test.tsx", src);
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: test pattern
+    // oxlint-disable-next-line no-template-curly-in-string -- test pattern
     expect(code).toContain("compute(() => `Hello ${name.value}!`)");
   });
 
-  // biome-ignore lint/suspicious/noTemplateCurlyInString: test pattern
+  // oxlint-disable-next-line no-template-curly-in-string -- test pattern
   it("{`${a} + ${b} = ${sum}`} rewrites all three reactive identifiers", () => {
     const src = `
       const a = state(1);
@@ -97,7 +98,7 @@ describe("compiler edge-cases — template literal with reactive identifier", ()
     expect(code).toContain("a.value");
     expect(code).toContain("b.value");
     expect(code).toContain("sum.value");
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: test pattern
+    // oxlint-disable-next-line no-template-curly-in-string -- test pattern
     expect(code).toContain("compute(() => `${a.value} + ${b.value} = ${sum.value}`)");
   });
 });

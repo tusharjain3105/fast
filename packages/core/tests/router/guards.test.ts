@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR } from "../../src/reactivity/env";
 import { redirect } from "../../src/router/guards";
 import { _routes, registerRoutes } from "../../src/router/routes";

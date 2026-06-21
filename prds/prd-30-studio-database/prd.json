@@ -1,62 +1,62 @@
 [
   {
     "category": "functional",
-    "description": "Implement DB Viewer — embed or link to Drizzle Studio for table browsing and editing; launch on demand rather than always-on to save resources",
+    "description": "DB introspection module — given a DbInstance, collect the schema graph (tables, columns with pk/notNull/unique, live row counts, real foreign-key edges via PRAGMA), list migrations with applied/pending status, and run a guarded SQL query",
     "steps": [
-      "Step 1: Implement a lazy launch mechanism for Drizzle Studio: only call drizzle-kit studio when the DB Viewer panel is first opened in the Studio UI",
-      "Step 2: Expose POST /studio/api/db/studio/start that starts Drizzle Studio on a sub-port and returns the URL",
-      "Step 3: Render Drizzle Studio in an iframe within the Studio DB Viewer panel, using the returned sub-port URL",
-      "Step 4: Track the Drizzle Studio process; if it crashes, show a restart button in the panel",
-      "Step 5: Write a test asserting Drizzle Studio process is not spawned until the DB Viewer panel triggers the start endpoint"
+      "Step 1: Add packages/cli/src/studio/db.ts with collectSchema(dbInstance) returning tables (name, columns, rowCount) and fkEdges read from PRAGMA foreign_key_list; exclude _migrations/sqlite_* internal tables",
+      "Step 2: Add listMigrations(migrationsDir, dbInstance) returning each .sql file (excluding .down.sql) with status applied (with timestamp) | pending and whether a .down.sql exists",
+      "Step 3: Add runQuery(dbInstance, sql, { dangerousWrite }) that rejects non-SELECT/PRAGMA/EXPLAIN unless dangerousWrite, executes against _db, and returns { columns, rows, durationMs } or a structured error",
+      "Step 4: Keep all functions pure over an injected DbInstance so they are testable with an in-memory bun:sqlite database",
+      "Step 5: Write tests with a real in-memory DbInstance asserting schema (incl. row counts + FK edges), migration status, and that a non-SELECT query is rejected without dangerousWrite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement migration history viewer — list all migrations with status (applied/pending/rolled back), timestamp, SQL preview; one-click apply or rollback",
+    "description": "DB read endpoints — GET /__studio/api/db (availability), /api/db/schema, /api/db/migrations, and POST /api/db/query wired into the Studio handler via an injected db provider that lazily loads the project's db/index.ts",
     "steps": [
-      "Step 1: Implement GET /studio/api/db/migrations that reads all .sql files from db/migrations/ and joins with the _migrations tracking table to determine status",
-      "Step 2: Return each migration as { filename, status: 'applied' | 'pending' | 'rolled_back', appliedAt, sql } in the API response",
-      "Step 3: Implement the Studio UI migrations table with status badge, timestamp, SQL expand toggle, Apply button (pending only), and Rollback button (latest applied only)",
-      "Step 4: Wire Apply button to POST /studio/api/db/migrate and Rollback to POST /studio/api/db/rollback; refresh the list after each action",
-      "Step 5: Write tests asserting the API correctly reflects applied vs pending migrations and that rollback disables after all migrations are reverted"
+      "Step 1: Extend StudioContext with a dbProvider callback group (getDbInfo, getSchema, getMigrations, runQuery) and route the four endpoints in the studio handler",
+      "Step 2: In the dev server, implement the provider by lazily importing projectPath/db/index.ts (cache-busted) and resolving the migrations dir; report { available: false } when db/index.ts is absent",
+      "Step 3: POST /api/db/query parses { sql, dangerousWrite } from the body and returns the runQuery result as JSON",
+      "Step 4: All endpoints return a graceful empty/unavailable JSON shape when no database is configured",
+      "Step 5: Write tests for the handler routing (with injected fake providers) confirming each endpoint returns the expected JSON and that query rejects writes by default"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement query runner with performance metrics — execute raw SQL, display results, show execution time; flag slow queries (>100ms) with visual indicator",
+    "description": "DB mutation endpoints — POST /api/db/migrate, /api/db/rollback, /api/db/seed reuse the existing cli/src/db.ts helpers; rollback is guarded and seed requires db/seed.ts",
     "steps": [
-      "Step 1: Implement POST /studio/api/db/query accepting { sql, dangerousWrite } and executing the query against the configured database",
-      "Step 2: Measure execution time using performance.now(); return { rows, columns, executionMs, rowCount } in the response",
-      "Step 3: Reject write statements (INSERT, UPDATE, DELETE, DROP, etc.) unless dangerousWrite is true; return 400 with a clear message",
-      "Step 4: Implement the Studio UI query runner: SQL textarea, Run button, results table, execution time display with red badge when > 100ms",
-      "Step 5: Store the last 20 queries in Studio component state and render a history dropdown for one-click re-execution"
+      "Step 1: Wire POST /api/db/migrate → dbMigrate and POST /api/db/rollback → dbRollback using the project's db path + migrations dir; return a JSON result/summary",
+      "Step 2: Wire POST /api/db/seed → dbSeed({ reset }) reading reset from the body; return applied/seeded summary or a structured error",
+      "Step 3: Surface guard states in the responses: rollback unavailable when no applied migration or missing .down.sql; seed unavailable when db/seed.ts is absent",
+      "Step 4: Map thrown CLIError to a JSON error payload (not a 500 stack) so the UI can display it",
+      "Step 5: Write integration tests against a temp-file DbInstance + migrations dir confirming migrate applies pending, rollback reverts the last, and seed runs"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement seed runner UI — detect db/seed.ts, show last run timestamp, run with optional --reset flag, display output log",
+    "description": "Studio UI Database panel — a Fast-authored panel with schema view (tables/columns/row counts/FKs), migration history with apply/rollback, a SQL query runner with timing + slow flag, and a seed runner",
     "steps": [
-      "Step 1: Implement GET /studio/api/db/seed/status that checks if db/seed.ts exists and returns { exists, lastRunAt } from Studio local state",
-      "Step 2: Implement POST /studio/api/db/seed accepting { reset: boolean } that spawns the db:seed CLI command and streams stdout/stderr as SSE",
-      "Step 3: Render the Studio UI seed panel: last run timestamp, 'Run Seed' button, 'Reset + Seed' button (with confirmation dialog), and an output log stream panel",
-      "Step 4: Disable seed buttons with a tooltip when db/seed.ts does not exist",
-      "Step 5: Write tests asserting the status endpoint returns correct existence check and that the seed endpoint streams output and updates lastRunAt on completion"
+      "Step 1: Add a Database nav item + panel to the Studio UI; on open, fetch /api/db and show an empty state when unavailable",
+      "Step 2: Schema sub-view renders tables with columns (type + pk/unique badges), live row counts, and lists foreign-key relationships",
+      "Step 3: Migrations sub-view lists files with applied/pending status and Apply/Rollback buttons wired to the POST endpoints (buttons disabled per guard state)",
+      "Step 4: Query runner — textarea, Run button, results table, execution time, slow-query flag (>100ms), and a dangerousWrite toggle; Seed runner with Run / Reset+Seed buttons",
+      "Step 5: Write tests/e2e (with a db-backed fixture) asserting the panel renders the schema and runs a SELECT query end-to-end"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement schema relationship visualizer — auto-generate entity relationship diagram from Drizzle schema; show foreign keys, table sizes, index coverage",
+    "description": "Database-backed e2e fixture + coverage — add a minimal db (schema, a migration, a seed) to the e2e fixture app and assert the Database panel works end-to-end without disturbing existing page e2e",
     "steps": [
-      "Step 1: Implement GET /studio/api/db/schema that introspects the Drizzle schema object and returns { tables, foreignKeys, indexes } as a graph-ready JSON structure",
-      "Step 2: Query live row counts and index coverage per table and include in the schema API response",
-      "Step 3: Implement the Studio UI ER diagram panel using SVG with auto-layout: tables as boxes with column names/types, foreign key arrows between tables",
-      "Step 4: Highlight indexed columns in each table box with a subtle badge; show table row count in the table header",
-      "Step 5: Ensure the diagram renders performantly with 50+ tables by applying viewport culling — only render visible nodes in the SVG viewport"
+      "Step 1: Add db/index.ts (createDb with a small schema), db/migrations/*.sql (+ .down.sql), and db/seed.ts to the e2e fixture app using a file-backed sqlite path",
+      "Step 2: Confirm the addition does not affect existing page/hydration e2e (db is only loaded lazily by /__studio/api/db endpoints)",
+      "Step 3: e2e: open /__studio, open the Database panel, assert the schema tables render with row counts",
+      "Step 4: e2e: run a SELECT in the query runner and assert rows are displayed; assert a write is rejected without the dangerousWrite toggle",
+      "Step 5: Run the full unit + e2e suite and bun run check to confirm zero regressions"
     ],
-    "passes": false
+    "passes": true
   }
 ]

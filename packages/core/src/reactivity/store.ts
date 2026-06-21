@@ -1,6 +1,18 @@
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect } from "./context";
+import { getActiveEffect, getActiveOwnerId } from "./context";
+import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+
+// Resolve a dot-separated path against a raw object for devtools peek().
+function resolvePath(root: object, path: string): unknown {
+  if (path === "") return root;
+  let current: unknown = root;
+  for (const key of path.split(".")) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = Reflect.get(current as object, key, current);
+  }
+  return current;
+}
 
 export type StoreOptions = { shallow?: boolean };
 
@@ -27,6 +39,27 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
   // WeakMap cache: raw object → its Proxy. Ensures user.address === user.address.
   // Scoped to this store instance so different stores are independent.
   const proxyCache = new WeakMap<object, object>();
+
+  // Devtools: each tracked property path is its own graph node (e.g.
+  // "store#2:address.city"), matching the store's property-level reactivity.
+  const __storeId = getDevtoolsHooks() ? nextDevId("store") : "";
+  // Compiler-injected variable name (e.g. "user"); path nodes display as "user.address".
+  const __storeName = getDevtoolsHooks() ? takePendingName() : undefined;
+  const __registeredPaths = new Set<string>();
+  function devNodeId(path: string): string {
+    return `${__storeId}:${path}`;
+  }
+  function ensurePathRegistered(path: string): void {
+    const hooks = getDevtoolsHooks();
+    if (!hooks || __registeredPaths.has(path)) return;
+    __registeredPaths.add(path);
+    hooks.register({
+      id: devNodeId(path),
+      type: "store",
+      name: __storeName ? `${__storeName}.${path}` : undefined,
+      peek: () => resolvePath(initial, path),
+    });
+  }
 
   function getOrCreateSubscribers(path: string): Set<() => void> {
     let set = subscribers.get(path);
@@ -64,10 +97,23 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
     if (effect !== null) {
       getOrCreateSubscribers(path).add(effect);
     }
+    // Devtools: register this path node and record an edge to the consuming node.
+    const hooks = getDevtoolsHooks();
+    if (hooks) {
+      ensurePathRegistered(path);
+      const ownerId = getActiveOwnerId();
+      if (ownerId) hooks.recordEdge(devNodeId(path), ownerId);
+    }
   }
 
   function notify(path: string): void {
     queueNotification(getOrCreateNotifier(path));
+    // Devtools observer — the path node's value changed.
+    const hooks = getDevtoolsHooks();
+    if (hooks) {
+      ensurePathRegistered(path);
+      hooks.recordChange(devNodeId(path));
+    }
   }
 
   function createProxy<O extends object>(target: O, path: string): O {

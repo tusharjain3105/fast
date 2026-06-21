@@ -1,0 +1,118 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { _setSSR } from "@fast/core";
+
+import { bootstrap, h, initRouter, installErrorHandlers, navFetch } from "../../src/client";
+
+beforeEach(() => {
+  _setSSR(false);
+  // happy-dom defaults to about:blank (origin "null"); give it a real origin so
+  // same-origin link resolution works like a browser.
+  // oxlint-disable-next-line typescript/no-explicit-any -- happy-dom test global
+  (window as any).happyDOM?.setURL?.("http://localhost/");
+});
+afterEach(() => {
+  _setSSR(true);
+  document.body.innerHTML = "";
+});
+
+function Page(): Node {
+  return h("main", null, "page-content") as Node;
+}
+
+// ---------------------------------------------------------------------------
+// Task 1: client entry selection
+// ---------------------------------------------------------------------------
+describe("bootstrap() — entry selection", () => {
+  it("client-mounts and appends the page when no server state is present", () => {
+    document.body.innerHTML = "";
+    const mode = bootstrap(Page);
+    expect(mode).toBe("mount");
+    expect(document.body.textContent).toContain("page-content");
+  });
+
+  it("chooses hydration when <script id=fast-state> is present", () => {
+    document.body.innerHTML =
+      '<div id="root"><main>page-content</main></div>' +
+      '<script id="fast-state" type="application/json">{}</script>';
+    const mode = bootstrap(Page);
+    expect(mode).toBe("hydrate");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: SPA link interception (popstate already handled by the url store)
+// ---------------------------------------------------------------------------
+describe("initRouter() — link interception", () => {
+  function clickAnchor(attrs: Record<string, string>): boolean {
+    const a = document.createElement("a");
+    for (const [k, v] of Object.entries(attrs)) a.setAttribute(k, v);
+    a.textContent = "link";
+    document.body.appendChild(a);
+    initRouter();
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    a.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it("intercepts same-origin links (prevents default)", () => {
+    expect(clickAnchor({ href: "/dashboard" })).toBe(true);
+  });
+
+  it("does not intercept external links", () => {
+    expect(clickAnchor({ href: "https://example.com/x" })).toBe(false);
+  });
+
+  it("does not intercept target=_blank links", () => {
+    expect(clickAnchor({ href: "/x", target: "_blank" })).toBe(false);
+  });
+
+  it("does not intercept download links", () => {
+    expect(clickAnchor({ href: "/file.pdf", download: "" })).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: nav-type fetch helper
+// ---------------------------------------------------------------------------
+describe("navFetch()", () => {
+  it("sends X-Fast-Nav: 1 and returns the parsed partial", async () => {
+    let sentHeader: string | null = null;
+    const original = globalThis.fetch;
+    // oxlint-disable-next-line typescript/no-explicit-any -- fetch stub
+    globalThis.fetch = (async (_url: any, init: any) => {
+      sentHeader = init?.headers?.["X-Fast-Nav"] ?? null;
+      return new Response(JSON.stringify({ html: "<p>hi</p>", head: { title: "T" } }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const partial = await navFetch("/page");
+      expect(sentHeader as unknown as string).toBe("1");
+      expect(partial.html).toBe("<p>hi</p>");
+      expect(partial.head?.title).toBe("T");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: global error handling
+// ---------------------------------------------------------------------------
+describe("installErrorHandlers()", () => {
+  it("routes uncaught errors to the handler", () => {
+    const seen: string[] = [];
+    installErrorHandlers((info) => seen.push(info.message));
+    // Construct an error event with a message without relying on the ErrorEvent
+    // constructor overload (happy-dom typing differs from lib.dom).
+    const event = new Event("error") as Event & { message: string };
+    event.message = "kaboom";
+    window.dispatchEvent(event);
+    expect(seen.some((m) => m.includes("kaboom"))).toBe(true);
+  });
+});

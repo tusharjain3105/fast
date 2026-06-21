@@ -1,0 +1,48 @@
+# Open Fast Studio
+
+Fast Studio is the built-in development dashboard. It starts automatically with the dev
+server — **same-origin**, no extra process — and is excluded entirely from production
+builds.
+
+```bash
+bun fast dev
+```
+
+Then open **[http://localhost:3000/__studio](http://localhost:3000/__studio)**.
+
+> The `/__studio` path is reserved by the dev server and is served before your app's
+> routes, so it can never be shadowed by a page you create. In production it returns 404.
+
+## Panels
+
+| Panel | What it shows |
+|---|---|
+| **Routes** | Every page, API (`route.ts`), and WebSocket route — with render mode, HTTP methods, guard status, the `navigation: "server"` flag, and live WS connection counts. "Try" deep-links a route into the Playground. |
+| **Logs** | A live, structured stream of every request (page SSR, API, and errors): time, method, path, status, and duration. Filter by level, status range, or path prefix. |
+| **Reactivity** | A live dependency graph of your `state` / `store` / `compute` / `query` signals — names, current values, dependency edges, and circular-dependency detection. Updates in real time as your app's signals change. |
+| **Database** | Schema (tables, columns, row counts, foreign keys), migration history with one-click apply/rollback, a SQL query runner (read-only by default), and a seed runner. Appears only when the project has a `db/index.ts`. |
+| **Playground** | A request workbench that runs against your dev server. Toggle the request type between **HTML / NAV / API** to exercise Fast's dual-response routing (NAV sends the `X-Fast-Nav` header), then inspect the response and copy a `curl`/`fetch` snippet. |
+
+## The Reactivity Graph
+
+This is Fast's signature panel. The reactivity engine is instrumented in development so
+Studio can render a live graph of your signals: each node shows its name (inferred from
+your variable names) and current value, edges show which signals depend on which, and
+cycles are highlighted in red. It's the clearest way to *see* fine-grained reactivity at
+work. All of this instrumentation is tree-shaken out of production builds — zero runtime
+cost when you ship.
+
+## Configuration
+
+Studio is on by default in development. To customize it, add a `fast.config.ts` at your
+project root:
+
+```ts
+// Disable Studio entirely
+export default { studio: false };
+
+// …or mount it at a custom path
+export default { studio: { path: "/__panel" } };
+```
+
+You can also run `bun fast studio` to print and open the Studio URL.

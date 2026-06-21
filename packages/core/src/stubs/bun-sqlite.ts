@@ -13,7 +13,7 @@ export class Database {
   }
   exec(_sql: string): void {}
   close(): void {}
-  // biome-ignore lint/suspicious/noExplicitAny: stub must accept any args
+  // oxlint-disable-next-line typescript/no-explicit-any -- stub must accept any args
   prepare(_sql: string): any {
     return {
       all: () => [],

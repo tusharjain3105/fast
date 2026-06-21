@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import path from "node:path";
+
 import { generateRouteConfig } from "../../src/router/config-gen";
 import type { ScannedRoute } from "../../src/router/scanner";
 

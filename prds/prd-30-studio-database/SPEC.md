@@ -1,78 +1,74 @@
-# PRD-30: Fast Studio Database
+# PRD-30: Fast Studio — Database (reimagined)
 
 ## Overview
 
-Fast Studio's database panel wraps Drizzle Studio and extends it with Fast-specific context: migration history, query performance metrics, seed runner UI, and schema relationship visualisation. Accessible from the Studio sidebar as a dedicated panel group.
+The Database panel gives full database visibility from inside Studio: a schema view with
+live row counts and real foreign-key relationships, migration history with one-click
+apply/rollback, a SQL query runner with timing, and a seed runner — all served
+same-origin under `/__studio/api/db/*` on the existing dev server (consistent with
+PRD-28/29; no second port, no separate Elysia app).
 
-## Goals
+Most of the machinery already exists in `packages/cli/src/db.ts` (`dbMigrate`,
+`dbRollback`, `dbSeed`, `getAppliedMigrations`, `applySchema`) and the core DB instance
+(`@fast/core` `createDb` → `{ _db: bun:sqlite Database, _config: { url, schema } }`). This
+PRD is mostly a thin introspection + endpoint + UI layer over them, plus real schema
+relationships read from SQLite via `PRAGMA foreign_key_list`.
 
-- Full database visibility without leaving the Studio development environment
-- Migration lifecycle management with one-click apply and rollback
-- Query debugging with performance metrics and slow-query highlighting
-- Visual schema understanding via auto-generated entity relationship diagram
-- Seed management integrated with the CLI's `db:seed` behaviour
+## Architecture
+
+```
+GET  /__studio/api/db            → { available, adapter, url } (or { available: false })
+GET  /__studio/api/db/schema     → tables (columns, pk/unique flags, row count) + FK edges
+GET  /__studio/api/db/migrations → migration files with applied | pending status
+POST /__studio/api/db/query      → run SQL (SELECT/PRAGMA only unless dangerousWrite)
+POST /__studio/api/db/migrate    → apply pending migrations
+POST /__studio/api/db/rollback   → roll back the most recently applied migration
+POST /__studio/api/db/seed       → run db/seed.ts (optional reset)
+```
+
+The dev server supplies these by lazily importing the user's `db/index.ts` (the same way
+`db:push`/`db:seed` do) and pointing migration/seed helpers at `db/migrations` /
+`db/seed.ts`. When the project has no `db/index.ts`, every endpoint reports
+`{ available: false }` and the panel shows an empty state.
 
 ## Features
 
-### DB Viewer
+### Schema view
+- Tables from `_config.schema`: each column with type and `pk` / `notNull` / `unique` flags
+- Live row counts (`SELECT COUNT(*)` per table)
+- Real foreign-key relationships read from `PRAGMA foreign_key_list(<table>)` — drawn as
+  edges between tables
+- Internal tables (`_migrations`, `sqlite_*`) are excluded
 
-Embeds or links to Drizzle Studio for table browsing and row editing. Launched on-demand (not always-on) to avoid resource consumption when not needed. When embedded, opens in an iframe on a sub-port.
+### Migration history
+- Lists `db/migrations/*.sql` (excluding `.down.sql`), each marked `applied` (with the
+  recorded timestamp from the `_migrations` table) or `pending`
+- "Apply pending" → `dbMigrate`; "Rollback last" → `dbRollback` (disabled when nothing is
+  applied, or when the last applied migration has no `.down.sql`)
 
-### Migration History
+### Query runner
+- Textarea for raw SQL; runs against the live DB and returns columns + rows
+- Execution time in ms; a slow-query flag when it exceeds 100 ms
+- **Read-only by default**: statements other than `SELECT`/`PRAGMA`/`EXPLAIN` are rejected
+  unless the request carries `dangerousWrite: true` (a UI toggle)
+- Last N queries kept in the panel's client state (not persisted)
 
-- Table listing all migration files in `db/migrations/`
-- Status column: `applied` (with timestamp) | `pending` | `rolled back`
-- SQL preview: click to expand the migration SQL
-- Apply button: runs `db:migrate` for pending migrations
-- Rollback button: runs `db:rollback` on the most-recently-applied migration
+### Seed runner
+- Enabled only when `db/seed.ts` exists
+- "Run seed" and "Reset + seed" → `dbSeed({ reset })`; streams the result/errors back
 
-### Query Runner
-
-- Textarea for raw SQL input
-- Run button executes against the configured database
-- Results table with row data
-- Performance metrics: execution time in ms
-- Slow query indicator: visual flag when execution time exceeds 100ms
-- History: last 20 queries stored in Studio session (not persisted)
-
-### Seed Runner UI
-
-- Detects presence of `db/seed.ts`
-- Shows last run timestamp (stored in Studio local state)
-- Run Seed button (without reset)
-- Reset + Seed button (with --reset flag)
-- Output log panel: streams stdout/stderr from seed execution
-
-### Schema Relationship Visualiser
-
-- Auto-generates an entity relationship (ER) diagram from the Drizzle schema
-- Renders tables as boxes with column names and types
-- Draws arrows for foreign key relationships
-- Shows table row counts (queried live)
-- Shows index coverage per table (indexed columns highlighted)
-
-## Studio Database API Endpoints
-
-| Method | Path                              | Description                        |
-|--------|-----------------------------------|------------------------------------|
-| GET    | /studio/api/db/migrations         | List migrations with status        |
-| POST   | /studio/api/db/migrate            | Apply pending migrations           |
-| POST   | /studio/api/db/rollback           | Rollback last migration            |
-| POST   | /studio/api/db/query              | Execute raw SQL query              |
-| POST   | /studio/api/db/seed               | Run seed with optional reset flag  |
-| GET    | /studio/api/db/schema             | Get schema graph data              |
+### DB Viewer (Drizzle Studio)
+- A button that launches `drizzle-kit studio` on demand via the existing `dbStudio` helper
+  and links out to it (not embedded; launched lazily to avoid idle resource use)
 
 ## Constraints
+- Query runner rejects non-read statements unless `dangerousWrite: true`.
+- Rollback is disabled when there are no applied migrations or no matching `.down.sql`.
+- Seed runner is disabled (with a tooltip) when `db/seed.ts` is absent.
+- All endpoints degrade gracefully to an empty state when no database is configured.
+- Dev-only, same-origin, no auth — identical posture to PRD-28/29.
 
-- Drizzle Studio must only start when the DB Viewer panel is actively opened (lazy launch)
-- Query runner must reject non-SELECT statements unless a `dangerousWrite: true` flag is set in the UI
-- Rollback button is disabled if there are no applied migrations
-- Seed runner is disabled with a tooltip if `db/seed.ts` does not exist
-- ER diagram must handle schemas with 50+ tables without performance degradation
-
-## Out of Scope
-
-- Multi-database switching in Studio
-- Query plan analysis (EXPLAIN)
-- Table data export (handled by Drizzle Studio)
-- Real-time table row updates (use Drizzle Studio)
+## Out of scope
+- Multi-database switching, query plan (`EXPLAIN`) analysis, table data export
+  (Drizzle Studio covers browsing/editing), Postgres/MySQL introspection (SQLite first —
+  the core `createDb` is SQLite-backed).

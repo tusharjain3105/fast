@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import type { FastComponent } from "../src/dom/h";
 import type { LazyDescriptor } from "../src/lazy";
 import { lazy } from "../src/lazy";

@@ -1,4 +1,5 @@
 import { compute, state } from "@fast/core";
+
 import { ExampleShell } from "../_shell";
 
 const SOURCE_CODE = `import { state, compute } from "fast";

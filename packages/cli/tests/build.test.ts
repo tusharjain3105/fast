@@ -1,0 +1,254 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { h } from "../../core/src/dom/h";
+import { _setSSR } from "../../core/src/reactivity/env";
+import {
+  type AssetManifest,
+  buildServerBundle,
+  generateAssetManifest,
+  IMMUTABLE_CACHE_CONTROL,
+  injectAssetTags,
+  prerenderStaticRoutes,
+  staticFilePath,
+  writeAssetManifest,
+} from "../src/build";
+
+// Each test gets its own temp directory so there are no cross-test side effects.
+let tmpDir: string;
+
+beforeEach(() => {
+  tmpDir = mkdtempSync(join(tmpdir(), "fast-build-test-"));
+});
+
+afterEach(() => {
+  rmSync(tmpDir, { recursive: true, force: true });
+});
+
+// Build a fake Bun.build output artifact (only the fields generateAssetManifest reads).
+// `relName` mirrors Bun's output layout (source path relative to project root).
+function artifact(
+  clientDir: string,
+  relName: string,
+  kind: string,
+): { path: string; kind: string } {
+  return { path: join(clientDir, relName), kind };
+}
+
+// ---------------------------------------------------------------------------
+// Task 4: Asset manifest generation
+// ---------------------------------------------------------------------------
+describe("generateAssetManifest() — source → hashed output mapping", () => {
+  const projectRoot = "/app";
+
+  it("maps each route's source path to its content-hashed entry file", () => {
+    const clientDir = join(tmpDir, "client");
+    const routes = [
+      { path: "/", filePath: "/app/pages/index.tsx" },
+      { path: "/about", filePath: "/app/pages/about.tsx" },
+    ];
+    const outputs = [
+      artifact(clientDir, "pages/index-a1b2c3.js", "entry-point"),
+      artifact(clientDir, "pages/about-d4e5f6.js", "entry-point"),
+      artifact(clientDir, "chunk-99zz.js", "chunk"),
+    ];
+
+    const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
+
+    expect(manifest["/app/pages/index.tsx"].file).toBe("pages/index-a1b2c3.js");
+    expect(manifest["/app/pages/about.tsx"].file).toBe("pages/about-d4e5f6.js");
+  });
+
+  it("disambiguates same-named page.tsx files by their directory path", () => {
+    const clientDir = join(tmpDir, "client");
+    const routes = [
+      { path: "/blog", filePath: "/app/pages/blog/page.tsx" },
+      { path: "/shop", filePath: "/app/pages/shop/page.tsx" },
+    ];
+    const outputs = [
+      artifact(clientDir, "pages/blog/page-aaaa.js", "entry-point"),
+      artifact(clientDir, "pages/shop/page-bbbb.js", "entry-point"),
+    ];
+
+    const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
+
+    expect(manifest["/app/pages/blog/page.tsx"].file).toBe("pages/blog/page-aaaa.js");
+    expect(manifest["/app/pages/shop/page.tsx"].file).toBe("pages/shop/page-bbbb.js");
+  });
+
+  it("records shared chunk imports and co-located css assets for each entry", () => {
+    const clientDir = join(tmpDir, "client");
+    const routes = [{ path: "/about", filePath: "/app/pages/about.tsx" }];
+    const outputs = [
+      artifact(clientDir, "pages/about-d4e5f6.js", "entry-point"),
+      artifact(clientDir, "pages/about-1a2b.css", "asset"),
+      artifact(clientDir, "chunk-99zz.js", "chunk"),
+    ];
+
+    const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
+
+    expect(manifest["/app/pages/about.tsx"].css).toContain("pages/about-1a2b.css");
+    expect(manifest["/app/pages/about.tsx"].imports).toContain("chunk-99zz.js");
+  });
+
+  it("omits routes that have no matching build output", () => {
+    const clientDir = join(tmpDir, "client");
+    const routes = [{ path: "/ghost", filePath: "/app/pages/ghost.tsx" }];
+    const outputs = [artifact(clientDir, "pages/index-a1b2c3.js", "entry-point")];
+
+    const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
+
+    expect(manifest["/app/pages/ghost.tsx"]).toBeUndefined();
+  });
+
+  it("writeAssetManifest writes valid JSON that round-trips", () => {
+    const manifest: AssetManifest = {
+      "/app/pages/index.tsx": { file: "index-a1b2c3.js", css: [], imports: [] },
+    };
+    const file = writeAssetManifest(manifest, tmpDir);
+
+    expect(existsSync(file)).toBe(true);
+    expect(file.endsWith("manifest.json")).toBe(true);
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    expect(parsed).toEqual(manifest);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: Script/link tag injection from manifest
+// ---------------------------------------------------------------------------
+describe("injectAssetTags() — manifest-driven tag injection", () => {
+  it("injects a module script for the entry file before </body>", () => {
+    const html = '<!DOCTYPE html><html><head></head><body><div id="root"></div></body></html>';
+    const out = injectAssetTags(html, { file: "index-a1b2c3.js", css: [], imports: [] });
+
+    expect(out).toContain('<script type="module" src="/index-a1b2c3.js"></script>');
+    // Script must sit before the closing body tag.
+    expect(out.indexOf("/index-a1b2c3.js")).toBeLessThan(out.indexOf("</body>"));
+  });
+
+  it("injects stylesheet links into <head> for each css asset", () => {
+    const html = "<!DOCTYPE html><html><head></head><body></body></html>";
+    const out = injectAssetTags(html, {
+      file: "about-d4e5f6.js",
+      css: ["about-1a2b.css"],
+      imports: [],
+    });
+
+    expect(out).toContain('<link rel="stylesheet" href="/about-1a2b.css">');
+    expect(out.indexOf("about-1a2b.css")).toBeLessThan(out.indexOf("</head>"));
+  });
+
+  it("returns html unchanged when entry is undefined", () => {
+    const html = "<html><head></head><body></body></html>";
+    expect(injectAssetTags(html, undefined)).toBe(html);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: Static pre-rendering
+// ---------------------------------------------------------------------------
+describe("prerenderStaticRoutes() — render static routes to HTML files", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("writes a full HTML document with injected script tags and no SSR needed to serve it", async () => {
+    const staticDir = join(tmpDir, "static");
+    // Minimal Node-returning page component; renderToString turns it into HTML.
+    const page = () => h("h1", null, "Hello Static") as Node;
+    const routes = [{ path: "/", page, render: "static" as const }];
+    const manifest: AssetManifest = {};
+
+    const results = await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest,
+    });
+
+    expect(results).toHaveLength(1);
+    const file = join(staticDir, "index.html");
+    expect(existsSync(file)).toBe(true);
+    const html = readFileSync(file, "utf8");
+    expect(html).toContain("<!DOCTYPE html>");
+    expect(html).toContain("Hello Static");
+    expect(html).toContain('<div id="root">');
+  });
+
+  it("writes nested routes to {path}/index.html", async () => {
+    const staticDir = join(tmpDir, "static");
+    const page = () => h("p", null, "about page") as Node;
+    const routes = [{ path: "/about", page, render: "static" as const }];
+
+    await prerenderStaticRoutes(routes, { outputDir: staticDir, manifest: {} });
+
+    expect(existsSync(join(staticDir, "about", "index.html"))).toBe(true);
+  });
+
+  it("skips non-static routes", async () => {
+    const staticDir = join(tmpDir, "static");
+    const page = () => h("div", null, "live") as Node;
+    const routes = [{ path: "/live", page, render: "ssr" as const }];
+
+    const results = await prerenderStaticRoutes(routes, { outputDir: staticDir, manifest: {} });
+
+    expect(results).toHaveLength(0);
+    expect(existsSync(staticDir)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: start — static file resolution + immutable cache
+// ---------------------------------------------------------------------------
+describe("staticFilePath() — request path → pre-rendered file", () => {
+  it("maps / to index.html", () => {
+    expect(staticFilePath("/", "/dist/static")).toBe(join("/dist/static", "index.html"));
+  });
+
+  it("maps /about to about/index.html", () => {
+    expect(staticFilePath("/about", "/dist/static")).toBe(
+      join("/dist/static", "about", "index.html"),
+    );
+  });
+
+  it("returns null for paths that escape the static dir (traversal guard)", () => {
+    expect(staticFilePath("/../../etc/passwd", "/dist/static")).toBeNull();
+  });
+});
+
+describe("IMMUTABLE_CACHE_CONTROL", () => {
+  it("is a long-lived immutable cache directive", () => {
+    expect(IMMUTABLE_CACHE_CONTROL).toContain("immutable");
+    expect(IMMUTABLE_CACHE_CONTROL).toContain("max-age=31536000");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: Server bundle
+// ---------------------------------------------------------------------------
+describe("buildServerBundle() — bundle the server entry for production", () => {
+  it("bundles a Bun-target server entry to a single runnable file", async () => {
+    const entry = join(tmpDir, "server-entry.ts");
+    writeFileSync(
+      entry,
+      "export const handler = (n: number): number => n * 2;\nexport const ready = true;\n",
+    );
+    const outFile = join(tmpDir, "server", "index.js");
+
+    const result = await buildServerBundle({ entry, outFile });
+
+    expect(result.success).toBe(true);
+    expect(existsSync(outFile)).toBe(true);
+    expect(readFileSync(outFile, "utf8").length).toBeGreaterThan(0);
+  });
+
+  it("reports failure (without throwing) when the entry has a fatal import", async () => {
+    const entry = join(tmpDir, "broken.ts");
+    writeFileSync(entry, "import { nope } from './does-not-exist';\nexport default nope;\n");
+    const outFile = join(tmpDir, "server", "index.js");
+
+    const result = await buildServerBundle({ entry, outFile });
+
+    expect(result.success).toBe(false);
+  });
+});

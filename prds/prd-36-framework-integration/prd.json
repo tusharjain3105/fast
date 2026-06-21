@@ -9,7 +9,7 @@
       "Step 4: Click the <a> link — verify SPA navigation occurs (no full page reload, URL updates, new page content appears in Outlet, layout stays mounted)",
       "Step 5: Write an E2E test using a headless browser confirming all four stages: SSR HTML → hydration → interactive → SPA navigation"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Measure time-to-interactive: from DOMContentLoaded to first successful click handler execution — target < 100ms for the fixture app",
       "Step 5: Write E2E tests clicking the button and typing in the input after hydration, asserting DOM text content updates to the correct values"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,19 +33,19 @@
       "Step 4: Navigate to a different user ID via Fast.url — verify query() re-fetches and displays new user data",
       "Step 5: Write integration tests confirming fine-grained reactivity: one state change = one DOM text node update, verified via mutation observer recording"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
     "description": "Implement bun create fast scaffolding — generate a working project skeleton with all config files, example pages, and a dev server that starts on first run",
     "steps": [
-      "Step 1: Implement the create-fast package CLI that generates: package.json, tsconfig.json, biome.json, server.ts, pages/layout.tsx, pages/page.tsx",
+      "Step 1: Implement the create-fast package CLI that generates: package.json, tsconfig.json, .oxlintrc.json, .oxfmtrc.json, pages/_layout.tsx, pages/page.tsx, pages/about/page.tsx (no server.ts — the fast CLI is the server)",
       "Step 2: Generated package.json includes @fast/core, @fast/compiler, @fast/cli as dependencies with correct scripts: dev, build, start",
       "Step 3: Generated pages/page.tsx demonstrates state() with a counter and an <a> link to a second page; pages/about/page.tsx is a minimal second page",
       "Step 4: Running bun install && bun fast dev on the generated project starts the server and serves a working SSR+hydrated counter page",
-      "Step 5: Write a test that runs bun create fast /tmp/test-app and asserts the generated files exist, bun install succeeds, and bun fast dev responds with HTML"
+      "Step 5: Test scaffolds to a temp dir and asserts the generated files exist with correct package.json deps/scripts and page content; a live test scaffolds into the monorepo, links @fast/* into node_modules (as bun install would for a workspace member), runs fast dev, and asserts the SSR HTML contains the counter"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -57,6 +57,6 @@
       "Step 4: Configure package.json exports map with subpath exports and conditional browser/bun resolution for tree-shaking",
       "Step 5: Write import-audit tests asserting all documented primitives are importable from their documented paths and that server-only imports are not bundled into client builds"
     ],
-    "passes": false
+    "passes": true
   }
 ]

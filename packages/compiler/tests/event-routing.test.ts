@@ -1,11 +1,18 @@
 import { describe, expect, it } from "bun:test";
+
 import { LIFECYCLE_EVENT_NAMES, transform } from "../src/index";
 
 // ---------------------------------------------------------------------------
-// PRD Item 5: Compiler differentiation — lifecycle vs delegation routing
+// Event prop handling.
+//
+// As of the PRD-36 hydration fix, PLAIN onX handlers are LEFT as JSX props so
+// h() handles them uniformly (SSR data-fast-ev tagging, hydration event-map
+// collection, CSR listener attachment). Only events carrying a MODIFIER
+// (e.g. onDebouncedChange:300) are extracted into an IIFE — h() can't recover
+// the modifier arg from a prop. Event handler bodies are never compute-wrapped.
 // ---------------------------------------------------------------------------
 
-describe("compiler event routing — lifecycle vs delegation differentiation", () => {
+describe("compiler event routing", () => {
   it("LIFECYCLE_EVENT_NAMES contains mount, unmount, render, beforerender", () => {
     expect(LIFECYCLE_EVENT_NAMES.has("mount")).toBe(true);
     expect(LIFECYCLE_EVENT_NAMES.has("unmount")).toBe(true);
@@ -13,59 +20,51 @@ describe("compiler event routing — lifecycle vs delegation differentiation", (
     expect(LIFECYCLE_EVENT_NAMES.has("beforerender")).toBe(true);
   });
 
-  it("onMount generates registerLifecycle call", () => {
-    const src = `function Foo() { return <div onMount={handleMount}>hi</div>; }`;
-    const { code, hasEventRouting } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "mount", handleMount)');
-    expect(hasEventRouting).toBe(true);
-  });
-
-  it("onClick generates registerEvent call", () => {
+  it("plain onClick is left as a JSX prop (not extracted)", () => {
     const src = `function Foo() { return <button onClick={handleClick}>click</button>; }`;
     const { code, hasEventRouting } = transform("test.tsx", src);
-    expect(code).toContain('registerEvent(__el, "click", handleClick)');
-    expect(hasEventRouting).toBe(true);
+    expect(code).toContain("onClick={handleClick}");
+    expect(code).not.toContain("registerEvent(__el");
+    expect(hasEventRouting).toBe(false);
   });
 
-  it("onMount and onClick on same element generate both call signatures", () => {
-    const src = `function Foo() { return <div onMount={onM} onClick={onC}>hi</div>; }`;
+  it("plain onMount is left as a JSX prop (h handles lifecycle)", () => {
+    const src = `function Foo() { return <div onMount={handleMount}>hi</div>; }`;
     const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "mount", onM)');
-    expect(code).toContain('registerEvent(__el, "click", onC)');
-  });
-
-  it("onUnmount generates registerLifecycle call", () => {
-    const src = `function Foo() { return <div onUnmount={cleanup}>bye</div>; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "unmount", cleanup)');
-  });
-
-  it("onRender generates registerLifecycle call", () => {
-    const src = `function Foo() { return <div onRender={afterPatch} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "render", afterPatch)');
-  });
-
-  it("onBeforeRender generates registerLifecycle call", () => {
-    const src = `function Foo() { return <div onBeforeRender={guard} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "beforerender", guard)');
-  });
-
-  it("unknown event-like prop (onCustomThing) falls through to delegation, not lifecycle", () => {
-    const src = `function Foo() { return <div onCustomThing={handler} />; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerEvent(__el, "customthing", handler)');
-    // Check for the call pattern, ignoring the auto-injected import
+    expect(code).toContain("onMount={handleMount}");
     expect(code).not.toContain("registerLifecycle(__el");
   });
 
-  it("hasEventRouting is true when event props exist", () => {
+  it("event handler bodies are NOT compute-wrapped even when they read .value", () => {
+    const src = `import { state } from "@fast/core";
+function Foo() { const c = state(0); return <button onClick={() => c.value++}>go</button>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("onClick={() => c.value++}");
+    expect(code).not.toContain("compute(() => () =>");
+  });
+
+  it("multiple plain handlers on one element all stay as props", () => {
+    const src = `function Foo() { return <div onMount={m} onClick={c}>hi</div>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("onMount={m}");
+    expect(code).toContain("onClick={c}");
+    expect(code).not.toContain("registerEvent(__el");
+    expect(code).not.toContain("registerLifecycle(__el");
+  });
+
+  it("modifier events ARE extracted (h can't recover the modifier)", () => {
+    const src = `function Foo() { return <input onDebouncedChange:300={onChange} />; }`;
+    const { code, hasEventRouting } = transform("test.tsx", src);
+    expect(code).toContain("registerDebouncedChange(__el, onChange, 300)");
+    expect(hasEventRouting).toBe(true);
+  });
+
+  it("hasEventRouting is false when only plain events exist", () => {
     const { hasEventRouting } = transform(
       "test.tsx",
       `function Foo() { return <button onClick={fn}>go</button>; }`,
     );
-    expect(hasEventRouting).toBe(true);
+    expect(hasEventRouting).toBe(false);
   });
 
   it("hasEventRouting is false when no event props exist", () => {
@@ -76,36 +75,10 @@ describe("compiler event routing — lifecycle vs delegation differentiation", (
     expect(hasEventRouting).toBe(false);
   });
 
-  it("event props are removed from JSX attributes in output", () => {
+  it("non-event props are preserved alongside plain handlers", () => {
     const src = `function Foo() { return <button onClick={fn} className="btn">go</button>; }`;
     const { code } = transform("test.tsx", src);
-    // onClick should be removed from the JSX attributes
-    expect(code).not.toContain("onClick={fn}");
-    // className should remain
+    expect(code).toContain("onClick={fn}");
     expect(code).toContain('className="btn"');
-  });
-
-  it("multiple lifecycle events on same element all route correctly", () => {
-    const src = `function Foo() { return <div onMount={m} onUnmount={u} onRender={r}>hi</div>; }`;
-    const { code } = transform("test.tsx", src);
-    expect(code).toContain('registerLifecycle(__el, "mount", m)');
-    expect(code).toContain('registerLifecycle(__el, "unmount", u)');
-    expect(code).toContain('registerLifecycle(__el, "render", r)');
-  });
-
-  it("handles event registration on element following a comment or expression", () => {
-    const src = `function Foo() {
-      return (
-        <div>
-          {/* comment */}
-          <button onClick={handleClick}>Sign In</button>
-        </div>
-      );
-    }`;
-    const { code } = transform("test.tsx", src);
-    // Should be wrapped in {} because it's a direct child following a comment (})
-    expect(code).toContain(
-      '{((__el) => (registerEvent(__el, "click", handleClick), __el))(<button >Sign In</button>)}',
-    );
   });
 });

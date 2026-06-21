@@ -1,19 +1,19 @@
 [
   {
     "category": "functional",
-    "description": "Implement client entry module — auto-generated client.ts imports the matched page component, restores server state, and calls hydrateApp() or mountApp() based on SSR presence",
+    "description": "Implement client entry module \u2014 auto-generated client.ts imports the matched page component, restores server state, and calls hydrateApp() or mountApp() based on SSR presence",
     "steps": [
       "Step 1: Build pipeline generates a client entry file that imports the current page component and the Fast client runtime",
-      "Step 2: On DOMContentLoaded, check for <script id=\"fast-state\"> — if present, call hydrateApp(Page) for SSR hydration; if absent, call mountApp(Page) for client-only SPA mount",
+      "Step 2: On DOMContentLoaded, check for <script id=\"fast-state\"> \u2014 if present, call hydrateApp(Page) for SSR hydration; if absent, call mountApp(Page) for client-only SPA mount",
       "Step 3: hydrateApp() restores state from server JSON, runs Page in hydration mode, attaches event handlers and reactive bindings without DOM mutation",
       "Step 4: mountApp() runs Page normally, appends the resulting DOM tree to document.getElementById('app') or document.body",
       "Step 5: Write tests confirming the correct code path (hydrateApp vs mountApp) is chosen based on the presence of the server state script tag"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement SPA router initialisation — on client bootstrap, initialise Fast.url from window.location, register popstate listener, wire <a> click interception for SPA navigation",
+    "description": "Implement SPA router initialisation \u2014 on client bootstrap, initialise Fast.url from window.location, register popstate listener, wire <a> click interception for SPA navigation",
     "steps": [
       "Step 1: After hydration/mount completes, call initRouter() to set Fast.url.href from window.location.href",
       "Step 2: Attach a global popstate event listener that updates Fast.url.href on browser back/forward",
@@ -21,23 +21,23 @@
       "Step 4: Skip interception for links with target=\"_blank\", download attribute, or external URLs",
       "Step 5: Write tests confirming SPA navigation updates Fast.url.pathname without a full page reload and back button triggers popstate handler"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement client-side navigation — navigate(href) resolves route, runs guard, fetches page chunk, swaps Outlet content, updates browser history",
+    "description": "Implement client-side navigation \u2014 navigate(href) resolves route, runs guard, fetches page chunk, swaps Outlet content, updates browser history",
     "steps": [
       "Step 1: navigate(href) sets Fast.url.pending = true, Fast.url.to = href; resolves matched route from the route manifest",
       "Step 2: Run the route's guard function if defined; on redirect result, call navigate(redirectUrl) recursively and abort current",
       "Step 3: Dynamically import the page component chunk via the route manifest; render the component and swap Outlet DOM content",
       "Step 4: Call history.pushState({}, '', href), update Fast.url.href, set pending = false",
-      "Step 5: Write integration tests confirming full navigation cycle: pending → guard → chunk load → DOM swap → history update → pending reset"
+      "Step 5: Write integration tests confirming full navigation cycle: pending \u2192 guard \u2192 chunk load \u2192 DOM swap \u2192 history update \u2192 pending reset"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement nav-type fetch for client transitions — on SPA navigation, send GET with X-Fast-Nav: 1 header to receive JSON partial instead of full HTML, apply partial to Outlet",
+    "description": "Implement nav-type fetch for client transitions \u2014 on SPA navigation, send GET with X-Fast-Nav: 1 header to receive JSON partial instead of full HTML, apply partial to Outlet",
     "steps": [
       "Step 1: When navigating to an SSR route, fetch the new URL with X-Fast-Nav: 1 header",
       "Step 2: Server responds with JSON: { html: string, head: { title: string, meta: object[] }, state: Record<string, unknown> }",
@@ -45,18 +45,18 @@
       "Step 4: Parse html string into DOM fragment using DOMParser, swap Outlet content, run hydration on the new content",
       "Step 5: Write tests confirming nav-type fetch produces a JSON response and the client correctly applies the partial update"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement global error handling on client — uncaught errors bubble to root ErrorBoundary; unhandled promise rejections logged with component stack; recovery path without full page reload",
+    "description": "Implement global error handling on client \u2014 uncaught errors bubble to root ErrorBoundary; unhandled promise rejections logged with component stack; recovery path without full page reload",
     "steps": [
       "Step 1: Register window.onerror and window.onunhandledrejection at bootstrap; route caught errors to the nearest ErrorBoundary or root fallback",
       "Step 2: Root-level fallback renders a minimal error screen with the error message and a 'Reload' button",
-      "Step 3: If an ErrorBoundary catches a render error, preserve the rest of the application — only the boundary's subtree shows the fallback",
+      "Step 3: If an ErrorBoundary catches a render error, preserve the rest of the application \u2014 only the boundary's subtree shows the fallback",
       "Step 4: In development mode, log the full error with component stack trace using console.error",
       "Step 5: Write tests confirming an error in a nested component renders the ErrorBoundary fallback without crashing the parent layout"
     ],
-    "passes": false
+    "passes": true
   }
 ]

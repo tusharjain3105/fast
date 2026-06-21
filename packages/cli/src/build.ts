@@ -1,0 +1,269 @@
+// ---------------------------------------------------------------------------
+// cli/src/build.ts — production build helpers for `fast build` / `fast start`.
+//
+// These are the pieces layered on top of the existing client `Bun.build`
+// (see index.ts `case "build"`): a source→hashed-output asset manifest, static
+// pre-rendering of `render: 'static'` routes, manifest-driven tag injection,
+// and the static-file/cache helpers consumed by `fast start`.
+//
+// Output convention is `.fast/dist/` (client/, static/, server/, manifest.json),
+// matching the dev/prod server's existing expectations — NOT a top-level dist/.
+// ---------------------------------------------------------------------------
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import type { RouteConfig } from "../../core/src/router/routes";
+import type { ScannedRoute } from "../../core/src/router/scanner";
+import { renderToString } from "../../core/src/ssr/render";
+
+// Long-lived cache directive for content-hashed client assets. Safe to cache
+// forever because the filename changes whenever the content changes.
+export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+// AssetManifestEntry maps one source module to its built output and the extra
+// assets the page needs: `file` is the entry chunk, `css` the stylesheet
+// chunks, `imports` the shared chunks the entry depends on.
+export interface AssetManifestEntry {
+  file: string;
+  css: string[];
+  imports: string[];
+}
+
+// AssetManifest is keyed by source module path (a route's `filePath`) so the
+// server can resolve a matched route → its hashed assets without re-scanning.
+export type AssetManifest = Record<string, AssetManifestEntry>;
+
+// Minimal shape of a Bun.build output artifact that we actually read.
+type BuildOutput = { path: string; kind: string };
+
+// Normalise a built output path to its source-relative identity: relative to
+// clientDir, with the file extension and Bun's `-[hash]` suffix stripped, in
+// forward-slash form. e.g. "<clientDir>/pages/blog/page-A1B2.js" → "pages/blog/page".
+function normaliseOutput(outputPath: string, clientDir: string): string {
+  const rel = path.relative(clientDir, outputPath).split(path.sep).join("/");
+  const ext = path.extname(rel);
+  const noExt = ext ? rel.slice(0, -ext.length) : rel;
+  // Strip a trailing content hash on the final segment ("page-A1B2" → "page").
+  return noExt.replace(/-[A-Za-z0-9]+$/, "");
+}
+
+// Expected source-relative identity of a route, mirroring how Bun lays out the
+// output: the source path relative to the project root, ext stripped. Bun roots
+// `[dir]` at the common ancestor of all entrypoints (the project root), so e.g.
+// "<root>/pages/blog/page.tsx" emits as "pages/blog/page.js".
+function routeIdentity(filePath: string, projectRoot: string): string {
+  const rel = path.relative(projectRoot, filePath).split(path.sep).join("/");
+  const ext = path.extname(rel);
+  return ext ? rel.slice(0, -ext.length) : rel;
+}
+
+// generateAssetManifest — derive a source→assets map from Bun.build outputs.
+//
+// Matching is by full source-relative path (NOT basename) because file-based
+// routing names every page file `page.tsx`; only the directory disambiguates
+// them. Shared chunks are recorded as `imports`. Routes with no matching
+// entry-point output are omitted.
+export function generateAssetManifest(
+  routes: Array<Pick<ScannedRoute, "path" | "filePath">>,
+  outputs: BuildOutput[],
+  clientDir: string,
+  projectRoot: string,
+): AssetManifest {
+  const manifest: AssetManifest = {};
+  const toRelative = (p: string): string => path.relative(clientDir, p).split(path.sep).join("/");
+
+  // Shared chunks are common to every entry under `splitting: true`.
+  const sharedChunks = outputs.filter((o) => o.kind === "chunk").map((o) => toRelative(o.path));
+
+  for (const route of routes) {
+    const identity = routeIdentity(route.filePath, projectRoot);
+
+    const entry = outputs.find(
+      (o) => o.kind === "entry-point" && normaliseOutput(o.path, clientDir) === identity,
+    );
+    if (!entry) continue;
+
+    const css = outputs
+      .filter((o) => o.path.endsWith(".css") && normaliseOutput(o.path, clientDir) === identity)
+      .map((o) => toRelative(o.path));
+
+    manifest[route.filePath] = {
+      file: toRelative(entry.path),
+      css,
+      imports: sharedChunks,
+    };
+  }
+
+  return manifest;
+}
+
+// writeAssetManifest — persist the manifest as dist/manifest.json (synchronous
+// so callers can read it back immediately). Returns the written file path.
+export function writeAssetManifest(manifest: AssetManifest, outDir: string): string {
+  const file = path.join(outDir, "manifest.json");
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(file, JSON.stringify(manifest, null, 2));
+  return file;
+}
+
+// injectAssetTags — inject the manifest entry's <link> and <script> tags into a
+// pre-rendered HTML document. Stylesheets go in <head>, the module script
+// before </body>. A missing entry leaves the HTML untouched.
+export function injectAssetTags(html: string, entry: AssetManifestEntry | undefined): string {
+  if (!entry) return html;
+
+  let out = html;
+
+  if (entry.css.length > 0) {
+    const links = entry.css.map((c) => `<link rel="stylesheet" href="/${c}">`).join("");
+    out = out.replace("</head>", `${links}</head>`);
+  }
+
+  const script = `<script type="module" src="/${entry.file}"></script>`;
+  out = out.replace("</body>", `${script}</body>`);
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Static pre-rendering
+// ---------------------------------------------------------------------------
+
+export interface PrerenderOptions {
+  outputDir: string;
+  manifest: AssetManifest;
+}
+
+export interface StaticBuildResult {
+  path: string;
+  file: string;
+}
+
+// Wrap pre-rendered component HTML in a minimal full document. The fast-state
+// script is already embedded inside `content` by renderToString.
+function wrapDocument(content: string): string {
+  return `<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fast App</title>
+</head>
+<body style="margin:0">
+    <div id="root">${content}</div>
+</body>
+</html>`;
+}
+
+// "/" → "index.html"; "/about" → "about/index.html".
+function pathToFile(urlPath: string, outputDir: string): string {
+  const clean = urlPath === "/" ? "" : urlPath.replace(/^\//, "");
+  const dir = clean ? path.join(outputDir, clean) : outputDir;
+  return path.join(dir, "index.html");
+}
+
+// "/blog/:slug" + { slug: "hello" } → "/blog/hello".
+function fillParams(template: string, params: Record<string, string>): string {
+  return template.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => params[name] ?? name);
+}
+
+// prerenderStaticRoutes — render every `render: 'static'` route to a standalone
+// HTML file with manifest-injected asset tags, written to dist/static/{path}.
+// The output requires no SSR middleware to serve.
+export async function prerenderStaticRoutes(
+  routes: Array<RouteConfig & { filePath?: string }>,
+  options: PrerenderOptions,
+): Promise<StaticBuildResult[]> {
+  const results: StaticBuildResult[] = [];
+
+  for (const route of routes) {
+    if (route.render !== "static") continue;
+
+    // oxlint-disable-next-line typescript/no-explicit-any -- optional .params on component
+    const paramsFn = route.params ?? (route.page as any).params;
+    const paramSets: Array<Record<string, string>> = paramsFn
+      ? await Promise.resolve(paramsFn())
+      : [{}];
+
+    const entry = route.filePath ? options.manifest[route.filePath] : undefined;
+
+    for (const params of paramSets) {
+      const urlPath = Object.keys(params).length > 0 ? fillParams(route.path, params) : route.path;
+
+      const content = await renderToString(() =>
+        (route.page as (p: Record<string, string>) => Node)(params),
+      );
+      const html = injectAssetTags(wrapDocument(content), entry);
+
+      const file = pathToFile(urlPath, options.outputDir);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, html);
+      results.push({ path: urlPath, file });
+    }
+  }
+
+  return results;
+}
+
+// ---------------------------------------------------------------------------
+// Server bundle
+// ---------------------------------------------------------------------------
+
+export interface ServerBundleOptions {
+  // Path to the server entry module (server.ts or a generated boot entry).
+  entry: string;
+  // Destination file, e.g. .fast/dist/server/index.js.
+  outFile: string;
+  // Optional Bun plugins (Fast compiler, monorepo/node stubs) supplied by the CLI.
+  plugins?: import("bun").BunPlugin[];
+}
+
+export interface ServerBundleResult {
+  success: boolean;
+  logs: import("bun").BuildOutput["logs"];
+}
+
+// buildServerBundle — bundle the server entry for production with `target: "bun"`
+// into a single runnable file. Returns the build result instead of throwing so
+// the CLI can report logs and exit cleanly on failure.
+export async function buildServerBundle(options: ServerBundleOptions): Promise<ServerBundleResult> {
+  try {
+    const result = await Bun.build({
+      entrypoints: [options.entry],
+      target: "bun",
+      minify: true,
+      plugins: options.plugins ?? [],
+    });
+
+    if (result.success && result.outputs[0]) {
+      mkdirSync(path.dirname(options.outFile), { recursive: true });
+      await Bun.write(options.outFile, result.outputs[0]);
+    }
+
+    return { success: result.success, logs: result.logs };
+  } catch (err) {
+    // Bun throws an AggregateError on fatal resolution failures; surface it as
+    // a failed result with its logs so the CLI can print them and exit(1).
+    const logs = (err as { errors?: import("bun").BuildOutput["logs"] }).errors ?? [];
+    return { success: false, logs };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// `fast start` helpers
+// ---------------------------------------------------------------------------
+
+// staticFilePath — resolve a request pathname to its pre-rendered HTML file
+// under `staticDir`. Returns null if the resolved path escapes staticDir
+// (directory-traversal guard).
+export function staticFilePath(pathname: string, staticDir: string): string | null {
+  const clean = pathname === "/" ? "index.html" : `${pathname.replace(/^\/+/, "")}/index.html`;
+  const resolved = path.resolve(staticDir, clean);
+  if (
+    resolved !== path.resolve(staticDir) &&
+    !resolved.startsWith(`${path.resolve(staticDir)}${path.sep}`)
+  ) {
+    return null;
+  }
+  return resolved;
+}

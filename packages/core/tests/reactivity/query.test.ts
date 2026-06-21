@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR, state } from "@fast/core";
+
 import { query } from "../../src/reactivity/query";
+
+// query() exposes reactive State<> signals (data/loading/error/status); read
+// the current value via `.value`. `status` is the state-machine field
+// ("loading" | "success" | "error").
 
 // ---------------------------------------------------------------------------
 // Task 1: query() factory — initial state, success, error transitions
@@ -11,20 +17,20 @@ describe("query() — basic state transitions", () => {
 
   it("initial state is 'loading' on first call", () => {
     const q = query(async (_signal) => "hello");
-    expect(q.state).toBe("loading");
-    expect(q.loading).toBe(true);
-    expect(q.data).toBeNull();
-    expect(q.error).toBeNull();
+    expect(q.status.value).toBe("loading");
+    expect(q.loading.value).toBe(true);
+    expect(q.data.value).toBeNull();
+    expect(q.error.value).toBeNull();
   });
 
   it("transitions to 'success' with data after getter resolves", async () => {
     const q = query(async (_signal) => "hello");
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.state).toBe("success");
-    expect(q.data).toBe("hello");
-    expect(q.loading).toBe(false);
-    expect(q.error).toBeNull();
+    expect(q.status.value).toBe("success");
+    expect(q.data.value).toBe("hello");
+    expect(q.loading.value).toBe(false);
+    expect(q.error.value).toBeNull();
   });
 
   it("transitions to 'error' with Error object on rejection", async () => {
@@ -33,10 +39,10 @@ describe("query() — basic state transitions", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.state).toBe("error");
-    expect(q.error).toBeInstanceOf(Error);
-    expect(q.error?.message).toBe("fetch failed");
-    expect(q.loading).toBe(false);
+    expect(q.status.value).toBe("error");
+    expect(q.error.value).toBeInstanceOf(Error);
+    expect(q.error.value?.message).toBe("fetch failed");
+    expect(q.loading.value).toBe(false);
   });
 
   it("wraps non-Error rejections into Error objects", async () => {
@@ -45,8 +51,8 @@ describe("query() — basic state transitions", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.state).toBe("error");
-    expect(q.error).toBeInstanceOf(Error);
+    expect(q.status.value).toBe("error");
+    expect(q.error.value).toBeInstanceOf(Error);
   });
 
   it("re-runs when a reactive dep changes", async () => {
@@ -58,7 +64,7 @@ describe("query() — basic state transitions", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("user-1");
+    expect(q.data.value).toBe("user-1");
 
     id.value = "2";
     await Promise.resolve();
@@ -66,7 +72,7 @@ describe("query() — basic state transitions", () => {
     await Promise.resolve();
 
     expect(callCount).toBeGreaterThanOrEqual(2);
-    expect(q.data).toBe("user-2");
+    expect(q.data.value).toBe("user-2");
   });
 });
 
@@ -79,25 +85,25 @@ describe("query() — state machine / discriminated types", () => {
 
   it("data is null while in loading state", () => {
     const q = query(async (_signal) => 42);
-    expect(q.state).toBe("loading");
-    expect(q.data).toBeNull();
+    expect(q.status.value).toBe("loading");
+    expect(q.data.value).toBeNull();
   });
 
   it("data is T (non-null) in success state", async () => {
     const q = query(async (_signal) => 42);
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.state).toBe("success");
-    expect(q.data).toBe(42);
-    expect(q.data).not.toBeNull();
+    expect(q.status.value).toBe("success");
+    expect(q.data.value).toBe(42);
+    expect(q.data.value).not.toBeNull();
   });
 
   it("error is null in loading and success states", async () => {
     const q = query(async (_signal) => "ok");
-    expect(q.error).toBeNull();
+    expect(q.error.value).toBeNull();
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.error).toBeNull();
+    expect(q.error.value).toBeNull();
   });
 
   it("error is Error in 'error' state, data is null", async () => {
@@ -106,17 +112,17 @@ describe("query() — state machine / discriminated types", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.state).toBe("error");
-    expect(q.error).toBeInstanceOf(Error);
-    expect(q.data).toBeNull();
+    expect(q.status.value).toBe("error");
+    expect(q.error.value).toBeInstanceOf(Error);
+    expect(q.data.value).toBeNull();
   });
 
   it("loading flag mirrors state transitions", async () => {
     const q = query(async (_signal) => "v");
-    expect(q.loading).toBe(true);
+    expect(q.loading.value).toBe(true);
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.loading).toBe(false);
+    expect(q.loading.value).toBe(false);
   });
 });
 
@@ -132,18 +138,18 @@ describe("query() — stale-while-revalidate", () => {
     const q = query(async (_signal) => `result-${dep.value}`);
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("result-a");
+    expect(q.data.value).toBe("result-a");
 
     dep.value = "b";
     // loading triggered — data should still be 'result-a'
-    expect(q.state).toBe("loading");
-    expect(q.data).toBe("result-a");
+    expect(q.status.value).toBe("loading");
+    expect(q.data.value).toBe("result-a");
   });
 
   it("data is null on first load (no previous data)", () => {
     const q = query(async (_signal) => "first");
-    expect(q.state).toBe("loading");
-    expect(q.data).toBeNull();
+    expect(q.status.value).toBe("loading");
+    expect(q.data.value).toBeNull();
   });
 
   it("data remains non-null during re-fetch after success", async () => {
@@ -151,17 +157,17 @@ describe("query() — stale-while-revalidate", () => {
     const q = query(async (_signal) => dep.value);
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("v1");
+    expect(q.data.value).toBe("v1");
 
     dep.value = "v2";
     // Still loading but has stale data
-    expect(q.data).toBe("v1");
+    expect(q.data.value).toBe("v1");
 
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("v2");
-    expect(q.state).toBe("success");
+    expect(q.data.value).toBe("v2");
+    expect(q.status.value).toBe("success");
   });
 
   it("error state keeps last successful data", async () => {
@@ -172,15 +178,15 @@ describe("query() — stale-while-revalidate", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("ok");
+    expect(q.data.value).toBe("ok");
 
     dep.value = "fail";
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.state).toBe("error");
+    expect(q.status.value).toBe("error");
     // Last good data is kept
-    expect(q.data).toBe("ok");
+    expect(q.data.value).toBe("ok");
   });
 });
 
@@ -216,8 +222,8 @@ describe("query() — AbortController cancellation", () => {
     await Promise.resolve();
 
     // Should NOT be in error state
-    expect(q.state).not.toBe("error");
-    expect(q.data).not.toBe("old data");
+    expect(q.status.value).not.toBe("error");
+    expect(q.data.value).not.toBe("old data");
   });
 
   it("resolved data from aborted fetch is never applied", async () => {
@@ -242,12 +248,12 @@ describe("query() — AbortController cancellation", () => {
     await Promise.resolve();
 
     // Fast fetch resolved
-    expect(q.data).toBe("fast-result");
+    expect(q.data.value).toBe("fast-result");
 
     // Now resolve the stale aborted fetch — must not overwrite
     resolveSlowFetch("stale");
     await Promise.resolve();
-    expect(q.data).toBe("fast-result");
+    expect(q.data.value).toBe("fast-result");
   });
 });
 
@@ -279,24 +285,24 @@ describe("query() — refetch() and mutate()", () => {
     const q = query(async (_signal) => value);
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe(1);
+    expect(q.data.value).toBe(1);
 
     value = 2;
     q.refetch();
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe(2);
+    expect(q.data.value).toBe(2);
   });
 
   it("mutate() updates data immediately (optimistic update)", async () => {
     const q = query(async (_signal) => "original");
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("original");
+    expect(q.data.value).toBe("original");
 
     q.mutate("optimistic");
-    expect(q.data).toBe("optimistic");
-    expect(q.state).toBe("success");
+    expect(q.data.value).toBe("optimistic");
+    expect(q.status.value).toBe("success");
   });
 
   it("mutate() reverts to pre-mutate data on background refetch error", async () => {
@@ -307,19 +313,19 @@ describe("query() — refetch() and mutate()", () => {
     });
     await Promise.resolve();
     await Promise.resolve();
-    expect(q.data).toBe("original");
+    expect(q.data.value).toBe("original");
 
     shouldFail = true;
     q.mutate("optimistic");
-    expect(q.data).toBe("optimistic");
+    expect(q.data.value).toBe("optimistic");
 
     // Wait for background refetch to fail and revert
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(q.state).toBe("error");
-    expect(q.data).toBe("original"); // reverted
+    expect(q.status.value).toBe("error");
+    expect(q.data.value).toBe("original"); // reverted
   });
 
   it("mutate() does not flash loading state", async () => {
@@ -329,8 +335,8 @@ describe("query() — refetch() and mutate()", () => {
 
     q.mutate("new");
     // State should be 'success' immediately, not 'loading'
-    expect(q.state).toBe("success");
-    expect(q.loading).toBe(false);
-    expect(q.data).toBe("new");
+    expect(q.status.value).toBe("success");
+    expect(q.loading.value).toBe(false);
+    expect(q.data.value).toBe("new");
   });
 });

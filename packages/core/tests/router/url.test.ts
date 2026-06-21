@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+
 import {
   _reinitUrlStore,
   createUrlStore,
@@ -11,6 +12,7 @@ import {
   setActivePattern,
   url,
 } from "@fast/core";
+
 import { _setSSR } from "../../src/reactivity/env";
 
 describe("Router Core — Fast.url", () => {

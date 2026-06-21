@@ -1,8 +1,10 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
+
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+
 import { migrateAuth } from "../src/migrate";
 import { authSchema } from "../src/schema";
 

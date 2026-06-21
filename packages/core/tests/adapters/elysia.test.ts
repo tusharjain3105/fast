@@ -1,12 +1,14 @@
 import { describe, expect, it } from "bun:test";
+
 import { Elysia } from "elysia";
+
 import { fastElysiaPlugin } from "../../src/adapters/elysia";
 import { redirect } from "../../src/router/guards";
 
 describe("Elysia Server Adapter", () => {
   it("registers routes and serves SSR stubs", async () => {
     const app = new Elysia().use(
-      // biome-ignore lint/suspicious/noExplicitAny: test stub
+      // oxlint-disable-next-line typescript/no-explicit-any -- test stub
       fastElysiaPlugin([{ path: "/users/:id", page: () => null as any }]),
     );
 
@@ -24,7 +26,7 @@ describe("Elysia Server Adapter", () => {
       fastElysiaPlugin([
         {
           path: "/protected",
-          // biome-ignore lint/suspicious/noExplicitAny: test stub
+          // oxlint-disable-next-line typescript/no-explicit-any -- test stub
           page: () => null as any,
           guard: async () => redirect("/login"),
         },

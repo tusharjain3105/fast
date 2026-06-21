@@ -13,9 +13,9 @@ export function deriveUser<T>(
   getUser: (session: Record<string, unknown>) => T | null | Promise<T | null>,
 ): (app: Elysia) => Elysia {
   return (app: Elysia) =>
-    // biome-ignore lint/suspicious/noExplicitAny: Elysia context types are too narrow to express generically here
+    // oxlint-disable-next-line typescript/no-explicit-any -- Elysia context types are too narrow to express generically here
     (app as any).derive(async ({ cookie }: { cookie: Record<string, any> }) => {
-      // biome-ignore lint/suspicious/noExplicitAny: cookie value may be object or string
+      // oxlint-disable-next-line typescript/no-explicit-any -- cookie value may be object or string
       const sessionValue = cookie?.session?.value as any;
       if (sessionValue == null) return { user: null as T | null };
       try {
@@ -72,7 +72,7 @@ function parseAcceptLanguage(header: string | undefined): string {
  */
 export function deriveLocale(): (app: Elysia) => Elysia {
   return (app: Elysia) =>
-    // biome-ignore lint/suspicious/noExplicitAny: Elysia context types are too narrow to express generically here
+    // oxlint-disable-next-line typescript/no-explicit-any -- Elysia context types are too narrow to express generically here
     (app as any).derive(({ headers }: { headers: Record<string, string | undefined> }) => {
       const locale = parseAcceptLanguage(headers["accept-language"]);
       return { locale };

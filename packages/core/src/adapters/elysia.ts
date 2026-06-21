@@ -1,71 +1,96 @@
 import { resolve } from "node:path";
+
 import type { Elysia } from "elysia";
-import type { RouteConfig } from "../router/routes";
+
+import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
 import type { WebSocketRoute } from "../router/scanner";
+import { getRequestType } from "../server/request-type";
+import { invokeRouteHandler } from "./handler";
+
+// The Elysia context shape we read from. Kept minimal — Elysia's full context
+// type is large and version-specific.
+interface ElysiaContext {
+  request: Request;
+  // oxlint-disable-next-line typescript/no-explicit-any -- Elysia params/query/body are loosely typed
+  params: Record<string, any>;
+  // oxlint-disable-next-line typescript/no-explicit-any -- Elysia query is loosely typed
+  query: Record<string, any>;
+  body?: unknown;
+  set: { headers: Record<string, string> };
+  [key: string]: unknown;
+}
 
 /**
- * An Elysia plugin that registers a list of Fast RouteConfigs.
- * It iterates over the provided config-based routes and assigns them
- * an `app.get(...)` handler.
+ * An Elysia plugin that registers Fast page routes (RouteConfig) and file-based
+ * API route handlers (RouteHandler from `route.ts`).
  *
- * Supports both dynamic rendering (SSR logic stubbed for PRD-11)
- * and serving pre-built HTML for static routes.
+ * When a path has both a page and a `route.ts` GET, the merged GET route serves
+ * three audiences via getRequestType(): full SSR HTML (browser), a JSON partial
+ * (Fast navigation), or the route.ts handler's JSON (programmatic).
+ *
+ * Page rendering remains the PRD-11 stub; this PRD wires the request-type
+ * branching and handler registration around it.
  */
-export function fastElysiaPlugin(routes: RouteConfig[], wsRoutes: WebSocketRoute[] = []) {
+export function fastElysiaPlugin(
+  routes: RouteConfig[],
+  wsRoutes: WebSocketRoute[] = [],
+  apiHandlers: RouteHandler[] = [],
+) {
   return (app: Elysia) => {
-    // 1. Register all mapped explicit routes
+    // Index API handlers by path -> method -> handler for co-location lookups.
+    const handlersByPath = new Map<string, Map<HttpMethod, RouteHandler["handler"]>>();
+    for (const entry of apiHandlers) {
+      let methods = handlersByPath.get(entry.path);
+      if (!methods) {
+        methods = new Map();
+        handlersByPath.set(entry.path, methods);
+      }
+      methods.set(entry.method, entry.handler);
+    }
+    const pagePaths = new Set(routes.map((route) => route.path));
+
+    // 1. Register all mapped explicit page routes
     for (const route of routes) {
-      // Elysia router path syntax conversion.
-      // Currently Elysia also supports :param and * (wildcard)
-      const elysiaPath = route.path;
+      const apiGetHandler = handlersByPath.get(route.path)?.get("GET");
 
-      app.get(elysiaPath, async (context) => {
-        const { set } = context;
+      app.get(route.path, async (context) => {
+        const ctx = context as unknown as ElysiaContext;
 
-        // PRD-09 Stub: If guard returns a redirect, forward it
-        if (route.guard) {
-          const guardCtx = {
-            pathname: context.request.url ? new URL(context.request.url).pathname : route.path,
-            query: context.query as Record<string, string>,
-            params: context.params as Record<string, string>,
-            request: context.request,
-          };
-          // Handle redirect result immediately
-          const result = await route.guard(guardCtx);
-          if (result?._isRedirect) {
-            return Response.redirect(result.url, 302);
+        // Dual-response: branch only when a co-located route.ts GET exists.
+        if (apiGetHandler) {
+          const type = getRequestType(ctx.request);
+          if (type === "api") {
+            return invokeRouteHandler(apiGetHandler, toHandlerContext(ctx));
           }
+          if (type === "nav") {
+            const redirect = await runGuard(route, ctx);
+            if (redirect) return redirect;
+            return Response.json(renderPagePartial(route));
+          }
+          // type === "html" falls through to full SSR render below.
         }
 
-        // If rendering mode is static, serve a pre-built HTML file from the conceptual /dist directory
-        if (route.render === "static") {
-          set.headers["Content-Type"] = "text/html; charset=utf-8";
-          const pathSuffix =
-            route.path === "/" || elysiaPath === "/"
-              ? "index.html"
-              : `${elysiaPath.replace(/^\//, "")}.html`;
-
-          // This relies on the Bun runtime fs. For the purpose of the PRD-09 stub,
-          // we mock this behavior as it natively reads from `dist` when built.
-          try {
-            const file = Bun.file(resolve(process.cwd(), "dist", pathSuffix));
-            if (await file.exists()) {
-              return file;
-            }
-          } catch {
-            // fallback below
-          }
-
-          return `<html><body>Static Fallback for ${route.path}</body></html>`;
-        }
-
-        // Otherwise, dynamic rendering (SSR/ISR) - this integrates with the PRD-11 pipeline eventually
-        set.headers["Content-Type"] = "text/html; charset=utf-8";
-        return `<html><body>SSR Output for ${route.path}</body></html>`;
+        const redirect = await runGuard(route, ctx);
+        if (redirect) return redirect;
+        return renderPageHtml(route);
       });
     }
 
-    // 2. Register WebSocket routes
+    // 2. Register API route handlers that are not a co-located page GET.
+    //    Co-located GETs are served by the page branch above.
+    for (const [path, methods] of handlersByPath) {
+      for (const [method, handler] of methods) {
+        if (method === "GET" && pagePaths.has(path)) continue;
+
+        const verb = method.toLowerCase() as Lowercase<HttpMethod>;
+        // oxlint-disable-next-line typescript/no-explicit-any -- dynamic Elysia verb dispatch
+        (app as any)[verb](path, (context: ElysiaContext) =>
+          invokeRouteHandler(handler, toHandlerContext(context)),
+        );
+      }
+    }
+
+    // 3. Register WebSocket routes
     // Use WeakMaps to store per-connection heartbeat state without mutating ws objects.
     const pingIntervals = new WeakMap<object, ReturnType<typeof setInterval>>();
     const lastPongCallbacks = new WeakMap<object, () => void>();
@@ -133,7 +158,7 @@ export function fastElysiaPlugin(routes: RouteConfig[], wsRoutes: WebSocketRoute
       });
     }
 
-    // 3. Add fallback wildcard for Client-Side Routing (SPA mode)
+    // 4. Add fallback wildcard for Client-Side Routing (SPA mode)
     //    All unhandled GET requests will receive a generic index.html / SPA shell
     app.get("/*", (context) => {
       context.set.headers["Content-Type"] = "text/html; charset=utf-8";
@@ -141,6 +166,78 @@ export function fastElysiaPlugin(routes: RouteConfig[], wsRoutes: WebSocketRoute
     });
 
     return app;
+  };
+}
+
+/**
+ * Normalises an Elysia context into the loose RouteHandlerContext that
+ * file-based handlers destructure (params/query/body + raw request).
+ */
+function toHandlerContext(context: ElysiaContext): RouteHandlerContext {
+  return {
+    ...context,
+    request: context.request,
+    params: (context.params ?? {}) as Record<string, string>,
+    query: (context.query ?? {}) as Record<string, string>,
+    body: context.body,
+  };
+}
+
+/**
+ * Runs a route guard if present and returns a redirect Response, or null when
+ * the request may proceed.
+ */
+async function runGuard(route: RouteConfig, context: ElysiaContext): Promise<Response | null> {
+  if (!route.guard) return null;
+  const guardCtx = {
+    pathname: context.request.url ? new URL(context.request.url).pathname : route.path,
+    query: context.query as Record<string, string>,
+    params: context.params as Record<string, string>,
+    request: context.request,
+  };
+  // oxlint-disable-next-line typescript/no-explicit-any -- guard generic over route params
+  const result = await route.guard(guardCtx as any);
+  if (result?._isRedirect) return Response.redirect(result.url, 302);
+  return null;
+}
+
+function htmlResponse(html: string): Response {
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
+/**
+ * Renders a full HTML document for a page route. Serves a pre-built static file
+ * when render === "static"; otherwise returns the PRD-11 SSR stub.
+ *
+ * Returns an explicit Response (rather than mutating `set.headers`) so the
+ * Content-Type is deterministic regardless of handler async timing.
+ */
+async function renderPageHtml(route: RouteConfig): Promise<Response | ReturnType<typeof Bun.file>> {
+  if (route.render === "static") {
+    const pathSuffix = route.path === "/" ? "index.html" : `${route.path.replace(/^\//, "")}.html`;
+    // Relies on the Bun runtime fs; reads from `dist` when built (PRD-09 stub).
+    try {
+      const file = Bun.file(resolve(process.cwd(), "dist", pathSuffix));
+      if (await file.exists()) return file;
+    } catch {
+      // fall through to static fallback
+    }
+    return htmlResponse(`<html><body>Static Fallback for ${route.path}</body></html>`);
+  }
+
+  // Dynamic rendering (SSR/ISR) — integrates with the PRD-11 pipeline eventually.
+  return htmlResponse(`<html><body>SSR Output for ${route.path}</body></html>`);
+}
+
+/**
+ * Produces the JSON partial returned for a Fast client navigation. `head`
+ * carries minimal page-level updates (title/meta); full head-diffing is future
+ * work (PRD-25 out of scope).
+ */
+function renderPagePartial(route: RouteConfig): { html: string; head: { title: string } } {
+  return {
+    html: `<div data-fast-partial="${route.path}">SSR Partial for ${route.path}</div>`,
+    head: { title: route.path },
   };
 }
 

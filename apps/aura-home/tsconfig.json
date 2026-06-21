@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@fast/core",
+    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "module": "ESNext",
+    "strict": true,
+    "paths": {
+      "@fast/core": ["../../packages/core/src/index.ts"],
+      "@fast/core/*": ["../../packages/core/src/*"],
+      "@fast/db": ["../../packages/db/src/index.ts"],
+      "@fast/auth": ["../../packages/auth/src/index.ts"],
+      "~/db": ["./db/index.ts"],
+      "~/db/*": ["./db/*"],
+      "~/lib/*": ["./lib/*"]
+    }
+  },
+  "include": ["pages/**/*.tsx", "pages/**/*.ts", "db/**/*.ts", "lib/**/*.ts", "auth.config.ts"]
+}

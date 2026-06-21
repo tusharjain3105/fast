@@ -137,11 +137,11 @@ let _singletonState: InternalUrlState;
 // Client-side global singleton instance
 export const url = new Proxy({} as UrlStore, {
   get(_, prop) {
-    // biome-ignore lint/suspicious/noExplicitAny: dynamic proxy
+    // oxlint-disable-next-line typescript/no-explicit-any -- dynamic proxy
     return (_singletonStore as any)[prop];
   },
   set(_, prop, value) {
-    // biome-ignore lint/suspicious/noExplicitAny: dynamic proxy
+    // oxlint-disable-next-line typescript/no-explicit-any -- dynamic proxy
     (_singletonStore as any)[prop] = value;
     return true;
   },

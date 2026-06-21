@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import {
   _reinitUrlStore,
   navigate,
@@ -13,6 +14,7 @@ import {
   setActivePattern,
   url,
 } from "@fast/core";
+
 import { _setSSR } from "../../src/reactivity/env";
 import { _routes } from "../../src/router/routes";
 

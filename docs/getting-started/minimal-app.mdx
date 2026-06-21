@@ -1,41 +1,53 @@
 # Your First Fast App
 
-Let's build a minimal Fast application to understand the core concepts.
-
-## The Minimal Example
-
-Create a file named `index.tsx`. Fast components are just functions that return JSX.
+Fast is file-based: a component exported as `default` from `pages/page.tsx` is served at
+`/`. Open the generated `pages/page.tsx` and replace it with this minimal counter:
 
 ```tsx
-import { state } from 'fast';
+import { state } from "@fast/core";
 
-function App() {
-  const name = state('World');
+export default function Page() {
+  const name = state("World");
 
   return (
     <main>
       <h1>Hello, {name.value}!</h1>
-      <input 
-        value={name.value} 
-        onInput={(e) => name.value = e.target.value} 
-      />
+      <input value={name.value} onInput={(e) => (name.value = e.target.value)} />
     </main>
   );
 }
-
-export default App;
 ```
 
-## Key Concept: Components Run Once
+With `bun fast dev` running, visit [http://localhost:3000](http://localhost:3000) and type
+in the input — the heading updates instantly.
 
-In Fast, the `App` function above runs **once** when the component is mounted. It sets up the `name` state and creates the DOM nodes. 
+## Key concept: components run once
 
-When you type in the input, `name.value` updates. Fast knows exactly which text node in the `<h1>` depends on `name.value` and updates it directly. It does **not** re-execute the `App` function.
+The `Page` function runs **once** when the page mounts. It sets up the `name` signal and
+creates the DOM. When you type, `name.value` changes and Fast updates **only** the text
+node inside the `<h1>` that depends on it — it does not re-execute `Page`, diff a virtual
+tree, or re-create any DOM.
 
-## Reactive Bindings
+## Reactive bindings are automatic
 
-Fast's compiler handles the heavy lifting of wrapping dynamic expressions in reactive containers. You don't need to worry about `useEffect` or manual subscriptions for simple UI updates.
+Fast's compiler wraps dynamic expressions like `{name.value}` in fine-grained reactive
+bindings for you. There are no hooks, no dependency arrays, and no manual memoization —
+reading `.value` in JSX is all it takes to make a binding reactive.
 
-## Next Steps
+## Add another route
 
-Now that you've seen a basic app, let's dive into the core [Reactivity Primitives](../reactivity/state.mdx) that power Fast.
+Create `pages/about/page.tsx` and it's instantly served at `/about`:
+
+```tsx
+export default function About() {
+  return <h1>About</h1>;
+}
+```
+
+You can watch every route the dev server knows about — plus live request logs and a live
+reactivity graph — in [Fast Studio](./studio.mdx).
+
+## Next steps
+
+Dive into the core [Reactivity Primitives](../reactivity/state.mdx) — `state`, `store`,
+`compute`, `query`, and `form` — that power every Fast app.

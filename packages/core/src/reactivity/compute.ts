@@ -1,5 +1,6 @@
 import { queueNotification, scheduleSubscriberFlush } from "./batch";
-import { getActiveEffect, withTracking } from "./context";
+import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
+import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 
 export interface Computed<T> {
@@ -42,6 +43,16 @@ export function compute<T>(getter: () => T): Computed<T> {
   // External subscriptions registered via .subscribe().
   const subscribers = new Set<(value: T) => void>();
 
+  // Devtools: register this compute node. peek returns the last cached value
+  // (best-effort, side-effect-free — does not force a re-evaluation).
+  const __devId = getDevtoolsHooks() ? nextDevId("compute") : "";
+  getDevtoolsHooks()?.register({
+    id: __devId,
+    type: "compute",
+    name: takePendingName(),
+    peek: () => _cache,
+  });
+
   function evaluate(): void {
     const currentId = ++_evalId;
 
@@ -52,12 +63,20 @@ export function compute<T>(getter: () => T): Computed<T> {
       if (_evalId === currentId) queueNotification(notify);
     };
 
+    // Devtools: dependency set is rebuilt on each evaluation — drop the old edges.
+    getDevtoolsHooks()?.clearEdges(__devId);
+
     // withTracking sets activeEffect to scopedEffect while getter runs.
     // Any state()/store() read inside getter calls getActiveEffect() and
-    // registers scopedEffect as a subscriber for that signal/path.
-    withTracking(scopedEffect, () => {
-      _cache = getter();
-    });
+    // registers scopedEffect as a subscriber for that signal/path. The ownerId
+    // (devtools-only) lets those reads attribute their edge to this compute.
+    withTracking(
+      scopedEffect,
+      () => {
+        _cache = getter();
+      },
+      __devId,
+    );
 
     _stale = false;
   }
@@ -91,6 +110,9 @@ export function compute<T>(getter: () => T): Computed<T> {
     Array.from(effects).forEach((e) => {
       e();
     });
+
+    // Devtools observer — after propagation; the graph re-reads peek() on flush.
+    getDevtoolsHooks()?.recordChange(__devId);
   }
 
   function flushSubscribers(): void {
@@ -110,6 +132,12 @@ export function compute<T>(getter: () => T): Computed<T> {
       if (!isSSR) {
         const effect = getActiveEffect();
         if (effect !== null) effects.add(effect);
+        // Devtools: edge from this compute to the consuming (outer) node.
+        const hooks = getDevtoolsHooks();
+        if (hooks) {
+          const ownerId = getActiveOwnerId();
+          if (ownerId) hooks.recordEdge(__devId, ownerId);
+        }
       }
 
       if (_stale) evaluate();

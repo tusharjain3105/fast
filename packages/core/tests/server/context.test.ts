@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import type { FastServerContext } from "../../src/server/context";
 import { Fast, serverStorage } from "../../src/server/context";
 import { createCookieAPI } from "../../src/server/cookie";

@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+
 import { ConfigError } from "../errors";
 
 export function postgresAdapter<TSchema extends Record<string, unknown>>(

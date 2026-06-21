@@ -1,4 +1,5 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { ColumnDef } from "@fast/core/server";
+import { blob, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 // ---------------------------------------------------------------------------
 // Auth table schema — matches Better Auth's expected model structure.
@@ -8,7 +9,8 @@ import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 // passed to drizzleAdapter().
 // ---------------------------------------------------------------------------
 
-export const user = sqliteTable("user", {
+// Base user columns, shared by the static schema and the custom-field builder.
+const baseUserColumns = {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
@@ -16,7 +18,9 @@ export const user = sqliteTable("user", {
   image: text("image"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-});
+};
+
+export const user = sqliteTable("user", baseUserColumns);
 
 export const session = sqliteTable("session", {
   id: text("id").primaryKey(),
@@ -60,3 +64,47 @@ export const verification = sqliteTable("verification", {
 
 /** All auth tables in one object — pass to drizzleAdapter({ schema: authSchema }). */
 export const authSchema = { user, session, account, verification };
+
+/** Maps a Fast ColumnDef to its drizzle sqlite column builder (column name = field key). */
+// oxlint-disable-next-line typescript/no-explicit-any -- drizzle column builder union is large
+function columnDefToDrizzle(name: string, def: ColumnDef): any {
+  switch (def.type) {
+    case "integer":
+      return applyModifiers(integer(name), def);
+    case "real":
+      return applyModifiers(real(name), def);
+    case "blob":
+      return applyModifiers(blob(name), def);
+    default:
+      return applyModifiers(text(name), def);
+  }
+}
+
+// oxlint-disable-next-line typescript/no-explicit-any -- chained drizzle builder
+function applyModifiers(col: any, def: ColumnDef): any {
+  let built = col;
+  if (def.notNull) built = built.notNull();
+  if (def.unique) built = built.unique();
+  return built;
+}
+
+/**
+ * Builds an auth schema whose `user` table includes custom columns (PRD-23
+ * user-model extension). Returns the static schema when no fields are given.
+ */
+export function buildAuthSchema(customFields?: Record<string, ColumnDef>) {
+  if (!customFields || Object.keys(customFields).length === 0) return authSchema;
+
+  // oxlint-disable-next-line typescript/no-explicit-any -- heterogeneous drizzle columns
+  const extra: Record<string, any> = {};
+  for (const [name, def] of Object.entries(customFields)) {
+    extra[name] = columnDefToDrizzle(name, def);
+  }
+
+  return {
+    user: sqliteTable("user", { ...baseUserColumns, ...extra }),
+    session,
+    account,
+    verification,
+  };
+}

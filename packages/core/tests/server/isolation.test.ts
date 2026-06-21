@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { h } from "../../src/dom/h";
 import { Fast } from "../../src/server/context";
 import { renderToString } from "../../src/ssr/render";

@@ -9,3 +9,4 @@ my-fast-app
 test-results
 temp
 .fast
+*.db

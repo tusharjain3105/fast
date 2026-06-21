@@ -3,7 +3,9 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR, h, state } from "@fast/core";
+
 import { Show } from "../../src/dom/control-flow";
 import { fireUnmountLifecycles } from "../../src/dom/events";
 import {

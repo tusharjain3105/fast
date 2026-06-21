@@ -9,7 +9,7 @@
       "Step 4: Identify that _pprShellMode / _pprHolesCaptureMode are plain module-level booleans with no depth-counter guard (unlike renderToString's _renderDepth); document the known limitation",
       "Step 5: Verify single-threaded sequential calls remain unaffected by any fix applied to support concurrent safety"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,7 +21,7 @@
       "Step 4: Call patchDynamicHoles with the parsed shell DOM and both holes; assert outer and inner content are both patched correctly",
       "Step 5: Verify inner Dynamic is not visible in shell (its fallback is nested inside outer fallback in shell mode)"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: In DOM (client) mode, call Dynamic({ children: undefined }); assert it returns a DocumentFragment without throwing",
       "Step 5: In DOM mode, call Dynamic({ children: someNode }); assert it returns the node directly (not wrapped)"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -45,7 +45,7 @@
       "Step 4: Run patchDynamicHoles with the shell DOM and holes Map; assert all three placeholders are replaced with the correct content in the correct positions",
       "Step 5: Assert static content (outside Dynamic boundaries) is unchanged after patching"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -57,6 +57,6 @@
       "Step 4: Run renderPPRShell followed immediately by a plain renderToString; assert the plain render behaves as normal SSR (Dynamic renders children, not fallback)",
       "Step 5: Assert that _dynamicIdCounter resets at the start of each renderPPRShell / renderPPRHoles call and not before — confirm counter state mid-render is monotonically increasing"
     ],
-    "passes": false
+    "passes": true
   }
 ]

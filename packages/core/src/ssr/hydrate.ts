@@ -34,6 +34,7 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
+  _setHydrationData,
   _setSSRStringMode,
 } from "../reactivity/env";
 
@@ -49,12 +50,35 @@ function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
 }
 
+// Hydration-mismatch warnings are development-only. Defaults to dev (warn) when
+// the environment can't be determined — safe in the browser where `process` is
+// usually absent.
+function isDev(): boolean {
+  try {
+    // oxlint-disable-next-line typescript/no-explicit-any -- optional process global in the browser
+    return (globalThis as any).process?.env?.NODE_ENV !== "production";
+  } catch {
+    return true;
+  }
+}
+
+// Returns the concatenated text currently between two marker comment nodes.
+function textBetween(start: ChildNode, end: ChildNode): string {
+  let text = "";
+  let node: ChildNode | null = start.nextSibling;
+  while (node && node !== end) {
+    text += node.textContent ?? "";
+    node = node.nextSibling;
+  }
+  return text;
+}
+
 /**
  * Low-level hydration: walks the DOM looking for <!--fast:ID--> / <!--/fast-->
  * comment marker pairs and subscribes to the corresponding signal for live
  * text updates. Does NOT create or remove DOM nodes.
  */
-export function hydrate(root: Element, signals: Record<string, unknown>): void {
+export function hydrate(root: ParentNode, signals: Record<string, unknown>): void {
   const marked = root.querySelectorAll("[data-fast-hydratable]");
 
   for (const el of Array.from(marked)) {
@@ -79,12 +103,35 @@ export function hydrate(root: Element, signals: Record<string, unknown>): void {
     for (const marker of markers) {
       if (!marker.end) continue;
       const signal = signals[marker.id] as
-        | { subscribe?: (fn: (v: unknown) => void) => void }
+        | { value?: unknown; subscribe?: (fn: (v: unknown) => void) => void }
         | undefined;
       if (!signal || typeof signal.subscribe !== "function") continue;
 
       const start = marker.start;
       const end = marker.end;
+
+      // Hydration mismatch (text) self-heal: if the server-rendered text between
+      // the markers disagrees with the signal's current value, patch it to the
+      // client value and warn in dev. Skip when the value is a Node/array
+      // (compute() returning DOM) — only primitive text is self-healed here.
+      if ("value" in signal && typeof signal.value !== "object" && signal.value !== undefined) {
+        const expected = stringify(signal.value);
+        const current = textBetween(start, end);
+        if (current !== expected) {
+          let node: ChildNode | null = start.nextSibling;
+          while (node && node !== end) {
+            const next: ChildNode | null = node.nextSibling;
+            el.removeChild(node);
+            node = next;
+          }
+          el.insertBefore(document.createTextNode(expected), end);
+          if (isDev()) {
+            console.warn(
+              `[fast] hydration mismatch (text ${marker.id}): server "${current}" != client "${expected}" — patched`,
+            );
+          }
+        }
+      }
 
       signal.subscribe((val: unknown) => {
         // Remove all nodes between the start/end markers.
@@ -160,39 +207,26 @@ function attachEvent(el: Element, eventType: string, handler: EventListener): vo
   }
 }
 
-/**
- * Hydrates an existing server-rendered Fast app.
- *
- * This is the main client entry point for SSR apps. It:
- * 1. Re-executes the Page component in hydration mode — h() collects event
- *    handlers mapped to deterministic IDs without touching the DOM
- * 2. Queries the real DOM for [data-fast-ev="eN"] elements and attaches
- *    the collected handlers
- * 3. Wires reactive text subscriptions so signal changes update the DOM
- */
-export function hydrateApp(Page: FastComponent): void {
-  const root = document.getElementById("root") || document.body;
-
-  // Phase 1: Re-run the component tree in hydration mode.
-  // h() collects event handlers and reactive subscriptions into registries.
-  _resetSSRRegistry();
-  _resetEventRegistry();
-  _setSSRStringMode(false);
-  _setHydrating(true);
-
-  try {
-    Page({});
-  } finally {
-    _setHydrating(false);
-  }
-
-  // Phase 2: Attach event handlers and reactive props to server-rendered DOM elements.
-  // Each element with events or reactive props was tagged with data-fast-ev="eN" during SSR.
+// Phase 2 + 3: attach the event handlers / reactive props collected during the
+// hydration run to the server-rendered DOM under `root`, then wire reactive text
+// subscriptions. Shared by hydrateApp() (whole document) and _hydrateInto() (a
+// fetched nav partial). `root` is scoped so a partial's deterministic ids (eN,
+// cN — reset and re-allocated per render) never collide with the rest of the page.
+function attachCollectedBindings(root: ParentNode): void {
   const eventMap = _getEventHandlerMap();
   for (const [id, bindings] of Object.entries(eventMap)) {
     const selector = `[data-fast-ev="${id}"]`;
     const elOrNull = root.querySelector(selector);
-    if (!elOrNull) continue;
+    if (!elOrNull) {
+      // Hydration mismatch (structural): the client expected an interactive
+      // element the server DOM doesn't contain. Warn in dev and skip.
+      if (isDev()) {
+        console.warn(
+          `[fast] hydration mismatch: expected element [data-fast-ev="${id}"] not found in server DOM`,
+        );
+      }
+      continue;
+    }
     // Capture as a non-null reference so closures below (applyReactiveProp) don't
     // require TypeScript to re-prove the null check across function boundaries.
     const el: Element = elOrNull;
@@ -260,8 +294,79 @@ export function hydrateApp(Page: FastComponent): void {
   // Phase 3: Wire reactive text subscriptions.
   const signals = _getHydrationRegistry();
   hydrate(root, signals);
+}
+
+/**
+ * Hydrates an existing server-rendered Fast app.
+ *
+ * This is the main client entry point for SSR apps. It:
+ * 1. Re-executes the Page component in hydration mode — h() collects event
+ *    handlers mapped to deterministic IDs without touching the DOM
+ * 2. Queries the real DOM for [data-fast-ev="eN"] elements and attaches
+ *    the collected handlers
+ * 3. Wires reactive text subscriptions so signal changes update the DOM
+ */
+export function hydrateApp(Page: FastComponent): void {
+  const root = document.getElementById("root") || document.body;
+
+  // Phase 0: Parse SSR state for hydration
+  const stateEl = document.getElementById("fast-state");
+  if (stateEl) {
+    try {
+      const data = JSON.parse(stateEl.textContent || "{}");
+      _setHydrationData(data);
+    } catch (e) {
+      console.error("[fast] Failed to parse SSR hydration state:", e);
+    }
+  }
+
+  // Phase 1: Re-run the component tree in hydration mode.
+  _resetSSRRegistry();
+  _resetEventRegistry();
+  _setSSRStringMode(false);
+  _setHydrating(true);
+
+  try {
+    Page({});
+  } finally {
+    _setHydrating(false);
+  }
+
+  attachCollectedBindings(root);
 
   // Cleanup registries.
+  _resetSSRRegistry();
+  _resetEventRegistry();
+}
+
+/**
+ * Hydrate a server-rendered nav partial (PRD-33.4) into a scoped container.
+ *
+ * Unlike hydrateApp() this takes the SSR state directly (from the JSON partial),
+ * runs the supplied factory (the page component for the new route) in hydration
+ * mode with registries reset, and binds events/reactive text to `container`.
+ * `container` is scoped so the partial's deterministic ids do not collide with
+ * the rest of the already-hydrated document.
+ */
+export function _hydrateInto(
+  container: ParentNode,
+  factory: () => void,
+  state: Record<string, unknown>,
+): void {
+  _setHydrationData(state);
+
+  _resetSSRRegistry();
+  _resetEventRegistry();
+  _setSSRStringMode(false);
+  _setHydrating(true);
+  try {
+    factory();
+  } finally {
+    _setHydrating(false);
+  }
+
+  attachCollectedBindings(container);
+
   _resetSSRRegistry();
   _resetEventRegistry();
 }

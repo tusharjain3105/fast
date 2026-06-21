@@ -11,6 +11,7 @@
 //   parseManifestSource(src)       → RouteManifest (for round-trip tests)
 
 import path from "node:path";
+
 import type { ScannedRoute } from "./scanner";
 
 // RouteManifest maps route paths (e.g. "/about") to chunk filenames

@@ -10,6 +10,7 @@
 // --splitting flag to emit one JS chunk per route automatically.
 
 import path from "node:path";
+
 import type { ScannedRoute } from "./scanner";
 
 // generateRouteConfig — converts a list of ScannedRoute objects into a

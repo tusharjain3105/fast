@@ -44,7 +44,7 @@ Renders registration form. Shows "check your email" state after submission when 
 <OAuthButtons providers={['google', 'github', 'discord']} />
 ```
 
-Renders a button per provider. Each button initiates the OAuth redirect to `/auth/oauth/:provider`.
+Renders a button per provider. Each button calls `POST /auth/sign-in/social` with `{ provider, callbackURL }` and redirects the browser to the returned authorization `url` (Better Auth social sign-in, wired in PRD-23).
 
 ### \<UserMenu />
 
@@ -64,7 +64,7 @@ Composable menu using `auth.user` reactive state. Hidden when `auth.signedIn` is
 <MagicLinkForm redirectTo="/dashboard" />
 ```
 
-Single email field form. Calls `POST /auth/magic-link/send`. Shows "check your email" confirmation state.
+Single email field form. Calls `POST /auth/sign-in/magic-link` with `{ email, callbackURL }`. Shows "check your email" confirmation state.
 
 ### \<OTPForm />
 
@@ -72,7 +72,7 @@ Single email field form. Calls `POST /auth/magic-link/send`. Shows "check your e
 <OTPForm via="email" redirectTo="/dashboard" />
 ```
 
-Two-step form: step 1 collects email (or phone for SMS), calls `/auth/otp/send`; step 2 collects 6-digit code, calls `/auth/otp/verify`.
+Two-step form: step 1 collects email, calls `POST /auth/email-otp/send-verification-otp` with `{ email, type: "sign-in" }`; step 2 collects the 6-digit code, calls `POST /auth/sign-in/email-otp` with `{ email, otp }`. (Better Auth email-OTP, wired in PRD-23.)
 
 ## Styling API
 
