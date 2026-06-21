@@ -6,10 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { compute, h, state } from "@fast/core";
 
-import { Outlet } from "../../src/dom/layout-outlet";
+import { _renderOutletSSR, Outlet } from "../../src/dom/layout-outlet";
 import { _setSSR } from "../../src/reactivity/env";
 import { _routes, registerRoutes } from "../../src/router/routes";
-import { _reinitUrlStore } from "../../src/router/url";
+import { _reinitUrlStore, navigate } from "../../src/router/url";
 import { hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
@@ -71,5 +71,61 @@ describe("hydrateApp(Outlet) — dev boot path", () => {
     await Promise.resolve();
 
     expect(document.body.textContent).toContain("Count: 1");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-32.5: Outlet hydration adoption — SPA route-swap on navigation.
+// ---------------------------------------------------------------------------
+
+function AboutPage(): Node {
+  return h("section", { "data-testid": "about" }, "About page" as unknown as Node) as Node;
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("Outlet adoption — SPA navigation after hydration", () => {
+  it("adopts server anchors and swaps the page on navigate() without re-rendering the layout", async () => {
+    registerRoutes([
+      { path: "/", page: CounterPage, layout: Layout },
+      { path: "/about", page: AboutPage, layout: Layout },
+    ]);
+
+    // SSR through the Outlet helper so the markup carries outlet anchors.
+    _setSSR(true);
+    const ssr = await renderToString(() =>
+      _renderOutletSSR({ layouts: [Layout], page: CounterPage, params: {} }),
+    );
+    _setSSR(false);
+
+    // The server HTML must contain the adoption anchors at both depths.
+    expect(ssr).toContain("<!--outlet-0-start-->");
+    expect(ssr).toContain("<!--outlet-1-start-->");
+
+    document.body.innerHTML = `<div id="root">${ssr}</div>`;
+    expect(document.body.textContent).toContain("Count: 0");
+
+    // Capture the layout's <nav> node to prove it persists across navigation.
+    const navBefore = document.body.querySelector("nav");
+    expect(navBefore).not.toBeNull();
+
+    hydrateApp(Outlet);
+
+    // Page interactivity proves adoption wired the existing DOM (not a detached copy).
+    document.body.querySelector("button")?.click();
+    await Promise.resolve();
+    expect(document.body.textContent).toContain("Count: 1");
+
+    // SPA navigate to the second route.
+    navigate("/about");
+    await flush();
+
+    // Route content swapped in the live DOM…
+    expect(document.body.querySelector('[data-testid="about"]')).not.toBeNull();
+    // …and the old page's interactive node was torn out (the lingering "Count:"
+    // text in #fast-state is the SSR state script, not live page DOM).
+    expect(document.body.querySelector("button")).toBeNull();
+    // …while the shared layout (and its <nav> node identity) persisted.
+    expect(document.body.querySelector("nav")).toBe(navBefore);
   });
 });

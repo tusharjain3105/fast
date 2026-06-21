@@ -1,61 +1,61 @@
 [
   {
-    "category": "functional",
-    "description": "Implement Reactivity Graph — visual dependency tree of all state(), store(), compute(), query() nodes; shows real-time updates as signals change; click node to highlight dependents; detect circular dependencies",
+    "category": "non-functional",
+    "description": "Engine instrumentation hooks — add a tree-shakeable devtools-hooks holder and an active-owner id to the tracking context, then call guarded observer hooks from state/store/compute/query without changing their signatures or notification behaviour",
     "steps": [
-      "Step 1: Instrument Fast's reactivity engine in dev mode to emit node:created, node:updated, and dependency:added events to an internal event bus",
-      "Step 2: Expose GET /studio/api/reactivity/graph returning all nodes and edges as JSON; relay real-time updates via the Studio SSE stream as 'reactivity' events",
-      "Step 3: Implement the Studio UI graph panel using an SVG or canvas renderer with force-directed layout; render nodes as typed badges with live value tooltips",
-      "Step 4: Implement click interaction: on node click, highlight direct dependents and dependencies with distinct edge colours",
-      "Step 5: Detect circular dependencies in the graph at the data layer; mark involved nodes and edges in red and display the cycle path in a warning panel"
+      "Step 1: Add reactivity/devtools-hooks.ts with a nullable DevtoolsHooks holder, _installDevtools(), and getDevtoolsHooks(); define the NodeType + hook interface",
+      "Step 2: Add an internal activeOwnerId to context.ts (withTracking gains an optional ownerId param, save/restore alongside activeEffect; export getActiveOwnerId)",
+      "Step 3: Allocate a dev id per node at creation and call hooks?.register; in each .value getter record an edge (producer=this, consumer=getActiveOwnerId) after the existing effects.add; compute/query pass their id as ownerId and clearEdges before re-eval; notify paths call hooks?.recordChange after existing logic; store ids are per-path",
+      "Step 4: Ensure all hook calls are guarded so that with no devtools installed there is exactly one null check and zero behavioural change",
+      "Step 5: Tests — with a fake DevtoolsHooks, assert register/edge/change calls for a state→compute→state graph; assert ZERO hook calls when none installed; assert notification order/content is unchanged vs baseline"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Graph collector — implement DevtoolsHooks as a live graph (nodes + edges) with WeakRef/FinalizationRegistry GC, per-frame change batching, cycle detection, and a snapshot/diff API",
+    "steps": [
+      "Step 1: Add devtools/graph.ts implementing DevtoolsHooks; store nodes in a Map with a WeakRef to the value reader and edges as Map<consumerId, Set<producerId>>",
+      "Step 2: Register a FinalizationRegistry so collected nodes auto-release (no leaks, no dead nodes); clearEdges rebuilds a consumer's dependency set on re-eval",
+      "Step 3: Coalesce recordChange into a single flush per animation frame; expose snapshot() and a subscribe() that emits batched diffs (change/add/remove/edges)",
+      "Step 4: Implement detectCycles() via DFS over edges, returning cycle paths",
+      "Step 5: Tests — build state/compute/store/query graphs and assert nodes/edges/values; assert a cycle is detected with its path; assert a dropped node is released after GC (or via an explicit release hook in test)"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Compiler-injected naming — in dev only, the Fast compiler tags signal-creating declarations with their identifier name; fallback to type#seq ids; never emitted in production",
+    "steps": [
+      "Step 1: Add a dev-only compiler pass that detects `const NAME = state|store|compute|query(...)` and wraps the call with a __tag(result, \"NAME\") dev identity that names the node",
+      "Step 2: Add __tag to the devtools layer (dev-only identity that forwards the name to the collector); ensure prod compile does not emit it",
+      "Step 3: Fallback — nodes with no injected name display their type#seq id; add a dev-only explicit name escape hatch for factory-returned signals",
+      "Step 4: Wire the dev server's studio client + page compile to enable the naming pass only in dev",
+      "Step 5: Tests — assert the compiler output wraps named declarations, leaves prod output unwrapped, and that the collector surfaces the injected name"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Bridge — the instrumented app page streams its graph to the dev server over a WebSocket, and the dev server rebroadcasts diffs to the Studio UI over the existing Studio events SSE channel",
+    "steps": [
+      "Step 1: In client bootstrap, when dev + Studio enabled (window.__FAST_DEVTOOLS__), call _installDevtools(graph) and open a WS to /__studio/reactivity; send initial snapshot then batched diffs",
+      "Step 2: Dev server accepts the /__studio/reactivity WS upgrade, retains the latest snapshot, and relays diffs onto the Studio events stream (reusing the PRD-28 log/events infra)",
+      "Step 3: Expose GET /__studio/api/reactivity returning the latest snapshot for initial paint",
+      "Step 4: Inject the __FAST_DEVTOOLS__ flag into served app pages only when dev + Studio are enabled",
+      "Step 5: Tests — assert the snapshot endpoint returns a graph after the app page connects, and that a signal change produces a diff on the events stream"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Implement Real-time Monitor — live event stream showing SSE events and WebSocket messages with timestamp, connection, event type, payload; pause/replay controls; manual emit for testing",
+    "description": "Reactivity Graph panel — a Fast-authored Studio panel that renders the live dependency graph with viewport culling, click-to-highlight, live values, and circular-dependency highlighting",
     "steps": [
-      "Step 1: Instrument the Fast SSE and WebSocket handlers to emit 'realtime:event' entries to the Studio event bus with connection ID, route, event type, and payload",
-      "Step 2: Relay realtime events via the Studio SSE stream; batch updates at 60fps to handle high-frequency events without DOM thrashing",
-      "Step 3: Implement the Studio UI monitor panel: virtualised scrolling list with timestamp, connection, route, type, and payload preview columns",
-      "Step 4: Implement pause (stops appending rows, buffers incoming) and resume (flushes buffer) controls; implement row expand for full payload JSON",
-      "Step 5: Implement manual emit UI: connection/room selector, event type input, JSON payload editor, Send button calling POST /studio/api/realtime/emit"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Implement Session & Auth Inspector — active sessions list with user info and expiry; force expire a session; cookie inspector; auth event log (sign-ins, failures, password resets)",
-    "steps": [
-      "Step 1: Expose GET /studio/api/sessions returning all active sessions from the session adapter (query DB for database adapter, decode from known cookies for cookie adapter)",
-      "Step 2: Expose DELETE /studio/api/sessions/:id that force-expires a session by deleting from DB or adding to a revocation list",
-      "Step 3: Implement the Studio UI sessions list: user avatar, email, session ID, created at, expires at, and a 'Revoke' button per row",
-      "Step 4: Instrument the auth system to emit 'auth:event' entries (sign-in, sign-out, failure, reset) to the Studio event bus; relay via SSE",
-      "Step 5: Implement auth event log panel and cookie inspector panel showing current cookies from the Studio browser context"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Implement Component Inspector — component tree for current page; props per component; which signals each component subscribes to; re-render count; <Dynamic> PPR boundary visualization",
-    "steps": [
-      "Step 1: Instrument the Fast render engine to record per-component signal subscriptions and re-render counts during SSR and client hydration in dev mode",
-      "Step 2: Expose GET /studio/api/components returning the component tree for the last rendered page with props, subscriptions, and render counts",
-      "Step 3: Implement the Studio UI component tree panel: collapsible tree with component name, file path, re-render count badge",
-      "Step 4: On component node click, show props and signal subscription list in a detail panel; highlight corresponding reactivity graph nodes",
-      "Step 5: Visually distinguish Dynamic PPR boundaries in the component tree with a dashed border indicator and label showing 'deferred' or 'prerendered'"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Implement Form Inspector — all active form() instances on current page; live field values, errors, touched state; validation rule display; submit history with payload and response",
-    "steps": [
-      "Step 1: Instrument form() in dev mode to register itself with the Studio event bus on creation and emit field:change, field:error, and submit events",
-      "Step 2: Expose GET /studio/api/forms returning all active form instances with current field values, errors, and touched state",
-      "Step 3: Implement the Studio UI form inspector panel: form selector dropdown, field table with name/value/touched/error columns, live updates via SSE",
-      "Step 4: Display validation rules per field: show validator names (required, email, minLength, etc.) and their current pass/fail status",
-      "Step 5: Record form submit history: timestamp, full field payload snapshot, and server response status/body; display in a collapsible list below the form panel"
+      "Step 1: Add a Reactivity panel to the Studio UI (Fast app) that paints GET /__studio/api/reactivity then applies live diffs from the events stream",
+      "Step 2: Render nodes (type badge + name + current value) and dependency-arrow edges with SVG/canvas and viewport culling for 500+ nodes",
+      "Step 3: Click a node to highlight its dependents and dependencies; throttle value updates to per-frame rendering",
+      "Step 4: Highlight detected cycles in red with the cycle path",
+      "Step 5: Tests/e2e — load /__studio, open the Reactivity panel against an app with known signals, assert nodes/edges render and a value updates live when the app mutates a signal"
     ],
     "passes": false
   }

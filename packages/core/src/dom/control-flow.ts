@@ -1,4 +1,4 @@
-import { _ssrStringMode, isSSR } from "../reactivity/env";
+import { _nextControlFlowId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _getNodeKey, escapeHtml, SafeHtml } from "./h";
 
@@ -46,16 +46,64 @@ function clearBetween(start: Comment, end: Comment): void {
   }
 }
 
-// Insert `node` immediately after `anchor`.
-function insertAfter(anchor: Node, node: Node): void {
-  // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
-  const parent = anchor.parentNode!;
-  const next = anchor.nextSibling;
-  if (next) {
-    parent.insertBefore(node, next);
-  } else {
-    parent.appendChild(node);
+// ---------------------------------------------------------------------------
+// Hydration adoption helpers
+//
+// SSR wraps each reactive control-flow region in a comment marker pair
+// (<!--type:cfN-->…<!--/type:cfN-->). During hydration the matching component
+// re-runs in the same order, allocates the same id, and adopts the existing
+// server DOM between those markers instead of building a detached fragment that
+// reactive updates could never reach (same class of bug as the Outlet).
+// ---------------------------------------------------------------------------
+
+interface CfAnchors {
+  start: Comment;
+  end: Comment;
+}
+
+// Locate the server-rendered <!--type:id-->/<!--/type:id--> comment pair.
+function findCfMarkers(type: string, id: string): CfAnchors | null {
+  if (typeof document === "undefined") return null;
+  const root = document.getElementById("root") ?? document.body;
+  if (!root) return null;
+
+  const open = `${type}:${id}`;
+  const close = `/${type}:${id}`;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+
+  let start: Comment | null = null;
+  let node = walker.nextNode();
+  while (node) {
+    const value = node.nodeValue;
+    if (!start && value === open) {
+      start = node as Comment;
+    } else if (start && value === close) {
+      return { start, end: node as Comment };
+    }
+    node = walker.nextNode();
   }
+  return null;
+}
+
+// Wrap already-serialized inner HTML in a control-flow marker pair for SSR.
+function wrapCfMarkers(type: string, id: string, innerHtml: string): SafeHtml {
+  return new SafeHtml(`<!--${type}:${id}-->${innerHtml}<!--/${type}:${id}-->`);
+}
+
+// Serialize a single rendered child (SafeHtml / primitive / nullish) to HTML.
+function serializeChild(n: unknown): string {
+  if (n instanceof SafeHtml) return (n as SafeHtml).html;
+  if (n === null || n === undefined || n === false) return "";
+  if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
+  return escapeHtml(String(n));
+}
+
+// Normalize an eager-or-thunk child value into a thunk. The compiler emits
+// thunks for <Show>/<Match> children so they can be (re)built lazily as real
+// DOM after hydration; direct/eager callers (tests, hand-written usage) pass a
+// Node and are wrapped transparently.
+function asThunk<T>(value: T | (() => T)): () => T {
+  return typeof value === "function" ? (value as () => T) : () => value;
 }
 
 // ---------------------------------------------------------------------------
@@ -80,65 +128,83 @@ function fireUnmount(node: Node): void {
 
 export interface ShowProps {
   when: Reactive<unknown> | boolean;
-  fallback?: Node;
-  // JSX passes a single Node or an array when multiple children are present.
-  children?: Node | Node[];
+  // Eager Node for direct callers; thunk when emitted by the compiler so the
+  // branch can be (re)built lazily as real DOM after hydration.
+  fallback?: Node | (() => Node);
+  // JSX passes a single Node or an array when multiple children are present;
+  // the compiler wraps them in a thunk for lazy/hydration-safe rebuilding.
+  children?: Node | Node[] | (() => Node | Node[]);
 }
 
 // Normalise ShowProps.children to an array for uniform handling.
-function toNodeArray(children: Node | Node[] | undefined): Node[] {
+function toNodeArray(children: Node | Node[] | undefined | null): Node[] {
   if (!children) return [];
   return Array.isArray(children) ? children : [children];
 }
 
 export function Show({ when, fallback, children }: ShowProps): Node {
+  const childThunk = asThunk(children);
+  const fallbackThunk = fallback != null ? asThunk(fallback) : null;
+
   if (_ssrStringMode) {
+    const id = _nextControlFlowId();
     const val = readValue(when);
-    const nodes = toNodeArray(val ? children : fallback);
-    const html = nodes
-      .map((n) => {
-        if (n instanceof SafeHtml) return (n as SafeHtml).html;
-        if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
-        if (n === null || n === undefined || Boolean(n) === false) return "";
-        return escapeHtml(String(n));
-      })
-      .join("");
-    return new SafeHtml(html) as unknown as Node;
+    const nodes = val
+      ? toNodeArray(childThunk())
+      : fallbackThunk
+        ? toNodeArray(fallbackThunk())
+        : [];
+    const html = nodes.map(serializeChild).join("");
+    return wrapCfMarkers("show", id, html) as unknown as Node;
   }
 
-  const start = document.createComment("show-start");
-  const end = document.createComment("show-end");
+  const id = _nextControlFlowId();
+  const adopted = isHydrating ? findCfMarkers("show", id) : null;
 
-  const frag = document.createDocumentFragment();
-  frag.appendChild(start);
-  frag.appendChild(end);
-
-  const childNodes = toNodeArray(children);
-  // Root element for lifecycle events — the first Element child, if any.
-  const rootEl = childNodes.find((n) => n instanceof Element) ?? null;
+  let start: Comment;
+  let end: Comment;
+  let frag: DocumentFragment | null = null;
+  if (adopted) {
+    start = adopted.start;
+    end = adopted.end;
+  } else {
+    start = document.createComment(`show:${id}`);
+    end = document.createComment(`/show:${id}`);
+    frag = document.createDocumentFragment();
+    frag.appendChild(start);
+    frag.appendChild(end);
+  }
 
   type State = "children" | "fallback" | "none";
   let showing: State = "none";
 
   function showChildren(): void {
-    for (const n of childNodes) insertBefore(end, n);
+    const nodes = toNodeArray(childThunk());
+    const rootEl = nodes.find((n) => n instanceof Element) ?? null;
+    for (const n of nodes) insertBefore(end, n);
     showing = "children";
     if (rootEl) fireMount(rootEl);
   }
 
-  function hideChildren(): void {
-    if (rootEl) fireUnmount(rootEl);
-    clearBetween(start, end);
-    showing = "none";
-  }
-
   function showFallback(): void {
-    if (!fallback) return;
-    insertBefore(end, fallback);
+    if (!fallbackThunk) {
+      showing = "none";
+      return;
+    }
+    insertBefore(end, fallbackThunk());
     showing = "fallback";
   }
 
-  function hideFallback(): void {
+  // Remove whatever is currently between the anchors, firing unmount for the
+  // displayed children subtree first.
+  function clear(): void {
+    if (showing === "children") {
+      let node = start.nextSibling;
+      while (node && node !== end) {
+        if (node instanceof Element) fireUnmount(node);
+        node = node.nextSibling;
+      }
+    }
     clearBetween(start, end);
     showing = "none";
   }
@@ -146,24 +212,34 @@ export function Show({ when, fallback, children }: ShowProps): Node {
   function update(val: unknown): void {
     if (val) {
       if (showing === "children") return;
-      if (showing === "fallback") hideFallback();
+      clear();
       showChildren();
     } else {
-      if (showing === "fallback") return;
-      if (showing === "children") hideChildren();
+      if (showing === "fallback" || (!fallbackThunk && showing === "none")) return;
+      clear();
       showFallback();
     }
   }
 
-  // Render initial state into the fragment (parentNode = the fragment itself).
-  update(readValue(when));
+  const initialVal = readValue(when);
+  if (isHydrating) {
+    // Re-run the shown branch so nested h() collects event/text ids (bound to
+    // the existing server DOM); discard the produced nodes and adopt the
+    // server-rendered region in place.
+    if (initialVal) childThunk();
+    else if (fallbackThunk) fallbackThunk();
+    showing = initialVal ? "children" : fallbackThunk ? "fallback" : "none";
+  } else if (!adopted) {
+    // CSR initial render into the fragment.
+    update(initialVal);
+  }
 
   // Subscribe for future reactive changes.
   if (!isSSR && isReactive(when)) {
     when.subscribe(update);
   }
 
-  return frag;
+  return frag ?? document.createDocumentFragment();
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +253,15 @@ export interface ForProps<T> {
   children: ((item: T, index: number) => Node) | any;
 }
 
+// Normalise an item key to a string so server-adopted keys (read from the
+// data-fast-key attribute, always strings) compare equal to client-derived
+// keys. The compiler wraps reactive keys (key={item.id}) in compute(), so a raw
+// key may be a reactive value — unwrap it before stringifying.
+function nodeKeyString(raw: unknown, fallbackIndex: number): string {
+  const resolved = isReactive(raw) ? (raw as Reactive<unknown>).value : raw;
+  return String(resolved ?? fallbackIndex);
+}
+
 export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
   if (typeof renderFn !== "function") {
     if (_ssrStringMode) return new SafeHtml("") as unknown as Node;
@@ -185,28 +270,31 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
   }
 
   if (_ssrStringMode) {
+    const id = _nextControlFlowId();
     const items = (readValue(each) ?? []) as T[];
-    const html = items
-      .map((item, i) => {
-        const n = renderFn(item, i);
-        if (n instanceof SafeHtml) return (n as SafeHtml).html;
-        if (typeof n === "string" || typeof n === "number") return escapeHtml(String(n));
-        if (n === null || n === undefined || n === false) return "";
-        return escapeHtml(String(n));
-      })
-      .join("");
-    return new SafeHtml(html) as unknown as Node;
+    const html = items.map((item, i) => serializeChild(renderFn(item, i))).join("");
+    return wrapCfMarkers("for", id, html) as unknown as Node;
   }
 
-  const start = document.createComment("for-start");
-  const end = document.createComment("for-end");
+  const id = _nextControlFlowId();
+  const adopted = isHydrating ? findCfMarkers("for", id) : null;
 
-  const frag = document.createDocumentFragment();
-  frag.appendChild(start);
-  frag.appendChild(end);
+  let start: Comment;
+  let end: Comment;
+  let frag: DocumentFragment | null = null;
+  if (adopted) {
+    start = adopted.start;
+    end = adopted.end;
+  } else {
+    start = document.createComment(`for:${id}`);
+    end = document.createComment(`/for:${id}`);
+    frag = document.createDocumentFragment();
+    frag.appendChild(start);
+    frag.appendChild(end);
+  }
 
-  // Map from item key → current DOM node.
-  const nodeMap = new Map<unknown, Node>();
+  // Map from item key (stringified) → current DOM node.
+  const nodeMap = new Map<string, Node>();
 
   function update(items: T[]): void {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
@@ -215,11 +303,11 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
     // Build the ordered list of keys for this update.
     // We render each item to obtain its key, then reuse the cached node if
     // the key already exists — this preserves node identity for unchanged items.
-    const newKeys: unknown[] = [];
+    const newKeys: string[] = [];
 
     for (let i = 0; i < items.length; i++) {
       const tmpNode = renderFn(items[i], i);
-      const key = _getNodeKey(tmpNode) ?? i;
+      const key = nodeKeyString(_getNodeKey(tmpNode), i);
       newKeys.push(key);
 
       if (!nodeMap.has(key)) {
@@ -253,55 +341,93 @@ export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
     }
   }
 
-  update(readValue(each) as T[]);
+  if (adopted) {
+    // Adopt the server-rendered list items in place. Two things must happen:
+    //   1. Invoke renderFn(item, i) for each item IN ORDER so the shared
+    //      reactive-text / event id counters advance exactly as they did during
+    //      SSR — otherwise ids assigned after this <For> (e.g. in the layout)
+    //      shift and bind to the wrong markers. The produced dummy nodes (h()
+    //      does not build DOM while hydrating) are discarded.
+    //   2. Match each item to its live server node positionally and key it by
+    //      data-fast-key, so the first post-hydration mutation reuses the
+    //      adopted nodes rather than re-rendering the whole list.
+    const domNodes: Element[] = [];
+    let node = start.nextSibling;
+    while (node && node !== end) {
+      if (node instanceof Element) domNodes.push(node);
+      node = node.nextSibling;
+    }
+    const items = readValue(each) as T[];
+    for (let i = 0; i < items.length; i++) {
+      renderFn(items[i], i);
+      const el = domNodes[i];
+      if (!el) continue;
+      const key = el.getAttribute("data-fast-key") ?? String(i);
+      nodeMap.set(key, el);
+    }
+  } else {
+    update(readValue(each) as T[]);
+  }
 
   if (!isSSR && isReactive(each)) {
     (each as Reactive<T[]>).subscribe(update);
   }
 
-  return frag;
+  return frag ?? document.createDocumentFragment();
 }
 
 // ---------------------------------------------------------------------------
 // Task 3 — <Switch> and <Match when={}>
 // ---------------------------------------------------------------------------
 
+// A Match descriptor: its condition plus a thunk that builds its children as
+// real DOM (or SafeHtml in SSR string mode) each time the case becomes active.
+interface MatchDescriptor {
+  when: Reactive<unknown> | boolean;
+  childrenThunk: () => Node;
+}
+
 // Match returns a comment node tagged in this registry so Switch can detect it.
-const _matchRegistry = new WeakMap<
-  Comment,
-  { when: Reactive<unknown> | boolean; children: Node }
->();
+const _matchRegistry = new WeakMap<Comment, MatchDescriptor>();
 
 export interface MatchProps {
   when: Reactive<unknown> | boolean;
-  children?: Node;
+  // Eager Node for direct callers; thunk when emitted by the compiler so the
+  // case can be (re)built lazily as real DOM after hydration.
+  children?: Node | (() => Node);
 }
 
 export function Match({ when, children }: MatchProps): Node {
+  const childrenThunk = asThunk<Node>(
+    children ??
+      (_ssrStringMode ? (new SafeHtml("") as unknown as Node) : document.createDocumentFragment()),
+  );
+
   if (_ssrStringMode) {
     // In SSR string mode we use a Comment-shaped sentinel object so the WeakMap
     // key type is satisfied. SafeHtml is cast through Comment only for registry
     // bookkeeping — the actual HTML is produced by Switch, not this anchor.
     const anchor = new SafeHtml("") as unknown as Comment;
-    _matchRegistry.set(anchor, {
-      when,
-      children: children ?? (new SafeHtml("") as unknown as Node),
-    });
+    _matchRegistry.set(anchor, { when, childrenThunk });
     return anchor as unknown as Node;
   }
   // Return a lightweight comment as a descriptor placeholder.
-  // Switch reads back the `when` condition and children from the registry.
+  // Switch reads back the `when` condition and children thunk from the registry.
   const anchor = document.createComment("match");
-  _matchRegistry.set(anchor, {
-    when,
-    // Default to an empty fragment when no children provided (edge case).
-    children: children ?? document.createDocumentFragment(),
-  });
+  _matchRegistry.set(anchor, { when, childrenThunk });
   return anchor;
 }
 
 export interface SwitchProps {
   children?: Node | Node[];
+}
+
+// Resolve the first truthy Match descriptor, or null.
+function firstTruthyMatch(matches: MatchDescriptor[]): MatchDescriptor | null {
+  for (const m of matches) {
+    if (readValue(m.when)) return m;
+  }
+  return null;
 }
 
 export function Switch({ children }: SwitchProps): Node {
@@ -323,27 +449,28 @@ export function Switch({ children }: SwitchProps): Node {
         return entry;
       });
 
-    let matched: Node | null = null;
-    for (const m of matches) {
-      if (readValue(m.when)) {
-        matched = m.children;
-        break;
-      }
-    }
-
-    let html = "";
-    if (matched) {
-      html = matched instanceof SafeHtml ? (matched as SafeHtml).html : escapeHtml(String(matched));
-    }
-    return new SafeHtml(html) as unknown as Node;
+    const id = _nextControlFlowId();
+    const matched = firstTruthyMatch(matches);
+    const html = matched ? serializeChild(matched.childrenThunk()) : "";
+    return wrapCfMarkers("switch", id, html) as unknown as Node;
   }
 
-  const start = document.createComment("switch-start");
-  const end = document.createComment("switch-end");
+  const id = _nextControlFlowId();
+  const adopted = isHydrating ? findCfMarkers("switch", id) : null;
 
-  const frag = document.createDocumentFragment();
-  frag.appendChild(start);
-  frag.appendChild(end);
+  let start: Comment;
+  let end: Comment;
+  let frag: DocumentFragment | null = null;
+  if (adopted) {
+    start = adopted.start;
+    end = adopted.end;
+  } else {
+    start = document.createComment(`switch:${id}`);
+    end = document.createComment(`/switch:${id}`);
+    frag = document.createDocumentFragment();
+    frag.appendChild(start);
+    frag.appendChild(end);
+  }
 
   // Collect Match descriptors from children.
   const childArray: Node[] = children
@@ -357,35 +484,29 @@ export function Switch({ children }: SwitchProps): Node {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- match guarantee
     .map((n) => _matchRegistry.get(n)!);
 
-  let activeChildren: Node | null = null;
+  // Track the active descriptor (not the node) since each activation builds a
+  // fresh subtree via its thunk.
+  let activeMatch: MatchDescriptor | null = null;
 
   function evaluate(): void {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
-    const parent = start.parentNode!;
+    if (!start.parentNode) return;
+    const matched = firstTruthyMatch(matches);
+    if (matched === activeMatch) return;
 
-    // Find the first truthy match.
-    let matched: Node | null = null;
-    for (const m of matches) {
-      if (readValue(m.when)) {
-        matched = m.children;
-        break;
-      }
-    }
-
-    if (matched === activeChildren) return;
-
-    // Remove current content.
     clearBetween(start, end);
-
-    // Insert new content.
-    if (matched) {
-      parent.insertBefore(matched, end);
-    }
-
-    activeChildren = matched;
+    if (matched) insertBefore(end, matched.childrenThunk());
+    activeMatch = matched;
   }
 
-  evaluate();
+  if (isHydrating) {
+    // Re-run the active case so nested h() collects event/text ids (bound to
+    // the existing server DOM); adopt the server-rendered region in place.
+    const matched = firstTruthyMatch(matches);
+    if (matched) matched.childrenThunk();
+    activeMatch = matched;
+  } else if (!adopted) {
+    evaluate();
+  }
 
   // Subscribe to all reactive Match conditions.
   if (!isSSR) {
@@ -396,7 +517,7 @@ export function Switch({ children }: SwitchProps): Node {
     }
   }
 
-  return frag;
+  return frag ?? document.createDocumentFragment();
 }
 
 // ---------------------------------------------------------------------------
@@ -456,48 +577,54 @@ export function conditional(
   renderElse?: () => Node | null,
 ): Node {
   if (_ssrStringMode) {
+    const id = _nextControlFlowId();
     const val = readValue(condition);
     const n = val ? renderThen() : renderElse ? renderElse() : null;
-    if (!n) return new SafeHtml("") as unknown as Node;
-    if (n instanceof SafeHtml) return n as unknown as Node;
-    return new SafeHtml(escapeHtml(String(n))) as unknown as Node;
+    return wrapCfMarkers("if", id, serializeChild(n)) as unknown as Node;
   }
 
-  const anchor = document.createComment("if");
-  const frag = document.createDocumentFragment();
-  frag.appendChild(anchor);
+  const id = _nextControlFlowId();
+  const adopted = isHydrating ? findCfMarkers("if", id) : null;
+
+  let start: Comment;
+  let end: Comment;
+  let frag: DocumentFragment | null = null;
+  if (adopted) {
+    start = adopted.start;
+    end = adopted.end;
+  } else {
+    start = document.createComment(`if:${id}`);
+    end = document.createComment(`/if:${id}`);
+    frag = document.createDocumentFragment();
+    frag.appendChild(start);
+    frag.appendChild(end);
+  }
 
   let current: Node | null = null;
 
+  // Rebuild the active branch as real DOM between the anchors (post-hydration /
+  // CSR reactive update).
   function update(val: unknown): void {
-    // After initial render the anchor is in the real DOM; use its parentNode.
-    const parent = anchor.parentNode;
-    if (!parent) return;
-
-    if (val) {
-      if (current?.parentNode) parent.removeChild(current);
-      current = renderThen();
-      if (current) insertAfter(anchor, current);
-    } else {
-      if (current?.parentNode) parent.removeChild(current);
-      current = renderElse ? renderElse() : null;
-      if (current) insertAfter(anchor, current);
-    }
+    if (!start.parentNode) return;
+    clearBetween(start, end);
+    current = val ? renderThen() : renderElse ? renderElse() : null;
+    if (current) insertBefore(end, current);
   }
 
-  // Initial render — anchor is still in the fragment so parentNode = frag.
   const initialVal = readValue(condition);
-  if (initialVal) {
-    current = renderThen();
-    if (current) frag.appendChild(current);
-  } else if (renderElse) {
-    current = renderElse();
-    if (current) frag.appendChild(current);
+  if (isHydrating) {
+    // Re-run the active branch so nested h() collects event/text ids (bound to
+    // the existing server DOM by hydrateApp); the produced node is discarded.
+    if (initialVal) renderThen();
+    else if (renderElse) renderElse();
+  } else if (!adopted) {
+    current = initialVal ? renderThen() : renderElse ? renderElse() : null;
+    if (current) insertBefore(end, current);
   }
 
   if (!isSSR && isReactive(condition)) {
     condition.subscribe(update);
   }
 
-  return frag;
+  return frag ?? document.createDocumentFragment();
 }

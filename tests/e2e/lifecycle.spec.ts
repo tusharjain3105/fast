@@ -52,11 +52,10 @@ test.describe("SSR → hydrate → SPA lifecycle", () => {
     expect(await page.getByTestId("heading").count()).toBe(1);
   });
 
-  // BLOCKED on Outlet hydration adoption (PRD-32.5): initRouter intercepts the
-  // click and the URL updates without a reload, but hydrateApp discards the
-  // Outlet (collects handlers/text-subs only), so no live Outlet is mounted to
-  // swap the route content on navigation. See memory: event-hydration-gap.
-  test.fixme("clicking a link does SPA navigation (no reload, URL updates, layout persists)", async ({
+  // PRD-32.5: the client Outlet adopts the server-rendered <!--outlet-N-->
+  // anchors during hydration, so navigation swaps the route content in place
+  // while the layout persists.
+  test("clicking a link does SPA navigation (no reload, URL updates, layout persists)", async ({
     page,
   }) => {
     await page.goto("/");

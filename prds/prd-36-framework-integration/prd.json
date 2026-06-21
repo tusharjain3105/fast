@@ -9,7 +9,7 @@
       "Step 4: Click the <a> link — verify SPA navigation occurs (no full page reload, URL updates, new page content appears in Outlet, layout stays mounted)",
       "Step 5: Write an E2E test using a headless browser confirming all four stages: SSR HTML → hydration → interactive → SPA navigation"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 4: Navigate to a different user ID via Fast.url — verify query() re-fetches and displays new user data",
       "Step 5: Write integration tests confirming fine-grained reactivity: one state change = one DOM text node update, verified via mutation observer recording"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

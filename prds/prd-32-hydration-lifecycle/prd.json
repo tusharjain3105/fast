@@ -57,6 +57,6 @@
       "Step 4: Write tests confirming <For> hydration preserves existing list item DOM nodes and subsequent array mutation performs surgical add/remove",
       "Step 5: Write tests confirming <Show> hydration with initially-true condition does not unmount/remount children, and toggling to false after hydration correctly removes them"
     ],
-    "passes": false
+    "passes": true
   }
 ]

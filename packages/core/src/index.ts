@@ -26,7 +26,7 @@ export {
 } from "./dom/events";
 export { _getNodeKey, Fragment, h } from "./dom/h";
 export type { OutletProps } from "./dom/layout-outlet";
-export { Outlet, ProgressBar } from "./dom/layout-outlet";
+export { _renderOutletSSR, Outlet, ProgressBar } from "./dom/layout-outlet";
 export type { LazyProps } from "./dom/lazy-component";
 export { Lazy } from "./dom/lazy-component";
 export type { PortalProps, PortalTargetProps } from "./dom/portal";
@@ -57,6 +57,8 @@ export { channel } from "./reactivity/channel";
 export type { Computed } from "./reactivity/compute";
 export { compute } from "./reactivity/compute";
 export { getActiveEffect, withTracking } from "./reactivity/context";
+export type { DevtoolsHooks, NodeType } from "./reactivity/devtools-hooks";
+export { __fastDevName, _installDevtools } from "./reactivity/devtools-hooks";
 export { _getEventHandlerMap, _nextEventId, _resetEventRegistry, _setSSR } from "./reactivity/env";
 export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivity/form";
 export { bind, form } from "./reactivity/form";

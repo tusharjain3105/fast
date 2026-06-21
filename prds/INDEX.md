@@ -1,6 +1,6 @@
 # PRD Index
 
-Progress: **35 / 45 complete** (+ PRD-32/33 partials; website PRDs 40–44 pending SPECs)
+Progress: **39 / 45 complete** (website PRDs 40–44 pending SPECs)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -31,29 +31,23 @@ Progress: **35 / 45 complete** (+ PRD-32/33 partials; website PRDs 40–44 pendi
 | 25 | [prd-25-api-routes](./prd-25-api-routes/) | API Routes + Dual-Response GET | ✅ Complete |
 | 26 | [prd-26-sse-live](./prd-26-sse-live/) | live() SSE Primitive | ✅ Complete |
 | 27 | [prd-27-websocket](./prd-27-websocket/) | channel() WebSocket Primitive | ✅ Complete |
-| 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core | ⬜ Pending |
+| 28 | [prd-28-studio-core](./prd-28-studio-core/) | Fast Studio Core (Tier 1 MVP) | ✅ Complete |
 | 29 | [prd-29-studio-advanced](./prd-29-studio-advanced/) | Fast Studio Advanced | ⬜ Pending |
 | 30 | [prd-30-studio-database](./prd-30-studio-database/) | Fast Studio Database | ⬜ Pending |
 | 31 | [prd-31-example-project](./prd-31-example-project/) | Example Project | ✅ Complete |
-| 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | 🟡 32.1-4 done, 32.5 deferred |
-| 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | 🟡 33.1-3,5 done; 33.4 nav-fetch integ deferred |
+| 32 | [prd-32-hydration-lifecycle](./prd-32-hydration-lifecycle/) | Hydration Lifecycle | ✅ Complete |
+| 33 | [prd-33-client-bootstrap](./prd-33-client-bootstrap/) | Client Bootstrap | ✅ Complete |
 | 34 | [prd-34-dev-server](./prd-34-dev-server/) | Dev Server | ✅ Complete |
 | 35 | [prd-35-build-pipeline](./prd-35-build-pipeline/) | Build Pipeline | ✅ Complete |
-| 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | 🟡 36.2,4,5 done; 36.1,3 partial (SPA route-swap → PRD-32.5) |
+| 36 | [prd-36-framework-integration](./prd-36-framework-integration/) | Framework Integration | ✅ Complete |
 | 37 | [prd-37-style-string-prop](./prd-37-style-string-prop/) | String-based `style` Prop Support | ✅ Complete |
 | 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ✅ Complete |
 | 45 | [prd-45-oxc-migration](./prd-45-oxc-migration/) | Biome → oxc Migration | ✅ Complete |
 
 ## In-Progress (0)
 
-## Pending (8)
+## Pending (2)
 
 ### With SPEC.md (all pending now have SPEC + prd.json)
-- **28** — Fast Studio Core
-- **29** — Fast Studio Advanced
-- **30** — Fast Studio Database
-- **32** — Hydration Lifecycle *(partially landed: client-runtime hydration pipeline)*
-- **33** — Client Bootstrap
-- **34** — Dev Server *(partially landed: dev bundling + SSR in CLI)*
-- **35** — Build Pipeline
-- **36** — Framework Integration
+- **29** — Fast Studio Advanced (Reactivity Graph — needs core-engine instrumentation + browser→Studio bridge)
+- **30** — Fast Studio Database (largely wraps existing `db:studio` / `cli/src/db.ts`)

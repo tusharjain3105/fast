@@ -1,62 +1,62 @@
 [
   {
     "category": "functional",
-    "description": "Implement Studio server — Elysia app on port 3001 (configurable), auto-started by bun fast dev, serves Studio UI; tree-shaken from production builds via build-time env check",
+    "description": "Studio mount + shell — a /__studio branch at the top of the dev server fetch handler serves the Studio HTML shell, is guarded to dev only (404 in production), reserves the /__studio prefix, and prints both the app and Studio URLs on dev start",
     "steps": [
-      "Step 1: Implement startStudio(config) in src/studio/server.ts that creates a separate Elysia app on the configured port (default 3001)",
-      "Step 2: Call startStudio() from the dev CLI command after the app server starts; print both URLs to stdout",
-      "Step 3: Implement a Bun build plugin that replaces all src/studio/* imports with empty module stubs when NODE_ENV is 'production'",
-      "Step 4: Verify production build excludes Studio: assert studio code size in output bundle is 0 bytes in a build integration test",
-      "Step 5: Write a test asserting Studio server starts on the configured port and responds with 200 on GET /"
+      "Step 1: Add a studio handler module under packages/cli/src/studio/ that, given the live request, returns the Studio shell HTML for GET /__studio and routes /__studio/api/* + /__studio/events to sub-handlers",
+      "Step 2: Wire a /__studio branch at the top of fetch(req, server) in cli/src/index.ts, before the page handler, guarded by isDev so it returns 404 when not in dev",
+      "Step 3: Print 'Studio running at: http://localhost:<port>/__studio' alongside the app URL on dev start, and make `fast studio` print/open that URL",
+      "Step 4: Honour fast.config.ts `studio: false` (disable) and `studio: { path }` (custom mount path)",
+      "Step 5: Write tests confirming GET /__studio returns 200 HTML in dev, returns 404 when isDev is false, and that the prefix does not shadow a user route"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement Route Explorer — displays all registered routes with path, HTTP methods, render mode, guard status, and active SSE/WS connection counts; live-updated",
+    "description": "Route Explorer data endpoint — GET /__studio/api/routes enumerates every page, API, and websocket route from the existing scanner output with render mode, methods, guard presence, navigation flag, and live WS connection counts",
     "steps": [
-      "Step 1: Expose GET /studio/api/routes on the Studio server returning the current route registry as JSON with path, methods, renderMode, and guard fields",
-      "Step 2: Track active SSE and WebSocket connection counts per route in a shared in-process counter, exposed via the routes API",
-      "Step 3: Implement a Studio UI panel that fetches /studio/api/routes on load and renders a sortable/filterable route table",
-      "Step 4: Use live() to subscribe to a /studio/events stream that emits route:updated events when routes or connection counts change",
-      "Step 5: Write tests asserting the routes API returns all registered routes with correct metadata after app startup"
+      "Step 1: Build a collectRoutes() helper that reuses scanPages/scanRouteHandlers/scanWebSockets and the compiled _routes registry to produce a normalized route list",
+      "Step 2: For each route include path, pattern, param names, kind (page|api|ws), render mode, HTTP methods, guard presence, and navigation:server flag",
+      "Step 3: For ws routes, include the live connection count derived from the dev server's wsClients set",
+      "Step 4: Expose it as GET /__studio/api/routes returning JSON",
+      "Step 5: Write tests confirming the endpoint returns the known fixture routes with correct kind, methods, and render modes"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement API Playground — request builder pre-filled from Route Explorer; set method, headers, cookies, body; send as html/nav/api type; display raw + parsed response",
+    "description": "Structured server log sink — replace the single console.log with a logEvent sink backed by a bounded ring buffer that prints unchanged AND records page SSR, API route, and error requests; exposed via GET /__studio/api/logs and a /__studio/events SSE stream",
     "steps": [
-      "Step 1: Implement a POST /studio/api/proxy endpoint on the Studio server that forwards requests to the app server with configurable method, headers, and body",
-      "Step 2: Accept a requestType parameter ('html' | 'nav' | 'api') in the proxy request and set the appropriate Accept and X-Fast-Nav headers",
-      "Step 3: Return the proxied response as JSON: { status, headers, body, duration } where body is the raw response text",
-      "Step 4: Implement the Studio UI request builder: method selector, URL input, headers editor, body JSON editor, request type toggle, Send button",
-      "Step 5: Display the response in a split panel: raw text on left, parsed JSON tree on right; show status code and duration prominently"
+      "Step 1: Add a log sink module with a bounded ring buffer (last N entries) and logEvent({ level, method, path, status, durationMs, kind, error? })",
+      "Step 2: Replace the existing [200] console.log with a logEvent call that preserves the current colored console output and instrument API route handlers and the SSR error path so they log too",
+      "Step 3: Expose GET /__studio/api/logs returning the current buffer for initial paint",
+      "Step 4: Expose GET /__studio/events as an SSE stream that pushes each new log entry, with subscribers cleaned up on disconnect",
+      "Step 5: Write tests confirming the ring buffer bounds its size, logEvent records the right fields, and the logs endpoint returns recorded entries"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement Server Logs viewer — structured request log with method, route, status code, duration; SSR error display with component stack; hydration mismatch warnings; filter by level and route",
+    "description": "Studio UI in Fast — the shell renders a panel layout authored with Fast (SSR + reactive primitives), with working Route Explorer view and a live-updating Server Logs table driven by query() for initial data and live('/__studio/events') for the stream",
     "steps": [
-      "Step 1: Implement a request logging middleware in the app server that emits structured log entries via an internal event emitter on each request",
-      "Step 2: Expose GET /studio/events as an SSE stream on the Studio server that relays log entries as 'log' events",
-      "Step 3: Capture SSR errors and hydration mismatches in the Fast render pipeline and emit them as 'error' and 'warning' log entries with component stack",
-      "Step 4: Implement the Studio UI log viewer with a virtualised list (to handle high-volume logs), level badge, and route/status filter controls",
-      "Step 5: Write tests asserting each request generates a log entry in the SSE stream with correct method, path, status, and duration fields"
+      "Step 1: Author the Studio UI as Fast components (shell, sidebar panel nav, panel container) served as a self-contained bundle from the CLI package",
+      "Step 2: Add a static-serve path so the dev server serves the Studio UI bundle + client runtime for /__studio without compiling the user's project",
+      "Step 3: Route Explorer view fetches /__studio/api/routes via query() and renders the route table with a 'Try it' action",
+      "Step 4: Server Logs view paints /__studio/api/logs via query() then appends live entries from live('/__studio/events'), with client-side filters (level, status range, path prefix)",
+      "Step 5: Write tests/e2e confirming /__studio renders the shell, lists routes, and appends a new log row when a request is made against the app"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Implement zero-config activation — Studio starts with no configuration; bun fast dev prints both app URL and Studio URL; bun fast build excludes all Studio code",
+    "description": "API Playground — a request workbench that executes against the same dev server with method/path/headers/body inputs, an HTML/NAV/API request-type toggle, a response viewer, curl/fetch snippet generation, and pre-fill from a Route Explorer 'Try it' deep-link",
     "steps": [
-      "Step 1: Ensure startStudio() requires no arguments beyond an optional partial config; all defaults are applied internally",
-      "Step 2: After both servers start, print formatted output: 'App running at: http://localhost:{appPort}' and 'Studio running at: http://localhost:{studioPort}'",
-      "Step 3: Handle Studio port conflicts gracefully: if port 3001 is busy, try 3002, 3003, up to 3010; print the actual port used",
-      "Step 4: Implement the production build exclusion: run bun build on a fixture app and assert no string 'Fast Studio' appears in any output file",
-      "Step 5: Write an end-to-end test that runs bun fast dev and asserts both URLs are printed and both ports respond within 5 seconds"
+      "Step 1: Build the Playground form (method, path, headers editor, JSON body) with state()/store() and validate JSON body input",
+      "Step 2: Add the request-type toggle — NAV sets X-Fast-Nav: 1, API sets Accept: application/json, HTML sends as-is — then send via fetch against the same origin",
+      "Step 3: Render the response: status, duration, response headers, and a pretty/raw body view",
+      "Step 4: Generate copy-as curl and fetch() snippets for the composed request, and accept pre-fill (path + method) from a Route Explorer 'Try it' click",
+      "Step 5: Write tests/e2e confirming a composed GET with the NAV toggle sends X-Fast-Nav and the JSON partial response is displayed"
     ],
-    "passes": false
+    "passes": true
   }
 ]

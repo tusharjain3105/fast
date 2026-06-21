@@ -1,5 +1,6 @@
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect } from "./context";
+import { getActiveEffect, getActiveOwnerId } from "./context";
+import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 
 export interface State<T> {
@@ -25,6 +26,16 @@ export function state<T>(initial: T): State<T> {
   // External subscribers registered via .subscribe() — receive the new value.
   const subscribers = new Set<(value: T) => void>();
 
+  // Devtools: register this node so the reactivity graph can enumerate it. Id is
+  // allocated only when devtools is enabled (one null check; zero cost otherwise).
+  const __devId = getDevtoolsHooks() ? nextDevId("state") : "";
+  getDevtoolsHooks()?.register({
+    id: __devId,
+    type: "state",
+    name: takePendingName(),
+    peek: () => _value,
+  });
+
   // Stable notify reference — used as the batch queue key so multiple writes
   // inside a batch deduplicate to a single notification.
   //
@@ -41,6 +52,8 @@ export function state<T>(initial: T): State<T> {
     Array.from(subscribers).forEach((s) => {
       s(_value);
     });
+    // Devtools observer — runs after all real notification work; never alters it.
+    getDevtoolsHooks()?.recordChange(__devId);
   }
 
   return {
@@ -50,6 +63,12 @@ export function state<T>(initial: T): State<T> {
         const effect = getActiveEffect();
         if (effect !== null) {
           effects.add(effect);
+        }
+        // Devtools: record an edge from this state to the consuming node.
+        const hooks = getDevtoolsHooks();
+        if (hooks) {
+          const ownerId = getActiveOwnerId();
+          if (ownerId) hooks.recordEdge(__devId, ownerId);
         }
       }
       return _value;

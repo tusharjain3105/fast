@@ -5,20 +5,38 @@ type Effect = () => void;
 
 let activeEffect: Effect | null = null;
 
+// Devtools-only: the id of the node (compute/query) that owns the active effect.
+// Lets a signal read identify WHICH logical node depends on it, so the devtools
+// graph can record a producer→consumer edge. Null when no owner / devtools off.
+let activeOwnerId: string | null = null;
+
 // Run fn inside a tracking scope. Any state() reads inside fn will register
 // effect as a subscriber. Restores the previous active effect on exit so
-// nested withTracking() calls are fully isolated.
-export function withTracking<T>(effect: Effect | null, fn: () => T): T {
-  const previous = activeEffect;
+// nested withTracking() calls are fully isolated. `ownerId` (devtools-only)
+// tags the active effect with its owning node id.
+export function withTracking<T>(
+  effect: Effect | null,
+  fn: () => T,
+  ownerId: string | null = null,
+): T {
+  const previousEffect = activeEffect;
+  const previousOwner = activeOwnerId;
   activeEffect = effect;
+  activeOwnerId = ownerId;
   try {
     return fn();
   } finally {
-    activeEffect = previous;
+    activeEffect = previousEffect;
+    activeOwnerId = previousOwner;
   }
 }
 
 // Called by state() getter to retrieve the currently active effect, if any.
 export function getActiveEffect(): Effect | null {
   return activeEffect;
+}
+
+// Devtools-only: the owning node id of the active effect, if any.
+export function getActiveOwnerId(): string | null {
+  return activeOwnerId;
 }

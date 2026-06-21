@@ -13,14 +13,18 @@ export { Fragment };
 type Props = Record<string, unknown> & { children?: unknown };
 type Tag = string | ((props: Record<string, unknown>) => Node);
 
-// jsx — used by TS for elements with zero or one child
-export function jsx(type: Tag, { children, ...props }: Props): Node {
+// jsx — used by TS for elements with zero or one child. The automatic runtime
+// passes `key` as a separate 3rd argument (not in props); forward it into props
+// so h() can record it (<For> keyed reconciliation + data-fast-key for hydration).
+export function jsx(type: Tag, { children, ...props }: Props, key?: unknown): Node {
+  if (key !== undefined) (props as Record<string, unknown>).key = key;
   if (children === undefined) return h(type, props as Record<string, unknown>);
   return h(type, props as Record<string, unknown>, children as never);
 }
 
 // jsxs — used by TS for elements with multiple children (children is an array)
-export function jsxs(type: Tag, { children, ...props }: Props): Node {
+export function jsxs(type: Tag, { children, ...props }: Props, key?: unknown): Node {
+  if (key !== undefined) (props as Record<string, unknown>).key = key;
   const kids = Array.isArray(children) ? children : [children];
   return h(type, props as Record<string, unknown>, ...(kids as never[]));
 }

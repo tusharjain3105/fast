@@ -1,5 +1,11 @@
 import { queueNotification } from "./batch";
 import { withTracking } from "./context";
+import {
+  getDevtoolsHooks,
+  nextDevId,
+  takePendingName,
+  withDevtoolsSuppressed,
+} from "./devtools-hooks";
 import { isSSR } from "./env";
 import type { State } from "./state";
 import { state } from "./state";
@@ -24,10 +30,20 @@ export interface QueryResult<T> {
 // On the server the getter runs immediately and exposes a _ssrPromise that the
 // CLI can await to ensure data is populated before renderToString executes.
 export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResult<T> {
-  const _data = state<T | null>(null);
-  const _loading = state<boolean>(true);
-  const _error = state<Error | null>(null);
-  const _status = state<QueryStatus>("loading");
+  // Internal state signals are suppressed from the devtools graph — query() is a
+  // single node, not four. The query node itself is registered below.
+  const _data = withDevtoolsSuppressed(() => state<T | null>(null));
+  const _loading = withDevtoolsSuppressed(() => state<boolean>(true));
+  const _error = withDevtoolsSuppressed(() => state<Error | null>(null));
+  const _status = withDevtoolsSuppressed(() => state<QueryStatus>("loading"));
+
+  const __devId = getDevtoolsHooks() ? nextDevId("query") : "";
+  getDevtoolsHooks()?.register({
+    id: __devId,
+    type: "query",
+    name: takePendingName(),
+    peek: () => _data.peek(),
+  });
 
   // SSR: kick off the fetch now and expose the promise so callers can await it.
   let _ssrPromise: Promise<void> | null = null;
@@ -70,9 +86,16 @@ export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResu
       if (_runId === currentRunId) queueNotification(_run);
     };
 
-    withTracking(scopedEffect, () => {
-      promise = getter(signal);
-    });
+    // Devtools: dependency set is rebuilt each run; ownerId attributes the deps
+    // read inside getter to this query node.
+    getDevtoolsHooks()?.clearEdges(__devId);
+    withTracking(
+      scopedEffect,
+      () => {
+        promise = getter(signal);
+      },
+      __devId,
+    );
 
     promise
       .then((result) => {
@@ -81,6 +104,7 @@ export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResu
         _loading.value = false;
         _error.value = null;
         _status.value = "success";
+        getDevtoolsHooks()?.recordChange(__devId);
       })
       .catch((err: unknown) => {
         if (signal.aborted) return;
@@ -89,6 +113,7 @@ export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResu
         _error.value = err instanceof Error ? err : new Error(String(err));
         _loading.value = false;
         _status.value = "error";
+        getDevtoolsHooks()?.recordChange(__devId);
       });
   }
 

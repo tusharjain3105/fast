@@ -28,6 +28,18 @@ let _ssrIdCounter = 0;
 const _ssrRegistry: Record<string, unknown> = {};
 const _hydrationRegistry: Record<string, unknown> = {};
 
+// Per-render counter for control-flow region markers (<Show>, <For>, <Switch>,
+// conditional()). SSR emits <!--type:cfN-->…<!--/type:cfN--> anchor pairs; the
+// client re-runs the same component tree in identical order during hydration,
+// so the counter stays aligned and each component finds its own marker pair.
+// Separate from _ssrIdCounter so control-flow ids never collide with reactive
+// text ids ("cN").
+let _cfIdCounter = 0;
+
+export function _nextControlFlowId(): string {
+  return `cf${_cfIdCounter++}`;
+}
+
 export function _nextSSRId(value: unknown): string {
   const id = `c${_ssrIdCounter++}`;
   if (isSSR) {
@@ -60,6 +72,7 @@ export function _setHydrationData(data: Record<string, unknown>): void {
 
 export function _resetSSRRegistry(): void {
   _ssrIdCounter = 0;
+  _cfIdCounter = 0;
   for (const k in _ssrRegistry) delete _ssrRegistry[k];
   // Note: we do NOT reset _hydrationRegistry here because it's populated once
   // at the start of hydration and must persist until all components have run.

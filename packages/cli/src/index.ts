@@ -556,6 +556,113 @@ ${ERROR_OVERLAY_SCRIPT}`
       10,
     );
 
+    // --- Fast Studio (dev-only dashboard, mounted same-origin) ---
+    const { createStudioHandler, resolveStudioConfig } = await import("./studio");
+    const { createLogBuffer } = await import("./studio/logs");
+    // Best-effort load of fast.config.ts to read its `studio` field; absence is fine.
+    let studioConfigInput: unknown;
+    const fastConfigPath = pathResolve(projectPath, "fast.config.ts");
+    if (existsSync(fastConfigPath)) {
+      try {
+        const cfgMod = await import(`${fastConfigPath}?update=${Date.now()}`);
+        studioConfigInput = (cfgMod.default as Record<string, unknown> | undefined)?.studio;
+      } catch (e) {
+        console.warn(kleur.yellow(`[studio] Failed to load fast.config.ts: ${e}`));
+      }
+    }
+    const studioCfg = resolveStudioConfig(
+      studioConfigInput as boolean | { path?: string } | undefined,
+      isDev,
+    );
+    // Structured request-log buffer feeding the Studio Server Logs panel.
+    const studioLogs = studioCfg.enabled ? createLogBuffer() : null;
+
+    // Compile + serve a Studio UI client module from the CLI package. Studio UI files
+    // import only bare @fast/core specifiers (resolved by the shell's import map), so
+    // we run the Fast compiler + browser transpile + import re-injection — no
+    // relative-path remapping needed. Directory-confined to prevent traversal.
+    const studioUiDir = join(monoRoot, "packages", "cli", "src", "studio", "ui");
+    const serveStudioClientAsset = async (assetPath: string): Promise<Response | undefined> => {
+      const resolved = pathResolve(studioUiDir, assetPath);
+      if (!resolved.startsWith(studioUiDir)) return undefined;
+      const file = Bun.file(resolved);
+      if (!(await file.exists())) return undefined;
+      try {
+        const { injectFastImports } = await import("./studio/compile");
+        let source = await file.text();
+        if (resolved.endsWith(".tsx")) {
+          const { transform: compilerTransform } = await import(join(pkgCompilerDir, "src/index"));
+          source = compilerTransform(resolved, source).code;
+        }
+        const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
+        const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(source);
+        return new Response(injectFastImports(js), {
+          headers: { "Content-Type": "application/javascript" },
+        });
+      } catch (e) {
+        console.error(kleur.red(`[studio] Failed to compile ${assetPath}: ${e}`));
+        return new Response(`/* studio compile error: ${e} */`, {
+          status: 500,
+          headers: { "Content-Type": "application/javascript" },
+        });
+      }
+    };
+
+    const studioHandler = createStudioHandler({
+      enabled: studioCfg.enabled,
+      mountPath: studioCfg.mountPath,
+      logBuffer: studioLogs ?? undefined,
+      serveClientAsset: studioCfg.enabled ? serveStudioClientAsset : undefined,
+      getRoutes: studioCfg.enabled
+        ? async () => {
+            const { collectRoutes } = await import("./studio/routes");
+            const { scanRouteHandlers } = await import("../../core/src/router/scanner");
+            const pages = routes.map((r) => ({ path: r.path, filePath: r.filePath }));
+            const apiHandlers = await scanRouteHandlers(pagesDir).catch(() => []);
+
+            // Tally live user-WS connections per route path from the shared set.
+            const wsConnectionCounts: Record<string, number> = {};
+            for (const ws of wsClients) {
+              if ("isUserWS" in ws.data && ws.data.isUserWS) {
+                wsConnectionCounts[ws.data.path] = (wsConnectionCounts[ws.data.path] ?? 0) + 1;
+              }
+            }
+
+            // Best-effort: import each page module to read its metadata exports.
+            // A failed import just falls back to defaults — Studio never breaks.
+            const pageMeta: Record<
+              string,
+              {
+                renderMode?: import("../../core/src/router/routes").RenderMode;
+                navigation?: string;
+                hasGuard?: boolean;
+              }
+            > = {};
+            await Promise.all(
+              pages.map(async (p) => {
+                try {
+                  const mod = (await import(`${p.filePath}?update=${Date.now()}`)) as Record<
+                    string,
+                    unknown
+                  >;
+                  pageMeta[p.filePath] = {
+                    renderMode: mod.renderMode as
+                      | import("../../core/src/router/routes").RenderMode
+                      | undefined,
+                    navigation: mod.navigation as string | undefined,
+                    hasGuard: typeof mod.guard === "function",
+                  };
+                } catch {
+                  /* leave defaults */
+                }
+              }),
+            );
+
+            return collectRoutes({ pages, apiHandlers, wsRoutes, wsConnectionCounts, pageMeta });
+          }
+        : undefined,
+    });
+
     // Cache for static-mode pages. Keyed by route pathname.
     // Cleared on every HMR event so edits always produce fresh HTML.
     const _staticCache = new Map<string, string>();
@@ -565,6 +672,11 @@ ${ERROR_OVERLAY_SCRIPT}`
       port,
       async fetch(req, server) {
         const url = new URL(req.url);
+
+        // Fast Studio — same-origin dashboard. Handled before app routing so the
+        // reserved /__studio prefix can never be shadowed by a user route.
+        const studioRes = studioHandler(req);
+        if (studioRes) return studioRes;
 
         // Check if it's a scanned WebSocket route
         const wsRoute = wsRoutes.find((r) => r.path === url.pathname);
@@ -588,14 +700,35 @@ ${ERROR_OVERLAY_SCRIPT}`
         // --- API Middleware Hook ---
         const apiPath = pathResolve(projectPath, "pages/api.ts");
         if (existsSync(apiPath)) {
+          const tApiStart = performance.now();
           try {
             const apiMod = await import(`${apiPath}?update=${Date.now()}`);
             if (apiMod.default && typeof apiMod.default === "function") {
               const res = await apiMod.default(req, server);
-              if (res instanceof Response) return res;
+              if (res instanceof Response) {
+                const { levelForStatus } = await import("./studio/logs");
+                studioLogs?.record({
+                  level: levelForStatus(res.status),
+                  method: req.method,
+                  path: url.pathname,
+                  status: res.status,
+                  durationMs: Math.round(performance.now() - tApiStart),
+                  kind: "api",
+                });
+                return res;
+              }
             }
           } catch (e) {
             console.error(kleur.red(`[api] Error in pages/api.ts: ${e}`));
+            studioLogs?.record({
+              level: "error",
+              method: req.method,
+              path: url.pathname,
+              status: 500,
+              durationMs: Math.round(performance.now() - tApiStart),
+              kind: "api",
+              error: e instanceof Error ? e.message : String(e),
+            });
           }
         }
 
@@ -674,6 +807,15 @@ ${ERROR_OVERLAY_SCRIPT}`
           if (jsxMatch && !result.includes("import { jsxDEV")) {
             const fnName = jsxMatch[1];
             result = `import { jsxDEV as ${fnName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
+          }
+
+          // Likewise inject the Fragment binding when the transpiler emitted a
+          // mangled Fragment_* reference (e.g. from <> … </> in compiler-thunked
+          // <Show>/<Match> children) — browser target does not generate its import.
+          const fragMatch = result.match(/\b(Fragment_[a-z0-9]+)\b/);
+          if (fragMatch && !result.includes("import { Fragment")) {
+            const fragName = fragMatch[1];
+            result = `import { Fragment as ${fragName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
           }
 
           // Auto-inject compiler-generated symbol imports (compute, registerEvent, etc.)
@@ -922,7 +1064,9 @@ export default undefined;
                     const { transform: compilerTransform } = await import(
                       join(pkgCompilerDir, "src/index")
                     );
-                    const { code } = compilerTransform(resolved, source);
+                    const { code } = compilerTransform(resolved, source, {
+                      devtools: studioCfg.enabled,
+                    });
                     source = code;
                   } catch {
                     // Fall through to raw transpilation if compiler fails
@@ -970,7 +1114,9 @@ export default undefined;
                       const { transform: compilerTransform } = await import(
                         join(pkgCompilerDir, "src/index")
                       );
-                      const { code } = compilerTransform(filePath, source);
+                      const { code } = compilerTransform(filePath, source, {
+                        devtools: studioCfg.enabled,
+                      });
                       source = code;
                     } catch {
                       // Fall through to raw transpilation
@@ -1003,8 +1149,8 @@ export default undefined;
         const route = match?.route as LoadableRoute | undefined;
 
         if (route) {
+          const tTotalStart = performance.now();
           try {
-            const tTotalStart = performance.now();
             let tCompile = 0;
 
             // SSR: render the Layout wrapping the matched Page
@@ -1078,6 +1224,55 @@ export default undefined;
             const revalidate = metaModule.revalidate || 60;
 
             const routeParams = match?.params || {};
+
+            // PRD-33.4: server-driven navigation. A Fast nav request
+            // (X-Fast-Nav: 1) to a route that opted in (navigation === "server")
+            // receives a JSON partial — the page rendered WITHOUT its layout,
+            // plus the resolved title and hydration state. The client swaps it
+            // into the Outlet, keeping the layout (and its state) mounted.
+            if (req.headers.get("x-fast-nav") === "1" && metaModule.navigation === "server") {
+              const Page = metaModule.default;
+              if (Page) {
+                // Await module-level query() promises so server data is ready.
+                const navPromises: Promise<void>[] = [];
+                for (const key of Object.keys(metaModule)) {
+                  const val = metaModule[key];
+                  if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
+                    navPromises.push(val._ssrPromise);
+                  }
+                }
+                if (navPromises.length > 0) await Promise.allSettled(navPromises);
+
+                const { renderToString } = await import("../../core/src/ssr/render");
+                const navStyles = new Set<string>();
+                const full = await renderToString(() => Page(routeParams), { styles: navStyles });
+
+                // Split the appended <script id="fast-state"> from the markup.
+                let navState: Record<string, unknown> = {};
+                const stateMatch = full.match(
+                  /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
+                );
+                if (stateMatch) {
+                  try {
+                    navState = JSON.parse(stateMatch[1]);
+                  } catch {
+                    navState = {};
+                  }
+                }
+                const partialHtml = full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+
+                const titleExport = metaModule.title;
+                const title =
+                  typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
+
+                return Response.json({
+                  html: partialHtml,
+                  head: title ? { title } : {},
+                  state: navState,
+                });
+              }
+            }
+
             const renderFactory = async () => {
               const tCompStart = performance.now();
               const module = route.load
@@ -1115,10 +1310,15 @@ export default undefined;
               }
               tCompile += performance.now() - tCompStart;
 
-              if (Layout) {
-                return Layout({ children: Page(routeParams) });
-              }
-              return Page(routeParams);
+              // Render through the Outlet's SSR helper so the server HTML
+              // carries <!--outlet-N-start/end--> anchors. The client Outlet
+              // adopts these during hydration to enable SPA route-swapping.
+              const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+              return _renderOutletSSR({
+                layouts: Layout ? [Layout as (props: { children: unknown }) => Node] : [],
+                page: Page as (props: Record<string, unknown>) => Node,
+                params: routeParams,
+              });
             };
 
             const collectedStyles = new Set<string>();
@@ -1144,9 +1344,11 @@ export default undefined;
               if (!isDev) {
                 relPath = relPath.replace(/\.tsx?$/, ".js");
               }
-              routeImports.push(`import Route${i} from "/${relPath}";`);
+              // Namespace import so the client can read the page's `navigation`
+              // export (PRD-33.4 opt-in) alongside its default export.
+              routeImports.push(`import * as Route${i} from "/${relPath}";`);
               routeEntries.push(
-                `{ path: "${r.path}", page: Route${i}${hasLayout ? ", layout: Layout" : ""} }`,
+                `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: Route${i}.navigation === "server" }`,
               );
             }
 
@@ -1299,19 +1501,36 @@ ${prodCssLinks}    <style>
 
             const tTotal = performance.now() - tTotalStart;
             console.log(
-              kleur.dim(`[200] GET ${url.pathname} — `) +
+              kleur.dim(`[200] ${req.method} ${url.pathname} — `) +
                 kleur.cyan(`Compile: ${Math.round(tCompile)}ms`) +
                 kleur.dim(" | ") +
                 kleur.magenta(`SSR: ${Math.round(tSsr)}ms`) +
                 kleur.dim(" | ") +
                 kleur.green(`Total: ${Math.round(tTotal)}ms`),
             );
+            studioLogs?.record({
+              level: "info",
+              method: req.method,
+              path: url.pathname,
+              status: 200,
+              durationMs: Math.round(tTotal),
+              kind: "page",
+            });
 
             return new Response(html, {
               headers: { "Content-Type": "text/html" },
             });
           } catch (err) {
             console.error(err);
+            studioLogs?.record({
+              level: "error",
+              method: req.method,
+              path: url.pathname,
+              status: 500,
+              durationMs: Math.round(performance.now() - tTotalStart),
+              kind: "error",
+              error: err instanceof Error ? err.message : String(err),
+            });
             // Dev: return a styled error page with message + source-mapped stack.
             // Production: a terse 500 (no internals leaked).
             const body = isDev ? renderErrorPage(err) : "Internal Server Error";
@@ -1426,6 +1645,11 @@ ${prodCssLinks}    <style>
 
     console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
     if (isDev) {
+      if (studioCfg.enabled) {
+        console.log(
+          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
+        );
+      }
       console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
     }
     console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
@@ -1896,9 +2120,27 @@ console.log("[binary] argv spoofed");
     console.log("  db:seed      Run db/seed.ts (--reset to clear first)");
     console.log("  db:studio    Launch DB Studio UI (--port to set port)\n");
     break;
-  case "studio":
-    console.log(kleur.cyan("🎨 Opening Fast Studio..."));
+  case "studio": {
+    // Studio is served by the dev server at /__studio; this just points there.
+    const studioPort = (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000";
+    const studioUrl = `http://localhost:${studioPort}/__studio`;
+    console.log(kleur.cyan(`🎨 Fast Studio: ${studioUrl}`));
+    console.log(
+      kleur.dim("   (Studio runs inside `fast dev` — start the dev server if it isn't running.)"),
+    );
+    try {
+      const opener =
+        process.platform === "darwin"
+          ? "open"
+          : process.platform === "win32"
+            ? "start"
+            : "xdg-open";
+      Bun.spawn([opener, studioUrl], { stdout: "ignore", stderr: "ignore" });
+    } catch {
+      /* best-effort browser open */
+    }
     break;
+  }
   default:
     console.log(kleur.red(`Unknown command: ${command}`));
     process.exit(1);

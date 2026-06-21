@@ -656,7 +656,17 @@ function extractEventAttributes(
 //     {items.length}              — no .value, not reactive, not wrapped
 //     {compute(() => ...)}        — already wrapped, skipped
 //     {<Show/>}                   — control flow component, not wrapped
-export function transform(filename: string, source: string): TransformResult {
+export interface TransformOptions {
+  // Dev-only: inject reactivity-node names for Fast Studio's Reactivity Graph.
+  // Never enabled for production builds (zero runtime cost there).
+  devtools?: boolean;
+}
+
+export function transform(
+  filename: string,
+  source: string,
+  options: TransformOptions = {},
+): TransformResult {
   // Pre-process numeric modifiers: :300 -> _300.
   // oxc-parser (standard JSX) does not allow numeric modifiers after a colon.
   // Replacing with underscore keeps string length identical, so AST offsets
@@ -680,6 +690,33 @@ export function transform(filename: string, source: string): TransformResult {
   const s = new MagicString(source);
   let hasComputeWraps = false;
   let hasEventRouting = false;
+  let hasDevNames = false;
+
+  // Pass 0 (dev-only) — devtools naming. Wrap each `const X = state|store|compute|
+  // query(...)` init so the variable name is recorded immediately before the creator
+  // runs: `const X = (__fastDevName("X"), creator(...))`. The comma operator guarantees
+  // the name is set BEFORE the creator registers its node. Never emitted in production.
+  if (options.devtools) {
+    const REACTIVE_CREATORS = new Set(["state", "store", "compute", "query"]);
+    const namingVisitor = new Visitor({
+      VariableDeclarator(node: VariableDeclarator) {
+        if (
+          node.id?.type === "Identifier" &&
+          node.init?.type === "CallExpression" &&
+          (node.init as CallExpression).callee?.type === "Identifier"
+        ) {
+          const calleeName = ((node.init as CallExpression).callee as IdentifierReference).name;
+          if (!REACTIVE_CREATORS.has(calleeName)) return;
+          const varName = (node.id as BindingIdentifier).name;
+          const init = node.init as CallExpression;
+          s.prependLeft(init.start as number, `(__fastDevName(${JSON.stringify(varName)}), `);
+          s.appendRight(init.end as number, ")");
+          hasDevNames = true;
+        }
+      },
+    });
+    namingVisitor.visit(program);
+  }
 
   // Pass 2 — event prop routing (Task 5)
   // Visit every JSX element; only events that carry a MODIFIER (e.g.
@@ -747,6 +784,53 @@ export function transform(filename: string, source: string): TransformResult {
 
   eventVisitor.visit(program);
 
+  // Pass 2.5 — control-flow children thunking (<Show>, <Match>).
+  // These components' children (and <Show fallback>) are wrapped in thunks so
+  // they are built lazily as real DOM. This lets the components ADOPT their
+  // server-rendered DOM during hydration and rebuild branches on demand
+  // afterwards (PRD-32.5). <For> already takes a render-function child, and
+  // {cond && <El/>} / ternaries go through compute(), so neither needs this.
+  //
+  // Children become a fragment thunk: BODY → {() => <>BODY</>}. The fragment's
+  // own JSXExpressionContainers are still visited by Pass 3 (reactive text
+  // inside a branch stays reactive). The <Show fallback> expression is recorded
+  // so Pass 3 does NOT compute-wrap it — it must stay a renderable Node thunk.
+  const thunkWrappedExprStarts = new Set<number>();
+  const controlFlowVisitor = new Visitor({
+    // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
+    JSXElement(node: any) {
+      const nameNode = node.openingElement?.name;
+      if (nameNode?.type !== "JSXIdentifier") return;
+      const tag = nameNode.name as string;
+      if (tag !== "Show" && tag !== "Match") return;
+
+      // Wrap the children region in a fragment thunk.
+      if (node.closingElement) {
+        s.prependLeft(node.openingElement.end as number, "{() => <>");
+        s.appendRight(node.closingElement.start as number, "</>}");
+      }
+
+      // <Show fallback={EXPR}> → fallback={() => (EXPR)}
+      if (tag === "Show") {
+        for (const attr of node.openingElement.attributes ?? []) {
+          if (
+            attr.type === "JSXAttribute" &&
+            attr.name?.type === "JSXIdentifier" &&
+            attr.name.name === "fallback" &&
+            attr.value?.type === "JSXExpressionContainer" &&
+            attr.value.expression?.type !== "JSXEmptyExpression"
+          ) {
+            const expr = attr.value.expression;
+            s.prependLeft(expr.start as number, "() => (");
+            s.appendRight(expr.end as number, ")");
+            thunkWrappedExprStarts.add(expr.start as number);
+          }
+        }
+      }
+    },
+  });
+  controlFlowVisitor.visit(program);
+
   // Pass 3 — transform JSX expression containers (reactive wrapping)
   const visitor = new Visitor({
     JSXExpressionContainer(node: JSXExpressionContainer) {
@@ -757,6 +841,8 @@ export function transform(filename: string, source: string): TransformResult {
       // be compute-wrapped — they are plain functions handled by h(), and their
       // bodies legitimately contain .value reads.
       if (eventHandlerExprStarts.has(expr.start as number)) return;
+      // <Show fallback> thunks must stay renderable Node factories, not compute().
+      if (thunkWrappedExprStarts.has(expr.start as number)) return;
       if (isComputeCall(expr as Expression)) return;
       if (isStaticLiteral(expr as Expression)) return;
 
@@ -795,9 +881,10 @@ export function transform(filename: string, source: string): TransformResult {
 
   // Auto-inject 'import { compute, registerEvent, ... } from "@fast/core"' when the
   // compiler added wraps and the import is not already present in the source.
-  if (hasComputeWraps || hasEventRouting) {
+  if (hasComputeWraps || hasEventRouting || hasDevNames) {
     const symbols = [];
     if (hasComputeWraps) symbols.push("compute");
+    if (hasDevNames) symbols.push("__fastDevName");
     if (hasEventRouting) {
       symbols.push("registerEvent", "registerLifecycle");
       // Also inject used synthetic event functions

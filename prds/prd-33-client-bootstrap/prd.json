@@ -45,7 +45,7 @@
       "Step 4: Parse html string into DOM fragment using DOMParser, swap Outlet content, run hydration on the new content",
       "Step 5: Write tests confirming nav-type fetch produces a JSON response and the client correctly applies the partial update"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

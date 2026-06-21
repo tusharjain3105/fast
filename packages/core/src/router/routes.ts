@@ -30,6 +30,10 @@ export interface RouteConfig<P extends string = string> {
   guard?: GuardFn<ExtractParams<P>>;
   render?: RenderMode;
   revalidate?: number;
+  // Opt into server-driven navigation (PRD-33.4): on SPA nav the client fetches
+  // a server-rendered partial for this route instead of re-running it in the
+  // browser. Enables pages with server-only data without a full reload.
+  serverNav?: boolean;
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }
@@ -71,6 +75,7 @@ export interface CompiledRoute {
   guard?: GuardFn<any>;
   render?: RenderMode;
   revalidate?: number;
+  serverNav?: boolean;
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
   _regex: RegExp;
   _paramNames: string[];

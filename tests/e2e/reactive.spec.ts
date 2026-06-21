@@ -47,10 +47,9 @@ test.describe("reactive cycle post-hydration", () => {
   });
 
   // BLOCKED on Outlet hydration adoption (PRD-32.5): a direct load of /user/:id
-  // hydrates the query fine, but switching :id requires SPA route-swapping,
-  // which needs a live Outlet (not mounted by hydrateApp). See memory:
-  // event-hydration-gap.
-  test.fixme("query re-fetches when the :id URL param changes", async ({ page }) => {
+  // PRD-32.5: switching :id triggers an SPA route-swap via the adopted Outlet,
+  // which re-runs the page component and re-fetches the query for the new id.
+  test("query re-fetches when the :id URL param changes", async ({ page }) => {
     await page.goto("/user/1");
     await expect(page.getByTestId("user-name")).toHaveText("Alice");
 

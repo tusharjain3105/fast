@@ -134,10 +134,12 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     const flat = (children as unknown[]).flat(Infinity) as Child[];
     const childProp = flat.length === 1 ? flat[0] : flat;
     const result = tag({ ...(props ?? {}), children: childProp });
-    // result is SafeHtml (from h()) or a string — wrap in SafeHtml so the parent
-    // can detect it is already-serialized HTML.
-    const html = result instanceof SafeHtml ? result.html : String(result);
-    return new SafeHtml(html) as unknown as string;
+    // Preserve the SafeHtml instance when a component already returns one.
+    // Re-wrapping in a fresh SafeHtml would break identity-based registries
+    // (e.g. <Match> sentinels keyed in a WeakMap that <Switch> looks up).
+    // SafeHtml is immutable, so sharing the instance is safe.
+    if (result instanceof SafeHtml) return result as unknown as string;
+    return new SafeHtml(String(result)) as unknown as string;
   }
 
   // Build attribute string.
@@ -146,7 +148,19 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   let hasProactiveProps = false;
   if (props) {
     for (const [key, value] of Object.entries(props)) {
-      if (key === "children" || key === "key") continue;
+      if (key === "children") continue;
+      if (key === "key") {
+        // Emit the key as data-fast-key so <For> can rebuild its key→node map
+        // from the server DOM during hydration. (`key` itself is not a real
+        // HTML attribute and is never serialized as-is.) The compiler wraps
+        // reactive keys (e.g. key={item.id}) in compute(), so unwrap to the
+        // current value before serializing.
+        const keyVal = isReactive(value) ? value.value : value;
+        if (keyVal !== null && keyVal !== undefined) {
+          attrStr += ` data-fast-key="${escapeAttr(String(keyVal))}"`;
+        }
+        continue;
+      }
 
       let val = value;
       if (isReactive(value)) {
@@ -323,6 +337,15 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children") continue;
+      if (key === "key") {
+        // Framework-level keyed-list identity (<For>) — never a DOM attribute.
+        // Must be handled before the reactive-prop branch: the compiler wraps
+        // reactive keys (key={item.id}) in compute(), which would otherwise be
+        // written as a literal `key` attribute and skip _nodeKeyMap. Store the
+        // current value so _getNodeKey returns a stable primitive.
+        _nodeKeyMap.set(el, isReactive(value) ? (value as { value: unknown }).value : value);
+        continue;
+      }
 
       if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
         const eventType = normalizeEventName(key);
@@ -424,10 +447,6 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (key === "style" && typeof value === "string") {
         // String style — replace the full style attribute in one call.
         el.setAttribute("style", value);
-      } else if (key === "key") {
-        // Store key in the registry for keyed-list reconciliation (<For>).
-        // Do not write it as a DOM attribute — it is a framework-level concept.
-        _nodeKeyMap.set(el, value);
       } else if (tag === "a" && key === "data-active") {
         // Handled by the SPA link handler below — do not set as DOM attribute.
         if (typeof value === "string") _anchorDataActive = value;

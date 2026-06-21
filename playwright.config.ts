@@ -4,6 +4,10 @@ export default defineConfig({
   testDir: "./tests/e2e",
   timeout: 30_000,
   retries: 1,
+  // Serialize against the single shared dev server. Parallel page loads race
+  // the dev server's first-request module compilation (unbundled in dev),
+  // causing cold-start timeouts; one worker keeps hydration timing stable.
+  workers: 1,
   globalSetup: "./tests/e2e/global-setup.ts",
   use: {
     baseURL: "http://localhost:3100",

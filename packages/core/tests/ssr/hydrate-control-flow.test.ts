@@ -1,0 +1,189 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { compute, conditional, For, h, Match, Show, state, Switch } from "@fast/core";
+
+import { _setSSR, isHydrating } from "../../src/reactivity/env";
+import { hydrateApp } from "../../src/ssr/hydrate";
+import { renderToString } from "../../src/ssr/render";
+
+// Render a factory to SSR HTML, mount it under #root, then hydrate. Returns
+// nothing — tests interact via the captured client-side signals.
+async function ssrThenHydrate(factory: () => Node): Promise<void> {
+  _setSSR(true);
+  const html = await renderToString(factory);
+  _setSSR(false);
+  document.body.innerHTML = `<div id="root">${html}</div>`;
+  hydrateApp(factory as never);
+}
+
+// Microtask + macrotask flush so reactive subscriptions settle.
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  _setSSR(false);
+});
+afterEach(() => {
+  _setSSR(true);
+  document.body.innerHTML = "";
+});
+
+// ---------------------------------------------------------------------------
+// PRD-32.5: control-flow hydration adoption.
+//
+// Each component is fed thunk-form children/fallback, mirroring the compiler's
+// output, so it can rebuild branches as real DOM after hydration.
+// ---------------------------------------------------------------------------
+
+describe("<Show> hydration adoption", () => {
+  let open: ReturnType<typeof state<boolean>>;
+
+  function Page(): Node {
+    const o = state(true);
+    if (isHydrating) open = o; // capture the client-side instance
+    return h(
+      "div",
+      null,
+      Show({
+        when: o,
+        fallback: () => h("p", { "data-testid": "closed" }, "Closed") as Node,
+        children: () => h("section", { "data-testid": "shown" }, "Shown") as Node,
+      }) as Node,
+    ) as Node;
+  }
+
+  it("adopts the shown branch and toggles both ways without re-mounting", async () => {
+    await ssrThenHydrate(Page);
+
+    // Server rendered the truthy branch; it is adopted in place.
+    expect(document.querySelector('[data-testid="shown"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="closed"]')).toBeNull();
+    const shownNode = document.querySelector('[data-testid="shown"]');
+
+    // Toggle false → children removed, fallback built as real DOM.
+    open.value = false;
+    await flush();
+    expect(document.querySelector('[data-testid="shown"]')).toBeNull();
+    expect(document.querySelector('[data-testid="closed"]')?.textContent).toBe("Closed");
+
+    // Toggle true → fallback removed, children rebuilt.
+    open.value = true;
+    await flush();
+    expect(document.querySelector('[data-testid="closed"]')).toBeNull();
+    expect(document.querySelector('[data-testid="shown"]')?.textContent).toBe("Shown");
+    // A fresh node (rebuilt), not the stale server node.
+    expect(document.querySelector('[data-testid="shown"]')).not.toBe(shownNode);
+  });
+});
+
+describe("conditional() hydration adoption", () => {
+  let cond: ReturnType<typeof state<boolean>>;
+
+  function Page(): Node {
+    const c = state(true);
+    if (isHydrating) cond = c;
+    return h(
+      "div",
+      null,
+      conditional(
+        c,
+        () => h("span", { "data-testid": "then" }, "Then") as Node,
+        () => h("span", { "data-testid": "else" }, "Else") as Node,
+      ) as Node,
+    ) as Node;
+  }
+
+  it("adopts the active branch and swaps on change", async () => {
+    await ssrThenHydrate(Page);
+    expect(document.querySelector('[data-testid="then"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="else"]')).toBeNull();
+
+    cond.value = false;
+    await flush();
+    expect(document.querySelector('[data-testid="then"]')).toBeNull();
+    expect(document.querySelector('[data-testid="else"]')?.textContent).toBe("Else");
+  });
+});
+
+describe("<Switch>/<Match> hydration adoption", () => {
+  let tab: ReturnType<typeof state<string>>;
+
+  function Page(): Node {
+    const t = state("a");
+    if (isHydrating) tab = t;
+    return h(
+      "div",
+      null,
+      Switch({
+        children: [
+          Match({
+            when: compute(() => t.value === "a"),
+            children: () => h("span", { "data-testid": "case-a" }, "A") as Node,
+          }) as Node,
+          Match({
+            when: compute(() => t.value === "b"),
+            children: () => h("span", { "data-testid": "case-b" }, "B") as Node,
+          }) as Node,
+        ],
+      }) as Node,
+    ) as Node;
+  }
+
+  it("adopts the active case and swaps cases reactively", async () => {
+    await ssrThenHydrate(Page);
+    expect(document.querySelector('[data-testid="case-a"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="case-b"]')).toBeNull();
+
+    tab.value = "b";
+    await flush();
+    expect(document.querySelector('[data-testid="case-a"]')).toBeNull();
+    expect(document.querySelector('[data-testid="case-b"]')?.textContent).toBe("B");
+  });
+});
+
+describe("<For> hydration adoption", () => {
+  let items: ReturnType<typeof state<{ id: number; name: string }[]>>;
+
+  function Page(): Node {
+    const list = state([
+      { id: 1, name: "Alice" },
+      { id: 2, name: "Bob" },
+    ]);
+    if (isHydrating) items = list;
+    return h(
+      "ul",
+      null,
+      For({
+        each: list,
+        children: (item: { id: number; name: string }) =>
+          h("li", { key: item.id, "data-testid": `item-${item.id}` }, item.name) as Node,
+      }) as Node,
+    ) as Node;
+  }
+
+  it("adopts server list items by data-fast-key and mutates surgically", async () => {
+    await ssrThenHydrate(Page);
+
+    const alice = document.querySelector('[data-testid="item-1"]');
+    const bob = document.querySelector('[data-testid="item-2"]');
+    expect(alice?.textContent).toBe("Alice");
+    expect(bob?.textContent).toBe("Bob");
+
+    // Append a new item — existing nodes must be reused (same identity).
+    items.value = [...items.value, { id: 3, name: "Carol" }];
+    await flush();
+
+    expect(document.querySelector('[data-testid="item-1"]')).toBe(alice);
+    expect(document.querySelector('[data-testid="item-2"]')).toBe(bob);
+    expect(document.querySelector('[data-testid="item-3"]')?.textContent).toBe("Carol");
+
+    // Remove the first item — its node is removed, others retained.
+    items.value = items.value.slice(1);
+    await flush();
+    expect(document.querySelector('[data-testid="item-1"]')).toBeNull();
+    expect(document.querySelector('[data-testid="item-2"]')).toBe(bob);
+  });
+});

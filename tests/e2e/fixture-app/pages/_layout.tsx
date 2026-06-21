@@ -1,7 +1,10 @@
+import { state } from "@fast/core";
+
 // E2E fixture layout — mounts once and must STAY mounted across SPA navigation.
-// The data-layout-instance marker lets the lifecycle spec prove the layout was
-// not torn down/remounted when navigating between pages.
+// The stateful layout-counter proves the layout is neither re-rendered nor reset
+// when navigating between pages within the same layout group (PRD-32.5 / -36).
 export default function RootLayout({ children }: { children?: Node }) {
+  const layoutCounter = state(0);
   return (
     <div data-testid="layout" style={{ fontFamily: "system-ui, sans-serif" }}>
       <nav data-testid="nav" style={{ display: "flex", gap: "1rem", padding: "0.5rem" }}>
@@ -11,7 +14,14 @@ export default function RootLayout({ children }: { children?: Node }) {
         <a href="/user/2" data-testid="link-user">
           User 2
         </a>
+        <a href="/server-nav" data-testid="link-server-nav">
+          Server Nav
+        </a>
       </nav>
+      {/* Stateful layout widget — its state must survive SPA navigation. */}
+      <button type="button" data-testid="layout-counter" onClick={() => layoutCounter.value++}>
+        layout-count: <span data-testid="layout-count">{layoutCounter}</span>
+      </button>
       <main>{children}</main>
     </div>
   );
