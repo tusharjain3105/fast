@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
+
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+
 import { ConfigError, createDb, integer, sqliteTable, text } from "../src/index";
 
 // SQLiteDb — the exact intersection drizzle() returns for the bun-sqlite adapter.

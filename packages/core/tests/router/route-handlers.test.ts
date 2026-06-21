@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
 import { scanRouteHandlers } from "../../src/router/scanner";
 
 const DIR = join(process.cwd(), "temp-pages-route-handlers");

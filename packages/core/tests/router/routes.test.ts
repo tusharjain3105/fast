@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "bun:test";
+
 import { _routes, matchRoute, registerRoutes } from "../../src/router/routes";
 
 describe("Router Config Matching", () => {

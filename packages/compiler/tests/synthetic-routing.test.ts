@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { SYNTHETIC_EVENT_NAMES, transform } from "../src/index";
 
 // ---------------------------------------------------------------------------

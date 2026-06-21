@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import type { FastComponent } from "../../src/dom/h";
 import { Lazy } from "../../src/dom/lazy-component";
 import { lazy } from "../../src/lazy";

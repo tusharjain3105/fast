@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR } from "@fast/core";
+
 import { createAuthState } from "../src/auth-state";
 
 // ---------------------------------------------------------------------------

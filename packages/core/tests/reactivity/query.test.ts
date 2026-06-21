@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR, state } from "@fast/core";
+
 import { query } from "../../src/reactivity/query";
 
 // query() exposes reactive State<> signals (data/loading/error/status); read

@@ -1,4 +1,5 @@
 import { compute, state } from "@fast/core";
+
 import { ExampleShell } from "../_shell";
 
 const SOLID_CODE = `import { createSignal, createResource, Show, For } from "solid-js";

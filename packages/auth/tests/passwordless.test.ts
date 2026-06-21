@@ -1,7 +1,9 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, it } from "bun:test";
+
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
+
 import { createAuth } from "../src/create-auth";
 import { magicLink, otp } from "../src/providers";
 import { authSchema } from "../src/schema";

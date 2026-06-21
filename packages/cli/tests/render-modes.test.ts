@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _resetDynamicIds, Dynamic } from "../../core/src/dom/dynamic";
 import { h } from "../../core/src/dom/h";
 import { _setSSR } from "../../core/src/reactivity/env";

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "../src/error-overlay";
 
 describe("renderErrorPage", () => {

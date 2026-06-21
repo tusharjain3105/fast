@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+
 import { _resetActiveAuth, getActiveAuth } from "../src/active-auth";
 import { createAuth } from "../src/create-auth";
 import { emailPassword, github, google, magicLink, otp } from "../src/providers";

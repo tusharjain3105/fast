@@ -4,6 +4,7 @@
 // ---------------------------------------------------------------------------
 
 import { Show } from "@fast/core";
+
 import { cartCount } from "../lib/cart";
 
 const NAV_LINKS = [

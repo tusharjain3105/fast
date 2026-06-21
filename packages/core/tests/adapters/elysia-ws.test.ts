@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
 import { Elysia } from "elysia";
+
 import { fastElysiaPlugin } from "../../src/adapters/elysia";
 
 const TEST_PAGES_DIR = join(process.cwd(), "temp-pages-ws");

@@ -218,10 +218,7 @@ declare global {
     // The [key: string] fallback allows arbitrary data-* and unknown attributes.
     // ---------------------------------------------------------------------------
     interface HTMLAttributes
-      extends DOMEventHandlers,
-        SyntheticEventHandlers,
-        LifecycleEventHandlers,
-        AriaAttributes {
+      extends DOMEventHandlers, SyntheticEventHandlers, LifecycleEventHandlers, AriaAttributes {
       // Framework metadata — not written to the DOM
       children?: unknown;
       key?: unknown;
@@ -600,9 +597,7 @@ declare global {
 
     // SVG — broad catch-all since SVG has hundreds of attributes
     interface SVGAttributes
-      extends DOMEventHandlers,
-        SyntheticEventHandlers,
-        LifecycleEventHandlers {
+      extends DOMEventHandlers, SyntheticEventHandlers, LifecycleEventHandlers {
       children?: unknown;
       key?: unknown;
       className?: MaybeReactive<string>;

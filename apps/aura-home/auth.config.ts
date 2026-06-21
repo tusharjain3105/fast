@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { createAuth, emailPassword } from "@fast/auth";
+
 import { db } from "./db";
 
 export const auth = createAuth({

@@ -1,6 +1,8 @@
 import "./_setup";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR } from "@fast/core";
+
 import { _resetActiveAuth } from "../../src/active-auth";
 import { MagicLinkForm, OTPForm } from "../../src/components/passwordless-forms";
 import { createAuth } from "../../src/create-auth";

@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { eq } from "@fast/db";
+
 import { db } from "../../db";
 import type { ProductCategory } from "../../db/schema";
 import { products } from "../../db/schema";

@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { compute, query, Show } from "@fast/core";
+
 import { db } from "../db";
 import type { Product } from "../db/schema";
 import { products } from "../db/schema";

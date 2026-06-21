@@ -11,6 +11,7 @@
 
 import { compute, Dynamic, query, Show, state, url } from "@fast/core";
 import { eq } from "@fast/db";
+
 import { db } from "../../../db";
 import type { Product } from "../../../db/schema";
 import { products } from "../../../db/schema";

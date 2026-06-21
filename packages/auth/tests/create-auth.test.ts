@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { createAuth } from "../src/create-auth";
 import { ConfigError } from "../src/errors";
 import { emailPassword } from "../src/providers";

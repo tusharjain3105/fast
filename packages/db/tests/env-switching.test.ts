@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { ConfigError, createDb, integer, sqliteTable, text } from "../src/index";
 
 // ---------------------------------------------------------------------------

@@ -3,7 +3,9 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR, h } from "@fast/core";
+
 import {
   _pprHolesCaptureMode,
   _pprShellMode,

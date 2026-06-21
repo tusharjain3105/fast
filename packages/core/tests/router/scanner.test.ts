@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import fs from "node:fs";
+
 import { convertSegment, type ScannedRoute, scanPages } from "../../src/router/scanner";
 
 describe("Route Scanner", () => {

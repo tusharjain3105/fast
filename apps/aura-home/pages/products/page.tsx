@@ -1,5 +1,6 @@
 import { compute, For, query, Show, url } from "@fast/core";
 import { eq } from "@fast/db";
+
 import { db } from "../../db";
 import type { Product, ProductCategory } from "../../db/schema";
 import { products } from "../../db/schema";

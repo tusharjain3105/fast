@@ -1,4 +1,5 @@
 import { compute, state } from "@fast/core";
+
 import "./global.css";
 import { themeStore } from "./theme";
 

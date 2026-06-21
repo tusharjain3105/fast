@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { Fragment, h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
 import { _setSSR, _setSSRStringMode } from "../../src/reactivity/env";

@@ -1,4 +1,5 @@
 import { compute, state } from "@fast/core";
+
 import type { BlogPost } from "./data";
 import { CATEGORY_COLORS, CATEGORY_LABELS, formatDate, getAllPosts } from "./data";
 

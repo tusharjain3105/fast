@@ -1,4 +1,5 @@
 import type { Elysia } from "elysia";
+
 import type { SessionInstance } from "./types";
 
 /**

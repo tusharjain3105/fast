@@ -57,12 +57,7 @@ export { channel } from "./reactivity/channel";
 export type { Computed } from "./reactivity/compute";
 export { compute } from "./reactivity/compute";
 export { getActiveEffect, withTracking } from "./reactivity/context";
-export {
-  _getEventHandlerMap,
-  _nextEventId,
-  _resetEventRegistry,
-  _setSSR,
-} from "./reactivity/env";
+export { _getEventHandlerMap, _nextEventId, _resetEventRegistry, _setSSR } from "./reactivity/env";
 export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivity/form";
 export { bind, form } from "./reactivity/form";
 export type { QueryResult } from "./reactivity/query";

@@ -1,4 +1,5 @@
 import { state } from "@fast/core";
+
 import { getActiveAuth } from "../active-auth";
 import type { AuthInstance } from "../types";
 

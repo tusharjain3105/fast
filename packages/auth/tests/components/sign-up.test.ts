@@ -1,6 +1,8 @@
 import "./_setup";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
 import { _setSSR } from "@fast/core";
+
 import { _resetActiveAuth } from "../../src/active-auth";
 import { SignUp } from "../../src/components/sign-up";
 import { createAuth } from "../../src/create-auth";

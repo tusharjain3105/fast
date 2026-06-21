@@ -1,5 +1,6 @@
 import type { Computed, State } from "@fast/core";
 import { compute, state } from "@fast/core";
+
 import type { AuthSession, AuthUser } from "./types";
 
 export interface AuthState {

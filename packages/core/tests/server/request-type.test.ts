@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { getRequestType } from "../../src/server/request-type";
 
 function req(headers: Record<string, string>): Request {
