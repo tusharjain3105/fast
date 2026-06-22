@@ -47,6 +47,20 @@ test.describe("Fast Blog — reading", () => {
   });
 });
 
+test.describe("Fast Blog — input value binding", () => {
+  test("inputs render empty values, never [object Object]", async ({ page }) => {
+    await page.goto("/new");
+    const inputs = page.locator("input");
+    await expect(inputs.first()).toBeVisible();
+    const values = await inputs.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    for (const v of values) expect(v).not.toContain("[object Object]");
+
+    // Typing reflects state into the bound value.
+    await page.getByPlaceholder("Title").fill("My Title");
+    await expect(page.getByPlaceholder("Title")).toHaveValue("My Title");
+  });
+});
+
 test.describe("Fast Blog — auth", () => {
   test("sign up logs you in and reveals the authoring nav", async ({ page }) => {
     await page.goto("/login");

@@ -74,6 +74,24 @@ function isReactive(v: unknown): v is ReactiveChild {
   );
 }
 
+// Resolve a (possibly nested) reactive to its primitive value + the innermost
+// reactive to subscribe to. Reactives can nest when a reactive prop is forwarded
+// through a component: the compiler wraps `value={x.value}` at the call site AND
+// `value={props.value}` inside the component, producing compute(() => compute(...)).
+// Reading `.value` once yields another reactive; we must unwrap to the bottom and
+// track the innermost signal so updates still propagate.
+export function deepResolveReactive(v: unknown): {
+  value: unknown;
+  innermost: ReactiveChild | null;
+} {
+  let innermost: ReactiveChild | null = null;
+  while (isReactive(v)) {
+    innermost = v;
+    v = v.value;
+  }
+  return { value: v, innermost };
+}
+
 // Coerce a reactive value to a string for text node content.
 export function stringify(val: unknown): string {
   if (val === null || val === undefined) return "";
@@ -155,7 +173,7 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         // HTML attribute and is never serialized as-is.) The compiler wraps
         // reactive keys (e.g. key={item.id}) in compute(), so unwrap to the
         // current value before serializing.
-        const keyVal = isReactive(value) ? value.value : value;
+        const keyVal = isReactive(value) ? deepResolveReactive(value).value : value;
         if (keyVal !== null && keyVal !== undefined) {
           attrStr += ` data-fast-key="${escapeAttr(String(keyVal))}"`;
         }
@@ -165,7 +183,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       let val = value;
       if (isReactive(value)) {
         hasProactiveProps = true;
-        val = value.value;
+        // Fully unwrap — a reactive prop forwarded through a component nests
+        // (compute(() => compute(...))); a single unwrap would leave an object.
+        val = deepResolveReactive(value).value;
       }
 
       // Skip event handlers and data-active (client-only).
@@ -397,7 +417,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (isReactive(value)) {
         // Reactive prop value — apply immediately and re-apply on every signal change.
         // This covers reactive style strings, className, and generic attributes.
-        const reactiveVal = value;
+        // Unwrap nested reactives (reactive prop forwarded through a component) and
+        // subscribe to the INNERMOST signal so updates still fire.
+        const { innermost } = deepResolveReactive(value);
+        const reactiveVal = innermost ?? (value as ReactiveChild);
         let prevStyleKeys = new Set<string>();
 
         function applyReactiveProp(v: unknown): void {

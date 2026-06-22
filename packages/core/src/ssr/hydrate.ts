@@ -284,10 +284,22 @@ function attachCollectedBindings(root: ParentNode): void {
           el.setAttribute(key, String(v));
         }
       }
-      // Apply initial value
-      applyReactiveProp(reactiveVal.value);
-      // Subscribe to changes
-      reactiveVal.subscribe(applyReactiveProp);
+      // Unwrap nested reactives — a reactive prop forwarded through a component
+      // nests (compute(() => compute(...))). Resolve to the innermost signal so the
+      // applied value is a primitive (not "[object Object]") and updates still fire.
+      let signal: { readonly value: unknown; subscribe(cb: (v: unknown) => void): () => void } =
+        reactiveVal;
+      while (
+        signal.value !== null &&
+        typeof signal.value === "object" &&
+        "value" in signal.value &&
+        typeof (signal.value as { subscribe?: unknown }).subscribe === "function"
+      ) {
+        signal = signal.value as typeof signal;
+      }
+      // Apply initial value + subscribe to the innermost signal.
+      applyReactiveProp(signal.value);
+      signal.subscribe(applyReactiveProp);
     }
   }
 

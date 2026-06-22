@@ -26,6 +26,24 @@ describe("renderToString — basic rendering", () => {
     expect(html).toContain("</div>");
   });
 
+  it("renders a reactive input value as its primitive, not [object Object]", async () => {
+    const name = state("Ada");
+    const html = await renderToString(
+      () => h("input", { type: "text", value: compute(() => name.value) }) as Node,
+    );
+    expect(html).toContain('value="Ada"');
+    expect(html).not.toContain("[object Object]");
+  });
+
+  it("renders a value forwarded through a component (nested reactive) correctly", async () => {
+    const text = state("hello");
+    const callSite = compute(() => text.value); // value={text.value}
+    const forwarded = compute(() => callSite); // value={props.value} inside the component
+    const html = await renderToString(() => h("input", { type: "text", value: forwarded }) as Node);
+    expect(html).toContain('value="hello"');
+    expect(html).not.toContain("[object Object]");
+  });
+
   it("renders nested elements correctly", async () => {
     const html = await renderToString(
       () => h("div", null, h("span", null, "child") as Node) as Node,
