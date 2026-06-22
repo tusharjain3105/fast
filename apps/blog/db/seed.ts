@@ -1,0 +1,47 @@
+import type { Database } from "bun:sqlite";
+
+// Run with: fast db:seed   (or "Run seed" in Studio's Database panel)
+export default function seed(db: Database): void {
+  const now = new Date().toISOString();
+  const article = (
+    slug: string,
+    title: string,
+    body: string,
+    status: string,
+    author: string,
+  ): void => {
+    db.run(
+      "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [slug, title, body, status, author, 0, now],
+    );
+  };
+
+  article(
+    "hello-fast",
+    "Hello, Fast",
+    "Fast is a fine-grained reactive framework on Bun. This blog is built with it — articles, comments, and likes are all backed by SQLite.",
+    "published",
+    "Ada",
+  );
+  article(
+    "why-no-vdom",
+    "Why no virtual DOM?",
+    "Components run once. When a signal changes, only the exact DOM node that depends on it updates — no diffing, no re-renders.",
+    "published",
+    "Grace",
+  );
+  article(
+    "draft-ideas",
+    "Draft: things to write about",
+    "Routing, layouts, the reactivity graph in Studio… (this one is still a draft).",
+    "draft",
+    "Ada",
+  );
+
+  db.run("INSERT INTO comments (articleId, author, body, createdAt) VALUES (?, ?, ?, ?)", [
+    1,
+    "Linus",
+    "Nice — love that it's just the platform.",
+    now,
+  ]);
+}
