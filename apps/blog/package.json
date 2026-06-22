@@ -13,7 +13,8 @@
   "dependencies": {
     "@fast/core": "workspace:*",
     "@fast/compiler": "workspace:*",
-    "@fast/cli": "workspace:*"
+    "@fast/cli": "workspace:*",
+    "@fast/session": "workspace:*"
   },
   "devDependencies": {
     "bun-types": "latest",

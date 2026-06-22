@@ -7,6 +7,12 @@ import { column, createDb, table } from "@fast/core";
 export default createDb({
   url: join(import.meta.dir, "app.db"),
   schema: {
+    users: table("users", {
+      id: column.integer().primaryKey().autoIncrement(),
+      email: column.text().notNull().unique(),
+      passwordHash: column.text().notNull(),
+      createdAt: column.text().notNull(),
+    }),
     articles: table("articles", {
       id: column.integer().primaryKey().autoIncrement(),
       slug: column.text().notNull().unique(),

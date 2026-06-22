@@ -1,6 +1,15 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
-test.describe("Fast Blog", () => {
+// Sign in as the seeded demo user (re-created fresh by the global setup each run).
+async function signInDemo(page: Page): Promise<void> {
+  await page.goto("/login");
+  await page.getByPlaceholder("you@example.com").fill("demo@fast.dev");
+  await page.getByPlaceholder("Password (6+ chars)").fill("password123");
+  await page.getByTestId("login-btn").click();
+  await expect(page.getByTestId("nav-user")).toHaveText("demo@fast.dev");
+}
+
+test.describe("Fast Blog — reading", () => {
   test("home lists published articles (and not drafts)", async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -8,27 +17,21 @@ test.describe("Fast Blog", () => {
     await page.goto("/");
     await expect(page.getByText("Hello, Fast")).toBeVisible();
     await expect(page.getByText("Why no virtual DOM?")).toBeVisible();
-    // The draft must not appear on the public home page.
     await expect(page.getByText("Draft: things to write about")).toHaveCount(0);
-
     expect(errors).toEqual([]);
   });
 
   test("article detail shows content + seeded comment, survives hydration", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("article-link").first().click();
-
     await expect(page.getByTestId("article-title")).toHaveText("Hello, Fast");
     await expect(page.getByTestId("article-body")).toContainText("fine-grained reactive");
-    // Seeded comment from Linus.
     await expect(page.getByTestId("comment")).toContainText("love that it's just the platform");
   });
 
   test("liking an article increments the counter", async ({ page }) => {
     await page.goto("/articles/hello-fast");
     const btn = page.getByTestId("like-btn");
-    await expect(btn).toBeVisible();
-
     const before = Number((await btn.textContent())?.match(/\((\d+)\)/)?.[1] ?? "0");
     await btn.click();
     await expect(btn).toContainText(`(${before + 1})`);
@@ -36,31 +39,63 @@ test.describe("Fast Blog", () => {
 
   test("posting a comment shows it immediately", async ({ page }) => {
     await page.goto("/articles/why-no-vdom");
-    const countBefore = await page.getByTestId("comment").count();
-
+    const before = await page.getByTestId("comment").count();
     await page.getByPlaceholder("Add a comment…").fill("Great explanation!");
     await page.getByTestId("comment-submit").click();
-
-    await expect(page.getByTestId("comment")).toHaveCount(countBefore + 1);
+    await expect(page.getByTestId("comment")).toHaveCount(before + 1);
     await expect(page.getByText("Great explanation!")).toBeVisible();
   });
+});
 
-  test("publishing a new article redirects to it and lists it on home", async ({ page }) => {
+test.describe("Fast Blog — auth", () => {
+  test("sign up logs you in and reveals the authoring nav", async ({ page }) => {
+    await page.goto("/login");
+    await page.getByPlaceholder("you@example.com").fill("newbie@fast.dev");
+    await page.getByPlaceholder("Password (6+ chars)").fill("hunter2x");
+    await page.getByTestId("signup-btn").click();
+
+    await expect(page.getByTestId("nav-user")).toHaveText("newbie@fast.dev");
+    await expect(page.getByTestId("nav-new")).toBeVisible();
+  });
+
+  test("logout returns to the signed-out nav", async ({ page }) => {
+    await signInDemo(page);
+    await page.getByTestId("logout-btn").click();
+    await expect(page.getByTestId("nav-login")).toBeVisible();
+    await expect(page.getByTestId("nav-new")).toBeHidden();
+  });
+
+  test("publishing while signed out is rejected", async ({ page }) => {
+    await page.goto("/new");
+    await page.getByPlaceholder("Title").fill("Sneaky Post");
+    await page.getByTestId("body-input").fill("Should not be allowed.");
+    await page.getByTestId("publish-btn").click();
+    await expect(page.getByTestId("error")).toContainText("signed in");
+  });
+});
+
+test.describe("Fast Blog — authoring (signed in)", () => {
+  test("publishing redirects to the article, attributed to the author, and lists it", async ({
+    page,
+  }) => {
+    await signInDemo(page);
+
     await page.goto("/new");
     await page.getByPlaceholder("Title").fill("My E2E Post");
     await page.getByTestId("body-input").fill("Written by an end-to-end test.");
     await page.getByTestId("publish-btn").click();
 
-    // Redirected to the new article.
     await expect(page).toHaveURL(/\/articles\/my-e2e-post-/);
     await expect(page.getByTestId("article-title")).toHaveText("My E2E Post");
+    await expect(page.getByText("by demo@fast.dev")).toBeVisible();
 
-    // And it appears on the home list.
     await page.goto("/");
     await expect(page.getByText("My E2E Post")).toBeVisible();
   });
 
   test("saving a draft puts it under /drafts, not on home", async ({ page }) => {
+    await signInDemo(page);
+
     await page.goto("/new");
     await page.getByPlaceholder("Title").fill("A Secret Draft");
     await page.getByTestId("body-input").fill("Not ready yet.");

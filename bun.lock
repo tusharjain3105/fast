@@ -35,6 +35,7 @@
         "@fast/cli": "workspace:*",
         "@fast/compiler": "workspace:*",
         "@fast/core": "workspace:*",
+        "@fast/session": "workspace:*",
       },
       "devDependencies": {
         "@tailwindcss/postcss": "^4.2.1",

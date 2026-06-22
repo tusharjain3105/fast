@@ -1,8 +1,15 @@
 import type { Database } from "bun:sqlite";
 
 // Run with: fast db:seed   (or "Run seed" in Studio's Database panel)
-export default function seed(db: Database): void {
+export default async function seed(db: Database): Promise<void> {
   const now = new Date().toISOString();
+
+  // Demo user — sign in with demo@fast.dev / password123
+  db.run("INSERT INTO users (email, passwordHash, createdAt) VALUES (?, ?, ?)", [
+    "demo@fast.dev",
+    await Bun.password.hash("password123"),
+    now,
+  ]);
   const article = (
     slug: string,
     title: string,

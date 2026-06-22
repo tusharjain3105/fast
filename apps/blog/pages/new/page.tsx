@@ -29,7 +29,8 @@ export default function NewArticle() {
     });
     submitting.value = false;
     if (!res.ok) {
-      error.value = "Failed to create article.";
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      error.value = data.error ?? "Failed to create article.";
       return;
     }
     const data = (await res.json()) as { slug: string; status: string };

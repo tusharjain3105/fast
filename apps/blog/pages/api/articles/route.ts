@@ -1,5 +1,6 @@
 // /api/articles — list (GET ?status=) and create (POST). Reads the DB server-side.
 import db from "../../../db";
+import { session } from "../../../session";
 
 interface CreateBody {
   title?: string;
@@ -25,13 +26,16 @@ export function GET({ query }: { query: Record<string, string> }) {
   return { articles };
 }
 
-export function POST({ body }: { body?: CreateBody }) {
+export async function POST({ request, body }: { request: Request; body?: CreateBody }) {
+  const user = await session.get(request);
+  if (!user) return json({ error: "You must be signed in to publish." }, 401);
+
   const title = (body?.title ?? "").trim();
   const content = (body?.body ?? "").trim();
   if (!title || !content) return json({ error: "title and body are required" }, 400);
 
   const status = body?.status === "published" ? "published" : "draft";
-  const author = (body?.author ?? "").trim() || "Anonymous";
+  const author = user.email;
   const base =
     title
       .toLowerCase()
