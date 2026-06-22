@@ -187,6 +187,45 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
   },
 };
 
+// Resolve the SQLite file path the project's db/index.ts is configured with, so
+// `db:migrate`/`db:rollback` target the SAME database the app and Studio read. Falls
+// back to <projectRoot>/db.sqlite when there is no db/index.ts.
+// Match a route pattern (/api/articles/:slug, /docs/*) against a pathname, returning
+// the extracted params or null. Used to dispatch file-based route.ts handlers.
+function matchRoutePattern(pattern: string, pathname: string): Record<string, string> | null {
+  const pSegs = pattern.split("/").filter(Boolean);
+  const uSegs = pathname.split("/").filter(Boolean);
+  const params: Record<string, string> = {};
+  for (let i = 0; i < pSegs.length; i++) {
+    const seg = pSegs[i];
+    if (seg === "*" || seg.startsWith("*")) {
+      params.slug = uSegs.slice(i).join("/");
+      return params;
+    }
+    const u = uSegs[i];
+    if (u === undefined) return null;
+    if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(u);
+    else if (seg !== u) return null;
+  }
+  return uSegs.length === pSegs.length ? params : null;
+}
+
+async function resolveDbPath(projectRoot: string): Promise<string> {
+  const { join } = await import("node:path");
+  const { existsSync } = await import("node:fs");
+  const dbIndex = join(projectRoot, "db", "index.ts");
+  if (existsSync(dbIndex)) {
+    try {
+      const mod = await import(dbIndex);
+      const url = mod.default?._config?.url as string | undefined;
+      if (url) return url;
+    } catch {
+      /* fall through to default */
+    }
+  }
+  return join(projectRoot, "db.sqlite");
+}
+
 switch (command) {
   // -----------------------------------------------------------------------
   // fast create <name>
@@ -888,6 +927,61 @@ ${ERROR_OVERLAY_SCRIPT}`
           }
         }
 
+        // --- File-based API routes (route.ts) ---
+        // Dispatch a matching route.ts handler. For GET, defer to the page when one
+        // exists at this path and the client wants HTML (dual-response GET, PRD-25).
+        if (isDev) {
+          const tRouteStart = performance.now();
+          try {
+            const { scanRouteHandlers } = await import("../../core/src/router/scanner");
+            const handlers = await scanRouteHandlers(pagesDir).catch(() => []);
+            const method = req.method.toUpperCase();
+            const wantsHtml = (req.headers.get("accept") ?? "").includes("text/html");
+            const hasNavHeader = req.headers.get("x-fast-nav") === "1";
+            for (const h of handlers) {
+              if (h.method !== method) continue;
+              const params = matchRoutePattern(h.path, url.pathname);
+              if (!params) continue;
+              const pageExists = routes.some(
+                (r) => matchRoutePattern(r.path, url.pathname) !== null,
+              );
+              // A GET to a path that also has a page, requested as HTML, renders the page.
+              if (method === "GET" && pageExists && wantsHtml && !hasNavHeader) break;
+
+              const query = Object.fromEntries(url.searchParams);
+              let body: unknown;
+              if (method !== "GET" && method !== "HEAD") {
+                body = await req.json().catch(() => undefined);
+              }
+              const result = await h.handler({ request: req, params, query, body });
+              const res =
+                result instanceof Response
+                  ? result
+                  : new Response(JSON.stringify(result), {
+                      headers: { "Content-Type": "application/json" },
+                    });
+              studioLogs?.record({
+                level: res.status >= 500 ? "error" : res.status >= 400 ? "warn" : "info",
+                method,
+                path: url.pathname,
+                status: res.status,
+                durationMs: Math.round(performance.now() - tRouteStart),
+                kind: "api",
+              });
+              return res;
+            }
+          } catch (e) {
+            console.error(kleur.red(`[route] Error handling ${url.pathname}: ${e}`));
+            return new Response(
+              JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
+              {
+                status: 500,
+                headers: { "Content-Type": "application/json" },
+              },
+            );
+          }
+        }
+
         // Unused transpiler removed (handled in specific loaders)
 
         function remapImports(code: string, currentFilePath: string): string {
@@ -1368,6 +1462,13 @@ export default undefined;
                     .substring(1)
                     .replace(/\.tsx?$/, ".js"),
                 );
+
+            // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
+            // the page module, so module-level query() getters can read url.params etc.
+            {
+              const { _setSSRUrl } = await import("../../core/src/router/url");
+              _setSSRUrl(url.pathname + url.search, route.path);
+            }
 
             const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
             const metaModule = route.load
@@ -2213,7 +2314,7 @@ console.log("[binary] argv spoofed");
     try {
       const projectRoot = process.cwd();
       await dbMigrate({
-        dbPath: join(projectRoot, "db.sqlite"),
+        dbPath: await resolveDbPath(projectRoot),
         migrationsDir: join(projectRoot, "db", "migrations"),
       });
     } catch (err) {
@@ -2232,7 +2333,7 @@ console.log("[binary] argv spoofed");
     try {
       const projectRoot = process.cwd();
       await dbRollback({
-        dbPath: join(projectRoot, "db.sqlite"),
+        dbPath: await resolveDbPath(projectRoot),
         migrationsDir: join(projectRoot, "db", "migrations"),
       });
     } catch (err) {

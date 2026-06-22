@@ -166,6 +166,16 @@ export function setActivePattern(pattern: string): void {
 }
 
 /**
+ * Server-only: set the current href + route pattern directly (bypassing navigate(),
+ * which is a no-op on the server). The SSR pipeline calls this before evaluating a page
+ * module so module-level query()/url reads see the request's path, params, and query.
+ */
+export function _setSSRUrl(href: string, pattern: string): void {
+  _singletonState.href = href;
+  _activePattern.value = pattern;
+}
+
+/**
  * Initiates a pushState navigation sequence.
  * Updates Fast.url pending, from, and to states.
  */
