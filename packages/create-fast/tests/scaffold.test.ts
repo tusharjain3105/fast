@@ -8,7 +8,15 @@
 // app uses `workspace:*` deps for @fast/*, which only resolve inside the monorepo tree.
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -218,4 +226,95 @@ describe("create-fast — fast dev serves the scaffold", () => {
       await server.exited;
     }
   }, 20000);
+});
+
+// ---------------------------------------------------------------------------
+// Template integrity: the scaffolded app must reference things that exist.
+//
+// The existing tests assert which files get written, not whether their contents
+// resolve. That let two breakages through: the db template kept importing
+// createDb from the @fast/core barrel after it moved to @fast/core/server, and
+// the generated package.json depended on "fast", which is an unrelated package
+// on the public registry.
+// ---------------------------------------------------------------------------
+describe("template integrity", () => {
+  const templatesDir = join(import.meta.dir, "..", "templates");
+
+  /** Every workspace package name, and the subpaths each one exports. */
+  function workspaceExports(): Map<string, Set<string>> {
+    const out = new Map<string, Set<string>>();
+    for (const dir of readdirSync(join(REPO_ROOT, "packages"))) {
+      const manifest = join(REPO_ROOT, "packages", dir, "package.json");
+      if (!existsSync(manifest)) continue;
+      const pkg = JSON.parse(readFileSync(manifest, "utf8")) as {
+        name: string;
+        exports?: Record<string, unknown>;
+      };
+      const subpaths = new Set(Object.keys(pkg.exports ?? { ".": true }));
+      out.set(pkg.name, subpaths);
+    }
+    return out;
+  }
+
+  function templateFiles(): string[] {
+    const found: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.tsx?$/.test(entry.name)) found.push(full);
+      }
+    };
+    walk(templatesDir);
+    return found;
+  }
+
+  it("only imports @fast symbols that actually exist at that specifier", async () => {
+    // Symbol-level, not subpath-level. A subpath check passes for
+    // `import { createDb } from "@fast/core"` because @fast/core does export
+    // ".", which is exactly how that regression reached the template.
+    const offenders: string[] = [];
+
+    for (const file of templateFiles()) {
+      const src = readFileSync(file, "utf8");
+      for (const match of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*["'](@fast\/[^"']+)["']/g)) {
+        const spec = match[2] as string;
+        const named = (match[1] as string)
+          .split(",")
+          .map((n) => n.trim().split(/\s+as\s+/)[0]?.trim())
+          .filter((n): n is string => Boolean(n) && n !== "type");
+
+        let mod: Record<string, unknown>;
+        try {
+          mod = (await import(spec)) as Record<string, unknown>;
+        } catch (err) {
+          offenders.push(`${file}: cannot resolve ${spec} (${(err as Error).message})`);
+          continue;
+        }
+        for (const name of named) {
+          if (!(name in mod)) offenders.push(`${file}: ${spec} does not export ${name}`);
+        }
+      }
+    }
+
+    expect(offenders).toEqual([]);
+  });
+
+  it("declares dependencies that resolve to real workspace packages", () => {
+    const exports = workspaceExports();
+    const pkg = JSON.parse(
+      readFileSync(join(templatesDir, "base", "package.json"), "utf8"),
+    ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+
+    // Only @fast/* entries are ours to verify; third-party pins are not.
+    const ours = [
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {}),
+    ].filter((n) => n.startsWith("@fast/") || n === "fast");
+
+    expect(ours.length).toBeGreaterThan(0);
+    for (const name of ours) {
+      expect(exports.has(name)).toBe(true);
+    }
+  });
 });
