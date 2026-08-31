@@ -95,7 +95,11 @@ export const _routes: CompiledRoute[] = [];
 export function compileRoutePath(path: string): { regex: RegExp; paramNames: string[] } {
   const paramNames: string[] = [];
 
-  let regexStr = path.replace(/:([a-zA-Z0-9_]+)/g, (_, paramName) => {
+  // Normalise a registered "/drafts/" to "/drafts" so the optional trailing
+  // slash added below does not become a required double slash.
+  const normalised = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+
+  let regexStr = normalised.replace(/:([a-zA-Z0-9_]+)/g, (_, paramName) => {
     paramNames.push(paramName);
     return "([^/]+)";
   });
@@ -106,8 +110,15 @@ export function compileRoutePath(path: string): { regex: RegExp; paramNames: str
     return "(.*)";
   });
 
-  // Ensure exact matching
-  regexStr = `^${regexStr}$`;
+  // Exact matching, tolerating one optional trailing slash. "/drafts" and
+  // "/drafts/" are the same resource: browsers, link checkers and pasted URLs
+  // all produce the second form, and it used to 404. The root is left alone so
+  // that "//" stays unmatched.
+  //
+  // This also settles the empty-segment case: ":slug" compiles to ([^/]+),
+  // which requires at least one character, so "/articles/" matches the
+  // collection route and never the dynamic one with an empty param.
+  regexStr = regexStr === "/" ? "^/$" : `^${regexStr}/?$`;
 
   return {
     regex: new RegExp(regexStr),

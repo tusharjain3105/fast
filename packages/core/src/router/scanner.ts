@@ -171,13 +171,12 @@ export function scanWebSockets(dir: string): WebSocketRoute[] {
       if (stat.isDirectory()) {
         walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
       } else if (file === "ws.ts" || file === "ws.js") {
-        let routePath = `/ws${routePrefix}`;
-        // Ensure /ws instead of /ws/ for root
-        if (routePath.endsWith("/") && routePath.length > 3) {
-          routePath = routePath.slice(0, -1);
-        }
+        // The `ws` filename contributes no segment, matching the route.ts rule
+        // documented below. This used to hardcode a "/ws" prefix and append the
+        // directory on top, so pages/ws/ws.ts served the doubled "/ws/ws" and
+        // pages/chat/ws.ts served "/ws/chat" instead of "/chat".
         wsRoutes.push({
-          path: routePath,
+          path: routePrefix === "" ? "/" : routePrefix,
           filePath: fullPath,
         });
       }

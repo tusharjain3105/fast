@@ -7,7 +7,7 @@ export default function WsPage() {
   const ws = channel<{
     send: { "chat:message": { text: string } };
     receive: { "chat:message": { text: string; userId: string } };
-  }>("/ws/ws");
+  }>("/ws");
 
   ws.on("chat:message", (msg) => {
     messages.value = [...messages.value, msg];
