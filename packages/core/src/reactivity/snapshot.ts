@@ -8,38 +8,38 @@
  * and loop forever. `Array.from(set).forEach(...)` gives that guarantee, but it
  * allocates an array on every write, on the hottest path in the framework.
  *
- * A per-site scratch buffer gives the same guarantee without the per-write
- * allocation. The buffer is owned by one call site and never shared, so the only
- * hazard is reentrancy: a callback that re-enters the same site would otherwise
- * clobber the buffer the outer loop is still walking. That case takes an
- * allocating fallback, which keeps correctness identical and costs nothing in
- * the common path.
+ * The buffers are pooled by nesting depth rather than owned per signal. A
+ * reactive cascade is re-entrant by nature (notifying one signal runs effects
+ * that notify others), so a single shared buffer would collide constantly, and
+ * a buffer per signal would add a few hundred bytes to every state(), store()
+ * and compute() ever created. Indexing by depth costs nothing per instance and
+ * still never allocates: the pool grows once, to the deepest cascade the app
+ * actually reaches, and is reused from then on.
  */
-export function createSnapshotIterator<T>(): (set: Set<T>, fn: (item: T) => void) => void {
-  const buf: T[] = [];
-  let busy = false;
+const pool: unknown[][] = [];
+let depth = 0;
 
-  return function forEachSnapshot(set: Set<T>, fn: (item: T) => void): void {
-    if (set.size === 0) return;
+export function forEachSnapshot<T>(set: Set<T>, fn: (item: T) => void): void {
+  if (set.size === 0) return;
 
-    // Reentrant call: the buffer is mid-walk, so snapshot into a fresh array.
-    if (busy) {
-      const copy = Array.from(set);
-      for (let i = 0; i < copy.length; i++) fn(copy[i] as T);
-      return;
-    }
+  const buf = (pool[depth] ??= []) as T[];
+  depth++;
+  try {
+    for (const item of set) buf.push(item);
+    // Read the length once: callbacks may add to the Set, but the snapshot they
+    // see must not grow underneath them.
+    const n = buf.length;
+    for (let i = 0; i < n; i++) fn(buf[i] as T);
+  } finally {
+    // Cleared on the way out so a throwing callback cannot leak references or
+    // leave a stale snapshot for the next notification at this depth.
+    buf.length = 0;
+    depth--;
+  }
+}
 
-    busy = true;
-    try {
-      for (const item of set) buf.push(item);
-      // Length is read once: callbacks may push to the Set, never to the buffer.
-      const n = buf.length;
-      for (let i = 0; i < n; i++) fn(buf[i] as T);
-    } finally {
-      // Cleared on the way out so a throwing callback cannot leak references
-      // or leave a stale snapshot for the next notification.
-      buf.length = 0;
-      busy = false;
-    }
-  };
+/** Test seam: the pool is process-wide, so tests that assert on it need a reset. */
+export function _resetSnapshotPool(): void {
+  pool.length = 0;
+  depth = 0;
 }

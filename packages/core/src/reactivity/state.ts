@@ -2,7 +2,7 @@ import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
-import { createSnapshotIterator } from "./snapshot";
+import { forEachSnapshot } from "./snapshot";
 
 export interface State<T> {
   value: T;
@@ -27,10 +27,6 @@ export function state<T>(initial: T): State<T> {
   // External subscribers registered via .subscribe() — receive the new value.
   const subscribers = new Set<(value: T) => void>();
 
-  // Snapshot iterators, one per Set. Notification must walk a stable snapshot
-  // (see snapshot.ts); these give that without allocating on every write.
-  const forEachEffect = createSnapshotIterator<() => void>();
-  const forEachSubscriber = createSnapshotIterator<(value: T) => void>();
 
   // Devtools: register this node so the reactivity graph can enumerate it. Id is
   // allocated only when devtools is enabled (one null check; zero cost otherwise).
@@ -51,11 +47,11 @@ export function state<T>(initial: T): State<T> {
   // are called after the propagation scope returns.
   function notify(): void {
     runPropagation(() => {
-      forEachEffect(effects, (e) => {
+      forEachSnapshot(effects, (e) => {
         e();
       });
     });
-    forEachSubscriber(subscribers, (s) => {
+    forEachSnapshot(subscribers, (s) => {
       s(_value);
     });
     // Devtools observer — runs after all real notification work; never alters it.
