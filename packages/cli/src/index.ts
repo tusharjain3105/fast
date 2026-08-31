@@ -1434,7 +1434,15 @@ export default undefined;
                     const source = await Bun.file(filePathOnly).text();
                     try {
                       const { transform } = await import("../../compiler/src/index");
-                      const { code } = transform(filePathOnly, source);
+                      // devtools must match the client-serving pipeline exactly.
+                      // Pass 0 rewrites `const x = state(...)` into
+                      // `(__fastDevName("x"), state(...))`, so running it on one
+                      // side only means the server and the browser compile the
+                      // same file two different ways — the divergence this
+                      // onLoad hook exists to prevent.
+                      const { code } = transform(filePathOnly, source, {
+                        devtools: studioCfg.enabled,
+                      });
                       return { contents: code, loader: "tsx" };
                     } catch {
                       return { contents: source, loader: "tsx" };

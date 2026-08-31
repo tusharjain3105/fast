@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ColumnDef, DbInstance, TableDef } from "@fast/core";
+import type { ColumnDef, DbInstance, TableDef } from "@fast/core/server";
 import kleur from "kleur";
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { forEachSnapshot } from "./snapshot";
 
 // Resolve a dot-separated path against a raw object for devtools peek().
 function resolvePath(root: object, path: string): unknown {
@@ -80,7 +81,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         const subs = subscribers.get(path);
         if (subs?.size) {
           runPropagation(() => {
-            Array.from(subs).forEach((e) => {
+            forEachSnapshot(subs, (e) => {
               e();
             });
           });

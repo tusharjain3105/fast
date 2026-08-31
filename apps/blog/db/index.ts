@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 // SQLite database for the blog — @fast/core createDb ({ _db, _config }), the shape
 // Fast Studio's Database panel and the `fast db:*` commands understand.
-import { column, createDb, table } from "@fast/core";
+import { column, createDb, table } from "@fast/core/server";
 
 export default createDb({
   url: join(import.meta.dir, "app.db"),

@@ -7,11 +7,11 @@
     "test": "bun test"
   },
   "dependencies": {
-    "oxc-parser": "latest",
-    "magic-string": "latest"
+    "oxc-parser": "0.147.0",
+    "magic-string": "0.30.21"
   },
   "devDependencies": {
-    "@oxc-project/types": "^0.116.0",
-    "bun-types": "latest"
+    "@oxc-project/types": "0.147.0",
+    "bun-types": "1.3.14"
   }
 }

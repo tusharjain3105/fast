@@ -8,14 +8,15 @@
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "jsxImportSource": "@fast/core",
-    "baseUrl": ".",
     "paths": {
-      "@fast/core": ["packages/core/src/index.ts"],
-      "@fast/core/client": ["packages/core/src/client.ts"],
-      "@fast/core/jsx-runtime": ["packages/core/src/jsx-runtime.ts"],
-      "@fast/core/jsx-dev-runtime": ["packages/core/src/jsx-dev-runtime.ts"],
-      "@fast/compiler": ["packages/compiler/src/index.ts"]
+      "@fast/core": ["./packages/core/src/index.ts"],
+      "@fast/core/client": ["./packages/core/src/client.ts"],
+      "@fast/core/server": ["./packages/core/src/server.ts"],
+      "@fast/core/elysia": ["./packages/core/src/adapters/elysia.ts"],
+      "@fast/core/jsx-runtime": ["./packages/core/src/jsx-runtime.ts"],
+      "@fast/core/jsx-dev-runtime": ["./packages/core/src/jsx-dev-runtime.ts"],
+      "@fast/compiler": ["./packages/compiler/src/index.ts"]
     }
   },
-  "include": ["packages/*/src/**/*", "packages/*/tests/**/*"]
+  "include": ["./packages/*/src/**/*", "packages/*/tests/**/*"]
 }

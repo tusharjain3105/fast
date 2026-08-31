@@ -111,6 +111,14 @@ export interface CreateAuthConfig {
   pages?: Partial<AuthPages>;
   /** Extend the user model with custom fields. */
   user?: UserModelConfig;
+  /**
+   * Send anonymous usage telemetry to Better Auth. Off unless set to true:
+   * a framework should not enrol its users' apps into third-party collection
+   * on their behalf. Note this controls sending only. @better-auth/telemetry
+   * and @better-auth/core (which depends on @opentelemetry/semantic-conventions)
+   * are hard dependencies of better-auth and stay installed either way.
+   */
+  telemetry?: boolean;
   // oxlint-disable-next-line typescript/no-explicit-any -- drizzle db instance type varies
   db?: any;
 }

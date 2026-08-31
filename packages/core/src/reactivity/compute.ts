@@ -2,6 +2,7 @@ import { queueNotification, scheduleSubscriberFlush } from "./batch";
 import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { forEachSnapshot } from "./snapshot";
 
 export interface Computed<T> {
   readonly value: T;
@@ -107,7 +108,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     // Snapshot required: evaluate() inside flushSubscribers re-registers a new
     // scoped effect on this node, which would be visited again without snapshotting,
     // causing an infinite loop.
-    Array.from(effects).forEach((e) => {
+    forEachSnapshot(effects, (e) => {
       e();
     });
 
@@ -119,7 +120,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     const prev = _cache;
     evaluate();
     if (!Object.is(_cache, prev)) {
-      Array.from(subscribers).forEach((s) => {
+      forEachSnapshot(subscribers, (s) => {
         s(_cache);
       });
     }

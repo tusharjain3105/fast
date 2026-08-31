@@ -94,4 +94,22 @@ describe("client build — no server-only leakage", () => {
     expect(code).not.toContain("bun:sqlite");
     expect(code).not.toContain("node:async_hooks");
   });
+
+  // The main barrel is what a user gets from `import { state } from "@fast/core"`.
+  // It used to re-export ./db, which made every browser build of it fail outright
+  // on the bun:sqlite import. Database helpers live on @fast/core/server instead.
+  it("builds the @fast/core barrel for the browser without server-only modules", async () => {
+    const barrelEntry = join(import.meta.dir, "..", "..", "src", "index.ts");
+    const result = await Bun.build({
+      entrypoints: [barrelEntry],
+      target: "browser",
+      format: "esm",
+    });
+
+    expect(result.success).toBe(true);
+
+    const code = (await Promise.all(result.outputs.map((o) => o.text()))).join("\n");
+    expect(code).not.toContain("bun:sqlite");
+    expect(code).not.toContain("node:async_hooks");
+  });
 });

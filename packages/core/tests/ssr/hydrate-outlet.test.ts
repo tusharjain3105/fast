@@ -129,3 +129,84 @@ describe("Outlet adoption — SPA navigation after hydration", () => {
     expect(document.body.querySelector("nav")).toBe(navBefore);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Depth-0 layout hydration: reactive bindings and events inside _layout.tsx.
+//
+// The Layout fixture above is deliberately inert (a static <nav> link), so the
+// tests before this one never exercised interactivity declared in the layout
+// itself. Every real app puts something live up there — a nav toggle, a session
+// badge, a logout button — and apps/blog had to wire its nav imperatively in a
+// `typeof window` block to work around this.
+// ---------------------------------------------------------------------------
+
+// Module-level so it survives the layout being re-run during hydration, which
+// is how a real _layout.tsx holds session/menu state.
+const menuOpen = state(false);
+
+function LiveLayout({ children }: { children?: Node }): Node {
+  return h(
+    "div",
+    null,
+    h(
+      "nav",
+      null,
+      h("button", { onClick: () => (menuOpen.value = !menuOpen.value) }, "toggle") as Node,
+      h(
+        "span",
+        { "data-testid": "menu-state" },
+        compute(() => (menuOpen.value ? "open" : "closed")),
+      ) as Node,
+    ) as Node,
+    h("main", null, children as Node) as Node,
+  ) as Node;
+}
+
+describe("depth-0 layout hydration", () => {
+  beforeEach(() => {
+    menuOpen.value = false;
+  });
+
+  it("activates reactive bindings declared in the layout", async () => {
+    registerRoutes([{ path: "/", page: CounterPage, layout: LiveLayout }]);
+
+    _setSSR(true);
+    const ssr = await renderToString(() =>
+      _renderOutletSSR({ layouts: [LiveLayout], page: CounterPage, params: {} }),
+    );
+    _setSSR(false);
+
+    document.body.innerHTML = `<div id="root">${ssr}</div>`;
+    expect(document.body.querySelector('[data-testid="menu-state"]')?.textContent).toBe("closed");
+
+    hydrateApp(Outlet);
+
+    // A module-level state change must drive the layout's DOM, exactly as it
+    // already does for page-level bindings.
+    menuOpen.value = true;
+    await Promise.resolve();
+
+    expect(document.body.querySelector('[data-testid="menu-state"]')?.textContent).toBe("open");
+  });
+
+  it("attaches event handlers declared in the layout", async () => {
+    registerRoutes([{ path: "/", page: CounterPage, layout: LiveLayout }]);
+
+    _setSSR(true);
+    const ssr = await renderToString(() =>
+      _renderOutletSSR({ layouts: [LiveLayout], page: CounterPage, params: {} }),
+    );
+    _setSSR(false);
+
+    document.body.innerHTML = `<div id="root">${ssr}</div>`;
+    hydrateApp(Outlet);
+
+    const navButton = document.body.querySelector("nav button");
+    expect(navButton).not.toBeNull();
+    (navButton as HTMLElement).click();
+    await Promise.resolve();
+
+    expect(menuOpen.value).toBe(true);
+    expect(document.body.querySelector('[data-testid="menu-state"]')?.textContent).toBe("open");
+  });
+});
