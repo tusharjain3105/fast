@@ -281,7 +281,12 @@ describe("template integrity", () => {
         const spec = match[2] as string;
         const named = (match[1] as string)
           .split(",")
-          .map((n) => n.trim().split(/\s+as\s+/)[0]?.trim())
+          .map((n) =>
+            n
+              .trim()
+              .split(/\s+as\s+/)[0]
+              ?.trim(),
+          )
           .filter((n): n is string => Boolean(n) && n !== "type");
 
         let mod: Record<string, unknown>;
@@ -302,9 +307,10 @@ describe("template integrity", () => {
 
   it("declares dependencies that resolve to real workspace packages", () => {
     const exports = workspaceExports();
-    const pkg = JSON.parse(
-      readFileSync(join(templatesDir, "base", "package.json"), "utf8"),
-    ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const pkg = JSON.parse(readFileSync(join(templatesDir, "base", "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
 
     // Only @fast/* entries are ours to verify; third-party pins are not.
     const ours = [
