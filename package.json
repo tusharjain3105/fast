@@ -11,7 +11,7 @@
     "lint": "oxlint --report-unused-disable-directives",
     "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
-    "check": "bun run lint && bun run format && tsc --noEmit",
+    "check": "bun run lint && bun run format:check && tsc --noEmit",
     "prepare": "husky"
   },
   "devDependencies": {
