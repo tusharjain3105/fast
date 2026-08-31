@@ -873,8 +873,13 @@ ${ERROR_OVERLAY_SCRIPT}`
         const studioRes = studioHandler(req);
         if (studioRes) return studioRes;
 
-        // Check if it's a scanned WebSocket route
-        const wsRoute = wsRoutes.find((r) => r.path === url.pathname);
+        // Check if it's a scanned WebSocket route. Only claim the request when
+        // it is actually an upgrade: a page and a socket may share a path
+        // (pages/chat/page.tsx + pages/chat/ws.ts both serve /chat), and a
+        // plain GET must still render the page rather than 400 on a failed
+        // upgrade.
+        const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
+        const wsRoute = isUpgrade ? wsRoutes.find((r) => r.path === url.pathname) : undefined;
         if (wsRoute) {
           const ok = server.upgrade(req, {
             data: {
