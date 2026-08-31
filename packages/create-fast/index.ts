@@ -1,66 +1,183 @@
 #!/usr/bin/env bun
+import { existsSync } from "node:fs";
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
+import prompts from "prompts";
 
-const { positionals } = parseArgs({
-  args: Bun.argv.slice(2),
+const argv = Bun.argv.slice(2);
+const { values, positionals } = parseArgs({
+  args: argv,
   options: {
-    template: { type: "string" },
+    tailwind: { type: "boolean" },
+    db: { type: "boolean" },
+    git: { type: "boolean" },
+    install: { type: "boolean" },
+    yes: { type: "boolean", short: "y" },
   },
   strict: false,
 });
 
-const projectName = positionals[0];
+const yes = values.yes === true;
 
-if (!projectName) {
-  console.log(kleur.red("Please specify a project name:"));
-  console.log(kleur.cyan("  bun create fast my-app"));
+// A flag is "explicit" if --flag or --no-flag was passed; otherwise undefined → ask.
+function flag(name: string): boolean | undefined {
+  if (argv.includes(`--no-${name}`)) return false;
+  if (values[name] === true) return true;
+  return undefined;
+}
+
+function abort(): never {
+  console.log(kleur.red("\nAborted."));
   process.exit(1);
 }
 
+// ---------------------------------------------------------------------------
+// Resolve options (explicit flag > prompt > default-with-`--yes`)
+// ---------------------------------------------------------------------------
+let projectName = positionals[0] as string | undefined;
+if (!projectName && !yes) {
+  const r = await prompts({
+    type: "text",
+    name: "name",
+    message: "What is your project named?",
+    initial: "my-fast-app",
+    validate: (v: string) => (v.trim().length > 0 ? true : "Project name is required"),
+  });
+  projectName = (r.name as string | undefined)?.trim();
+}
+if (!projectName) abort();
+
 const targetDir = join(process.cwd(), projectName);
-const templateDir = join(import.meta.dir, "templates", "base");
+if (existsSync(targetDir)) {
+  console.log(kleur.red(`Error: ${projectName} already exists.\n`));
+  process.exit(1);
+}
+
+async function resolveStyling(): Promise<boolean> {
+  const f = flag("tailwind");
+  if (f !== undefined) return f;
+  if (yes) return true;
+  const r = await prompts({
+    type: "select",
+    name: "v",
+    message: "Styling",
+    choices: [
+      { title: "Tailwind + shadcn-style UI (recommended)", value: true },
+      { title: "None (plain CSS)", value: false },
+    ],
+    initial: 0,
+  });
+  if (r.v === undefined) abort();
+  return r.v as boolean;
+}
+
+async function resolveConfirm(key: string, message: string, def: boolean): Promise<boolean> {
+  const f = flag(key);
+  if (f !== undefined) return f;
+  if (yes) return def;
+  const r = await prompts({ type: "confirm", name: "v", message, initial: def });
+  if (r.v === undefined) abort();
+  return r.v as boolean;
+}
+
+const useTailwind = await resolveStyling();
+const useDb = await resolveConfirm(
+  "db",
+  "Add a SQLite database (Drizzle-free, @fast/core)?",
+  false,
+);
+const useGit = await resolveConfirm("git", "Initialise a git repository?", true);
+const doInstall = await resolveConfirm("install", "Install dependencies now?", true);
+
+// ---------------------------------------------------------------------------
+// Scaffold
+// ---------------------------------------------------------------------------
+const templates = join(import.meta.dir, "templates");
 
 console.log(kleur.blue(`\n⚡ Creating a new Fast project in ${kleur.bold(targetDir)}...\n`));
 
-async function scaffold() {
-  try {
-    await mkdir(targetDir, { recursive: true });
-    await cp(templateDir, targetDir, { recursive: true });
+try {
+  await mkdir(targetDir, { recursive: true });
+  await cp(join(templates, "base"), targetDir, { recursive: true });
 
-    // Update package.json name and dependencies
-    const pkgPath = join(targetDir, "package.json");
-    const pkg = JSON.parse(await Bun.file(pkgPath).text());
-    pkg.name = projectName;
+  // Overlays — copied over the base (overwrite where files collide).
+  if (useTailwind) await cp(join(templates, "tailwind"), targetDir, { recursive: true });
+  if (useDb) await cp(join(templates, "db"), targetDir, { recursive: true });
 
-    // Use workspace:* for monorepo packages
-    pkg.dependencies["@fast/core"] = "workspace:*";
-    pkg.dependencies["@fast/compiler"] = "workspace:*";
-    pkg.dependencies["@fast/cli"] = "workspace:*";
+  // package.json — name, workspace deps, scripts, and feature devDeps.
+  const pkgPath = join(targetDir, "package.json");
+  const pkg = JSON.parse(await Bun.file(pkgPath).text());
+  pkg.name = projectName;
+  pkg.dependencies = pkg.dependencies ?? {};
+  pkg.dependencies["@fast/core"] = "workspace:*";
+  pkg.dependencies["@fast/compiler"] = "workspace:*";
+  pkg.dependencies["@fast/cli"] = "workspace:*";
+  delete pkg.dependencies.fast;
+  pkg.scripts = { ...pkg.scripts, dev: "fast dev", build: "fast build", start: "fast start" };
 
-    // Remove the generic 'fast' dependency which doesn't exist yet
-    delete pkg.dependencies.fast;
-
-    // Update scripts to use local cli
-    pkg.scripts.dev = "fast dev";
-    pkg.scripts.build = "fast build";
-    pkg.scripts.start = "fast start";
-
-    await writeFile(pkgPath, JSON.stringify(pkg, null, 2));
-
-    console.log(kleur.green("✨ Project created successfully!"));
-    console.log(`\nNext steps:\n`);
-    console.log(kleur.cyan(`  cd ${projectName}`));
-    console.log(kleur.cyan(`  bun install`));
-    console.log(kleur.cyan(`  bun fast dev`));
-    console.log("\nHappy coding!\n");
-  } catch (err) {
-    console.error(kleur.red("\nFailed to create project:"), err);
-    process.exit(1);
+  if (useTailwind) {
+    pkg.devDependencies = {
+      ...pkg.devDependencies,
+      "@tailwindcss/postcss": "^4.2.1",
+      postcss: "^8.5.8",
+      tailwindcss: "^4.2.1",
+    };
   }
+  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+
+  // Extras
+  await writeFile(
+    join(targetDir, ".env.example"),
+    "# Environment variables for your Fast app\n# DATABASE_URL=./db/app.db\n",
+  );
+  await writeFile(join(targetDir, "README.md"), readme(projectName, { useTailwind, useDb }));
+
+  if (useGit) {
+    await Bun.spawn(["git", "init"], { cwd: targetDir, stdout: "ignore", stderr: "ignore" }).exited;
+  }
+  if (doInstall) {
+    console.log(kleur.dim("Installing dependencies...\n"));
+    await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
+      .exited;
+  }
+
+  // Summary
+  console.log(kleur.green("\n✨ Project created!\n"));
+  console.log(kleur.dim("  Included: ") + summary({ useTailwind, useDb, useGit }));
+  console.log();
+  console.log(kleur.cyan("Next steps:\n"));
+  console.log(kleur.cyan(`  cd ${projectName}`));
+  if (!doInstall) console.log(kleur.cyan("  bun install"));
+  if (useDb) console.log(kleur.cyan("  fast db:migrate   # create the todos table"));
+  console.log(kleur.cyan("  fast dev          # app + Studio at /__studio\n"));
+} catch (err) {
+  console.error(kleur.red("\nFailed to create project:"), err);
+  process.exit(1);
 }
 
-scaffold();
+function summary(o: { useTailwind: boolean; useDb: boolean; useGit: boolean }): string {
+  const parts = ["Fast core"];
+  if (o.useTailwind) parts.push("Tailwind + UI kit");
+  if (o.useDb) parts.push("SQLite database");
+  if (o.useGit) parts.push("git");
+  return parts.join(", ");
+}
+
+function readme(name: string, o: { useTailwind: boolean; useDb: boolean }): string {
+  return `# ${name}
+
+A [Fast](https://github.com/tusharjain3105/fast) app.
+
+## Develop
+
+\`\`\`bash
+fast dev
+\`\`\`
+
+- App: http://localhost:3000
+- Fast Studio: http://localhost:3000/__studio
+${o.useDb ? "\n## Database\n\n```bash\nfast db:migrate   # apply migrations\nfast db:seed      # seed data\n```\n\nExplore the schema and run queries in Studio's Database panel.\n" : ""}${o.useTailwind ? "\n## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.\n" : ""}`;
+}

@@ -187,6 +187,45 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
   },
 };
 
+// Resolve the SQLite file path the project's db/index.ts is configured with, so
+// `db:migrate`/`db:rollback` target the SAME database the app and Studio read. Falls
+// back to <projectRoot>/db.sqlite when there is no db/index.ts.
+// Match a route pattern (/api/articles/:slug, /docs/*) against a pathname, returning
+// the extracted params or null. Used to dispatch file-based route.ts handlers.
+function matchRoutePattern(pattern: string, pathname: string): Record<string, string> | null {
+  const pSegs = pattern.split("/").filter(Boolean);
+  const uSegs = pathname.split("/").filter(Boolean);
+  const params: Record<string, string> = {};
+  for (let i = 0; i < pSegs.length; i++) {
+    const seg = pSegs[i];
+    if (seg === "*" || seg.startsWith("*")) {
+      params.slug = uSegs.slice(i).join("/");
+      return params;
+    }
+    const u = uSegs[i];
+    if (u === undefined) return null;
+    if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(u);
+    else if (seg !== u) return null;
+  }
+  return uSegs.length === pSegs.length ? params : null;
+}
+
+async function resolveDbPath(projectRoot: string): Promise<string> {
+  const { join } = await import("node:path");
+  const { existsSync } = await import("node:fs");
+  const dbIndex = join(projectRoot, "db", "index.ts");
+  if (existsSync(dbIndex)) {
+    try {
+      const mod = await import(dbIndex);
+      const url = mod.default?._config?.url as string | undefined;
+      if (url) return url;
+    } catch {
+      /* fall through to default */
+    }
+  }
+  return join(projectRoot, "db.sqlite");
+}
+
 switch (command) {
   // -----------------------------------------------------------------------
   // fast create <name>
@@ -575,6 +614,83 @@ ${ERROR_OVERLAY_SCRIPT}`
       studioConfigInput as boolean | { path?: string } | undefined,
       isDev,
     );
+
+    // Next-style floating dev launcher — injected into every page in dev when Studio is
+    // enabled. Self-contained vanilla JS (no framework deps): a draggable "⚡ Studio"
+    // pill that opens Studio in a new tab; ✕ minimizes it to a dot; position + state
+    // persist in localStorage. Absent from production builds (Studio is dev-only).
+    const studioLauncherScript = studioCfg.enabled
+      ? `<script>
+(function(){
+  if (window.__FAST_STUDIO_LAUNCHER__) return;
+  window.__FAST_STUDIO_LAUNCHER__ = true;
+  var MOUNT = ${JSON.stringify(studioCfg.mountPath)};
+  var KEY = "__fast_studio_launcher";
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var collapsed = !!saved.collapsed;
+
+  var el = document.createElement("div");
+  el.id = "__fast-studio-launcher";
+  var ico = document.createElement("span"); ico.textContent = "⚡"; ico.style.fontSize = "14px";
+  var lbl = document.createElement("span"); lbl.textContent = "Studio";
+  var hide = document.createElement("span"); hide.textContent = "✕";
+  hide.style.cssText = "margin-left:4px;opacity:.5;font-size:11px";
+  el.appendChild(ico); el.appendChild(lbl); el.appendChild(hide);
+
+  function style(){
+    el.style.cssText = [
+      "position:fixed","z-index:2147483646","display:flex","align-items:center","gap:6px",
+      "background:#0b0d12","color:#e6e8ec","border:1px solid #2a3040","border-radius:9999px",
+      "font:600 12px/1 ui-sans-serif,system-ui,sans-serif","box-shadow:0 4px 14px rgba(0,0,0,.45)",
+      "cursor:grab","user-select:none","-webkit-user-select:none",
+      collapsed ? "padding:8px" : "padding:8px 12px"
+    ].join(";");
+    lbl.style.display = collapsed ? "none" : "inline";
+    hide.style.display = collapsed ? "none" : "inline";
+    el.title = collapsed ? "Click to expand Fast Studio launcher" : "Open Fast Studio — drag to move, ✕ to minimize";
+    if (saved.left != null && saved.top != null) {
+      el.style.left = saved.left + "px"; el.style.top = saved.top + "px"; el.style.right = "auto"; el.style.bottom = "auto";
+    } else {
+      el.style.right = "16px"; el.style.bottom = "16px"; el.style.left = "auto"; el.style.top = "auto";
+    }
+  }
+  function persist(){ try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+
+  var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  el.addEventListener("pointerdown", function(e){
+    if (e.button !== 0) return;
+    dragging = true; moved = false;
+    var r = el.getBoundingClientRect(); ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    el.style.cursor = "grabbing";
+  });
+  el.addEventListener("pointermove", function(e){
+    if (!dragging) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+    var nx = Math.max(0, Math.min(window.innerWidth - el.offsetWidth, ox + dx));
+    var ny = Math.max(0, Math.min(window.innerHeight - el.offsetHeight, oy + dy));
+    el.style.left = nx + "px"; el.style.top = ny + "px"; el.style.right = "auto"; el.style.bottom = "auto";
+  });
+  el.addEventListener("pointerup", function(){
+    if (!dragging) return;
+    dragging = false; el.style.cursor = "grab";
+    if (moved) { var r = el.getBoundingClientRect(); saved.left = Math.round(r.left); saved.top = Math.round(r.top); persist(); }
+  });
+  el.addEventListener("click", function(e){
+    if (moved) { moved = false; return; }
+    if (e.target === hide) { collapsed = true; saved.collapsed = true; persist(); style(); return; }
+    if (collapsed) { collapsed = false; saved.collapsed = false; persist(); style(); return; }
+    window.open(MOUNT, "_blank");
+  });
+
+  style();
+  function mount(){ if (document.body) document.body.appendChild(el); }
+  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
+})();
+</script>`
+      : "";
     // Structured request-log buffer feeding the Studio Server Logs panel.
     const studioLogs = studioCfg.enabled ? createLogBuffer() : null;
 
@@ -808,6 +924,61 @@ ${ERROR_OVERLAY_SCRIPT}`
               kind: "api",
               error: e instanceof Error ? e.message : String(e),
             });
+          }
+        }
+
+        // --- File-based API routes (route.ts) ---
+        // Dispatch a matching route.ts handler. For GET, defer to the page when one
+        // exists at this path and the client wants HTML (dual-response GET, PRD-25).
+        if (isDev) {
+          const tRouteStart = performance.now();
+          try {
+            const { scanRouteHandlers } = await import("../../core/src/router/scanner");
+            const handlers = await scanRouteHandlers(pagesDir).catch(() => []);
+            const method = req.method.toUpperCase();
+            const wantsHtml = (req.headers.get("accept") ?? "").includes("text/html");
+            const hasNavHeader = req.headers.get("x-fast-nav") === "1";
+            for (const h of handlers) {
+              if (h.method !== method) continue;
+              const params = matchRoutePattern(h.path, url.pathname);
+              if (!params) continue;
+              const pageExists = routes.some(
+                (r) => matchRoutePattern(r.path, url.pathname) !== null,
+              );
+              // A GET to a path that also has a page, requested as HTML, renders the page.
+              if (method === "GET" && pageExists && wantsHtml && !hasNavHeader) break;
+
+              const query = Object.fromEntries(url.searchParams);
+              let body: unknown;
+              if (method !== "GET" && method !== "HEAD") {
+                body = await req.json().catch(() => undefined);
+              }
+              const result = await h.handler({ request: req, params, query, body });
+              const res =
+                result instanceof Response
+                  ? result
+                  : new Response(JSON.stringify(result), {
+                      headers: { "Content-Type": "application/json" },
+                    });
+              studioLogs?.record({
+                level: res.status >= 500 ? "error" : res.status >= 400 ? "warn" : "info",
+                method,
+                path: url.pathname,
+                status: res.status,
+                durationMs: Math.round(performance.now() - tRouteStart),
+                kind: "api",
+              });
+              return res;
+            }
+          } catch (e) {
+            console.error(kleur.red(`[route] Error handling ${url.pathname}: ${e}`));
+            return new Response(
+              JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
+              {
+                status: 500,
+                headers: { "Content-Type": "application/json" },
+              },
+            );
           }
         }
 
@@ -1292,6 +1463,13 @@ export default undefined;
                     .replace(/\.tsx?$/, ".js"),
                 );
 
+            // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
+            // the page module, so module-level query() getters can read url.params etc.
+            {
+              const { _setSSRUrl } = await import("../../core/src/router/url");
+              _setSSRUrl(url.pathname + url.search, route.path);
+            }
+
             const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
             const metaModule = route.load
               ? await route.load()
@@ -1583,6 +1761,7 @@ ${prodCssLinks}    <style>
     <div id="root">${ssrContent}</div>
     ${spaBootScript}
     ${LIVE_RELOAD_SCRIPT}
+    ${studioLauncherScript}
 </body>
 </html>`;
 
@@ -2135,7 +2314,7 @@ console.log("[binary] argv spoofed");
     try {
       const projectRoot = process.cwd();
       await dbMigrate({
-        dbPath: join(projectRoot, "db.sqlite"),
+        dbPath: await resolveDbPath(projectRoot),
         migrationsDir: join(projectRoot, "db", "migrations"),
       });
     } catch (err) {
@@ -2154,7 +2333,7 @@ console.log("[binary] argv spoofed");
     try {
       const projectRoot = process.cwd();
       await dbRollback({
-        dbPath: join(projectRoot, "db.sqlite"),
+        dbPath: await resolveDbPath(projectRoot),
         migrationsDir: join(projectRoot, "db", "migrations"),
       });
     } catch (err) {
