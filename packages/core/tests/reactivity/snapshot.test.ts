@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+
 import { createSnapshotIterator } from "../../src/reactivity/snapshot";
 
 describe("createSnapshotIterator", () => {

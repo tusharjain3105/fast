@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { DbInstance } from "@fast/core";
+import type { DbInstance } from "@fast/core/server";
 
 import { collectSchema, listMigrations, runQuery } from "../src/studio/db";
 

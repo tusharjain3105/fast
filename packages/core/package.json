@@ -18,7 +18,8 @@
     "./client": {
       "browser": "./src/client.ts",
       "default": "./src/client.ts"
-    }
+    },
+    "./elysia": "./src/adapters/elysia.ts"
   },
   "scripts": {
     "test": "bun test",

@@ -6,7 +6,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { DbInstance } from "@fast/core";
+import type { DbInstance } from "@fast/core/server";
 
 import { getAppliedMigrations } from "../db";
 

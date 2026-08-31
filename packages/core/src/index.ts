@@ -1,8 +1,11 @@
-export { fastElysiaPlugin } from "./adapters/elysia";
+// Public surface of @fast/core.
+//
+// This entry must stay importable in a browser build. Server-only surface lives
+// on subpaths: database helpers on @fast/core/server (which already exports
+// column/createDb/table), the Elysia adapter on @fast/core/elysia. Re-exporting
+// ./db here pulled bun:sqlite into every browser bundle of the barrel.
 export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
-export type { ColumnDef, DbInstance, TableDef } from "./db";
-export { column, createDb, table } from "./db";
 export type {
   ErrorBoundaryProps,
   ForProps,
