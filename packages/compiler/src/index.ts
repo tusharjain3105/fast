@@ -887,9 +887,12 @@ export function transform(
     if (hasDevNames) symbols.push("__fastDevName");
     if (hasEventRouting) {
       symbols.push("registerEvent", "registerLifecycle");
-      // Also inject used synthetic event functions
+      // Also inject used synthetic event functions. Materialize the patched
+      // source once: s.toString() rebuilds the whole rope, and calling it per
+      // name walked the entire file ten times over.
+      const patched = s.toString();
       for (const fnName of SYNTHETIC_EVENT_NAMES.values()) {
-        if (s.toString().includes(`${fnName}(`)) {
+        if (patched.includes(`${fnName}(`)) {
           symbols.push(fnName);
         }
       }

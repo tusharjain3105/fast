@@ -183,6 +183,11 @@ function initBetterAuth(config: CreateAuthConfig): any {
   const additionalFields = buildAdditionalFields(customFieldDefs);
 
   return betterAuth({
+    // Off by default. Better Auth's telemetry is opt-out, and a framework must
+    // not enrol its users' applications into a third party's collection on
+    // their behalf without them choosing it. Callers who want it can set
+    // telemetry: true on the Fast auth config.
+    telemetry: { enabled: config.telemetry === true },
     secret: config.session.secret,
     baseURL: Bun.env.BETTER_AUTH_URL ?? Bun.env.APP_URL ?? "http://localhost:3000",
     // Mount auth routes at /auth/* — matches Fast's route conventions.
