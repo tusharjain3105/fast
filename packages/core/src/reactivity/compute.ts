@@ -2,6 +2,7 @@ import { queueNotification, scheduleSubscriberFlush } from "./batch";
 import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { createSnapshotIterator } from "./snapshot";
 
 export interface Computed<T> {
   readonly value: T;
@@ -42,6 +43,12 @@ export function compute<T>(getter: () => T): Computed<T> {
 
   // External subscriptions registered via .subscribe().
   const subscribers = new Set<(value: T) => void>();
+
+  // Snapshot iterators — see snapshot.ts. The snapshot is load-bearing here:
+  // evaluate() re-registers a scoped effect on this node during the flush, and
+  // walking the live Set would revisit it and loop forever.
+  const forEachEffect = createSnapshotIterator<() => void>();
+  const forEachSubscriber = createSnapshotIterator<(value: T) => void>();
 
   // Devtools: register this compute node. peek returns the last cached value
   // (best-effort, side-effect-free — does not force a re-evaluation).
@@ -107,7 +114,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     // Snapshot required: evaluate() inside flushSubscribers re-registers a new
     // scoped effect on this node, which would be visited again without snapshotting,
     // causing an infinite loop.
-    Array.from(effects).forEach((e) => {
+    forEachEffect(effects, (e) => {
       e();
     });
 
@@ -119,7 +126,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     const prev = _cache;
     evaluate();
     if (!Object.is(_cache, prev)) {
-      Array.from(subscribers).forEach((s) => {
+      forEachSubscriber(subscribers, (s) => {
         s(_cache);
       });
     }

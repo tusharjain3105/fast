@@ -2,6 +2,7 @@ import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { createSnapshotIterator } from "./snapshot";
 
 // Resolve a dot-separated path against a raw object for devtools peek().
 function resolvePath(root: object, path: string): unknown {
@@ -35,6 +36,11 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
 
   // Stable notify functions keyed by path — enables batch() deduplication.
   const notifiers = new Map<string, () => void>();
+
+  // Shared across paths: a cascade that notifies a second path while the first
+  // is still walking takes the iterator's allocating fallback, which is correct
+  // and rare. See snapshot.ts.
+  const forEachSub = createSnapshotIterator<() => void>();
 
   // WeakMap cache: raw object → its Proxy. Ensures user.address === user.address.
   // Scoped to this store instance so different stores are independent.
@@ -80,7 +86,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         const subs = subscribers.get(path);
         if (subs?.size) {
           runPropagation(() => {
-            Array.from(subs).forEach((e) => {
+            forEachSub(subs, (e) => {
               e();
             });
           });
