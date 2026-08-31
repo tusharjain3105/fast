@@ -27,7 +27,6 @@ export function state<T>(initial: T): State<T> {
   // External subscribers registered via .subscribe() — receive the new value.
   const subscribers = new Set<(value: T) => void>();
 
-
   // Devtools: register this node so the reactivity graph can enumerate it. Id is
   // allocated only when devtools is enabled (one null check; zero cost otherwise).
   const __devId = getDevtoolsHooks() ? nextDevId("state") : "";
