@@ -1,4 +1,5 @@
 import { compute } from "./compute";
+import { isSSR } from "./env";
 import { state } from "./state";
 
 type ConnectionState = "connecting" | "open" | "closed";
@@ -68,6 +69,9 @@ export function live(url: string, options?: LiveOptions): LiveConnection {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   function createEventSource(): void {
+    // No stream on the server: renderToString() must not dial out. The client
+    // opens it during hydration.
+    if (isSSR) return;
     // Cast needed because EventSource is a browser global not typed in Bun's env.
     const ES = (globalThis as unknown as { EventSource: typeof EventSource }).EventSource;
     const es = new ES(url);

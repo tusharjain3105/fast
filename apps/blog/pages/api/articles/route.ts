@@ -16,13 +16,30 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-export function GET({ query }: { query: Record<string, string> }) {
-  const status = query?.status === "draft" ? "draft" : "published";
+export async function GET({ request, query }: { request: Request; query: Record<string, string> }) {
+  const wantsDrafts = query?.status === "draft";
+
+  // Published articles are public. Drafts are not: they are unfinished writing,
+  // and the row carries the author's email. This endpoint used to serve every
+  // author's drafts to anyone who asked, because only POST checked the session.
+  if (!wantsDrafts) {
+    const articles = db._db
+      .query(
+        "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'published' ORDER BY createdAt DESC",
+      )
+      .all();
+    return { articles };
+  }
+
+  const user = await session.get(request);
+  if (!user) return json({ error: "You must be signed in to view drafts." }, 401);
+
+  // Scoped to the caller: signing in must not reveal other people's drafts.
   const articles = db._db
     .query(
-      "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = ? ORDER BY createdAt DESC",
+      "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'draft' AND author = ? ORDER BY createdAt DESC",
     )
-    .all(status);
+    .all(user.email);
   return { articles };
 }
 

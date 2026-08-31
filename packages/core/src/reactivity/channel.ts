@@ -1,4 +1,5 @@
 import { compute } from "./compute";
+import { isSSR } from "./env";
 import { calcDelay, type ReconnectOptions } from "./live";
 import { state } from "./state";
 
@@ -41,6 +42,23 @@ const DEFAULT_QUEUE_OPTIONS = {
   strategy: "drop-oldest" as const,
 };
 
+/**
+ * Resolve a channel URL against an origin.
+ *
+ * Callers may pass a relative path ("/ws"), the way live() already allows for
+ * SSE. Requiring an absolute ws:// URL forces the author to read `location` in
+ * the component body, and components run during SSR where there is no
+ * location — which is how apps/website/pages/ws made the whole page 500.
+ *
+ * Takes the origin as an argument rather than reading the global so it can be
+ * tested without mutating globalThis.location.
+ */
+export function _resolveChannelUrl(raw: string, loc?: { protocol: string; host: string }): string {
+  if (!raw.startsWith("/")) return raw;
+  if (!loc) return raw;
+  return `${loc.protocol === "https:" ? "wss:" : "ws:"}//${loc.host}${raw}`;
+}
+
 // channel(url, options?) — reactive WebSocket client with typed events.
 export function channel<
   T extends { send: Record<string, unknown>; receive: Record<string, unknown> } = {
@@ -62,8 +80,13 @@ export function channel<
   const messageQueue: { event: string; data: unknown }[] = [];
 
   function createWebSocket(): void {
+    // A WebSocket cannot be opened while rendering on the server. Stay in
+    // "connecting" until the client picks it up during hydration.
+    if (isSSR) return;
     const WS = (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket;
-    const socket = new WS(url);
+    const socket = new WS(
+      _resolveChannelUrl(url, (globalThis as { location?: Location }).location),
+    );
     ws = socket;
 
     socket.onopen = () => {
