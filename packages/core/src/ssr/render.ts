@@ -77,6 +77,14 @@ type RenderOptions = {
   locale?: string;
   request?: Request;
   styles?: Set<string>;
+  /**
+   * Extra hydration state to embed alongside the render's own bindings.
+   *
+   * The route pipeline puts module-level query() results here, keyed `q:<key>`,
+   * so the client can adopt them at import time instead of starting empty and
+   * rendering a different tree than the server did.
+   */
+  state?: Record<string, unknown>;
 };
 
 function normalizeCookies(input?: CookiesInput): CookieAPI {
@@ -149,7 +157,10 @@ export async function renderToString(
     server = null;
   }
 
-  const stateData = _getSSRRegistry();
+  // Caller-supplied state (module-level query() results, keyed by the route
+  // pipeline) is merged in alongside the render's own binding values. Rendered
+  // ids win a collision: they describe what is actually in the HTML.
+  const stateData = { ...(ctx?.state ?? {}), ..._getSSRRegistry() };
   const stateScript = `<script id="fast-state" type="application/json">${JSON.stringify(stateData)}</script>`;
   return html + stateScript;
 }

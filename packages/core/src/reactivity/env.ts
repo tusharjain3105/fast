@@ -70,6 +70,45 @@ export function _setHydrationData(data: Record<string, unknown>): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Boot state — the server's hydration JSON, read before hydrateApp() runs.
+//
+// hydrateApp() parses <script id="fast-state"> and calls _setHydrationData(),
+// but that happens after the route modules have been imported, and a
+// module-level query() needs its server result at construction time. The
+// script tag sits earlier in the document than the bootstrap module, so it is
+// already in the DOM and can be read directly. Parsed once and cached.
+// ---------------------------------------------------------------------------
+
+let _bootState: Record<string, unknown> | null = null;
+
+export function _readBootState(key: string): unknown {
+  if (_bootState === null) {
+    _bootState = {};
+    if (typeof document !== "undefined") {
+      const el = document.getElementById("fast-state");
+      const text = el?.textContent;
+      if (text) {
+        try {
+          const parsed: unknown = JSON.parse(text);
+          if (parsed !== null && typeof parsed === "object") {
+            _bootState = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Truncated or malformed state is not worth failing boot over; every
+          // consumer falls back to fetching.
+        }
+      }
+    }
+  }
+  return Object.hasOwn(_bootState, key) ? _bootState[key] : undefined;
+}
+
+/** Test seam: the parse is cached for the life of the page. */
+export function _resetBootState(): void {
+  _bootState = null;
+}
+
 export function _resetSSRRegistry(): void {
   _ssrIdCounter = 0;
   _cfIdCounter = 0;

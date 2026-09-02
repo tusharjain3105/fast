@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
+import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 
 export const _isFastCLI = true;
 
@@ -1505,17 +1506,26 @@ export default undefined;
               if (Page) {
                 // Await module-level query() promises so server data is ready.
                 const navPromises: Promise<void>[] = [];
+                const navKeyed: { key: string; peek: () => unknown }[] = [];
                 for (const key of Object.keys(metaModule)) {
                   const val = metaModule[key];
                   if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
                     navPromises.push(val._ssrPromise);
+                    if (typeof val._ssrKey === "string") {
+                      navKeyed.push({ key: val._ssrKey, peek: () => val.data.peek() });
+                    }
                   }
                 }
                 if (navPromises.length > 0) await Promise.allSettled(navPromises);
+                const navQueryState: Record<string, unknown> = {};
+                for (const q of navKeyed) navQueryState[`q:${q.key}`] = q.peek();
 
                 const { renderToString } = await import("../../core/src/ssr/render");
                 const navStyles = new Set<string>();
-                const full = await renderToString(() => Page(routeParams), { styles: navStyles });
+                const full = await renderToString(() => Page(routeParams), {
+                  styles: navStyles,
+                  state: navQueryState,
+                });
 
                 // Split the appended <script id="fast-state"> from the markup.
                 let navState: Record<string, unknown> = {};
@@ -1543,6 +1553,10 @@ export default undefined;
               }
             }
 
+            // Filled in by renderFactory while it awaits the page module's
+            // queries, then embedded in the page's hydration state below.
+            const hydrationState: Record<string, unknown> = {};
+
             const renderFactory = async () => {
               const tCompStart = performance.now();
               const module = route.load
@@ -1556,14 +1570,25 @@ export default undefined;
               // Await any module-level query() _ssrPromises so data is ready
               // before renderToString executes the component tree.
               const ssrPromises: Promise<void>[] = [];
+              const keyedQueries: { key: string; peek: () => unknown }[] = [];
               for (const key of Object.keys(module)) {
                 const val = module[key];
                 if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
                   ssrPromises.push(val._ssrPromise);
+                  // A query given a hydration key hands its result to the
+                  // browser through the page's state, so the client's first
+                  // render matches this one. Without that the trees diverge and
+                  // every hydration id after the divergence shifts.
+                  if (typeof val._ssrKey === "string") {
+                    keyedQueries.push({ key: val._ssrKey, peek: () => val.data.peek() });
+                  }
                 }
               }
               if (ssrPromises.length > 0) {
                 await Promise.allSettled(ssrPromises);
+              }
+              for (const q of keyedQueries) {
+                hydrationState[`q:${q.key}`] = q.peek();
               }
 
               let Layout: ((props: { children: unknown }) => unknown) | null = null;
@@ -1601,6 +1626,7 @@ export default undefined;
               collectedStyles,
               patchDelay,
               revalidate,
+              hydrationState,
             );
             const tSsr = performance.now() - tSsrStart - tCompile;
 
@@ -1854,10 +1880,12 @@ ${prodCssLinks}    <style>
             };
 
             if (handler.open) {
-              handler.open({
-                ws: augmentWs(userWs),
-                data: userWs.data,
-              });
+              await safeInvoke("open", () =>
+                handler.open({
+                  ws: augmentWs(userWs),
+                  data: userWs.data,
+                }),
+              );
             }
           }
         },
@@ -1876,10 +1904,12 @@ ${prodCssLinks}    <style>
             const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
             const handler = await import(userWs.data.filePath);
             if (handler.message) {
-              handler.message({
-                ws: augmentWs(userWs),
-                data,
-              });
+              await safeInvoke("message", () =>
+                handler.message({
+                  ws: augmentWs(userWs),
+                  data,
+                }),
+              );
             }
           }
         },
@@ -1899,11 +1929,13 @@ ${prodCssLinks}    <style>
 
             const handler = await import(userWs.data.filePath);
             if (handler.close) {
-              handler.close({
-                ws: augmentWs(userWs),
-                code,
-                reason,
-              });
+              await safeInvoke("close", () =>
+                handler.close({
+                  ws: augmentWs(userWs),
+                  code,
+                  reason,
+                }),
+              );
             }
           }
         },
@@ -1920,21 +1952,13 @@ ${prodCssLinks}    <style>
 
     /**
      * Augments the Bun WS object with pub-sub helpers.
+     *
+     * See ./ws-augment.ts: this must not be an object spread, which drops every
+     * prototype method (send, close, ping) and leaves handlers with helpers and
+     * nothing else.
      */
     function augmentWs(ws: import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>) {
-      return {
-        ...ws,
-        join(room: string) {
-          ws.subscribe(room);
-        },
-        leave(room: string) {
-          ws.unsubscribe(room);
-        },
-        broadcast(room: string, data: string | ArrayBuffer | Bun.ArrayBufferView) {
-          // Bun's publish(room, data) excludes the sender by default.
-          server.publish(room, data);
-        },
-      };
+      return augmentWsImpl(ws, server);
     }
 
     console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));

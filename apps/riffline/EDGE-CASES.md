@@ -1,0 +1,318 @@
+# Riffline edge-case ledger
+
+Every edge case found while building Riffline against Fast, with the decision
+taken and the test that pins it. Entries are append-only. When a new finding
+contradicts an older one the older entry stays and gets a `Superseded by` line,
+so a reversal is visible rather than silent.
+
+Status values: `open` (found, not fixed), `fixed`, `decided` (behaviour chosen
+deliberately, a test locks it), `wontfix`.
+
+---
+
+## Framework findings
+
+### F1 - `live()` is missing from the `@fast/core` barrel
+- **Status:** open
+- `packages/core/src/client.ts` exports `live`; `packages/core/src/index.ts`
+  does not, although it does export `channel`, which is equally browser-only.
+  So `import { channel, live } from "@fast/core"` fails on `live` alone, for no
+  reason a reader can infer.
+
+### F2 - app tests are invisible to the repo test runner
+- **Status:** open
+- `bunfig.toml` sets `[test] root = "./packages"` and the root `test` script is
+  `bun test packages/ --parallel`. Neither reaches `apps/`. Riffline's 254 unit
+  tests run only when their path is passed explicitly, and never in CI.
+
+### F3 - `tsc --noEmit` never type-checks app code
+- **Status:** open
+- Root `tsconfig.json` has `"include": ["./packages/*/src/**/*", "packages/*/tests/**/*"]`.
+  `bun run check` reports a clean type-check while every app in `apps/` is
+  unchecked. Each app carries its own `tsconfig.json` that nothing invokes.
+
+### F4 - layout bindings never rebind after hydration
+- **Status:** fixed
+- **Reported as:** "Light mode button didn't work outside nav."
+- **Symptom:** the theme toggle in the layout had no click handler after
+  hydration. Its label never changed, `presence-count` never updated, and the
+  console carried
+  `hydration mismatch (text c2): server "2" != client "☾ Dark"`.
+  `apps/blog/pages/_layout.tsx` carries a comment describing the same gap and
+  works around it by mutating the DOM by hand.
+- **Cause:** not the layout. Hydration ids are allocated in render order, and
+  `query()` had no server-to-client transfer, so the client's first render
+  always differed from the server's: the server rendered ten riffs, the browser
+  started at `null` and rendered the empty branch. Every id after the divergence
+  shifted, and because `_renderOutletSSR` renders the page first and the layout
+  last, the layout absorbed the entire accumulated drift. Its handlers were
+  looked up under ids that did not exist in the DOM.
+- **Fix:** `query(getter, { key })`. The server's result is serialised into the
+  page's hydration state as `q:<key>`; on the client `query()` reads
+  `<script id="fast-state">` synchronously at construction (it sits earlier in
+  the document than the bootstrap module) and adopts the value instead of
+  fetching. The trees match, the ids line up, the layout binds.
+- **Tests:** `packages/core/tests/reactivity/query-hydration.test.ts` (14),
+  `apps/riffline/e2e/hydration.spec.ts` "layout reactivity".
+- **Note:** the key is opt-in. A `query()` without one still diverges, so any
+  page whose SSR output depends on data should pass a key.
+
+### F5 - `key` on a component is dropped in SSR output
+- **Status:** fixed
+- **Symptom:** ten riffs rendered as ten DOM nodes with nine distinct ids: one
+  row appeared twice after hydration.
+- **Cause:** `h()` emitted `data-fast-key` in its attribute loop, which only the
+  intrinsic-element path reaches. A component was called and its HTML returned
+  before that loop ran, so `<RiffCard key={riff.id} />` produced markup with no
+  key. The client had keys (`h()` records component keys in a WeakMap) while the
+  server DOM had none, so `<For>` could not match a row to its server node and
+  re-inserted it. Nothing warned.
+- **Fix:** the SSR component path now injects `data-fast-key` into the root
+  element of the component's output, unwrapping the compiler's `compute()`
+  wrapper first. It declines when there is no single root, when the root is
+  already keyed, or when the output is text.
+- **Tests:** `packages/core/tests/ssr/component-key.test.ts` (12).
+
+### F6 - `augmentWs` spread dropped every socket method
+- **Status:** fixed
+- **Symptom:** calling `ws.send()` in a `ws.ts` handler threw
+  `ws.send is not a function`, and the throw took the whole dev server down.
+- **Cause:** the helper built its return value with object spread. A Bun
+  `ServerWebSocket` keeps `send`, `close`, `ping` and `subscribe` on its
+  prototype, and spread copies own enumerable properties only, so handlers got
+  the three helpers and nothing else.
+- **Fix:** `packages/cli/src/ws-augment.ts` wraps the socket in a Proxy that
+  binds methods to the socket and adds the helpers.
+- **Tests:** `packages/cli/tests/ws-augment.test.ts` (13).
+
+### F7 - a throwing websocket handler killed the dev server
+- **Status:** fixed
+- Bun's websocket callbacks are async, so an exception in a user's `open()`
+  became an unhandled rejection and exited the process. A broken connection
+  should drop; the server should not.
+- **Fix:** `safeInvoke()` wraps every user handler invocation.
+
+### F8 - `broadcast()` did the opposite of what it documented
+- **Status:** fixed
+- The helper called `server.publish()` while its comment said "Bun's publish
+  excludes the sender by default". `server.publish` includes the sender;
+  `ws.publish` excludes it. A chat client received its own messages back and
+  rendered every line twice.
+- **Fix:** `broadcast()` now excludes the sender, as documented, and
+  `broadcastAll()` covers the relay case where the message did not originate
+  from the socket carrying it.
+
+### F9 - JSX props reach components wrapped in `compute()`, with no way to unwrap
+- **Status:** open (worked around in the app)
+- The compiler rewrites every non-literal JSX attribute to `compute(() => expr)`,
+  so `<Feed initial={rows} />` hands the component a signal. `For` and `Show`
+  unwrap this with `isReactive`/`readValue`, but both are private to
+  `control-flow.ts` and are not exported from the package.
+- **Why it matters:** the failure is silent. `props.rows.length` on a signal is
+  `undefined`, `undefined > 0` is `false`, and the component renders its empty
+  state with no error anywhere. The home feed shipped blank because of this.
+- **Workaround:** `apps/riffline/pages/_ui/reactive.ts` re-implements the two
+  helpers. The framework should export them.
+- **Tests:** `apps/riffline/tests/reactive-props.test.tsx` (14).
+
+### F10 - `route.ts` and `ws.ts` only work in `fast dev`
+- **Status:** open
+- `packages/cli/src/index.ts` gates route-handler dispatch behind `if (isDev)`
+  and computes `wsRoutes = isDev ? scanWebSockets(pagesDir) : []`.
+  `packages/cli/src/build.ts` mentions neither. In production every API route
+  404s and every websocket route is unmounted.
+
+### F11 - a module-level `query()` is shared across requests in production
+- **Status:** open
+- The dev server imports page modules with `?update=${Date.now()}`, giving each
+  request a fresh module. Outside dev it imports the path directly, so the
+  module is cached: a module-level `query()` runs once, resolves once, and every
+  later request renders that first result. A personalised feed rendered this way
+  would serve the first visitor's timeline to everyone.
+- **Worked around in the app:** `lib/ssr-load.ts` renders the public feed on the
+  server and fetches the personalised one after hydration.
+
+### F12 - one bad route module silently disables every API route
+- **Status:** open
+- The dispatcher calls `scanRouteHandlers(pagesDir).catch(() => [])`. The scan
+  imports every `route.ts`, so one module that throws at import time empties the
+  whole handler list and every API route 404s with nothing logged. A missing
+  export in an unrelated file cost an hour of looking at the wrong thing.
+
+### F13 - the `bun:sqlite` browser stub was incomplete and disagreed with the real driver
+- **Status:** fixed
+- `db.run("PRAGMA foreign_keys = ON")` at module scope threw
+  `db._db.run is not a function` in the browser: the stub had no `run` and no
+  `transaction`. Its `get()` also returned `undefined` where bun:sqlite returns
+  `null`, so code written against one environment broke in the other.
+- **Fix:** the stub covers the surface app code calls, `transaction()` returns a
+  callable, and `get()` returns `null`.
+- **Tests:** `packages/core/tests/stubs/bun-sqlite.test.ts` (10), one of which
+  asserts the real driver's return value alongside the stub's.
+
+### F14 - `createDb` moved off the `@fast/core` barrel without updating callers
+- **Status:** fixed
+- Moving `column`/`createDb`/`table` to `@fast/core/server` (so the barrel could
+  build for the browser) left `tests/e2e/fixture-app/db/index.ts` importing them
+  from `@fast/core`. Fast Studio's Database panel had been failing ever since;
+  the import is now corrected and `tests/e2e/studio.spec.ts` passes 6/6.
+
+### F15 - bun:sqlite returns `null` for a missing row, not `undefined`
+- **Status:** decided (documented in the app)
+- `.get()` yields `null`, unlike better-sqlite3, whose types most
+  SQLite-in-TypeScript code is written against. `apps/blog` types five query
+  results as `| undefined`; those happen to work because they use truthiness,
+  but `row === undefined` would silently never match.
+
+---
+
+## Product decisions
+
+### D1 - one reaction per person per riff, kind stored as data
+- **Status:** decided
+- `reactions` carries a `kind` column against a `reaction_kinds` registry, so
+  adding "meh" or "fire" is an insert, not a migration and not a deploy.
+  `UNIQUE(riff_id, user_id)` means reacting again replaces the previous kind.
+- **Consequence:** a person cannot both like and "meh" the same riff. If the
+  product later wants stackable reactions, that unique index is the thing to
+  revisit, and the tests naming it will fail loudly.
+
+### D2 - switching reaction kind preserves the original timestamp
+- **Status:** decided
+- Ranking reads reaction recency, so refreshing `created_at` on every switch
+  would let anyone re-float an old riff by toggling a reaction on and off.
+
+### D3 - a banned account keeps read access and loses every write
+- **Status:** decided
+- A ban is a timestamp on the account, not a role change, so permissions return
+  intact on unban. A banned account can still sign in: blocking that would also
+  hide the notice explaining what happened.
+
+### D4 - an ownership-scoped permission called with no resource is denied
+- **Status:** decided
+- `can(actor, "riff:edit")` with no target returns false. Failing closed keeps a
+  forgotten argument from reading as a blanket yes.
+
+### D5 - the last admin cannot be demoted
+- **Status:** decided
+- Enforced in `domain/rbac.ts` rather than in the route, so every caller
+  inherits it. There is no in-app recovery from zero admins.
+
+### D6 - cache invalidation is version-tagged, never scanned
+- **Status:** decided
+- Redis has no cheap "delete `feed:*`": `KEYS` blocks the server and `SCAN`
+  races writers. Tagged keys embed a version counter, so `bump("feed")` is O(1)
+  and stale entries expire on their own.
+
+### D7 - a cached `null` is a hit; only a missing key is a miss
+- **Status:** decided
+- Values are stored in a one-element envelope, so "this profile does not exist"
+  is cacheable. Without it every lookup of a missing row re-runs the query.
+
+### D8 - self-reactions are stored but excluded from ranking
+- **Status:** decided
+- The button has to reflect your own choice, so the row is stored and shows in
+  the displayed count. Counting it in the ranking would hand every author a free
+  like on everything they post.
+
+### D9 - deletion is idempotent for the author, editing is not
+- **Status:** decided (**revised** after the API probe)
+- **Original:** `can()` denied any ownership-scoped action on a soft-deleted
+  riff, so an author re-deleting their own riff got a 403. That case was never
+  specified; it fell through to deny.
+- **Now:** `riff:delete` succeeds for the author regardless of `deleted_at`. A
+  double-tap, a retried request or a stale tab must not answer 403 for work that
+  is already done, and re-deleting changes nothing. `riff:edit` stays denied:
+  rewriting a removed riff would resurrect content moderation took down.
+- This does not contradict the earlier moderator rule ("still lets a moderator
+  delete an already-deleted riff"); it extends the same reasoning to authors.
+
+### D10 - hashtags render in the order they appear in the riff
+- **Status:** decided
+- **Found by:** the API probe, which expected `["probing", "rust"]` and got
+  `["rust", "probing"]`.
+- Reads ordered by the `hashtags` table's id, which is the order tags were first
+  coined anywhere on the site, so a riff mentioning a brand-new tag first listed
+  it last. Migration `0002` adds `riff_hashtags.position`.
+
+### D11 - only membership changes retire the cached feed
+- **Status:** decided
+- `riff:new` and `riff:deleted` bump the feed tag; `riff:reaction` does not.
+  Bumping on every reaction would rebuild the ranking on each tap and make the
+  cache decorative under load. The 15-second TTL picks score changes up.
+
+### D12 - the feed carries top-level riffs only
+- **Status:** decided
+- Replies belong to their thread. A quote is a top-level riff: it is the
+  quoter's own writing.
+
+### D13 - a quote of a deleted riff renders as a tombstone
+- **Status:** decided
+- Dropping the quote when the original goes away would delete the quoter's
+  commentary along with someone else's riff.
+
+### D14 - the ranked pool is bounded by recency
+- **Status:** decided
+- 500 most recent riffs. Ranking the whole table would get slower every day for
+  no benefit: the decay curve puts anything outside that window at effectively
+  zero.
+
+### D15 - only the ranked order is cached, not the rendered rows
+- **Status:** decided
+- Scoring the pool is the expensive part; hydration is a handful of indexed
+  lookups. Splitting them keeps reaction counts and your own reaction live while
+  the page stops reshuffling under a reader between requests.
+
+### D16 - new riffs are offered, not spliced in
+- **Status:** decided
+- SSE reports new riffs and the page shows a count. Reordering under someone
+  mid-read is the most irritating thing a live feed can do.
+
+### D17 - the first account created is an admin
+- **Status:** decided
+- Role assignment requires an admin, so without this there is no way to get one.
+
+### D18 - sign-in cannot be used to enumerate accounts
+- **Status:** decided
+- A wrong password and an unknown handle return the same message, and the
+  unknown-handle path verifies against a dummy argon2id hash so the two take
+  comparable time.
+
+### D19 - handles are lowercase, `[a-z0-9_]`, compared case-insensitively
+- **Status:** decided
+- Handles appear in URLs (`/u/alice`). Anything needing escaping there becomes a
+  routing bug, and allowing "Alice" alongside "alice" is an impersonation
+  vector. The unique indexes are on `lower(handle)` and `lower(email)`.
+
+### D20 - hashtag extraction rejects more than it accepts
+- **Status:** decided
+- A `#` counts only at the start of the text or after whitespace or an opening
+  bracket, and a tag needs at least one letter. This rejects `docs#routing`,
+  `##heading`, `issue#42`, `#1` and `#2026`. False positives are the expensive
+  mistake: a URL fragment silently minting a topic that then appears in
+  follow suggestions and trending.
+
+### D21 - a riff's length is counted in code points
+- **Status:** decided
+- `"🎸".length` is 2 in JavaScript, so a UTF-16 count would cut a riff of emoji
+  off at half the visible characters. The composer's counter uses the same rule
+  as the server, so the number on screen matches what will be accepted.
+
+### D22 - server-side feed rendering is anonymous
+- **Status:** decided (forced by F11)
+- Pages render the public feed on the server and fetch the personalised one
+  after hydration. A module-level `query()` is shared across requests outside
+  dev, so rendering a personalised feed there would leak one reader's timeline
+  to the next.
+
+### D23 - the e2e database is emptied, not deleted
+- **Status:** decided
+- Playwright reuses a running dev server locally, and unlinking a database it
+  has open leaves it writing to a deleted inode. Every later request then fails
+  with "disk I/O error", which reads like a product bug and is not one.
+
+### D24 - the socket relays riff events because a route handler cannot
+- **Status:** decided (works around F10's neighbour)
+- Nothing exposes `server.publish` to a `route.ts` handler; broadcasting is
+  reachable only through a connected socket. `pages/live/ws.ts` keeps the
+  sockets it has and fans out through one of them with `broadcastAll`.
