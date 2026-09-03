@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
+import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 
 export const _isFastCLI = true;
@@ -939,42 +940,86 @@ ${ERROR_OVERLAY_SCRIPT}`
         if (isDev) {
           const tRouteStart = performance.now();
           try {
-            const { scanRouteHandlers } = await import("../../core/src/router/scanner");
-            const handlers = await scanRouteHandlers(pagesDir).catch(() => []);
-            const method = req.method.toUpperCase();
-            const wantsHtml = (req.headers.get("accept") ?? "").includes("text/html");
-            const hasNavHeader = req.headers.get("x-fast-nav") === "1";
-            for (const h of handlers) {
-              if (h.method !== method) continue;
-              const params = matchRoutePattern(h.path, url.pathname);
-              if (!params) continue;
-              const pageExists = routes.some(
-                (r) => matchRoutePattern(r.path, url.pathname) !== null,
-              );
-              // A GET to a path that also has a page, requested as HTML, renders the page.
-              if (method === "GET" && pageExists && wantsHtml && !hasNavHeader) break;
+            const { scanRoutes } = await import("../../core/src/router/scanner");
+            const { getRequestType } = await import("../../core/src/server/request-type");
 
-              const query = Object.fromEntries(url.searchParams);
-              let body: unknown;
-              if (method !== "GET" && method !== "HEAD") {
-                body = await req.json().catch(() => undefined);
+            // Never swallowed into an empty list. One module that throws at
+            // import used to 404 every API route in the project with nothing
+            // logged anywhere, which is a very expensive hour to spend.
+            //
+            // bustCache because a route module edited during a dev session must
+            // take effect without a restart; module caching is keyed by path.
+            const table = await scanRoutes(pagesDir, { bustCache: true }).catch((e: unknown) => {
+              const detail = e instanceof Error ? e.message : String(e);
+              console.error(kleur.red(`[routes] route table failed to build: ${detail}`));
+              throw e;
+            });
+
+            const method = req.method.toUpperCase();
+            const entry = table.find((e) => matchRoutePattern(e.path, url.pathname) !== null);
+
+            if (entry) {
+              const params = matchRoutePattern(entry.path, url.pathname) ?? {};
+              const handler = entry.methods[method as keyof typeof entry.methods];
+              const hasPage =
+                entry.page !== undefined ||
+                routes.some((r) => matchRoutePattern(r.path, url.pathname) !== null);
+
+              // Only GET is ambiguous: there is no HTML rendering path for the
+              // other methods, so they always belong to the handler.
+              const requestType = getRequestType(req);
+              const pageWins =
+                method === "GET" && hasPage && (requestType === "html" || requestType === "nav");
+
+              if (handler !== undefined && !pageWins) {
+                const query = Object.fromEntries(url.searchParams);
+                let body: unknown;
+                if (method !== "GET" && method !== "HEAD") {
+                  body = await req.json().catch(() => undefined);
+                }
+                const result = await handler({ request: req, params, query, body });
+                const res =
+                  result instanceof Response
+                    ? result
+                    : new Response(JSON.stringify(result), {
+                        headers: { "Content-Type": "application/json" },
+                      });
+                studioLogs?.record({
+                  level: res.status >= 500 ? "error" : res.status >= 400 ? "warn" : "info",
+                  method,
+                  path: url.pathname,
+                  status: res.status,
+                  durationMs: Math.round(performance.now() - tRouteStart),
+                  kind: "api",
+                });
+                return res;
               }
-              const result = await h.handler({ request: req, params, query, body });
-              const res =
-                result instanceof Response
-                  ? result
-                  : new Response(JSON.stringify(result), {
-                      headers: { "Content-Type": "application/json" },
+
+              // The route exists but does not answer this method. 405 with an
+              // Allow header says so; falling through would render the page for
+              // a DELETE, which is worse than an honest refusal.
+              //
+              // GET and HEAD are excluded: a page answers both. OPTIONS is
+              // answered from the same list rather than refused.
+              const known = Object.keys(entry.methods);
+              if (handler === undefined && method !== "GET" && method !== "HEAD") {
+                const allow = [...new Set([...known, ...(hasPage ? ["GET", "HEAD"] : [])])].sort();
+                if (allow.length > 0) {
+                  if (method === "OPTIONS") {
+                    return new Response(null, {
+                      status: 204,
+                      headers: { Allow: allow.join(", ") },
                     });
-              studioLogs?.record({
-                level: res.status >= 500 ? "error" : res.status >= 400 ? "warn" : "info",
-                method,
-                path: url.pathname,
-                status: res.status,
-                durationMs: Math.round(performance.now() - tRouteStart),
-                kind: "api",
-              });
-              return res;
+                  }
+                  return new Response(
+                    JSON.stringify({ error: `${method} is not allowed on ${url.pathname}.` }),
+                    {
+                      status: 405,
+                      headers: { Allow: allow.join(", "), "Content-Type": "application/json" },
+                    },
+                  );
+                }
+              }
             }
           } catch (e) {
             console.error(kleur.red(`[route] Error handling ${url.pathname}: ${e}`));
@@ -989,6 +1034,40 @@ ${ERROR_OVERLAY_SCRIPT}`
         }
 
         // Unused transpiler removed (handled in specific loaders)
+
+        /**
+         * Prepares a project module for the browser.
+         *
+         * Two jobs, both about keeping server code out of the bundle:
+         *
+         *   - a `*.server.*` module is replaced wholesale by stand-ins carrying
+         *     its export names, so the importer still links and every export
+         *     throws on first use;
+         *   - a route module under pages/ loses its GET/POST/... exports, since
+         *     co-locating a handler with a page would otherwise drag the
+         *     handler's imports into the client build.
+         *
+         * The strip is scoped to pages/: elsewhere an uppercase `GET` export is
+         * just a name, and removing it would be wrong.
+         */
+        async function toClientSource(filePath: string, raw: string): Promise<string> {
+          if (isServerModuleSpecifier(filePath)) {
+            const shown = filePath.startsWith(projectPath)
+              ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
+              : filePath;
+            return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
+          }
+          if (!filePath.startsWith(pagesDir)) return raw;
+          if (process.env.FAST_NO_STRIP === "1") return raw;
+          try {
+            const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+            return (stripServerExports(filePath, raw) as { code: string }).code;
+          } catch {
+            // A module the compiler cannot parse is served as-is; the browser's
+            // own error is more useful than one from here.
+            return raw;
+          }
+        }
 
         function remapImports(code: string, currentFilePath: string): string {
           let result = code;
@@ -1314,7 +1393,7 @@ export default undefined;
               try {
                 // Run compiler reactive transform on TSX source before Bun transpilation.
                 // This wraps store/state reads in JSX children with compute().
-                let source = contents;
+                let source = await toClientSource(resolved, contents);
                 if (resolved.endsWith(".tsx")) {
                   try {
                     const { transform: compilerTransform } = await import(
@@ -1341,13 +1420,25 @@ export default undefined;
             }
           }
 
-          // Serve other project files (like /store.ts)
-          // If it looks like a module import (no extension or .ts/.tsx), try resolving it in the project root
-          if (
-            !url.pathname.includes(".") ||
-            url.pathname.endsWith(".ts") ||
-            url.pathname.endsWith(".tsx")
-          ) {
+          // Serve other project files (like /store.ts).
+          //
+          // The test used to be "no dot, or ends in .ts/.tsx", which reads any
+          // dot as an extension. A specifier such as `./lib/db.server` or
+          // `./utils.helper` therefore fell through to a 404 — and because the
+          // client bootstrap imports every route module, one 404 here takes the
+          // whole module graph down and nothing on the page hydrates, with only
+          // a bare "Failed to load resource" to go on.
+          //
+          // Asking the opposite question is more robust: a request is a module
+          // unless its extension names a real asset type. This block is the
+          // last resort in the chain, so widening it cannot shadow an earlier
+          // handler.
+          const lastSegment = url.pathname.split("/").pop() ?? "";
+          const isAssetRequest =
+            /\.(css|json|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|map|txt|xml|wasm|mp[34]|webm|pdf)$/i.test(
+              lastSegment,
+            );
+          if (!isAssetRequest) {
             const subPath = url.pathname.replace(/^\//, "");
             const basePath = resolve(projectPath, subPath);
 
@@ -1362,7 +1453,7 @@ export default undefined;
               try {
                 const file = Bun.file(filePath);
                 if (await file.exists()) {
-                  let source = await file.text();
+                  let source = await toClientSource(filePath, await file.text());
                   const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
                   // Run compiler reactive transform on TSX files
                   if (loader === "tsx") {
@@ -1677,6 +1768,9 @@ export default undefined;
 
                   // Bun-only API stubs
                   "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
+
+                  // Stand-ins for *.server.* modules in the client build.
+                  "@fast/core/stubs/server-module": "/@fast/core/stubs/server-module.ts",
                 },
               };
 
@@ -2098,6 +2192,35 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
       },
     };
 
+    /**
+     * Keeps `*.server.*` modules out of the client bundle.
+     *
+     * The module is replaced with stand-ins carrying its own export names, read
+     * from the real file, so the importing module still links and every export
+     * throws on first use. Declaring exactly the right names matters: a missing
+     * one fails the build with "export not found", which tells a reader far
+     * less than the runtime message the stub produces.
+     *
+     * This is the security half of PRD-38. Stripping handler exports from a
+     * page removes the code; this removes what the code reached for, so a
+     * missed strip costs a stub rather than a leaked database driver.
+     */
+    const serverModulePlugin: import("bun").BunPlugin = {
+      name: "server-module-stubs",
+      setup(build) {
+        build.onLoad({ filter: /\.server\.(tsx|ts|jsx|js)$/ }, async (args) => {
+          const source = await Bun.file(args.path).text();
+          const shown = args.path.startsWith(projectPath)
+            ? args.path.slice(projectPath.length).replace(/^[/\\]/, "")
+            : args.path;
+          return {
+            contents: buildServerModuleStub(shown, source),
+            loader: "ts" as const,
+          };
+        });
+      },
+    };
+
     console.log(kleur.dim(`Compiling ${entrypoints.length} entrypoints to ${outDir}...`));
 
     const routeTimings = new Map<string, number>();
@@ -2108,14 +2231,20 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
       setup(build) {
         build.onLoad({ filter: /\.tsx$/ }, async (args: { path: string }) => {
           const tStart = performance.now();
-          const source = await Bun.file(args.path).text();
+          const raw = await Bun.file(args.path).text();
           try {
-            const { transform } = await import("../../compiler/src/index");
+            const { stripServerExports, transform } = await import("../../compiler/src/index");
+            // Route modules lose their GET/POST/... exports on the way to the
+            // browser. Scoped to pages/: elsewhere an uppercase GET export is
+            // just a name.
+            const source = args.path.startsWith(pagesDir)
+              ? stripServerExports(args.path, raw).code
+              : raw;
             const { code } = transform(args.path, source);
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
           } catch {
-            return { contents: source, loader: "tsx" };
+            return { contents: raw, loader: "tsx" };
           }
         });
       },
@@ -2148,7 +2277,13 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         chunk: "[name]-[hash].[ext]",
         asset: "[name]-[hash].[ext]",
       },
-      plugins: [nodeStubPlugin, monorepoStubPlugin, buildCompilerPlugin, cssPlugin],
+      plugins: [
+        serverModulePlugin,
+        nodeStubPlugin,
+        monorepoStubPlugin,
+        buildCompilerPlugin,
+        cssPlugin,
+      ],
     });
 
     const duration = Math.round(performance.now() - buildStartTime);
