@@ -164,6 +164,55 @@ deliberately, a test locks it), `wontfix`.
   results as `| undefined`; those happen to work because they use truthiness,
   but `row === undefined` would silently never match.
 
+### F16 - the dev server 404'd any import specifier containing a dot
+- **Status:** fixed (PRD-38)
+- The "serve other project files" branch was gated on
+  `!pathname.includes(".") || endsWith(".ts") || endsWith(".tsx")`, which reads
+  any dot as an extension. `./lib/db.server` and `./utils.helper` alike fell
+  through to a 404.
+- **Why it hurt so much:** the client bootstrap imports every route module, so
+  one 404 in that graph takes the whole thing down and *nothing on any page*
+  hydrates. The only clue in the console is `Failed to load resource`, with no
+  indication that hydration was even attempted.
+- **Fix:** ask the opposite question. A request is a module unless its extension
+  names a real asset type. That branch is the last resort in the chain, so
+  widening it cannot shadow an earlier handler.
+
+### F17 - the SSR compiler hook served untransformed source on any error
+- **Status:** fixed (PRD-38)
+- The Bun `onLoad` that applies the Fast compiler during SSR ended in a bare
+  `catch { return { contents: source } }`. Any failure in the transform path
+  meant the page rendered without its `compute()` wraps: reactive text bindings
+  dropped from 86 to 33 on one page, hydration ids diverged from the client,
+  and the browser died with
+  `Failed to execute 'insertBefore' on 'Node'` pointing nowhere near the cause.
+- **Found by:** introducing exactly such a failure. A hoisted function referred
+  to a variable that was no longer in scope; the `ReferenceError` disappeared
+  into the catch, and the symptom took hours to trace back from the browser.
+  `oxlint` flags the cause in under a second, which is the real lesson: run the
+  gate before chasing browser symptoms.
+- **Fix:** log the file and the error, and say plainly that hydration on that
+  page will break. The fallback still happens, so the server stays up.
+
+### F18 - the SSR compiler plugin was registered lazily, on first render
+- **Status:** fixed (PRD-38)
+- Registration lived inside the render branch. Bun caches a module the first
+  time it is imported, so anything importing a `.tsx` before that point cached
+  it untransformed and the render silently reused that copy. Nothing exercised
+  the ordering until the route table began importing page modules to classify
+  them by export.
+- **Fix:** register once, before anything can import a `.tsx`. This also stops
+  the plugin being re-registered on every request.
+
+### F19 - `detectRenderMode` is exported but never called
+- **Status:** open
+- The CLI reads the explicit `renderMode` export instead, so the auto-detection
+  in `ssr/auto-detect.ts` is dead code. It matters for PRD-38 because it
+  analyses page *source*: once a handler shares the file, a `Fast.server` read
+  inside `GET` would drag an otherwise-static page to `ssr`. Pinned in
+  `packages/cli/tests/render-mode-stripping.test.ts` so that whenever it is
+  wired up, it is wired to the stripped source.
+
 ---
 
 ## Product decisions
