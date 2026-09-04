@@ -173,6 +173,94 @@ const _nodeStubPlugin: import("bun").BunPlugin = {
   },
 };
 
+/**
+ * Registers the SSR-side Bun plugin that applies the Fast compiler to .tsx.
+ *
+ * This used to be registered inside the render branch, on the first request
+ * that rendered a page. Bun caches a module the first time it is imported, so
+ * anything that imported a .tsx before that point cached it *untransformed*,
+ * and the render then reused that copy. The server and the browser end up
+ * compiling the same file two different ways, control-flow marker ids diverge,
+ * and hydration fails with a DOM insertBefore error far from the cause.
+ *
+ * Nothing exercised that ordering until the route table began importing page
+ * modules to classify them. Registering once at startup removes the ordering
+ * question entirely, and stops the plugin being re-registered per request.
+ */
+let _ssrPluginReady: Promise<void> | null = null;
+function ensureSsrPlugin(
+  pkgCoreDir: string,
+  pkgCompilerDir: string,
+  devtoolsEnabled: boolean,
+): Promise<void> {
+  _ssrPluginReady ??= (async () => {
+    if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] registering");
+    const { plugin } = await import("bun");
+    const { Fast } = await import("../../core/src/server/context");
+    plugin({
+      name: "monorepo-runtime-ssr",
+      setup(build) {
+        // Reuse monorepo resolution
+        build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
+          const subpath = args.path.replace(/^@fast\/core/, "");
+          return { path: join(pkgCoreDir, "src", subpath || "index.ts") };
+        });
+        build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
+          const subpath = args.path.replace(/^@fast\/compiler/, "");
+          return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
+        });
+        // Apply the Fast compiler to .tsx during SSR so server-rendered
+        // output matches the client: compute-wrapping of store/.value/
+        // expression bindings (and event prop handling) must be identical
+        // on both sides or the reactive-text marker IDs diverge and
+        // hydration silently fails to re-subscribe.
+        // Filter allows the dev cache-buster query (page.tsx?update=…);
+        // strip it before reading the file from disk.
+        build.onLoad({ filter: /\.tsx(\?.*)?$/ }, async (args) => {
+          if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] onLoad", args.path);
+          const filePathOnly = args.path.split("?")[0];
+          const source = await Bun.file(filePathOnly).text();
+          try {
+            const { transform } = await import("../../compiler/src/index");
+            // devtools must match the client-serving pipeline exactly.
+            // Pass 0 rewrites `const x = state(...)` into
+            // `(__fastDevName("x"), state(...))`, so running it on one
+            // side only means the server and the browser compile the
+            // same file two different ways — the divergence this
+            // onLoad hook exists to prevent.
+            const { code } = transform(filePathOnly, source, {
+              devtools: devtoolsEnabled,
+            });
+            return { contents: code, loader: "tsx" };
+          } catch (error) {
+            // Falling back to untransformed source keeps the server up, but
+            // silently: the page renders without its compute() wraps, the
+            // marker ids diverge from the client, and hydration dies far
+            // away with a DOM insertBefore error. Whatever went wrong here
+            // has to be said out loud.
+            console.error(
+              kleur.red(
+                `[ssr] compiler transform failed for ${filePathOnly}; serving it untransformed, ` +
+                  `which will break hydration on this page.`,
+              ),
+              error,
+            );
+            return { contents: source, loader: "tsx" };
+          }
+        });
+        // Collect CSS imports during SSR
+        build.onLoad({ filter: /\.css$/ }, (args) => {
+          if (Fast.server) {
+            Fast.server.styles.add(args.path);
+          }
+          return { contents: "export default {};", loader: "js" };
+        });
+      },
+    });
+  })();
+  return _ssrPluginReady;
+}
+
 const fastCompilerPlugin: import("bun").BunPlugin = {
   name: "fast-compiler",
   setup(build) {
@@ -940,6 +1028,12 @@ ${ERROR_OVERLAY_SCRIPT}`
         if (isDev) {
           const tRouteStart = performance.now();
           try {
+            // Before any .tsx import: classification imports page modules, and
+            // Bun caches whatever the first import produced. Without the
+            // compiler plugin in place first, that cached copy is untransformed
+            // and the later render silently reuses it, which diverges the
+            // control-flow marker ids and breaks hydration.
+            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
             const { scanRoutes } = await import("../../core/src/router/scanner");
             const { getRequestType } = await import("../../core/src/server/request-type");
 
@@ -949,11 +1043,14 @@ ${ERROR_OVERLAY_SCRIPT}`
             //
             // bustCache because a route module edited during a dev session must
             // take effect without a restart; module caching is keyed by path.
-            const table = await scanRoutes(pagesDir, { bustCache: true }).catch((e: unknown) => {
-              const detail = e instanceof Error ? e.message : String(e);
-              console.error(kleur.red(`[routes] route table failed to build: ${detail}`));
-              throw e;
-            });
+            const table =
+              process.env.FAST_NO_SCAN === "1"
+                ? []
+                : await scanRoutes(pagesDir, { bustCache: true }).catch((e: unknown) => {
+                    const detail = e instanceof Error ? e.message : String(e);
+                    console.error(kleur.red(`[routes] route table failed to build: ${detail}`));
+                    throw e;
+                  });
 
             const method = req.method.toUpperCase();
             const entry = table.find((e) => matchRoutePattern(e.path, url.pathname) !== null);
@@ -1505,55 +1602,7 @@ export default undefined;
             const hasLayout = manifest ? !!manifest.layout : await Bun.file(layoutPath).exists();
 
             if (isDev) {
-              const { plugin } = await import("bun");
-              const { Fast } = await import("../../core/src/server/context");
-              plugin({
-                name: "monorepo-runtime-ssr",
-                setup(build) {
-                  // Reuse monorepo resolution
-                  build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
-                    const subpath = args.path.replace(/^@fast\/core/, "");
-                    return { path: join(pkgCoreDir, "src", subpath || "index.ts") };
-                  });
-                  build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
-                    const subpath = args.path.replace(/^@fast\/compiler/, "");
-                    return { path: join(pkgCompilerDir, "src", subpath || "index.ts") };
-                  });
-                  // Apply the Fast compiler to .tsx during SSR so server-rendered
-                  // output matches the client: compute-wrapping of store/.value/
-                  // expression bindings (and event prop handling) must be identical
-                  // on both sides or the reactive-text marker IDs diverge and
-                  // hydration silently fails to re-subscribe.
-                  // Filter allows the dev cache-buster query (page.tsx?update=…);
-                  // strip it before reading the file from disk.
-                  build.onLoad({ filter: /\.tsx(\?.*)?$/ }, async (args) => {
-                    const filePathOnly = args.path.split("?")[0];
-                    const source = await Bun.file(filePathOnly).text();
-                    try {
-                      const { transform } = await import("../../compiler/src/index");
-                      // devtools must match the client-serving pipeline exactly.
-                      // Pass 0 rewrites `const x = state(...)` into
-                      // `(__fastDevName("x"), state(...))`, so running it on one
-                      // side only means the server and the browser compile the
-                      // same file two different ways — the divergence this
-                      // onLoad hook exists to prevent.
-                      const { code } = transform(filePathOnly, source, {
-                        devtools: studioCfg.enabled,
-                      });
-                      return { contents: code, loader: "tsx" };
-                    } catch {
-                      return { contents: source, loader: "tsx" };
-                    }
-                  });
-                  // Collect CSS imports during SSR
-                  build.onLoad({ filter: /\.css$/ }, (args) => {
-                    if (Fast.server) {
-                      Fast.server.styles.add(args.path);
-                    }
-                    return { contents: "export default {};", loader: "js" };
-                  });
-                },
-              });
+              await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
             }
 
             // Metadata import (cached)

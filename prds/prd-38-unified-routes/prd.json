@@ -221,7 +221,8 @@
       "Run the blog, framework fixture and riffline e2e suites with no source edits to those apps",
       "Run bun run check and confirm exit 0"
     ],
-    "passes": false
+    "passes": false,
+    "blocked": "SSR emits 33 reactive-text bindings where base emits 86 on /discover; hydration then fails with insertBefore. Not yet isolated."
   },
   {
     "id": 19,
