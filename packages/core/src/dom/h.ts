@@ -144,6 +144,60 @@ function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
 }
 
+/**
+ * Adds data-fast-key to the single root element of a component's SSR output.
+ *
+ * Returns null when there is nothing to key: text-only output, more than one
+ * root, or a root that already carries a key. In those cases the row does not
+ * take part in keyed adoption, which is where it stood before and better than
+ * corrupting the markup.
+ */
+function withFastKey(html: string, key: unknown): string | null {
+  if (key === null || key === undefined) return null;
+
+  const open = /^\s*<([a-zA-Z][^\s/>]*)/.exec(html);
+  if (open === null) return null;
+  const rootTag = (open[1] as string).toLowerCase();
+
+  // Only the root's own attributes count. A row component almost always renders
+  // a <For> inside, so scanning the whole subtree for an existing key would
+  // find a child's and skip the row itself.
+  const rootTagEnd = html.indexOf(">", open.index);
+  if (rootTagEnd === -1) return null;
+  if (html.slice(open.index, rootTagEnd).includes("data-fast-key=")) return null;
+
+  // Walk the tags, tracking depth, to find where the first root closes. A
+  // component returning two siblings has no element that stands for the row.
+  const tagPattern = /<(\/?)([a-zA-Z][^\s/>]*)([^>]*?)(\/?)>/g;
+  let depth = 0;
+  let rootEnd = -1;
+  let match: RegExpExecArray | null;
+  while ((match = tagPattern.exec(html)) !== null) {
+    const isClose = match[1] === "/";
+    const name = (match[2] as string).toLowerCase();
+    const selfClosing = match[4] === "/" || VOID_TAGS.has(name);
+    if (isClose) {
+      depth--;
+    } else if (!selfClosing) {
+      depth++;
+    } else if (depth === 0) {
+      // A self-closing root: it opens and closes in one tag.
+      rootEnd = tagPattern.lastIndex;
+      break;
+    }
+    if (depth === 0 && (isClose || selfClosing)) {
+      rootEnd = tagPattern.lastIndex;
+      break;
+    }
+  }
+  if (rootEnd === -1) return null;
+  if (html.slice(rootEnd).trim() !== "") return null;
+  if (VOID_TAGS.has(rootTag) && html.trim().length === 0) return null;
+
+  const insertAt = open.index + open[0].length;
+  return `${html.slice(0, insertAt)} data-fast-key="${escapeAttr(String(key))}"${html.slice(insertAt)}`;
+}
+
 // Build an HTML string from tag + props + children in SSR string mode.
 // Returns a string cast as Node to satisfy TypeScript call sites.
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
@@ -152,6 +206,18 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     const flat = (children as unknown[]).flat(Infinity) as Child[];
     const childProp = flat.length === 1 ? flat[0] : flat;
     const result = tag({ ...(props ?? {}), children: childProp });
+    // A key on the call site has to reach the markup, or <For> cannot match a
+    // row to its server node during hydration and re-inserts it. Only the
+    // component path needed this: the intrinsic path emits data-fast-key in the
+    // attribute loop below, which a component return never reaches.
+    if (props?.key !== undefined) {
+      // The compiler wraps every non-literal JSX attribute in compute(), so a
+      // key arrives as a signal; String() on that is "[object Object]" and
+      // every row would share one key.
+      const rawKey = isReactive(props.key) ? deepResolveReactive(props.key).value : props.key;
+      const keyed = withFastKey(String(result), rawKey);
+      if (keyed !== null) return new SafeHtml(keyed) as unknown as string;
+    }
     // Preserve the SafeHtml instance when a component already returns one.
     // Re-wrapping in a fresh SafeHtml would break identity-based registries
     // (e.g. <Match> sentinels keyed in a WeakMap that <Switch> looks up).

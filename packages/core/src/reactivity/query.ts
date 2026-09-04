@@ -6,7 +6,7 @@ import {
   takePendingName,
   withDevtoolsSuppressed,
 } from "./devtools-hooks";
-import { isSSR } from "./env";
+import { _readBootState, isSSR } from "./env";
 import type { State } from "./state";
 import { state } from "./state";
 
@@ -20,8 +20,28 @@ export interface QueryResult<T> {
   readonly status: State<QueryStatus>;
   refetch(): void;
   mutate(newData: T): void;
-  // Internal promise — CLI SSR pipeline awaits this before renderToString
+  // Internal promise - CLI SSR pipeline awaits this before renderToString
   readonly _ssrPromise: Promise<void> | null;
+  /**
+   * Hydration key, when one was given. The route pipeline reads it to serialise
+   * this query's server result into the page's hydration state.
+   */
+  readonly _ssrKey: string | undefined;
+}
+
+export interface QueryOptions {
+  /**
+   * Stable name for transferring the server's result to the browser.
+   *
+   * Without it the client starts at null and fetches, so its hydrating render
+   * produces a different tree than the server's. Hydration ids are allocated in
+   * render order, so every id after the divergence shifts, and the layout,
+   * rendered last, takes the whole accumulated drift: its event handlers bind
+   * to nothing.
+   *
+   * Keys must be unique across the pages a single document loads.
+   */
+  key?: string;
 }
 
 // query<T>(getter) — reactive async data primitive.
@@ -29,7 +49,11 @@ export interface QueryResult<T> {
 // Returns reactive State<> signals so Show/For/compute can subscribe to them.
 // On the server the getter runs immediately and exposes a _ssrPromise that the
 // CLI can await to ensure data is populated before renderToString executes.
-export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResult<T> {
+export function query<T>(
+  getter: (signal: AbortSignal) => Promise<T>,
+  options?: QueryOptions,
+): QueryResult<T> {
+  const ssrKey = options?.key;
   // Internal state signals are suppressed from the devtools graph — query() is a
   // single node, not four. The query node itself is registered below.
   const _data = withDevtoolsSuppressed(() => state<T | null>(null));
@@ -44,6 +68,20 @@ export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResu
     name: takePendingName(),
     peek: () => _data.peek(),
   });
+
+  // Client: adopt the server's result before anything renders. This has to be
+  // synchronous - a promise that resolves a tick later is already too late, the
+  // hydrating render has run by then.
+  let _hydratedFromServer = false;
+  if (!isSSR && ssrKey !== undefined) {
+    const seeded = _readBootState(`q:${ssrKey}`);
+    if (seeded !== undefined) {
+      _data.value = seeded as T;
+      _loading.value = false;
+      _status.value = "success";
+      _hydratedFromServer = true;
+    }
+  }
 
   // SSR: kick off the fetch now and expose the promise so callers can await it.
   let _ssrPromise: Promise<void> | null = null;
@@ -117,8 +155,8 @@ export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResu
       });
   }
 
-  // Kick off the initial client-side fetch.
-  _run();
+  // Kick off the initial client-side fetch, unless the server already answered.
+  if (!_hydratedFromServer) _run();
 
   return {
     data: _data,
@@ -126,6 +164,7 @@ export function query<T>(getter: (signal: AbortSignal) => Promise<T>): QueryResu
     error: _error,
     status: _status,
     _ssrPromise,
+    _ssrKey: ssrKey,
 
     refetch(): void {
       _run();

@@ -34,6 +34,12 @@ export async function renderForMode(
   collectedStyles?: Set<string>,
   patchDelay = 0,
   revalidate = 60,
+  /**
+   * Module-level query() results, keyed `q:<key>`, embedded in the page's
+   * hydration state so the client adopts them at import time rather than
+   * starting empty and rendering a different tree than the server did.
+   */
+  hydrationState?: Record<string, unknown>,
 ): Promise<RenderResult> {
   const { renderToString } = await import("../../core/src/ssr/render");
   if (mode === "static") {
@@ -41,7 +47,7 @@ export async function renderForMode(
     if (cached !== undefined) {
       return { content: cached, fromCache: true };
     }
-    const html = await renderToString(factory, { styles: collectedStyles });
+    const html = await renderToString(factory, { styles: collectedStyles, state: hydrationState });
     staticCache.set(cacheKey, html);
     return { content: html, fromCache: false };
   }
@@ -74,14 +80,14 @@ export async function renderForMode(
   if (mode === "isr") {
     const { handleISRRequest } = await import("../../core/src/ssr/isr");
     const { html, cacheStatus } = await handleISRRequest(cacheKey, revalidate, () =>
-      renderToString(factory, { styles: collectedStyles }),
+      renderToString(factory, { styles: collectedStyles, state: hydrationState }),
     );
     // "miss" = first render (fresh). "hit" and "stale" both serve cached HTML.
     return { content: html, fromCache: cacheStatus !== "miss" };
   }
 
   // SSR: fresh render on every call.
-  const html = await renderToString(factory, { styles: collectedStyles });
+  const html = await renderToString(factory, { styles: collectedStyles, state: hydrationState });
   return { content: html, fromCache: false };
 }
 

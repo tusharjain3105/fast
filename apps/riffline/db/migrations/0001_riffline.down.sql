@@ -1,0 +1,8 @@
+DROP TABLE IF EXISTS hashtag_follows;
+DROP TABLE IF EXISTS follows;
+DROP TABLE IF EXISTS reactions;
+DROP TABLE IF EXISTS reaction_kinds;
+DROP TABLE IF EXISTS riff_hashtags;
+DROP TABLE IF EXISTS hashtags;
+DROP TABLE IF EXISTS riffs;
+DROP TABLE IF EXISTS users;
