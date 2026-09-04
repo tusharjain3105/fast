@@ -221,7 +221,7 @@
       "Run the blog, framework fixture and riffline e2e suites with no source edits to those apps",
       "Run bun run check and confirm exit 0"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 19,
