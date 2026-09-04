@@ -291,6 +291,37 @@ deliberately, a test locks it), `wontfix`.
   it in the repo rather than in a CLI flag means an exemption is reviewable in a
   diff instead of living in someone's shell history.
 
+### F26 - a built app served pages and nothing else
+- **Status:** fixed (PRD-39)
+- **Found by:** asking what `fast start` actually serves, having only ever
+  tested `fast dev`.
+- Measured on a built Riffline: every API route 404, websocket upgrade 404, and
+  two cases returning **200 with an HTML body** where JSON or a 405 was due. A
+  client checking `res.ok` believed those had succeeded, which is worse than
+  the 404s.
+- **Three causes, all the same shape.** Dispatch was behind `if (isDev)` and
+  called a filesystem scan a built server cannot do. `wsRoutes` was
+  `isDev ? scan : []`. And the manifest was built from `scanPages`, which
+  matches `.tsx`, so every handler-only module under `pages/api` was invisible.
+- **Fix:** one route table, filled by a scan in dev and by the manifest in
+  production. The `isDev` gate moved off the dispatch and onto how the table is
+  sourced, so a feature cannot land in one environment alone.
+
+### F27 - the route manifest embedded absolute build-machine paths
+- **Status:** fixed (PRD-39)
+- Entries read `/Users/justmac/projects/.../pages/page.tsx`. A build produced in
+  CI and run in a container resolves none of them. Unnoticed for the same reason
+  as F26: nothing ran a built app.
+
+### F28 - the argon2 suite outgrew bun's default test timeout
+- **Status:** fixed
+- `packages/auth` hashes with argon2, which is deliberately expensive. Under
+  ten-way parallelism it regularly passed the 5s default and failed as a
+  timeout rather than an assertion. It became CI-blocking the moment app tests
+  joined the run and raised the load.
+- **Decision:** raise the timeout in the `test` script rather than retry until
+  green. The default was never a considered value for this workload.
+
 ---
 
 ## Product decisions

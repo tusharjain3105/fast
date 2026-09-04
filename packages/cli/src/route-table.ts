@@ -183,3 +183,42 @@ export async function fromManifest(
 
   return { routes, sockets };
 }
+
+/**
+ * What the scan found that the manifest does not carry.
+ *
+ * The production 404s all had one cause: the manifest was built from
+ * `scanPages`, which matches `.tsx`, so every handler-only module under
+ * `pages/api` was invisible and simply never appeared. The end-to-end suite
+ * catches that at run time; this catches it at build time, where the message
+ * can name the route and the fix is obvious.
+ *
+ * Checked per capability rather than per path. A route present but missing its
+ * POST is as broken as one missing entirely, and considerably harder to notice.
+ */
+export function missingFromManifest(table: RouteTable, manifest: RouteManifest): string[] {
+  const missing: string[] = [];
+  const byPath = new Map(manifest.routes.map((route) => [route.path, route]));
+
+  for (const route of table.routes) {
+    const entry = byPath.get(route.path);
+    if (entry === undefined) {
+      missing.push(route.path);
+      continue;
+    }
+    if (route.page !== undefined && !entry.hasPage) {
+      missing.push(`${route.path} (page)`);
+    }
+    const carried = new Set(entry.methods);
+    for (const method of Object.keys(route.methods)) {
+      if (!carried.has(method as HttpMethod)) missing.push(`${method} ${route.path}`);
+    }
+  }
+
+  const sockets = new Set(manifest.sockets.map((socket) => socket.path));
+  for (const socket of table.sockets) {
+    if (!sockets.has(socket.path)) missing.push(`${socket.path} (websocket)`);
+  }
+
+  return missing;
+}

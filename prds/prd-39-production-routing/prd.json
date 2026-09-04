@@ -61,7 +61,7 @@
       "Assert a unified module appears once with both a page and its methods",
       "Confirm failure"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 6,
@@ -74,7 +74,7 @@
       "Import handler modules statically so the bundler includes them",
       "Rebuild riffline and inspect the emitted manifest by hand"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 7,
@@ -86,7 +86,7 @@
       "Assert it passes when they agree",
       "Confirm failure"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 8,
@@ -98,7 +98,7 @@
       "Fail with the missing paths listed, before the bundle-audit step",
       "Run the suite until green"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 9,
@@ -110,7 +110,7 @@
       "Keep getRequestType, dual-response GET, 405 with Allow and OPTIONS on the single shared path",
       "Verify by hand against fast start on riffline"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 10,
@@ -122,7 +122,7 @@
       "Reuse augmentWs and safeInvoke so both environments share the socket wiring",
       "Verify an upgrade against fast start"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 11,
@@ -134,7 +134,7 @@
       "Assert: page renders; GET /api/riffs returns JSON; POST reaches its handler; fetch() on a unified route gets JSON not HTML; PUT returns 405 with Allow; a websocket upgrade succeeds",
       "Run it until green"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 12,
@@ -145,7 +145,7 @@
       "Add the production suite to the repo's test:e2e script",
       "Confirm it runs from a clean checkout"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": 13,
@@ -169,6 +169,6 @@
       "Note the manifest is generated and its paths are project-relative",
       "Record F26 in apps/riffline/EDGE-CASES.md for the production gap and how it was found"
     ],
-    "passes": false
+    "passes": true
   }
 ]

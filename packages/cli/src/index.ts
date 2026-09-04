@@ -2318,9 +2318,24 @@ if (root) {
     // matches .tsx and every handler-only module under pages/api is .ts. That
     // is why API routes have never appeared in a manifest, and why they 404 in
     // production.
-    const { fromScan, manifestFor } = await import("./route-table");
+    const { fromScan, manifestFor, missingFromManifest } = await import("./route-table");
     const routeTable = await fromScan(pagesDir);
     const routeManifest = manifestFor(routeTable, projectPath);
+
+    // A manifest that quietly drops routes produces a server which 404s them
+    // forever, which is how every API route in every app came to be missing.
+    // Failing here names the route; failing at run time names nothing.
+    const droppedRoutes = missingFromManifest(routeTable, routeManifest);
+    if (droppedRoutes.length > 0) {
+      console.error(
+        kleur.red(
+          `\n✖ The route manifest is missing ${droppedRoutes.length} route(s) the scan found:\n` +
+            droppedRoutes.map((route) => `    ${route}`).join("\n") +
+            `\n\n  A built server would answer 404 for these.\n`,
+        ),
+      );
+      process.exit(1);
+    }
 
     const manifestPath = pathResolve(outDir, "manifest.ts");
     const moduleImports: string[] = [];

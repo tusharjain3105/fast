@@ -2,7 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { dynamicLoader, fromManifest, fromScan, manifestFor } from "../src/route-table";
+import {
+  dynamicLoader,
+  fromManifest,
+  fromScan,
+  manifestFor,
+  missingFromManifest,
+} from "../src/route-table";
 
 /**
  * PRD-39: dev and production must build the same route table.
@@ -232,5 +238,58 @@ describe("loading strategy", () => {
     });
     const classic = seen.filter((f) => f.includes("classic"));
     expect(classic).toHaveLength(2);
+  });
+});
+
+describe("manifest completeness", () => {
+  it("reports a scanned route the manifest does not carry", async () => {
+    // The root cause of every production 404: the manifest was built from
+    // scanPages, which matches .tsx, so handler-only modules under pages/api
+    // silently never appeared. The e2e suite catches the symptom at run time;
+    // this catches the cause at build time, where the fix is obvious.
+    const table = await fromScan(join(DIR, "pages"));
+    const manifest = manifestFor(table, DIR);
+    manifest.routes = manifest.routes.filter((r) => r.path !== "/api/riffs");
+
+    const missing = missingFromManifest(table, manifest);
+    expect(missing).toEqual(["/api/riffs"]);
+  });
+
+  it("reports a dropped websocket route", async () => {
+    const table = await fromScan(join(DIR, "pages"));
+    const manifest = manifestFor(table, DIR);
+    manifest.sockets = [];
+    expect(missingFromManifest(table, manifest)).toEqual(["/live (websocket)"]);
+  });
+
+  it("reports a route whose methods were dropped", async () => {
+    // A route present but missing POST is as broken as one missing entirely,
+    // and harder to notice.
+    const table = await fromScan(join(DIR, "pages"));
+    const manifest = manifestFor(table, DIR);
+    const riffs = manifest.routes.find((r) => r.path === "/api/riffs");
+    riffs!.methods = ["GET"];
+    expect(missingFromManifest(table, manifest)).toEqual(["POST /api/riffs"]);
+  });
+
+  it("reports a page that was dropped from its route", async () => {
+    const table = await fromScan(join(DIR, "pages"));
+    const manifest = manifestFor(table, DIR);
+    const explore = manifest.routes.find((r) => r.path === "/explore");
+    explore!.hasPage = false;
+    expect(missingFromManifest(table, manifest)).toEqual(["/explore (page)"]);
+  });
+
+  it("finds nothing missing when the manifest matches the scan", async () => {
+    const table = await fromScan(join(DIR, "pages"));
+    expect(missingFromManifest(table, manifestFor(table, DIR))).toEqual([]);
+  });
+
+  it("lists every omission, not just the first", async () => {
+    const table = await fromScan(join(DIR, "pages"));
+    const manifest = manifestFor(table, DIR);
+    manifest.routes = manifest.routes.filter((r) => r.path === "/explore");
+    manifest.sockets = [];
+    expect(missingFromManifest(table, manifest).length).toBeGreaterThan(2);
   });
 });
