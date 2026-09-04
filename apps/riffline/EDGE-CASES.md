@@ -260,6 +260,37 @@ deliberately, a test locks it), `wontfix`.
   absent: the stand-in helper must appear, and the pages must still be there. A
   build that emitted nothing would otherwise pass everything.
 
+### F23 - the build stubbed a much narrower set of node builtins than dev
+- **Status:** fixed
+- The dev server stubs every node builtin for the browser; `fast build` stubbed
+  only `async_hooks`, `path`, `fs` and `bun:sqlite`. A driver reaching for `tls`
+  or `perf_hooks`, which the postgres adapter does, failed the whole browser
+  build. An app therefore ran in dev and could not be built at all.
+- **Fix:** the build filter now matches the dev one. Two pipelines stubbing
+  different sets is the general shape of this bug, and worth watching for.
+
+### F24 - aura-home ships Drizzle and its SQL to the browser
+- **Status:** open, explicitly exempted
+- Found the moment the bundle audit became part of `fast build`. The app's pages
+  call Drizzle directly with no `typeof window` guard, so the ORM and every SQL
+  fragment its query builder carries end up in the client bundle.
+- Fixing it means routing the client path through `pages/products/route.ts` the
+  way blog and riffline do, which is app work rather than framework work.
+- **Exempted, not excused:** `apps/aura-home/package.json` carries a
+  `fast.bundleAudit.allow` block with a `_why` naming this entry. The build
+  passes and a reviewer can see exactly what was waived. Remove the block when
+  the app is fixed.
+
+### F25 - the bundle audit needs a per-project opt-out, and a docs site proves it
+- **Status:** decided
+- The audit reads string content, so it cannot tell a code sample from a real
+  query. `apps/website` documents `bun:sqlite` and SQL, and tripped on its own
+  teaching material.
+- **Decision:** opt-out is per denylist category, declared in the project's
+  `package.json` under `fast.bundleAudit.allow`, and carries a `_why`. Putting
+  it in the repo rather than in a CLI flag means an exemption is reviewable in a
+  diff instead of living in someone's shell history.
+
 ---
 
 ## Product decisions

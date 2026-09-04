@@ -5,6 +5,12 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import {
+  auditClientBundle,
+  collectAuditInput,
+  formatFindings,
+  readAuditAllowList,
+} from "./bundle-audit";
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
 import { resolveSourceFile } from "./resolve-source";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
@@ -47,6 +53,8 @@ const { positionals, values: globalValues } = parseArgs({
   strict: false,
   options: {
     port: { type: "string", short: "p" },
+    // Skips the client-bundle audit that `fast build` runs before it succeeds.
+    "no-audit": { type: "boolean" },
   },
 });
 
@@ -2222,10 +2230,14 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
     const nodeStubPlugin: import("bun").BunPlugin = {
       name: "node-stubs",
       setup(build) {
+        // Matches the dev server's filter. The build's used to cover only
+        // async_hooks, path, fs and bun:sqlite, so a driver reaching for `tls`
+        // or `perf_hooks` failed the whole browser build. The two pipelines
+        // stubbing different sets is how an app builds in dev and not in prod.
         build.onResolve(
           {
             filter:
-              /^node:(async_hooks|path|fs|fs\/promises)$|^async_hooks$|^path$|^fs$|^fs\/promises$|^bun:sqlite$/,
+              /^node:.*$|^bun:.*$|^(async_hooks|path|fs|fs\/promises|crypto|net|tls|os|http|https|stream|buffer|zlib|url|util|punycode|querystring|string_decoder|timers|events|vm|process|perf_hooks|child_process|worker_threads)$/,
           },
           (args) => {
             if (args.path.includes("async_hooks")) {
@@ -2439,6 +2451,30 @@ import ${JSON.stringify(cliEntryPath)};
       }
       const { unlink } = await import("node:fs/promises");
       await unlink(serverBootPath).catch(() => {});
+    }
+
+    // Server code in the client bundle is a security failure, not a warning, so
+    // it fails the build. The first time this ran it found an entire SQL layer
+    // that had reached production output through an isomorphic module.
+    //
+    // --no-audit exists for the case where a finding is a false positive and
+    // the deploy cannot wait; it prints what it skipped.
+    if (globalValues["no-audit"] !== true) {
+      const findings = auditClientBundle(
+        collectAuditInput(
+          projectPath,
+          pathResolve(outDir, "client"),
+          readAuditAllowList(projectPath),
+        ),
+      );
+      if (findings.length > 0) {
+        console.error(kleur.red(`\n✖ ${formatFindings(findings)}`));
+        console.error(kleur.dim("\n  Re-run with --no-audit to build anyway.\n"));
+        process.exit(1);
+      }
+      console.log(kleur.dim("🔒 Client bundle audit passed"));
+    } else {
+      console.warn(kleur.yellow("⚠ Client bundle audit skipped (--no-audit)"));
     }
 
     // Check for --compile flag to generate standalone binary

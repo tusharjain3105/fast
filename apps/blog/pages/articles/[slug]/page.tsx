@@ -1,6 +1,5 @@
 import { compute, For, query, Show, state, url } from "@fast/core";
 
-import db from "../../../db";
 import { Button } from "../../_ui/button";
 import { Input } from "../../_ui/input";
 
@@ -24,17 +23,13 @@ function loadArticle(
   slug: string,
 ): Promise<{ article: ArticleRow | null; comments: CommentRow[] }> {
   if (typeof window === "undefined") {
-    const article = db._db.query("SELECT * FROM articles WHERE slug = ?").get(slug) as
-      | ArticleRow
-      | undefined;
-    const comments = article
-      ? (db._db
-          .query(
-            "SELECT id, author, body, createdAt FROM comments WHERE articleId = ? ORDER BY createdAt ASC",
-          )
-          .all(article.id) as CommentRow[])
-      : [];
-    return Promise.resolve({ article: article ?? null, comments });
+    return import("../../../lib/articles.server").then((m) => {
+      const found = m.findArticleWithComments(slug);
+      return {
+        article: (found.article as ArticleRow | null) ?? null,
+        comments: found.comments as CommentRow[],
+      };
+    });
   }
   return fetch(`/api/articles/${slug}`).then((r) =>
     r.ok ? r.json() : { article: null, comments: [] },

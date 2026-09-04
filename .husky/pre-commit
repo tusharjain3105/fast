@@ -3,4 +3,8 @@
 # landed in the working tree instead of the commit, so every commit that needed
 # formatting left main failing `oxfmt --check`. Fail the commit instead and let
 # the developer run `bun run format`.
-bun run check && bun test
+#
+# `bun run test` rather than a bare `bun test`: the test root is now the repo
+# root so that app tests run at all, and a bare invocation sweeps up Playwright
+# specs, which refuse to run outside their own runner.
+bun run check && bun run test

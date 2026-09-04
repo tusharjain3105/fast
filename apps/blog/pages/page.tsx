@@ -1,7 +1,5 @@
 import { compute, For, query, Show } from "@fast/core";
 
-import db from "../db";
-
 export interface Article {
   id: number;
   slug: string;
@@ -18,13 +16,9 @@ export interface Article {
 // hydrated data (the browser bun:sqlite stub returns []).
 export function loadArticles(status: "published" | "draft"): Promise<{ articles: Article[] }> {
   if (typeof window === "undefined") {
-    return Promise.resolve({
-      articles: db._db
-        .query(
-          "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = ? ORDER BY createdAt DESC",
-        )
-        .all(status) as Article[],
-    });
+    // Dynamic, and behind the .server marker: a static import would carry the
+    // query and the schema it names into the browser bundle.
+    return import("../lib/articles.server").then((m) => ({ articles: m.listArticles(status) }));
   }
   return fetch(`/api/articles?status=${status}`).then((r) => r.json());
 }

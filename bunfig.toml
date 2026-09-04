@@ -1,2 +1,9 @@
 [test]
-root = "./packages"
+# Both trees. Pinning this to ./packages meant every app test, including the
+# production bundle-safety scan, ran only when its path was passed by hand and
+# never in CI. A test that does not run is worth nothing.
+#
+# The `test` script narrows to unit-test directories: Playwright specs also end
+# in .spec.ts, and bun's runner claims them, which fails with "Playwright Test
+# needs to be invoked via 'npx playwright test'".
+root = "."

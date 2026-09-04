@@ -48,6 +48,42 @@ declare global {
       children: unknown;
     }
 
+    /**
+     * Props TypeScript allows on every element and component without the
+     * component declaring them.
+     *
+     * `key` belongs here: it is a framework concern that `h()` strips before
+     * the component sees its props, so requiring every component to declare it
+     * would be asking authors to type a prop they never receive. Without this
+     * declaration, `<Row key={item.id} />` is a type error on any component.
+     */
+    interface IntrinsicAttributes {
+      key?: string | number | Reactive<string | number>;
+    }
+
+    /**
+     * Anything JSX may produce as a child.
+     *
+     * `h()` accepts nodes, text, numbers, arrays and thunks, so a component
+     * that declares `children?: Node` rejects `<Button>Save</Button>` even
+     * though that is exactly how it will be called. Components should type
+     * their children as this.
+     */
+    type Children =
+      | Node
+      | string
+      | number
+      | boolean
+      | null
+      | undefined
+      | Children[]
+      | (() => Children)
+      // A signal is a first-class child: `{compute(() => count.value)}` is the
+      // ordinary way to write reactive text. Typed as Reactive<unknown> rather
+      // than Reactive<Children> because the latter references this alias
+      // through its own type parameter, which TypeScript cannot resolve.
+      | Reactive<unknown>;
+
     // ---------------------------------------------------------------------------
     // Reactive value wrapper — matches State<T> and Computed<T> duck type.
     // Allows signal values to be passed directly as props without .value.

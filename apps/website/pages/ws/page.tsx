@@ -9,7 +9,7 @@ export default function WsPage() {
     receive: { "chat:message": { text: string; userId: string } };
   }>("/ws");
 
-  ws.on("chat:message", (msg) => {
+  ws.on("chat:message", (msg: { text: string; userId: string }) => {
     messages.value = [...messages.value, msg];
   });
 
@@ -43,7 +43,7 @@ export default function WsPage() {
         }}
       >
         <For each={messages}>
-          {(msg) => (
+          {(msg: { text: string; userId: string }) => (
             <div style={{ marginBottom: "0.5rem" }}>
               <strong>{msg.userId}:</strong> {msg.text}
             </div>

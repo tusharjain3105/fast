@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { compute, renderToString, state } from "@fast/core";
 
-import { isReactive, read, readOr } from "../pages/_ui/reactive";
+import { isReactive, type MaybeReactive, read, readOr } from "../pages/_ui/reactive";
 import { RiffCard } from "../pages/_ui/riff-card";
 import type { ReactionKindView, RiffView } from "../pages/_ui/types";
 
@@ -62,8 +62,10 @@ describe("read", () => {
   it("does not mistake a plain object with a value key for a signal", () => {
     // A form payload like `{ value: "x" }` is data, not a signal. Unwrapping it
     // would silently replace the object with its field.
+    // Cast because the type correctly rejects this shape; the point of the
+    // test is what `read` does at runtime when one slips through anyway.
     const payload = { value: "x" };
-    expect(read(payload)).toBe(payload);
+    expect(read(payload as unknown as MaybeReactive<string>)).toBe(payload as unknown as string);
     expect(isReactive(payload)).toBe(false);
   });
 
