@@ -321,6 +321,13 @@ deliberately, a test locks it), `wontfix`.
   joined the run and raised the load.
 - **Decision:** raise the timeout in the `test` script rather than retry until
   green. The default was never a considered value for this workload.
+- **Recurred in the e2e suites.** Signing in hashes too, so the moderator
+  sign-in test took 5.4s against Playwright's 5s assertion default: marginal on
+  an idle machine and reliably lost under the full suite, where it failed once
+  and went flaky once. Both Riffline configs now allow 15s. The suite also
+  dropped from 3.1 minutes to 1.3 because nothing needs retrying.
+- **The general shape:** a default timeout is a guess about a workload nobody
+  measured. Where the work is deliberately expensive, say so.
 
 ---
 
