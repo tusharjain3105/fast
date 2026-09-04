@@ -1020,6 +1020,102 @@ pages/
         ws.ts             →  WebSocket /dashboard/users/:id
 ```
 
+
+### Routes are classified by what they export
+
+A filename does not decide what a file is; its exports do.
+
+| Exports | Serves |
+|---|---|
+| `default` | a page |
+| `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` | those methods |
+| both | one URL, answering both |
+
+`page.tsx` and `route.ts` are simply the two common cases, and both keep
+working exactly as before. What is new is that neither name is required, and
+one file may do both jobs:
+
+```
+pages/
+  explore.tsx     →  /explore          (default export only)
+  hashtags.tsx    →  /hashtags         (default + GET + POST)
+  api/
+    riffs.ts      →  /api/riffs        (methods only, no page)
+```
+
+`explore.tsx`, `explore/index.tsx` and `explore/page.tsx` are equivalent. Two
+files claiming the same capability for one path is an error at startup, naming
+both files; a page in one file and its handlers in another is the classic pair
+and merges into one route.
+
+A unified file looks like this:
+
+```tsx
+import { trendingTags } from "../lib/tags.server"
+
+export const GET = ({ query }) => ({ tags: trendingTags(query.limit) })
+
+export const POST = ({ request, body }) => followTag(request, body.tag)
+
+export default function TagsPage() {
+  // ...
+}
+```
+
+Config exports (`title`, `renderMode`, `revalidate`, `navigation`) sit beside
+handlers without ambiguity: method names are uppercase, config names are not.
+
+### Which one answers a GET
+
+Only `GET` is ambiguous. There is no HTML rendering path for the other methods,
+so they always reach the handler, and a method with no handler gets `405` with
+an `Allow` header.
+
+For `GET`, the decision reads `Sec-Fetch-Dest`, a header the browser sets itself:
+
+```
+X-Fast-Nav: 1                    →  JSON navigation partial
+Sec-Fetch-Dest: document         →  render the page
+Sec-Fetch-Dest: anything else    →  GET handler
+header absent (curl, servers)
+    Accept: application/json     →  GET handler
+    otherwise                    →  render the page
+```
+
+`Accept` alone cannot tell these apart. A bare `fetch("/explore")` sends
+`Accept: */*`, which is indistinguishable from a document request, so it would
+receive HTML. `Sec-Fetch-Dest` answers the question directly and needs nothing
+from the caller.
+
+### Keeping server code out of the browser
+
+Co-locating a handler with a page means the handler's imports, a database
+handle, a session secret, password hashing, are reachable from a module the
+browser loads. Two things prevent that.
+
+The handler exports are removed from the client build. Everything else in the
+file comes through byte-identical, so the page the browser runs is the page you
+wrote.
+
+Anything a handler reaches for goes behind a `.server` module. A file named
+`*.server.ts` is replaced in the client build with stand-ins carrying the same
+export names, each of which throws if it is ever touched:
+
+```ts
+// lib/tags.server.ts, never reaches the browser
+import { db } from "./db"
+export function trendingTags(limit) { /* ... */ }
+```
+
+Route the whole handler body through that one module and the client build has
+exactly one thing to stub. If a server value does slip into browser code, the
+stub throws immediately and names the file, rather than failing later as
+`undefined is not a function`.
+
+A `*.server.*` file directly under `pages/` is rejected at startup: under
+`pages/` a file is a route, and a route that is also a stubbed module has no
+coherent meaning.
+
 ---
 
 ### Config-based Routing

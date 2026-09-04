@@ -226,7 +226,7 @@ function ensureSsrPlugin(
             // Pass 0 rewrites `const x = state(...)` into
             // `(__fastDevName("x"), state(...))`, so running it on one
             // side only means the server and the browser compile the
-            // same file two different ways — the divergence this
+            // same file two different ways, the divergence this
             // onLoad hook exists to prevent.
             const { code } = transform(filePathOnly, source, {
               devtools: devtoolsEnabled,
@@ -1521,7 +1521,7 @@ export default undefined;
           //
           // The test used to be "no dot, or ends in .ts/.tsx", which reads any
           // dot as an extension. A specifier such as `./lib/db.server` or
-          // `./utils.helper` therefore fell through to a 404 — and because the
+          // `./utils.helper` therefore fell through to a 404, and because the
           // client bootstrap imports every route module, one 404 here takes the
           // whole module graph down and nothing on the page hydrates, with only
           // a bare "Failed to load resource" to go on.
