@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
+import { resolveSourceFile } from "./resolve-source";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 
@@ -113,41 +114,39 @@ const monorepoStubPlugin: import("bun").BunPlugin = {
     build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) => {
       const subpath = args.path.replace(/^@fast\/core/, "");
       const target = join(pkgCoreDir, "src", subpath || "index.ts");
-      if (existsSync(target)) return { path: target };
-      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
-      if (existsSync(`${target}.tsx`)) return { path: `${target}.tsx` };
-      return { path: target };
+      // Never a directory: `@fast/core/server` has both server.ts and
+      // server/ beside it, and returning the directory is EISDIR at build time.
+      return { path: resolveSourceFile(target) };
     });
 
     // Also catch relative imports from cli/src to core/src
     build.onResolve({ filter: /^\.\.\/\.\.\/core\/src\// }, (args) => {
       const relPath = args.path.replace(/^\.\.\/\.\.\/core\/src\//, "");
       const target = join(pkgCoreDir, "src", relPath);
-      if (existsSync(target)) return { path: target };
-      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
-      if (existsSync(`${target}.tsx`)) return { path: `${target}.tsx` };
-      return { path: target };
+      // Never a directory: `@fast/core/server` has both server.ts and
+      // server/ beside it, and returning the directory is EISDIR at build time.
+      return { path: resolveSourceFile(target) };
     });
     build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
       const subpath = args.path.replace(/^@fast\/compiler/, "");
       const target = join(pkgCompilerDir, "src", subpath || "index.ts");
-      if (existsSync(target)) return { path: target };
-      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
-      return { path: target };
+      // Never a directory: `@fast/core/server` has both server.ts and
+      // server/ beside it, and returning the directory is EISDIR at build time.
+      return { path: resolveSourceFile(target) };
     });
     build.onResolve({ filter: /^@fast\/db(\/.*)?$/ }, (args) => {
       const subpath = args.path.replace(/^@fast\/db/, "");
       const target = join(pkgDbDir, "src", subpath || "index.ts");
-      if (existsSync(target)) return { path: target };
-      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
-      return { path: target };
+      // Never a directory: `@fast/core/server` has both server.ts and
+      // server/ beside it, and returning the directory is EISDIR at build time.
+      return { path: resolveSourceFile(target) };
     });
     build.onResolve({ filter: /^@fast\/auth(\/.*)?$/ }, (args) => {
       const subpath = args.path.replace(/^@fast\/auth/, "");
       const target = join(pkgAuthDir, "src", subpath || "index.ts");
-      if (existsSync(target)) return { path: target };
-      if (existsSync(`${target}.ts`)) return { path: `${target}.ts` };
-      return { path: target };
+      // Never a directory: `@fast/core/server` has both server.ts and
+      // server/ beside it, and returning the directory is EISDIR at build time.
+      return { path: resolveSourceFile(target) };
     });
   },
 };
