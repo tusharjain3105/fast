@@ -920,3 +920,170 @@ export function transform(
 
   return { code: s.toString(), hasComputeWraps, hasEventRouting };
 }
+
+// ---------------------------------------------------------------------------
+// PRD-38: stripping handler exports from a client build
+//
+// When one file holds both a page and its handlers, the handlers' imports (a
+// database, a session secret, an argon2 hash) follow the page into the browser
+// bundle. This removes the handler exports on the way to the client.
+//
+// It is deliberately a span deletion rather than a rewrite: everything that is
+// not a method export comes through byte-identical, so the page the browser
+// runs is the page that was written. Stripping alone is not the safety
+// boundary, though. The import statements a handler needed may still be
+// present, which is why `*.server.ts` is separately stubbed: a missed strip
+// then costs a stubbed module rather than a leaked driver.
+// ---------------------------------------------------------------------------
+
+/** The seven method names a route module may export. Uppercase by convention. */
+const SERVER_EXPORT_NAMES = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+
+export interface StripServerExportsResult {
+  /** Source with method exports removed; identical when there were none. */
+  code: string;
+  /** Method names that were removed, in source order. */
+  stripped: string[];
+}
+
+interface SpanNode {
+  start: number;
+  end: number;
+  type: string;
+}
+
+/**
+ * Removes `GET`/`POST`/... exports from a module, leaving all other code as-is.
+ *
+ * Handles every export form the codebase uses: `export const GET = ...`,
+ * `export function GET`, `export async function GET`, `export { GET }`,
+ * `export { handler as POST }` and `export { GET } from "./x"`. A statement
+ * declaring several names loses only the handler declarators, so
+ * `export const GET = ..., title = ...` keeps its title.
+ */
+export function stripServerExports(filename: string, source: string): StripServerExportsResult {
+  const { program, errors } = parseSync(filename, source, {
+    sourceType: "module",
+    lang: "tsx",
+  });
+  if (errors.length > 0) {
+    const msg = errors.map((e) => e.message).join("; ");
+    throw new Error(`Parse errors in ${filename}: ${msg}`);
+  }
+
+  const s = new MagicString(source);
+  const stripped: string[] = [];
+  let changed = false;
+
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are structurally typed
+  for (const node of program.body as any[]) {
+    if (node.type !== "ExportNamedDeclaration") continue;
+
+    const declaration = node.declaration as
+      | (SpanNode & {
+          type: string;
+          id?: { name?: string };
+          // oxlint-disable-next-line typescript/no-explicit-any -- declarator list
+          declarations?: any[];
+        })
+      | null;
+
+    // export function GET() {} / export async function GET() {}
+    if (declaration != null && declaration.type === "FunctionDeclaration") {
+      const name = declaration.id?.name;
+      if (name !== undefined && SERVER_EXPORT_NAMES.has(name)) {
+        s.remove(node.start, node.end);
+        stripped.push(name);
+        changed = true;
+      }
+      continue;
+    }
+
+    // export const/let/var GET = ...
+    if (declaration != null && declaration.type === "VariableDeclaration") {
+      const declarators = declaration.declarations ?? [];
+      const serverOnes = declarators.filter(
+        // oxlint-disable-next-line typescript/no-explicit-any -- declarator
+        (d: any) => d.id?.type === "Identifier" && SERVER_EXPORT_NAMES.has(d.id.name as string),
+      );
+      if (serverOnes.length === 0) continue;
+
+      if (serverOnes.length === declarators.length) {
+        // Every name on this statement is a handler, so the statement goes.
+        s.remove(node.start, node.end);
+      } else {
+        // Mixed statement: drop only the handler declarators, along with the
+        // comma that joined them, so `export const GET = ..., title = ...`
+        // keeps its title and stays syntactically valid.
+        for (const d of serverOnes) {
+          const index = declarators.indexOf(d);
+          const previous = declarators[index - 1];
+          const from = previous === undefined ? d.start : (previous.end as number);
+          const to =
+            previous === undefined ? nextDeclaratorStart(source, d, declarators, index) : d.end;
+          s.remove(from, to);
+        }
+      }
+      // oxlint-disable-next-line typescript/no-explicit-any -- declarator
+      for (const d of serverOnes) stripped.push((d as any).id.name as string);
+      changed = true;
+      continue;
+    }
+
+    // export { GET } / export { handler as POST } / export { GET } from "./x"
+    // oxlint-disable-next-line typescript/no-explicit-any -- specifier list
+    const specifiers = (node.specifiers ?? []) as any[];
+    if (specifiers.length === 0) continue;
+
+    const serverSpecs = specifiers.filter((spec) =>
+      SERVER_EXPORT_NAMES.has((spec.exported?.name ?? spec.exported?.value) as string),
+    );
+    if (serverSpecs.length === 0) continue;
+
+    if (serverSpecs.length === specifiers.length) {
+      s.remove(node.start, node.end);
+    } else {
+      for (const spec of serverSpecs) {
+        const index = specifiers.indexOf(spec);
+        const previous = specifiers[index - 1];
+        const from = previous === undefined ? spec.start : (previous.end as number);
+        const to =
+          previous === undefined ? nextSpecifierStart(source, spec, specifiers, index) : spec.end;
+        s.remove(from, to);
+      }
+    }
+    for (const spec of serverSpecs) {
+      stripped.push((spec.exported?.name ?? spec.exported?.value) as string);
+    }
+    changed = true;
+  }
+
+  return { code: changed ? s.toString() : source, stripped };
+}
+
+/**
+ * End offset for removing the first item of a comma-separated list: the item
+ * plus the comma that follows it, so the next item does not inherit a leading
+ * comma.
+ */
+function spanThroughComma(source: string, itemEnd: number, nextStart: number): number {
+  const between = source.slice(itemEnd, nextStart);
+  const comma = between.indexOf(",");
+  return comma === -1 ? itemEnd : itemEnd + comma + 1;
+}
+
+// oxlint-disable-next-line typescript/no-explicit-any -- declarator list
+function nextDeclaratorStart(source: string, d: any, list: any[], index: number): number {
+  const next = list[index + 1];
+  return next === undefined
+    ? d.end
+    : spanThroughComma(source, d.end as number, next.start as number);
+}
+
+// oxlint-disable-next-line typescript/no-explicit-any -- specifier list
+function nextSpecifierStart(source: string, spec: any, list: any[], index: number): number {
+  const next = list[index + 1];
+  return next === undefined
+    ? spec.end
+    : spanThroughComma(source, spec.end as number, next.start as number);
+}

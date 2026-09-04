@@ -1,0 +1,239 @@
+[
+  {
+    "id": 1,
+    "category": "test",
+    "service": "@fast/core",
+    "description": "getRequestType: Sec-Fetch-Dest discrimination with Accept fallback",
+    "steps": [
+      "Write packages/core/tests/server/request-type.test.ts covering: Sec-Fetch-Dest 'document' -> html; 'empty' -> api; 'iframe' -> api; header absent + Accept application/json -> api; header absent + Accept */* -> html; header absent + no Accept -> html",
+      "Add cases asserting X-Fast-Nav: 1 returns nav and outranks both Sec-Fetch-Dest and Accept",
+      "Run bun test packages/core/tests/server/ and confirm the new cases fail"
+    ],
+    "passes": true
+  },
+  {
+    "id": 2,
+    "category": "functional",
+    "service": "@fast/core",
+    "description": "Implement Sec-Fetch-Dest discrimination in getRequestType",
+    "steps": [
+      "Rewrite packages/core/src/server/request-type.ts: X-Fast-Nav first, then Sec-Fetch-Dest, then Accept, then default html",
+      "Document why Accept alone is wrong, citing the measured bare-fetch case",
+      "Run bun test packages/core/tests/server/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 3,
+    "category": "test",
+    "service": "@fast/core",
+    "description": "Route classification by export shape",
+    "steps": [
+      "Extend packages/core/tests/router/scanner.test.ts with fixture modules: default only, methods only, both, neither, and a .ts file exporting methods",
+      "Assert explore.tsx, explore/index.tsx and explore/page.tsx all resolve to /explore",
+      "Assert [id] -> :id and [...slug] -> * mapping is unchanged",
+      "Run the suite and confirm the new cases fail"
+    ],
+    "passes": true
+  },
+  {
+    "id": 4,
+    "category": "functional",
+    "service": "@fast/core",
+    "description": "Unified scanRoutes replacing filename matching",
+    "steps": [
+      "Add scanRoutes(dir) to packages/core/src/router/scanner.ts: walk pages/, import each candidate, classify by exports",
+      "Keep scanPages and scanRouteHandlers as thin wrappers over scanRoutes so callers outside the router keep working",
+      "Extend RouteConfig in routes.ts so one entry carries an optional page plus a method map",
+      "Run bun test packages/core/tests/router/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 5,
+    "category": "test",
+    "service": "@fast/core",
+    "description": "Startup errors: route collision, import failure, ambiguous .server file",
+    "steps": [
+      "Add cases: two files resolving to one path raise an error naming both paths",
+      "Add case: a module throwing at import raises naming the file and leaves other routes intact",
+      "Add case: pages/explore.server.ts is rejected as ambiguous",
+      "Confirm the new cases fail"
+    ],
+    "passes": true
+  },
+  {
+    "id": 6,
+    "category": "functional",
+    "service": "@fast/core",
+    "description": "Implement startup validation and remove the silent catch",
+    "steps": [
+      "Add collision detection and ambiguous-filename rejection to scanRoutes",
+      "Let import failures propagate with the file path attached",
+      "Replace scanRouteHandlers(...).catch(() => []) in packages/cli/src/index.ts with a reported failure",
+      "Run bun test packages/core/tests/router/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 7,
+    "category": "test",
+    "service": "@fast/compiler",
+    "description": "stripServerExports across every export form in use",
+    "steps": [
+      "Write packages/compiler/tests/strip-server-exports.test.ts covering export const GET, export function GET, export async function GET, export { GET }, export { handler as POST }, and several methods in one file",
+      "Assert the default export and all page code are byte-identical after stripping",
+      "Assert a file with no method exports is returned unchanged, and an unexported local named GET survives",
+      "Run bun test packages/compiler/ and confirm failure"
+    ],
+    "passes": true
+  },
+  {
+    "id": 8,
+    "category": "functional",
+    "service": "@fast/compiler",
+    "description": "Implement stripServerExports",
+    "steps": [
+      "Add stripServerExports(source) to packages/compiler/src using the existing oxc-parser AST and MagicString span patching",
+      "Delete method-export declaration spans only; leave every other span untouched",
+      "Export it from the compiler's public surface",
+      "Run bun test packages/compiler/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 9,
+    "category": "test",
+    "service": "@fast/core",
+    "description": "Server-module stub behaviour",
+    "steps": [
+      "Write packages/core/tests/stubs/server-module.test.ts asserting any property access or call throws an error naming the module",
+      "Assert the message tells the reader the import is server-only and points at the file",
+      "Confirm failure"
+    ],
+    "passes": true
+  },
+  {
+    "id": 10,
+    "category": "functional",
+    "service": "@fast/core",
+    "description": "Add stubs/server-module.ts",
+    "steps": [
+      "Add packages/core/src/stubs/server-module.ts exporting a Proxy that throws on access with the module name",
+      "Run bun test packages/core/tests/stubs/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 11,
+    "category": "test",
+    "service": "@fast/cli",
+    "description": "*.server.* resolution differs by target",
+    "steps": [
+      "Write packages/cli/tests/server-module-stub.test.ts asserting a *.server.ts specifier resolves to the stub for the client target and to the real path for the server target",
+      "Cover .server.ts, .server.tsx and .server.js",
+      "Confirm failure"
+    ],
+    "passes": true
+  },
+  {
+    "id": 12,
+    "category": "infrastructure",
+    "service": "@fast/cli",
+    "description": "Wire *.server.* stubbing into dev and build",
+    "steps": [
+      "Add a serverModuleStubPlugin next to _nodeStubPlugin in packages/cli/src/index.ts",
+      "Add the importmap entry and module-server handling so the browser receives the stub in dev",
+      "Pass the plugin into the production client build in packages/cli/src/build.ts",
+      "Run bun test packages/cli/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 13,
+    "category": "test",
+    "service": "@fast/cli",
+    "description": "Render-mode detection reads stripped source",
+    "steps": [
+      "Add a case asserting a page that is otherwise static stays static when its GET handler references Fast.server.session",
+      "Confirm failure against the current whole-file detection"
+    ],
+    "passes": true
+  },
+  {
+    "id": 14,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "Apply the strip on the client path only",
+    "steps": [
+      "Apply stripServerExports when serving a page module to the browser and when building the client bundle",
+      "Leave the server import path untouched so SSR keeps its handlers",
+      "Feed detectRenderMode the stripped source",
+      "Run bun test packages/cli/ until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 15,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "Dispatch by classification, including 405",
+    "steps": [
+      "Route a request to page, handler, or nav partial using getRequestType and the classified route entry",
+      "Return 405 with an Allow header when a method has no handler and the path has a page",
+      "Handle HEAD and OPTIONS without running a page render",
+      "Verify by hand against the riffline dev server"
+    ],
+    "passes": true
+  },
+  {
+    "id": 16,
+    "category": "test",
+    "service": "riffline",
+    "description": "End-to-end proof of the unified route",
+    "steps": [
+      "Convert one riffline route to a single file exporting default plus GET and POST",
+      "Add e2e assertions: browser navigation renders HTML; fetch() with no Accept returns JSON; curl with no Sec-Fetch headers renders HTML; POST reaches the handler; PUT returns 405 with Allow",
+      "Run the riffline e2e suite until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 17,
+    "category": "test",
+    "service": "riffline",
+    "description": "Prove the bundle split: no server module in client output",
+    "steps": [
+      "Build the riffline client bundle for the unified page",
+      "Assert the output contains no reference to the database module or to bun:sqlite",
+      "Assert the same for any *.server.ts the page imports",
+      "This is the assertion that proves the split; the others in task 16 pass with a leak"
+    ],
+    "passes": true
+  },
+  {
+    "id": 18,
+    "category": "test",
+    "service": "all",
+    "description": "Regression: four apps unchanged",
+    "steps": [
+      "Run bun test packages/ and confirm no regressions against the 1178 baseline",
+      "Run the blog, framework fixture and riffline e2e suites with no source edits to those apps",
+      "Run bun run check and confirm exit 0"
+    ],
+    "passes": true
+  },
+  {
+    "id": 19,
+    "category": "functional",
+    "service": "docs",
+    "description": "Rewrite the routing docs around exports",
+    "steps": [
+      "Update the DOCS.md routing section: classification by export, not filename",
+      "Document the Sec-Fetch-Dest discrimination table and the *.server.ts convention",
+      "State that page.tsx and route.ts keep working as the degenerate cases",
+      "Add the unified-file example to the website docs page"
+    ],
+    "passes": true
+  }
+]

@@ -164,6 +164,102 @@ deliberately, a test locks it), `wontfix`.
   results as `| undefined`; those happen to work because they use truthiness,
   but `row === undefined` would silently never match.
 
+### F16 - the dev server 404'd any import specifier containing a dot
+- **Status:** fixed (PRD-38)
+- The "serve other project files" branch was gated on
+  `!pathname.includes(".") || endsWith(".ts") || endsWith(".tsx")`, which reads
+  any dot as an extension. `./lib/db.server` and `./utils.helper` alike fell
+  through to a 404.
+- **Why it hurt so much:** the client bootstrap imports every route module, so
+  one 404 in that graph takes the whole thing down and *nothing on any page*
+  hydrates. The only clue in the console is `Failed to load resource`, with no
+  indication that hydration was even attempted.
+- **Fix:** ask the opposite question. A request is a module unless its extension
+  names a real asset type. That branch is the last resort in the chain, so
+  widening it cannot shadow an earlier handler.
+
+### F17 - the SSR compiler hook served untransformed source on any error
+- **Status:** fixed (PRD-38)
+- The Bun `onLoad` that applies the Fast compiler during SSR ended in a bare
+  `catch { return { contents: source } }`. Any failure in the transform path
+  meant the page rendered without its `compute()` wraps: reactive text bindings
+  dropped from 86 to 33 on one page, hydration ids diverged from the client,
+  and the browser died with
+  `Failed to execute 'insertBefore' on 'Node'` pointing nowhere near the cause.
+- **Found by:** introducing exactly such a failure. A hoisted function referred
+  to a variable that was no longer in scope; the `ReferenceError` disappeared
+  into the catch, and the symptom took hours to trace back from the browser.
+  `oxlint` flags the cause in under a second, which is the real lesson: run the
+  gate before chasing browser symptoms.
+- **Fix:** log the file and the error, and say plainly that hydration on that
+  page will break. The fallback still happens, so the server stays up.
+
+### F18 - the SSR compiler plugin was registered lazily, on first render
+- **Status:** fixed (PRD-38)
+- Registration lived inside the render branch. Bun caches a module the first
+  time it is imported, so anything importing a `.tsx` before that point cached
+  it untransformed and the render silently reused that copy. Nothing exercised
+  the ordering until the route table began importing page modules to classify
+  them by export.
+- **Fix:** register once, before anything can import a `.tsx`. This also stops
+  the plugin being re-registered on every request.
+
+### F19 - `detectRenderMode` is exported but never called
+- **Status:** open
+- The CLI reads the explicit `renderMode` export instead, so the auto-detection
+  in `ssr/auto-detect.ts` is dead code. It matters for PRD-38 because it
+  analyses page *source*: once a handler shares the file, a `Fast.server` read
+  inside `GET` would drag an otherwise-static page to `ssr`. Pinned in
+  `packages/cli/tests/render-mode-stripping.test.ts` so that whenever it is
+  wired up, it is wired to the stripped source.
+
+### F20 - `fast build` was broken for every app in the repo
+- **Status:** fixed
+- **Found by:** asking whether the bundle split held in production, having only
+  ever tested it against the dev server.
+- Every app failed with `EISDIR reading file: .../packages/core/src/server`.
+  The monorepo resolver accepted any candidate `existsSync` liked, and
+  `existsSync` is true for a directory: `@fast/core/server` has both a
+  `server.ts` and a `server/` directory beside it, and the directory won.
+- **Fix:** `packages/cli/src/resolve-source.ts` resolves in bundler order (file,
+  then extensions, then a directory's index) and never returns a directory.
+- **Why it went unnoticed:** nothing in the repo ran `fast build`. Combined with
+  F10 (route.ts and ws.ts are dev-only), Fast had no working production path at
+  all, and no test that would have said so.
+
+### F21 - the production client bundle contained the whole SQL layer
+- **Status:** fixed
+- Once `fast build` ran, the client bundle held every query in the app: the
+  feed, reactions, riffs and auth SQL, plus the schema's table and column names.
+  `bun:sqlite` is stubbed, so the queries were inert, but the schema is not
+  something to publish.
+- **Cause:** `lib/ssr-load.ts` has to run on both sides, so it is a client
+  module, and it statically imported `domain/feed.ts`. The `.server` marker
+  protects only what is put behind it, and an isomorphic module cannot itself
+  be marked.
+- **Fix:** the server half moved to `lib/feed-loader.server.ts`, reached through
+  a dynamic import from the branch that only runs on the server.
+- **The general lesson:** the marker is a discipline, not a guarantee. What
+  makes it hold is the test below, not the convention.
+
+### F22 - the bundle-safety test needed two different kinds of check
+- **Status:** decided
+- `apps/riffline/tests/bundle-safety.test.ts` runs a real `fast build` and scans
+  the client output two ways, and a negative test proved both are needed:
+  - a **derived invariant**: no `*.server.ts` module's distinctive string
+    literals may appear in client output. "Distinctive" is computed by
+    subtracting every literal that also appears in client-side app source, so
+    `"application/json"` does not count and nobody maintains a list.
+  - a **denylist**: no SQL, no schema table names, no session secret, no
+    `bun:sqlite`, no `Bun.password`, regardless of which module they came from.
+- Reintroducing F21's leak fails six assertions. Reintroducing it as a static
+  import of a *marked* module fails none, because the stub still applies, which
+  is why the denylist exists: the invariant covers marked modules, the denylist
+  covers the mistake of not marking one.
+- Two further checks assert the mechanism ran rather than the code merely being
+  absent: the stand-in helper must appear, and the pages must still be there. A
+  build that emitted nothing would otherwise pass everything.
+
 ---
 
 ## Product decisions
