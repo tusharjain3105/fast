@@ -101,6 +101,23 @@ export function manifestFor(table: RouteTable, projectRoot: string): RouteManife
   };
 }
 
+/**
+ * Turns a project-relative manifest path into the module it names.
+ *
+ * The generated manifest is a module with static imports, so the bundler
+ * includes every handler and the standalone binary works. Passing the loader in
+ * rather than importing by path here is what allows that: a bundled server has
+ * no source tree to import from, and only the generated module knows how to
+ * reach its own statically-imported handlers.
+ */
+export type ModuleLoader = (relativeFile: string) => Promise<Record<string, unknown>>;
+
+/** A loader that imports from disk, for `fast start` in a project directory. */
+export function dynamicLoader(projectRoot: string): ModuleLoader {
+  return async (relativeFile) =>
+    (await import(join(projectRoot, relativeFile))) as Record<string, unknown>;
+}
+
 export class ManifestError extends Error {
   constructor(message: string) {
     super(message);
@@ -111,7 +128,7 @@ export class ManifestError extends Error {
 /** Rebuilds the table from a manifest. Used by `fast start`. */
 export async function fromManifest(
   manifest: RouteManifest,
-  projectRoot: string,
+  load: ModuleLoader,
 ): Promise<RouteTable> {
   if (manifest.version !== MANIFEST_VERSION) {
     throw new ManifestError(
@@ -137,9 +154,8 @@ export async function fromManifest(
             `runs on another.`,
         );
       }
-      const file = join(projectRoot, relFile);
-      files.push(file);
-      const module = (await import(file)) as Record<string, unknown>;
+      files.push(relFile);
+      const module = await load(relFile);
 
       for (const method of entry.methods) {
         const handler = module[method];
@@ -149,7 +165,7 @@ export async function fromManifest(
       }
       if (entry.hasPage && page === undefined && typeof module.default === "function") {
         page = module.default as AnyPage;
-        pageFile = file;
+        pageFile = relFile;
       }
     }
 
@@ -162,7 +178,7 @@ export async function fromManifest(
         `Socket ${socket.path} has an absolute path in the manifest (${socket.file}).`,
       );
     }
-    return { path: socket.path, file: join(projectRoot, socket.file) };
+    return { path: socket.path, file: socket.file };
   });
 
   return { routes, sockets };

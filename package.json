@@ -7,7 +7,7 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "bun test packages/ apps/*/tests/ --parallel",
+    "test": "bun test packages/ apps/*/tests/ --parallel --timeout 20000",
     "lint": "oxlint --report-unused-disable-directives",
     "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { fromManifest, fromScan, manifestFor } from "../src/route-table";
+import { dynamicLoader, fromManifest, fromScan, manifestFor } from "../src/route-table";
 
 /**
  * PRD-39: dev and production must build the same route table.
@@ -80,27 +80,33 @@ describe("fromManifest", () => {
     // The property everything else depends on.
     const scanned = await fromScan(join(DIR, "pages"));
     const manifest = manifestFor(scanned, DIR);
-    const loaded = await fromManifest(manifest, DIR);
+    const loaded = await fromManifest(manifest, dynamicLoader(DIR));
     expect(shape(loaded)).toEqual(shape(scanned));
   });
 
   it("carries the same websocket routes", async () => {
     const scanned = await fromScan(join(DIR, "pages"));
-    const loaded = await fromManifest(manifestFor(scanned, DIR), DIR);
+    const loaded = await fromManifest(manifestFor(scanned, DIR), dynamicLoader(DIR));
     expect(loaded.sockets.map((s) => s.path)).toEqual(scanned.sockets.map((s) => s.path));
   });
 
   it("yields callable handlers, not just paths", async () => {
     // A table that lists a route but cannot invoke it is worse than no table:
     // the dispatcher matches and then fails at call time.
-    const loaded = await fromManifest(manifestFor(await fromScan(join(DIR, "pages")), DIR), DIR);
+    const loaded = await fromManifest(
+      manifestFor(await fromScan(join(DIR, "pages")), DIR),
+      dynamicLoader(DIR),
+    );
     const route = loaded.routes.find((r) => r.path === "/api/riffs");
     expect(typeof route?.methods.GET).toBe("function");
     expect(await route?.methods.GET?.({} as never)).toBe(1);
   });
 
   it("yields a callable page component", async () => {
-    const loaded = await fromManifest(manifestFor(await fromScan(join(DIR, "pages")), DIR), DIR);
+    const loaded = await fromManifest(
+      manifestFor(await fromScan(join(DIR, "pages")), DIR),
+      dynamicLoader(DIR),
+    );
     expect(typeof loaded.routes.find((r) => r.path === "/explore")?.page).toBe("function");
   });
 });
@@ -150,7 +156,7 @@ describe("manifest validation", () => {
     // The manifest is generated code. When its shape changes, a server reading
     // an older one should say so, rather than failing later on a field that is
     // absent for reasons the error does not explain.
-    const error = await fromManifest({ ...base, version: 99 } as never, DIR).then(
+    const error = await fromManifest({ ...base, version: 99 } as never, dynamicLoader(DIR)).then(
       () => null,
       (e: unknown) => e as Error,
     );
@@ -160,7 +166,7 @@ describe("manifest validation", () => {
   });
 
   it("accepts the current version", async () => {
-    await expect(fromManifest(base as never, DIR)).resolves.toBeDefined();
+    await expect(fromManifest(base as never, dynamicLoader(DIR))).resolves.toBeDefined();
   });
 
   it("refuses an absolute route path, naming the route", async () => {
@@ -170,7 +176,7 @@ describe("manifest validation", () => {
         { path: "/x", files: ["/Users/someone/build/pages/x.tsx"], hasPage: true, methods: [] },
       ],
     };
-    const error = await fromManifest(manifest as never, DIR).then(
+    const error = await fromManifest(manifest as never, dynamicLoader(DIR)).then(
       () => null,
       (e: unknown) => e as Error,
     );
@@ -180,17 +186,51 @@ describe("manifest validation", () => {
 
   it("refuses an absolute socket path", async () => {
     const manifest = { ...base, sockets: [{ path: "/live", file: "/Users/someone/ws.ts" }] };
-    await expect(fromManifest(manifest as never, DIR)).rejects.toThrow(/\/live/);
+    await expect(fromManifest(manifest as never, dynamicLoader(DIR))).rejects.toThrow(/\/live/);
   });
 
-  it("resolves relative paths against the project root it is given", async () => {
+  it("resolves relative paths against the root the loader was given", async () => {
     // The same manifest has to work from a different checkout directory, which
     // is the whole reason paths are relative.
     const scanned = await fromScan(join(DIR, "pages"));
     const manifest = manifestFor(scanned, DIR);
-    const loaded = await fromManifest(manifest, DIR);
+    const loaded = await fromManifest(manifest, dynamicLoader(DIR));
+    // The table keeps relative identities: they are what makes a manifest
+    // portable between the machine that built it and the one that runs it.
     for (const route of loaded.routes) {
-      for (const file of route.files) expect(file.startsWith(DIR)).toBe(true);
+      for (const file of route.files) {
+        expect(file.startsWith("/")).toBe(false);
+        expect(file).not.toContain(DIR);
+      }
     }
+  });
+});
+
+describe("loading strategy", () => {
+  it("takes a loader rather than importing by path itself", async () => {
+    // The generated manifest is a module with static imports, so the bundler
+    // includes the handlers and the standalone binary works. Importing by path
+    // at runtime would defeat both: in a bundled server the source files are
+    // not there to import.
+    const seen: string[] = [];
+    const scanned = await fromScan(join(DIR, "pages"));
+    const manifest = manifestFor(scanned, DIR);
+    await fromManifest(manifest, async (file) => {
+      seen.push(file);
+      return dynamicLoader(DIR)(file);
+    });
+    expect(seen.length).toBeGreaterThan(0);
+    for (const file of seen) expect(file.startsWith("/")).toBe(false);
+  });
+
+  it("asks for every contributing file of a multi-file route", async () => {
+    const seen: string[] = [];
+    const manifest = manifestFor(await fromScan(join(DIR, "pages")), DIR);
+    await fromManifest(manifest, async (file) => {
+      seen.push(file);
+      return dynamicLoader(DIR)(file);
+    });
+    const classic = seen.filter((f) => f.includes("classic"));
+    expect(classic).toHaveLength(2);
   });
 });

@@ -7,3 +7,8 @@
 # in .spec.ts, and bun's runner claims them, which fails with "Playwright Test
 # needs to be invoked via 'npx playwright test'".
 root = "."
+
+# The auth suite hashes with argon2, which is deliberately expensive. Under
+# ten-way parallelism that regularly passes bun's 5s default and fails as a
+# timeout rather than an assertion. The `test` script raises it; this note is
+# here so the next person does not read the flake as a real failure.
