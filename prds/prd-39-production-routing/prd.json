@@ -1,0 +1,174 @@
+[
+  {
+    "id": 1,
+    "category": "test",
+    "service": "@fast/cli",
+    "description": "A route table is identical whether built from a scan or a manifest",
+    "steps": [
+      "Write packages/cli/tests/route-table.test.ts with a fixture pages/ tree containing a page, a handler-only module, a unified module and a ws.ts",
+      "Build a table by scanning it, and a table from the manifest that build would emit for it",
+      "Assert the two are deep-equal on path, methods and page presence: this is the property the whole design rests on",
+      "Confirm the tests fail"
+    ],
+    "passes": true
+  },
+  {
+    "id": 2,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "Implement the shared RouteTable builder",
+    "steps": [
+      "Add packages/cli/src/route-table.ts exposing fromScan(dir) and fromManifest(manifest, projectRoot)",
+      "Both return one RouteTable shape carrying page, methods and socket entries per path",
+      "Run the suite until green"
+    ],
+    "passes": true
+  },
+  {
+    "id": 3,
+    "category": "test",
+    "service": "@fast/cli",
+    "description": "Manifest paths are project-relative and versioned",
+    "steps": [
+      "Assert a manifest entry path resolves against a supplied project root",
+      "Assert an absolute path in a manifest is rejected, naming the entry",
+      "Assert an unrecognised manifest version fails with a message naming the version rather than on a missing field",
+      "Confirm failure"
+    ],
+    "passes": true
+  },
+  {
+    "id": 4,
+    "category": "functional",
+    "service": "@fast/core",
+    "description": "Server route-table types live in @fast/cli, not core's manifest-gen",
+    "steps": [
+      "Verified core's manifest-gen maps route path to client chunk, not to server modules",
+      "Kept server route-table types in packages/cli/src/route-table.ts",
+      "Recorded the deviation here rather than silently changing scope"
+    ],
+    "passes": true,
+    "note": "Corrected during implementation. core/src/router/manifest-gen.ts is a different manifest: RouteManifest = Record<string, string> mapping a route path to its client chunk filename, an asset mapping rather than a server route table. Extending it as the PRD proposed would have conflated two unrelated artefacts. The server table and its manifest types live in packages/cli/src/route-table.ts, which is where the build emits and the server reads them."
+  },
+  {
+    "id": 5,
+    "category": "test",
+    "service": "@fast/core",
+    "description": "Manifest generation sees handler-only and websocket modules",
+    "steps": [
+      "Assert a handler-only .ts module under pages/api/ appears, which scanPages cannot see",
+      "Assert a ws.ts module appears with its path",
+      "Assert a unified module appears once with both a page and its methods",
+      "Confirm failure"
+    ],
+    "passes": false
+  },
+  {
+    "id": 6,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "fast build emits handlers and sockets with relative paths",
+    "steps": [
+      "Build the manifest from scanRoutes rather than scanPages, so handler-only directories are not invisible",
+      "Write paths relative to the project root and add the version field",
+      "Import handler modules statically so the bundler includes them",
+      "Rebuild riffline and inspect the emitted manifest by hand"
+    ],
+    "passes": false
+  },
+  {
+    "id": 7,
+    "category": "test",
+    "service": "@fast/cli",
+    "description": "A build that would drop routes fails",
+    "steps": [
+      "Assert the build-time check fires when the scan found a route the manifest lacks, naming the route",
+      "Assert it passes when they agree",
+      "Confirm failure"
+    ],
+    "passes": false
+  },
+  {
+    "id": 8,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "Implement the build-time manifest completeness assertion",
+    "steps": [
+      "Compare scanned routes against emitted manifest entries at the end of the build",
+      "Fail with the missing paths listed, before the bundle-audit step",
+      "Run the suite until green"
+    ],
+    "passes": false
+  },
+  {
+    "id": 9,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "Production dispatch reads the route table",
+    "steps": [
+      "Move the isDev gate off the dispatch and onto how the table is sourced: scan in dev, manifest otherwise",
+      "Keep getRequestType, dual-response GET, 405 with Allow and OPTIONS on the single shared path",
+      "Verify by hand against fast start on riffline"
+    ],
+    "passes": false
+  },
+  {
+    "id": 10,
+    "category": "functional",
+    "service": "@fast/cli",
+    "description": "Websocket routes work in production",
+    "steps": [
+      "Source wsRoutes from the table rather than isDev ? scan : []",
+      "Reuse augmentWs and safeInvoke so both environments share the socket wiring",
+      "Verify an upgrade against fast start"
+    ],
+    "passes": false
+  },
+  {
+    "id": 11,
+    "category": "test",
+    "service": "riffline",
+    "description": "End-to-end against fast start",
+    "steps": [
+      "Add apps/riffline/e2e/production.spec.ts with a webServer that builds then starts",
+      "Assert: page renders; GET /api/riffs returns JSON; POST reaches its handler; fetch() on a unified route gets JSON not HTML; PUT returns 405 with Allow; a websocket upgrade succeeds",
+      "Run it until green"
+    ],
+    "passes": false
+  },
+  {
+    "id": 12,
+    "category": "infrastructure",
+    "service": "all",
+    "description": "Production e2e runs in CI beside the dev suites",
+    "steps": [
+      "Add the production suite to the repo's test:e2e script",
+      "Confirm it runs from a clean checkout"
+    ],
+    "passes": false
+  },
+  {
+    "id": 13,
+    "category": "test",
+    "service": "all",
+    "description": "Regression across every app",
+    "steps": [
+      "All four apps build and pass the bundle audit",
+      "Blog, website fixture and riffline dev e2e suites pass with no app source changes",
+      "bun run check exits 0 and bun run test is green"
+    ],
+    "passes": false
+  },
+  {
+    "id": 14,
+    "category": "functional",
+    "service": "docs",
+    "description": "Document what works in production",
+    "steps": [
+      "Update DOCS.md: route handlers and websockets work in a built app",
+      "Note the manifest is generated and its paths are project-relative",
+      "Record F26 in apps/riffline/EDGE-CASES.md for the production gap and how it was found"
+    ],
+    "passes": false
+  }
+]
