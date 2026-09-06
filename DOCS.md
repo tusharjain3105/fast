@@ -1065,6 +1065,21 @@ export default function TagsPage() {
 Config exports (`title`, `renderMode`, `revalidate`, `navigation`) sit beside
 handlers without ambiguity: method names are uppercase, config names are not.
 
+### In production
+
+`fast build` emits a route manifest and `fast start` serves from it. Pages,
+route handlers and websockets all work, and request discrimination behaves
+exactly as in dev, because both environments dispatch from the same route table:
+dev fills it by walking `pages/`, a built server fills it from the manifest.
+
+The manifest is generated code. Its paths are project-relative, so a build made
+on one machine runs on another, and its modules are statically imported so the
+bundler includes every handler and the standalone binary has them without a
+source tree. It is not meant to be edited.
+
+If the build finds routes the manifest would not carry, it fails and names them
+rather than producing a server that answers 404 forever.
+
 ### Which one answers a GET
 
 Only `GET` is ambiguous. There is no HTML rendering path for the other methods,

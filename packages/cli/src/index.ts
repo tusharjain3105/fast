@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
@@ -627,8 +627,47 @@ export default function Page() {
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
       | undefined;
-    let routes = manifest ? manifest.routes : scanPages(pagesDir);
-    const wsRoutes = isDev ? scanWebSockets(pagesDir) : [];
+    // Handler-only routes are in the manifest too now, and must not reach the
+    // page matcher: /api/auth/login has no page to render.
+    let routes = manifest
+      ? manifest.routes.filter((r) => (r as { hasPage?: boolean }).hasPage !== false)
+      : scanPages(pagesDir);
+    // Sockets come from the same place routes do. This used to be
+    // `isDev ? scan : []`, so a built app had no websocket table at all and
+    // every upgrade 404'd.
+    const wsRoutes: { path: string; filePath: string }[] = isDev
+      ? scanWebSockets(pagesDir)
+      : (
+          (manifest as unknown as { sockets?: { path: string; file: string }[] } | null)?.sockets ??
+          []
+        ).map((socket) => ({ path: socket.path, filePath: socket.file }));
+
+    /**
+     * How to reach a socket module.
+     *
+     * In dev the path on disk is enough. In a built server the handler is
+     * inside the bundle, reachable only through the manifest's static-import
+     * closure, so the socket's path is the key and the loader does the rest.
+     */
+    const socketLoaders = new Map<string, () => Promise<Record<string, unknown>>>();
+    if (isDev) {
+      for (const route of wsRoutes) {
+        socketLoaders.set(
+          route.path,
+          async () => (await import(route.filePath)) as Record<string, unknown>,
+        );
+      }
+    } else {
+      const sockets =
+        (manifest as unknown as { sockets?: { path: string; load: () => unknown }[] } | null)
+          ?.sockets ?? [];
+      for (const socket of sockets) {
+        socketLoaders.set(
+          socket.path,
+          async () => (await socket.load()) as Record<string, unknown>,
+        );
+      }
+    }
 
     // ---- Live Reload via WebSocket ----
     const HMR_PATH = "/__fast_hmr";
@@ -646,6 +685,34 @@ export default function Page() {
           _pingInterval?: ReturnType<typeof setInterval>;
           _updatePong?: () => void;
         };
+
+    /**
+     * The lifecycle exports a `ws.ts` module may provide.
+     *
+     * Named rather than left as `any`: the previous `await import(path)` typed
+     * these as any, which is why nothing objected when the module was resolved
+     * a way that could not work in production.
+     */
+    interface SocketModule {
+      open?: (ctx: { ws: unknown; data: unknown }) => unknown;
+      message?: (ctx: { ws: unknown; data: unknown }) => unknown;
+      close?: (ctx: { ws: unknown; code: number; reason: string }) => unknown;
+    }
+
+    /**
+     * Resolves a socket's handler module.
+     *
+     * Keyed on the route path rather than a file path: in a built server the
+     * handler lives inside the bundle and there is no file to import.
+     */
+    async function loadSocketHandler(
+      data: Extract<WsData, { isUserWS: true }>,
+    ): Promise<SocketModule> {
+      const load = socketLoaders.get(data.path);
+      if (load !== undefined) return (await load()) as SocketModule;
+      // Dev fallback for a socket added since boot.
+      return (await import(data.filePath)) as SocketModule;
+    }
 
     const wsClients = new Set<import("bun").ServerWebSocket<WsData>>();
 
@@ -1032,32 +1099,23 @@ ${ERROR_OVERLAY_SCRIPT}`
         // --- File-based API routes (route.ts) ---
         // Dispatch a matching route.ts handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
-        if (isDev) {
+        {
           const tRouteStart = performance.now();
           try {
-            // Before any .tsx import: classification imports page modules, and
-            // Bun caches whatever the first import produced. Without the
-            // compiler plugin in place first, that cached copy is untransformed
-            // and the later render silently reuses it, which diverges the
-            // control-flow marker ids and breaks hydration.
-            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
-            const { scanRoutes } = await import("../../core/src/router/scanner");
             const { getRequestType } = await import("../../core/src/server/request-type");
 
-            // Never swallowed into an empty list. One module that throws at
-            // import used to 404 every API route in the project with nothing
-            // logged anywhere, which is a very expensive hour to spend.
+            // The isDev gate is on how the table is sourced, never on the
+            // dispatch itself. Two dispatchers kept in step by hand is how
+            // dual-response GET, Sec-Fetch-Dest discrimination and 405 all came
+            // to work in dev and silently not in production.
             //
-            // bustCache because a route module edited during a dev session must
-            // take effect without a restart; module caching is keyed by path.
-            const table =
-              process.env.FAST_NO_SCAN === "1"
-                ? []
-                : await scanRoutes(pagesDir, { bustCache: true }).catch((e: unknown) => {
-                    const detail = e instanceof Error ? e.message : String(e);
-                    console.error(kleur.red(`[routes] route table failed to build: ${detail}`));
-                    throw e;
-                  });
+            // Never swallowed into an empty list either: one module that throws
+            // at import used to 404 every API route with nothing logged.
+            const table = await routeTableFor().catch((e: unknown) => {
+              const detail = e instanceof Error ? e.message : String(e);
+              console.error(kleur.red(`[routes] route table failed to build: ${detail}`));
+              throw e;
+            });
 
             const method = req.method.toUpperCase();
             const entry = table.find((e) => matchRoutePattern(e.path, url.pathname) !== null);
@@ -1171,6 +1229,51 @@ ${ERROR_OVERLAY_SCRIPT}`
             // own error is more useful than one from here.
             return raw;
           }
+        }
+
+        /**
+         * The route table, sourced per environment.
+         *
+         * Dev walks pages/ and imports each module, cache-busted so an edit
+         * takes effect without a restart. Production reads the manifest the
+         * build emitted, whose modules are statically imported so a bundled
+         * server has them with no source tree.
+         *
+         * Both return the same shape, which is the point: the dispatch cannot
+         * behave differently in one environment than the other.
+         */
+        async function routeTableFor(): Promise<import("./route-table").RouteEntry[]> {
+          if (isDev) {
+            // Before any .tsx import: classification imports page modules, and
+            // Bun caches whatever the first import produced. Without the
+            // compiler plugin in place first, that cached copy is untransformed
+            // and the later render silently reuses it, which diverges the
+            // control-flow marker ids and breaks hydration.
+            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+            const { fromScan } = await import("./route-table");
+            return (await fromScan(pagesDir)).routes;
+          }
+
+          const loaded = manifest as unknown as {
+            routes?: { modules?: { file: string; load: () => unknown }[] }[];
+          } | null;
+          if (loaded?.routes === undefined) return [];
+
+          const { fromManifest } = await import("./route-table");
+          // The loader reads the manifest's own static-import closures, so a
+          // bundled server resolves handlers without touching the filesystem.
+          const byFile = new Map<string, () => unknown>();
+          for (const route of loaded.routes) {
+            for (const mod of route.modules ?? []) byFile.set(mod.file, mod.load);
+          }
+          const table = await fromManifest(manifest as never, async (file) => {
+            const load = byFile.get(file);
+            if (load === undefined) {
+              throw new Error(`Route manifest has no module for ${file}`);
+            }
+            return (await load()) as Record<string, unknown>;
+          });
+          return table.routes;
         }
 
         function remapImports(code: string, currentFilePath: string): string {
@@ -1618,10 +1721,10 @@ export default undefined;
               : pathResolve(
                   projectPath,
                   ".fast/dist/client/pages",
-                  route.filePath
-                    .replace(pagesDir, "")
-                    .substring(1)
-                    .replace(/\.tsx?$/, ".js"),
+                  // Manifest paths are project-relative ("pages/x/page.tsx"),
+                  // so strip the leading segment rather than an absolute
+                  // build-machine prefix that will not match at runtime.
+                  route.filePath.replace(/^pages[/\\]/, "").replace(/\.tsx?$/, ".js"),
                 );
 
             // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
@@ -2008,7 +2111,7 @@ ${prodCssLinks}    <style>
           // `isUserWS` branch
           if ("isUserWS" in ws.data) {
             const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
-            const handler = await import(userWs.data.filePath);
+            const handler = await loadSocketHandler(userWs.data);
 
             // Heartbeat implementation (consistent with Elysia adapter)
             const interval = 30000;
@@ -2029,9 +2132,10 @@ ${prodCssLinks}    <style>
               lastPong = Date.now();
             };
 
-            if (handler.open) {
+            const onOpen = handler.open;
+            if (onOpen !== undefined) {
               await safeInvoke("open", () =>
-                handler.open({
+                onOpen({
                   ws: augmentWs(userWs),
                   data: userWs.data,
                 }),
@@ -2052,10 +2156,11 @@ ${prodCssLinks}    <style>
           }
           if ("isUserWS" in ws.data) {
             const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
-            const handler = await import(userWs.data.filePath);
-            if (handler.message) {
+            const handler = await loadSocketHandler(userWs.data);
+            const onMessage = handler.message;
+            if (onMessage !== undefined) {
               await safeInvoke("message", () =>
-                handler.message({
+                onMessage({
                   ws: augmentWs(userWs),
                   data,
                 }),
@@ -2077,10 +2182,11 @@ ${prodCssLinks}    <style>
             const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
             if (userWs.data._pingInterval) clearInterval(userWs.data._pingInterval);
 
-            const handler = await import(userWs.data.filePath);
-            if (handler.close) {
+            const handler = await loadSocketHandler(userWs.data);
+            const onClose = handler.close;
+            if (onClose !== undefined) {
               await safeInvoke("close", () =>
-                handler.close({
+                onClose({
                   ws: augmentWs(userWs),
                   code,
                   reason,
@@ -2203,26 +2309,92 @@ if (root) {
     await Bun.write(clientEntryPath, clientEntrySource);
     entrypoints.push(clientEntryPath);
 
-    // Generate manifest.ts for Standalone Binary SSR
-    const manifestPath = pathResolve(outDir, "manifest.ts");
-    const manifestImports: string[] = [];
-    const manifestEntries: string[] = [];
-    for (let i = 0; i < routes.length; i++) {
-      const r = routes[i];
-      manifestImports.push(`import * as Route${i} from ${JSON.stringify(r.filePath)};`);
-      manifestEntries.push(
-        `{ path: ${JSON.stringify(r.path)}, filePath: ${JSON.stringify(r.filePath)}, load: () => Route${i} }`,
+    // Generate manifest.ts: the route table a built server reads instead of
+    // walking pages/. Emitted as a module with static imports so the bundler
+    // includes every page and handler, which is also what makes the standalone
+    // binary work; a data-only manifest would need a source tree at runtime.
+    //
+    // Built from the route table rather than scanPages, because scanPages
+    // matches .tsx and every handler-only module under pages/api is .ts. That
+    // is why API routes have never appeared in a manifest, and why they 404 in
+    // production.
+    const { fromScan, manifestFor, missingFromManifest } = await import("./route-table");
+    const routeTable = await fromScan(pagesDir);
+    const routeManifest = manifestFor(routeTable, projectPath);
+
+    // A manifest that quietly drops routes produces a server which 404s them
+    // forever, which is how every API route in every app came to be missing.
+    // Failing here names the route; failing at run time names nothing.
+    const droppedRoutes = missingFromManifest(routeTable, routeManifest);
+    if (droppedRoutes.length > 0) {
+      console.error(
+        kleur.red(
+          `\n✖ The route manifest is missing ${droppedRoutes.length} route(s) the scan found:\n` +
+            droppedRoutes.map((route) => `    ${route}`).join("\n") +
+            `\n\n  A built server would answer 404 for these.\n`,
+        ),
       );
+      process.exit(1);
     }
+
+    const manifestPath = pathResolve(outDir, "manifest.ts");
+    const moduleImports: string[] = [];
+    const moduleIds = new Map<string, string>();
+    const idFor = (relFile: string): string => {
+      const existing = moduleIds.get(relFile);
+      if (existing !== undefined) return existing;
+      const id = `Mod${moduleIds.size}`;
+      moduleIds.set(relFile, id);
+      moduleImports.push(
+        `import * as ${id} from ${JSON.stringify(pathResolve(projectPath, relFile))};`,
+      );
+      return id;
+    };
+
+    const manifestRouteEntries = routeManifest.routes.map((route) => {
+      const modules = route.files
+        .map((file) => `{ file: ${JSON.stringify(file)}, load: () => ${idFor(file)} }`)
+        .join(", ");
+      // filePath and load describe the page module specifically: the render
+      // path needs one module and one identity, while dispatch needs every
+      // contributing file. Both are project-relative.
+      const pageFile = route.hasPage ? route.files[0] : undefined;
+      const pageBits =
+        pageFile === undefined
+          ? ""
+          : `, filePath: ${JSON.stringify(pageFile)}, load: () => ${idFor(pageFile)}`;
+      return (
+        `{ path: ${JSON.stringify(route.path)}, hasPage: ${route.hasPage}, ` +
+        `methods: ${JSON.stringify(route.methods)}, files: ${JSON.stringify(route.files)}, ` +
+        `modules: [${modules}]${pageBits} }`
+      );
+    });
+
+    const manifestSocketEntries = routeManifest.sockets.map(
+      (socket) =>
+        `{ path: ${JSON.stringify(socket.path)}, file: ${JSON.stringify(socket.file)}, ` +
+        `load: () => ${idFor(socket.file)} }`,
+    );
+
     const manifestSource = `
-// Auto-generated Manifest for Standalone Binary SSR
-${manifestImports.join("\n")}
+// Auto-generated route manifest. Do not edit.
+//
+// Paths are project-relative so a build made on one machine runs on another;
+// the imports below are the build machine's, and exist only to make the
+// bundler include these modules.
+${moduleImports.join("\n")}
+
+export const version = ${routeManifest.version};
 
 export const routes = [
-  ${manifestEntries.join(",\n  ")}
+  ${manifestRouteEntries.join(",\n  ")}
 ];
 
-${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.stringify(layoutPath)};\nexport const layout = { filePath: ${JSON.stringify(layoutPath)}, load: () => LayoutMod };` : "export const layout = null;"}
+export const sockets = [
+  ${manifestSocketEntries.join(",\n  ")}
+];
+
+${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.stringify(layoutPath)};\nexport const layout = { filePath: ${JSON.stringify(relative(projectPath, layoutPath))}, load: () => LayoutMod };` : "export const layout = null;"}
 `;
     await Bun.write(manifestPath, manifestSource);
 
