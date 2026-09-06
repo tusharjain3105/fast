@@ -26,7 +26,13 @@ async function redisReachable(): Promise<boolean> {
 
 const hasRedis = await redisReachable();
 if (!hasRedis) {
-  console.warn(`[cache] redis unreachable at ${REDIS_URL} - running the memory backend only.`);
+  console.warn(
+    `[cache] No Redis at ${REDIS_URL}, so the redis half of this contract is skipped.\n` +
+      `        The command shapes it sends are covered without a server by\n` +
+      `        redis-adapter.test.ts. What is skipped here is whether a real\n` +
+      `        server agrees, which only a real server can answer.\n` +
+      `        To run it:  docker run --rm -p 6379:6379 redis:7-alpine`,
+  );
 }
 
 const backends: { name: string; make: () => CacheAdapter; skip: boolean }[] = [

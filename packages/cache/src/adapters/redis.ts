@@ -12,8 +12,19 @@ import type { CacheAdapter, CacheSubscriber } from "./types";
  */
 export interface RedisAdapterOptions {
   url?: string;
-  /** Injected in tests; otherwise a client is constructed from `url`. */
+  /**
+   * An already-connected command client. Covers the command connection only.
+   */
   client?: BunRedisLike;
+  /**
+   * How to open a connection.
+   *
+   * Both connections go through this, so the pub/sub path is reachable in a
+   * test. `client` alone could not do that: subscribing always opens its own
+   * link, so an injected client left that half of the adapter untestable
+   * without a live server.
+   */
+  createClient?: () => BunRedisLike;
 }
 
 /** The slice of Bun.RedisClient this adapter uses. */
@@ -38,6 +49,7 @@ type RedisCtor = new (url: string) => BunRedisLike;
 
 export class RedisAdapter implements CacheAdapter {
   readonly #url: string;
+  readonly #createClient: (() => BunRedisLike) | undefined;
   #client: BunRedisLike | null;
   #connecting: Promise<BunRedisLike> | null = null;
   /**
@@ -50,10 +62,12 @@ export class RedisAdapter implements CacheAdapter {
 
   constructor(options: RedisAdapterOptions = {}) {
     this.#url = options.url ?? process.env.REDIS_URL ?? "redis://127.0.0.1:6379";
+    this.#createClient = options.createClient;
     this.#client = options.client ?? null;
   }
 
   #newClient(): BunRedisLike {
+    if (this.#createClient !== undefined) return this.#createClient();
     const Ctor = (globalThis as unknown as { Bun?: { RedisClient?: RedisCtor } }).Bun?.RedisClient;
     if (Ctor === undefined) {
       throw new Error("@fast/cache: the redis adapter needs Bun >= 1.2.9 (Bun.RedisClient).");

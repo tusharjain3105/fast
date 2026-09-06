@@ -329,6 +329,29 @@ deliberately, a test locks it), `wontfix`.
 - **The general shape:** a default timeout is a guess about a workload nobody
   measured. Where the work is deliberately expensive, say so.
 
+### F29 - fifteen tests skipped and nobody could tell what was lost
+- **Status:** fixed
+- The cache adapter contract runs the same behaviours against the memory and
+  redis backends. Without a server the redis half skipped, so `bun test`
+  reported 15 skips with no indication of what had gone unchecked.
+- **The question worth asking:** could a fake take its place? Half of it, and
+  the half that mattered. A fake cannot tell you how Redis behaves, so writing
+  one to stand in for the contract would only confirm the adapter agrees with
+  the fake. It can tell you exactly what commands the adapter sends, and that
+  is where every real bug in this adapter has been: Bun's `mget` takes varargs
+  where ioredis takes an array and throws otherwise, `EX` needs whole seconds
+  so a sub-second ttl must round up rather than floor to zero, and `expire`
+  answers 1 or 0 rather than a boolean. All three were found by probing a live
+  server, and none had a test.
+- **Fix:** `redis-adapter.test.ts` asserts command shape against a recording
+  double: 22 tests, no server, 11ms. Reintroducing all three bugs fails four of
+  them. The contract suite still skips without a server, and now says what is
+  skipped and prints the docker command to run it.
+- **Testability gap it exposed:** `RedisAdapterOptions.client` covered the
+  command connection only. Subscribing always opened its own link, so the whole
+  pub/sub path was unreachable without a live server. Options take a
+  `createClient` factory now, and both connections go through it.
+
 ---
 
 ## Product decisions
