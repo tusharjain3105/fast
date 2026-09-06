@@ -15,5 +15,15 @@
     "@tailwindcss/postcss": "^4.2.1",
     "postcss": "^8.5.8",
     "tailwindcss": "^4.2.1"
+  },
+  "fast": {
+    "bundleAudit": {
+      "_why": "This is the documentation site. Its pages contain bun:sqlite and SQL as code samples for readers, and a content-based check cannot tell a sample from a real query.",
+      "allow": [
+        "the sqlite driver",
+        "SQL",
+        "a schema table reference"
+      ]
+    }
   }
 }

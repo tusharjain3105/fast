@@ -1,5 +1,5 @@
 // A shadcn-inspired Card. Compose Card + CardTitle + CardBody.
-export function Card(props: { children?: Node; className?: string }): Node {
+export function Card(props: { children?: JSX.Children; className?: string }): Node {
   return (
     <div
       className={`rounded-card border border-border bg-card text-card-foreground shadow-sm ${props.className ?? ""}`}

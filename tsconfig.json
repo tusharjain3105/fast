@@ -15,8 +15,19 @@
       "@fast/core/elysia": ["./packages/core/src/adapters/elysia.ts"],
       "@fast/core/jsx-runtime": ["./packages/core/src/jsx-runtime.ts"],
       "@fast/core/jsx-dev-runtime": ["./packages/core/src/jsx-dev-runtime.ts"],
-      "@fast/compiler": ["./packages/compiler/src/index.ts"]
+      "@fast/compiler": ["./packages/compiler/src/index.ts"],
+      "@fast/cache": ["./packages/cache/src/index.ts"],
+      "@fast/session": ["./packages/session/src/index.ts"],
+      "@fast/auth": ["./packages/auth/src/index.ts"],
+      "@fast/db": ["./packages/db/src/index.ts"]
     }
   },
-  "include": ["./packages/*/src/**/*", "packages/*/tests/**/*"]
+  "include": [
+    "./packages/core/src/assets.d.ts",
+    "./packages/*/src/**/*",
+    "./packages/*/tests/**/*",
+    "./apps/*/**/*.ts",
+    "./apps/*/**/*.tsx"
+  ],
+  "exclude": ["**/node_modules", "**/.fast", "**/dist", "**/test-results"]
 }

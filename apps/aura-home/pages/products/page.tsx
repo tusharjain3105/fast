@@ -128,7 +128,7 @@ export default function ProductListingPage() {
             gap: "1.25rem",
           }}
         >
-          <For each={productsQuery.data}>
+          <For each={compute(() => productsQuery.data.value ?? [])}>
             {(product: Product) => (
               <a
                 key={product.id}

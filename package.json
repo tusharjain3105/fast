@@ -7,12 +7,13 @@
     "apps/*"
   ],
   "scripts": {
-    "test": "bun test packages/ --parallel",
+    "test": "bun test packages/ apps/*/tests/ --parallel",
     "lint": "oxlint --report-unused-disable-directives",
     "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "check": "bun run lint && bun run format:check && tsc --noEmit",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test:e2e": "bunx playwright test && bunx playwright test --config apps/blog/playwright.config.ts && bunx playwright test --config apps/riffline/playwright.config.ts"
   },
   "devDependencies": {
     "@fast/cli": "workspace:*",

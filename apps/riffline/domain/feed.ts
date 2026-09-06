@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database, SQLQueryBindings } from "bun:sqlite";
 
 import type { Cache } from "@fast/cache";
 
@@ -45,7 +45,7 @@ function placeholders(n: number): string {
  * is both by someone you follow and tagged with a topic you follow must appear
  * once, and a join across the two tables would return it twice.
  */
-function scopeFilter(options: CandidateOptions): { sql: string; params: unknown[] } {
+function scopeFilter(options: CandidateOptions): { sql: string; params: SQLQueryBindings[] } {
   switch (options.scope) {
     case "author":
       return { sql: "AND r.author_id = ?", params: [options.authorId ?? -1] };

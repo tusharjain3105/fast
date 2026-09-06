@@ -9,7 +9,7 @@ const VARIANTS: Record<Variant, string> = {
 };
 
 export function Button(props: {
-  children?: Node;
+  children?: JSX.Children;
   variant?: Variant;
   className?: string;
   type?: "button" | "submit";
