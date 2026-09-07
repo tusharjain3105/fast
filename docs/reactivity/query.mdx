@@ -1,41 +1,144 @@
-# query()
+# query
 
-The `query()` primitive is designed for asynchronous data fetching. It provides a reactive state that automatically handles loading, success, and error states.
+Reactive async data, with a server-to-client handoff.
 
-## Usage
+## API
 
 ```ts
-import { query } from 'fast';
+function query<T>(
+  getter: (signal: AbortSignal) => Promise<T>,
+  options?: QueryOptions
+): QueryResult<T>
 
-const product = query(async () => {
-  const response = await fetch(`/api/products/${productId.value}`);
-  return response.json();
-});
+interface QueryOptions {
+  key?: string;   // stable name for transferring the server result to the browser
+}
 
-// Reacting to query state in JSX
-return (
-  <Show when={product.state === 'success'} fallback={<Skeleton />}>
-    <div>
-      <h1>{product.data.name}</h1>
-      <p>{product.data.description}</p>
-    </div>
-  </Show>
+interface QueryResult<T> {
+  readonly data: State<T | null>;
+  readonly loading: State<boolean>;
+  readonly error: State<Error | null>;
+  readonly status: State<QueryStatus>;
+  refetch(): void;
+  mutate(newData: T): void;
+  readonly _ssrPromise: Promise<void> | null;  // the SSR pipeline awaits this
+  readonly _ssrKey: string | undefined;
+}
+```
+
+Import from `@fast/core`.
+
+| Member | Purpose |
+|---|---|
+| `data` | The resolved value, or `null` before the first success |
+| `loading` | True while a fetch is in flight |
+| `error` | The rejection, or `null` |
+| `status` | The same information as a single discriminant |
+| `refetch()` | Runs the getter again |
+| `mutate(next)` | Writes `data` directly, for optimistic updates |
+| `signal` argument | An `AbortSignal` that fires when a newer fetch supersedes this one |
+
+Two behaviours that are not visible in the signature:
+
+- **Dependency tracking.** The getter runs inside a tracked scope, so reading a `state()` or `store()` property inside it makes the query re-run when that value changes. This is how a search query follows its search term with no wiring.
+- **Stale while revalidate.** A re-run sets `loading` to true but leaves `data` alone, so the previous result stays on screen until the new one arrives. `loading` starts as `true`, before the first fetch resolves.
+
+## Why
+
+Two problems.
+
+The first is the ordinary one: async data needs loading and error states, and hand-rolling them per call site produces four signals and a race condition every time. `query()` gives you the four signals and cancels the superseded request through the `AbortSignal`.
+
+The second is specific to server rendering, and it is the reason `key` exists. On the server the getter runs immediately and `_ssrPromise` is exposed so the render pipeline can await the data before calling `renderToString`. Without a key, the client then starts from `data === null` and fetches again, so its first render produces a different tree than the server's.
+
+That divergence is worse than a flash of loading state. Hydration ids are allocated in render order. One extra or missing node shifts every id after it, and the layout, which renders last, absorbs the whole accumulated drift: its event handlers bind to the wrong nodes or to nothing at all. The symptom looks like a broken layout, and the cause is a query three components up. This was a real bug in this repo and it took a long time to find.
+
+With `key`, the server serialises the result into the page's hydration state and the client adopts it synchronously at construction. Same data, same tree, same ids.
+
+Keys must be unique across every page a single document loads, layouts included.
+
+## How to use
+
+```tsx
+const riffs = query(() => fetch("/api/riffs").then((r) => r.json()), { key: "riffs" });
+
+<Show when={riffs.loading}>Loading…</Show>
+<For each={compute(() => riffs.data.value ?? [])}>{(r) => <Riff riff={r} />}</For>
+```
+
+Give every query used during SSR a key. A query that only ever runs after a user interaction does not need one, because the server never rendered it.
+
+Use the signal for anything cancellable:
+
+```tsx
+const results = query(
+  (signal) => fetch(`/api/search?q=${term.value}`, { signal }).then((r) => r.json()),
+  { key: "search" }
 );
 ```
 
-## Core Elements
+Optimistic updates go through `mutate`, with `refetch` as the reconciliation:
 
-- **`data`**: The result of the async function (type `T | null`).
-- **`error`**: Any error thrown during fetch (type `Error | null`).
-- **`loading`**: Boolean indicating if a fetch is in progress.
-- **`state`**: A union type: `'idle' | 'loading' | 'success' | 'error'`.
-- **`refetch()`**: Function to manually trigger a new fetch.
-- **`mutate(newData)`**: Optimistically update the query data.
+```ts
+riffs.mutate([newRiff, ...(riffs.data.peek() ?? [])]);
+await post("/api/riffs", newRiff);
+riffs.refetch();
+```
 
-## Automatic Re-fetching
+## Compared with
 
-`query()` automatically tracks reactive dependencies used inside its getter. If `productId.value` changes, `query()` will cancel any in-flight requests and start a new fetch for the updated ID.
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Server fetch | `query()` runs on the server, pipeline awaits `_ssrPromise` | `async` Server Component, or `fetch` with cache options | Frontmatter `await` in `.astro` | Route `loader` |
+| Client fetch | Same `query()` | `useEffect`, SWR, or TanStack Query | Island's own | TanStack Query, built in |
+| Server-to-client handoff | `key`, serialised into `#fast-state` | RSC payload streams the rendered output | No handoff; islands refetch | Loader result is dehydrated and rehydrated |
+| Caching | None built in | `fetch` cache and `revalidate` | None | Full cache with stale time and invalidation |
+| Cancellation | `AbortSignal` argument | Manual | Manual | Built in |
+| Stale while revalidate | Yes, `data` is retained across a re-run | Via `fetch` cache | No | Yes, configurable |
 
-## Server-Side Rendering (SSR)
+TanStack Start is the strongest of these, because TanStack Query is a mature cache and Fast's `query()` is not a cache at all. Fast gives you one fetch with lifecycle signals and a correct hydration handoff; it does not deduplicate two components asking for the same thing, and it has no stale time, no background refetch and no invalidation graph. If you need those, you currently build them on top or reach for `@fast/cache` on the server side.
 
-During SSR, Fast awaits all `query()` instances synchronously and inlines the results directly into the HTML. This ensures the page is fully populated on first load without a client-side fetch waterfall.
+Next's approach avoids the handoff problem entirely by not having one: an async Server Component renders on the server and the client receives the rendered output, so there is no second fetch to reconcile. That is genuinely simpler, and the cost is the RSC model itself, with its two kinds of component and its serialisation rules at every boundary.
+
+Astro sidesteps it too, by making the frontmatter server-only and leaving client fetching to whatever island framework you chose.
+
+## Examples
+
+A page query, keyed for SSR:
+
+```tsx
+export default function HomePage() {
+  const feed = query(() => loadFeed(), { key: "home-feed" });
+  return (
+    <Show
+      when={compute(() => feed.data.value !== null)}
+      fallback={<p>Loading the feed…</p>}
+    >
+      <For each={compute(() => feed.data.value ?? [])}>
+        {(riff) => <RiffCard riff={riff} />}
+      </For>
+    </Show>
+  );
+}
+```
+
+Error handling off the `error` signal:
+
+```tsx
+<Show when={compute(() => feed.error.value !== null)}>
+  <p className="notice notice-error">{compute(() => feed.error.value?.message ?? "")}</p>
+</Show>
+```
+
+Search-as-you-type, where each keystroke aborts the previous request:
+
+```tsx
+const term = state("");
+const results = query(
+  (signal) => fetch(`/api/search?q=${encodeURIComponent(term.value)}`, { signal })
+    .then((r) => r.json()),
+  { key: "search" }
+);
+```
+
+Reading `term.value` inside the getter makes the query re-run when the term changes, because the getter is tracked like any other reactive scope.

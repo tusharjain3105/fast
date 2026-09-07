@@ -1,47 +1,105 @@
-# store()
+# store
 
-The `store()` primitive represents a deep reactive object or array. Unlike `state()`, which uses a `.value` wrapper, `store()` returns a Proxy that intercepts access and mutations directly.
+A deeply reactive object, tracked per property.
 
-## Usage
+## API
 
 ```ts
-import { store } from 'fast';
+function store<T extends object>(initial: T, options?: StoreOptions): T
 
-const user = store({ 
-  name: 'John', 
-  settings: { theme: 'dark' } 
+type StoreOptions = { shallow?: boolean }
+```
+
+Import from `@fast/core` or `@fast/core/client`.
+
+Returns a Proxy of the same shape as `initial`. There is no `.value`: you read and write properties directly.
+
+| Option | Default | Behaviour |
+|---|---|---|
+| `shallow` | `false` | When `true`, nested plain objects and arrays are not proxied, so only top-level properties are reactive |
+
+| Behaviour | Detail |
+|---|---|
+| Granularity | One subscriber set per property path, keyed as `"address.city"` |
+| Depth | Nested plain objects and arrays are recursively proxied by default |
+| Identity | A WeakMap caches raw object to Proxy, so `user.address === user.address` holds |
+| Arrays | Index writes, `push`, `splice` and friends all notify |
+
+## Why
+
+`state()` is one cell. Most application data is a record with a dozen fields, and putting it in a single cell means every field's readers wake up when any field changes.
+
+`store()` tracks per property path instead. A node that reads `user.first` subscribes to `user.first`, so writing `user.last` does not touch it. That is the difference between a form re-validating one field and re-validating all of them.
+
+Deep by default is the right trade for application data, where the thing you want to update is usually two levels down. `{ shallow: true }` exists for the case where the nested object is large, replaced wholesale rather than mutated, and the per-property bookkeeping is not paying for itself.
+
+Property paths as the subscription key also make batching work: the notifier function for a path is stable and cached, so writing the same property three times inside a `batch()` collapses to one notification.
+
+## How to use
+
+```tsx
+const user = store({ first: "Ada", last: "Lovelace", address: { city: "London" } });
+
+user.first = "Grace";        // notifies readers of user.first only
+user.address.city = "Boston"; // notifies readers of user.address.city only
+```
+
+Mutate in place. Replacing the whole object drops the Proxy and with it every subscription:
+
+```tsx
+// Wrong: user is now a plain object, and nothing is reactive any more
+user = { first: "Grace", last: "Hopper" };
+
+// Right
+batch(() => {
+  user.first = "Grace";
+  user.last = "Hopper";
 });
-
-// Mutate property directly
-user.name = 'Jane'; // triggers updates for name
-
-// Mutate nested property
-user.settings.theme = 'light'; // triggers updates for settings.theme
 ```
 
-## Key Features
+Class instances, `Map`, `Set` and `Date` are not proxied. Store plain objects and arrays, and keep the exotic types behind a `state()` holding an immutable value.
 
-- **No `.value`**: You interact with the stores like regular JavaScript objects.
-- **Property-level Granularity**: Updates are targeted. Changing `user.name` does not trigger dependencies that only read `user.settings.theme`.
-- **Deep Reactivity**: Nested objects and arrays are automatically wrapped in proxies when accessed.
-- **Shared Identity**: A WeakMap cache ensures that accessing the same nested object multiple times returns the same Proxy reference.
+## Compared with
 
-## Performance Optimization
+| | Fast | Next.js (React) | Astro | TanStack Start |
+|---|---|---|---|---|
+| Declaration | `store({ a: 1 })` | `useState({ a: 1 })` plus a setter, or Zustand/Redux | `nanostores` | React's own, or a store library |
+| Update | `s.a = 2` | `setState(p => ({ ...p, a: 2 }))` | `$store.set(...)` | Same as React |
+| Granularity | Per property path | Per store, then per component | Per atom | Per store |
+| Immutability required | No | Yes, spread every level | Depends | Yes |
+| Nested update | `s.a.b.c = 1` | Spread three levels, or Immer | | Spread, or Immer |
 
-By default, Fast stores are deep. If you have a very large object and only want top-level reactivity, you can use the shallow option:
+The nested update is where the models diverge most visibly. React's immutable model makes you rebuild the path to the value you changed, which is why Immer exists and why so many React codebases have it. Fast's Proxy sees the write directly, so `s.a.b.c = 1` is both the update and the notification.
 
-```ts
-const s = store({ a: { b: 1 } }, { shallow: true });
-s.a = { b: 2 }; // triggers update
-s.a.b = 3;      // does NOT trigger update
+The cost of the Proxy model is the one above: you cannot reassign the store itself, only its contents. React's model has no equivalent trap.
+
+## Examples
+
+A form model where each field updates independently:
+
+```tsx
+const draft = store({ handle: "", email: "", bio: "" });
+
+<input value={draft.handle} onInput={(e) => (draft.handle = e.target.value)} />
+<input value={draft.email} onInput={(e) => (draft.email = e.target.value)} />
 ```
 
-## Arrays
+Typing in `handle` writes one text node. The `email` input is not touched.
 
-Fast stores handle arrays natively, including methods like `push`, `pop`, `splice`, etc.
+A reactive list:
 
-```ts
-const list = store(['a', 'b']);
-list.push('c'); // triggers updates for 'length' and iteration
-list[0] = 'z';   // triggers update for index 0
+```tsx
+const riffs = store<Riff[]>([]);
+
+riffs.push(newRiff);          // notifies
+riffs[0].reactions.like += 1; // notifies readers of that path only
+
+<For each={riffs}>{(riff) => <RiffCard riff={riff} />}</For>
+```
+
+Shallow, for a large payload that is swapped rather than edited:
+
+```tsx
+const page = store({ meta: { title: "" }, rows: bigArray }, { shallow: true });
+page.rows = nextBigArray;  // one notification, no per-row proxying
 ```

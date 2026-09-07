@@ -1,59 +1,175 @@
-# form()
+# form
 
-The `form()` primitive handles complex form state, validation, and submission in a reactive way.
+A form model with per-field validation, nested groups and array fields.
 
-## Usage
+## API
 
 ```ts
-import { form } from 'fast';
+function form<F>(config: {
+  fields: F;
+  validateOn?: ValidateOn;
+  onSubmit?: (values: { [K in keyof F]: unknown }) => Promise<void> | void;
+}): FormInstance<F>
 
-const login = form({
+function bind<T>(field: FormField<T>): BindProps<T>
+
+type ValidateOn = "blur" | "change" | "submit" | "blur+change";
+
+interface FormField<T> {
+  value: T;
+  error: string | null;
+  touched: boolean;
+}
+
+interface BindProps<T> {
+  value: T;
+  onValueChange: (v: T) => void;
+  onBlur: () => void;
+}
+```
+
+Import from `@fast/core` or `@fast/core/client`.
+
+`FormInstance<F>` is your field shape plus form-level metadata:
+
+| Member | Type | Meaning |
+|---|---|---|
+| `form.<field>` | `FormField<T>` | One field: `value`, `error`, `touched`, all reactive |
+| `form.valid` | `boolean` | True when every leaf error is null, including nested and array items |
+| `form.submitting` | `boolean` | True while `onSubmit` is in flight |
+| `form.submitError` | `unknown` | Whatever `onSubmit` threw, or null |
+| `form.submit()` | `Promise<void>` | Validates, then runs `onSubmit` |
+| `form.reset()` | `void` | Restores every field to its initial value and clears errors and touched |
+
+Three kinds of field definition:
+
+```ts
+// leaf: anything with a `value` key
+{ value: "", validate: (v) => v.length < 3 ? "Too short" : null, validateOn: "blur" }
+
+// array: anything with type: "array"
+{ type: "array", initial: [{ label: "" }], fields: { label: { value: "" } } }
+
+// group: a plain object of further definitions, nested arbitrarily deep
+{ address: { city: { value: "" }, postcode: { value: "" } } }
+```
+
+`validateOn` defaults to `"blur+change"` globally, and a per-field `validateOn` overrides it.
+
+## Why
+
+Forms are where the reactivity model earns its keep, and where a coarse-grained model hurts most. Every keystroke in one field is a state change, and in a re-render framework that change re-runs the component holding the form, which is usually the component holding all the fields. Controlled inputs in React are the canonical example of paying for a whole subtree to update one character.
+
+Because `form()` is built on per-field signals, typing in `handle` writes to the `handle` text node and its error node, and nothing else in the form is touched. There is no equivalent of `React.memo` on each field, because there is nothing to memoise.
+
+The other thing `form()` buys is that validation timing is a policy rather than a per-field chore. `"blur+change"` means a field validates on blur, and after the first blur it re-validates as you type, which is the behaviour most forms actually want and almost nobody implements by hand. Setting `validateOn: "submit"` for the whole form and overriding one expensive field is a two-word change.
+
+`bind()` exists so the wiring between a field and an input is a spread rather than three handlers.
+
+## How to use
+
+```tsx
+const signup = form({
   fields: {
-    email: { 
-      value: '', 
-      validate: (v) => v.includes('@') ? null : 'Invalid email' 
+    handle: {
+      value: "",
+      validate: (v: string) => (v.length < 3 ? "At least 3 characters." : null),
     },
-    password: { 
-      value: '', 
-      validate: (v) => v.length >= 8 ? null : 'Too short' 
-    }
+    email: {
+      value: "",
+      validate: (v: string) => (v.includes("@") ? null : "That is not an email address."),
+    },
   },
-  onSubmit: async (values) => {
-    await api.login(values);
-  }
+  validateOn: "blur+change",
+  async onSubmit(values) {
+    await post("/api/auth/signup", values);
+  },
 });
 ```
 
-## Field States
-
-Each field in a form is reactive and exposes:
-- **`value`**: The current input value.
-- **`error`**: The validation error message (string or null).
-- **`touched`**: True if the field has been focused/blurred.
-- **`dirty`**: True if the value has changed from its initial state.
-
-## Global Form State
-
-The `login` object itself provides high-level reactive properties:
-- **`valid`**: True if all fields pass validation.
-- **`submitting`**: True during the execution of `onSubmit`.
-- **`submit()`**: Triggers validation and, if valid, calls `onSubmit`.
-- **`reset()`**: Reverts all fields to their initial values.
-
-## Two-Way Binding
-
-In Fast JSX, you can use the `bind` prop for effortless two-way binding:
-
 ```tsx
-<input bind={login.email} type="email" />
+<form onSubmit={(e) => { e.preventDefault(); signup.submit(); }}>
+  <input {...bind(signup.handle)} />
+  <Show when={compute(() => signup.handle.error !== null)}>
+    <p className="error">{compute(() => signup.handle.error ?? "")}</p>
+  </Show>
+
+  <button disabled={compute(() => !signup.valid || signup.submitting)}>
+    {compute(() => (signup.submitting ? "Creating…" : "Create account"))}
+  </button>
+</form>
 ```
 
-This automatically maps `value` and `onValueChange` (or `onInput`) to the form field.
+`submit()` validates first and resolves either way, so check `form.submitError` rather than expecting it to throw.
 
-## Validation Modes
+Validators are synchronous and return a string or null. For an async check, such as "is this handle taken", do it in `onSubmit` or in a separate `query()`, and write the result into `field.error` yourself.
 
-You can control when validation occurs using `validateOn`:
-- `'blur'`: Validate when focus leaves the field.
-- `'change'`: Validate on every keystroke.
-- `'submit'`: Validate only when `form.submit()` is called.
-- `'blur+change'`: (Default) Validate on blur, and once touched, validate on every change.
+## Compared with
+
+| | Fast | Next.js (React) | Astro | TanStack Start |
+|---|---|---|---|---|
+| Built in | `form()` in core | None. React Hook Form or Formik | None. HTML forms, or an island's library | TanStack Form, separate package |
+| Cost of a keystroke | One text node | A component re-render, unless you use uncontrolled inputs | Native, or the island's cost | A component re-render |
+| Validation timing | `validateOn` policy, per form or per field | Library-specific | | Per field |
+| Nested and array fields | Built in | React Hook Form's `useFieldArray` | | Built in |
+| Progressive enhancement | No. Submission is JavaScript | Yes, via Server Actions on a plain `<form>` | Yes, this is Astro's default | Partial |
+
+The progressive enhancement row is the honest weakness. Next's Server Actions let a `<form action={fn}>` submit and work before any JavaScript loads, and Astro's default is a plain HTML form posting to an endpoint. Fast's `form()` requires the bundle. Server functions will narrow this gap but will not close it on their own; closing it means the framework emitting a real `action` attribute and a handler that accepts `FormData`.
+
+React Hook Form's answer to the re-render cost is to keep inputs uncontrolled and read them via refs, which works well and is a workaround for the model rather than a property of it. Fast gets controlled inputs at uncontrolled cost because a keystroke was never going to re-render anything.
+
+## Examples
+
+Nested groups:
+
+```tsx
+const profile = form({
+  fields: {
+    displayName: { value: "" },
+    address: {
+      city: { value: "", validate: (v: string) => (v ? null : "Required") },
+      postcode: { value: "" },
+    },
+  },
+});
+
+<input {...bind(profile.address.city)} />
+```
+
+An array field, with items added at runtime:
+
+```tsx
+const poll = form({
+  fields: {
+    question: { value: "" },
+    options: {
+      type: "array",
+      initial: [{ label: "" }, { label: "" }],
+      fields: { label: { value: "", validate: (v: string) => (v ? null : "Required") } },
+    },
+  },
+});
+```
+
+`poll.valid` is false while any option label is empty, because array item errors count toward form validity.
+
+Per-field validation timing, where one expensive check is deferred to submit:
+
+```tsx
+const f = form({
+  validateOn: "blur+change",
+  fields: {
+    handle: { value: "", validate: cheapCheck },
+    coupon: { value: "", validate: expensiveCheck, validateOn: "submit" },
+  },
+});
+```
+
+Reset after a successful submit:
+
+```ts
+async onSubmit(values) {
+  await post("/api/riffs", values);
+  draft.reset();
+}
+```
