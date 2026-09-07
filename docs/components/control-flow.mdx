@@ -1,0 +1,141 @@
+# Control flow
+
+`Show`, `For`, `Switch` and `Match`: conditionals and lists that update without re-running the component.
+
+## API
+
+```tsx
+interface ShowProps {
+  when: Reactive<unknown> | boolean;
+  fallback?: Node | (() => Node);
+  children?: Node | Node[] | (() => Node | Node[]);
+}
+
+interface ForProps<T> {
+  each: Reactive<T[]> | T[];
+  children: (item: T, index: number) => Node;   // a render function, not markup
+}
+
+interface SwitchProps { children?: Node | Node[] }   // expects Match children
+interface MatchProps { when: Reactive<unknown> | boolean; children?: Node | (() => Node) }
+
+function conditional(
+  condition: Reactive<unknown> | boolean,
+  renderThen: () => Node | null,
+  renderElse?: () => Node | null,
+): Node
+```
+
+Import from `@fast/core` or `@fast/core/client`.
+
+| Component | Behaviour |
+|---|---|
+| `Show` | Renders children when `when` is truthy, `fallback` otherwise. Branches are thunks, so the inactive branch is not built. |
+| `For` | Keyed list. Reuses the DOM node for an item whose `key` is unchanged. |
+| `Switch` / `Match` | First truthy `Match` wins. Everything after it is skipped. |
+| `conditional` | The function form the compiler emits for a ternary in JSX. Rarely written by hand. |
+
+`For` reads `key` from each rendered element. Keys are stringified before comparison, so a server-rendered `data-fast-key` of `"7"` matches a client-derived `7`. A reactive key such as `key={item.id}` is unwrapped from its `compute()` wrapper first.
+
+## Why
+
+A plain `&&` or `.map()` in JSX works in a re-render framework because the whole expression is re-evaluated on every render. Fast's components run once, so there is no second evaluation, and `{cond && <A />}` would evaluate `cond` a single time and freeze.
+
+`Show` and `For` exist to be the reactive scope that the component itself is not. They subscribe to their `when` or `each`, and when it changes they do the minimum DOM work: swap a branch, or insert one row.
+
+Children are passed as thunks rather than as built nodes, and that detail carries real weight. It means the inactive branch of a `Show` is never constructed, so a `fallback` containing an expensive subtree costs nothing while the condition is true. It is also what makes hydration work: the branch can be rebuilt lazily as real DOM once the client takes over, rather than being materialised during the server render and then discarded.
+
+`For` is keyed rather than index-based because index-based reconciliation moves the wrong nodes when a list is reordered or an item is removed from the middle, and that shows up as focus jumping out of an input or a video restarting.
+
+## How to use
+
+```tsx
+<Show when={compute(() => user.value !== null)} fallback={<SignInPrompt />}>
+  <Dashboard />
+</Show>
+```
+
+`when` must be reactive to react. A plain boolean is accepted and stays fixed forever, which is occasionally what you want and is usually a bug. Inside JSX the compiler wraps the expression for you; passing `when={user.value !== null}` from outside JSX does not.
+
+```tsx
+<For each={riffs}>
+  {(riff) => <RiffCard key={riff.id} riff={riff} />}
+</For>
+```
+
+Always give the rendered element a `key`. Without one, `For` cannot tell a moved row from a changed row and rebuilds more than it needs to.
+
+```tsx
+<Switch>
+  <Match when={compute(() => status.value === "loading")}><Spinner /></Match>
+  <Match when={compute(() => status.value === "error")}><ErrorNotice /></Match>
+  <Match when={true}><Results /></Match>
+</Switch>
+```
+
+`Switch` has no `fallback` prop. A final `Match when={true}` is the default case.
+
+## Compared with
+
+| | Fast | Next.js (React) | Astro | TanStack Start |
+|---|---|---|---|---|
+| Conditional | `<Show when={...}>` | `{cond && <A />}` | `{cond && <A />}` in JSX, or `<Fragment>` | Same as React |
+| List | `<For each={...}>` | `items.map(...)` with a `key` prop | `items.map(...)` | Same as React |
+| Why a component is needed | Components run once, so plain JS would not re-evaluate | Nothing needed, the whole render re-runs | Nothing needed, it is a template | Nothing needed |
+| Reconciliation | Keyed, node reuse by key | Virtual DOM diff, keyed | Static, no reconciliation | Virtual DOM diff |
+| Inactive branch cost | Not built | Built, then discarded by the diff | Not built | Built, then discarded |
+
+This is the clearest place where fine-grained reactivity costs you ergonomics. React's `{cond && <A />}` is less to type and needs no import, and it works because React is willing to re-run your component. Fast asks for a component in exchange for never re-running anything.
+
+Solid.js has the identical trade and the identical `Show`/`For`/`Switch` API, so the pattern is familiar to anyone coming from there. Vue's `v-if` and `v-for` are the same idea expressed as directives.
+
+Astro is again a different question: control flow in a `.astro` template runs once on the server and the output is static, so there is no reactive version to need.
+
+## Examples
+
+Loading, error and success in one place:
+
+```tsx
+<Switch>
+  <Match when={feed.loading}><FeedSkeleton /></Match>
+  <Match when={compute(() => feed.error.value !== null)}>
+    <p className="notice notice-error">{compute(() => feed.error.value?.message ?? "")}</p>
+  </Match>
+  <Match when={true}>
+    <For each={compute(() => feed.data.value ?? [])}>
+      {(riff) => <RiffCard key={riff.id} riff={riff} />}
+    </For>
+  </Match>
+</Switch>
+```
+
+An empty state, using `Show` with the list length:
+
+```tsx
+<Show when={compute(() => riffs.length > 0)} fallback={<p>No riffs yet.</p>}>
+  <For each={riffs}>{(r) => <RiffCard key={r.id} riff={r} />}</For>
+</Show>
+```
+
+Nested lists, where the inner `For` reuses nodes independently of the outer one:
+
+```tsx
+<For each={threads}>
+  {(thread) => (
+    <section key={thread.id}>
+      <h2>{thread.title}</h2>
+      <For each={thread.replies}>{(r) => <Reply key={r.id} reply={r} />}</For>
+    </section>
+  )}
+</For>
+```
+
+The index argument, for display only:
+
+```tsx
+<For each={options}>
+  {(option, i) => <li key={option.id}>{i + 1}. {option.label}</li>}
+</For>
+```
+
+Note that `i` is the position at render time. If the list is reordered, the reused node keeps its original index, so do not rely on it for anything but display.
