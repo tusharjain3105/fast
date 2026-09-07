@@ -1,40 +1,127 @@
-# Layouts and Outlets
+# Layouts and outlets
 
-Layouts allow you to share UI across multiple pages (e.g., sidebars, navbars) and maintain state during navigation.
+`_layout.tsx` wraps every route below it. `<Outlet />` is where the child goes.
 
-## Creating a Layout
-
-To create a layout, create a `layout.tsx` file in any directory within `pages/`.
+## API
 
 ```tsx
-// pages/dashboard/layout.tsx
-import { Outlet } from 'fast';
+// pages/_layout.tsx
+import { Outlet, ProgressBar } from "@fast/core";
 
-function DashboardLayout() {
+export default function RootLayout() {
   return (
-    <div class="dashboard-shell">
-      <nav>
-        <a href="/dashboard">Overview</a>
-        <a href="/dashboard/settings">Settings</a>
-      </nav>
-      
-      <main>
-        {/* Children pages will be rendered here */}
-        <Outlet />
-      </main>
+    <>
+      <Nav />
+      <ProgressBar />
+      <main><Outlet /></main>
+    </>
+  );
+}
+```
+
+| Export | Purpose |
+|---|---|
+| `<Outlet />` | Renders the matched child route |
+| `<ProgressBar />` | A navigation progress indicator driven by `url.pending` |
+| `_renderOutletSSR` | Internal. The server-side counterpart, called by the render pipeline |
+
+Layouts nest by directory. `pages/_layout.tsx` wraps everything; `pages/admin/_layout.tsx` wraps `/admin/*` inside the root layout.
+
+## Why
+
+A layout is state that must survive navigation. A nav bar with an open menu, a sidebar scrolled halfway, a theme toggle: all of it should still be there after the user clicks a link, and none of it should re-mount. Because Fast components run once, a layout that is not re-mounted is genuinely not re-run, so the open menu simply stays open with no state lifting.
+
+The ordering detail that matters: layouts render last in the SSR pass, after their children. That is efficient, and it is also why the layout is the component that breaks when hydration ids drift. Every id allocated by every child comes before the layout's, so any divergence between the server tree and the client tree lands on the layout's handlers. If a theme toggle in your layout stops working, the cause is almost never the layout. It is a child that rendered differently on the client, and the usual culprit is a [`query()` without a `key`](../reactivity/query.mdx).
+
+## How to use
+
+```tsx
+// pages/_layout.tsx
+export default function RootLayout() {
+  const theme = state<"light" | "dark">("light");
+  return (
+    <div data-theme={theme.value}>
+      <header>
+        <a href="/">Riffline</a>
+        <button onClick={() => (theme.value = theme.value === "light" ? "dark" : "light")}>
+          Theme
+        </button>
+      </header>
+      <ProgressBar />
+      <main><Outlet /></main>
     </div>
   );
 }
-
-export default DashboardLayout;
 ```
 
-## How it Works
+```tsx
+// pages/admin/_layout.tsx  — nested inside the root layout
+export default function AdminLayout() {
+  return (
+    <div className="admin">
+      <AdminSidebar />
+      <Outlet />
+    </div>
+  );
+}
+```
 
-- **Persistence**: When you navigate between pages that share the same layout (e.g., from `/dashboard` to `/dashboard/settings`), the layout component **remains mounted**. Only the `<Outlet />` content updates.
-- **Nesting**: Layouts can be nested. A `pages/layout.tsx` will wrap a `pages/dashboard/layout.tsx`, which in turn wraps `pages/dashboard/page.tsx`.
-- **The `<Outlet />`**: This is a reactive component that automatically renders the current active child route for that level of the hierarchy.
+A layout that fetches must key its query, like any other SSR query:
 
-## Root Layout
+```tsx
+const me = query(() => fetch("/api/me").then((r) => r.json()), { key: "layout-me" });
+```
 
-The `pages/layout.tsx` file is your Root Layout. It typically contains the `<html>`, `<head>`, and `<body>` tags and common global elements.
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| File | `_layout.tsx` | `layout.tsx` | A component you import, or `<slot />` in a layout `.astro` | `route.tsx` with an `Outlet` |
+| Child slot | `<Outlet />` | `{children}` prop | `<slot />` | `<Outlet />` |
+| Preserved across navigation | Yes | Yes | No, full page loads by default | Yes |
+| Nesting | By directory | By directory | By import | By route tree |
+| Loading state | `<ProgressBar />` off `url.pending` | `loading.tsx` per segment | View Transitions | `pendingComponent` per route |
+
+Next passes children as a prop rather than using a slot component, which is more explicit and lets a layout position children anywhere without an import. Functionally the two are the same.
+
+Astro is the outlier: its default is a full page navigation, so a layout is re-rendered on every route change and cannot hold client state across one. View Transitions and its persistent-island directives narrow this, but preserved layout state is not the default the way it is in the other three.
+
+Next's `loading.tsx` is more granular than `<ProgressBar />`: it gives each route segment its own suspense fallback, streamed. Fast has one global progress indicator driven by `url.pending`, which is simpler and less capable.
+
+## Examples
+
+A layout with a sidebar whose scroll position survives navigation, needing no code to do so:
+
+```tsx
+export default function DocsLayout() {
+  return (
+    <div className="docs">
+      <nav className="docs-sidebar"><TableOfContents /></nav>
+      <article><Outlet /></article>
+    </div>
+  );
+}
+```
+
+Conditional chrome, without re-mounting on every route change:
+
+```tsx
+export default function RootLayout() {
+  return (
+    <>
+      <Show when={compute(() => url.pathname !== "/login")}>
+        <Nav />
+      </Show>
+      <Outlet />
+    </>
+  );
+}
+```
+
+Reacting to the current route inside a layout:
+
+```tsx
+<a href="/explore" className={compute(() => (url.pathname === "/explore" ? "active" : ""))}>
+  Explore
+</a>
+```

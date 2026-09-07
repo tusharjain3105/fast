@@ -1,0 +1,155 @@
+# Navigation, guards and prefetching
+
+The url store, client-side navigation, route guards, and chunk prefetching.
+
+## API
+
+```ts
+import { url, navigate, matchPattern, redirect } from "@fast/core";
+import { initRouter, navFetch } from "@fast/core/client";
+
+interface UrlStore {
+  href: string;                              // writable
+  readonly pending: boolean;                 // true during a navigation
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly pathname: string;
+  readonly hash: string;
+  readonly query: Record<string, string>;
+  readonly params: Record<string, string>;
+}
+
+function navigate(targetHref: string): void            // no-op on the server
+function matchPattern(pattern: string, pathname: string): Record<string, string>
+```
+
+Guards:
+
+```ts
+type GuardFn<P> = (ctx: GuardContext<P>) => Promise<undefined | RedirectResult>;
+
+interface GuardContext<P> {
+  pathname: string;
+  query: Record<string, string>;
+  params: P;
+  request?: Request;
+  session?: unknown;
+}
+
+function redirect(url: string): RedirectResult
+```
+
+A guard returning `undefined` allows the navigation. Returning `redirect("/login")` aborts it and navigates elsewhere.
+
+Prefetching:
+
+```ts
+import { registerChunkUrl, triggerPrefetch } from "@fast/core";
+```
+
+Navigation partials:
+
+```ts
+await navFetch("/explore");   // sends X-Fast-Nav: 1, returns { html, head, state }
+```
+
+## Why
+
+`url` is a store rather than a hook because it needs to be readable from anywhere: a module, a guard, a component that is not a route. Every field is reactive, so `url.pathname` in a `compute()` gives you an active-link class with no router context and no subscription to manage.
+
+`pending`, `from` and `to` exist so a navigation is observable while it is happening. That is what `<ProgressBar />` reads, and it is what lets a layout dim the outgoing page rather than freezing.
+
+`initRouter()` intercepts same-origin anchor clicks and turns them into `navigate()` calls, and it is careful about what it does not intercept: modified clicks (meta, ctrl, shift, alt), non-left buttons, `target` other than `_self`, `download` links, and anything whose URL fails to parse. An unparseable href defers to the browser rather than guessing, because being wrong about same-origin is worse than not intercepting.
+
+Guards run before a navigation commits, which is the only place a redirect is free. Redirecting after the page has rendered means the user sees the protected page for a frame.
+
+`navFetch` is the other half of export-based routing. A client-side navigation sends `X-Fast-Nav: 1`, the server recognises it as `nav` rather than `html` or `api`, and returns a JSON partial with the HTML, the head, and the hydration state, so the client swaps content without a document parse.
+
+## How to use
+
+```tsx
+import { url, navigate } from "@fast/core";
+
+<a href="/explore">Explore</a>              // intercepted by initRouter, no reload
+<button onClick={() => navigate("/riff/7")}>Open</button>
+
+<span>{compute(() => url.query.tab ?? "all")}</span>
+<a className={compute(() => (url.pathname === "/explore" ? "active" : ""))} href="/explore">…</a>
+```
+
+Writing `url.href` navigates too, which is occasionally handier than calling `navigate`.
+
+Guards, typically in the route config:
+
+```ts
+const requireAdmin: GuardFn = async (ctx) => {
+  const user = await currentUser(ctx.request!);
+  if (user === null) return redirect(`/login?next=${encodeURIComponent(ctx.pathname)}`);
+  if (user.role !== "admin") return redirect("/");
+  return undefined;
+};
+```
+
+Guards are not a substitute for server-side checks. A guard runs in the client for a client navigation, so it improves the experience and protects nothing. Every protected API route must still call `requireUser` itself.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Current route | `url` store, readable anywhere | `usePathname`, `useSearchParams`, `useParams` hooks | `Astro.url` on the server only | `useRouterState`, typed |
+| Programmatic navigation | `navigate(href)` | `router.push(href)` from `useRouter` | `window.location`, or View Transitions | `navigate({ to })`, typed |
+| Link | Plain `<a>`, intercepted | `<Link>` component | Plain `<a>`, full reload by default | `<Link>` component, typed |
+| Guards | `GuardFn` returning `redirect()` | `middleware.ts` at the edge, plus per-page checks | Middleware | `beforeLoad` per route |
+| Typed routes | No | No (typed routes are experimental) | No | Yes, `to` is checked against the route tree |
+| Prefetch | `triggerPrefetch`, chunk registry | Automatic on `<Link>` in viewport | `<ClientRouter>` prefetch | On hover or intent, configurable |
+
+The plain-`<a>` choice is worth defending. A `<Link>` component gives the framework a hook for prefetching and lets it type-check the destination, which is exactly what TanStack Start does well. A plain anchor works before JavaScript loads, works when JavaScript fails, and is what a screen reader and a crawler already understand. Fast takes the anchor and adds interception, and pays for it by having no typed destinations and by needing explicit prefetch registration.
+
+TanStack Start's typed navigation is the strongest feature in this table. `navigate({ to: "/riff/$id", params: { id } })` fails to compile if the route does not exist or the param is missing. In Fast, `navigate("/rif/7")` is a runtime 404.
+
+Next's `middleware.ts` runs guards on the server for every request including the first, which is a stronger position than a client-side guard. Fast's guards are client-side, and the server-side equivalent is a check inside the route handler.
+
+## Examples
+
+Preserving a redirect target through sign-in:
+
+```tsx
+const next = compute(() => url.query.next ?? "/");
+async function submit() {
+  await login(credentials);
+  navigate(next.value);
+}
+```
+
+Reading dynamic params in a page:
+
+```tsx
+// pages/riff/[id]/page.tsx
+const riff = query(() => fetch(`/api/riffs/${url.params.id}`).then((r) => r.json()), {
+  key: "riff",
+});
+```
+
+A tab bar driven by the query string, so tabs are linkable and survive a reload:
+
+```tsx
+<For each={["all", "following", "hot"]}>
+  {(tab) => (
+    <a
+      key={tab}
+      href={`/explore?tab=${tab}`}
+      className={compute(() => (url.query.tab === tab ? "tab active" : "tab"))}
+    >
+      {tab}
+    </a>
+  )}
+</For>
+```
+
+Showing the outgoing route during a slow navigation:
+
+```tsx
+<Show when={compute(() => url.pending)}>
+  <p className="navigating">Loading {compute(() => url.to ?? "")}…</p>
+</Show>
+```

@@ -1,0 +1,181 @@
+# Real-time: channel, live and sse
+
+WebSockets through `channel()`, server-sent events through `sse()` on the server and `live()` in the browser.
+
+## API
+
+WebSocket client, from `@fast/core` or `@fast/core/client`:
+
+```ts
+function channel<T extends { send: ...; receive: ... }>(
+  url: string,
+  options?: ChannelOptions
+): ChannelConnection<T>
+
+interface ChannelConnection<T> {
+  state: State<ConnectionState>;                  // "connecting" | "open" | "closed" | …
+  connected: Computed<boolean>;
+  send<K extends keyof T["send"]>(event: K, data: T["send"][K]): void;
+  on<K extends keyof T["receive"]>(event: K, handler: (data: T["receive"][K]) => void): () => void;
+  close(): void;
+  reconnect(): void;
+}
+
+interface ChannelOptions {
+  reconnect?: { maxAttempts?; initialDelay?; maxDelay?; jitter? };  // defaults 10, 500ms, 30s
+  queue?: { enabled?; maxSize?; strategy?: "drop-oldest" | "drop-newest" | "error" };
+  heartbeat?: { interval?; timeout? };
+}
+```
+
+SSE server, from `@fast/core/server`:
+
+```ts
+function sse(handler: SseHandler, options?: { heartbeatMs?: number }): RouteHandler
+
+type SseHandler = (emit: EmitFunction, context: SseContext) => Cleanup | Promise<Cleanup>;
+type EmitFunction = (event: string, data: unknown, options?: { id?: string; retry?: number }) => void;
+interface SseContext { lastEventId: string | null; request: Request; close: () => void }
+```
+
+SSE client, from `@fast/core/client`:
+
+```ts
+function live(url: string, options?: { reconnect?: Partial<ReconnectOptions> }): LiveConnection
+
+interface LiveConnection {
+  data: State<unknown>;
+  state: State<ConnectionState>;
+  connected: Computed<boolean>;
+  on(eventName: string, handler: (data: unknown) => void): () => void;
+  close(): void;
+  reconnect(): void;
+}
+```
+
+Server side, a WebSocket endpoint is a `ws.ts` file. Broadcasting comes in two forms:
+
+| Function | Recipients |
+|---|---|
+| `broadcast(topic, message)` | Every subscriber except the sender |
+| `broadcastAll(topic, message)` | Every subscriber, sender included |
+
+## Why
+
+**Two transports because they solve different problems.** SSE is one-directional, runs over plain HTTP, reconnects on its own, and survives proxies that mangle WebSocket upgrades. If the server is the only one talking, SSE is less to go wrong. WebSockets are for genuine two-way traffic: typing indicators, presence, anything where the client sends as often as it receives.
+
+**Connection state is a signal, not a callback.** `state` and `connected` are reactive, so "Reconnecting…" in the UI is a `<Show when={compute(() => !ws.connected.value)}>` rather than a subscription you have to clean up.
+
+**The send queue exists because reconnects are normal.** A message sent while the socket is down would otherwise be silently dropped. Queueing it and flushing on reconnect is what users expect, and `strategy` decides what happens when the queue fills: drop the oldest, drop the newest, or throw. Making that explicit rather than picking one is deliberate, because a chat app and a telemetry feed want opposite answers.
+
+**Heartbeats exist because idle connections die quietly.** Proxies and load balancers close connections that go silent, and neither end is told. The SSE handler writes a `:heartbeat` comment every 25 seconds, which is inert to the client and enough to keep the path open. `channel()` has its own ping and a timeout that triggers a reconnect.
+
+**`lastEventId` is the replay mechanism.** The browser sends `Last-Event-ID` automatically on an SSE reconnect, so a handler that emits events with `id` can replay what the client missed. Without it, every reconnect leaves a gap.
+
+**`broadcast` excludes the sender because the alternative was a bug.** Publishing to a topic the sender is subscribed to echoes their own message back, and a client that optimistically rendered it then shows it twice. The two functions exist so the choice is visible at the call site.
+
+## How to use
+
+A WebSocket endpoint:
+
+```ts
+// pages/live/ws.ts
+export function open(ws) { ws.subscribe("feed"); }
+
+export function message(ws, raw) {
+  const msg = JSON.parse(String(raw));
+  if (msg.type === "typing") broadcast("feed", { type: "typing", user: msg.user });
+}
+```
+
+The client:
+
+```tsx
+const ws = channel<{ send: { typing: { user: string } }; receive: { riff: Riff } }>("/live");
+
+ws.on("riff", (riff) => feed.mutate([riff, ...(feed.data.peek() ?? [])]));
+
+<Show when={compute(() => !ws.connected.value)}>
+  <p className="notice">Reconnecting…</p>
+</Show>
+```
+
+An SSE endpoint with replay:
+
+```ts
+// pages/events/route.ts
+export const GET = sse(async (emit, { lastEventId }) => {
+  if (lastEventId) {
+    for (const e of await eventsSince(lastEventId)) emit(e.type, e.data, { id: e.id });
+  }
+  const unsub = bus.on("*", (e) => emit(e.type, e.data, { id: e.id }));
+  return () => unsub();
+});
+```
+
+The client:
+
+```tsx
+const feed = live("/events");
+feed.on("riff:created", (riff) => { ... });
+```
+
+Always return the cleanup function from an `sse` handler. It runs on disconnect, and without it every dropped connection leaks a subscription.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| WebSocket server | `ws.ts` route, built in | Not supported on Vercel's default runtime. Separate server, or a hosted service | Not built in | Not built in |
+| WebSocket client | `channel()` with reconnect, queue, heartbeat | Bring your own | Bring your own | Bring your own |
+| SSE server | `sse()` handler with heartbeat and replay | A route returning a `ReadableStream`, hand-rolled | An endpoint returning a stream | A route returning a stream |
+| SSE client | `live()` with reconnect | `EventSource` directly | `EventSource` | `EventSource` |
+| Reconnect and backoff | Built in, jittered | Yours | Yours | Yours |
+
+This is the area where Fast's batteries-included stance pays the most, and the comparison is not close. The others can all do SSE, because SSE is a route returning a stream, but none provides the heartbeat, the `Last-Event-ID` replay hook, or a reconnecting client; you write those each time. WebSockets in Next are harder still, because the serverless deployment target most Next apps use cannot hold a connection open, so the usual answer is a third-party service.
+
+Bun is what makes this cheap for Fast: `Bun.serve` has native WebSocket support with pub/sub topics, so `broadcast` is one call rather than a connection registry you maintain.
+
+The counterweight is maturity. A hosted realtime service gives you presence, history, horizontal scaling across processes, and an operational dashboard. `broadcast` publishes within one server process; two processes behind a load balancer do not see each other's messages without a shared bus behind them.
+
+## Examples
+
+A live feed that prepends new riffs:
+
+```tsx
+const feed = query(() => loadFeed(), { key: "feed" });
+const ws = channel<{ send: {}; receive: { "riff:created": Riff } }>("/live");
+
+ws.on("riff:created", (riff) => {
+  feed.mutate([riff, ...(feed.data.peek() ?? [])]);
+});
+```
+
+Reaction counts updated in place:
+
+```tsx
+ws.on("reaction", ({ riffId, kind, count }) => {
+  const riff = riffs.find((r) => r.id === riffId);
+  if (riff) riff.reactions[kind] = count;   // store(), so one text node updates
+});
+```
+
+Connection status, tolerant of a flaky network:
+
+```tsx
+const ws = channel("/live", {
+  reconnect: { maxAttempts: 20, initialDelay: 250, maxDelay: 10_000, jitter: true },
+  queue: { enabled: true, maxSize: 50, strategy: "drop-oldest" },
+  heartbeat: { interval: 15_000, timeout: 5_000 },
+});
+```
+
+SSE for a one-way notification stream, which does not need a socket:
+
+```ts
+export const GET = sse(async (emit, { request }) => {
+  const user = await requireUser(request);
+  const unsub = notifications.on(user.id, (n) => emit("notification", n, { id: n.id }));
+  return () => unsub();
+});
+```

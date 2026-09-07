@@ -1,0 +1,127 @@
+# CLI, compiler and Studio
+
+`fast` is the only binary. The compiler runs inside it. Studio is a database browser it can launch.
+
+## API
+
+```bash
+fast create <name>       # scaffold a new project
+fast dev                 # development server with HMR
+fast build               # production build
+fast start               # serve a production build
+fast studio              # open Fast Studio
+
+fast db:push             # apply schema directly, development only
+fast db:migrate          # generate and apply pending migrations
+fast db:rollback         # revert the most recent migration
+fast db:seed [--reset]   # run db/seed.ts
+fast db:studio [--port]  # launch the database browser
+```
+
+Compiler, from `@fast/compiler`:
+
+```ts
+function transform(filename: string, source: string, options?: TransformOptions): TransformResult
+function stripServerExports(filename: string, source: string): StripServerExportsResult
+```
+
+What `transform` does to your source:
+
+| Input | Output |
+|---|---|
+| JSX element | An `h()` call |
+| JSX expression `{count.value}` | Wrapped in `compute()`, which is what makes it reactive |
+| `onClick={fn}` | A handler id, plus `data-fast-ev` on the element in SSR output |
+| `onMount`, `onUnmount`, `onRender`, `onBeforeRender` | `registerLifecycle` calls |
+| `onClickOutside`, `onVisible`, and the other seven | The matching `register*` call |
+| `key={item.id}` on a component | `data-fast-key` on the component's SSR root |
+
+`stripServerExports` removes method exports by span, across every export form, which is how a `.server.ts` becomes a client stub.
+
+The build also runs a bundle audit over the emitted client chunks and fails when server-only content appears. Apps can carry an exemption in `package.json`, which must state why.
+
+## Why
+
+**oxc-parser plus MagicString, not a full AST rewrite.** The compiler parses to find spans and patches the original source in place rather than regenerating it from a tree. That preserves formatting, keeps source maps honest, and means a construct the compiler does not care about passes through untouched instead of being reprinted slightly differently.
+
+**JSX expressions are wrapped, not analysed.** The compiler does not try to decide whether an expression is reactive. It wraps every one in `compute()` and lets laziness sort it out: a `compute()` over a constant evaluates once and never invalidates. This is why `props.initial.length` inside JSX is a `Computed`, not a number, and why a component reading props outside a reactive context needs to unwrap them.
+
+**Handler ids rather than inline attributes** is what makes server rendering possible at all. A function cannot be an HTML attribute, so the compiler assigns an id and hydration matches it up. The ordering sensitivity that follows is covered in [hydration](../rendering/modes-and-hydration.mdx).
+
+**A route manifest with static imports.** The production build emits the route table as a generated TypeScript module with static imports rather than scanning the filesystem at runtime. Scanning works in development and breaks in a standalone binary, where the files are not on disk. Static imports mean the bundler includes every handler and the binary is self-contained.
+
+**One bug worth naming, because it cost a day.** A swallowed exception in the SSR transform's error path returned untransformed source, so hydration markers silently dropped from 86 to 33 and the symptom appeared in the browser as a DOM insertion error. The lesson recorded in this repo is: run `oxlint` before chasing browser symptoms. It named the undefined reference in a second.
+
+## How to use
+
+```bash
+bun create fast my-app
+cd my-app
+bun install
+fast dev
+```
+
+`fast dev` transforms on demand, serves the client bundle, and hot-reloads. `fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
+
+One caveat: `fast start` does not check that the build is current. A stale `dist` is served silently, so make `build` and `start` adjacent in your deploy script rather than trusting whatever is on disk.
+
+Studio:
+
+```bash
+fast db:studio --port 5555
+```
+
+Browse tables, edit rows, run queries against the development database. It is a development tool and expects to talk to a database you are willing to break.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Bundler | Bun's, native | Turbopack (webpack previously) | Vite | Vite |
+| Parser | oxc, Rust | SWC, Rust | esbuild plus Vite | esbuild plus Vite |
+| Dev server start | Fast, Bun runs TypeScript directly | Fast with Turbopack | Fast | Fast |
+| Database commands | Built into the CLI | None | `astro db` | None |
+| Database GUI | `fast db:studio` | None | Astro Studio | None |
+| Bundle safety check | Yes, audit fails the build | RSC boundaries enforced by the compiler | Structural | Compiler-enforced |
+| Runtime | Bun only | Node, and edge runtimes | Node, Deno, edge, via adapters | Node, and edge |
+
+The runtime row is the important one. Astro and TanStack Start deploy almost anywhere through adapters, and Next runs on Node and on edge runtimes across many hosts. Fast requires Bun, which buys native SQLite, native Redis, native WebSockets and a fast startup, and costs you every deployment target that does not offer Bun. That is the central trade in the whole framework, and it is worth deciding on before adopting rather than after.
+
+Vite's plugin ecosystem is the other thing the others have and Fast does not. Astro and TanStack Start inherit years of Vite plugins; Fast's pipeline is its own, so an integration that exists as a Vite plugin has to be ported.
+
+The database tooling runs the other way. `fast db:migrate` and `fast db:studio` in the same binary as `fast dev` is genuinely less setup than installing Drizzle Kit and wiring scripts, and only Astro offers anything comparable.
+
+## Examples
+
+A deploy script that cannot serve a stale build:
+
+```json
+{
+  "scripts": {
+    "start": "fast build && fast start"
+  }
+}
+```
+
+Resetting a development database between test runs, which is the pattern this repo settled on after deleting the file broke a server that still held it open:
+
+```bash
+fast db:seed --reset
+```
+
+Auditing what actually reached the client bundle:
+
+```bash
+fast build
+grep -rl "bun:sqlite\|drizzle-orm" .fast/dist/client/ || echo "clean"
+```
+
+Transforming a file directly, which is how the compiler tests work:
+
+```ts
+import { transform } from "@fast/compiler";
+
+const out = transform("Counter.tsx", source, { ssr: true });
+expect(out.code).toContain("compute(");
+expect(out.code.match(/data-fast-ev/g)?.length).toBe(3);
+```

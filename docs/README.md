@@ -6,20 +6,48 @@ Every reference page follows the same five sections:
 - **Why** the problem it solves and the design decision behind it
 - **How to use** the shortest correct usage, then the caveats
 - **Compared with** Next.js, Astro, TanStack Start
-- **Examples** working code taken from the apps in this repo
+- **Examples** working code
 
-## Map
+## Start here
+
+- [Introduction](introduction.mdx)
+- [Installation](getting-started/installation.mdx) and [a minimal app](getting-started/minimal-app.mdx)
+- [The reactivity model](concepts/reactivity-model.mdx), which the rest assumes
+- [The server/client boundary](concepts/server-client-boundary.mdx)
+
+## Reference
 
 | Area | Pages |
 |---|---|
 | Concepts | [reactivity model](concepts/reactivity-model.mdx), [server/client boundary](concepts/server-client-boundary.mdx) |
 | Reactivity | [state](reactivity/state.mdx), [store](reactivity/store.mdx), [compute](reactivity/compute.mdx), [batch](reactivity/batch.mdx), [query](reactivity/query.mdx), [form](reactivity/form.mdx) |
-| Components | [control flow](components/control-flow.mdx), [dynamic](components/dynamic.mdx), [lazy](components/lazy.mdx), [portal](components/portal.mdx), [error boundary](components/error-boundary.mdx) |
-| Events | [DOM events](events/dom-events.mdx), [lifecycle](events/lifecycle.mdx), [synthetic events](events/synthetic-events.mdx) |
-| Routing | [introduction](routing/introduction.mdx), [export-based routing](routing/export-based-routing.mdx), [layouts and outlets](routing/layouts-outlets.mdx), [navigation](routing/navigation.mdx), [guards](routing/guards.mdx), [prefetching](routing/prefetching.mdx) |
-| Rendering | [modes](rendering/modes.mdx), [hydration](rendering/hydration.mdx), [ISR](rendering/isr.mdx), [PPR](rendering/ppr.mdx), [static export](rendering/static.mdx) |
-| Real-time | [channel (WebSocket)](realtime/channel.mdx), [live and sse](realtime/live-sse.mdx) |
-| Server | [request context](server/context.mdx), [API routes](server/api-routes.mdx), [cookies](server/cookies.mdx), [server-only modules](server/server-only-modules.mdx) |
-| Data | [database](data/database.mdx), [auth](data/auth.mdx), [session](data/session.mdx), [cache](data/cache.mdx) |
-| Tooling | [CLI](tooling/cli.mdx), [compiler](tooling/compiler.mdx), [studio](tooling/studio.mdx), [create-fast](tooling/create-fast.mdx) |
-| Comparison | [Next.js](compare/nextjs.mdx), [Astro](compare/astro.mdx), [TanStack Start](compare/tanstack-start.mdx) |
+| Components | [control flow](components/control-flow.mdx), [Lazy, Portal and Dynamic](components/composition.mdx), [ErrorBoundary](components/error-boundary.mdx) |
+| Events | [events, lifecycle and synthetic events](events/events.mdx) |
+| Routing | [introduction](routing/introduction.mdx), [export-based routing](routing/export-based-routing.mdx), [layouts and outlets](routing/layouts-outlets.mdx), [navigation, guards and prefetching](routing/navigation.mdx) |
+| Rendering | [modes and hydration](rendering/modes-and-hydration.mdx), [ISR, PPR and static](rendering/isr-ppr-static.mdx) |
+| Real-time | [channel, live and sse](realtime/realtime.mdx) |
+| Server | [API routes, context and cookies](server/context-and-api-routes.mdx) |
+| Data | [database](data/database.mdx), [auth and session](data/auth-and-session.mdx), [cache](data/cache.mdx) |
+| Tooling | [CLI, compiler and Studio](tooling/cli-and-compiler.mdx), [Studio overview](studio/overview.mdx) |
+
+## Comparison
+
+Each reference page carries its own comparison table. These three are the standalone versions:
+
+- [Fast compared with Next.js](compare/nextjs.mdx)
+- [Fast compared with Astro](compare/astro.mdx)
+- [Fast compared with TanStack Start](compare/tanstack-start.mdx)
+
+## Known gaps
+
+Recorded here rather than left for you to discover:
+
+- Two database layers share the name `createDb`: `@fast/db` (Drizzle, supported) and `@fast/core/server` (thin, SQLite-only, legacy). See [database](data/database.mdx).
+- No server-side middleware. Every protected handler authenticates itself.
+- Routes, path params and search params are untyped strings.
+- Server functions are designed, not built. Form submission goes through REST today.
+- No streaming, and no progressive enhancement for forms.
+- ISR invalidation is TTL-only.
+- `fast start` does not check that the build is current.
+- Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
+- `detectRenderMode` is exported and never called.

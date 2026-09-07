@@ -1,0 +1,138 @@
+# ISR, PPR and static export
+
+Three ways to avoid rendering a page on every request.
+
+## API
+
+```ts
+import {
+  handleISRRequest, _clearISRCache, type ISRResult, type ISRCacheStatus,
+  renderPPRShell, renderPPRHoles, patchDynamicHoles,
+  buildStaticPages, renderStaticPage, type StaticBuildOptions, type StaticBuildResult,
+  Dynamic,
+} from "@fast/core";
+```
+
+| Feature | Entry point | What it does |
+|---|---|---|
+| ISR | `handleISRRequest` | Serves a cached render, revalidating in the background after a TTL |
+| PPR | `renderPPRShell`, `renderPPRHoles`, `patchDynamicHoles` | Renders a static shell with `<Dynamic>` regions left as holes, filled per request |
+| Static | `buildStaticPages`, `renderStaticPage` | Renders pages to HTML files at build time |
+
+`ISRCacheStatus` reports `hit`, `miss` or `stale` so a response can carry it as a header.
+
+`<Dynamic fallback={...}>` marks a region as per-request. In shell mode it emits `<div data-dynamic-id="dN">` around the fallback, and `patchDynamicHoles` replaces it on the client or in a second server pass.
+
+## Why
+
+The three answer different questions.
+
+**Static** is for pages whose content changes when you deploy: marketing pages, documentation, a changelog. Rendering them per request is pure waste, and rendering them at build time means the server can be a file server.
+
+**ISR** is for pages that change on their own schedule, not on yours: a feed, a product page, an article with a comment count. Rebuilding the whole site on every change does not scale, and rendering per request throws away work that was valid a second ago. ISR keeps a cached render and revalidates after a TTL, serving the stale copy while the new one is produced so no request ever waits for a rebuild. `stale` as a distinct status from `hit` exists so you can see that happening.
+
+**PPR** is for pages that are mostly the same for everyone and partly personal: a product page with a "your recent views" strip, a feed with a signed-in header. Neither static nor per-request rendering fits, because the page is both. PPR renders the shared part once and leaves the personal part as a hole.
+
+The `<Dynamic>` boundary is explicit rather than inferred. A framework could try to work out which parts of a tree depend on the request, and getting that wrong means either leaking one user's data into another's cache or losing the caching entirely. Making the developer draw the line means the failure mode is a hole you forgot to mark, which shows up as stale content rather than as a data leak.
+
+## How to use
+
+Static, at build time:
+
+```ts
+const result = await buildStaticPages({ routes: ["/", "/about", "/docs"], outDir: "dist" });
+```
+
+ISR, in a request handler:
+
+```ts
+const { html, status } = await handleISRRequest(request, {
+  key: url.pathname,
+  ttlSeconds: 60,
+  render: () => renderToString(Page),
+});
+return new Response(html, { headers: { "x-isr": status } });
+```
+
+PPR, marking the personal part:
+
+```tsx
+export default function ProductPage() {
+  return (
+    <article>
+      <ProductDetails />                        {/* in the shell, cached */}
+      <Dynamic fallback={<div className="skeleton" />}>
+        <RecentlyViewed />                      {/* a hole, filled per request */}
+      </Dynamic>
+    </article>
+  );
+}
+```
+
+Keep anything user-specific inside a `<Dynamic>`. A signed-in username in the shell is a cache poisoning bug, and it will be served to the next visitor.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Static | `buildStaticPages` | `generateStaticParams` plus default static rendering | The default. `output: "static"` | Prerendering, configurable per route |
+| ISR | `handleISRRequest`, TTL per call | `export const revalidate = 60`, plus on-demand `revalidatePath` | Not built in. Adapter or CDN caching | Not built in |
+| PPR | `<Dynamic>` plus a shell pass | `experimental_ppr`, `<Suspense>` marks the holes | Server islands, similar idea | Not built in |
+| Cache invalidation | Manual, `_clearISRCache` | `revalidateTag`, `revalidatePath` | Adapter-specific | Manual |
+| Streaming | No | Yes, holes stream in | Server islands load after the shell | Yes |
+
+Next is well ahead here, and it is worth being plain about that. Its ISR has on-demand invalidation by tag and by path, so a CMS webhook can expire exactly the affected pages; Fast's ISR is TTL-only, so a change waits out the TTL or you clear the cache yourself. Next's PPR streams the dynamic holes into the response, so the shell reaches the browser first and the holes arrive without a second round trip; Fast's holes are patched client-side, which means a request from the browser after the shell has rendered.
+
+Astro's server islands are the closest analogue to `<Dynamic>` and work the same way: static page, marked regions fetched separately.
+
+The place Fast's version is genuinely simpler is that all three are explicit function calls rather than file-level configuration. `handleISRRequest` takes its key and TTL as arguments, so a route can vary the TTL by path or by user segment without a config convention. Next's `export const revalidate` is per module.
+
+## Examples
+
+Static export of a docs tree:
+
+```ts
+import { buildStaticPages } from "@fast/core";
+
+await buildStaticPages({
+  routes: docSlugs.map((s) => `/docs/${s}`),
+  outDir: "dist/docs",
+});
+```
+
+ISR with the status surfaced as a header, which makes cache behaviour debuggable from curl:
+
+```ts
+export async function GET({ request }: RouteHandlerContext) {
+  const { html, status } = await handleISRRequest(request, {
+    key: new URL(request.url).pathname,
+    ttlSeconds: 300,
+    render: () => renderToString(ArticlePage),
+  });
+  return new Response(html, {
+    headers: { "content-type": "text/html", "x-isr": status },
+  });
+}
+```
+
+```bash
+curl -sI localhost:3000/articles/hello | grep x-isr   # miss, then hit, then stale
+```
+
+A feed page where only the viewer's own reactions are per-request:
+
+```tsx
+<article>
+  <RiffBody riff={riff} />
+  <Dynamic fallback={<ReactionSkeleton />}>
+    <YourReaction riffId={riff.id} />
+  </Dynamic>
+</article>
+```
+
+Clearing the cache after a deploy or a known content change:
+
+```ts
+import { _clearISRCache } from "@fast/core";
+_clearISRCache();
+```

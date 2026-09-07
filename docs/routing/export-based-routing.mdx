@@ -1,0 +1,137 @@
+# Export-based routing
+
+One file can serve an HTML page and a JSON API at the same URL. The request decides which.
+
+## API
+
+```ts
+export default function Page() {}   // or: export const Page = ...
+export const title = "…";           // document title for the page
+
+export async function GET(ctx: RouteHandlerContext) {}
+export async function POST(ctx: RouteHandlerContext) {}
+// PUT, PATCH, DELETE, HEAD, OPTIONS likewise
+```
+
+```ts
+import { getRequestType, type RequestType } from "@fast/core/server";
+
+getRequestType(request): "html" | "api" | "nav"
+```
+
+Discrimination order:
+
+| Check | Result |
+|---|---|
+| `X-Fast-Nav: 1` | `nav`, a client-side navigation wanting a JSON partial |
+| `Sec-Fetch-Dest` present and `document` | `html` |
+| `Sec-Fetch-Dest` present and anything else | `api` |
+| No `Sec-Fetch-Dest`, `Accept` includes JSON | `api` |
+| Otherwise | `html` |
+
+A method with no matching export returns `405` with an `Allow` header listing what the file does export.
+
+## Why
+
+The starting point was a complaint about ceremony. A URL that is both a page and an endpoint needed `page.tsx` and `route.ts` side by side, two files describing one thing, and the split was bookkeeping rather than meaning.
+
+Once the filename stops being the classifier, something has to be, and the exports are already there and already unambiguous. A default export is a page. A `GET` is an endpoint. Both is both, and the only remaining question is which one a given request wants.
+
+`Sec-Fetch-Dest` answers that better than `Accept` does. It is set by the browser, not by the caller, so it cannot be spoofed by a fetch that forgets its headers, and `document` means precisely "the user is navigating here". `Accept` is the fallback for clients that do not send fetch metadata, which in practice means `curl`, older browsers, and server-to-server calls. The order matters: checking `Accept` first would misroute a browser navigation, because browsers send an `Accept` header that lists both HTML and other types.
+
+The `405` with an `Allow` header is a small thing that was a real bug before. Without it, `PUT /hashtags` returned the HTML page with a `200`, which is a confusing way to tell an API client it used the wrong verb.
+
+## How to use
+
+```tsx
+// pages/hashtags.tsx
+export const title = "Hashtags";
+
+export default function HashtagsPage() { ... }
+
+export async function GET() {
+  return json(await listHashtags(db));
+}
+
+export async function POST({ body, request }: RouteHandlerContext) {
+  const user = await requireUser(request);
+  return json(await followHashtag(db, user, body.tag), 201);
+}
+```
+
+Now `/hashtags` serves the page to a browser and JSON to a `fetch`, `POST /hashtags` follows a tag, and `PUT /hashtags` is a 405.
+
+Keep the page and the handlers reading the same domain function, not duplicating logic. The point of one file is that they cannot drift.
+
+If you need to branch on the request type yourself, ask directly:
+
+```ts
+import { getRequestType } from "@fast/core/server";
+
+export async function GET({ request }: RouteHandlerContext) {
+  if (getRequestType(request) === "nav") return json(partial);
+  return json(full);
+}
+```
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Page and API at one URL | Yes, one file | No. `page.tsx` and `route.ts` cannot coexist in a segment | No. `.astro` or `.ts`, not both | No |
+| Classifier | Exports | Filename | File extension | Directory plus exports |
+| Content negotiation | Built in, `Sec-Fetch-Dest` first | Manual, inside a handler | Manual | Manual |
+| Wrong method | 405 with `Allow` | 405 | 404 or 405 depending on setup | 405 |
+
+Next explicitly forbids `page.tsx` and `route.ts` in the same segment, and that is the constraint export-based routing removes. The Next answer is to put the API at a different path, which is fine and is what most applications do anyway. Fast's answer is useful when the page and the endpoint genuinely are the same resource, and it is the difference between `/hashtags` plus `/api/hashtags` and just `/hashtags`.
+
+Astro's endpoints are `.ts` files exporting `GET`, `POST` and so on, which is exactly Fast's export convention. The difference is only that Astro cannot pair them with a page in the same file.
+
+The risk in this design is worth naming: one file now has two audiences, and it is easy to write a `GET` that returns data the page never needed, or a page that quietly depends on a handler's shape. Keeping both thin and pushing the work into a domain function is what keeps the file honest.
+
+## Examples
+
+A resource that is browsed and consumed:
+
+```tsx
+// pages/riff/[id]/page.tsx
+export default function RiffPage() { ... }
+
+export async function GET({ params }: RouteHandlerContext) {
+  return json(await findRiff(db, Number(params.id)));
+}
+
+export async function DELETE({ params, request }: RouteHandlerContext) {
+  const user = await requireUser(request);
+  await deleteRiff(db, user, Number(params.id));
+  return new Response(null, { status: 204 });
+}
+```
+
+An API-only route, which is just a file with no default export:
+
+```ts
+// pages/api/auth/login/route.ts
+export async function POST({ body }: RouteHandlerContext) {
+  const user = await signIn(db, body);
+  const response = json({ user });
+  await session.set(response, { userId: user.id });
+  return response;
+}
+```
+
+A page-only route, which is a file with no method exports:
+
+```tsx
+// pages/about.tsx
+export const title = "About";
+export default function AboutPage() { return <article>…</article>; }
+```
+
+Verifying the negotiation from a terminal:
+
+```bash
+curl -H 'Sec-Fetch-Dest: document' localhost:3000/hashtags   # HTML
+curl -H 'Accept: application/json'  localhost:3000/hashtags   # JSON
+curl -X PUT localhost:3000/hashtags -i                        # 405, Allow: GET, POST
+```

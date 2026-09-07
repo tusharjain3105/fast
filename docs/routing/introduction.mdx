@@ -1,57 +1,138 @@
-# Routing in Fast
+# Routing
 
-Fast features a powerful routing system that combines file-based routing with a reactive URL singleton.
+Files under `pages/` become routes. What a file exports decides whether it is a page, an API route, or both.
 
-## File-Based Routing
+## API
 
-Your project structure defines your routes. Create files in the `pages/` directory to automatically register routes.
+File conventions:
+
+| File | Becomes |
+|---|---|
+| `pages/page.tsx` | `/` |
+| `pages/about/page.tsx` | `/about` |
+| `pages/index.tsx` | Same as `page.tsx`. `index`, `page` and `route` all collapse to the parent path |
+| `pages/riff/[id]/page.tsx` | `/riff/:id` |
+| `pages/docs/[...slug]/page.tsx` | Catch-all. Must be the last segment |
+| `pages/_layout.tsx` | Wraps every route in that directory and below |
+| `pages/api/riffs/route.ts` | API route at `/api/riffs` |
+| `pages/live/ws.ts` | WebSocket endpoint at `/live` |
+| `pages/anything.tsx` | A route at `/anything`, classified by its exports |
+
+Export conventions, which are what actually decide the route's kind:
+
+```ts
+export default function Page() {}          // an HTML page
+export const GET = async (ctx) => {}       // an API route
+export const POST = async (ctx) => {}      // one per method: GET POST PUT PATCH DELETE HEAD OPTIONS
+export const title = "Join · Riffline";    // page metadata
+```
+
+A file exporting both a default and a method handler serves both, and the request decides which. See [export-based routing](export-based-routing.mdx).
+
+Programmatic surface, from `@fast/core`:
+
+```ts
+matchRoute, registerRoutes, scanPages, scanRouteHandlers, generateRouteConfig
+type RouteConfig, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
+```
+
+## Why
+
+Two things are unusual here, and both were deliberate choices.
+
+**Filenames are free.** In most file-router frameworks the filename is a keyword: you must call it `page.tsx`, and the directory carries the URL. That produces a project where forty files share four names and your editor's tab bar is useless. Fast keeps `page.tsx` working, because the convention is familiar and directory nesting is genuinely how you express `/riff/[id]`, but it does not require it. `pages/explore.tsx` is a route at `/explore`, and the file is called what the feature is called.
+
+**Exports classify, not filenames.** Once filenames are free, something else has to say what a file is, and the exports already do. A default export is a page. A `GET` is an API route. Both is both. That removes the `page.tsx` / `route.ts` pairing that otherwise forces two files to describe one URL.
+
+The scanner enforces the rules that keep this unambiguous. Two files contributing the same export for the same path is a `RouteTableError` at build time rather than a last-writer-wins surprise. A `.server.ts` file under `pages/` is also an error, because a server-only module cannot be a route.
+
+## How to use
 
 ```
 pages/
-  page.tsx              →  / (Home)
-  dashboard/
-    page.tsx            →  /dashboard
-    users/
-      [id]/
-        page.tsx        →  /dashboard/users/:id
+  _layout.tsx           wraps everything
+  page.tsx              /
+  explore.tsx           /explore
+  hashtags.tsx          /hashtags        (page and API in one file)
+  riff/[id]/page.tsx    /riff/:id
+  api/
+    riffs/route.ts      /api/riffs
+  live/ws.ts            /live            (WebSocket)
 ```
 
-- **`page.tsx`**: Defines the UI for a route.
-- **`[param]`**: Defines a dynamic route parameter.
-- **`layout.tsx`**: Defines a layout that wraps pages in that directory and its subdirectories.
-
-## Fast.url
-
-The `Fast.url` object is a reactive singleton that represents the current state of the browser's URL.
-
-```ts
-import { Fast } from 'fast';
-
-// Reactive properties
-Fast.url.pathname   // e.g., "/users/123"
-Fast.url.params     // e.g., { id: "123" }
-Fast.url.query      // e.g., { search: "query" }
-Fast.url.href       // Full URL string
-```
-
-### Navigation
-
-To navigate, simply update `Fast.url.href`:
-
-```ts
-Fast.url.href.value = '/dashboard';
-```
-
-Because `Fast.url` is reactive, any component or `query()` that depends on the URL will update automatically when the user navigates.
-
-## Native `<a>` Tags
-
-Fast intercepts clicks on native `<a>` tags to perform single-page navigation without a full reload.
+Read dynamic segments from the url store:
 
 ```tsx
-<a href="/about">About Us</a>
+import { url } from "@fast/core";
+
+export default function RiffPage() {
+  const riff = query(() => fetch(`/api/riffs/${url.params.id}`).then((r) => r.json()), {
+    key: "riff",
+  });
+  ...
+}
 ```
 
-You can enhance links with special props:
-- `prefetch`: Automatically preloads the route's JS and data on hover.
-- `match="exact"`: Controls how active styling is applied.
+In an API route the params arrive in the handler context instead:
+
+```ts
+export async function GET({ params }: RouteHandlerContext) {
+  return json(await findRiff(db, Number(params.id)));
+}
+```
+
+## Compared with
+
+| | Fast | Next.js (App Router) | Astro | TanStack Start |
+|---|---|---|---|---|
+| Route source | `pages/` directory | `app/` directory | `src/pages/` | `routes/` directory |
+| Filename | Free, or `page.tsx` | Fixed: `page.tsx`, `route.ts`, `layout.tsx` | Free: `about.astro` is `/about` | Free, encoded in the name: `posts.$postId.tsx` |
+| Page vs API | Decided by exports | Decided by filename (`page` vs `route`) | Decided by file type (`.astro` vs `.ts`) | Decided by directory and exports |
+| Both from one file | Yes | No | No | No |
+| Dynamic segment | `[id]` | `[id]` | `[id]` | `$id` |
+| Catch-all | `[...slug]` | `[...slug]` | `[...slug]` | `$` |
+| Typed params | No | No | No | Yes, fully |
+
+Astro's flat naming is the closest to Fast's: `src/pages/about.astro` serves `/about` with no ceremony, and nesting is optional. The difference is that Astro decides page-versus-endpoint by file type, so a page and its API cannot share a file.
+
+TanStack Start is the one to beat on type safety. Its routes carry typed params and typed search params, validated per route, so `params.postId` is a known type and a typo is a compile error. Fast's `url.params` is `Record<string, string>` and a typo is `undefined` at runtime. That is a genuine gap.
+
+Next's fixed filenames are the thing export-based routing was built to avoid, though they buy something real: you can tell what a file is without opening it, and `layout.tsx` next to `page.tsx` is unambiguous. Fast trades that for free filenames plus a build-time check.
+
+## Examples
+
+A page and its API in one file, which is the case the design exists for:
+
+```tsx
+// pages/hashtags.tsx
+export const title = "Hashtags";
+
+export default function HashtagsPage() {
+  const tags = query(() => fetch("/hashtags").then((r) => r.json()), { key: "hashtags" });
+  return <For each={compute(() => tags.data.value ?? [])}>{(t) => <TagRow tag={t} />}</For>;
+}
+
+export async function GET() {
+  return json(await listHashtags(db));
+}
+```
+
+A browser navigating to `/hashtags` gets the page. `fetch("/hashtags")` from that same page gets JSON. `PUT /hashtags` gets a 405 with an `Allow` header, because no `PUT` is exported.
+
+Nested dynamic routes:
+
+```
+pages/u/[handle]/page.tsx          /u/:handle
+pages/u/[handle]/riffs/page.tsx    /u/:handle/riffs
+pages/riff/[id]/page.tsx           /riff/:id
+```
+
+A catch-all for docs:
+
+```tsx
+// pages/docs/[...slug]/page.tsx
+export default function DocsPage() {
+  const path = url.params.slug;   // "getting-started/installation"
+  ...
+}
+```
