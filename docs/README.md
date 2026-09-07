@@ -11,7 +11,7 @@ Every reference page follows the same five sections:
 ## Start here
 
 - [Introduction](introduction.mdx)
-- [Installation](getting-started/installation.mdx) and [a minimal app](getting-started/minimal-app.mdx)
+- [Get started](getting-started/index.mdx): scaffold, run and break a project, with verified commands
 - [The reactivity model](concepts/reactivity-model.mdx), which the rest assumes
 - [The server/client boundary](concepts/server-client-boundary.mdx)
 
@@ -49,5 +49,6 @@ Recorded here rather than left for you to discover:
 - No streaming, and no progressive enhancement for forms.
 - ISR invalidation is TTL-only.
 - `fast start` does not check that the build is current.
+- `@fast/*` are unpublished, so a project only installs inside this monorepo.
 - Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
 - `detectRenderMode` is exported and never called.

@@ -1,30 +1,166 @@
-# Get Started
+# Get started
 
-Everything you need to go from zero to a running Fast app — with **Fast Studio**, the
-built-in development dashboard — in a couple of minutes.
+Scaffold a project, run it, and change something. Every command here was run against this repo, and the output shown is what it printed.
 
-This section has three short steps:
+## Before you start: Fast is not on npm yet
 
-1. **[Installation](./installation.mdx)** — install Bun, scaffold a project, and start the dev server.
-2. **[Your First App](./minimal-app.mdx)** — understand the file-based page and the run-once model.
-3. **[Open Fast Studio](./studio.mdx)** — explore your routes, logs, reactivity graph, and database.
+`@fast/core`, `@fast/cli` and `@fast/compiler` are unpublished. `bun install` outside this repository fails with a 404, and no amount of configuration fixes that.
 
-## TL;DR
+So a new project has to live inside this monorepo, under `apps/`, where `workspace:*` resolves. That is the only working path today, and it is a real constraint rather than a preference.
 
 ```bash
-# 1. Scaffold and install
-bun create fast my-app
-cd my-app
+cd ~/projects/agentic-playground/pulse-v1
+```
+
+## Scaffold
+
+```bash
+cd apps
+bun ../packages/create-fast/index.ts playground --yes --tailwind --db --no-git --no-install
+```
+
+| Flag | Effect |
+|---|---|
+| `--yes` | Accept defaults, no prompts |
+| `--tailwind` / `--no-tailwind` | Tailwind 4 plus a small UI kit (`Button`, `Card`, `Input`) |
+| `--db` / `--no-db` | SQLite, a `todos` table, a seed script |
+| `--git` / `--no-git` | Initialise a repository |
+| `--install` / `--no-install` | Run the install for you |
+
+Omit a flag and it prompts. `--no-install` is right here because the install has to run from the repo root, not from the app.
+
+What you get:
+
+```
+apps/playground/
+  package.json
+  tsconfig.json
+  .env.example
+  db/
+    index.ts
+    seed.ts
+    migrations/0001_init.sql
+    migrations/0001_init.down.sql
+  pages/
+    _layout.tsx
+    page.tsx
+    about/page.tsx
+    global.css
+    _ui/{button,card,input}.tsx
+```
+
+## Install and migrate
+
+Install from the repository root so Bun resolves the workspace:
+
+```bash
+cd ~/projects/agentic-playground/pulse-v1
 bun install
-
-# 2. Run it
-bun fast dev
 ```
 
-```text
-🌍 Server active at http://localhost:3000
-🎨 Studio active at http://localhost:3000/__studio
+Then create the table:
+
+```bash
+cd apps/playground
+bun ../../packages/cli/src/index.ts db:migrate
+# ✓ Applied: 0001_init.sql
 ```
 
-Open **http://localhost:3000** for your app and **http://localhost:3000/__studio** for
-Fast Studio. That's it — no extra setup, no second process.
+`bun ../../packages/cli/src/index.ts` is the CLI. Once you have `fast` on your PATH you can type `fast db:migrate` instead, and the rest of this page writes it the short way.
+
+## Run it
+
+```bash
+fast dev --port 3999
+```
+
+Three things to check, and all three answer 200:
+
+```bash
+curl -s -H 'Sec-Fetch-Dest: document' localhost:3999/ | grep '<title>'   # <title>Fast App</title>
+curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/about            # 200
+curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/__studio         # 200
+```
+
+`/__studio` is the database browser, served alongside the app in development.
+
+## Things worth trying
+
+**Fine-grained updates.** Add a counter to `pages/page.tsx` and watch the component body log once, no matter how many times you click:
+
+```tsx
+import { state } from "@fast/core";
+
+export default function HomePage() {
+  const count = state(0);
+  console.log("body ran");                      // once, ever
+  return <button onClick={() => count.value++}>Clicked {count.value} times</button>;
+}
+```
+
+**A page and an API from one file.** Add a `GET` to the same file and both work at `/`:
+
+```tsx
+export default function HomePage() { ... }
+
+export async function GET() {
+  return Response.json({ ok: true });
+}
+```
+
+```bash
+curl -H 'Sec-Fetch-Dest: document' localhost:3999/   # HTML
+curl -H 'Accept: application/json' localhost:3999/   # {"ok":true}
+curl -X PUT -i localhost:3999/                       # 405, with an Allow header
+```
+
+**A new route with no config.** Create `pages/explore.tsx` with a default export and it serves at `/explore`. The filename is the route; there is no `page.tsx` requirement.
+
+**The server-only boundary.** Put a database import in a page and watch the build refuse it:
+
+```bash
+fast build
+# 🔒 Client bundle audit passed     ← before
+# ...audit failure naming the module   ← after you import db/index.ts from a page
+```
+
+Move the import into `pages/api/todos/route.ts` and the audit passes again.
+
+**Hydration and the query key.** Add a `query()` without a `key`, then with one, and compare:
+
+```tsx
+const todos = query(() => fetch("/api/todos").then((r) => r.json()));              // drifts
+const todos = query(() => fetch("/api/todos").then((r) => r.json()), { key: "todos" }); // stable
+```
+
+Without the key the client's first render differs from the server's, hydration ids shift, and the layout's handlers stop working. This is the single most common way to break a Fast page, and it is worth breaking on purpose once so you recognise the symptom. See [modes and hydration](../rendering/modes-and-hydration.mdx).
+
+## Build and serve
+
+```bash
+fast build
+# ✅ Build complete in 144ms!
+# 🔒 Client bundle audit passed
+fast start
+```
+
+`fast start` does not check that the build is current, so it will happily serve a stale `dist`. Keep them adjacent:
+
+```json
+{ "scripts": { "start": "fast build && fast start" } }
+```
+
+## Clean up
+
+```bash
+cd ~/projects/agentic-playground/pulse-v1
+rm -r apps/playground
+bun install
+```
+
+## Where to go next
+
+- [The reactivity model](../concepts/reactivity-model.mdx), which everything else assumes
+- [The server/client boundary](../concepts/server-client-boundary.mdx), which is what the bundle audit enforces
+- [Routing](../routing/introduction.mdx) and [export-based routing](../routing/export-based-routing.mdx)
+- [Reference index](../README.md)

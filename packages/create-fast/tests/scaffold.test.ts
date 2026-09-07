@@ -237,6 +237,47 @@ describe("create-fast — fast dev serves the scaffold", () => {
 // the generated package.json depended on "fast", which is an unrelated package
 // on the public registry.
 // ---------------------------------------------------------------------------
+describe("create-fast — the generated manifest is installable", () => {
+  // The other tests symlink @fast/* into node_modules by hand and never run
+  // `bun install`, so they cannot see a manifest that resolves to nothing.
+  // These assert on the manifest itself.
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-manifest-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("declares each @fast package exactly once", async () => {
+    await runScaffold(dir, "app");
+    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    const deps = Object.keys(pkg.dependencies ?? {});
+    const devDeps = Object.keys(pkg.devDependencies ?? {});
+    const both = deps.filter((name) => devDeps.includes(name));
+    expect(both).toEqual([]);
+  });
+
+  it("does not leave a @fast package in devDependencies", async () => {
+    // index.ts moves @fast/cli into dependencies as workspace:*, but the base
+    // template also lists it in devDependencies as "latest". Left there, the
+    // install hits the registry, 404s on an unpublished package, and fails
+    // before a single file is fetched.
+    await runScaffold(dir, "app");
+    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    const strays = Object.keys(pkg.devDependencies ?? {}).filter((n) => n.startsWith("@fast/"));
+    expect(strays).toEqual([]);
+  });
+
+  it("pins every @fast dependency to the workspace", async () => {
+    await runScaffold(dir, "app", ["--no-git", "--no-install", "--tailwind", "--db"]);
+    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    for (const [name, range] of Object.entries(pkg.dependencies ?? {})) {
+      if (name.startsWith("@fast/")) expect(range).toBe("workspace:*");
+    }
+  });
+});
+
 describe("template integrity", () => {
   const templatesDir = join(import.meta.dir, "..", "templates");
 

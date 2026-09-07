@@ -116,6 +116,13 @@ try {
   pkg.dependencies["@fast/compiler"] = "workspace:*";
   pkg.dependencies["@fast/cli"] = "workspace:*";
   delete pkg.dependencies.fast;
+  // The base template lists @fast/cli under devDependencies as "latest". Left
+  // there it is declared twice, and the "latest" copy sends the install to the
+  // registry for a package that is not published, which fails the whole install
+  // before any file is fetched. Dependencies is the copy that wins.
+  for (const name of Object.keys(pkg.devDependencies ?? {})) {
+    if (name.startsWith("@fast/")) delete pkg.devDependencies[name];
+  }
   pkg.scripts = { ...pkg.scripts, dev: "fast dev", build: "fast build", start: "fast start" };
 
   if (useTailwind) {
