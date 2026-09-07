@@ -17,6 +17,7 @@ import {
   encode as encodeHmr,
   type HmrMessage,
   messageForChange,
+  shouldIgnore as shouldIgnoreChange,
   styleTag as hmrStyleTag,
 } from "./hmr";
 import { resolveSourceFile } from "./resolve-source";
@@ -2238,12 +2239,21 @@ ${prodCssLinks}    <style>
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
     if (isDev) {
       watch(pagesDir, { recursive: true }, (event, filename) => {
-        if (filename) {
+        // An editor's temp or backup file is not a source edit, and letting one
+        // through means its non-stylesheet name queues a reload that supersedes
+        // the real .css change arriving right behind it.
+        if (filename && !shouldIgnoreChange(filename)) {
           const message = messageForChange(filename);
           console.log(
             kleur.yellow(`[hmr] ${event}: ${filename}`) +
               (message.kind === "css" ? kleur.dim(" (style swap, no reload)") : ""),
           );
+          // Tailwind output is memoised per stylesheet and is derived from the
+          // class names in every scanned file, so any source edit can change it.
+          // Without this the server keeps serving the CSS it built at boot: the
+          // edit you just made never arrives, and neither does a style for a
+          // class you just wrote.
+          cssCache.clear();
           // A stylesheet cannot change a route or a rendered page, so leave the
           // route table and the render caches alone for one.
           if (message.kind === "reload") {
@@ -2257,7 +2267,7 @@ ${prodCssLinks}    <style>
 
       // Watch framework core source — trigger reload on core changes
       watch(coreSrcDir, { recursive: true }, (event, filename) => {
-        if (filename) {
+        if (filename && !shouldIgnoreChange(filename)) {
           console.log(kleur.yellow(`[hmr] core: ${event}: ${filename}`));
           scheduleHmr({ kind: "reload" });
         }

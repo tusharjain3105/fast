@@ -9,6 +9,34 @@
 // Anything that is not a stylesheet still reloads. Real module replacement
 // needs an instance registry the framework does not have yet.
 
+/**
+ * Files an editor writes beside the one you saved.
+ *
+ * Saving is often not a single write. Editors write a sidecar and rename it
+ * over the target, or leave a backup behind, and the watcher reports those
+ * names too. A name that is not a stylesheet asks for a full reload, and that
+ * reload then wins the debounce over the real stylesheet change arriving a
+ * millisecond later, so every style edit reloaded the page for anyone whose
+ * editor saves that way.
+ */
+const IGNORED = [
+  /~$/, // backup copy
+  /\.tmp[0-9]*$/i, // atomic save target
+  /\.sw[a-z]$/i, // vim swap
+  /^\.#/, // emacs lock
+  /^#.*#$/, // emacs autosave
+  /___jb_(tmp|old)___$/, // JetBrains
+  /^4913$/, // vim's writability probe
+  /^\.DS_Store$/,
+];
+
+/** True when a change to `filename` is an editor artefact, not a source edit. */
+export function shouldIgnore(filename: string): boolean {
+  // The basename decides: a directory called "tmp" holds real source.
+  const base = filename.split("/").pop() ?? filename;
+  return IGNORED.some((pattern) => pattern.test(base));
+}
+
 export type HmrMessage = { kind: "reload" } | { kind: "css"; href: string };
 
 /** Decides what a change to `filename` requires of the browser. */

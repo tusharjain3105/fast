@@ -13,6 +13,11 @@ Status: not built. This records the problem, why the current answer is a full re
 
 The stylesheet path is a genuine hot update: the DOM is untouched, no navigation happens, and every `state()` and `store()` keeps its value. Verified in a browser: zero navigations, in-page state survives.
 
+Two things had to be right for that to hold, and neither was obvious:
+
+- **Editor sidecar files are ignored.** Saving is often not one write. Editors write a temp file and rename it over the target, or leave a `~` backup. The watcher reports those names too, and a name that is not a stylesheet asks for a reload, which then wins the debounce over the real `.css` change arriving a millisecond behind it. Every style edit reloaded the page for anyone whose editor saves that way.
+- **The Tailwind cache is cleared on any source edit.** `processCSS` memoises its output per stylesheet, and nothing invalidated it. The server kept serving the CSS it built at boot, so a stylesheet edit never arrived and a newly written utility class never got a rule. This predates hot updates: it was equally broken behind the old full reload, and the only cure was restarting the dev server.
+
 Everything else is a full page reload, and that is what produces the two complaints:
 
 - **Flicker.** The document is torn down, the HTML refetched, reparsed and repainted. Vite and Next swap a module and leave the DOM alone, so there is nothing to repaint.

@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { clientScript, encode, messageForChange, styleTag } from "../src/hmr";
+import { clientScript, encode, messageForChange, shouldIgnore, styleTag } from "../src/hmr";
 
 describe("messageForChange", () => {
   it("asks for a css swap when a stylesheet changes", () => {
@@ -91,5 +91,49 @@ describe("clientScript", () => {
     // restarting dev server flickered repeatedly. Reconnect instead, and reload
     // once only after the socket is actually back.
     expect(script).not.toMatch(/onclose[\s\S]{0,200}location\.reload\(\)/);
+  });
+});
+
+describe("shouldIgnore", () => {
+  // Editors do not simply write the file. Many write a sidecar next to it and
+  // rename, or leave a backup behind. The watcher sees those names too, and a
+  // name that is not a stylesheet asks for a full reload, which then wins the
+  // debounce over the real stylesheet change that arrives a millisecond later.
+  // Observed against apps/temp:
+  //   [hmr] rename: global.css.tmp12345  -> reload
+  //   [hmr] rename: global.css           -> css swap, already superseded
+  it("ignores an atomic-save temp file", () => {
+    expect(shouldIgnore("global.css.tmp12345")).toBe(true);
+    expect(shouldIgnore("page.tsx.tmp")).toBe(true);
+  });
+
+  it("ignores editor backups and swap files", () => {
+    expect(shouldIgnore("global.css~")).toBe(true);
+    expect(shouldIgnore(".global.css.swp")).toBe(true);
+    expect(shouldIgnore(".page.tsx.swx")).toBe(true);
+    expect(shouldIgnore("#page.tsx#")).toBe(true);
+    expect(shouldIgnore(".#page.tsx")).toBe(true);
+  });
+
+  it("ignores JetBrains sidecars", () => {
+    expect(shouldIgnore("global.css___jb_tmp___")).toBe(true);
+    expect(shouldIgnore("global.css___jb_old___")).toBe(true);
+  });
+
+  it("ignores vim's numeric probe file and .DS_Store", () => {
+    expect(shouldIgnore("4913")).toBe(true);
+    expect(shouldIgnore(".DS_Store")).toBe(true);
+  });
+
+  it("does not ignore real source files", () => {
+    expect(shouldIgnore("global.css")).toBe(false);
+    expect(shouldIgnore("page.tsx")).toBe(false);
+    expect(shouldIgnore("_ui/card.tsx")).toBe(false);
+    expect(shouldIgnore("nested/dir/route.ts")).toBe(false);
+  });
+
+  it("judges the basename, not the directory", () => {
+    expect(shouldIgnore("_ui/global.css.tmp99")).toBe(true);
+    expect(shouldIgnore("tmp/page.tsx")).toBe(false);
   });
 });
