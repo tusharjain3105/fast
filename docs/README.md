@@ -28,6 +28,7 @@ Every reference page follows the same five sections:
 | Real-time | [channel, live and sse](realtime/realtime.mdx) |
 | Server | [API routes, context and cookies](server/context-and-api-routes.mdx) |
 | Data | [database](data/database.mdx), [auth and session](data/auth-and-session.mdx), [cache](data/cache.mdx) |
+| Design notes | [real HMR](design/hmr.mdx) |
 | Tooling | [CLI, compiler and Studio](tooling/cli-and-compiler.mdx), [Studio overview](studio/overview.mdx) |
 
 ## Comparison
@@ -49,6 +50,7 @@ Recorded here rather than left for you to discover:
 - No streaming, and no progressive enhancement for forms.
 - ISR invalidation is TTL-only.
 - `fast start` does not check that the build is current.
+- `fast dev` hot-swaps stylesheets but full-reloads for any other change, so component state is lost. See [design/hmr](design/hmr.mdx).
 - `@fast/*` are unpublished, so a project only installs inside this monorepo.
 - Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
 - `detectRenderMode` is exported and never called.

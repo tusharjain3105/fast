@@ -1,0 +1,64 @@
+# Design note: real hot module replacement
+
+Status: not built. This records the problem, why the current answer is a full reload, and what building the real thing costs.
+
+## What exists today
+
+`fast dev` watches the project and sends one of two messages over `/__fast_hmr`:
+
+| Change | Message | Browser does |
+|---|---|---|
+| `*.css` | `css:<path>` | Refetches that stylesheet and replaces the `<style>` element's text |
+| Anything else | `reload` | `location.reload()` |
+
+The stylesheet path is a genuine hot update: the DOM is untouched, no navigation happens, and every `state()` and `store()` keeps its value. Verified in a browser: zero navigations, in-page state survives.
+
+Everything else is a full page reload, and that is what produces the two complaints:
+
+- **Flicker.** The document is torn down, the HTML refetched, reparsed and repainted. Vite and Next swap a module and leave the DOM alone, so there is nothing to repaint.
+- **State resets.** Every signal is destroyed with the document and rebuilt from its initial value. What you see afterwards is the server-rendered starting state, which reads as "reset to the previous one".
+
+Calling the endpoint `__fast_hmr` and the log prefix `[hmr]` oversells it. The startup banner is accurate: it says "Live reload".
+
+## Why this is harder in Fast than in React
+
+React's Fast Refresh works because React already re-runs component functions. A module swap replaces the function, React re-renders, and the reconciler keeps hook state keyed by position. The framework's normal operation is the update mechanism.
+
+Fast has no such mechanism. A component executes **once**, at mount. It builds DOM nodes and binds them to signals, and then the function is finished forever. There is no re-render to piggyback on, so replacing the module changes nothing that is already on screen.
+
+Real HMR here means doing by hand what re-rendering does for free:
+
+1. **Know what is mounted.** The framework keeps no registry mapping a component function to the DOM subtrees it produced. Without one there is nothing to find and replace.
+2. **Rebuild the affected subtrees.** Tear down each instance's nodes, run the new component, insert the result in the same position, and dispose the old bindings so they stop writing to detached nodes.
+3. **Carry state across.** The new instance calls `state(0)` again, which produces a fresh signal at the initial value. Preserving the live value means matching old signals to new ones and copying across, and the matching has to be positional (creation order within the component), because signals have no stable identity.
+4. **Decide when not to try.** If the edit changed how many `state()` calls a component makes, or reordered them, positional matching silently pairs the wrong values. That is worse than a reload, because the page looks fine and is wrong. React solves this with a heuristic and bails to a full reload when the signature changes; Fast would need the same.
+5. **Propagate correctly.** Editing a module that others import has to invalidate the importers too, which means the dev server tracking the import graph it currently does not track.
+
+Point 4 is the reason the cheap version of this feature is a bad idea. Serialising every signal to `sessionStorage` and restoring after a reload sounds like it fixes state loss, and it does, right up until the restored value no longer matches the edited component and you spend an hour debugging your own tooling.
+
+## What it would take
+
+Roughly, in order:
+
+- An instance registry in `@fast/core`: component function to mounted instances, each recording its root nodes, its owner scope, and the signals created during its run in creation order. Dev-only, behind a flag, so production ships none of it.
+- A compiler pass emitting a stable id per component and a signature derived from its `state()` and `store()` call sites, so a changed signature can force a reload.
+- A dev-server import graph, so a change to `lib/format.ts` invalidates the components that import it.
+- A client runtime that accepts `update:<moduleId>`, re-imports the module, finds instances, and swaps them with state carried across when the signature matches.
+- A test suite that asserts the hard cases rather than the happy one: a changed signature falls back to reload, a reordered `state()` call falls back, an edit to a shared module updates every importer, and an errored module leaves the previous version running rather than blanking the page.
+
+`solid-refresh` is the closest prior art and solves the same shape of problem for the same reason, and it is worth reading before starting rather than after.
+
+## Interim guidance
+
+Style work is already hot. For component work, the reload is what you get, and the honest mitigation is to keep the state you are iterating on in the URL rather than in a signal, since the url store survives a reload:
+
+```tsx
+// survives a dev reload
+<a href="/explore?tab=hot">Hot</a>
+const tab = compute(() => url.query.tab ?? "all");
+
+// does not
+const tab = state("all");
+```
+
+That is a workaround, not a design principle, and it should stop being necessary.

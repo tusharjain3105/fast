@@ -12,6 +12,13 @@ import {
   readAuditAllowList,
 } from "./bundle-audit";
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
+import {
+  clientScript as hmrClientScript,
+  encode as encodeHmr,
+  type HmrMessage,
+  messageForChange,
+  styleTag as hmrStyleTag,
+} from "./hmr";
 import { resolveSourceFile } from "./resolve-source";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
@@ -716,11 +723,12 @@ export default function Page() {
 
     const wsClients = new Set<import("bun").ServerWebSocket<WsData>>();
 
-    function broadcastReload() {
+    function broadcastHmr(message: HmrMessage) {
+      const payload = encodeHmr(message);
       for (const ws of wsClients) {
         if ("isHMR" in ws.data) {
           try {
-            ws.send("reload");
+            ws.send(payload);
           } catch {
             /* client disconnected */
           }
@@ -728,30 +736,24 @@ export default function Page() {
       }
     }
 
-    // Debounce file change events (OS can fire multiple for a single save)
+    // Debounce file change events (OS can fire multiple for a single save).
+    // A reload supersedes a queued css swap: if both a stylesheet and a module
+    // changed in the same window, only the reload is correct.
     let reloadTimer: ReturnType<typeof setTimeout> | null = null;
-    function scheduleReload() {
+    let pending: HmrMessage | null = null;
+    function scheduleHmr(message: HmrMessage) {
+      pending = pending?.kind === "reload" ? pending : message;
       if (reloadTimer) clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
-        broadcastReload();
+        if (pending !== null) broadcastHmr(pending);
+        pending = null;
         reloadTimer = null;
       }, 100);
     }
 
     // Inline script injected into every HTML response
     const LIVE_RELOAD_SCRIPT = isDev
-      ? `<script>
-(function(){
-  const ws = new WebSocket("ws://" + location.host + "${HMR_PATH}");
-  ws.onmessage = function(e) {
-    if (e.data === "reload") location.reload();
-  };
-  ws.onclose = function() {
-    console.log("[fast] live reload disconnected, retrying...");
-    setTimeout(function() { location.reload(); }, 1000);
-  };
-})();
-</script>
+      ? `${hmrClientScript(HMR_PATH)}
 ${ERROR_OVERLAY_SCRIPT}`
       : "";
 
@@ -2015,13 +2017,18 @@ export default undefined;
             let prodCssLinks = "";
 
             if (isDev) {
-              const stylePromises = Array.from(collectedStyles).map((path) =>
-                processCSS(path, projectPath),
+              const stylePaths = Array.from(collectedStyles);
+              const contents = await Promise.all(
+                stylePaths.map((path) => processCSS(path, projectPath)),
               );
-              const contents = await Promise.all(stylePromises);
               ssrStyles = contents
+                .map((css: string, i: number) => {
+                  if (!css) return "";
+                  // Relative to the project so the client can refetch it by URL.
+                  const href = relative(projectPath, stylePaths[i] as string);
+                  return hmrStyleTag(href, css);
+                })
                 .filter(Boolean)
-                .map((css: string) => `<style data-ssr-style>${css}</style>`)
                 .join("\n");
             } else {
               // In production, inject <link> tags for CSS chunks built by 'fast build'
@@ -2232,12 +2239,19 @@ ${prodCssLinks}    <style>
     if (isDev) {
       watch(pagesDir, { recursive: true }, (event, filename) => {
         if (filename) {
-          console.log(kleur.yellow(`[hmr] ${event}: ${filename}`));
-          routes = scanPages(pagesDir);
-          // Invalidate static-page and ISR caches so edited pages re-render on next request.
-          _staticCache.clear();
-          _clearISRCache();
-          scheduleReload();
+          const message = messageForChange(filename);
+          console.log(
+            kleur.yellow(`[hmr] ${event}: ${filename}`) +
+              (message.kind === "css" ? kleur.dim(" (style swap, no reload)") : ""),
+          );
+          // A stylesheet cannot change a route or a rendered page, so leave the
+          // route table and the render caches alone for one.
+          if (message.kind === "reload") {
+            routes = scanPages(pagesDir);
+            _staticCache.clear();
+            _clearISRCache();
+          }
+          scheduleHmr(message);
         }
       });
 
@@ -2245,7 +2259,7 @@ ${prodCssLinks}    <style>
       watch(coreSrcDir, { recursive: true }, (event, filename) => {
         if (filename) {
           console.log(kleur.yellow(`[hmr] core: ${event}: ${filename}`));
-          scheduleReload();
+          scheduleHmr({ kind: "reload" });
         }
       });
     }
