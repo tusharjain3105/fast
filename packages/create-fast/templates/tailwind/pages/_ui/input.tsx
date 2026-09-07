@@ -1,8 +1,8 @@
 // A shadcn-inspired Input.
 export function Input(props: {
-  value?: unknown;
+  value?: JSX.MaybeReactive<string | number>;
   placeholder?: string;
-  type?: string;
+  type?: "text" | "email" | "password" | "search" | "tel" | "url" | "number";
   className?: string;
   onInput?: (e: Event) => void;
 }): Node {

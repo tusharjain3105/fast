@@ -278,6 +278,36 @@ describe("create-fast — the generated manifest is installable", () => {
   });
 });
 
+describe("create-fast — the scaffold type-checks", () => {
+  // The tailwind UI kit typed its components as `children?: Node`, which rejects
+  // `<Button>Save</Button>` even though that is exactly how the generated
+  // page.tsx calls it. Nothing caught it: no test ran tsc over a scaffold, so a
+  // fresh project failed `bun run check` on its first commit.
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-tsc-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("emits no type errors with the tailwind and db overlays", async () => {
+    await runScaffold(dir, "app", ["--no-git", "--no-install", "--tailwind", "--db"]);
+    const appDir = join(dir, "app");
+    linkWorkspacePackages(appDir);
+
+    const proc = Bun.spawn(
+      ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],
+      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    const out = await new Response(proc.stdout).text();
+    const err = await new Response(proc.stderr).text();
+    await proc.exited;
+    const errors = `${out}${err}`.split("\n").filter((line) => line.includes("error TS"));
+    expect(errors).toEqual([]);
+  }, 60_000);
+});
+
 describe("template integrity", () => {
   const templatesDir = join(import.meta.dir, "..", "templates");
 

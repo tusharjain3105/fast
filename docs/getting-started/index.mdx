@@ -16,7 +16,7 @@ cd ~/projects/agentic-playground/pulse-v1
 
 ```bash
 cd apps
-bun ../packages/create-fast/index.ts playground --yes --tailwind --db --no-git --no-install
+bunx create-fast playground --yes --tailwind --db --no-git --no-install
 ```
 
 | Flag | Effect |
@@ -58,20 +58,33 @@ cd ~/projects/agentic-playground/pulse-v1
 bun install
 ```
 
+`bun install` links the `fast` binary into `node_modules/.bin`, at the root and in every app. Three ways to reach it:
+
+```bash
+bun run dev            # the app's own scripts already say "fast dev"
+bunx fast db:migrate   # any command, from an app directory
+./node_modules/.bin/fast db:migrate
+```
+
+`bun run` and `bunx` both put `node_modules/.bin` on PATH, so plain `fast` works inside them. A bare `fast` in your shell does not, until you link it globally:
+
+```bash
+cd packages/cli && bun link      # then `fast` works anywhere
+```
+
 Then create the table:
 
 ```bash
 cd apps/playground
-bun ../../packages/cli/src/index.ts db:migrate
+bunx fast db:migrate
 # ✓ Applied: 0001_init.sql
 ```
-
-`bun ../../packages/cli/src/index.ts` is the CLI. Once you have `fast` on your PATH you can type `fast db:migrate` instead, and the rest of this page writes it the short way.
 
 ## Run it
 
 ```bash
-fast dev --port 3999
+bun run dev -- --port 3999
+# or: bunx fast dev --port 3999
 ```
 
 Three things to check, and all three answer 200:
