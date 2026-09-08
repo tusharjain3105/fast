@@ -36,7 +36,7 @@
       "Step 5: Assert the graph is rebuilt when a new import is added to a file, so a freshly created edge is followed on the next change",
       "Step 6: Assert an edit to a .server.ts module reloads rather than attempting a client-side swap"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
