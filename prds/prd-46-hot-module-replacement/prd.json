@@ -49,7 +49,7 @@
       "Step 5: Assert a sibling component that was not edited keeps its own DOM nodes, verified by identity rather than by markup equality",
       "Step 6: Assert the swap works for a component rendering multiple sibling roots, not only a single wrapping element"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -62,7 +62,7 @@
       "Step 5: Assert each bail-out logs one console line naming the reason, so a developer is never left guessing why the page reloaded",
       "Step 6: Assert an update for a component id with no live instances is a no-op rather than an error"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",

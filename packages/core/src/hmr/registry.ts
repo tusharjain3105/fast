@@ -19,6 +19,15 @@ export interface Instance {
   /** Component id, supplied by the compiler as `__fastId`. */
   readonly id: string;
   /**
+   * The state signature this instance was built from, or null when the
+   * compiler marked the component unswappable.
+   *
+   * Kept per instance rather than looked up from the current module, because
+   * after an edit the module already holds the new signature and the question
+   * is what the mounted copy was built with.
+   */
+  readonly signature: string | null;
+  /**
    * Signals created during this component's single run, in creation order.
    *
    * Order is the whole matching scheme: a replacement's nth signal receives the
@@ -81,11 +90,15 @@ export function recordSignal(signal: RecordedSignal): void {
  * Nested components each get their own instance: the stack is saved and
  * restored so a child's signals are not attributed to its parent.
  */
-export function withInstance(componentId: string, run: () => Node): Node {
+export function withInstance(
+  componentId: string,
+  run: () => Node,
+  signature: string | null = null,
+): Node {
   if (!enabled || registry === undefined) return run();
 
   const previous = building;
-  const instance: Instance = { id: componentId, signals: [], nodes: [] };
+  const instance: Instance = { id: componentId, signature, signals: [], nodes: [] };
   building = instance;
   let result: Node;
   try {
@@ -128,4 +141,47 @@ export function releaseInstance(node: Node): void {
 /** Reads the compiler-supplied component id from a component function. */
 export function componentId(fn: unknown): string | undefined {
   return (fn as { __fastId?: string } | undefined)?.__fastId;
+}
+
+/** Reads the compiler-supplied state signature. null means never swappable. */
+export function componentSignature(fn: unknown): string | null {
+  return (fn as { __fastSig?: string | null } | undefined)?.__fastSig ?? null;
+}
+
+/** Registers an already-built instance. Used when a swap replaces one. */
+export function adoptInstance(instance: Instance): void {
+  if (!enabled || registry === undefined) return;
+  let set = registry.get(instance.id);
+  if (set === undefined) {
+    set = new Set();
+    registry.set(instance.id, set);
+  }
+  set.add(instance);
+  const first = instance.nodes[0];
+  if (first !== undefined) nodeOwner.set(first, instance);
+}
+
+/** Removes an instance directly, without going through the DOM. */
+export function forgetInstance(instance: Instance): void {
+  registry?.get(instance.id)?.delete(instance);
+}
+
+/** Builds an instance record by running `run` with recording active. */
+export function buildInstance(
+  componentIdValue: string,
+  signature: string | null,
+  run: () => Node,
+): { instance: Instance; result: Node } {
+  const previous = building;
+  const instance: Instance = { id: componentIdValue, signature, signals: [], nodes: [] };
+  building = instance;
+  let result: Node;
+  try {
+    result = run();
+  } finally {
+    building = previous;
+  }
+  if (result.nodeType === 11) instance.nodes.push(...Array.from(result.childNodes));
+  else instance.nodes.push(result);
+  return { instance, result };
 }

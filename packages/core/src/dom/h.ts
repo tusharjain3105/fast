@@ -1,4 +1,4 @@
-import { componentId, withInstance } from "../hmr/registry";
+import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import {
   LIFECYCLE_EVENTS,
@@ -412,7 +412,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     // one call and nothing else in production.
     const id = componentId(tag);
     const invoke = (): Node => tag({ ...(props ?? {}), children: childProp });
-    const result = id === undefined ? invoke() : withInstance(id, invoke);
+    const result = id === undefined ? invoke() : withInstance(id, invoke, componentSignature(tag));
     // Propagate `key` from the call site to the returned node so <For> can
     // retrieve it via _getNodeKey without needing to know the component type.
     if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
