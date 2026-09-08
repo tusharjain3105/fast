@@ -1,0 +1,80 @@
+[
+  {
+    "category": "functional",
+    "description": "The dev-only instance registry records every mounted component instance, its root node boundaries, and the signals it created in creation order; unmounting removes it",
+    "steps": [
+      "Step 1: Write a test that mounts a component creating two state() calls and asserts the registry holds one instance for that component id with two recorded signals in creation order",
+      "Step 2: Assert the recorded signal identities are the same objects the component closed over, not copies, by writing through the registry entry and reading the component's rendered text",
+      "Step 3: Mount the same component twice and assert two independent instances are registered, each with its own signals",
+      "Step 4: Unmount one instance via the existing lifecycle path and assert only that entry is removed and the other still resolves",
+      "Step 5: Assert the registry is never constructed when the dev flag is off, by checking the export is undefined rather than an empty map",
+      "Step 6: Assert an instance records a start and end boundary such that a component returning three sibling nodes can be located and replaced as a unit"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The compiler emits a stable component id and a state signature derived from state()/store() call sites, and emits nothing when the dev flag is off",
+    "steps": [
+      "Step 1: Write a test transforming a component with two state() calls and assert the emitted signature encodes two entries in source order",
+      "Step 2: Edit only a string literal in the component body and assert the signature is unchanged, so a cosmetic edit does not force a reload",
+      "Step 3: Add a third state() call and assert the signature changes; reorder two calls and assert it also changes",
+      "Step 4: Assert the component id is derived from module path plus exported name and is stable across an unrelated edit elsewhere in the file",
+      "Step 5: Transform the same source with the dev flag off and assert the output is byte-identical to the pre-PRD transform, so production emits nothing new",
+      "Step 6: Assert a module exporting two components produces two distinct ids"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The dev server resolves transitive importers, so editing a shared non-component module updates the components that depend on it",
+    "steps": [
+      "Step 1: Write a test building a graph where page.tsx imports lib/format.ts and assert changing lib/format.ts yields page.tsx as an affected module",
+      "Step 2: Add a third level (page.tsx -> lib/a.ts -> lib/b.ts) and assert changing lib/b.ts reaches page.tsx transitively",
+      "Step 3: Assert a cyclic import does not hang the traversal and each module is visited once",
+      "Step 4: Assert a module with no importers yields only itself",
+      "Step 5: Assert the graph is rebuilt when a new import is added to a file, so a freshly created edge is followed on the next change",
+      "Step 6: Assert an edit to a .server.ts module reloads rather than attempting a client-side swap"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "A component edit swaps the mounted instance in place, carrying live signal values across, with no page navigation",
+    "steps": [
+      "Step 1: Write a browser test in apps/temp that increments a counter to 3, edits the component's rendered text, and asserts the new text appears",
+      "Step 2: Assert the counter still reads 3 after the swap, so the signal value was carried and not reinitialised",
+      "Step 3: Assert zero main-frame navigations occurred during the swap",
+      "Step 4: Assert an event handler bound before the edit still fires after it, so rebinding is complete rather than partial",
+      "Step 5: Assert a sibling component that was not edited keeps its own DOM nodes, verified by identity rather than by markup equality",
+      "Step 6: Assert the swap works for a component rendering multiple sibling roots, not only a single wrapping element"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Every case where a positional signal match would be wrong falls back to a full reload, and says why",
+    "steps": [
+      "Step 1: Add a state() call to a mounted component and assert the client reloads rather than swapping, because the signature changed",
+      "Step 2: Reorder two state() calls and assert the same reload, since positional matching would silently pair the wrong values",
+      "Step 3: Remove a component from a module and assert a reload rather than a dangling instance",
+      "Step 4: Make the edited module throw on import and assert the previous version stays mounted and the error overlay appears, rather than the page blanking",
+      "Step 5: Assert each bail-out logs one console line naming the reason, so a developer is never left guessing why the page reloaded",
+      "Step 6: Assert an update for a component id with no live instances is a no-op rather than an error"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Production is untouched: no registry, no ids, no signatures reach a built client bundle, and dev hydration is unaffected",
+    "steps": [
+      "Step 1: Run fast build on apps/riffline and assert the client bundle contains no registry symbol",
+      "Step 2: Assert the built bundle contains no emitted component id or signature string",
+      "Step 3: Record the client bundle size before and after this PRD and assert no meaningful growth",
+      "Step 4: Extend the existing bundle audit so a future regression fails the build rather than being noticed by hand",
+      "Step 5: Assert a dev page with the registry enabled produces the same count of data-fast-ev markers as one with it disabled, so registration does not shift hydration ids",
+      "Step 6: Assert the full existing suite stays green, with no test weakened or skipped to accommodate the change"
+    ],
+    "passes": false
+  }
+]

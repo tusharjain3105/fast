@@ -44,7 +44,11 @@ Progress: **41 / 45 complete** (website PRDs 40–44 pending SPECs)
 | 38 | [prd-38-ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | ✅ Complete |
 | 45 | [prd-45-oxc-migration](./prd-45-oxc-migration/) | Biome → oxc Migration | ✅ Complete |
 
-## In-Progress (0)
+## In-Progress (1)
+
+| # | PRD | Title | Status |
+|---|-----|-------|--------|
+| 46 | [prd-46-hot-module-replacement](./prd-46-hot-module-replacement/) | Hot Module Replacement | 📝 Awaiting approval |
 
 ## Pending (0)
 
