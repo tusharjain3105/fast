@@ -1,3 +1,4 @@
+import { componentId, withInstance } from "../hmr/registry";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import {
   LIFECYCLE_EVENTS,
@@ -406,7 +407,12 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     // Pass children as part of props. Flatten to a single value if exactly one.
     const flat = (children as unknown[]).flat(Infinity) as Child[];
     const childProp = flat.length === 1 ? flat[0] : flat;
-    const result = tag({ ...(props ?? {}), children: childProp });
+    // Dev-only (PRD-46): record the instance so hot replacement can find it.
+    // withInstance is the identity function when the flag is off, so this costs
+    // one call and nothing else in production.
+    const id = componentId(tag);
+    const invoke = (): Node => tag({ ...(props ?? {}), children: childProp });
+    const result = id === undefined ? invoke() : withInstance(id, invoke);
     // Propagate `key` from the call site to the returned node so <For> can
     // retrieve it via _getNodeKey without needing to know the component type.
     if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);

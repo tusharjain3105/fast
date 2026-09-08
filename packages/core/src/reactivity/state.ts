@@ -1,3 +1,4 @@
+import { type RecordedSignal, recordSignal } from "../hmr/registry";
 import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
@@ -57,7 +58,7 @@ export function state<T>(initial: T): State<T> {
     getDevtoolsHooks()?.recordChange(__devId);
   }
 
-  return {
+  const signal: State<T> = {
     get value(): T {
       // Register the active effect as a dependency if inside a tracking scope.
       if (!isSSR) {
@@ -95,4 +96,11 @@ export function state<T>(initial: T): State<T> {
       return () => subscribers.delete(cb);
     },
   };
+
+  // Dev-only (PRD-46): attribute this signal to the component currently being
+  // built, so a hot replacement can carry its value across. A no-op when the
+  // flag is off, and when the signal is created outside a component run.
+  recordSignal(signal as unknown as RecordedSignal);
+
+  return signal;
 }

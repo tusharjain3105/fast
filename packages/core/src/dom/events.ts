@@ -17,6 +17,8 @@
 // ---------------------------------------------------------------------------
 
 // Set of non-bubbling event types that must be attached directly to elements.
+import { releaseInstance } from "../hmr/registry";
+
 export const NON_BUBBLING_EVENTS = new Set([
   "focus",
   "blur",
@@ -173,6 +175,15 @@ export function fireUnmountLifecycles(root: Element): void {
   for (const el of queue) {
     _unmountHandlers.get(el)?.();
   }
+
+  // Dev-only (PRD-46): drop registry entries for anything leaving the document,
+  // or a hot update would try to swap nodes that are no longer mounted.
+  releaseSubtree(root);
+}
+
+function releaseSubtree(el: Element): void {
+  releaseInstance(el);
+  for (const child of Array.from(el.children)) releaseSubtree(child);
 }
 
 // ---------------------------------------------------------------------------

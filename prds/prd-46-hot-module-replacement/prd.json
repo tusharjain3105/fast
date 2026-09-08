@@ -10,7 +10,7 @@
       "Step 5: Assert the registry is never constructed when the dev flag is off, by checking the export is undefined rather than an empty map",
       "Step 6: Assert an instance records a start and end boundary such that a component returning three sibling nodes can be located and replaced as a unit"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
