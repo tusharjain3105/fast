@@ -75,6 +75,6 @@
       "Step 5: Assert a dev page with the registry enabled produces the same count of data-fast-ev markers as one with it disabled, so registration does not shift hydration ids",
       "Step 6: Assert the full existing suite stays green, with no test weakened or skipped to accommodate the change"
     ],
-    "passes": false
+    "passes": true
   }
 ]

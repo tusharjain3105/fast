@@ -20,6 +20,7 @@ import {
   shouldIgnore as shouldIgnoreChange,
   styleTag as hmrStyleTag,
 } from "./hmr";
+import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { resolveSourceFile } from "./resolve-source";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
@@ -2473,6 +2474,14 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
             contents: buildServerModuleStub(shown, source),
             loader: "ts" as const,
           };
+        });
+
+        // The HMR registry is imported unconditionally by h.ts and state.ts and
+        // gated on a runtime flag, which no bundler can fold away, so the whole
+        // module reached every production chunk. These no-ops minify to nothing.
+        build.onLoad({ filter: /[/\\]hmr[/\\]registry\.ts$/ }, (args) => {
+          if (!isHmrRegistryModule(args.path)) return undefined;
+          return { contents: HMR_REGISTRY_STUB, loader: "js" as const };
         });
       },
     };
