@@ -660,6 +660,129 @@ export interface TransformOptions {
   // Dev-only: inject reactivity-node names for Fast Studio's Reactivity Graph.
   // Never enabled for production builds (zero runtime cost there).
   devtools?: boolean;
+  // Dev-only (PRD-46): emit a component id and a state signature per exported
+  // component, so the dev client can find mounted instances and decide whether
+  // a hot swap is safe. Never enabled for production builds.
+  hmr?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// PRD-46 — component ids and state signatures (dev only)
+// ---------------------------------------------------------------------------
+
+// A component is an exported function whose name is capitalised. That is the
+// JSX convention and the only signal available without type information.
+function isComponentName(name: string): boolean {
+  return /^[A-Z]/.test(name);
+}
+
+const SIGNAL_CREATORS = new Set(["state", "store"]);
+
+interface SignalSite {
+  kind: string;
+  name: string;
+}
+
+// Every state()/store() call inside a function body, wherever it sits.
+// oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+function countAllSignalCalls(node: any): number {
+  let total = 0;
+  const seen = new Set<unknown>();
+  const walk = (n: unknown): void => {
+    if (n === null || typeof n !== "object" || seen.has(n)) return;
+    seen.add(n);
+    if (Array.isArray(n)) {
+      for (const item of n) walk(item);
+      return;
+    }
+    const rec = n as Record<string, unknown>;
+    if (
+      rec.type === "CallExpression" &&
+      (rec.callee as { type?: string; name?: string } | undefined)?.type === "Identifier" &&
+      SIGNAL_CREATORS.has((rec.callee as { name: string }).name)
+    ) {
+      total++;
+    }
+    for (const key of Object.keys(rec)) {
+      if (key === "type" || key === "start" || key === "end") continue;
+      walk(rec[key]);
+    }
+  };
+  walk(node);
+  return total;
+}
+
+// The state()/store() calls declared directly in the function's own body, in
+// source order. Anything deeper is not positionally stable.
+// oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+function topLevelSignalSites(body: any): SignalSite[] {
+  const sites: SignalSite[] = [];
+  for (const stmt of (body?.body ?? []) as Record<string, unknown>[]) {
+    if (stmt.type !== "VariableDeclaration") continue;
+    for (const decl of (stmt.declarations ?? []) as Record<string, unknown>[]) {
+      const id = decl.id as { type?: string; name?: string } | undefined;
+      const init = decl.init as
+        | { type?: string; callee?: { type?: string; name?: string } }
+        | undefined;
+      if (
+        id?.type === "Identifier" &&
+        init?.type === "CallExpression" &&
+        init.callee?.type === "Identifier" &&
+        SIGNAL_CREATORS.has(init.callee.name as string)
+      ) {
+        sites.push({ kind: init.callee.name as string, name: id.name as string });
+      }
+    }
+  }
+  return sites;
+}
+
+/**
+ * Emits `Name.__fastId` and `Name.__fastSig` for each exported component.
+ *
+ * The signature names each top-level signal, so reordering two state() calls
+ * changes it. A signature counting kinds alone would read "state,state" either
+ * way, and the two values would quietly swap on the next edit.
+ *
+ * `__fastSig = null` means the component must never be swapped: a state() call
+ * sits inside a branch, a loop or a nested function, so its creation order is
+ * input-dependent and position carries no meaning.
+ */
+function emitHmrMetadata(program: Program, filename: string, s: MagicString): void {
+  const lines: string[] = [];
+
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+  const consider = (name: string | undefined, fn: any): void => {
+    if (name === undefined || !isComponentName(name) || fn?.body === undefined) return;
+    const top = topLevelSignalSites(fn.body);
+    const all = countAllSignalCalls(fn.body);
+    const signature = all === top.length ? top.map((x) => `${x.kind}:${x.name}`).join(",") : null;
+    lines.push(`${name}.__fastId = ${JSON.stringify(`${filename}#${name}`)};`);
+    lines.push(`${name}.__fastSig = ${signature === null ? "null" : JSON.stringify(signature)};`);
+  };
+
+  for (const node of program.body as unknown as Record<string, unknown>[]) {
+    if (node.type === "ExportNamedDeclaration") {
+      const decl = node.declaration as Record<string, unknown> | undefined;
+      if (decl?.type === "FunctionDeclaration") {
+        consider((decl.id as { name?: string } | undefined)?.name, decl);
+      } else if (decl?.type === "VariableDeclaration") {
+        for (const d of (decl.declarations ?? []) as Record<string, unknown>[]) {
+          const init = d.init as Record<string, unknown> | undefined;
+          if (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression") {
+            consider((d.id as { name?: string } | undefined)?.name, init);
+          }
+        }
+      }
+    } else if (node.type === "ExportDefaultDeclaration") {
+      const decl = node.declaration as Record<string, unknown> | undefined;
+      if (decl?.type === "FunctionDeclaration") {
+        consider((decl.id as { name?: string } | undefined)?.name, decl);
+      }
+    }
+  }
+
+  if (lines.length > 0) s.append(`\n${lines.join("\n")}\n`);
 }
 
 export function transform(
@@ -917,6 +1040,10 @@ export function transform(
       s.prepend(`import { ${symbolsToInject.join(", ")} } from "@fast/core";\n`);
     }
   }
+
+  // Dev-only (PRD-46): append component ids and state signatures. Additive by
+  // construction, so the emitted code is byte-identical when the flag is off.
+  if (options.hmr) emitHmrMetadata(program, filename, s);
 
   return { code: s.toString(), hasComputeWraps, hasEventRouting };
 }

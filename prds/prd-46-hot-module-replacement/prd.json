@@ -23,7 +23,7 @@
       "Step 5: Transform the same source with the dev flag off and assert the output is byte-identical to the pre-PRD transform, so production emits nothing new",
       "Step 6: Assert a module exporting two components produces two distinct ids"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
