@@ -39,18 +39,34 @@ Each reference page carries its own comparison table. These three are the standa
 - [Fast compared with Astro](compare/astro.mdx)
 - [Fast compared with TanStack Start](compare/tanstack-start.mdx)
 
+## Deliberate constraints
+
+Not gaps. These are decisions, and they are not going to change:
+
+- **Bun only.** `Bun.serve`, `Bun.build` and Bun's SQLite and Redis clients are
+  load-bearing. Abstracting them costs the speed the framework is named for.
+- **A layout edit reloads the page.** Component and page edits hot-swap in place
+  with signal values preserved. Swapping a layout means rebuilding the `children`
+  prop that carries the whole page beneath it, and getting that wrong empties the
+  screen. So does an edit that changes the number or order of `state()` calls,
+  which is the signature guard refusing rather than putting the old value in the
+  wrong signal. See [design/hmr](design/hmr.mdx).
+
 ## Known gaps
 
-Recorded here rather than left for you to discover:
+Recorded here rather than left for you to discover. Each line is closed by a PRD
+in [the roadmap](../prds/ROADMAP-gap-closure.md), and a PRD is not done until it
+has deleted its own line from here:
 
 - Two database layers share the name `createDb`: `@fast/db` (Drizzle, supported) and `@fast/core/server` (thin, SQLite-only, legacy). See [database](data/database.mdx).
 - No server-side middleware. Every protected handler authenticates itself.
 - Routes, path params and search params are untyped strings.
 - Server functions are designed, not built. Form submission goes through REST today.
-- No streaming, and no progressive enhancement for forms.
+- No streaming SSR. A page renders in full before any of it is sent.
+- No progressive enhancement for forms. A form needs JavaScript to submit.
 - ISR invalidation is TTL-only.
 - `fast start` does not check that the build is current.
-- `fast dev` hot-swaps stylesheets but full-reloads for any other change, so component state is lost. See [design/hmr](design/hmr.mdx).
 - `@fast/*` are unpublished, so a project only installs inside this monorepo.
 - Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
 - `detectRenderMode` is exported and never called.
+- No benchmark harness, which is why the comparison material comes with no numbers.
