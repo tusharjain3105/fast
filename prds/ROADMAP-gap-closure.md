@@ -1,0 +1,290 @@
+# Roadmap: closing the gaps
+
+Fast's documentation lists twelve things it does not do. This is the plan to remove that list, so
+what the framework promises and what it delivers are the same thing.
+
+Scope decisions taken before writing this:
+
+1. **Every gap closes.** The target is not parity with Next.js or TanStack Start. It is that no
+   honest reader of the docs finds a hole.
+2. **Bun-only is the thesis, not a gap.** It comes off the gap list and becomes a stated
+   constraint. `Bun.serve`, `Bun.build`, Bun's SQLite and Redis clients are load-bearing, and
+   abstracting them costs the speed the framework is named for. No Node build target.
+3. **Server functions lead.** Forms, the client/server boundary and typed data loading all improve
+   once RPC exists, and building them first means building them twice.
+
+Eleven PRDs, numbered 47 onward. PRD numbers 38 and 39 are each used twice in `prds/`, and
+`INDEX.md` still says 41 of 45 against 49 directories; that is fixed as part of PRD-56.
+
+## Before anything starts
+
+`feat/hmr` and PR #14 are unmerged. Both touch the compiler and the dev server, which PRD-47 also
+touches. Land them first or every PRD below starts with a rebase.
+
+## Dependency order
+
+```
+PRD-47 server functions
+   ├── PRD-48 middleware          (wraps route handlers and RPC calls)
+   └── PRD-49 form progressive enhancement
+PRD-50 typed routes               (independent, can run in parallel)
+PRD-51 stable hydration identity
+   └── PRD-52 streaming SSR       (blocked until 51 lands)
+PRD-53 ISR on-demand invalidation (independent, small)
+PRD-54 one database layer         (independent, small, breaking)
+PRD-55 benchmark harness          (start early, gates PRD-57)
+PRD-56 public API and hygiene     (needs 47-55 settled)
+PRD-57 publish to npm             (last, and irreversible)
+```
+
+---
+
+## Phase 1: the boundary
+
+### PRD-47 Server functions
+
+**The gap.** There is no way to call server code from a component. Every server interaction is an
+HTTP endpoint you write and a `fetch` you write, with no shared types across the two.
+
+**What it is.** A marker that makes a function server-only, a compiler pass that replaces its body
+with a typed call in client builds, and a runtime that routes those calls. The naming candidate
+from the earlier design discussion is `expose`.
+
+**What already exists to build on.** PRD-38 strips handler exports from client bundles. The
+`.server.ts` convention plus generated throwing stand-ins (`serverOnly()` Proxy) already prove the
+mechanism for keeping server code out of the browser. The request context and cookie plumbing are
+in place.
+
+**Acceptance sketch.**
+
+- A function marked as exposed is callable from a component with its argument and return types
+  intact, and its body never reaches a client bundle. Verified by grepping a real production build,
+  not by reading the source.
+- A call that throws on the server surfaces as a rejected promise on the client, with the message
+  preserved and the stack not leaked.
+- Arguments and return values round-trip for the types the framework claims to support, and a type
+  it cannot serialise fails at build time rather than silently at runtime.
+- An exposed function reads the same request context as a route handler: cookies, session, params.
+- Calling an exposed function from outside the app (a bare `curl` at the RPC endpoint) is subject
+  to the same authentication as any other handler.
+
+**Risk.** This is the security boundary of the framework. A mistake here either ships server code
+to the browser or creates an unauthenticated endpoint that reaches the database. The PRD needs an
+explicit threat model section, and the tests need to include the negative cases: an unauthenticated
+call, a forged payload, a function that was never exposed.
+
+**Size.** The largest item on this roadmap. Expect it to need its own sequence of sessions.
+
+### PRD-48 Middleware
+
+**The gap.** Every protected handler authenticates itself. There is no single place for a
+cross-cutting concern, so adding one means editing every handler and hoping none was missed.
+
+**What it is.** A `_middleware.ts` convention beside routes, composed by directory depth, with
+access to the request context and the ability to short-circuit by returning a `Response`.
+
+**Design questions the PRD has to answer.**
+
+- Ordering and composition when several levels declare middleware.
+- Whether it wraps RPC calls as well as route handlers. It should, or the boundary has two
+  different security models.
+- How it relates to the existing `GuardFn` route guards, which already do a narrower version of
+  this. Two mechanisms doing one job is how the two `createDb` functions happened.
+
+**Acceptance sketch.** A middleware at a parent directory runs for every route beneath it,
+including RPC calls, including API verb exports. Returning a `Response` stops the chain. Throwing
+is caught and becomes a 500 with the error logged and not exposed.
+
+**Size.** Medium. Mostly design, once the ordering rules are settled.
+
+### PRD-49 Form progressive enhancement
+
+**The gap.** A Fast form needs JavaScript to submit. A slow connection, a failed chunk, or a
+browser extension breaking a script means the form does nothing.
+
+**What it is.** `form()` renders a real `<form action method>`. Without JavaScript the browser
+posts it and the server responds with HTML. With JavaScript the existing client path intercepts as
+it does now.
+
+**Depends on PRD-47** for the action target, so the same function handles both paths.
+
+**Acceptance sketch.** With JavaScript disabled in a real browser, submitting the form reaches the
+server, mutates, and returns a rendered page with validation errors shown. With JavaScript enabled,
+behaviour is unchanged from today. Both verified in a browser, not in happy-dom.
+
+**Size.** Medium, and mostly about the no-JavaScript response path, which does not exist today.
+
+## Phase 2: types and rendering
+
+### PRD-50 Typed routes, params and search
+
+**The gap.** Routes, path params and search params are plain strings. A typo in a path is a runtime
+404 and a renamed param is a silent `undefined`.
+
+**What it is.** A codegen step that scans `pages/` and emits route types: a union of valid paths,
+the params each one declares, and search param types where a route declares a schema. `navigate()`
+and `ctx.params` consume them.
+
+**The conflict worth naming.** Typing `<a href>` is the part TanStack Start solves with a `<Link>`
+component, and Fast deliberately uses plain anchors so navigation works before JavaScript loads.
+Options are a template-literal type on a helper, an optional typed `<Link>` alongside anchors, or
+accepting that anchors stay untyped and only programmatic navigation is checked. The PRD must pick
+one and say why; this is a thesis question, not an implementation detail.
+
+**Acceptance sketch.** Renaming a route directory makes every `navigate()` to the old path a type
+error. Reading a param that the route does not declare is a type error. Codegen runs in dev on
+route changes and in build, and a stale generated file cannot silently pass a build.
+
+**Size.** Medium. The codegen is straightforward; the anchor decision is not.
+
+### PRD-51 Stable hydration identity
+
+**The gap.** This one is not on the public list, and it is the reason streaming cannot be built.
+
+Hydration binds by position. Event ids (`data-fast-ev`), reactive text markers (`<!--fast:cN-->`)
+and control-flow markers are counters, and the client re-runs the tree expecting the same sequence.
+Any divergence in node count shifts every later id, and the layout, rendered last, absorbs the
+drift. This already cost a day during PRD-46: a hydration parity test failed because module-level
+counters never reset between renders.
+
+**What it is.** Replace positional counters with identity derived from position in the component
+tree rather than order of emission, so a chunk that arrives out of order still binds correctly.
+
+**Why it comes before streaming.** Streaming sends HTML out of document order by construction. On
+positional ids that is not a bug to fix later, it is a guarantee that hydration binds the wrong
+handlers to the wrong elements, silently.
+
+**Acceptance sketch.** Rendering the same tree twice produces identical ids with no counter reset.
+Inserting a node early in the tree does not change the id of anything after it. The existing
+hydration suites pass unchanged.
+
+**Risk.** The highest-risk item here. Hydration is fragile, the failure mode is silent, and the
+blast radius is every page. It deserves its own branch and a full browser sweep before merge.
+
+**Size.** Large.
+
+### PRD-52 Streaming SSR
+
+**The gap.** A page renders in full before any of it is sent. A slow query holds the whole document.
+
+**What it is.** Suspense-style boundaries that flush a shell immediately and stream each section as
+its data resolves.
+
+**Blocked on PRD-51.** Do not start this first.
+
+**Acceptance sketch.** A page with a slow query sends its shell before the query resolves, measured
+as time to first byte against time to complete. The streamed page hydrates correctly and the
+resulting DOM is identical to the non-streamed render of the same page.
+
+**Size.** Large.
+
+### PRD-53 ISR on-demand invalidation
+
+**The gap.** ISR expires by timer only. A page that is wrong stays wrong until its TTL runs out,
+with no way to say "this one, now".
+
+**What it is.** A `revalidate(path)` and a tag-based variant, wired to the tag bumping that
+`@fast/cache` already has.
+
+**Acceptance sketch.** Calling revalidate for a path causes the next request to regenerate rather
+than serve the cached copy, without restarting the server. Tag invalidation reaches every page that
+declared that tag.
+
+**Size.** Small. The cache layer already has the primitive.
+
+## Phase 3: readiness
+
+### PRD-54 One database layer
+
+**The gap.** Two functions named `createDb`. `@fast/db` is the supported Drizzle layer; the one in
+`@fast/core/server` is a thin SQLite-only path that predates it.
+
+**What it is.** Remove the legacy one, migrate anything using it, and leave a deprecation note that
+points at the replacement.
+
+**Acceptance sketch.** One `createDb` in the codebase. Every app in `apps/` builds and its tests
+pass. The docs page on databases loses its disambiguation section because there is nothing to
+disambiguate.
+
+**Size.** Small, but breaking. Do it before publishing, never after.
+
+### PRD-55 Benchmark harness
+
+**The gap.** There are no numbers. The comparison page says so explicitly, and says so because
+inventing them would be worse.
+
+**What it is.** A repeatable harness measuring the things the architecture claims: update cost
+against binding count, hydration cost against tree size, cold start, client bundle size, and SSR
+time per request. Results recorded per commit so a regression is visible.
+
+**Why it should start early rather than late.** PRDs 47 through 52 all touch hot paths. Without a
+baseline, a regression from streaming or from stable hydration ids is invisible until someone
+complains.
+
+**Acceptance sketch.** `bun run bench` produces comparable numbers on the same machine across
+commits. A deliberate regression, introduced on purpose, shows up in the output.
+
+**Size.** Medium.
+
+### PRD-56 Public API and hygiene
+
+**The gap.** Roughly fourteen underscore-prefixed internals are exported from the `@fast/core`
+barrel and are public API in practice. `detectRenderMode` is exported and never called.
+`fast start` serves a stale build without warning. `prds/INDEX.md` has drifted: two duplicate PRD
+numbers and a progress line that says 41 of 45 against 49 directories.
+
+**What it is.** Decide, for each underscore export, whether it is promoted with a real name, moved
+behind a subpath that is documented as internal, or removed. Delete the dead export. Make
+`fast start` compare build output against source timestamps and refuse or warn. Fix the index.
+
+**Why it has to come after the rest.** Publishing freezes this surface. Every PRD above adds or
+changes exports, so doing this first means doing it twice.
+
+**Acceptance sketch.** No underscore-prefixed export in the public barrel without a documented
+reason. `fast start` on a stale build says so. The index matches the directories.
+
+**Size.** Medium, mostly judgement rather than code.
+
+### PRD-57 Publish to npm
+
+**The gap.** The packages are not published, so a project only installs inside this monorepo. This
+is the single largest barrier to anyone using Fast, including you.
+
+**What it is.** An npm scope, a versioning and changelog policy, a release workflow in CI, and
+`create-fast` producing a project that installs from the registry.
+
+**The test that matters.** Scaffold into a directory outside the monorepo, install from the
+registry, build and run. The earlier `create-fast` bug is the precedent: `@fast/cli` was declared
+twice, the registry copy 404'd, and the whole install failed. Existing tests missed it because they
+symlink packages by hand and never run a real install. Do not repeat that.
+
+**Acceptance sketch.** A project created outside the monorepo installs, type-checks, dev-serves and
+builds, in CI, on every release.
+
+**Risk.** Irreversible in a way nothing else here is. An unpublish window is short and a bad major
+version is permanent. Everything above should be done first.
+
+**Size.** Medium.
+
+## What stays open, deliberately
+
+Two items are reclassified rather than closed. Both should move out of the gap list in the docs and
+into a section about deliberate constraints.
+
+**Bun-only.** Decided above. It is the thesis.
+
+**Layout hot reload.** A component edit swaps in place with state preserved; editing a layout
+reloads. Swapping a layout means rebuilding the `children` prop that carries the entire page
+beneath it, and getting that wrong empties the screen. The reload is a correct answer, not a
+missing feature. An edit that changes the number or order of `state()` calls also reloads, which is
+the signature guard working as designed.
+
+## Honest framing of the whole thing
+
+Eleven PRDs, three of them large. This is months of work, not weeks, and the two riskiest items
+(PRD-47 for security, PRD-51 for silent hydration failures) are the ones with the least room for a
+quick fix if they go wrong.
+
+The order above optimises for not building things twice. If the priority changes to showing
+progress sooner, PRDs 53, 54 and 55 are each small, independent, and could land first without
+disturbing anything else.
