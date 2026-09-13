@@ -16,11 +16,14 @@ import {
   clientScript as hmrClientScript,
   encode as encodeHmr,
   type HmrMessage,
-  messageForChange,
+  mergePending,
+  planChange,
   shouldIgnore as shouldIgnoreChange,
+  stampImports,
   styleTag as hmrStyleTag,
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
+import { ImportGraph, projectImports } from "./import-graph";
 import { resolveSourceFile } from "./resolve-source";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
@@ -744,7 +747,7 @@ export default function Page() {
     let reloadTimer: ReturnType<typeof setTimeout> | null = null;
     let pending: HmrMessage | null = null;
     function scheduleHmr(message: HmrMessage) {
-      pending = pending?.kind === "reload" ? pending : message;
+      pending = mergePending(pending, message);
       if (reloadTimer) clearTimeout(reloadTimer);
       reloadTimer = setTimeout(() => {
         if (pending !== null) broadcastHmr(pending);
@@ -1023,6 +1026,9 @@ ${ERROR_OVERLAY_SCRIPT}`
     // Cleared on every HMR event so edits always produce fresh HTML.
     const _staticCache = new Map<string, string>();
     const npmCache = new Map<string, string>();
+    // Which module imports which, recorded as modules are served, so a change to
+    // a shared helper can name the components that render through it.
+    const importGraph = new ImportGraph();
 
     const server = Bun.serve<WsData>({
       port,
@@ -1612,6 +1618,10 @@ export default undefined;
                     );
                     const { code } = compilerTransform(resolved, source, {
                       devtools: studioCfg.enabled,
+                      // The ids and signatures the hot swap matches on. Dev only:
+                      // the build strips the registry, so these would be dead
+                      // weight in a production bundle.
+                      hmr: true,
                     });
                     source = code;
                   } catch {
@@ -1622,7 +1632,15 @@ export default undefined;
                 const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(
                   source,
                 );
-                return new Response(remapImports(js, resolved), {
+                let out = remapImports(js, resolved);
+                const moduleId = url.pathname.slice(1);
+                importGraph.record(moduleId, projectImports(out));
+                // A re-import carries the update's version, and every project
+                // import inside it has to carry the same one or the browser
+                // answers from its cache with the code we are replacing.
+                const version = url.searchParams.get("v");
+                if (version !== null) out = stampImports(out, version);
+                return new Response(out, {
                   headers: { "Content-Type": "application/javascript" },
                 });
               } catch {
@@ -1674,6 +1692,7 @@ export default undefined;
                       );
                       const { code } = compilerTransform(filePath, source, {
                         devtools: studioCfg.enabled,
+                        hmr: true,
                       });
                       source = code;
                     } catch {
@@ -1684,7 +1703,11 @@ export default undefined;
                     loader,
                     target: "browser",
                   }).transform(source);
-                  return new Response(remapImports(js, filePath), {
+                  let out = remapImports(js, filePath);
+                  importGraph.record(url.pathname.slice(1), projectImports(out));
+                  const version = url.searchParams.get("v");
+                  if (version !== null) out = stampImports(out, version);
+                  return new Response(out, {
                     headers: { "Content-Type": "application/javascript" },
                   });
                 }
@@ -1977,6 +2000,12 @@ export default undefined;
               if (isDev) {
                 if (pageRenderMode === "ssr") {
                   spaBootScript = `<script type="module">
+        // Records every mounted component instance so a later edit can swap it.
+        // This has to run before hydration: an instance that mounts while the
+        // registry is off is invisible to the swap, and the update then reports
+        // success having replaced nothing.
+        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        _setHmrEnabled(true);
         ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
@@ -1994,6 +2023,12 @@ export default undefined;
     </script>`;
                 } else {
                   spaBootScript = `<script type="module">
+        // Records every mounted component instance so a later edit can swap it.
+        // This has to run before hydration: an instance that mounts while the
+        // registry is off is invisible to the swap, and the update then reports
+        // success having replaced nothing.
+        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        _setHmrEnabled(true);
         ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
@@ -2244,11 +2279,16 @@ ${prodCssLinks}    <style>
         // through means its non-stylesheet name queues a reload that supersedes
         // the real .css change arriving right behind it.
         if (filename && !shouldIgnoreChange(filename)) {
-          const message = messageForChange(filename);
-          console.log(
-            kleur.yellow(`[hmr] ${event}: ${filename}`) +
-              (message.kind === "css" ? kleur.dim(" (style swap, no reload)") : ""),
-          );
+          // The version is what makes the re-import miss the browser's module
+          // cache, and it has to be the same for every module in one update.
+          const message = planChange(filename, importGraph, String(Date.now()));
+          const note =
+            message.kind === "css"
+              ? " (style swap, no reload)"
+              : message.kind === "update"
+                ? ` (hot update: ${message.modules.length} module(s))`
+                : "";
+          console.log(kleur.yellow(`[hmr] ${event}: ${filename}`) + kleur.dim(note));
           // Tailwind output is memoised per stylesheet and is derived from the
           // class names in every scanned file, so any source edit can change it.
           // Without this the server keeps serving the CSS it built at boot: the
@@ -2256,8 +2296,10 @@ ${prodCssLinks}    <style>
           // class you just wrote.
           cssCache.clear();
           // A stylesheet cannot change a route or a rendered page, so leave the
-          // route table and the render caches alone for one.
-          if (message.kind === "reload") {
+          // route table and the render caches alone for one. A module change
+          // can do both, whether or not the browser answers it with a swap:
+          // the next full load has to serve the new code.
+          if (message.kind !== "css") {
             routes = scanPages(pagesDir);
             _staticCache.clear();
             _clearISRCache();

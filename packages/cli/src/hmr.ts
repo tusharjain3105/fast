@@ -6,8 +6,9 @@
 // values. Swapping the stylesheet's text leaves the DOM and the signal graph
 // exactly where they were.
 //
-// Anything that is not a stylesheet still reloads. Real module replacement
-// needs an instance registry the framework does not have yet.
+// A component edit re-imports the modules the change affected and swaps the
+// mounted instances in place, carrying their live values across. Anything the
+// swap cannot vouch for still reloads, which is where every change started.
 
 /**
  * Files an editor writes beside the one you saved.
@@ -37,20 +38,88 @@ export function shouldIgnore(filename: string): boolean {
   return IGNORED.some((pattern) => pattern.test(base));
 }
 
-export type HmrMessage = { kind: "reload" } | { kind: "css"; href: string };
-
-/** Decides what a change to `filename` requires of the browser. */
-export function messageForChange(filename: string): HmrMessage {
-  // Match the extension, not a substring: "styles.css.ts" is a TypeScript
-  // module, and swapping it as a stylesheet would leave the page running the
-  // old code with no reload to correct it.
-  const isStylesheet = /\.css$/i.test(filename);
-  return isStylesheet ? { kind: "css", href: filename } : { kind: "reload" };
-}
+export type HmrMessage =
+  | { kind: "reload" }
+  | { kind: "css"; href: string }
+  /**
+   * Re-import these modules and swap the components they export.
+   *
+   * `version` is shared by every module in one update. The browser caches a
+   * module by URL, so a fresh importer would otherwise be handed the cached
+   * copy of the dependency you just edited; stamping the whole set with one
+   * version gives the update a consistent view of itself.
+   */
+  | { kind: "update"; modules: string[]; version: string };
 
 /** Serialises a message for the socket. Plain "reload" is kept as-is. */
 export function encode(message: HmrMessage): string {
-  return message.kind === "reload" ? "reload" : `css:${message.href}`;
+  switch (message.kind) {
+    case "reload":
+      return "reload";
+    case "css":
+      return `css:${message.href}`;
+    case "update":
+      return `update:${message.version}:${message.modules.join(",")}`;
+  }
+}
+
+/** The part of the import graph a change plan needs. */
+export interface ModuleGraph {
+  affectedBy(module: string): string[];
+  reloadOnly(module: string): boolean;
+}
+
+// Only a module can be re-imported. A .json or an image is a reload.
+const MODULE_EXTENSION = /\.[jt]sx?$/;
+
+/**
+ * What a change to `filename` (relative to the pages directory) requires.
+ *
+ * Anything the update path cannot answer for falls back to a reload, which is
+ * what every change did before, so the worst case is today's behaviour.
+ */
+export function planChange(filename: string, graph: ModuleGraph, version: string): HmrMessage {
+  // Match the extension, not a substring: "styles.css.ts" is a TypeScript
+  // module, and swapping it as a stylesheet would leave the page running the
+  // old code with no reload to correct it.
+  if (/\.css$/i.test(filename)) return { kind: "css", href: filename };
+  if (!MODULE_EXTENSION.test(filename)) return { kind: "reload" };
+
+  const moduleId = `pages/${filename}`;
+  const modules = graph.affectedBy(moduleId);
+  // A .server module never reaches the browser, so there is nothing mounted to
+  // replace, and its importers need the server's new behaviour rather than a
+  // new copy of their own code. Same for route and websocket handlers.
+  if (modules.some((module) => graph.reloadOnly(module))) return { kind: "reload" };
+  return { kind: "update", modules, version };
+}
+
+// Static imports, re-exports, and dynamic imports, in that order.
+const SPECIFIER =
+  /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"]|import\s*\(\s*['"])([^'"]+)(['"])/g;
+
+/**
+ * Adds `?v=` to every project import in `code`.
+ *
+ * Re-importing an edited module is not enough on its own. Its importers hold
+ * bindings to the copy the browser already cached, and asking for that URL
+ * again returns the cache rather than the file you just saved. A version query
+ * makes it a different URL, so the whole affected set loads fresh together.
+ *
+ * The framework is deliberately excluded. A versioned @fast/core is a second
+ * copy of the module holding the instance registry, and a swap against an
+ * empty registry finds nothing mounted and falls back to a reload every time.
+ */
+export function stampImports(code: string, version: string): string {
+  return code.replace(SPECIFIER, (match, prefix: string, specifier: string, suffix: string) => {
+    const isProjectModule =
+      specifier.startsWith("/") &&
+      !specifier.startsWith("/@fast/") &&
+      !specifier.startsWith("/@npm/");
+    if (!isProjectModule) return match;
+    const separator = specifier.includes("?") ? "&" : "?";
+    return `${prefix}${specifier}${separator}v=${version}${suffix}`;
+  });
 }
 
 function escapeAttribute(value: string): string {
@@ -118,6 +187,29 @@ export function clientScript(hmrPath: string): string {
       .catch(function(){ location.reload(); });
   }
 
+  function applyUpdate(version, modules){
+    // The framework is imported unversioned on purpose: the registry of mounted
+    // instances lives in a module, and a versioned copy of it is empty.
+    var loads = modules.map(function(m){ return import('/' + m + '?v=' + version); });
+    loads.push(import('/@fast/core/hmr/apply.ts'));
+    Promise.all(loads).then(function(loaded){
+      var apply = loaded.pop();
+      var outcome = apply.applyHotUpdate(loaded);
+      if (outcome.reload) {
+        if (outcome.reason) console.info('[fast] reloading: ' + outcome.reason);
+        location.reload();
+        return;
+      }
+      console.info('[fast] updated ' + outcome.swapped + ' component(s)');
+    }).catch(function(err){
+      // A syntax error in the edit, a module that 404s, a component that threw
+      // while rebuilding. A reload shows the real error rather than leaving the
+      // page on code the developer has already changed.
+      console.info('[fast] reloading: ' + (err && err.message ? err.message : 'update failed'));
+      location.reload();
+    });
+  }
+
   function connect(){
     var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + ${JSON.stringify(hmrPath)});
     ws.onopen = function(){
@@ -128,6 +220,12 @@ export function clientScript(hmrPath: string): string {
     ws.onmessage = function(e){
       var data = String(e.data);
       if (data.indexOf('css:') === 0) { swapCss(data.slice(4)); return; }
+      if (data.indexOf('update:') === 0) {
+        var rest = data.slice(7);
+        var split = rest.indexOf(':');
+        applyUpdate(rest.slice(0, split), rest.slice(split + 1).split(','));
+        return;
+      }
       if (data === 'reload') location.reload();
     };
     ws.onclose = function(){
@@ -140,4 +238,30 @@ export function clientScript(hmrPath: string): string {
   connect();
 })();
 </script>`;
+}
+
+/**
+ * Combines a queued message with a newly arrived one.
+ *
+ * File changes are debounced, because one save fires several OS events and
+ * "save all" writes several files. The queue holds one message, so two changes
+ * in the same window have to become one.
+ *
+ * A reload is the widest answer and absorbs anything. Two updates union their
+ * module lists rather than one replacing the other, which would drop an edit
+ * and leave the page rendering code that no longer exists on disk. A stylesheet
+ * and a module together cannot be expressed in one message, so they reload.
+ */
+export function mergePending(pending: HmrMessage | null, next: HmrMessage): HmrMessage {
+  if (pending === null) return next;
+  if (pending.kind === "reload" || next.kind === "reload") return { kind: "reload" };
+  if (pending.kind === "update" && next.kind === "update") {
+    return {
+      kind: "update",
+      modules: Array.from(new Set([...pending.modules, ...next.modules])),
+      version: next.version,
+    };
+  }
+  if (pending.kind === next.kind) return next;
+  return { kind: "reload" };
 }

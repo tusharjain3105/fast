@@ -8,32 +8,15 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { clientScript, encode, messageForChange, shouldIgnore, styleTag } from "../src/hmr";
-
-describe("messageForChange", () => {
-  it("asks for a css swap when a stylesheet changes", () => {
-    expect(messageForChange("global.css")).toEqual({ kind: "css", href: "global.css" });
-  });
-
-  it("keeps nested stylesheet paths intact", () => {
-    expect(messageForChange("_ui/card.css")).toEqual({ kind: "css", href: "_ui/card.css" });
-  });
-
-  it("matches the extension case-insensitively", () => {
-    expect(messageForChange("Theme.CSS").kind).toBe("css");
-  });
-
-  it("reloads for anything that is not a stylesheet", () => {
-    expect(messageForChange("page.tsx")).toEqual({ kind: "reload" });
-    expect(messageForChange("route.ts")).toEqual({ kind: "reload" });
-  });
-
-  it("does not treat a file that merely contains .css as a stylesheet", () => {
-    // "styles.css.ts" is a TypeScript module, and swapping it as a stylesheet
-    // would leave the page running the old code with no reload to correct it.
-    expect(messageForChange("styles.css.ts")).toEqual({ kind: "reload" });
-  });
-});
+import {
+  clientScript,
+  encode,
+  mergePending,
+  planChange,
+  shouldIgnore,
+  stampImports,
+  styleTag,
+} from "../src/hmr";
 
 describe("encode", () => {
   it("keeps the plain reload message, so an older client still understands it", () => {
@@ -135,5 +118,205 @@ describe("shouldIgnore", () => {
   it("judges the basename, not the directory", () => {
     expect(shouldIgnore("_ui/global.css.tmp99")).toBe(true);
     expect(shouldIgnore("tmp/page.tsx")).toBe(false);
+  });
+});
+
+// --- Module updates (PRD-46 criteria 3 and 4) ---
+//
+// A component edit reloaded the page like everything else, which is the flicker
+// and the state reset. These cover the wire protocol and the decision of when a
+// change can be swapped instead.
+
+describe("planChange", () => {
+  const noGraph = { affectedBy: (m: string) => [m], reloadOnly: () => false };
+
+  it("still swaps a stylesheet rather than updating modules", () => {
+    expect(planChange("global.css", noGraph, "1")).toEqual({ kind: "css", href: "global.css" });
+    expect(planChange("_ui/card.css", noGraph, "1")).toEqual({ kind: "css", href: "_ui/card.css" });
+    expect(planChange("Theme.CSS", noGraph, "1").kind).toBe("css");
+  });
+
+  it("does not treat a file that merely contains .css as a stylesheet", () => {
+    // "styles.css.ts" is a TypeScript module. Swapping it as a stylesheet would
+    // leave the page running the old code with no reload to correct it.
+    expect(planChange("styles.css.ts", noGraph, "1").kind).toBe("update");
+  });
+
+  it("updates the edited component instead of reloading", () => {
+    expect(planChange("counter.tsx", noGraph, "7")).toEqual({
+      kind: "update",
+      modules: ["pages/counter.tsx"],
+      version: "7",
+    });
+  });
+
+  it("carries every importer of a shared module, so they rebind to it", () => {
+    // Criterion 3: editing lib/format.ts has to reach the components that
+    // render through it, or the page keeps the old output.
+    const graph = {
+      affectedBy: (m: string) => (m === "pages/lib/format.ts" ? [m, "pages/counter.tsx"] : [m]),
+      reloadOnly: () => false,
+    };
+    expect(planChange("lib/format.ts", graph, "3")).toEqual({
+      kind: "update",
+      modules: ["pages/lib/format.ts", "pages/counter.tsx"],
+      version: "3",
+    });
+  });
+
+  it("reloads for a file that is not a module at all", () => {
+    // An image or a JSON fixture cannot be re-imported and swapped.
+    expect(planChange("data/seed.json", noGraph, "1")).toEqual({ kind: "reload" });
+    expect(planChange("logo.svg", noGraph, "1")).toEqual({ kind: "reload" });
+  });
+
+  it("reloads when the edited module only runs on the server", () => {
+    const graph = { affectedBy: (m: string) => [m], reloadOnly: () => true };
+    expect(planChange("db.server.ts", graph, "1")).toEqual({ kind: "reload" });
+  });
+
+  it("reloads when any affected module only runs on the server", () => {
+    // The edited file is swappable but one of its importers is a route handler,
+    // and swapping the browser's copy leaves the server running old code.
+    const graph = {
+      affectedBy: (m: string) => [m, "pages/api/route.ts"],
+      reloadOnly: (m: string) => m === "pages/api/route.ts",
+    };
+    expect(planChange("lib/format.ts", graph, "1")).toEqual({ kind: "reload" });
+  });
+});
+
+describe("encode, for updates", () => {
+  it("carries the version and the module list", () => {
+    expect(encode({ kind: "update", modules: ["pages/a.tsx"], version: "9" })).toBe(
+      "update:9:pages/a.tsx",
+    );
+  });
+
+  it("separates several modules", () => {
+    expect(encode({ kind: "update", modules: ["pages/a.tsx", "pages/b.ts"], version: "9" })).toBe(
+      "update:9:pages/a.tsx,pages/b.ts",
+    );
+  });
+});
+
+describe("stampImports", () => {
+  it("versions a project import so the fresh module gets the fresh dependency", () => {
+    // Without this the browser answers the nested import from its module cache,
+    // so a re-imported component still binds the code you just edited away.
+    expect(stampImports('import { fmt } from "/pages/lib/format.ts";', "4")).toBe(
+      'import { fmt } from "/pages/lib/format.ts?v=4";',
+    );
+  });
+
+  it("versions a re-export too", () => {
+    expect(stampImports('export { a } from "/pages/a.ts";', "4")).toBe(
+      'export { a } from "/pages/a.ts?v=4";',
+    );
+  });
+
+  it("versions a dynamic import", () => {
+    expect(stampImports('import("/pages/late.tsx")', "4")).toBe('import("/pages/late.tsx?v=4")');
+  });
+
+  it("leaves the framework alone, so the registry stays one module", () => {
+    // A versioned @fast/core is a second copy of the module holding the
+    // instance registry, and the swap would then find nothing mounted.
+    expect(stampImports('import { h } from "/@fast/core/index.ts";', "4")).toBe(
+      'import { h } from "/@fast/core/index.ts";',
+    );
+  });
+
+  it("leaves npm packages alone", () => {
+    expect(stampImports('import x from "/@npm/zod";', "4")).toBe('import x from "/@npm/zod";');
+  });
+
+  it("leaves a bare specifier alone", () => {
+    expect(stampImports('import x from "zod";', "4")).toBe('import x from "zod";');
+  });
+
+  it("appends to an existing query rather than replacing it", () => {
+    expect(stampImports('import "/pages/global.css?import";', "4")).toBe(
+      'import "/pages/global.css?import&v=4";',
+    );
+  });
+});
+
+describe("clientScript, on an update", () => {
+  const script = clientScript("/__fast_hmr");
+
+  it("re-imports the named modules with the update's version", () => {
+    expect(script).toContain("?v=");
+  });
+
+  it("loads the swap from the unversioned framework path", () => {
+    // Versioning this would load a second registry, empty, and every swap would
+    // report no-instances and reload.
+    expect(script).toContain("/@fast/core/hmr/apply.ts");
+    expect(script).not.toContain("/@fast/core/hmr/apply.ts?v=");
+  });
+
+  it("falls back to a reload when the swap refuses", () => {
+    expect(script).toContain("location.reload()");
+  });
+
+  it("still understands the older messages", () => {
+    expect(script).toContain("'css:'");
+    expect(script).toContain("'reload'");
+  });
+});
+
+describe("mergePending", () => {
+  const css = { kind: "css", href: "global.css" } as const;
+  const reload = { kind: "reload" } as const;
+
+  it("takes the new message when nothing is queued", () => {
+    expect(mergePending(null, css)).toEqual(css);
+  });
+
+  it("keeps a queued reload, because it is already the widest answer", () => {
+    expect(mergePending(reload, css)).toEqual(reload);
+  });
+
+  it("lets a reload supersede a queued swap", () => {
+    expect(mergePending(css, reload)).toEqual(reload);
+  });
+
+  it("unions two updates in the same save, so neither edit is dropped", () => {
+    // Save-all writes several files inside the debounce window. Replacing the
+    // queued update with the newer one silently drops the first file's change,
+    // and the page keeps rendering code the developer already edited.
+    const merged = mergePending(
+      { kind: "update", modules: ["pages/a.tsx"], version: "1" },
+      { kind: "update", modules: ["pages/b.tsx"], version: "2" },
+    );
+    expect(merged).toEqual({
+      kind: "update",
+      modules: ["pages/a.tsx", "pages/b.tsx"],
+      version: "2",
+    });
+  });
+
+  it("does not repeat a module present in both updates", () => {
+    const merged = mergePending(
+      { kind: "update", modules: ["pages/a.tsx"], version: "1" },
+      { kind: "update", modules: ["pages/a.tsx", "pages/b.tsx"], version: "2" },
+    );
+    expect(merged).toEqual({
+      kind: "update",
+      modules: ["pages/a.tsx", "pages/b.tsx"],
+      version: "2",
+    });
+  });
+
+  it("falls back to a reload when a stylesheet and a module change together", () => {
+    // The socket carries one message. Rather than choosing which edit to
+    // deliver, deliver both the only way one message can.
+    expect(mergePending(css, { kind: "update", modules: ["pages/a.tsx"], version: "2" })).toEqual(
+      reload,
+    );
+    expect(mergePending({ kind: "update", modules: ["pages/a.tsx"], version: "1" }, css)).toEqual(
+      reload,
+    );
   });
 });

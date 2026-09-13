@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { ImportGraph, importSpecifiers } from "../src/import-graph";
+import { ImportGraph, importSpecifiers, projectImports } from "../src/import-graph";
 
 describe("importSpecifiers", () => {
   it("finds static imports", () => {
@@ -108,5 +108,41 @@ describe("modules that must not be swapped", () => {
     const g = new ImportGraph();
     expect(g.reloadOnly("pages/api/riffs/route.ts")).toBe(true);
     expect(g.reloadOnly("pages/live/ws.ts")).toBe(true);
+  });
+});
+
+// --- Reading edges out of served module code ---
+//
+// The dev server rewrites relative specifiers to project-absolute paths before
+// it sends a module, so the edges the graph needs are already in the output it
+// is about to serve.
+
+describe("projectImports", () => {
+  it("returns the module id the graph keys on, without the leading slash", () => {
+    expect(projectImports('import { fmt } from "/pages/lib/format.ts";')).toEqual([
+      "pages/lib/format.ts",
+    ]);
+  });
+
+  it("drops the query, so a versioned re-import records the same edge", () => {
+    // Otherwise the second save records "format.ts?v=1" as a separate module
+    // and the component stops being reachable from the file you edited.
+    expect(projectImports('import { fmt } from "/pages/lib/format.ts?v=1";')).toEqual([
+      "pages/lib/format.ts",
+    ]);
+  });
+
+  it("ignores the framework and npm packages", () => {
+    expect(
+      projectImports('import { h } from "/@fast/core/index.ts";\nimport z from "/@npm/zod";'),
+    ).toEqual([]);
+  });
+
+  it("ignores a bare specifier", () => {
+    expect(projectImports('import z from "zod";')).toEqual([]);
+  });
+
+  it("records a stylesheet import, so a component edit can be traced through it", () => {
+    expect(projectImports('import "/pages/global.css?import";')).toEqual(["pages/global.css"]);
   });
 });

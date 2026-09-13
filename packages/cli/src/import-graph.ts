@@ -36,6 +36,29 @@ export function importSpecifiers(source: string): string[] {
   return found;
 }
 
+/**
+ * The project modules `code` imports, as graph keys.
+ *
+ * The dev server rewrites relative specifiers to project-absolute paths before
+ * serving a module, so by the time this runs the edges are plain paths. The
+ * query is stripped because a versioned re-import of the same file is the same
+ * module: keeping "?v=1" would file it as a separate node and the component
+ * would stop being reachable from the file that changed.
+ */
+export function projectImports(code: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const specifier of importSpecifiers(code)) {
+    if (!specifier.startsWith("/")) continue;
+    if (specifier.startsWith("/@fast/") || specifier.startsWith("/@npm/")) continue;
+    const module = specifier.slice(1).split("?")[0] as string;
+    if (module.length === 0 || seen.has(module)) continue;
+    seen.add(module);
+    found.push(module);
+  }
+  return found;
+}
+
 /** A module that can only ever be answered with a reload. */
 function isReloadOnly(module: string): boolean {
   return (
