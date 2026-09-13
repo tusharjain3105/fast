@@ -23,7 +23,7 @@
       "Step 5: Implement the marker, the identity derivation and the source scan",
       "Step 6: Confirm the scan ignores a function named rpc that is not the framework's, by testing a file that defines its own local rpc"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
