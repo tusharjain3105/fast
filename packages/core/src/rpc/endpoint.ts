@@ -1,0 +1,102 @@
+// The one endpoint a browser can reach server code through (PRD-47).
+//
+// One URL rather than a URL per function, so there is exactly one place to
+// apply authentication, logging and, when PRD-48 lands, middleware. Two
+// different entry points would mean two security models, and the second one is
+// always the one nobody checks.
+//
+// Most of what follows is about what this refuses to say. An unknown id and a
+// malformed body answer identically, or the difference tells a caller which
+// ids exist. A thrown error gives up its message and nothing else, because a
+// stack trace describes the shape of the server: its paths, its dependencies,
+// and which line is reachable from outside.
+
+import { decode, encode } from "./codec";
+import { lookupRpc } from "./registry";
+
+/** Where the client posts. One path, for the whole application. */
+export const RPC_PATH = "/__fast/rpc";
+
+export interface RpcHandlerOptions {
+  /**
+   * Runs `fn` inside the request context an SSR render would get.
+   *
+   * Supplied by the caller rather than built here, so RPC and SSR share one
+   * mechanism and `Fast.server` means the same thing in both.
+   */
+  withContext?: <T>(request: Request, fn: () => Promise<T>) => Promise<T>;
+  /** Called when a function throws, so a server can log what a client cannot see. */
+  onError?: (describe: string, error: unknown) => void;
+}
+
+/**
+ * The single answer to every request this endpoint will not serve.
+ *
+ * Deliberately uniform: a wrong id, an unwrapped export, an unparseable body
+ * and a missing field all produce this, byte for byte.
+ */
+function badRequest(): Response {
+  return Response.json({ ok: false, error: "Bad request" }, { status: 400 });
+}
+
+/** True for the content type a cross-origin form cannot send without a preflight. */
+function isJsonRequest(request: Request): boolean {
+  const type = request.headers.get("content-type") ?? "";
+  return type.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+export async function handleRpcRequest(
+  request: Request,
+  options: RpcHandlerOptions = {},
+): Promise<Response> {
+  // A GET is the shape a CSRF attempt takes: an <img> or a link can issue one
+  // with the user's cookies attached and no script involved.
+  if (request.method !== "POST") {
+    return Response.json({ ok: false, error: "Method not allowed" }, { status: 405 });
+  }
+
+  // A cross-origin form can POST form-encoded or text/plain with no CORS check.
+  // It cannot send application/json without a preflight, so insisting on it is
+  // the cheap half of CSRF defence and costs a legitimate caller nothing.
+  if (!isJsonRequest(request)) return badRequest();
+
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return badRequest();
+  }
+
+  if (payload === null || typeof payload !== "object") return badRequest();
+  const { id, args } = payload as { id?: unknown; args?: unknown };
+  if (typeof id !== "string" || !Array.isArray(args)) return badRequest();
+
+  const entry = lookupRpc(id);
+  // Not registered: either no such function, or one that was never wrapped in
+  // rpc(). Both are "not an endpoint", and both answer like a malformed body.
+  if (entry === undefined) return badRequest();
+
+  let decoded: unknown[];
+  try {
+    decoded = args.map(decode);
+  } catch {
+    return badRequest();
+  }
+
+  const invoke = async (): Promise<unknown> => entry.fn(...decoded);
+
+  try {
+    const result =
+      options.withContext === undefined
+        ? await invoke()
+        : await options.withContext(request, invoke);
+    return Response.json({ ok: true, value: encode(result) }, { status: 200 });
+  } catch (error: unknown) {
+    options.onError?.(entry.describe, error);
+    // Only the message, and only when it is an Error. A thrown string, object
+    // or rejected value was not written as something a user should read, and
+    // may be carrying whatever it was holding at the time.
+    const message = error instanceof Error ? error.message : "Server error";
+    return Response.json({ ok: false, error: message }, { status: 500 });
+  }
+}

@@ -35,7 +35,7 @@
       "Step 4: Implement the registry and the scan that fills it",
       "Step 5: Confirm a second registration of the same module replaces rather than duplicates, which is what dev-server reloads will do"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -48,7 +48,7 @@
       "Step 5: Write a test that a GET to the endpoint is rejected, since a browser-issued GET is the shape a CSRF attempt takes",
       "Step 6: Implement the endpoint and wire it into the dev server and the production adapter"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
