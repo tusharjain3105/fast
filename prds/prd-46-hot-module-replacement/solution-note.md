@@ -139,6 +139,35 @@ Answered 2026-09-08, before implementation.
    fails loudly if it finishes with the working tree dirty. An interrupted run
    must not leave a working project silently modified.
 
+## What a browser actually does today
+
+Verified against `apps/temp` with a real Chromium, not happy-dom. Editing a
+component that was rendered through `h()` on the client swaps it in place: the
+text changes, the count stays where the user left it, and the page does not
+navigate. That is the feature working.
+
+Two paths still fall back to a reload, and both are structural rather than
+oversights in the swap.
+
+**The server-rendered first paint registers nothing.** Hydration re-runs the
+component tree, but `h()` deliberately builds no DOM while hydrating and returns
+a fragment the caller discards (`layout-outlet.ts`, "the produced node is a dummy
+fragment"). An instance recorded on that path holds node boundaries that are not
+in the document, so there is nothing to replace. Until a component has been
+rendered client-side at least once, its edits reload. Closing this needs SSR to
+emit component boundary markers, which the registry deliberately avoided because
+the hydration binding is positional and extra comment nodes shift every later id.
+
+**Route and layout components never reach `h()`.** `layout-outlet.ts` calls
+`nextComponent(params)` directly, so a page component is never registered even
+after a client navigation. Editing a page body reloads; editing a component the
+page renders does not.
+
+Three defects found only by running it, each individually fatal and each
+invisible from the source: the registry was never enabled outside tests, the
+compiler tagged only exported components, and a tagged module-local component
+was still unreachable because the browser can only see a module's exports.
+
 ## Open Questions
 
 None. All three resolved above.
