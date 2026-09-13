@@ -10,7 +10,7 @@
       "Step 5: Implement the codec as a pure module with no runtime dependencies",
       "Step 6: Reintroduce each of the three bugs the tests exist to catch (drop the Date tag, skip the prototype guard, accept a function silently) and confirm a test fails for each"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
