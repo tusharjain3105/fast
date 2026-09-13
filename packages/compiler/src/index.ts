@@ -750,10 +750,12 @@ function topLevelSignalSites(body: any): SignalSite[] {
  */
 function emitHmrMetadata(program: Program, filename: string, s: MagicString): void {
   const lines: string[] = [];
+  const names: string[] = [];
 
   // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
   const consider = (name: string | undefined, fn: any): void => {
     if (name === undefined || !isComponentName(name) || fn?.body === undefined) return;
+    names.push(name);
     const top = topLevelSignalSites(fn.body);
     const all = countAllSignalCalls(fn.body);
     const signature = all === top.length ? top.map((x) => `${x.kind}:${x.name}`).join(",") : null;
@@ -761,28 +763,40 @@ function emitHmrMetadata(program: Program, filename: string, s: MagicString): vo
     lines.push(`${name}.__fastSig = ${signature === null ? "null" : JSON.stringify(signature)};`);
   };
 
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+  const considerDeclaration = (decl: any): void => {
+    if (decl?.type === "FunctionDeclaration") {
+      consider(decl.id?.name, decl);
+      return;
+    }
+    if (decl?.type !== "VariableDeclaration") return;
+    for (const d of (decl.declarations ?? []) as Record<string, unknown>[]) {
+      const init = d.init as Record<string, unknown> | undefined;
+      if (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression") {
+        consider((d.id as { name?: string } | undefined)?.name, init);
+      }
+    }
+  };
+
+  // Every top-level declaration, exported or not. A page's helper components
+  // are usually module-local, they are what h() actually calls, and they are
+  // what a developer edits most; tagging only the exports left the registry
+  // empty for exactly those and every edit fell back to a reload.
   for (const node of program.body as unknown as Record<string, unknown>[]) {
-    if (node.type === "ExportNamedDeclaration") {
-      const decl = node.declaration as Record<string, unknown> | undefined;
-      if (decl?.type === "FunctionDeclaration") {
-        consider((decl.id as { name?: string } | undefined)?.name, decl);
-      } else if (decl?.type === "VariableDeclaration") {
-        for (const d of (decl.declarations ?? []) as Record<string, unknown>[]) {
-          const init = d.init as Record<string, unknown> | undefined;
-          if (init?.type === "ArrowFunctionExpression" || init?.type === "FunctionExpression") {
-            consider((d.id as { name?: string } | undefined)?.name, init);
-          }
-        }
-      }
-    } else if (node.type === "ExportDefaultDeclaration") {
-      const decl = node.declaration as Record<string, unknown> | undefined;
-      if (decl?.type === "FunctionDeclaration") {
-        consider((decl.id as { name?: string } | undefined)?.name, decl);
-      }
+    if (node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration") {
+      considerDeclaration(node.declaration);
+    } else {
+      considerDeclaration(node);
     }
   }
 
-  if (lines.length > 0) s.append(`\n${lines.join("\n")}\n`);
+  if (lines.length === 0) return;
+  // The browser re-imports this module and can only reach what it exports. A
+  // helper component declared beside the page is exactly the one a developer
+  // edits, and without this it is invisible to the swap no matter how it is
+  // tagged. Dev only: the flag is off for a production build.
+  lines.push(`export const __fastComponents = { ${names.join(", ")} };`);
+  s.append(`\n${lines.join("\n")}\n`);
 }
 
 export function transform(

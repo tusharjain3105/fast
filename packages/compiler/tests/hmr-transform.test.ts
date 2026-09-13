@@ -177,3 +177,67 @@ describe("the production gate", () => {
     expect(off).toBe(explicitlyOff);
   });
 });
+
+// --- Components that are not exported ---
+//
+// A page usually renders helper components declared beside it and never
+// exported. They are the ones a developer edits most, and they are the ones
+// that actually reach h(), so leaving them untagged means the registry stays
+// empty and every edit falls back to a reload.
+
+describe("module-local components", () => {
+  it("tags a component that is declared but not exported", () => {
+    const src = `
+      function Counter() { const n = state(0); return <p>{n}</p>; }
+      export default function Page() { return <div><Counter/></div>; }
+    `;
+    const out = transform("pages/page.tsx", src, HMR);
+    expect(idOf(out.code, "Counter")).toBe("pages/page.tsx#Counter");
+    expect(sigOf(out.code, "Counter")).toBe("state:n");
+  });
+
+  it("tags one assigned to a const", () => {
+    const src = `const Badge = () => <span/>;\nexport default function Page(){ return <Badge/>; }`;
+    const out = transform("pages/page.tsx", src, HMR);
+    expect(idOf(out.code, "Badge")).toBe("pages/page.tsx#Badge");
+  });
+
+  it("still ignores a plain function, which is not a component", () => {
+    const src = `function formatDate(d) { return String(d); }\nexport function Card(){ return <div/>; }`;
+    const out = transform("pages/page.tsx", src, HMR);
+    expect(idOf(out.code, "formatDate")).toBeUndefined();
+    expect(idOf(out.code, "Card")).toBe("pages/page.tsx#Card");
+  });
+
+  it("emits nothing at all when the flag is off", () => {
+    const src = `function Counter() { return <p/>; }`;
+    expect(transform("pages/page.tsx", src, {}).code).not.toContain("__fastId");
+  });
+});
+
+// --- Reaching the components from outside the module ---
+//
+// Tagging a module-local component is not enough. The browser re-imports the
+// changed module and can only see what the module exports, so a helper
+// component declared beside the page is invisible no matter how it is tagged.
+
+describe("component registry export", () => {
+  it("exports every tagged component, including the ones the module keeps to itself", () => {
+    const src = `
+      function Counter() { return <p/>; }
+      export default function Page() { return <div><Counter/></div>; }
+    `;
+    const out = transform("pages/page.tsx", src, HMR);
+    expect(out.code).toContain("export const __fastComponents = { Counter, Page }");
+  });
+
+  it("emits no registry when the module has no components", () => {
+    const out = transform("pages/util.ts", `export function formatDate(d) { return d; }`, HMR);
+    expect(out.code).not.toContain("__fastComponents");
+  });
+
+  it("emits no registry when the flag is off", () => {
+    const src = `function Counter() { return <p/>; }`;
+    expect(transform("pages/page.tsx", src, {}).code).not.toContain("__fastComponents");
+  });
+});
