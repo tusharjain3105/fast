@@ -51,5 +51,12 @@ export function buildServerModuleStub(
   source: string,
   helperSpecifier?: string,
 ): string {
-  return generateServerModuleStub(moduleName, serverModuleExportNames(source), helperSpecifier);
+  // The source is passed through so the generator can see which exports were
+  // wrapped in rpc(): those become callers, the rest keep throwing.
+  return generateServerModuleStub(
+    moduleName,
+    serverModuleExportNames(source),
+    helperSpecifier,
+    source,
+  );
 }

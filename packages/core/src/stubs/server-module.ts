@@ -10,6 +10,10 @@
 // somewhere else, as "cannot read property of undefined", with nothing pointing
 // at the real cause. This fails at the first access and names the file.
 
+import { rpcExportNames, rpcId } from "../rpc/marker";
+
+export { rpcClient } from "../rpc/client";
+
 /** Marks a value as a server-module stand-in, so the build can assert on it. */
 export const SERVER_STUB = Symbol.for("fast.serverOnlyStub");
 
@@ -73,9 +77,25 @@ export function generateServerModuleStub(
   moduleName: string,
   exportNames: readonly string[],
   helperSpecifier = "@fast/core/stubs/server-module",
+  source?: string,
 ): string {
-  const lines = [`import { serverOnly } from ${JSON.stringify(helperSpecifier)};`];
+  // An export wrapped in rpc() is the one thing the browser is allowed to reach
+  // back through, so it becomes a caller instead of a stand-in. Everything else
+  // in the file, including a helper sitting right beside it, keeps throwing.
+  const callable =
+    source === undefined
+      ? new Set<string>()
+      : new Set(rpcExportNames(source).filter((name) => exportNames.includes(name)));
+
+  const helpers = callable.size > 0 ? "rpcClient, serverOnly" : "serverOnly";
+  const lines = [`import { ${helpers} } from ${JSON.stringify(helperSpecifier)};`];
+
   for (const name of exportNames) {
+    if (callable.has(name) && name !== "default") {
+      const id = JSON.stringify(rpcId(moduleName, name));
+      lines.push(`export const ${name} = rpcClient(${id});`);
+      continue;
+    }
     const call = `serverOnly(${JSON.stringify(moduleName)}, ${JSON.stringify(name)})`;
     lines.push(name === "default" ? `export default ${call};` : `export const ${name} = ${call};`);
   }

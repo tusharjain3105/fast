@@ -60,7 +60,7 @@
       "Step 4: Implement the stub generation change",
       "Step 5: Confirm a module with no rpc exports produces byte-identical output to what it produces today"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
