@@ -57,7 +57,12 @@ export function swapComponent(
   const built: { old: Instance; fresh: Instance; node: Node }[] = [];
   for (const instance of instances) {
     try {
-      const { instance: fresh, result } = buildInstance(componentId, nextSignature, () => next({}));
+      const { instance: fresh, result } = buildInstance(
+        componentId,
+        nextSignature,
+        () => next(instance.props),
+        instance.props,
+      );
       built.push({ old: instance, fresh, node: result });
     } catch {
       for (const b of built) forgetInstance(b.fresh);

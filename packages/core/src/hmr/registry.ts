@@ -37,6 +37,15 @@ export interface Instance {
    */
   readonly signals: RecordedSignal[];
   /**
+   * The props this component was called with.
+   *
+   * A replacement has to be rebuilt with them. A page is called with its route
+   * params and a JSX component with whatever the parent passed, so rebuilding
+   * with empty props renders a different thing than the one on screen: a blog
+   * post loses its slug, a card loses its title.
+   */
+  readonly props: Record<string, unknown>;
+  /**
    * The top-level nodes this component produced, in document order.
    *
    * Comment markers were the obvious alternative and are worse: they add DOM,
@@ -94,11 +103,12 @@ export function withInstance(
   componentId: string,
   run: () => Node,
   signature: string | null = null,
+  props: Record<string, unknown> = {},
 ): Node {
   if (!enabled || registry === undefined) return run();
 
   const previous = building;
-  const instance: Instance = { id: componentId, signature, signals: [], nodes: [] };
+  const instance: Instance = { id: componentId, signature, signals: [], nodes: [], props };
   building = instance;
   let result: Node;
   try {
@@ -161,6 +171,22 @@ export function adoptInstance(instance: Instance): void {
   if (first !== undefined) nodeOwner.set(first, instance);
 }
 
+/**
+ * Registers `instance`, taking its node boundaries from the live document
+ * rather than from whatever the component returned.
+ *
+ * Two paths need this. Hydration builds no DOM, so the returned value is a
+ * fragment the caller discards. And a page component's output is inserted
+ * between anchors the router owns, so the nodes that matter are the ones
+ * actually sitting between them.
+ */
+export function adoptInstanceAt(instance: Instance, nodes: readonly Node[]): void {
+  if (!enabled || registry === undefined) return;
+  instance.nodes.length = 0;
+  instance.nodes.push(...nodes);
+  adoptInstance(instance);
+}
+
 /** Removes an instance directly, without going through the DOM. */
 export function forgetInstance(instance: Instance): void {
   registry?.get(instance.id)?.delete(instance);
@@ -171,9 +197,16 @@ export function buildInstance(
   componentIdValue: string,
   signature: string | null,
   run: () => Node,
+  props: Record<string, unknown> = {},
 ): { instance: Instance; result: Node } {
   const previous = building;
-  const instance: Instance = { id: componentIdValue, signature, signals: [], nodes: [] };
+  const instance: Instance = {
+    id: componentIdValue,
+    signature,
+    signals: [],
+    nodes: [],
+    props,
+  };
   building = instance;
   let result: Node;
   try {

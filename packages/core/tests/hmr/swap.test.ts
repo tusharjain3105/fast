@@ -353,3 +353,32 @@ describe("refusing to swap", () => {
     expect(host.textContent).toBe("a0a0");
   });
 });
+
+// --- Props ---
+//
+// A page component is called with its route params, and a component rendered
+// as JSX is called with whatever the parent passed. Rebuilding it with empty
+// props renders a different thing than the one on screen: a blog post loses its
+// slug, a card loses its title.
+
+describe("props", () => {
+  it("rebuilds the replacement with the props the instance was built with", () => {
+    const Greeting = tag(
+      (props) => h("div", null, `hello ${String(props.name)}`),
+      "pages/page.tsx#Greeting",
+      "",
+    );
+    const host = document.createElement("main");
+    document.body.appendChild(host);
+    host.appendChild(h(Greeting, { name: "ada" }) as Node);
+    expect(host.textContent).toBe("hello ada");
+
+    const next = tag(
+      (props) => h("div", null, `HI ${String(props.name)}`),
+      "pages/page.tsx#Greeting",
+      "",
+    );
+    expect(swapComponent("pages/page.tsx#Greeting", next, "").swapped).toBe(1);
+    expect(host.textContent).toBe("HI ada");
+  });
+});

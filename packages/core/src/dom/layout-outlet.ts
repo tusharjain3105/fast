@@ -15,6 +15,7 @@
 // <ProgressBar> subscribes to Fast.url.pending and shows/hides a top bar.
 // ---------------------------------------------------------------------------
 
+import { adoptInstanceAt, buildInstance, componentId, componentSignature } from "../hmr/registry";
 import { compute } from "../reactivity/compute";
 import { isHydrating, isSSR } from "../reactivity/env";
 import { matchRoute } from "../router/routes";
@@ -266,15 +267,50 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     // adopt their own anchors; the produced node is a dummy fragment (h() does
     // not touch the DOM while hydrating) and is intentionally discarded.
     let node: Node;
+    // A page component never reaches h(), so this is the only place it can be
+    // recorded for hot replacement. Layouts are deliberately left out: rebuilding
+    // one means rebuilding the children prop that carries the whole page beneath
+    // it, and getting that wrong empties the screen.
+    //
+    // In production componentId() is a stub returning undefined, so this branch
+    // is never taken and nothing extra is built.
+    const hotId = isLayout ? undefined : componentId(nextComponent);
+    let hot: ReturnType<typeof buildInstance> | null = null;
+
     if (isLayout) {
       node = (nextComponent as AnyComponent)({ children: Outlet({ depth: depth + 1 }) });
     } else {
       const params = match ? (match.params as Record<string, unknown>) : {};
-      node = (nextComponent as AnyComponent)(params);
+      if (hotId === undefined) {
+        node = (nextComponent as AnyComponent)(params);
+      } else {
+        hot = buildInstance(
+          hotId,
+          componentSignature(nextComponent),
+          () => (nextComponent as AnyComponent)(params),
+          params,
+        );
+        node = hot.result;
+      }
     }
+
+    /**
+     * The nodes between the anchors, which is what this component owns.
+     *
+     * Taken from the document rather than from what the component returned:
+     * while hydrating it returns a fragment that is thrown away, and the
+     * server-rendered nodes are the ones actually on screen.
+     */
+    const registerHot = (): void => {
+      if (hot === null) return;
+      const live: Node[] = [];
+      for (let n = start.nextSibling; n !== null && n !== end; n = n.nextSibling) live.push(n);
+      adoptInstanceAt(hot.instance, live);
+    };
 
     if (isHydrating) {
       // Adoption only — the server already rendered this content in place.
+      registerHot();
       isFirstRender = false;
       return;
     }
@@ -283,6 +319,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     if (!parent) return;
 
     parent.insertBefore(node, end);
+    registerHot();
 
     // Fire onMount lifecycle for the newly inserted subtree.
     // Depth-1 skips on its first render because the outer Outlet's

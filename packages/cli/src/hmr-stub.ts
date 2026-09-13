@@ -16,10 +16,11 @@ export function componentSignature() { return null; }
 export function hmrRegistry() { return undefined; }
 export function getInstances() { return []; }
 export function adoptInstance() {}
+export function adoptInstanceAt() {}
 export function forgetInstance() {}
 export function buildInstance(_id, _sig, run) {
   const result = run();
-  return { instance: { id: "", signature: null, signals: [], nodes: [] }, result };
+  return { instance: { id: "", signature: null, signals: [], nodes: [], props: {} }, result };
 }
 export function _setHmrEnabled() {}
 export function _resetHmrRegistry() {}

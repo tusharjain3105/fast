@@ -411,8 +411,16 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     // withInstance is the identity function when the flag is off, so this costs
     // one call and nothing else in production.
     const id = componentId(tag);
-    const invoke = (): Node => tag({ ...(props ?? {}), children: childProp });
-    const result = id === undefined ? invoke() : withInstance(id, invoke, componentSignature(tag));
+    const componentProps = { ...(props ?? {}), children: childProp };
+    const invoke = (): Node => tag(componentProps);
+    // Not while hydrating. This path builds no DOM and returns a fragment the
+    // caller discards, so an instance recorded here holds node boundaries that
+    // are not in the document. A later swap would replace detached nodes and
+    // report success while the screen never changed.
+    const result =
+      id === undefined || isHydrating
+        ? invoke()
+        : withInstance(id, invoke, componentSignature(tag), componentProps);
     // Propagate `key` from the call site to the returned node so <For> can
     // retrieve it via _getNodeKey without needing to know the component type.
     if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
