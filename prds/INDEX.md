@@ -49,6 +49,7 @@ Progress: **41 / 45 complete** (website PRDs 40–44 pending SPECs)
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
 | 46 | [prd-46-hot-module-replacement](./prd-46-hot-module-replacement/) | Hot Module Replacement | 📝 Awaiting approval |
+| 47 | [prd-47-server-functions](./prd-47-server-functions/) | Server Functions | 🚧 In progress |
 
 ## Pending (0)
 

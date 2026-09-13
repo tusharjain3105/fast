@@ -1,0 +1,87 @@
+[
+  {
+    "category": "functional",
+    "description": "The value codec carries the types the boundary claims to support, in both directions, and refuses the ones it cannot carry with a message naming the argument",
+    "steps": [
+      "Step 1: Write a test that round-trips a plain object, an array, a string, a number, a boolean and null, and asserts deep equality after encode then decode",
+      "Step 2: Write a test that round-trips undefined, a Date, a Map, a Set and a BigInt, and asserts type identity on the far side rather than only value equality, because JSON silently turns a Date into a string",
+      "Step 3: Write a test that encoding a function, a symbol or a class instance throws, and that the message names the argument position and the type it found",
+      "Step 4: Write a test that a decoded payload from an untrusted source cannot reach Object.prototype, by feeding it a __proto__ key and asserting the prototype is unchanged",
+      "Step 5: Implement the codec as a pure module with no runtime dependencies",
+      "Step 6: Reintroduce each of the three bugs the tests exist to catch (drop the Date tag, skip the prototype guard, accept a function silently) and confirm a test fails for each"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "rpc() marks a function as callable and derives an identity both sides agree on, from the module path and the export name, without shipping a build artefact",
+    "steps": [
+      "Step 1: Write a test that rpc(fn) returns a callable carrying the marker, and that calling it on the server invokes fn directly with the arguments unchanged",
+      "Step 2: Write a test that the identity for a given path and export name is stable across repeated computation and differs for a different export in the same file",
+      "Step 3: Write a test that the identity does not contain the module path in readable form, so a payload does not describe the filesystem",
+      "Step 4: Write a test that scanning a source finds exactly the exports assigned from an rpc() call, and does not find an ordinary export in the same file",
+      "Step 5: Implement the marker, the identity derivation and the source scan",
+      "Step 6: Confirm the scan ignores a function named rpc that is not the framework's, by testing a file that defines its own local rpc"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The server registry holds every rpc() export and nothing else, so an id that was never registered cannot be invoked",
+    "steps": [
+      "Step 1: Write a test that registering a module adds one entry per rpc() export and no entry for an unwrapped export",
+      "Step 2: Write a test that looking up an unregistered id returns nothing rather than throwing, so the endpoint answers with a uniform error and does not distinguish a wrong id from an unwrapped function",
+      "Step 3: Write a test that two modules exporting the same name register distinct ids",
+      "Step 4: Implement the registry and the scan that fills it",
+      "Step 5: Confirm a second registration of the same module replaces rather than duplicates, which is what dev-server reloads will do"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The RPC endpoint invokes a registered function with the request context available, and answers a malformed, unknown or unauthorised call without leaking which it was",
+    "steps": [
+      "Step 1: Write a test that a POST with a registered id and encoded args resolves with the function's return value, encoded",
+      "Step 2: Write a test that an rpc function reads the same request context as a route handler, by returning a value derived from a cookie on the incoming request",
+      "Step 3: Write a test that an unknown id returns the same status and body shape as a malformed payload, so probing cannot enumerate what exists",
+      "Step 4: Write a test that a function throwing returns the message and that the response body contains no stack, no file path and no cause chain",
+      "Step 5: Write a test that a GET to the endpoint is rejected, since a browser-issued GET is the shape a CSRF attempt takes",
+      "Step 6: Implement the endpoint and wire it into the dev server and the production adapter"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "In a client build an rpc() export becomes a caller and every other export of the same module keeps its throwing stand-in",
+    "steps": [
+      "Step 1: Write a test that the generated stub for a module with one rpc export and one ordinary export emits a caller for the first and serverOnly for the second",
+      "Step 2: Write a test that the caller embeds the same id the server derives for that path and export name",
+      "Step 3: Write a test that calling the stand-in for an unwrapped export still throws with the existing message, so the current behaviour is unchanged for unmarked code",
+      "Step 4: Implement the stub generation change",
+      "Step 5: Confirm a module with no rpc exports produces byte-identical output to what it produces today"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "No server code reaches the client, and server-side calls make no HTTP request",
+    "steps": [
+      "Step 1: Build a real app whose page calls an rpc function and grep the client bundle for the function body, for the module it imports, and for any string that only appears in server code",
+      "Step 2: Assert the client bundle contains the derived id and the RPC caller, and nothing else from that module",
+      "Step 3: Write a test that calling an rpc function during SSR invokes it directly, asserted by a fetch spy that records zero calls",
+      "Step 4: Measure the client bundle before and after and record the delta in the solution note, so the cost of the feature is written down rather than assumed"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The end-to-end path works in a real browser against a real dev server, which is where the last three defects in PRD-46 were found",
+    "steps": [
+      "Step 1: Write a browser test that loads a page calling an rpc function and asserts the rendered result came from the server",
+      "Step 2: Assert the network panel shows exactly one POST to the RPC endpoint for one call, so the caller is not retrying or double-firing",
+      "Step 3: Write a browser test that a thrown server error surfaces as a rejected promise the component can render, rather than an unhandled rejection",
+      "Step 4: Restore every file the test edits in a finally block and fail the test if the working tree is left dirty"
+    ],
+    "passes": false
+  }
+]
