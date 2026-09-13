@@ -16,6 +16,45 @@ Scope decisions taken before writing this:
 Eleven PRDs, numbered 47 onward. PRD numbers 38 and 39 are each used twice in `prds/`, and
 `INDEX.md` still says 41 of 45 against 49 directories; that is fixed as part of PRD-56.
 
+## Coverage
+
+Every item on both gap lists, and where it closes. The published list in the comparison page has
+twelve entries; `docs/README.md` has eleven; they do not fully overlap, so the union is fourteen.
+
+| Gap, as published | Closes in |
+|---|---|
+| Packages are not published | PRD-57 |
+| Bun is required | Reclassified. The thesis, not a defect |
+| Server functions are designed, not built | PRD-47 |
+| No server-side middleware | PRD-48 |
+| Routes, path params and search params are untyped | PRD-50 |
+| No streaming SSR | PRD-52, blocked on PRD-51 |
+| No progressive enhancement for forms | PRD-49 |
+| ISR invalidation is TTL-only | PRD-53 |
+| Hot reload does not cover everything | Reclassified. A layout reload is the correct answer |
+| Two database layers share the name `createDb` | PRD-54 |
+| Fourteen underscore-prefixed internals are exported | PRD-56 |
+| No benchmark harness | PRD-55 |
+| `fast start` does not check that the build is current | PRD-56 |
+| `detectRenderMode` is exported and never called | PRD-56 |
+
+Two more were found while writing this plan and are on neither published list:
+
+| Found while planning | Closes in |
+|---|---|
+| Hydration binds by position, so streaming cannot be built | PRD-51 |
+| `prds/INDEX.md` has drifted: duplicate numbers, wrong progress line | PRD-56 |
+
+### The rule that keeps this honest
+
+**A PRD is not done until it has deleted its own line from both gap lists.** Every PRD below
+carries that in its acceptance criteria. The lists in `docs/README.md` and in the comparison page
+are the promise; leaving a closed gap listed is as wrong as leaving an open one unlisted.
+
+One line is already stale and should be corrected before any of this starts: `docs/README.md` still
+says `fast dev` full-reloads for any change other than a stylesheet. PRD-46 changed that. Component
+and page edits now swap in place with signal values preserved.
+
 ## Before anything starts
 
 `feat/hmr` and PR #14 are unmerged. Both touch the compiler and the dev server, which PRD-47 also
