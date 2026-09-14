@@ -71,7 +71,7 @@
       "Step 3: Write a test that calling an rpc function during SSR invokes it directly, asserted by a fetch spy that records zero calls",
       "Step 4: Measure the client bundle before and after and record the delta in the solution note, so the cost of the feature is written down rather than assumed"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -82,6 +82,6 @@
       "Step 3: Write a browser test that a thrown server error surfaces as a rejected promise the component can render, rather than an unhandled rejection",
       "Step 4: Restore every file the test edits in a finally block and fail the test if the working tree is left dirty"
     ],
-    "passes": false
+    "passes": true
   }
 ]

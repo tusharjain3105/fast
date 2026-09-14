@@ -1,0 +1,84 @@
+// Turning `.server.ts` files on disk into registered endpoints (PRD-47).
+//
+// The registry, the endpoint, the codec and the client stub all worked on their
+// own. Nothing connected a file to the registry, so an rpc() call in a real app
+// reached a caller that posted to an endpoint holding nothing. This is that
+// wire, and it is deliberately the only one: the server learns what is callable
+// by importing the built module and looking at what it exported, so the
+// registry cannot disagree with what the build produced.
+
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { registerRpcModule } from "../../core/src/rpc/registry";
+import { isServerModuleSpecifier } from "./server-modules";
+
+// A dependency's own server module is not this project's endpoint, and a built
+// copy would register the same function twice under a second path.
+const SKIP = new Set(["node_modules", ".git", ".fast", "dist", ".next", "coverage"]);
+
+/**
+ * The name both sides hash to derive an id.
+ *
+ * Identical to what the client build passes to the stub generator. A mismatch
+ * here is a call that can never be answered, and it surfaces as a 400 with no
+ * explanation, so the derivation lives in one place.
+ */
+export function moduleNameFor(projectPath: string, filePath: string): string {
+  if (!filePath.startsWith(projectPath)) return filePath;
+  return filePath.slice(projectPath.length).replace(/^[/\\]/, "");
+}
+
+/** Every `.server.*` module under `root`, at any depth. */
+export function findServerModules(root: string): string[] {
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // Unreadable, or not a directory. A missing folder is not a reason to
+      // fail server start.
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP.has(entry.name)) walk(full);
+        continue;
+      }
+      // The same matcher the client build uses, so the two cannot disagree
+      // about which files are server modules.
+      if (isServerModuleSpecifier(full)) found.push(full);
+    }
+  };
+  walk(root);
+  return found.sort();
+}
+
+/**
+ * Imports every server module under `projectPath` and registers its `rpc()`
+ * exports.
+ *
+ * A module that fails to import is reported and skipped rather than taking the
+ * server down: one broken file should not make every other endpoint disappear.
+ */
+export async function registerServerModules(
+  projectPath: string,
+  onError?: (moduleName: string, error: unknown) => void,
+): Promise<number> {
+  let count = 0;
+  for (const filePath of findServerModules(projectPath)) {
+    const moduleName = moduleNameFor(projectPath, filePath);
+    try {
+      // Cache-busted so a dev-server re-registration picks up the edited file
+      // rather than the copy the module registry already holds.
+      const module = (await import(`${filePath}?rpc=${Date.now()}`)) as Record<string, unknown>;
+      registerRpcModule(moduleName, module);
+      count++;
+    } catch (error: unknown) {
+      onError?.(moduleName, error);
+    }
+  }
+  return count;
+}

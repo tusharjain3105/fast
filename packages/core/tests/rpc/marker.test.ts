@@ -177,3 +177,35 @@ describe("rpcExportNames()", () => {
     expect(rpcExportNames(`export const a = 1;`)).toEqual([]);
   });
 });
+
+// --- On the server, a call is just a call ---
+//
+// The client build is the only place an rpc() call becomes a request. SSR, a
+// route handler, and one server function calling another all reach the real
+// body in the same process, so a page that renders through a server function
+// does not make an HTTP call to itself.
+
+describe("calling on the server", () => {
+  it("makes no HTTP request", async () => {
+    const realFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (async (...args: unknown[]) => {
+      calls++;
+      return realFetch(...(args as Parameters<typeof fetch>));
+    }) as typeof fetch;
+
+    try {
+      const listRiffs = rpc(async (limit: number) => ({ limit }));
+      expect(await listRiffs(3)).toEqual({ limit: 3 });
+      expect(calls).toBe(0);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("lets one server function call another directly", async () => {
+    const inner = rpc(async (n: number) => n * 2);
+    const outer = rpc(async (n: number) => (await inner(n)) + 1);
+    expect(await outer(5)).toBe(11);
+  });
+});

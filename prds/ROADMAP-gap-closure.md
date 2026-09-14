@@ -25,7 +25,7 @@ twelve entries; `docs/README.md` has eleven; they do not fully overlap, so the u
 |---|---|
 | Packages are not published | PRD-57 |
 | Bun is required | Reclassified. The thesis, not a defect |
-| Server functions are designed, not built | PRD-47 |
+| Server functions are designed, not built | PRD-47, done |
 | No server-side middleware | PRD-48 |
 | Routes, path params and search params are untyped | PRD-50 |
 | No streaming SSR | PRD-52, blocked on PRD-51 |

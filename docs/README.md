@@ -26,7 +26,7 @@ Every reference page follows the same five sections:
 | Routing | [introduction](routing/introduction.mdx), [export-based routing](routing/export-based-routing.mdx), [layouts and outlets](routing/layouts-outlets.mdx), [navigation, guards and prefetching](routing/navigation.mdx) |
 | Rendering | [modes and hydration](rendering/modes-and-hydration.mdx), [ISR, PPR and static](rendering/isr-ppr-static.mdx) |
 | Real-time | [channel, live and sse](realtime/realtime.mdx) |
-| Server | [API routes, context and cookies](server/context-and-api-routes.mdx) |
+| Server | [API routes, context and cookies](server/context-and-api-routes.mdx), [server functions](server/server-functions.mdx) |
 | Data | [database](data/database.mdx), [auth and session](data/auth-and-session.mdx), [cache](data/cache.mdx) |
 | Design notes | [real HMR](design/hmr.mdx) |
 | Tooling | [CLI, compiler and Studio](tooling/cli-and-compiler.mdx), [Studio overview](studio/overview.mdx) |
@@ -61,7 +61,7 @@ has deleted its own line from here:
 - Two database layers share the name `createDb`: `@fast/db` (Drizzle, supported) and `@fast/core/server` (thin, SQLite-only, legacy). See [database](data/database.mdx).
 - No server-side middleware. Every protected handler authenticates itself.
 - Routes, path params and search params are untyped strings.
-- Server functions are designed, not built. Form submission goes through REST today.
+- Form submission goes through REST. `rpc()` exists, but `form()` does not use it yet, and a form still needs JavaScript to submit.
 - No streaming SSR. A page renders in full before any of it is sent.
 - No progressive enhancement for forms. A form needs JavaScript to submit.
 - ISR invalidation is TTL-only.

@@ -5,6 +5,8 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import { withRequestContext } from "../../core/src/rpc/context";
+import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import {
   auditClientBundle,
   collectAuditInput,
@@ -25,6 +27,7 @@ import {
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { resolveSourceFile } from "./resolve-source";
+import { registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 
@@ -1063,6 +1066,23 @@ ${ERROR_OVERLAY_SCRIPT}`
             },
           });
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+        }
+
+        // Every server function a browser can reach arrives here. One path for
+        // the whole application, so there is one place to apply authentication
+        // and, when PRD-48 lands, middleware.
+        if (url.pathname === RPC_PATH) {
+          return handleRpcRequest(req, {
+            withContext: withRequestContext,
+            onError: (describe, error) => {
+              // The client is told the message and nothing else, so the server
+              // log is the only place the rest of it exists.
+              console.error(
+                kleur.red(`[rpc] ${describe} threw:`),
+                error instanceof Error ? (error.stack ?? error.message) : error,
+              );
+            },
+          });
         }
 
         // WebSocket upgrade for live reload
@@ -2272,6 +2292,21 @@ ${prodCssLinks}    <style>
     }
     console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
 
+    // Import every .server module and register its rpc() exports. The server
+    // learns what is callable by looking at what the built module exported,
+    // rather than from a compiler pass, so the registry cannot disagree with
+    // what the build produced.
+    const reportRpcFailure = (moduleName: string, error: unknown): void => {
+      console.error(
+        kleur.red(`[rpc] could not load ${moduleName}:`),
+        error instanceof Error ? error.message : error,
+      );
+    };
+    const rpcCount = await registerServerModules(projectPath, reportRpcFailure);
+    if (rpcCount > 0) {
+      console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
+    }
+
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
     if (isDev) {
       watch(pagesDir, { recursive: true }, (event, filename) => {
@@ -2289,6 +2324,12 @@ ${prodCssLinks}    <style>
                 ? ` (hot update: ${message.modules.length} module(s))`
                 : "";
           console.log(kleur.yellow(`[hmr] ${event}: ${filename}`) + kleur.dim(note));
+          // A .server module changed, so its rpc() exports have to be read
+          // again. Without this an edited server function keeps answering with
+          // the body it had when the server started.
+          if (/\.server\.[jt]sx?$/.test(filename)) {
+            void registerServerModules(projectPath, reportRpcFailure);
+          }
           // Tailwind output is memoised per stylesheet and is derived from the
           // class names in every scanned file, so any source edit can change it.
           // Without this the server keeps serving the CSS it built at boot: the
