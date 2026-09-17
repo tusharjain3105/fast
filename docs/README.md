@@ -70,4 +70,4 @@ has deleted its own line from here:
 - `@fast/*` are unpublished, so a project only installs inside this monorepo.
 - Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
 - No benchmark harness, which is why the comparison material comes with no numbers.
-- A component that has only ever been hydrated reloads when edited, rather than hot-swapping. `h()` skips registration while hydrating, so the registry has nothing to swap until that component has rendered client-side at least once. Pages are exempt: they register at the outlet anchors instead. Closing it needs SSR to emit component boundary markers, which positional hydration currently prevents.
+- A component that has only ever been hydrated reloads when edited, rather than hot-swapping. `h()` skips registration while hydrating, so the registry has nothing to swap until that component has rendered client-side at least once. Pages are exempt: they register at the outlet anchors instead. Closing it needs SSR to emit component boundary markers, which positional hydration currently prevents, so it is PRD-58 behind PRD-51.

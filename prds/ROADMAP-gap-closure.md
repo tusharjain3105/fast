@@ -13,14 +13,15 @@ Scope decisions taken before writing this:
 3. **Server functions lead.** Forms, the client/server boundary and typed data loading all improve
    once RPC exists, and building them first means building them twice.
 
-Eleven PRDs, numbered 47 onward. The duplicate PRD numbers and the drifted `INDEX.md` were
+Twelve PRDs, numbered 47 through 58. The duplicate PRD numbers and the drifted `INDEX.md` were
 handled in [the cleanup](./ROADMAP-cleanup.md) rather than here: the index is generated now, and
 the duplicates are recorded rather than renumbered.
 
 ## Coverage
 
-Every item on both gap lists, and where it closes. The published list in the comparison page has
-twelve entries; `docs/README.md` has eleven; they do not fully overlap, so the union is fourteen.
+Every item on both gap lists, and where it closes. The two lists have never fully overlapped, so
+this table is their union rather than either one of them. Counting entries here was tried and
+dropped: the count went stale twice in a single day, which is the same failure `INDEX.md` had.
 
 | Gap, as published | Closes in |
 |---|---|
@@ -39,12 +40,14 @@ twelve entries; `docs/README.md` has eleven; they do not fully overlap, so the u
 | `fast start` does not check that the build is current | PRD-56 |
 | `detectRenderMode` is exported and never called | Closed in the cleanup. Off the barrel, and its parked status documented |
 
-Two more were found while writing this plan and are on neither published list:
+Found outside the published lists, while writing this plan or while working since. One of them
+has since been added to `docs/README.md`, so the heading is where they were found, not where they
+are recorded now:
 
-| Found while planning | Closes in |
+| Found outside the published lists | Closes in |
 |---|---|
 | Hydration binds by position, so streaming cannot be built | PRD-51 |
-| A component that has only hydrated reloads on edit instead of swapping | PRD-51, which unblocks the SSR boundary markers it needs |
+| A component that has only hydrated reloads on edit instead of swapping | PRD-58, blocked on PRD-51 |
 | `prds/INDEX.md` has drifted: duplicate numbers, wrong progress line | Closed in the cleanup. Generated from the directories |
 
 ### The rule that keeps this honest
@@ -66,7 +69,8 @@ PRD-47 server functions
    └── PRD-49 form progressive enhancement
 PRD-50 typed routes               (independent, can run in parallel)
 PRD-51 stable hydration identity
-   └── PRD-52 streaming SSR       (blocked until 51 lands)
+   ├── PRD-52 streaming SSR       (blocked until 51 lands)
+   └── PRD-58 HMR for hydrated components (blocked until 51 lands)
 PRD-53 ISR on-demand invalidation (independent, small)
 PRD-54 one database layer         (independent, small, breaking)
 PRD-55 benchmark harness          (start early, gates PRD-57)
@@ -215,6 +219,40 @@ resulting DOM is identical to the non-streamed render of the same page.
 
 **Size.** Large.
 
+### PRD-58 Hot replacement for a component that has only been hydrated
+
+**The gap.** Edit a nested component on a page you loaded fresh, without navigating to it
+client-side first, and the page reloads instead of swapping. This was published in
+`docs/README.md` during the documentation sync, and it had been true since PRD-46 shipped without
+anyone writing it down.
+
+**Why it happens.** `h()` skips instance registration while hydrating
+(`packages/core/src/dom/h.ts`). That path builds no DOM and returns a fragment the caller discards,
+so an instance recorded there would hold node boundaries that are not in the document, and a later
+swap would replace detached nodes and report success while the screen never changed. With nothing
+in the registry, `hmr/apply.ts` asks for a reload rather than claim a swap it did not make.
+Refusing is correct; the gap is that there is nothing better to do.
+
+Page components are already exempt. They never pass through `h()` at all, so PRD-46 registers them
+at the outlet anchors instead, which is why the file people edit most often is hot either way.
+
+**What it is.** SSR emits a boundary marker per component instance, and the client adopts the nodes
+between a pair of markers as an instance at hydration time, the same adoption
+`layout-outlet.ts` already does for pages.
+
+**Why it is blocked on PRD-51.** Hydration binding is positional today: event ids, text markers and
+control-flow markers are all counters, and the client re-runs the tree expecting the same sequence.
+Adding comment nodes to the SSR output shifts every later id, which is the precise failure PRD-51
+exists to remove. Attempting this first breaks hydration silently on every page.
+
+**Acceptance sketch.** Load a page server-rendered, edit a nested component without navigating
+first, and it swaps in place with signal values preserved and no navigation. Verified in a real
+browser rather than happy-dom, because every defect in PRD-46 was. The existing hydration suites
+pass unchanged. The line is deleted from `docs/README.md`, and the constraints section stops
+carrying its qualifier.
+
+**Size.** Medium, once PRD-51 has landed. Large if anyone tries it before.
+
 ### PRD-53 ISR on-demand invalidation
 
 **The gap.** ISR expires by timer only. A page that is wrong stays wrong until its TTL runs out,
@@ -318,9 +356,10 @@ the signature guard working as designed.
 
 ## Honest framing of the whole thing
 
-Eleven PRDs, three of them large. This is months of work, not weeks, and the two riskiest items
+Twelve PRDs, three of them large. This is months of work, not weeks, and the two riskiest items
 (PRD-47 for security, PRD-51 for silent hydration failures) are the ones with the least room for a
-quick fix if they go wrong.
+quick fix if they go wrong. PRD-51 now blocks two things rather than one, which raises what a
+mistake there costs.
 
 The order above optimises for not building things twice. If the priority changes to showing
 progress sooner, PRDs 53, 54 and 55 are each small, independent, and could land first without
