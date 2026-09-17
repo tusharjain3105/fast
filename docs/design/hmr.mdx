@@ -62,15 +62,32 @@ one was invisible. And pages bypass `h()` entirely, since the router calls the p
 directly, so nothing registered the component people actually edit. Each was found by driving
 Chromium, and none by reading the code.
 
-## What still reloads, on purpose
+## What still reloads
 
-Two cases, and both are the design working rather than failing.
+Three cases. Two are the design working. The third is a limit, and saying otherwise would be a
+claim the code does not support.
 
-**Editing a layout reloads.** Swapping a layout means rebuilding the `children` prop that carries
-the entire page beneath it, and getting that wrong empties the screen. A reload is the correct
-answer, not a missing feature.
+**Editing a layout reloads, by choice.** Swapping a layout means rebuilding the `children` prop
+that carries the entire page beneath it, and getting that wrong empties the screen. A reload is the
+correct answer, not a missing feature.
 
-**Changing the number or order of `state()` calls reloads.** That is the signature guard refusing,
-and refusing is the point: positional matching would otherwise pair the old values with the wrong
-signals, and the page would look fine and be wrong. See point 4 above, which is why the cheap
-version of this feature was never worth building.
+**Changing the number or order of `state()` calls reloads, by choice.** That is the signature guard
+refusing, and refusing is the point: positional matching would otherwise pair the old values with
+the wrong signals, and the page would look fine and be wrong. See point 4 above, which is why the
+cheap version of this feature was never worth building.
+
+**A component that has only ever hydrated reloads, and that one is a limit.** `h()` skips
+registration while hydrating (`packages/core/src/dom/h.ts`), because that path builds no DOM and
+returns a fragment the caller discards, so an instance recorded there would hold node boundaries
+that are not in the document and a swap would report success while the screen never changed. The
+registry therefore finds nothing mounted, and `hmr/apply.ts` asks for a reload rather than claim a
+swap it did not make. In practice: load a page fresh, edit a nested component without navigating
+first, and it reloads. Navigate to the page client-side and the same edit swaps.
+
+Pages themselves are exempt from that last one. They never pass through `h()` at all, so they are
+registered at the outlet anchors instead (`packages/core/src/dom/layout-outlet.ts`), which is what
+makes the file people edit most often hot in both directions.
+
+Closing the hydration case needs SSR to emit component boundary markers, and the registry avoided
+those deliberately: hydration binding is positional today, and extra comment nodes shift every later
+id. It is the same constraint PRD-51 exists to remove.
