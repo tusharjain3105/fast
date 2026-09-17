@@ -92,7 +92,7 @@ export const _routes: CompiledRoute[] = [];
  * Converts `:id` to a capture group `([^/]+)`
  * Converts `*` to a catch-all capture group `(.*)`
  */
-export function compileRoutePath(path: string): { regex: RegExp; paramNames: string[] } {
+function compileRoutePath(path: string): { regex: RegExp; paramNames: string[] } {
   const paramNames: string[] = [];
 
   // Normalise a registered "/drafts/" to "/drafts" so the optional trailing

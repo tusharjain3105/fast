@@ -68,5 +68,4 @@ has deleted its own line from here:
 - `fast start` does not check that the build is current.
 - `@fast/*` are unpublished, so a project only installs inside this monorepo.
 - Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
-- `detectRenderMode` is exported and never called.
 - No benchmark harness, which is why the comparison material comes with no numbers.

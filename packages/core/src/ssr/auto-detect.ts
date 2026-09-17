@@ -9,6 +9,18 @@
 //   - Ambiguous reactive deps                   → 'ssr'  (conservative default)
 //
 // Explicit `render` field in RouteConfig always overrides auto-detection.
+//
+// NOT WIRED UP, ON PURPOSE. The CLI decides render mode from an explicit
+// `renderMode` export on the page (cli/src/index.ts). This module is the
+// alternative that was not chosen, kept because PRD-38 recorded a hazard that
+// only matters if it is ever adopted: a unified route file contains its handler
+// too, so a `Fast.server.session` read inside GET would drag an otherwise-static
+// page to per-request rendering. Whoever wires this up must feed it the stripped
+// page source, and packages/cli/tests/render-mode-stripping.test.ts is the test
+// that says so.
+//
+// Deliberately absent from the @fast/core barrel: exporting an unused mechanism
+// as public API invites someone to build on a path the framework does not honour.
 // ---------------------------------------------------------------------------
 
 import type { RenderMode } from "../router/routes";

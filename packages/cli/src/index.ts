@@ -31,6 +31,9 @@ import { registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 
+// Imported by name from the entrypoint that `fast build --compile` generates, as
+// a string, further down this file. A search for callers finds none because the
+// only reference lives inside a template literal. Do not delete as dead code.
 export const _isFastCLI = true;
 
 function findMonoRoot(startDir: string): string {

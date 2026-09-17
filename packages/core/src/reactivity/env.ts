@@ -54,12 +54,6 @@ export function _getSSRRegistry(): Record<string, unknown> {
   return { ..._ssrRegistry };
 }
 
-export function _updateSSRId(id: string, value: unknown): void {
-  if (isSSR) {
-    _ssrRegistry[id] = value;
-  }
-}
-
 export function _getHydrationRegistry(): Record<string, unknown> {
   return { ..._hydrationRegistry };
 }

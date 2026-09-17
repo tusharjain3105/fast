@@ -1,6 +1,11 @@
 // Client-side stub for Node.js builtins.
 // This prevents the browser from choking on 'node:*' imports
 // leaked from server-only code (like adapters).
+//
+// Nothing in this repository imports these by name, and a search for callers
+// finds none. They are reached by bundler alias: the build maps `node:path`,
+// `node:os` and friends onto this module, so the reference is in the build
+// configuration rather than in any source file. Do not delete them as dead code.
 
 export const resolve = (...args: string[]) => args.join("/");
 export const join = (...args: string[]) => args.join("/");

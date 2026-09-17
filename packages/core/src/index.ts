@@ -106,7 +106,6 @@ export {
 } from "./router/url";
 export { Fast } from "./server/context";
 export { getRequestType, type RequestType } from "./server/request-type";
-export { detectRenderMode } from "./ssr/auto-detect";
 export { hydrate } from "./ssr/hydrate";
 export type { ISRCacheStatus, ISRResult } from "./ssr/isr";
 export { _clearISRCache, handleISRRequest } from "./ssr/isr";

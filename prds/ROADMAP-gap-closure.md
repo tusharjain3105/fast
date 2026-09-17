@@ -36,7 +36,7 @@ twelve entries; `docs/README.md` has eleven; they do not fully overlap, so the u
 | Fourteen underscore-prefixed internals are exported | PRD-56 |
 | No benchmark harness | PRD-55 |
 | `fast start` does not check that the build is current | PRD-56 |
-| `detectRenderMode` is exported and never called | PRD-56 |
+| `detectRenderMode` is exported and never called | Closed in the cleanup. Off the barrel, and its parked status documented |
 
 Two more were found while writing this plan and are on neither published list:
 
@@ -268,7 +268,7 @@ commits. A deliberate regression, introduced on purpose, shows up in the output.
 ### PRD-56 Public API and hygiene
 
 **The gap.** Roughly fourteen underscore-prefixed internals are exported from the `@fast/core`
-barrel and are public API in practice. `detectRenderMode` is exported and never called.
+barrel and are public API in practice.
 `fast start` serves a stale build without warning. `prds/INDEX.md` has drifted: two duplicate PRD
 numbers and a progress line that says 41 of 45 against 49 directories.
 
