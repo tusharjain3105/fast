@@ -674,6 +674,14 @@ describe("runChain() — misuse is loud", () => {
     expect(response.status).toBe(500);
   });
 
+  it("keeps the file path out of the client body, since the spec forbids it there", async () => {
+    const chain = [entry("/admin", () => undefined)];
+    const response = await runChain(chain, contextFor(), handlerOk);
+    const body = await response.text();
+    expect(body).not.toContain("_middleware.ts");
+    expect(body).not.toContain("pages/");
+  });
+
   it("names the file when a middleware drops the request", async () => {
     let described = "";
     const chain = [entry("/admin", () => undefined)];
@@ -779,6 +787,7 @@ Create `packages/core/src/middleware/run.ts`:
 // A second next() is refused, because downstream would run — and mutate —
 // twice, and the first symptom would be a duplicate row rather than an error.
 
+import { MiddlewareError } from "./errors";
 import type { MiddlewareContext, MiddlewareEntry } from "./types";
 
 export interface RunChainOptions {
@@ -789,13 +798,21 @@ export interface RunChainOptions {
 /**
  * The single answer to every failure inside a chain.
  *
- * The message of an `Error` and nothing else — the same discipline
- * `handleRpcRequest` applies. A thrown string or object was not written as
+ * A MiddlewareError is the framework complaining about how a middleware was
+ * written, and its message names the file. That is exactly what the spec says
+ * a client must never receive, so it is answered generically and the detail
+ * goes to `onError` — which is where a developer reads it anyway.
+ *
+ * Any other throw is the middleware's own error, and keeps PRD-47's
+ * message-only discipline. A thrown string or object was not written as
  * something a user should read and may be carrying whatever it held at the time.
  *
- * PRD-59 revisits whether even the message should reach a production client.
+ * PRD-59 revisits whether even that message should reach a production client.
  */
 function serverError(error: unknown): Response {
+  if (error instanceof MiddlewareError) {
+    return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
+  }
   const message = error instanceof Error ? error.message : "Server error";
   return Response.json({ ok: false, error: message }, { status: 500 });
 }
@@ -816,7 +833,7 @@ export async function runChain(
     const next = async (): Promise<Response> => {
       nextCalls += 1;
       if (nextCalls > 1) {
-        throw new Error(
+        throw new MiddlewareError(
           `${entry.filePath} called next() more than once. Everything below it would ` +
             `run again, so the second call is refused rather than duplicated.`,
         );
@@ -830,7 +847,7 @@ export async function runChain(
 
     if (downstream !== undefined) return downstream;
 
-    throw new Error(
+    throw new MiddlewareError(
       `${entry.filePath} returned no response and never called next(), so the request ` +
         `was dropped. Return a Response to refuse it, or return next() to continue.`,
     );
@@ -849,7 +866,7 @@ export async function runChain(
 - [ ] **Step 4: Run the runner tests to verify they pass**
 
 Run: `bun test packages/core/tests/middleware/run.test.ts`
-Expected: PASS, 13 tests.
+Expected: PASS, 14 tests.
 
 - [ ] **Step 5: Write the failing redirect tests**
 
@@ -1217,41 +1234,30 @@ async function withMiddleware(
   const chain = resolveChain(middlewareEntries, url.pathname);
   if (chain.length === 0) return handler();
 
-  return withRequestContext(request, async () => {
+  const response = await withRequestContext(request, async () => {
     const ctx = Fast.server;
     if (ctx === null) return handler();
-    const response = await runChain({ ...ctx, url } as never, handler, {
+    return runChain(chain, Object.assign(ctx, { url }), handler, {
       onError: (describe, error) => {
         console.error(
           kleur.red(`[middleware] ${describe}`),
           error instanceof Error ? (error.stack ?? error.message) : error,
         );
       },
-    } as never);
-    return response;
+    });
   });
+
+  // A Fast navigation cannot act on a 302: fetch() follows it and hands back
+  // the destination's partial, which would be swapped into the current outlet.
+  if (isRedirectResponse(response) && getRequestType(request) === "nav") {
+    return toNavRedirect(response);
+  }
+  return response;
 }
 ```
 
-**Correction before you write it:** the call above has the arguments in the wrong order and a cast that hides it. `runChain` takes `(chain, ctx, handler, options)`. Write it as:
-
-```ts
-    const response = await runChain(
-      chain,
-      Object.assign(ctx, { url }),
-      handler,
-      {
-        onError: (describe, error) => {
-          console.error(
-            kleur.red(`[middleware] ${describe}`),
-            error instanceof Error ? (error.stack ?? error.message) : error,
-          );
-        },
-      },
-    );
-```
-
-`Object.assign(ctx, { url })` rather than a spread, because the spec requires the context a middleware writes to be the same object the page render later reads through `Fast.server`. A spread would make a copy, and `ctx.session = ...` in a root middleware would then be invisible to the page — which is the single most useful thing middleware does.
+Note the argument order: `runChain(chain, ctx, handler, options)`. And
+use `Object.assign(ctx, { url })` rather than a spread, because the spec requires the context a middleware writes to be the same object the page render later reads through `Fast.server`. A spread would make a copy, and `ctx.session = ...` in a root middleware would then be invisible to the page — which is the single most useful thing middleware does.
 
 - [ ] **Step 5: Apply the wrapper to the page and route-handler branches**
 
@@ -1266,14 +1272,7 @@ Rather than wrapping each branch separately, wrap the whole app-dispatch tail of
         });
 ```
 
-Then apply the nav-redirect rewrite to whatever `withMiddleware` returns, inside `withMiddleware` itself, just before returning:
-
-```ts
-    if (isRedirectResponse(response) && getRequestType(request) === "nav") {
-      return toNavRedirect(response);
-    }
-    return response;
-```
+The nav-redirect rewrite already lives inside `withMiddleware`, so nothing further is needed here.
 
 - [ ] **Step 6: Run the whole suite**
 
@@ -1892,4 +1891,4 @@ Task 3 steps 3–5 and Task 5 step 5 describe edits to `packages/cli/src/index.t
 
 Task 3 step 5's "move the remainder into a thunk" is the largest single edit in the plan and the most likely place to go wrong. If it proves awkward, the fallback is to wrap the two branches separately (page render, route handler) and accept that the SPA fallback runs unwrapped — note it and raise it rather than improvising a third structure.
 
-**Type consistency.** `MiddlewareEntry`, `MiddlewareContext`, `Middleware`, `Next`, `MaybeResponse` are defined once in Task 1 and used unchanged in Tasks 2–5. `runChain(chain, ctx, handler, options)` keeps that argument order everywhere — Task 3 step 4 contains a deliberate correction of a wrong-order call, which an executor must apply as written. `resolveChain(entries, pathname)` and `coveredPrefixes(entries)` are stable across Tasks 1, 3, 4 and 5. `covers()` is private to `resolve.ts` and shared by `resolveChain` and `isCoveredPath`, which is what keeps the client and server matching rules identical.
+**Type consistency.** `MiddlewareEntry`, `MiddlewareContext`, `Middleware`, `Next`, `MaybeResponse` are defined once in Task 1 and used unchanged in Tasks 2–5. `runChain(chain, ctx, handler, options)` keeps that argument order everywhere, including Task 3 step 4 and Task 4 step 8. `resolveChain(entries, pathname)` and `coveredPrefixes(entries)` are stable across Tasks 1, 3, 4 and 5. `covers()` is private to `resolve.ts` and shared by `resolveChain` and `isCoveredPath`, which is what keeps the client and server matching rules identical.
