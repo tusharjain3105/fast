@@ -44,6 +44,7 @@ Two more were found while writing this plan and are on neither published list:
 | Found while planning | Closes in |
 |---|---|
 | Hydration binds by position, so streaming cannot be built | PRD-51 |
+| A component that has only hydrated reloads on edit instead of swapping | PRD-51, which unblocks the SSR boundary markers it needs |
 | `prds/INDEX.md` has drifted: duplicate numbers, wrong progress line | Closed in the cleanup. Generated from the directories |
 
 ### The rule that keeps this honest
