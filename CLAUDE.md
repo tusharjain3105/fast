@@ -29,24 +29,41 @@ bun run format
 ## Repository Structure
 
 ```
-fast-v1/
+pulse-v1/
   packages/
-    core/               — @fast/core — reactivity engine (in progress)
-      src/reactivity/   — primitives: state, store, compute, form, query
-      tests/reactivity/ — mirrors src/ structure
-  prds/                 — one folder per feature: SPEC.md + prd.json
-  PRODUCT.md            — full framework design document
+    core/          @fast/core: reactivity, DOM, router, SSR, RPC, HMR
+    cli/           @fast/cli: dev server, build, Studio, database commands
+    compiler/      @fast/compiler: JSX transform on oxc-parser + MagicString
+    auth/          @fast/auth: Better Auth behind Fast provider factories
+    db/            @fast/db: the supported Drizzle layer
+    session/       @fast/session
+    cache/         @fast/cache: memory and Redis adapters
+    create-fast/   the `bun create fast` scaffolder
+  apps/
+    riffline/      the dogfood app that exercises everything at once
+    blog/          a smaller app, kept for its e2e specs
+    website/       the public site
+  docs/            the reference, five sections per page
+  tests/e2e/       framework-level Playwright specs and their fixture app
+  prds/            one folder per feature, plus INDEX.md and two roadmaps
+  PRODUCT.md       full framework design document
 ```
+
+Every package mirrors `src/` with `tests/`.
 
 ## Development Workflow
 
 All features follow this workflow (defined in the root `CLAUDE.md` / `PRODUCT.md`):
 
-1. Read `prds/prd-XX-*/SPEC.md` to understand requirements and API
+1. Read the PRD: `prd.md` in newer folders, `SPEC.md` in those written before PRD-46
 2. Read `prds/prd-XX-*/prd.json` for the task breakdown
-3. **Write tests first** (TDD) in `packages/core/tests/`
-4. Implement in `packages/core/src/`
+3. **Write tests first** (TDD), in the `tests/` tree of whichever package owns the work
+4. Implement in that package's `src/`
 5. Set `"passes": true` in `prd.json` for each completed task
+6. Write `solution-note.md`: what shipped, what was decided, and what running it found
+7. Run `bun run prds:index` so `INDEX.md` matches the directories
+
+`prds/INDEX.md` is generated. Edit the PRDs, then regenerate; never edit the index.
 
 ## Reactivity Engine Architecture
 
