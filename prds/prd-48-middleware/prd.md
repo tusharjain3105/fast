@@ -84,11 +84,14 @@ already have — is unchanged.
 ```ts
 type Next = () => Promise<Response>;
 
+/** A middleware may return the response, or nothing if it modified none. */
+type MaybeResponse = Response | undefined;
+
 interface MiddlewareContext extends FastServerContext {
   url: URL;
 }
 
-type Middleware = (ctx: MiddlewareContext, next: Next) => Promise<Response> | Response;
+type Middleware = (ctx: MiddlewareContext, next: Next) => MaybeResponse | Promise<MaybeResponse>;
 ```
 
 `ctx` is the same mutable `FastServerContext` object the page render and any

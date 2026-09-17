@@ -66,6 +66,16 @@ describe("resolveChain() — dynamic segments", () => {
       "/docs/*",
     ]);
   });
+
+  it("does not cover the parent of a catch-all, matching the :param rule", () => {
+    expect(resolveChain([entry("/docs/*")], "/docs")).toEqual([]);
+  });
+
+  it("covers a single segment beneath a catch-all", () => {
+    expect(resolveChain([entry("/docs/*")], "/docs/intro").map((e) => e.prefix)).toEqual([
+      "/docs/*",
+    ]);
+  });
 });
 
 describe("coveredPrefixes() — what the client is told", () => {

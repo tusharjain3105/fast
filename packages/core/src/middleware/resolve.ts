@@ -25,8 +25,12 @@ function covers(prefix: string, pathname: string): boolean {
 
   for (let index = 0; index < wanted.length; index += 1) {
     const segment = wanted[index];
-    if (segment === "*") return true;
+    // A catch-all must still consume a segment, the same as :param, because
+    // convertSegment() derives both from a directory segment — [...slug] and
+    // [id] never match their own parent. Covering the parent path is expressed
+    // by placing a middleware there instead.
     if (index >= actual.length) return false;
+    if (segment === "*") return true;
     if (segment?.startsWith(":") === true) continue;
     if (!Object.is(segment, actual[index])) return false;
   }
