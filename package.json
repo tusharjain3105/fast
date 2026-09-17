@@ -9,11 +9,11 @@
   "scripts": {
     "test": "bun test packages/ apps/*/tests/ --parallel --timeout 20000",
     "prds:index": "bun run prds/build-index.ts",
-    "prds:check": "bun run prds/check-consistency.ts",
+    "prds:check": "bun run prds/check-consistency.ts && bun run prds/build-index.ts --check",
     "lint": "oxlint --report-unused-disable-directives",
     "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
-    "check": "bun run lint && bun run format:check && tsc --noEmit",
+    "check": "bun run lint && bun run format:check && tsc --noEmit && bun run prds:check",
     "prepare": "husky",
     "test:e2e": "bunx playwright test && bunx playwright test --config apps/blog/playwright.config.ts && bunx playwright test --config apps/riffline/playwright.config.ts && bun run test:e2e:prod",
     "test:e2e:prod": "bunx playwright test --config apps/riffline/playwright.production.config.ts"

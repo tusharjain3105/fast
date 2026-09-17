@@ -183,6 +183,10 @@ function render(prds: readonly Prd[]): string {
 }
 
 async function main(): Promise<void> {
+  // --check renders without writing and fails if the committed file differs, so
+  // an edited prd.json cannot leave a stale index behind the way the
+  // hand-maintained one drifted.
+  const checkOnly = process.argv.includes("--check");
   const entries = await readdir(PRD_DIR, { withFileTypes: true });
   const dirs = entries
     .filter((entry) => entry.isDirectory() && entry.name.startsWith("prd-"))
@@ -193,7 +197,19 @@ async function main(): Promise<void> {
     .filter((prd): prd is Prd => prd !== null)
     .sort((a, b) => (a.number === b.number ? a.slug.localeCompare(b.slug) : a.number - b.number));
 
-  await writeFile(OUTPUT, render(prds), "utf8");
+  const rendered = render(prds);
+
+  if (checkOnly) {
+    const current = await readFile(OUTPUT, "utf8").catch(() => "");
+    if (current !== rendered) {
+      console.error("prds/INDEX.md is stale. Run: bun run prds:index");
+      process.exit(1);
+    }
+    console.log(`INDEX.md matches ${prds.length} directories.`);
+    return;
+  }
+
+  await writeFile(OUTPUT, rendered, "utf8");
   console.log(`Wrote ${OUTPUT} from ${prds.length} directories.`);
 }
 

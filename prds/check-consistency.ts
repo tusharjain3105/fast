@@ -89,13 +89,46 @@ async function main(): Promise<void> {
   }
 
   // 2. Every PRD the roadmap specifies appears in the dependency graph. A PRD
-  //    missing from the graph is one nothing can be sequenced against, which is
-  //    how PRD-58 nearly shipped after the PRD that freezes the public surface.
+  //    missing from the graph is one nothing can be sequenced against.
   for (const prd of specified) {
     if (!graph.includes(prd)) {
       failures.push({
         where: "ROADMAP-gap-closure.md",
         what: `specifies ${prd} but the dependency order block leaves it out`,
+      });
+    }
+  }
+
+  // 2b. A prerequisite written as a range silently drops whatever is added
+  //     later. PRD-56 said "needs 47-55 settled" while PRD-58 sat in the graph
+  //     on its own line, so check 2 passed and PRD-56 was still sequenced ahead
+  //     of a PRD that changes exports, with PRD-57 freezing the surface next.
+  //     Expand the range and require it to name everything not sequenced after.
+  for (const line of graph.split("\n")) {
+    const owner = /^(PRD-\d+)/.exec(line.trim())?.[1];
+    if (owner === undefined || !/\bneeds\b/.test(line)) continue;
+
+    // Only the text after "needs", so the owner's own number on the line start
+    // is not mistaken for one of its prerequisites. Numbers are written bare
+    // there ("needs 47-55 and 58 settled"), which is what defeated the first
+    // version of this check.
+    const clause = line.slice(line.search(/\bneeds\b/));
+    const listed = new Set<string>();
+    for (const [, from, to] of clause.matchAll(/(\d+)\s*(?:-|to|through)\s*(\d+)/g)) {
+      const start = Number.parseInt(from ?? "", 10);
+      const end = Number.parseInt(to ?? "", 10);
+      for (let n = start; n <= end; n += 1) listed.add(`PRD-${n}`);
+    }
+    for (const [, n] of clause.matchAll(/\b(\d+)\b/g)) listed.add(`PRD-${n}`);
+
+    // Anything appearing below this line in the graph is sequenced after it.
+    const after = new Set(referenced(graph.slice(graph.indexOf(line) + line.length)));
+
+    for (const prd of specified) {
+      if (prd === owner || listed.has(prd) || after.has(prd)) continue;
+      failures.push({
+        where: "ROADMAP-gap-closure.md",
+        what: `${owner}'s prerequisites do not name ${prd}, which is neither ${owner} nor sequenced after it`,
       });
     }
   }
