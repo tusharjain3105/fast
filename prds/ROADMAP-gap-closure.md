@@ -75,7 +75,7 @@ PRD-51 stable hydration identity
 PRD-53 ISR on-demand invalidation (independent, small)
 PRD-54 one database layer         (independent, small, breaking)
 PRD-55 benchmark harness          (start early, gates PRD-57)
-PRD-56 public API and hygiene     (needs 47-55 and 58 settled)
+PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58)
 PRD-57 publish to npm             (last, and irreversible)
 ```
 
