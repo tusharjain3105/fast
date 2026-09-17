@@ -4,6 +4,18 @@ export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
 export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from "./db";
 export { column, createDb, table } from "./db";
+export { MiddlewareError } from "./middleware/errors";
+export { isRedirectResponse, redirectResponse, toNavRedirect } from "./middleware/redirect";
+export { coveredPrefixes, resolveChain } from "./middleware/resolve";
+export { runChain, type RunChainOptions } from "./middleware/run";
+export { scanMiddleware, type ScanMiddlewareOptions } from "./middleware/scan";
+export type {
+  MaybeResponse,
+  Middleware,
+  MiddlewareContext,
+  MiddlewareEntry,
+  Next,
+} from "./middleware/types";
 export { withRequestContext } from "./rpc/context";
 export { handleRpcRequest, RPC_PATH, type RpcHandlerOptions } from "./rpc/endpoint";
 export { rpc, type RpcFunction } from "./rpc/marker";
