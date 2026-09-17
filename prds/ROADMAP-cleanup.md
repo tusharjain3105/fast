@@ -210,3 +210,59 @@ wrong. Generate it, or it drifts again before PRD-50.
 
 The part that is genuinely a decision, rather than cleanup, is `detectRenderMode`. Everything else on
 this page is either junk or already assigned to a PRD.
+
+---
+
+# What actually happened
+
+Executed 17 September 2026 on `chore/cleanup`. Every phase gated on
+`bun run test` at 1837 pass / 0 fail and `bun run check` clean, and the count is
+the same at the end as at the start: no test was lost to a deletion.
+
+| Phase | Commit | Result |
+|---|---|---|
+| 0 | pushed to `main` | 28 commits backed up, PR #14 auto-closed as merged, 8 stale remote branches deleted |
+| 1 | `9395c3b` | `DOCS.md`, `docs-server.ts`, `SETUP.md`, root `SPEC.md` and `prd.json` gone. `--compile` documented. `.gitignore` narrowed |
+| 2 | `96add3e` | `aura-home`, `rendering-playground` and `temp` gone. F24 updated |
+| 3 | `179646e` | `INDEX.md` generated, three duplicate SPECs collapsed, autonomous log gone, `CLAUDE.md` corrected |
+| 4 | `d811cd3` | One dead export removed, one narrowed, three documented as only looking dead |
+
+## Corrections to the plan above
+
+The plan was wrong in three places, and the corrections are more useful than the plan was.
+
+**The SSH problem had a simpler answer than it looked.** Both loaded keys were rejected, but `gh`
+held a `repo`-scoped token, so `gh auth setup-git` plus an HTTPS push did the whole backup. The
+remote is now HTTPS. Switch it back once the key is sorted.
+
+**The remote branch count was wrong, because the failing fetch had been hiding it.** The plan said
+sixteen remote branches including an orphan `rust` branch. A fetch that actually succeeded showed
+nine, and `origin/rust` had already been deleted on GitHub. Every remote-tracking ref quoted before
+that first successful fetch was stale.
+
+**`detectRenderMode` was nearly deleted on the strength of its own gap-list entry.** "Exported and
+never called" reads like abandoned code. It is not. PRD-38 parked it deliberately and wrote
+`packages/cli/tests/render-mode-stripping.test.ts` to record a hazard that only matters if it is
+ever adopted: a unified route file carries its handler source, so a `Fast.server` read inside `GET`
+would drag an otherwise-static page to per-request rendering. Deleting the function would have
+deleted the warning. The real defect was the public export, so that is what went.
+
+Two others survived the same way. `_isFastCLI` is imported by name from the entrypoint
+`fast build --compile` generates, as a string inside a template literal, which no search for callers
+will ever find. The seventeen `stubs/node.ts` exports are reached by bundler alias, so their
+reference lives in build configuration rather than in any source file. All three now carry a comment
+saying so, because the next scan will flag them again otherwise.
+
+## Left open, deliberately
+
+**No e2e coverage of the render modes.** `rendering-playground`'s five pages were the only place
+static, SSR, ISR and PPR ran as actual pages. `render-modes.test.ts` covers the detection logic and
+nothing covers the modes end to end. Salvaging those pages into `tests/e2e/fixture-app/` would close
+it, and is worth doing as its own small piece of work rather than smuggled into a deletion.
+
+**`apps/website` is 10,312 lines with zero tests**, the largest untested surface in the repository.
+
+**The website PRDs claim nothing was built.** PRDs 40 through 44 hold 17 unticked tasks between
+them while `apps/website` exists and is served. Either the work was done without ticking, or it was
+done differently from the spec. The generated index now makes the discrepancy visible instead of
+reporting "Pending (0)".
