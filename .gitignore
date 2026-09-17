@@ -7,6 +7,6 @@ my-fast-app
 *.log
 .gemini
 test-results
-temp
+/apps/temp
 .fast
 *.db

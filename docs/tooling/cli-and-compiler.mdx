@@ -8,6 +8,8 @@
 fast create <name>       # scaffold a new project
 fast dev                 # development server with HMR
 fast build               # production build
+fast build --compile     # production build, plus a standalone binary
+fast build --no-audit    # skip the client bundle audit
 fast start               # serve a production build
 fast studio              # open Fast Studio
 
@@ -62,6 +64,14 @@ fast dev
 ```
 
 `fast dev` transforms on demand, serves the client bundle, and hot-reloads. `fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
+
+`fast build --compile` does everything `fast build` does, then bundles the server
+entry and Bun-compiles it into a single executable at `.fast/dist/bin/server-entry`.
+The binary carries the route manifest and the server, so it runs without `bun`, without
+`node_modules` and without the CLI. It is the deployment path for a container or a
+machine you do not want a toolchain on. The intermediate bundle is left at
+`.fast/dist/server-entry-bundled.js` on purpose, for when the binary misbehaves and you
+need something readable to look at.
 
 One caveat: `fast start` does not check that the build is current. A stale `dist` is served silently, so make `build` and `start` adjacent in your deploy script rather than trusting whatever is on disk.
 
