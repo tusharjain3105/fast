@@ -99,19 +99,26 @@ async function main(): Promise<void> {
     }
   }
 
-  // 2b. A prerequisite written as a range silently drops whatever is added
-  //     later. PRD-56 said "needs 47-55 settled" while PRD-58 sat in the graph
-  //     on its own line, so check 2 passed and PRD-56 was still sequenced ahead
-  //     of a PRD that changes exports, with PRD-57 freezing the surface next.
-  //     Expand the range and require it to name everything not sequenced after.
+  // 2b. Prerequisites, in two parts, because they are two different claims.
+  //
+  //      Every "needs ..." line asserts that the PRDs it names must land first,
+  //      so those have to exist. Only a line carrying "everything above"
+  //      additionally asserts completeness, and that rule belongs to PRD-56
+  //      alone: it freezes the public surface, with PRD-57 publishing right
+  //      after. Applying completeness to every "needs" line told a PRD with one
+  //      narrow prerequisite to name nine it does not have, and the only way to
+  //      silence that is to write a dependency list that is false. A check that
+  //      pressures the document into lying is worse than no check.
   for (const line of graph.split("\n")) {
-    const owner = /^(PRD-\d+)/.exec(line.trim())?.[1];
+    // Strip the tree drawing first. A child line starts with a branch character,
+    // so matching on the raw line skipped every indented PRD and left their
+    // prerequisites unchecked. Found by a teeth check, not by reading.
+    const owner = /^(PRD-\d+)/.exec(line.replace(/^[\s|├└─│]+/u, ""))?.[1];
     if (owner === undefined || !/\bneeds\b/.test(line)) continue;
 
-    // Only the text after "needs", so the owner's own number on the line start
-    // is not mistaken for one of its prerequisites. Numbers are written bare
-    // there ("needs 47-55 and 58 settled"), which is what defeated the first
-    // version of this check.
+    // Only the text after "needs", so the owner's own number at the line start
+    // is not read as one of its prerequisites. Numbers are bare there
+    // ("needs 47-55, 58"), which is what defeated the first version of this.
     const clause = line.slice(line.search(/\bneeds\b/));
     const listed = new Set<string>();
     for (const [, from, to] of clause.matchAll(/(\d+)\s*(?:-|to|through)\s*(\d+)/g)) {
@@ -121,14 +128,24 @@ async function main(): Promise<void> {
     }
     for (const [, n] of clause.matchAll(/\b(\d+)\b/g)) listed.add(`PRD-${n}`);
 
-    // Anything appearing below this line in the graph is sequenced after it.
-    const after = new Set(referenced(graph.slice(graph.indexOf(line) + line.length)));
+    for (const prd of listed) {
+      if (!specified.has(prd) && !shipped.has(prd)) {
+        failures.push({
+          where: "ROADMAP-gap-closure.md",
+          what: `${owner} lists ${prd} as a prerequisite, and no such PRD is specified or shipped`,
+        });
+      }
+    }
 
+    if (!/everything above/i.test(clause)) continue;
+
+    // Anything below this line in the graph is sequenced after it.
+    const after = new Set(referenced(graph.slice(graph.indexOf(line) + line.length)));
     for (const prd of specified) {
       if (prd === owner || listed.has(prd) || after.has(prd)) continue;
       failures.push({
         where: "ROADMAP-gap-closure.md",
-        what: `${owner}'s prerequisites do not name ${prd}, which is neither ${owner} nor sequenced after it`,
+        what: `${owner} claims to need everything above it but does not name ${prd}`,
       });
     }
   }
