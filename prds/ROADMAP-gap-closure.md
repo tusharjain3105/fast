@@ -33,7 +33,8 @@ dropped: the count went stale twice in a single day, which is the same failure `
 | No streaming SSR | PRD-52, blocked on PRD-51 |
 | No progressive enhancement for forms | PRD-49 |
 | ISR invalidation is TTL-only | PRD-53 |
-| Hot reload does not cover everything | Reclassified. A layout reload is the correct answer |
+| Hot reload does not cover everything: layout edits | Reclassified. A layout reload is the correct answer |
+| Hot reload does not cover everything: a component that has only hydrated | PRD-58 |
 | Two database layers share the name `createDb` | PRD-54 |
 | Fourteen underscore-prefixed internals are exported | PRD-56 |
 | No benchmark harness | PRD-55 |
@@ -74,7 +75,7 @@ PRD-51 stable hydration identity
 PRD-53 ISR on-demand invalidation (independent, small)
 PRD-54 one database layer         (independent, small, breaking)
 PRD-55 benchmark harness          (start early, gates PRD-57)
-PRD-56 public API and hygiene     (needs 47-55 settled)
+PRD-56 public API and hygiene     (needs 47-55 and 58 settled)
 PRD-57 publish to npm             (last, and irreversible)
 ```
 
@@ -221,6 +222,9 @@ resulting DOM is identical to the non-streamed render of the same page.
 
 ### PRD-58 Hot replacement for a component that has only been hydrated
 
+*Numbered last, placed here: it is grouped with PRD-51, the blocker it shares with PRD-52, rather than
+in numeric sequence. It still has to settle before PRD-56, which is where the surface is frozen.*
+
 **The gap.** Edit a nested component on a page you loaded fresh, without navigating to it
 client-side first, and the page reloads instead of swapping. This was published in
 `docs/README.md` during the documentation sync, and it had been true since PRD-46 shipped without
@@ -304,19 +308,20 @@ commits. A deliberate regression, introduced on purpose, shows up in the output.
 ### PRD-56 Public API and hygiene
 
 **The gap.** Roughly fourteen underscore-prefixed internals are exported from the `@fast/core`
-barrel and are public API in practice.
-`fast start` serves a stale build without warning. `prds/INDEX.md` has drifted: two duplicate PRD
-numbers and a progress line that says 41 of 45 against 49 directories.
+barrel and are public API in practice. `fast start` serves a stale build without warning.
 
 **What it is.** Decide, for each underscore export, whether it is promoted with a real name, moved
-behind a subpath that is documented as internal, or removed. Delete the dead export. Make
-`fast start` compare build output against source timestamps and refuse or warn. Fix the index.
+behind a subpath that is documented as internal, or removed. Make `fast start` compare build output
+against source timestamps and refuse or warn.
+
+**Already done, in the cleanup:** the dead export is gone, and `INDEX.md` is generated from the
+directories rather than maintained by hand. Both were on this PRD's original list.
 
 **Why it has to come after the rest.** Publishing freezes this surface. Every PRD above adds or
 changes exports, so doing this first means doing it twice.
 
 **Acceptance sketch.** No underscore-prefixed export in the public barrel without a documented
-reason. `fast start` on a stale build says so. The index matches the directories.
+reason. `fast start` on a stale build says so.
 
 **Size.** Medium, mostly judgement rather than code.
 
