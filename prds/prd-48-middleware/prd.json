@@ -1,0 +1,72 @@
+[
+  {
+    "category": "functional",
+    "description": "Discovery and composition: a pathname resolves to the chain of _middleware.ts files above it, parent first, and a module that fails to import makes its paths refuse rather than serve",
+    "steps": [
+      "Step 1: Write a test that a pages/ tree with _middleware.ts at the root and at pages/admin resolves /admin/users to both, root first, and resolves /about to the root one alone",
+      "Step 2: Write a test that pages/users/[id]/_middleware.ts covers /users/7 and /users/7/edit but not /users, reusing convertSegment so the matching rule is the router's and not a second one",
+      "Step 3: Write a test that a path with no middleware above it resolves to an empty chain, and that an empty chain dispatches without allocating a runner",
+      "Step 4: Write a test that a _middleware.ts throwing at import raises a named error identifying the file, and that resolving a path it covers raises rather than returning a shorter chain",
+      "Step 5: Write a test that a _middleware.ts with no default export, or a default export that is not a function, raises the same named error at scan time rather than at request time",
+      "Step 6: Implement the scan and the resolver in @fast/core, keyed so a repeated resolve of the same pathname does not re-walk the tree",
+      "Step 7: Reintroduce the fail-open bug on purpose (catch the import error and return the chain without that entry) and confirm step 4 fails"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The runner applies the onion contract: short-circuit, response wrapping, and a loud failure for each of the two ways next() can be misused",
+    "steps": [
+      "Step 1: Write a test that a middleware returning a Response without calling next() short-circuits, and that the downstream handler is never invoked",
+      "Step 2: Write a test that a middleware awaiting next() receives the downstream Response and that a header it sets survives to the caller",
+      "Step 3: Write a test that a middleware calling next() and returning undefined yields the response next() produced",
+      "Step 4: Write a test that a middleware returning undefined without calling next() produces a 500 whose logged message names the file",
+      "Step 5: Write a test that calling next() twice throws, names the file, and that the downstream handler ran exactly once",
+      "Step 6: Write a test that a throwing middleware produces a 500 whose body contains no stack, no file path and no cause chain, while the server-side log receives the stack",
+      "Step 7: Write a test that ctx is one object across the whole chain, by having the root middleware assign ctx.session and a child read it",
+      "Step 8: Implement the runner"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The shared dev/start dispatcher runs the chain around pages and route.ts verb handlers, and never around a reserved path",
+    "steps": [
+      "Step 1: Write a test that a middleware above a page runs for a full HTML render and can replace the response",
+      "Step 2: Write a test that the same middleware runs for a POST to a co-located route.ts handler at that path",
+      "Step 3: Write a test that the chain runs for a pathname that matches no route, so a 404 under a protected prefix is still covered",
+      "Step 4: Write a test that a root middleware returning 401 for everything leaves /__studio, the HMR socket and static assets reachable",
+      "Step 5: Write a test that a middleware redirect on an X-Fast-Nav request answers 200 with a redirect field, and that the same redirect for an ordinary browser GET answers 302",
+      "Step 6: Wire the resolver and runner into the single Bun.serve fetch, with the isDev flag gating only how the tree is sourced",
+      "Step 7: Confirm dev and start take the identical dispatch path, by running the suite against both"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "An rpc() call runs the chain of the directory its function was defined in, derived on the server, and an unknown id is still refused before any middleware runs",
+    "steps": [
+      "Step 1: Write a test that an rpc defined in pages/admin/actions.server.ts runs the pages/admin chain, and one defined in pages/actions.server.ts does not",
+      "Step 2: Write a test that an rpc defined outside pages/ runs the root chain only",
+      "Step 3: Write a test that an unregistered id answers the same 400 as a malformed body and that no middleware in the tree was entered",
+      "Step 4: Write a test that nothing in the request payload can change which chain is selected, by posting a body carrying a path field and asserting it is ignored",
+      "Step 5: Write a test that a middleware short-circuit for an rpc call returns the middleware's own Response rather than the uniform 400, and document why in the test name",
+      "Step 6: Implement chain resolution from the registry's modulePath and invoke it inside handleRpcRequest, after lookup and before invoke"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Protected prefixes reach the client, the auth guards are re-expressed over the new mechanism, and both published gap lists lose the middleware line",
+    "steps": [
+      "Step 1: Write a test that the bootstrap payload carries the list of middleware-covered prefixes and that it is derived from the scan rather than hand-written",
+      "Step 2: Write a test that the client router force-uses nav-fetch for a covered prefix whose route did not declare navigation: server, and does not for an uncovered one",
+      "Step 3: Write a test that a redirect field in a nav response performs a real navigation rather than swapping a partial into the outlet",
+      "Step 4: Write a test that requireAuth, requireGuest, requireRole and requirePlan each behave as the corresponding createGuards guard does today, against the existing auth suite",
+      "Step 5: Make createGuards a wrapper over those factories, and add a deprecation warning to the pages/api.ts hook and to route.guard naming _middleware.ts as the replacement",
+      "Step 6: Add the example under packages/example/src/demos/ and verify it with bun run packages/example/src/index.ts",
+      "Step 7: Delete the middleware line from docs/README.md and the Middleware row from docs/compare/nextjs.mdx, and update the roadmap coverage table to say PRD-48 is done"
+    ],
+    "passes": false
+  }
+]
