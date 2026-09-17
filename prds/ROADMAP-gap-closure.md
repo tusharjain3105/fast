@@ -13,8 +13,9 @@ Scope decisions taken before writing this:
 3. **Server functions lead.** Forms, the client/server boundary and typed data loading all improve
    once RPC exists, and building them first means building them twice.
 
-Eleven PRDs, numbered 47 onward. PRD numbers 38 and 39 are each used twice in `prds/`, and
-`INDEX.md` still says 41 of 45 against 49 directories; that is fixed as part of PRD-56.
+Eleven PRDs, numbered 47 onward. The duplicate PRD numbers and the drifted `INDEX.md` were
+handled in [the cleanup](./ROADMAP-cleanup.md) rather than here: the index is generated now, and
+the duplicates are recorded rather than renumbered.
 
 ## Coverage
 
@@ -43,7 +44,7 @@ Two more were found while writing this plan and are on neither published list:
 | Found while planning | Closes in |
 |---|---|
 | Hydration binds by position, so streaming cannot be built | PRD-51 |
-| `prds/INDEX.md` has drifted: duplicate numbers, wrong progress line | PRD-56 |
+| `prds/INDEX.md` has drifted: duplicate numbers, wrong progress line | Closed in the cleanup. Generated from the directories |
 
 ### The rule that keeps this honest
 
@@ -51,14 +52,10 @@ Two more were found while writing this plan and are on neither published list:
 carries that in its acceptance criteria. The lists in `docs/README.md` and in the comparison page
 are the promise; leaving a closed gap listed is as wrong as leaving an open one unlisted.
 
-One line is already stale and should be corrected before any of this starts: `docs/README.md` still
-says `fast dev` full-reloads for any change other than a stylesheet. PRD-46 changed that. Component
-and page edits now swap in place with signal values preserved.
-
 ## Before anything starts
 
-`feat/hmr` and PR #14 are unmerged. Both touch the compiler and the dev server, which PRD-47 also
-touches. Land them first or every PRD below starts with a rebase.
+Done. `feat/hmr`, `feat/server-functions` and PR #14 are all in `main`, and the stale HMR line in
+`docs/README.md` was corrected. Nothing blocks PRD-48.
 
 ## Dependency order
 
