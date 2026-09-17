@@ -1,0 +1,69 @@
+// Turning a pathname into the chain that covers it (PRD-48).
+//
+// Pure, and deliberately unaware of routes. A chain is a property of the path,
+// so a pathname that matches no route still resolves — which is what lets a
+// middleware cover a 404 under a protected prefix.
+
+import type { MiddlewareEntry } from "./types";
+
+/** `/admin/users` -> `["admin", "users"]`; `""` and `/` -> `[]`. */
+function segmentsOf(path: string): string[] {
+  return path.split("/").filter((segment) => segment.length > 0);
+}
+
+/**
+ * True when `prefix` covers `pathname`.
+ *
+ * A `:param` segment matches exactly one segment and a `*` matches the whole
+ * remainder, which is what convertSegment() already produced for `[id]` and
+ * `[...slug]`. Reusing its output rather than re-deriving it keeps one matching
+ * rule in the codebase instead of two that drift.
+ */
+function covers(prefix: string, pathname: string): boolean {
+  const wanted = segmentsOf(prefix);
+  const actual = segmentsOf(pathname);
+
+  for (let index = 0; index < wanted.length; index += 1) {
+    const segment = wanted[index];
+    if (segment === "*") return true;
+    if (index >= actual.length) return false;
+    if (segment?.startsWith(":") === true) continue;
+    if (!Object.is(segment, actual[index])) return false;
+  }
+
+  // Every prefix segment matched. A longer pathname is still covered: a
+  // middleware at /admin owns everything beneath it.
+  return true;
+}
+
+/** Depth of a prefix, used to order parents before children. */
+function depthOf(entry: MiddlewareEntry): number {
+  return segmentsOf(entry.prefix).length;
+}
+
+/**
+ * Every entry covering `pathname`, outermost first.
+ *
+ * Sorted here rather than trusting the scan order, because the runner's
+ * correctness depends on the root wrapping its children and a caller assembling
+ * entries by hand should not be able to get that wrong.
+ */
+export function resolveChain(
+  entries: readonly MiddlewareEntry[],
+  pathname: string,
+): MiddlewareEntry[] {
+  return entries
+    .filter((entry) => covers(entry.prefix, pathname))
+    .sort((left, right) => depthOf(left) - depthOf(right));
+}
+
+/**
+ * Every prefix that has a middleware, shortest first.
+ *
+ * This is what the client is told, so it knows which navigations must reach the
+ * server. It carries prefixes and never the middleware themselves.
+ */
+export function coveredPrefixes(entries: readonly MiddlewareEntry[]): string[] {
+  const seen = new Set(entries.map((entry) => entry.prefix));
+  return [...seen].sort((left, right) => segmentsOf(left).length - segmentsOf(right).length);
+}
