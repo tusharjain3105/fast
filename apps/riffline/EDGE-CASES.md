@@ -270,16 +270,18 @@ deliberately, a test locks it), `wontfix`.
   different sets is the general shape of this bug, and worth watching for.
 
 ### F24 - aura-home ships Drizzle and its SQL to the browser
-- **Status:** open, explicitly exempted
+- **Status:** closed by deletion, not by a fix
 - Found the moment the bundle audit became part of `fast build`. The app's pages
-  call Drizzle directly with no `typeof window` guard, so the ORM and every SQL
-  fragment its query builder carries end up in the client bundle.
-- Fixing it means routing the client path through `pages/products/route.ts` the
-  way blog and riffline do, which is app work rather than framework work.
-- **Exempted, not excused:** `apps/aura-home/package.json` carries a
-  `fast.bundleAudit.allow` block with a `_why` naming this entry. The build
-  passes and a reviewer can see exactly what was waived. Remove the block when
-  the app is fixed.
+  called Drizzle directly with no `typeof window` guard, so the ORM and every SQL
+  fragment its query builder carries ended up in the client bundle.
+- Fixing it meant routing the client path through `pages/products/route.ts` the
+  way blog and riffline already do, which is app work rather than framework work.
+- `apps/aura-home` was removed in the cleanup rather than repaired: a commerce
+  demo that ships the database layer to the browser teaches the opposite of the
+  boundary the framework is built on, and riffline already covers the same
+  ground correctly. The `fast.bundleAudit.allow` exemption went with it.
+- **What this entry is still worth:** the audit caught a real leak in a real app
+  on its first run. That is the evidence for keeping it in `fast build`.
 
 ### F25 - the bundle audit needs a per-project opt-out, and a docs site proves it
 - **Status:** decided
