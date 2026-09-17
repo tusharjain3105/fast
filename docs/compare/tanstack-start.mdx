@@ -29,7 +29,7 @@ Fast's advantage runs the other way, in the client model: TanStack Start is Reac
 | Typed routes | No | Yes |
 | Typed path params | No | Yes |
 | Typed search params | No, `Record<string, string>` | Yes, validated per route |
-| Server functions | In design | `createServerFn()`, stable, typed, with middleware |
+| Server functions | `rpc()` in a `.server.ts`, typed, no middleware yet | `createServerFn()`, stable, typed, with middleware |
 | Data fetching | `query()` with an SSR key | Route loaders plus TanStack Query |
 | Client cache | None | TanStack Query: stale time, dedupe, invalidation, background refetch |
 | Routing | `pages/`, exports classify | `routes/`, filename encodes the path |
@@ -49,7 +49,7 @@ Fast's advantage runs the other way, in the client model: TanStack Start is Reac
 
 **Typed everything.** Routes, params, search params, loader data. Search params in particular are validated per route, so `?tab=hot` is parsed into a typed value with a schema rather than read as a string and hoped about. This catches a category of bug Fast cannot currently catch.
 
-**`createServerFn` is shipped and Fast's equivalent is not.** It has typed input and output, composable middleware, and works from both loaders and event handlers. Fast is [designing the same thing](../concepts/server-client-boundary.mdx) and has not built it.
+**`createServerFn` has middleware and Fast's `rpc()` does not.** Both are shipped, both are typed end to end. TanStack's composes middleware onto a server function and works from loaders as well as event handlers. Fast's [`rpc()`](../server/server-functions.mdx) posts to one allowlisted endpoint and leaves authorisation to the function itself until middleware lands.
 
 **TanStack Query is a real cache.** Stale time, request deduplication, background refetch, an invalidation graph, devtools. Fast's `query()` is one fetch with lifecycle signals: it does not deduplicate two components asking for the same thing and has no invalidation model.
 
