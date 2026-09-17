@@ -45,12 +45,13 @@ Not gaps. These are decisions, and they are not going to change:
 
 - **Bun only.** `Bun.serve`, `Bun.build` and Bun's SQLite and Redis clients are
   load-bearing. Abstracting them costs the speed the framework is named for.
-- **A layout edit reloads the page.** Component and page edits hot-swap in place
-  with signal values preserved. Swapping a layout means rebuilding the `children`
-  prop that carries the whole page beneath it, and getting that wrong empties the
-  screen. So does an edit that changes the number or order of `state()` calls,
-  which is the signature guard refusing rather than putting the old value in the
-  wrong signal. See [design/hmr](design/hmr.mdx).
+- **A layout edit reloads the page.** Swapping a layout means rebuilding the
+  `children` prop that carries the whole page beneath it, and getting that wrong
+  empties the screen. So does an edit that changes the number or order of
+  `state()` calls, which is the signature guard refusing rather than putting the
+  old value in the wrong signal. A component or page edit otherwise hot-swaps in
+  place with signal values preserved, with one limit that is a gap rather than a
+  decision and is listed below. See [design/hmr](design/hmr.mdx).
 
 ## Known gaps
 
@@ -69,3 +70,4 @@ has deleted its own line from here:
 - `@fast/*` are unpublished, so a project only installs inside this monorepo.
 - Roughly fourteen underscore-prefixed internals are exported from the `@fast/core` barrel and are public API in practice.
 - No benchmark harness, which is why the comparison material comes with no numbers.
+- A component that has only ever been hydrated reloads when edited, rather than hot-swapping. `h()` skips registration while hydrating, so the registry has nothing to swap until that component has rendered client-side at least once. Pages are exempt: they register at the outlet anchors instead. Closing it needs SSR to emit component boundary markers, which positional hydration currently prevents.
