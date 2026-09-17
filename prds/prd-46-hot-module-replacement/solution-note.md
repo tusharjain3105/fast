@@ -146,8 +146,8 @@ component that was rendered through `h()` on the client swaps it in place: the
 text changes, the count stays where the user left it, and the page does not
 navigate. That is the feature working.
 
-Two paths still fall back to a reload, and both are structural rather than
-oversights in the swap.
+Two paths still fall back to a reload. Neither is an oversight in the swap: one
+is a limit of where registration can happen, the other is a decision.
 
 **The server-rendered first paint registers nothing.** Hydration re-runs the
 component tree, but `h()` deliberately builds no DOM while hydrating and returns
@@ -158,10 +158,19 @@ rendered client-side at least once, its edits reload. Closing this needs SSR to
 emit component boundary markers, which the registry deliberately avoided because
 the hydration binding is positional and extra comment nodes shift every later id.
 
-**Route and layout components never reach `h()`.** `layout-outlet.ts` calls
-`nextComponent(params)` directly, so a page component is never registered even
-after a client navigation. Editing a page body reloads; editing a component the
-page renders does not.
+**Layout components never reach `h()`, and stay unswappable.** `layout-outlet.ts`
+calls `nextComponent(params)` directly rather than through `h()`. Page components
+are registered anyway, by building them through `buildInstance` and adopting the
+live nodes between the outlet's anchors (`layout-outlet.ts`, `registerHot`), so
+editing a page body swaps in place. Layouts are deliberately left out of that:
+rebuilding one means rebuilding the `children` prop carrying the whole page
+beneath it, and getting that wrong empties the screen.
+
+This bullet originally said route and page components were never registered and
+that editing a page body reloads. That was true when it was written and stopped
+being true in the same PRD, at commit b34ba98, which added the outlet
+registration after the user reported the exact case the note had just described
+as unfixable.
 
 Three defects found only by running it, each individually fatal and each
 invisible from the source: the registry was never enabled outside tests, the
