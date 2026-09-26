@@ -135,8 +135,27 @@ export interface ReleasePlan {
   packages: { dir: string; name: string }[];
 }
 
+// Variables that point git at a repository other than the one in `cwd`. Git sets
+// them for hooks, so anything spawned from a pre-commit hook inherits them.
+const REPO_LOCATING_GIT_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+];
+
+/** process.env without the variables that would redirect git away from `cwd`. */
+export function isolatedGitEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const name of REPO_LOCATING_GIT_VARS) delete env[name];
+  return env;
+}
+
 async function sh(cmd: string[], cwd: string): Promise<string> {
-  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", env: isolatedGitEnv() });
   const [out, err] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),

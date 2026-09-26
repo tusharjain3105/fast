@@ -9,6 +9,7 @@ import {
   bumpVersion,
   compareVersions,
   fastHome,
+  isolatedGitEnv,
   readLatestRelease,
   readRelease,
   runRelease,
@@ -139,7 +140,12 @@ describe("releases — runRelease()", () => {
   let home: string;
 
   async function git(...args: string[]): Promise<string> {
-    const proc = Bun.spawn(["git", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(["git", ...args], {
+      cwd: repo,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: isolatedGitEnv(),
+    });
     const out = await new Response(proc.stdout).text();
     await proc.exited;
     return out.trim();
@@ -190,6 +196,25 @@ describe("releases — runRelease()", () => {
     expect(existsSync(join(repo, "CHANGELOG.md"))).toBe(false);
     expect(existsSync(join(home, "releases"))).toBe(false);
   });
+
+  it("ignores a GIT_INDEX_FILE inherited from an outer commit hook", async () => {
+    // `git commit -a` runs the pre-commit hook, and so this suite, with
+    // GIT_INDEX_FILE pointing at the outer repo's temporary index. A release that
+    // honoured it would stage this throwaway repo's files into that commit.
+    // A child process, because the variable has to be in the environment from
+    // startup, as it is for a hook: Bun.spawn does not see later process.env edits.
+    const outer = join(root, "outer-index");
+    const script = `import { runRelease } from ${JSON.stringify(join(import.meta.dir, "..", "src", "releases.ts"))};
+      await runRelease({ repoRoot: ${JSON.stringify(repo)}, kind: "minor", home: ${JSON.stringify(home)} });`;
+    const child = Bun.spawn(["bun", "-e", script], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...isolatedGitEnv(), GIT_INDEX_FILE: outer },
+    });
+    expect(await child.exited).toBe(0);
+    expect(existsSync(outer)).toBe(false);
+    expect(await git("log", "-1", "--format=%s")).toBe("chore(release): v0.1.0");
+  }, 60_000);
 
   it("changes nothing on a dry run", async () => {
     const plan = await runRelease({ repoRoot: repo, kind: "minor", home, dryRun: true });
