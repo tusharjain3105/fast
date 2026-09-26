@@ -1,4 +1,10 @@
 import { defineConfig } from "@playwright/test";
+import { linkFixturePackages } from "./tests/e2e/link-fixture-packages";
+
+// At config load, not in globalSetup: Playwright starts webServer before
+// globalSetup, and a dev server that boots before the links exist caches the
+// failed @fast/core lookup, so every page 500s on a fresh checkout.
+linkFixturePackages(__dirname);
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -8,7 +14,6 @@ export default defineConfig({
   // the dev server's first-request module compilation (unbundled in dev),
   // causing cold-start timeouts; one worker keeps hydration timing stable.
   workers: 1,
-  globalSetup: "./tests/e2e/global-setup.ts",
   use: {
     baseURL: "http://localhost:3100",
     headless: true,
