@@ -1,5 +1,14 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
+import { compute } from "../reactivity/compute";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
+import {
+  bindControl,
+  isBindableElement,
+  isWritableBox,
+  renderBoundSSR,
+  validateBinding,
+  type WritableBox,
+} from "./binding";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -91,6 +100,21 @@ export function deepResolveReactive(v: unknown): {
     v = v.value;
   }
   return { value: v, innermost };
+}
+
+function peekValue(v: ReactiveChild): unknown {
+  const peek = (v as { peek?: unknown }).peek;
+  return typeof peek === "function" ? (peek as () => unknown).call(v) : v.value;
+}
+
+// The compiler wraps a member of a query() or channel() result, which is itself a
+// signal, so {q.loading} arrives as compute(() => q.loading). Readers that follow
+// only the outer layer would render the inner signal and never see it change.
+// Collapsing into one compute that reads through every layer tracks them all, and
+// costs nothing for a reactive whose value is already plain.
+export function flattenReactive<T>(v: T): T {
+  if (!isReactive(v) || !isReactive(peekValue(v))) return v;
+  return compute(() => deepResolveReactive(v).value) as unknown as T;
 }
 
 // Coerce a reactive value to a string for text node content.
@@ -199,6 +223,17 @@ function withFastKey(html: string, key: unknown): string | null {
   return `${html.slice(0, insertAt)} data-fast-key="${escapeAttr(String(key))}"${html.slice(insertAt)}`;
 }
 
+// Adds `selected` to each <option> whose value is in `values`, so a bound
+// <select> arrives from the server showing what the client will bind.
+function markSelectedOptions(html: string, values: string[]): string {
+  const wanted = new Set(values.map(escapeAttr));
+  return html.replace(/<option(\s[^>]*)?>/g, (whole: string, attrs: string | undefined) => {
+    const match = /\svalue="([^"]*)"/.exec(attrs ?? "");
+    if (match === null || !wanted.has(match[1] as string)) return whole;
+    return `<option${attrs ?? ""} selected>`;
+  });
+}
+
 // Build an HTML string from tag + props + children in SSR string mode.
 // Returns a string cast as Node to satisfy TypeScript call sites.
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
@@ -231,9 +266,20 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   let attrStr = "";
   let hasEvents = false;
   let hasProactiveProps = false;
+  let boundContent: string | undefined;
+  let boundSelected: string[] | undefined;
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children") continue;
+      if (isBindableElement(tag, key) && isWritableBox(value)) {
+        const bound = renderBoundSSR(tag, key, value, props, escapeAttr);
+        attrStr += bound.attr;
+        boundContent = bound.content ?? boundContent;
+        boundSelected = bound.selected ?? boundSelected;
+        // The marker is how hydration finds the element to bind.
+        hasProactiveProps = true;
+        continue;
+      }
       if (key === "key") {
         // Emit the key as data-fast-key so <For> can rebuild its key→node map
         // from the server DOM during hydration. (`key` itself is not a real
@@ -296,8 +342,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       childHtml += child.html;
     } else if (isReactive(child)) {
       hasReactive = true;
-      const id = _nextSSRId(child);
-      const val = child.value;
+      const flat = flattenReactive(child);
+      const id = _nextSSRId(flat);
+      const val = flat.value;
       if (val instanceof SafeHtml) {
         // JSX conditional wrapped in compute() — already-serialized HTML.
         childHtml += `<!--fast:${id}-->${val.html}<!--/fast-->`;
@@ -325,6 +372,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       childHtml += String(child);
     }
   }
+
+  if (boundContent !== undefined) childHtml = escapeHtml(boundContent);
+  if (boundSelected !== undefined) childHtml = markSelectedOptions(childHtml, boundSelected);
 
   // Assign a data-fast-id if this element contains reactive children.
   if (hasReactive) {
@@ -368,6 +418,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     // Collect event handlers and reactive props for this element.
     const eventBindings: { eventType: string; handler: EventListener }[] = [];
     const propBindings: { propName: string; value: ReactiveChild }[] = [];
+    const binders: ((el: Element) => void)[] = [];
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
@@ -376,6 +427,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
             eventType: normalizeEventName(key),
             handler: value as EventListener,
           });
+        } else if (isBindableElement(tag, key) && isWritableBox(value)) {
+          binders.push((el) => bindControl(el, key, value, props));
         } else if (isReactive(value)) {
           propBindings.push({
             propName: key,
@@ -386,8 +439,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     }
 
     // If this element had events or reactive props, allocate the next ID and store bindings.
-    if (eventBindings.length > 0 || propBindings.length > 0) {
-      _nextEventId(eventBindings, propBindings);
+    if (eventBindings.length > 0 || propBindings.length > 0 || binders.length > 0) {
+      _nextEventId(eventBindings, propBindings, binders);
     }
 
     // Process children to advance ID counters and collect nested handlers.
@@ -395,7 +448,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     for (const child of flat) {
       if (child === null || child === undefined || child === false) continue;
       if (isReactive(child)) {
-        _nextSSRId(child);
+        _nextSSRId(flattenReactive(child));
       }
     }
 
@@ -433,6 +486,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   let _anchorHref: string | null = null;
   let _anchorDataActive: string | undefined;
   let _anchorPrefetch = false;
+  // Bound after children exist: a <select> cannot select options it has not got yet.
+  const pendingBindings: [string, WritableBox][] = [];
 
   if (props) {
     for (const [key, value] of Object.entries(props)) {
@@ -494,6 +549,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
           // All other onX props go through the delegation system.
           if (!isSSR) registerEvent(el, eventType, value as EventListener);
         }
+      } else if (isBindableElement(tag, key) && isWritableBox(value)) {
+        validateBinding(tag, key, value, props);
+        pendingBindings.push([key, value]);
       } else if (isReactive(value)) {
         // Reactive prop value — apply immediately and re-apply on every signal change.
         // This covers reactive style strings, className, and generic attributes.
@@ -597,6 +655,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     appendChildNode(el, child);
   }
 
+  for (const [key, box] of pendingBindings) bindControl(el, key, box, props);
+
   return el;
 }
 
@@ -636,6 +696,7 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
   }
 
   if (isReactive(child)) {
+    const source = flattenReactive(child);
     // Reactive child — may produce a primitive (string/number) for simple
     // interpolations, or a DOM Node / array of Nodes when the compiler wraps
     // JSX conditionals in compute(). Use a comment anchor as a stable
@@ -655,10 +716,10 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
       insertReactiveContent(p, ref, val, currentNodes);
     }
 
-    apply(child.value);
+    apply(source.value);
 
     const parentEl = parent instanceof Element ? parent : null;
-    child.subscribe(makeGuardedUpdate(parentEl, () => apply(child.value)));
+    source.subscribe(makeGuardedUpdate(parentEl, () => apply(source.value)));
     return;
   }
 

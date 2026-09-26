@@ -231,12 +231,14 @@ function attachCollectedBindings(root: ParentNode): void {
     // require TypeScript to re-prove the null check across function boundaries.
     const el: Element = elOrNull;
 
-    const { events, props } = bindings;
+    const { events, props, binders } = bindings;
 
     // Attach native/synthetic events
     for (const { eventType, handler } of events) {
       attachEvent(el, eventType, handler);
     }
+
+    for (const bindElement of binders) bindElement(el);
 
     // Subscribe to reactive props (proactive hydration)
     for (const { propName, value: reactiveVal } of props) {

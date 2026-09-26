@@ -1,6 +1,6 @@
 import { _nextControlFlowId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
-import { _getNodeKey, escapeHtml, SafeHtml } from "./h";
+import { _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
 
 // ---------------------------------------------------------------------------
 // Reactive duck-type — matches both State<T> and Computed<T>.
@@ -142,7 +142,8 @@ function toNodeArray(children: Node | Node[] | undefined | null): Node[] {
   return Array.isArray(children) ? children : [children];
 }
 
-export function Show({ when, fallback, children }: ShowProps): Node {
+export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
+  const when = flattenReactive(rawWhen);
   const childThunk = asThunk(children);
   const fallbackThunk = fallback != null ? asThunk(fallback) : null;
 
@@ -262,7 +263,8 @@ function nodeKeyString(raw: unknown, fallbackIndex: number): string {
   return String(resolved ?? fallbackIndex);
 }
 
-export function For<T>({ each, children: renderFn }: ForProps<T>): Node {
+export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node {
+  const each = flattenReactive(rawEach);
   if (typeof renderFn !== "function") {
     if (_ssrStringMode) return new SafeHtml("") as unknown as Node;
     // Guard against malformed usage — return an empty fragment.
@@ -397,7 +399,8 @@ export interface MatchProps {
   children?: Node | (() => Node);
 }
 
-export function Match({ when, children }: MatchProps): Node {
+export function Match({ when: rawWhen, children }: MatchProps): Node {
+  const when = flattenReactive(rawWhen);
   const childrenThunk = asThunk<Node>(
     children ??
       (_ssrStringMode ? (new SafeHtml("") as unknown as Node) : document.createDocumentFragment()),
@@ -572,10 +575,11 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
 // conditionally rendered node (if truthy). The anchor is the stable reference
 // point used by the subscriber to insert/remove the node on future changes.
 export function conditional(
-  condition: Reactive<unknown> | boolean,
+  rawCondition: Reactive<unknown> | boolean,
   renderThen: () => Node | null,
   renderElse?: () => Node | null,
 ): Node {
+  const condition = flattenReactive(rawCondition);
   if (_ssrStringMode) {
     const id = _nextControlFlowId();
     const val = readValue(condition);

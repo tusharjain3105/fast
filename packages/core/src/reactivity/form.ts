@@ -10,10 +10,9 @@ export interface FormField<T> {
   readonly dirty: boolean;
 }
 
+/** @deprecated Pass the field itself: `value={f.name}`. */
 export interface BindProps<T> {
-  value: T;
-  onValueChange: (v: T) => void;
-  onBlur: () => void;
+  value: FormField<T>;
 }
 
 // Internal per-field state container.
@@ -474,21 +473,9 @@ function extractValues(output: Record<string, unknown>): Record<string, unknown>
   return result;
 }
 
-// bind(field) — runtime equivalent of the bind={field} compiler directive.
-//
-// Returns the props that the JSX compiler emits when it sees bind={field}:
-//   value — current field value
-//   onValueChange — sets field.value and marks field as touched
-//   onBlur — marks field as touched (triggers blur-based validation)
+// bind(field) spreads value={field}, which h() binds two way and which sets
+// touched on input and blur. Kept one release so existing spreads keep working.
+/** @deprecated Write `value={field}` instead of `{...bind(field)}`. */
 export function bind<T>(field: FormField<T>): BindProps<T> {
-  return {
-    value: field.value,
-    onValueChange(v: T): void {
-      field.value = v;
-      field.touched = true;
-    },
-    onBlur(): void {
-      field.touched = true;
-    },
-  };
+  return { value: field };
 }

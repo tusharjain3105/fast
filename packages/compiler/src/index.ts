@@ -188,14 +188,29 @@ interface ReactiveIdentifiers {
   signalIds: Set<string>;
   /** Identifiers from store() — reactive via proxy, do NOT append .value */
   storeIds: Set<string>;
+  /** Identifiers from form(): their members are writable field boxes */
+  formIds: Set<string>;
   /** Union of both sets for quick lookup */
   allIds: Set<string>;
 }
 
-// Pass 1: collect names of variables declared as state(), compute(), or store().
+// Factories whose result is read through .value: a bare identifier gets .value appended.
+export const SIGNAL_FACTORIES: ReadonlySet<string> = new Set(["state", "compute"]);
+// Factories whose result is read through its members, like a store proxy: members
+// are reactive reads on their own, so nothing is appended.
+export const STORE_FACTORIES: ReadonlySet<string> = new Set([
+  "store",
+  "form",
+  "query",
+  "channel",
+  "live",
+]);
+
+// Pass 1: collect names of variables assigned from a reactive factory.
 function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const signalIds = new Set<string>();
   const storeIds = new Set<string>();
+  const formIds = new Set<string>();
 
   const visitor = new Visitor({
     VariableDeclarator(node: VariableDeclarator) {
@@ -206,11 +221,12 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
       ) {
         const calleeName = ((node.init as CallExpression).callee as IdentifierReference).name;
         const varName = (node.id as BindingIdentifier).name;
-        if (calleeName === "state" || calleeName === "compute") {
+        if (SIGNAL_FACTORIES.has(calleeName)) {
           signalIds.add(varName);
-        } else if (calleeName === "store") {
+        } else if (STORE_FACTORIES.has(calleeName)) {
           storeIds.add(varName);
         }
+        if (calleeName === "form") formIds.add(varName);
       }
     },
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
@@ -238,7 +254,60 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
 
   visitor.visit(program);
   const allIds = new Set([...signalIds, ...storeIds]);
-  return { signalIds, storeIds, allIds };
+  return { signalIds, storeIds, formIds, allIds };
+}
+
+// Attributes where passing the box itself, rather than a read of it, is what
+// lets h() bind two way.
+const BINDABLE_ATTRIBUTES = new Set(["value", "checked"]);
+
+function isIntrinsicElementName(
+  // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
+  nameNode: any,
+): boolean {
+  return nameNode?.type === "JSXIdentifier" && /^[a-z]/.test(nameNode.name as string);
+}
+
+// A shape that denotes a writable box: a bare signal, or a member chain rooted in
+// a form() result that does not end in .value. Stores are left out on purpose:
+// their members are usually primitives, and passing one through would turn a
+// working one way binding into a static value.
+function isBindableBox(node: Expression, signalIds: Set<string>, formIds: Set<string>): boolean {
+  if (node.type === "Identifier") return signalIds.has((node as IdentifierReference).name);
+  if (node.type !== "MemberExpression") return false;
+  const m = node as MemberExpression;
+  if (!m.computed && (m.property as IdentifierName)?.name === "value") return false;
+  let current: Expression = m;
+  while (current.type === "MemberExpression") {
+    current = (current as MemberExpression).object as Expression;
+  }
+  return current.type === "Identifier" && formIds.has((current as IdentifierReference).name);
+}
+
+// Expression starts of value=/checked= attributes on intrinsic elements whose
+// value is a writable box. Pass 3 leaves these untouched.
+function collectBindingPassthroughs(
+  program: Program,
+  signalIds: Set<string>,
+  formIds: Set<string>,
+): Set<number> {
+  const starts = new Set<number>();
+  if (!signalIds.size && !formIds.size) return starts;
+  const visitor = new Visitor({
+    // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
+    JSXOpeningElement(node: any) {
+      if (!isIntrinsicElementName(node.name)) return;
+      for (const attr of node.attributes ?? []) {
+        if (attr.type !== "JSXAttribute" || attr.name?.type !== "JSXIdentifier") continue;
+        if (!BINDABLE_ATTRIBUTES.has(attr.name.name)) continue;
+        if (attr.value?.type !== "JSXExpressionContainer") continue;
+        const expr = attr.value.expression;
+        if (isBindableBox(expr, signalIds, formIds)) starts.add(expr.start as number);
+      }
+    },
+  });
+  visitor.visit(program);
+  return starts;
 }
 
 // Returns true if the expression contains a bare reactive identifier (one that
@@ -820,7 +889,8 @@ export function transform(
   }
 
   // Pass 1 — discover reactive identifiers in this file
-  const { signalIds, storeIds } = collectReactiveIdentifiers(program);
+  const { signalIds, storeIds, formIds } = collectReactiveIdentifiers(program);
+  const bindingPassthroughStarts = collectBindingPassthroughs(program, signalIds, formIds);
   // Backwards compat alias: functions that only care about signal ids
   const reactiveIds = signalIds;
 
@@ -980,6 +1050,8 @@ export function transform(
       if (eventHandlerExprStarts.has(expr.start as number)) return;
       // <Show fallback> thunks must stay renderable Node factories, not compute().
       if (thunkWrappedExprStarts.has(expr.start as number)) return;
+      // value={box} on an element reaches h() as the box, which binds two way.
+      if (bindingPassthroughStarts.has(expr.start as number)) return;
       if (isComputeCall(expr as Expression)) return;
       if (isStaticLiteral(expr as Expression)) return;
 

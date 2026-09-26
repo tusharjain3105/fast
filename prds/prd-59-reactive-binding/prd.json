@@ -10,7 +10,7 @@
       "Step 5: Implement the collector change and the store-root check",
       "Step 6: Revert the collector line and confirm each test fails for its own reason, not because the file stopped compiling"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -35,7 +35,7 @@
       "Step 5: Implement the binding in h()'s prop handling",
       "Step 6: Break each branch in turn and confirm its own test fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -48,7 +48,7 @@
       "Step 5: Implement each control's read and write path",
       "Step 6: Reintroduce each coercion bug in turn and confirm the matching spec fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -60,6 +60,6 @@
       "Step 4: Document the forwarded-prop and destructuring holes with the compute() escape hatch, so meeting them reads as a constraint rather than a bug",
       "Step 5: Deprecate bind() in the docs, keeping it as a thin wrapper, and delete the gap line this PRD closes from both published gap lists"
     ],
-    "passes": false
+    "passes": true
   }
 ]

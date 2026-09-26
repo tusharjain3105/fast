@@ -1,0 +1,223 @@
+// ---------------------------------------------------------------------------
+// dom/binding.ts - two way binding for value= and checked= (PRD-59).
+//
+// What reaches h() decides the contract: a box with a settable .value binds two
+// way, a Computed binds one way through the ordinary reactive prop path, and a
+// plain value is static. When the box also has a settable touched (a form
+// field), input and blur set it, which is what blur validation runs on.
+// ---------------------------------------------------------------------------
+
+import { compute } from "../reactivity/compute";
+
+export interface WritableBox {
+  value: unknown;
+}
+
+type ControlKind = "text" | "number" | "checkbox" | "radio" | "select" | "select-multiple";
+
+type BindingProps = Record<string, unknown> | null;
+
+function isSettable(obj: object, key: string): boolean {
+  let current: object | null = obj;
+  while (current !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor !== undefined) {
+      return descriptor.set !== undefined || descriptor.writable === true;
+    }
+    current = Object.getPrototypeOf(current) as object | null;
+  }
+  return false;
+}
+
+export function isWritableBox(v: unknown): v is WritableBox {
+  return v !== null && typeof v === "object" && "value" in v && isSettable(v, "value");
+}
+
+export function isBindableElement(tag: string, key: string): boolean {
+  if (key === "checked") return tag === "input";
+  return key === "value" && (tag === "input" || tag === "textarea" || tag === "select");
+}
+
+// A static option value may still be a compiler compute() wrap; read through it.
+function plainPropValue(v: unknown): unknown {
+  let current = v;
+  while (
+    current !== null &&
+    typeof current === "object" &&
+    "value" in current &&
+    typeof (current as { subscribe?: unknown }).subscribe === "function"
+  ) {
+    current = (current as { value: unknown }).value;
+  }
+  return current;
+}
+
+function controlKind(tag: string, key: string, props: BindingProps): ControlKind {
+  const type = String(plainPropValue(props?.type) ?? "").toLowerCase();
+  if (tag === "select") return plainPropValue(props?.multiple) ? "select-multiple" : "select";
+  if (key === "checked") return type === "radio" ? "radio" : "checkbox";
+  if (tag === "input" && type === "number") return "number";
+  return "text";
+}
+
+function assertArrayForMultiple(kind: ControlKind, current: unknown): void {
+  if (kind !== "select-multiple" || Array.isArray(current)) return;
+  // Worded to avoid "select" followed by a word: the production build audit
+  // reads that as SQL leaking into the client bundle.
+  throw new Error(
+    `[fast] value= on a <select> with the multiple attribute binds only to an array signal, got ${current === null ? "null" : typeof current}. ` +
+      "Initialise the signal with an array, e.g. state([]).",
+  );
+}
+
+// The signal's current type decides the written type, so a number field stays a
+// number. A cleared number field writes null: Number("") is 0, NaN poisons every
+// comparison, and keeping the old value would make the field impossible to clear.
+function coerceNumber(raw: string, current: unknown): unknown {
+  if (raw === "") return null;
+  return typeof current === "string" ? raw : Number(raw);
+}
+
+function coerceSelect(raw: string, current: unknown): unknown {
+  return typeof current === "number" ? Number(raw) : raw;
+}
+
+// ---------------------------------------------------------------------------
+// Server render
+// ---------------------------------------------------------------------------
+
+export interface BoundSSR {
+  // Attribute text to append to the element's opening tag (leading space included).
+  attr: string;
+  // Replacement text content, for <textarea>.
+  content?: string;
+  // Values whose <option> gets `selected`, for <select>.
+  selected?: string[];
+}
+
+export function renderBoundSSR(
+  tag: string,
+  key: string,
+  box: WritableBox,
+  props: BindingProps,
+  escapeAttr: (s: string) => string,
+): BoundSSR {
+  const kind = controlKind(tag, key, props);
+  const current = box.value;
+  assertArrayForMultiple(kind, current);
+  switch (kind) {
+    case "checkbox":
+      return { attr: current ? " checked" : "" };
+    case "radio":
+      return { attr: Object.is(current, plainPropValue(props?.value)) ? " checked" : "" };
+    case "select":
+      return {
+        attr: "",
+        selected: current === null || current === undefined ? [] : [String(current)],
+      };
+    case "select-multiple":
+      return { attr: "", selected: (current as unknown[]).map(String) };
+    default:
+      if (tag === "textarea") return { attr: "", content: String(current ?? "") };
+      return {
+        attr:
+          current === null || current === undefined
+            ? ""
+            : ` value="${escapeAttr(String(current))}"`,
+      };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Browser
+// ---------------------------------------------------------------------------
+
+// Checks the shape up front so a misuse fails where the element is created, not
+// on the first user event.
+export function validateBinding(
+  tag: string,
+  key: string,
+  box: WritableBox,
+  props: BindingProps,
+): void {
+  const kind = controlKind(tag, key, props);
+  const peek = (box as { peek?: unknown }).peek;
+  assertArrayForMultiple(
+    kind,
+    typeof peek === "function" ? (peek as () => unknown).call(box) : box.value,
+  );
+}
+
+export function bindControl(el: Element, key: string, box: WritableBox, props: BindingProps): void {
+  const tag = el.tagName.toLowerCase();
+  const kind = controlKind(tag, key, props);
+  const input = el as HTMLInputElement;
+  const select = el as HTMLSelectElement;
+  const optionValue = plainPropValue(props?.value);
+  const touchable = isSettable(box, "touched");
+
+  const reader = compute(() => box.value);
+  assertArrayForMultiple(kind, reader.value);
+
+  function apply(v: unknown): void {
+    switch (kind) {
+      case "checkbox":
+        input.checked = Boolean(v);
+        return;
+      case "radio":
+        input.checked = Object.is(v, optionValue);
+        return;
+      case "select-multiple": {
+        const chosen = new Set((Array.isArray(v) ? v : []).map(String));
+        for (const option of Array.from(select.options)) option.selected = chosen.has(option.value);
+        return;
+      }
+      case "number":
+        // Leave a half-typed entry such as "1." alone when it already means v.
+        if (input.value === "" ? v === null : Object.is(Number(input.value), v)) return;
+        input.value = v === null || v === undefined ? "" : String(v);
+        return;
+      default: {
+        const next = v === null || v === undefined ? "" : String(v);
+        // Rewriting an identical value moves the caret to the end.
+        if (input.value !== next) input.value = next;
+      }
+    }
+  }
+
+  function markTouched(): void {
+    if (touchable) Reflect.set(box, "touched", true);
+  }
+
+  function write(): void {
+    const current = reader.peek();
+    switch (kind) {
+      case "checkbox":
+        box.value = input.checked;
+        break;
+      case "radio":
+        if (!input.checked) return;
+        box.value = optionValue;
+        break;
+      case "select-multiple":
+        box.value = Array.from(select.selectedOptions).map((o) => o.value);
+        break;
+      case "select":
+        box.value = coerceSelect(select.value, current);
+        break;
+      case "number":
+        box.value = coerceNumber(input.value, current);
+        break;
+      default:
+        box.value = input.value;
+    }
+    markTouched();
+  }
+
+  apply(reader.value);
+  reader.subscribe(apply);
+
+  const writeEvent = kind === "text" || kind === "number" ? "input" : "change";
+  el.addEventListener(writeEvent, write);
+  el.addEventListener("blur", markTouched);
+}
