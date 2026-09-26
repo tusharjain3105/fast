@@ -643,9 +643,9 @@ describe("form() — reset()", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 5: bind() — deprecated thin wrapper over value={field} (PRD-59)
+// Task 5: bind() - deprecated thin wrapper over value={field} (PRD-59)
 // ---------------------------------------------------------------------------
-describe("bind() — deprecated field binding helper", () => {
+describe("bind() - deprecated field binding helper", () => {
   it("spreads the field itself as value, so h() binds it two way", () => {
     const f = form({ fields: { name: { value: "alice" } } });
     const props = bind(f.name);

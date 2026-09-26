@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// dom/binding.ts — two way binding for value= and checked= (PRD-59).
+// dom/binding.ts - two way binding for value= and checked= (PRD-59).
 //
 // What reaches h() decides the contract: a box with a settable .value binds two
 // way, a Computed binds one way through the ordinary reactive prop path, and a

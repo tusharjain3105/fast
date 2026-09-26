@@ -40,7 +40,7 @@ return <p>Count: {n}</p>;
 return <p>Count: {count.value}</p>;
 ```
 
-The compiler wraps every JSX expression in `compute()`, which is what turns the read into a subscription. That wrapping is why the right-hand version works and the left-hand one does not: the read has to happen inside the tracked scope, and the JSX expression is the tracked scope.
+The compiler wraps a JSX expression that reads a signal in `compute()`, which is what turns the read into a subscription. That wrapping is why the right-hand version works and the left-hand one does not: the read has to happen inside the tracked scope, and the JSX expression is the tracked scope. What counts as reading a signal, and the two shapes the compiler cannot see, are in [the compiler reference](../tooling/cli-and-compiler.mdx).
 
 Outside JSX, do the wrapping yourself:
 

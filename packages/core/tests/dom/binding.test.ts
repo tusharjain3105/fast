@@ -30,7 +30,7 @@ function toggle(el: HTMLInputElement, checked: boolean): void {
 // Task 3: h() binds two way to a writable box, one way to a Computed
 // ---------------------------------------------------------------------------
 
-describe("h() — two way binding", () => {
+describe("h() - two way binding", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -134,7 +134,7 @@ describe("h() — two way binding", () => {
 // Task 4: the control matrix
 // ---------------------------------------------------------------------------
 
-describe("h() — control matrix", () => {
+describe("h() - control matrix", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -227,7 +227,7 @@ describe("h() — control matrix", () => {
 // Task 3: server render and hydration of a passed-through box
 // ---------------------------------------------------------------------------
 
-describe("SSR and hydration — two way binding", () => {
+describe("SSR and hydration - two way binding", () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="root"></div>';
   });

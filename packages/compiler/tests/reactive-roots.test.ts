@@ -10,7 +10,7 @@ import { SIGNAL_FACTORIES, STORE_FACTORIES, transform } from "../src/index";
 // PRD-59 Task 1: form() and query() are reactive roots
 // ---------------------------------------------------------------------------
 
-describe("transform() — form() and query() as reactive roots", () => {
+describe("transform() - form() and query() as reactive roots", () => {
   it("{f.name.error} is wrapped in compute()", () => {
     const src = `
       const f = form({ fields: { name: { value: "" } } });
@@ -89,7 +89,7 @@ function reactivityValueExports(entry: string): string[] {
   return names;
 }
 
-describe("compiler factory list — recurrence guard", () => {
+describe("compiler factory list - recurrence guard", () => {
   it("every reactive factory exported by @fast/core is known to the compiler", () => {
     const exported = new Set([
       ...reactivityValueExports("index.ts"),

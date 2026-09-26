@@ -11,7 +11,8 @@ function form<F>(config: {
   onSubmit?: (values: { [K in keyof F]: unknown }) => Promise<void> | void;
 }): FormInstance<F>
 
-function bind<T>(field: FormField<T>): BindProps<T>
+/** @deprecated Write value={field}. Kept for one release. */
+function bind<T>(field: FormField<T>): { value: FormField<T> }
 
 type ValidateOn = "blur" | "change" | "submit" | "blur+change";
 
@@ -19,12 +20,6 @@ interface FormField<T> {
   value: T;
   error: string | null;
   touched: boolean;
-}
-
-interface BindProps<T> {
-  value: T;
-  onValueChange: (v: T) => void;
-  onBlur: () => void;
 }
 ```
 
@@ -56,6 +51,34 @@ Three kinds of field definition:
 
 `validateOn` defaults to `"blur+change"` globally, and a per-field `validateOn` overrides it.
 
+### Binding a field to an input
+
+Pass the field itself. What you pass decides the contract:
+
+| Written | Passed to `h()` | Behaviour |
+|---|---|---|
+| `value={f.name}` | the field, a writable box | two way |
+| `value={f.name.value}` | a `Computed` | one way, reactive |
+| `value={initialName}`, any plain value | a plain value | static |
+
+The same rule holds for a signal: `value={name}` is two way, `value={name.value}` is one way, `value={name.peek()}` is static. `checked=` follows it too. Two way binding sets the field's `touched` on input and on blur, which is what `validateOn: "blur"` and `"blur+change"` run on.
+
+Reads are bare: `{f.name.error}`, `{f.valid}` and `<Show when={f.name.error !== null}>` are live without a `compute()`, because the compiler knows a `form()` result is reactive.
+
+| Control | Rule |
+|---|---|
+| text, textarea | two way, string |
+| `checked` on a checkbox | two way, boolean |
+| `type="number"` | written as the type of the field's current value, so a number field gets numbers |
+| `type="number"`, field cleared | `null` is written, so a number field is typed `number \| null` |
+| `<select>` | two way, string, or a number when the field holds a number |
+| `<select multiple>` | binds only to an array; anything else throws, naming `value=` |
+| radio group | `checked={field}` on each radio, compared with that radio's `value`; a field value matching no option leaves every radio unselected |
+
+A cleared number field writes `null` because every alternative is worse. `Number("")` is `0`, so naive coercion types a zero into a field the user just emptied. `NaN` poisons every comparison downstream. Keeping the previous value makes the field impossible to clear.
+
+Two shapes are not tracked. A field forwarded as a prop, `<FieldError field={f.name} />` reading `{props.field.error}`, stays static, because `props` is not a name the compiler knows is reactive. So does a destructured field, `const { name } = f`. Write the read yourself in both cases: `{compute(() => props.field.error)}`. That is a constraint of deciding reactivity at compile time rather than a bug: the alternative is a `Computed` for every expression in every `<For>` row.
+
 ## Why
 
 Forms are where the reactivity model earns its keep, and where a coarse-grained model hurts most. Every keystroke in one field is a state change, and in a re-render framework that change re-runs the component holding the form, which is usually the component holding all the fields. Controlled inputs in React are the canonical example of paying for a whole subtree to update one character.
@@ -64,7 +87,7 @@ Because `form()` is built on per-field signals, typing in `handle` writes to the
 
 The other thing `form()` buys is that validation timing is a policy rather than a per-field chore. `"blur+change"` means a field validates on blur, and after the first blur it re-validates as you type, which is the behaviour most forms actually want and almost nobody implements by hand. Setting `validateOn: "submit"` for the whole form and overriding one expensive field is a two-word change.
 
-`bind()` exists so the wiring between a field and an input is a spread rather than three handlers.
+Direction falls out of what you pass rather than a keyword. `value={f.name}` hands `h()` something writable, so it writes; `value={f.name.value}` hands it a `Computed`, which cannot be written. That is also why `bind()` is deprecated: once `value={field}` sets `touched`, the spread has nothing left to add.
 
 ## How to use
 
@@ -89,13 +112,13 @@ const signup = form({
 
 ```tsx
 <form onSubmit={(e) => { e.preventDefault(); signup.submit(); }}>
-  <input {...bind(signup.handle)} />
-  <Show when={compute(() => signup.handle.error !== null)}>
-    <p className="error">{compute(() => signup.handle.error ?? "")}</p>
+  <input value={signup.handle} />
+  <Show when={signup.handle.error !== null}>
+    <p className="error">{signup.handle.error}</p>
   </Show>
 
-  <button disabled={compute(() => !signup.valid || signup.submitting)}>
-    {compute(() => (signup.submitting ? "Creating…" : "Create account"))}
+  <button disabled={!signup.valid || signup.submitting}>
+    {signup.submitting ? "Creating…" : "Create account"}
   </button>
 </form>
 ```
@@ -133,7 +156,7 @@ const profile = form({
   },
 });
 
-<input {...bind(profile.address.city)} />
+<input value={profile.address.city} />
 ```
 
 An array field, with items added at runtime:
@@ -164,6 +187,28 @@ const f = form({
   },
 });
 ```
+
+A number field, a multiple select and a radio group:
+
+```tsx
+const prefs = form({
+  fields: {
+    age: { value: null as number | null },
+    colours: { value: [] as string[] },
+    size: { value: "m" },
+  },
+});
+
+<input type="number" value={prefs.age} />
+<select multiple value={prefs.colours}>
+  <option value="red">Red</option>
+  <option value="blue">Blue</option>
+</select>
+<input type="radio" name="size" value="s" checked={prefs.size} />
+<input type="radio" name="size" value="m" checked={prefs.size} />
+```
+
+`bind()` still works for one release, as a spread of `value={field}`. Replace `{...bind(f.name)}` with `value={f.name}`.
 
 Reset after a successful submit:
 

@@ -18,7 +18,7 @@ function compile(jsx: string): string {
   return transform("test.tsx", `${PRELUDE}\nfunction Foo() { return ${jsx}; }`).code;
 }
 
-describe("transform() — value= passthrough", () => {
+describe("transform() - value= passthrough", () => {
   it("value={name} and value={name.value} no longer compile to the same output", () => {
     const box = compile(`<input value={name} />`);
     const read = compile(`<input value={name.value} />`);
@@ -70,7 +70,7 @@ describe("transform() — value= passthrough", () => {
   });
 });
 
-describe("transform() — passthrough is limited to value= and checked= on elements", () => {
+describe("transform() - passthrough is limited to value= and checked= on elements", () => {
   it("checked={done} passes through", () => {
     const code = compile(`<input type="checkbox" checked={done} />`);
     expect(code).toContain("checked={done}");

@@ -11,6 +11,16 @@ Ordinary DOM events are written as JSX props and need no import:
 <input onInput={(e) => (draft.value = (e.target as HTMLInputElement).value)} />
 ```
 
+Keeping an input and a signal in step needs no handler at all. What you pass to `value=` or `checked=` decides the direction:
+
+| Written | Reaches `h()` as | Behaviour |
+|---|---|---|
+| `value={draft}` | the signal or form field | two way: input writes back |
+| `value={draft.value}` | a `Computed` | one way: the input follows the signal |
+| `value={draft.peek()}` | a plain value | static |
+
+`h()` listens for `input` on text, number and textarea controls and `change` on checkboxes, radios and selects. A form field also gets `touched` set on input and on blur. The full control matrix is in [form](../reactivity/form.mdx).
+
 Lifecycle events, four of them:
 
 ```tsx

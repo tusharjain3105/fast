@@ -27,7 +27,7 @@ function mount(node: Node): HTMLDivElement {
 // Task 1: nested reactives in child position
 // ---------------------------------------------------------------------------
 
-describe("h() — nested reactive child", () => {
+describe("h() - nested reactive child", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -58,7 +58,7 @@ describe("h() — nested reactive child", () => {
   });
 });
 
-describe("Show / For — nested reactive props", () => {
+describe("Show / For - nested reactive props", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -87,7 +87,7 @@ describe("Show / For — nested reactive props", () => {
   });
 });
 
-describe("SSR and hydration — nested reactive child", () => {
+describe("SSR and hydration - nested reactive child", () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="root"></div>';
   });

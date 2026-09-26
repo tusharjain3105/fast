@@ -60,6 +60,6 @@
       "Step 4: Document the forwarded-prop and destructuring holes with the compute() escape hatch, so meeting them reads as a constraint rather than a bug",
       "Step 5: Deprecate bind() in the docs, keeping it as a thin wrapper, and delete the gap line this PRD closes from both published gap lists"
     ],
-    "passes": false
+    "passes": true
   }
 ]
