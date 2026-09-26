@@ -132,28 +132,39 @@ interface PropBinding {
   value: { readonly value: unknown; subscribe(cb: (v: unknown) => void): () => void };
 }
 
+// Attaches a two way binding (PRD-59) to the adopted server element.
+type ElementBinder = (el: Element) => void;
+
+interface HydrationBindings {
+  events: EventBinding[];
+  props: PropBinding[];
+  binders: ElementBinder[];
+}
+
 let _eventIdCounter = 0;
-const _eventHandlerMap: Record<string, { events: EventBinding[]; props: PropBinding[] }> = {};
+const _eventHandlerMap: Record<string, HydrationBindings> = {};
 
 /**
  * Allocate the next event ID. During SSR, returns the ID to embed in HTML.
  * During hydration, stores the event/prop bindings for later DOM attachment.
  */
-export function _nextEventId(events?: EventBinding[], props?: PropBinding[]): string {
+export function _nextEventId(
+  events?: EventBinding[],
+  props?: PropBinding[],
+  binders?: ElementBinder[],
+): string {
   const id = `e${_eventIdCounter++}`;
-  if (isHydrating && (events || props)) {
+  if (isHydrating && (events || props || binders)) {
     _eventHandlerMap[id] = {
-      events: events || [],
-      props: props || [],
+      events: events ?? [],
+      props: props ?? [],
+      binders: binders ?? [],
     };
   }
   return id;
 }
 
-export function _getEventHandlerMap(): Record<
-  string,
-  { events: EventBinding[]; props: PropBinding[] }
-> {
+export function _getEventHandlerMap(): Record<string, HydrationBindings> {
   return _eventHandlerMap;
 }
 

@@ -1,0 +1,329 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { h } from "../../src/dom/h";
+import { compute } from "../../src/reactivity/compute";
+import { _setHydrating, _setSSR, _setSSRStringMode } from "../../src/reactivity/env";
+import { bind, form } from "../../src/reactivity/form";
+import { state } from "../../src/reactivity/state";
+import { hydrateApp } from "../../src/ssr/hydrate";
+import { renderToString } from "../../src/ssr/render";
+
+function typeInto(el: HTMLInputElement | HTMLTextAreaElement, text: string): void {
+  el.value = text;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function blur(el: HTMLElement): void {
+  el.dispatchEvent(new Event("blur"));
+}
+
+function toggle(el: HTMLInputElement, checked: boolean): void {
+  el.checked = checked;
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+// ---------------------------------------------------------------------------
+// Task 3: h() binds two way to a writable box, one way to a Computed
+// ---------------------------------------------------------------------------
+
+describe("h() — two way binding", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("writes input events back to a writable signal", () => {
+    const name = state("Ada");
+    const el = h("input", { value: name }) as HTMLInputElement;
+    expect(el.value).toBe("Ada");
+    typeInto(el, "Grace");
+    expect(name.value).toBe("Grace");
+  });
+
+  it("follows programmatic writes to the signal", () => {
+    const name = state("Ada");
+    const el = h("input", { value: name }) as HTMLInputElement;
+    name.value = "Lin";
+    expect(el.value).toBe("Lin");
+  });
+
+  it("binds a textarea two way", () => {
+    const body = state("");
+    const el = h("textarea", { value: body }) as HTMLTextAreaElement;
+    typeInto(el, "hello");
+    expect(body.value).toBe("hello");
+  });
+
+  it("a Computed binds one way and does not throw", () => {
+    const source = state("Ada");
+    const shown = compute(() => source.value.toUpperCase());
+    const el = h("input", { value: shown }) as HTMLInputElement;
+    expect(el.value).toBe("ADA");
+    expect(() => typeInto(el, "typed")).not.toThrow();
+    expect(source.value).toBe("Ada");
+    source.value = "Lin";
+    expect(el.value).toBe("LIN");
+  });
+
+  it("a plain value is static", () => {
+    const el = h("input", { value: "fixed" }) as HTMLInputElement;
+    typeInto(el, "typed");
+    expect(el.value).toBe("typed");
+  });
+
+  it("binds checked two way as a boolean", () => {
+    const done = state(false);
+    const el = h("input", { type: "checkbox", checked: done }) as HTMLInputElement;
+    expect(el.checked).toBe(false);
+    toggle(el, true);
+    expect(done.value).toBe(true);
+    done.value = false;
+    expect(el.checked).toBe(false);
+  });
+
+  it("sets touched on input and on blur when the box has one", () => {
+    const f = form({ fields: { name: { value: "" } } });
+    const el = h("input", { value: f.name }) as HTMLInputElement;
+    expect(f.name.touched).toBe(false);
+    blur(el);
+    expect(f.name.touched).toBe(true);
+    f.name.touched = false;
+    typeInto(el, "x");
+    expect(f.name.value).toBe("x");
+    expect(f.name.touched).toBe(true);
+  });
+
+  it("drives validateOn blur: the error appears after blur", () => {
+    const f = form({
+      validateOn: "blur",
+      fields: { name: { value: "", validate: (v: string) => (v.length < 3 ? "short" : null) } },
+    });
+    const el = h("input", { value: f.name }) as HTMLInputElement;
+    el.value = "ab";
+    blur(el);
+    expect(f.name.error).toBe("short");
+  });
+
+  it("form reset() clears the bound input", () => {
+    const f = form({ fields: { name: { value: "" } } });
+    const el = h("input", { value: f.name }) as HTMLInputElement;
+    typeInto(el, "typed");
+    f.reset();
+    expect(el.value).toBe("");
+  });
+
+  it("{...bind(field)} behaves like value={field}", () => {
+    const f = form({
+      validateOn: "blur",
+      fields: { name: { value: "", validate: (v: string) => (v.length < 3 ? "short" : null) } },
+    });
+    const el = h("input", { ...bind(f.name) }) as HTMLInputElement;
+    typeInto(el, "ab");
+    expect(f.name.value).toBe("ab");
+    blur(el);
+    expect(f.name.touched).toBe(true);
+    expect(f.name.error).toBe("short");
+    f.reset();
+    expect(el.value).toBe("");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: the control matrix
+// ---------------------------------------------------------------------------
+
+describe("h() — control matrix", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("type=number coerces to a number when the signal holds one", () => {
+    const age = state<number | null>(30);
+    const el = h("input", { type: "number", value: age }) as HTMLInputElement;
+    expect(el.value).toBe("30");
+    typeInto(el, "42");
+    expect(age.value).toBe(42);
+  });
+
+  it("type=number keeps a string when the signal holds one", () => {
+    const age = state("30");
+    const el = h("input", { type: "number", value: age }) as HTMLInputElement;
+    typeInto(el, "42");
+    expect(age.value).toBe("42");
+  });
+
+  it("type=number cleared writes null, not 0, NaN or the previous value", () => {
+    const age = state<number | null>(30);
+    const el = h("input", { type: "number", value: age }) as HTMLInputElement;
+    typeInto(el, "");
+    expect(age.value).toBeNull();
+    expect(el.value).toBe("");
+  });
+
+  it("select multiple round trips an array", () => {
+    const picked = state(["b"]);
+    const el = h(
+      "select",
+      { multiple: true, value: picked },
+      h("option", { value: "a" }, "A"),
+      h("option", { value: "b" }, "B"),
+      h("option", { value: "c" }, "C"),
+    ) as HTMLSelectElement;
+    const options = Array.from(el.options);
+    expect(options.map((o) => o.selected)).toEqual([false, true, false]);
+    options[0].selected = true;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(picked.value).toEqual(["a", "b"]);
+    picked.value = ["c"];
+    expect(options.map((o) => o.selected)).toEqual([false, false, true]);
+  });
+
+  it("select multiple with a non-array signal throws naming the attribute", () => {
+    const picked = state("b");
+    expect(() =>
+      h("select", { multiple: true, value: picked }, h("option", { value: "b" }, "B")),
+    ).toThrow(/value=/);
+  });
+
+  it("a single select binds its value two way", () => {
+    const role = state("b");
+    const el = h(
+      "select",
+      { value: role },
+      h("option", { value: "a" }, "A"),
+      h("option", { value: "b" }, "B"),
+    ) as HTMLSelectElement;
+    expect(el.value).toBe("b");
+    el.value = "a";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(role.value).toBe("a");
+  });
+
+  it("a radio group writes the selected option", () => {
+    const size = state("m");
+    const radios = ["s", "m", "l"].map(
+      (v) =>
+        h("input", { type: "radio", name: "size", value: v, checked: size }) as HTMLInputElement,
+    );
+    expect(radios.map((r) => r.checked)).toEqual([false, true, false]);
+    toggle(radios[2], true);
+    expect(size.value).toBe("l");
+    size.value = "s";
+    expect(radios.map((r) => r.checked)).toEqual([true, false, false]);
+  });
+
+  it("a radio group value matching no option leaves every radio unselected", () => {
+    const size = state("xl");
+    const radios = ["s", "m", "l"].map(
+      (v) =>
+        h("input", { type: "radio", name: "size2", value: v, checked: size }) as HTMLInputElement,
+    );
+    expect(radios.map((r) => r.checked)).toEqual([false, false, false]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: server render and hydration of a passed-through box
+// ---------------------------------------------------------------------------
+
+describe("SSR and hydration — two way binding", () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="root"></div>';
+  });
+  afterEach(() => _setSSR(true));
+
+  async function serverRender(App: () => Node): Promise<string> {
+    _setSSR(true);
+    _setSSRStringMode(true);
+    const html = await renderToString(App);
+    (document.getElementById("root") as HTMLElement).innerHTML = html;
+    _setSSR(false);
+    _setHydrating(false);
+    return html;
+  }
+
+  it("renders the box's value and binds two way after hydration", async () => {
+    const f = form({ fields: { name: { value: "Ada" } } });
+    function App(): Node {
+      return h("input", { id: "name", value: f.name });
+    }
+    const html = await serverRender(App);
+    expect(html).toContain('value="Ada"');
+    expect(html).not.toContain("[object Object]");
+    hydrateApp(App);
+    const el = document.getElementById("name") as HTMLInputElement;
+    typeInto(el, "Grace");
+    expect(f.name.value).toBe("Grace");
+    blur(el);
+    expect(f.name.touched).toBe(true);
+    f.name.value = "Lin";
+    expect(el.value).toBe("Lin");
+  });
+
+  it("renders checked as a bare attribute only when true", async () => {
+    const on = state(true);
+    const off = state(false);
+    function App(): Node {
+      return h(
+        "div",
+        null,
+        h("input", { id: "on", type: "checkbox", checked: on }),
+        h("input", { id: "off", type: "checkbox", checked: off }),
+      );
+    }
+    const html = await serverRender(App);
+    expect(html).toMatch(/id="on"[^>]* checked[ >]/);
+    expect(html).not.toMatch(/id="off"[^>]* checked/);
+    hydrateApp(App);
+    toggle(document.getElementById("off") as HTMLInputElement, true);
+    expect(off.value).toBe(true);
+  });
+
+  it("renders a textarea box as its content", async () => {
+    const body = state("hi <there>");
+    function App(): Node {
+      return h("textarea", { id: "body", value: body });
+    }
+    const html = await serverRender(App);
+    expect(html).toContain(">hi &lt;there&gt;</textarea>");
+  });
+
+  it("marks the selected options of a bound select", async () => {
+    const picked = state(["a", "c"]);
+    function App(): Node {
+      return h(
+        "select",
+        { id: "pick", multiple: true, value: picked },
+        h("option", { value: "a" }, "A"),
+        h("option", { value: "b" }, "B"),
+        h("option", { value: "c" }, "C"),
+      );
+    }
+    const html = await serverRender(App);
+    expect(html).toContain('<option value="a" selected>');
+    expect(html).toContain('<option value="b">');
+    expect(html).toContain('<option value="c" selected>');
+    hydrateApp(App);
+    const el = document.getElementById("pick") as HTMLSelectElement;
+    el.options[1].selected = true;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(picked.value).toEqual(["a", "b", "c"]);
+  });
+
+  it("marks the matching radio checked on the server", async () => {
+    const size = state("m");
+    function App(): Node {
+      return h(
+        "div",
+        null,
+        ...["s", "m"].map((v) =>
+          h("input", { id: `r-${v}`, type: "radio", name: "sz", value: v, checked: size }),
+        ),
+      );
+    }
+    const html = await serverRender(App);
+    expect(html).toMatch(/id="r-m"[^>]* checked/);
+    expect(html).not.toMatch(/id="r-s"[^>]* checked/);
+  });
+});

@@ -643,60 +643,17 @@ describe("form() — reset()", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 5: bind() — field binding helper
+// Task 5: bind() — deprecated thin wrapper over value={field} (PRD-59)
 // ---------------------------------------------------------------------------
-describe("bind() — field binding helper", () => {
-  it("returns value matching field.value", () => {
+describe("bind() — deprecated field binding helper", () => {
+  it("spreads the field itself as value, so h() binds it two way", () => {
     const f = form({ fields: { name: { value: "alice" } } });
     const props = bind(f.name);
-    expect(props.value).toBe("alice");
+    expect(props.value).toBe(f.name);
   });
 
-  it("onValueChange updates field.value", () => {
+  it("carries nothing but value, so it cannot drift from value={field}", () => {
     const f = form({ fields: { name: { value: "" } } });
-    const props = bind(f.name);
-    props.onValueChange("bob");
-    expect(f.name.value).toBe("bob");
-  });
-
-  it("onValueChange sets field.touched to true", () => {
-    const f = form({ fields: { name: { value: "" } } });
-    const props = bind(f.name);
-    props.onValueChange("bob");
-    expect(f.name.touched).toBe(true);
-  });
-
-  it("onBlur sets field.touched to true", () => {
-    const f = form({ fields: { name: { value: "" } } });
-    const props = bind(f.name);
-    props.onBlur();
-    expect(f.name.touched).toBe(true);
-  });
-
-  it("onValueChange with blur+change mode triggers validation after blur", () => {
-    const f = form({
-      fields: {
-        email: {
-          value: "",
-          validate: (v) => (v.includes("@") ? null : "Invalid"),
-          validateOn: "blur+change",
-        },
-      },
-    });
-
-    const props = bind(f.email);
-    props.onBlur(); // sets touched=true, triggers validation
-    expect(f.email.error).toBe("Invalid");
-
-    props.onValueChange("good@test.com"); // sets value, re-validates
-    expect(f.email.error).toBeNull();
-  });
-
-  it("bind() props object has value, onValueChange, and onBlur", () => {
-    const f = form({ fields: { name: { value: "test" } } });
-    const props = bind(f.name);
-    expect(typeof props.value).toBeDefined();
-    expect(typeof props.onValueChange).toBe("function");
-    expect(typeof props.onBlur).toBe("function");
+    expect(Object.keys(bind(f.name))).toEqual(["value"]);
   });
 });
