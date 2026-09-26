@@ -214,13 +214,20 @@ export async function runRelease(options: ReleaseOptions): Promise<ReleasePlan> 
   const plan = await planRelease(repoRoot, kind);
   if (options.dryRun === true) return plan;
 
-  for (const pkg of plan.packages) writeVersion(repoRoot, pkg.dir, plan.version);
-  prependChangelog(repoRoot, plan);
-  // The lockfile records workspace versions, so it moves with them.
-  if (existsSync(join(repoRoot, "bun.lock"))) await sh(["bun", "install"], repoRoot);
-
-  await sh(["git", "add", "-A"], repoRoot);
-  await sh(["git", "commit", "-q", "-m", `chore(release): v${plan.version}`], repoRoot);
+  try {
+    for (const pkg of plan.packages) writeVersion(repoRoot, pkg.dir, plan.version);
+    prependChangelog(repoRoot, plan);
+    // The lockfile records workspace versions, so it moves with them.
+    if (existsSync(join(repoRoot, "bun.lock"))) await sh(["bun", "install"], repoRoot);
+    await sh(["git", "add", "-A"], repoRoot);
+    // The pre-commit hook runs the full gate, so this is where a release is refused.
+    await sh(["git", "commit", "-q", "-m", `chore(release): v${plan.version}`], repoRoot);
+  } catch (error) {
+    // planRelease proved the tree clean, so everything here is ours to discard.
+    await sh(["git", "reset", "-q", "--hard", "HEAD"], repoRoot);
+    await sh(["git", "clean", "-fdq"], repoRoot);
+    throw error;
+  }
   await sh(["git", "tag", `v${plan.version}`], repoRoot);
 
   const releaseDir = join(home, "releases", plan.version);

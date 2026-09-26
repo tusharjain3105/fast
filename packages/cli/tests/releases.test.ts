@@ -179,6 +179,18 @@ describe("releases — runRelease()", () => {
     await expect(runRelease({ repoRoot: repo, kind: "minor", home })).rejects.toThrow(/main/);
   });
 
+  it("puts the tree back when the release commit is rejected", async () => {
+    // The real repo's pre-commit hook runs the whole gate; a failure there used
+    // to leave every package.json bumped and CHANGELOG.md written.
+    const hook = join(repo, ".git", "hooks", "pre-commit");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await expect(runRelease({ repoRoot: repo, kind: "minor", home })).rejects.toThrow();
+    expect(await git("status", "--porcelain")).toBe("");
+    expect(await git("tag", "-l")).toBe("");
+    expect(existsSync(join(repo, "CHANGELOG.md"))).toBe(false);
+    expect(existsSync(join(home, "releases"))).toBe(false);
+  });
+
   it("changes nothing on a dry run", async () => {
     const plan = await runRelease({ repoRoot: repo, kind: "minor", home, dryRun: true });
     expect(plan.version).toBe("0.1.0");
