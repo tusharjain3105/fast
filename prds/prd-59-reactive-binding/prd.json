@@ -35,7 +35,7 @@
       "Step 5: Implement the binding in h()'s prop handling",
       "Step 6: Break each branch in turn and confirm its own test fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -48,7 +48,7 @@
       "Step 5: Implement each control's read and write path",
       "Step 6: Reintroduce each coercion bug in turn and confirm the matching spec fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
