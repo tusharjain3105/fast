@@ -11,7 +11,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { MiddlewareError } from "../../src/middleware/errors";
-import { scanMiddleware } from "../../src/middleware/scan";
+import {
+  findMiddlewareFiles,
+  loadMiddlewareEntries,
+  scanMiddleware,
+} from "../../src/middleware/scan";
 
 const PASS_THROUGH = `export default async (ctx, next) => next();\n`;
 
@@ -83,5 +87,47 @@ describe("scanMiddleware() — failing closed", () => {
     await expect(scanMiddleware(join(root, "not-a-function"))).rejects.toBeInstanceOf(
       MiddlewareError,
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A built server has no pages/ to walk
+// ---------------------------------------------------------------------------
+
+describe("findMiddlewareFiles() — locating without importing", () => {
+  it("lists a module that would throw on import, since nothing is imported", () => {
+    const found = findMiddlewareFiles(join(root, "throws"));
+    expect(found.map((location) => location.prefix)).toEqual([""]);
+  });
+});
+
+describe("loadMiddlewareEntries() — the manifest refuses what the scan refuses", () => {
+  it("raises a MiddlewareError naming the file when a load throws", async () => {
+    const sources = [
+      {
+        filePath: "pages/admin/_middleware.ts",
+        prefix: "/admin",
+        load: () => {
+          throw new Error("boom");
+        },
+      },
+    ];
+    const error = await loadMiddlewareEntries(sources).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MiddlewareError);
+    expect((error as Error).message).toContain("pages/admin/_middleware.ts");
+  });
+
+  it("raises for a module whose default export is not a function", async () => {
+    const sources = [{ filePath: "pages/_middleware.ts", prefix: "", load: () => ({ x: 1 }) }];
+    await expect(loadMiddlewareEntries(sources)).rejects.toBeInstanceOf(MiddlewareError);
+  });
+
+  it("accepts a module object handed over by a static import", async () => {
+    const middleware = (): Response => new Response("ok");
+    const sources = [
+      { filePath: "pages/_middleware.ts", prefix: "", load: () => ({ default: middleware }) },
+    ];
+    const entries = await loadMiddlewareEntries(sources);
+    expect(entries[0]?.middleware).toBe(middleware);
   });
 });
