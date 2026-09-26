@@ -1,9 +1,10 @@
 import { state } from "@fast/core";
 
-// Home page — a fine-grained reactive counter. The component runs once; only
-// the text node bound to `count` updates when you click.
+// Home page. The component runs once; only the text nodes that read `count` and
+// `name` update. `value={name}` binds the input both ways: typing writes the signal.
 export default function Page() {
   const count = state(0);
+  const name = state("World");
 
   return (
     <main
@@ -17,6 +18,7 @@ export default function Page() {
       }}
     >
       <h1 style={{ fontSize: "3rem", color: "#38bdf8", margin: 0 }}>⚡ Fast</h1>
+      <p style={{ fontSize: "1.5rem", margin: 0 }}>Hello, {name}!</p>
       <p style={{ fontSize: "1.25rem", color: "#94a3b8", margin: 0 }}>
         Fine-grained reactivity, zero effort.
       </p>
@@ -37,6 +39,19 @@ export default function Page() {
       >
         Count: {count}
       </button>
+
+      <input
+        value={name}
+        placeholder="Type your name"
+        style={{
+          padding: "0.5rem 0.75rem",
+          fontSize: "1rem",
+          borderRadius: "0.5rem",
+          border: "1px solid #334155",
+          background: "#1e293b",
+          color: "white",
+        }}
+      />
 
       <a href="/about" style={{ color: "#38bdf8" }}>
         Go to About →

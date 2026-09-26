@@ -25,7 +25,7 @@ const CREATE_FAST = join(REPO_ROOT, "packages", "create-fast", "index.ts");
 const CLI = join(REPO_ROOT, "packages", "cli", "src", "index.ts");
 
 // Non-interactive base flags — no styling/db/git/install prompts, nothing installed.
-const BASE = ["--no-tailwind", "--no-db", "--no-git", "--no-install"];
+const BASE = ["--no-tailwind", "--no-db", "--no-auth", "--no-git", "--no-install"];
 
 async function runScaffold(cwd: string, name: string, args: string[] = BASE): Promise<void> {
   const proc = Bun.spawn(["bun", CREATE_FAST, name, ...args], {
@@ -113,7 +113,13 @@ describe("create-fast — --tailwind", () => {
 
   beforeEach(async () => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-tw-"));
-    await runScaffold(tmpDir, "tw-app", ["--tailwind", "--no-db", "--no-git", "--no-install"]);
+    await runScaffold(tmpDir, "tw-app", [
+      "--tailwind",
+      "--no-db",
+      "--no-git",
+      "--no-install",
+      "--no-auth",
+    ]);
     appDir = join(tmpDir, "tw-app");
   });
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
@@ -147,7 +153,13 @@ describe("create-fast — --db", () => {
 
   beforeEach(async () => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-db-"));
-    await runScaffold(tmpDir, "db-app", ["--db", "--no-tailwind", "--no-git", "--no-install"]);
+    await runScaffold(tmpDir, "db-app", [
+      "--db",
+      "--no-tailwind",
+      "--no-git",
+      "--no-install",
+      "--no-auth",
+    ]);
     appDir = join(tmpDir, "db-app");
   });
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
@@ -159,6 +171,110 @@ describe("create-fast — --db", () => {
     expect(existsSync(join(appDir, "db/migrations/0001_init.down.sql"))).toBe(true);
     // Uses the @fast/core createDb shape (Studio + `fast db:*` compatible).
     expect(readFileSync(join(appDir, "db/index.ts"), "utf8")).toContain("createDb");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Two-way binding: the home pages show the idiom PRD-59 made possible
+// ---------------------------------------------------------------------------
+describe("create-fast — home page binds an input two way", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-bind-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  for (const styling of ["--no-tailwind", "--tailwind"]) {
+    it(`${styling} — binds value={name} with no hand-written input handler`, async () => {
+      await runScaffold(tmpDir, "app", [
+        styling,
+        "--no-db",
+        "--no-git",
+        "--no-install",
+        "--no-auth",
+      ]);
+      const page = readFileSync(join(tmpDir, "app", "pages/page.tsx"), "utf8");
+      expect(page).toContain("value={name}");
+      expect(page).not.toContain("value={name.value}");
+      expect(page).not.toContain("onInput");
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// --db: a page that reads the database through rpc()
+// ---------------------------------------------------------------------------
+describe("create-fast — --db wires a todos page to the database", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-todos-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  for (const styling of ["--no-tailwind", "--tailwind"]) {
+    it(`${styling} — adds server functions, a todos page, and a nav link`, async () => {
+      await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
+      const appDir = join(tmpDir, "app");
+      const server = readFileSync(join(appDir, "server/todos.server.ts"), "utf8");
+      expect(server).toContain("rpc(");
+      for (const fn of ["listTodos", "addTodo", "toggleTodo"]) {
+        expect(server).toContain(`export const ${fn} = rpc(`);
+      }
+      const page = readFileSync(join(appDir, "pages/todos/page.tsx"), "utf8");
+      expect(page).toContain('from "../../server/todos.server"');
+      expect(page).toContain("query(");
+      const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+      expect(layout).toContain('href="/todos"');
+      expect(layout).not.toContain("fast:nav");
+    });
+  }
+
+  it("leaves the todos page and link out without --db", async () => {
+    await runScaffold(tmpDir, "app");
+    const appDir = join(tmpDir, "app");
+    expect(existsSync(join(appDir, "server"))).toBe(false);
+    expect(existsSync(join(appDir, "pages/todos"))).toBe(false);
+    const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+    expect(layout).not.toContain('href="/todos"');
+    expect(layout).not.toContain("fast:nav");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// --auth: a protected directory guarded by _middleware.ts
+// ---------------------------------------------------------------------------
+describe("create-fast — --auth adds a protected admin area", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-auth-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  for (const styling of ["--no-tailwind", "--tailwind"]) {
+    it(`${styling} — adds middleware, admin, login and logout, and a nav link`, async () => {
+      await runScaffold(tmpDir, "app", [styling, "--no-db", "--auth", "--no-git", "--no-install"]);
+      const appDir = join(tmpDir, "app");
+      const middleware = readFileSync(join(appDir, "pages/admin/_middleware.ts"), "utf8");
+      expect(middleware).toContain("redirectResponse(");
+      expect(existsSync(join(appDir, "pages/admin/page.tsx"))).toBe(true);
+      const login = readFileSync(join(appDir, "pages/login.tsx"), "utf8");
+      expect(login).toContain("export default");
+      expect(login).toContain("export function POST");
+      expect(readFileSync(join(appDir, "pages/logout.ts"), "utf8")).toContain(
+        "export function POST",
+      );
+      const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+      expect(layout).toContain('href="/admin"');
+    });
+  }
+
+  it("is off by default, including under --yes", async () => {
+    await runScaffold(tmpDir, "app", ["--yes", "--no-git", "--no-install"]);
+    const appDir = join(tmpDir, "app");
+    expect(existsSync(join(appDir, "pages/admin"))).toBe(false);
+    expect(existsSync(join(appDir, "pages/login.tsx"))).toBe(false);
+    const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+    expect(layout).not.toContain('href="/admin"');
   });
 });
 
@@ -270,7 +386,7 @@ describe("create-fast — the generated manifest is installable", () => {
   });
 
   it("pins every @fast dependency to the workspace", async () => {
-    await runScaffold(dir, "app", ["--no-git", "--no-install", "--tailwind", "--db"]);
+    await runScaffold(dir, "app", ["--no-git", "--no-install", "--no-auth", "--tailwind", "--db"]);
     const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
     for (const [name, range] of Object.entries(pkg.dependencies ?? {})) {
       if (name.startsWith("@fast/")) expect(range).toBe("workspace:*");
@@ -291,21 +407,94 @@ describe("create-fast — the scaffold type-checks", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("emits no type errors with the tailwind and db overlays", async () => {
-    await runScaffold(dir, "app", ["--no-git", "--no-install", "--tailwind", "--db"]);
-    const appDir = join(dir, "app");
-    linkWorkspacePackages(appDir);
+  // Every overlay has a plain and a tailwind variant, so both are checked.
+  for (const styling of ["--tailwind", "--no-tailwind"]) {
+    it(`emits no type errors with ${styling}, --db and --auth`, async () => {
+      await runScaffold(dir, "app", ["--no-git", "--no-install", "--auth", styling, "--db"]);
+      const appDir = join(dir, "app");
+      linkWorkspacePackages(appDir);
 
-    const proc = Bun.spawn(
-      ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],
-      { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
-    );
-    const out = await new Response(proc.stdout).text();
-    const err = await new Response(proc.stderr).text();
+      const proc = Bun.spawn(
+        ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],
+        { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
+      );
+      const out = await new Response(proc.stdout).text();
+      const err = await new Response(proc.stderr).text();
+      await proc.exited;
+      const errors = `${out}${err}`.split("\n").filter((line) => line.includes("error TS"));
+      expect(errors).toEqual([]);
+    }, 60_000);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Live serve with every option: the guard and the database page actually work
+// ---------------------------------------------------------------------------
+describe("create-fast — fast dev serves the db and auth overlays", () => {
+  let repoTmp: string;
+  beforeEach(() => {
+    repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-full-"));
+  });
+  afterEach(() => rmSync(repoTmp, { recursive: true, force: true }));
+
+  async function cli(appDir: string, ...args: string[]): Promise<void> {
+    const proc = Bun.spawn(["bun", CLI, ...args], { cwd: appDir, stdout: "pipe", stderr: "pipe" });
     await proc.exited;
-    const errors = `${out}${err}`.split("\n").filter((line) => line.includes("error TS"));
-    expect(errors).toEqual([]);
-  }, 60_000);
+  }
+
+  it("redirects /admin until logged in, and renders seeded todos", async () => {
+    await runScaffold(repoTmp, "full-app", [
+      "--tailwind",
+      "--db",
+      "--auth",
+      "--no-git",
+      "--no-install",
+    ]);
+    const appDir = join(repoTmp, "full-app");
+    linkWorkspacePackages(appDir);
+    await cli(appDir, "db:migrate");
+    await cli(appDir, "db:seed");
+    const port = 8792;
+    const base = `http://localhost:${port}`;
+
+    const server = Bun.spawn(["bun", CLI, "dev", appDir, "--port", String(port)], {
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    try {
+      for (let i = 0; i < 50; i++) {
+        try {
+          if ((await fetch(`${base}/`)).ok) break;
+        } catch {
+          // server not up yet
+        }
+        await Bun.sleep(150);
+      }
+
+      const anonymous = await fetch(`${base}/admin`, { redirect: "manual" });
+      expect(anonymous.status).toBe(302);
+      expect(anonymous.headers.get("location")).toBe("/login");
+
+      const login = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      expect(login.status).toBe(303);
+      const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      expect(cookie).toContain("user=");
+
+      const admin = await fetch(`${base}/admin`, { headers: { cookie }, redirect: "manual" });
+      expect(admin.status).toBe(200);
+
+      // The list itself arrives after hydration: the SSR pipeline only awaits
+      // module-level queries, so a component's query renders its loading state.
+      const todos = await fetch(`${base}/todos`);
+      expect(todos.status).toBe(200);
+      expect(await todos.text()).toContain("Loading…");
+    } finally {
+      server.kill();
+      await server.exited;
+    }
+  }, 30_000);
 });
 
 describe("template integrity", () => {
@@ -358,7 +547,8 @@ describe("template integrity", () => {
               .split(/\s+as\s+/)[0]
               ?.trim(),
           )
-          .filter((n): n is string => Boolean(n) && n !== "type");
+          // Inline `type X` specifiers are erased at runtime; the tsc test covers them.
+          .filter((n): n is string => Boolean(n) && n !== "type" && !n.startsWith("type "));
 
         let mod: Record<string, unknown>;
         try {

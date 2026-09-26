@@ -25,6 +25,7 @@ export default function RootLayout({ children }: { children?: Node }) {
         <a href="/about" style={{ color: "#38bdf8", textDecoration: "none" }}>
           About
         </a>
+        {/* fast:nav */}
       </nav>
       {children}
     </div>

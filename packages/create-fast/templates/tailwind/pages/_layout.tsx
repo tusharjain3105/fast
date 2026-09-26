@@ -11,6 +11,7 @@ export default function RootLayout({ children }: { children?: Node }) {
         <a href="/about" className="text-sm text-muted-foreground hover:text-foreground">
           About
         </a>
+        {/* fast:nav */}
       </nav>
       <main className="mx-auto max-w-2xl px-6 py-10">{children}</main>
     </div>

@@ -13,6 +13,7 @@ const { values, positionals } = parseArgs({
   options: {
     tailwind: { type: "boolean" },
     db: { type: "boolean" },
+    auth: { type: "boolean" },
     git: { type: "boolean" },
     install: { type: "boolean" },
     yes: { type: "boolean", short: "y" },
@@ -89,6 +90,11 @@ const useDb = await resolveConfirm(
   "Add a SQLite database (Drizzle-free, @fast/core)?",
   false,
 );
+const useAuth = await resolveConfirm(
+  "auth",
+  "Add a protected /admin area (middleware demo)?",
+  false,
+);
 const useGit = await resolveConfirm("git", "Initialise a git repository?", true);
 const doInstall = await resolveConfirm("install", "Install dependencies now?", true);
 
@@ -104,8 +110,18 @@ try {
   await cp(join(templates, "base"), targetDir, { recursive: true });
 
   // Overlays — copied over the base (overwrite where files collide).
-  if (useTailwind) await cp(join(templates, "tailwind"), targetDir, { recursive: true });
-  if (useDb) await cp(join(templates, "db"), targetDir, { recursive: true });
+  // Each feature has a plain variant and, where it renders UI, a tailwind one
+  // copied over it.
+  const overlays: string[] = [];
+  if (useTailwind) overlays.push("tailwind");
+  if (useDb) overlays.push("db", ...(useTailwind ? ["db-tailwind"] : []));
+  if (useAuth) overlays.push("auth", ...(useTailwind ? ["auth-tailwind"] : []));
+  for (const overlay of overlays) {
+    await cp(join(templates, overlay), targetDir, { recursive: true });
+  }
+  await writeNavLinks(join(targetDir, "pages", "_layout.tsx"), navLinks({ useDb, useAuth }), {
+    useTailwind,
+  });
 
   // package.json — name, workspace deps, scripts, and feature devDeps.
   const pkgPath = join(targetDir, "package.json");
@@ -140,7 +156,10 @@ try {
     join(targetDir, ".env.example"),
     "# Environment variables for your Fast app\n# DATABASE_URL=./db/app.db\n",
   );
-  await writeFile(join(targetDir, "README.md"), readme(projectName, { useTailwind, useDb }));
+  await writeFile(
+    join(targetDir, "README.md"),
+    readme(projectName, { useTailwind, useDb, useAuth }),
+  );
 
   if (useGit) {
     await Bun.spawn(["git", "init"], { cwd: targetDir, stdout: "ignore", stderr: "ignore" }).exited;
@@ -153,27 +172,68 @@ try {
 
   // Summary
   console.log(kleur.green("\n✨ Project created!\n"));
-  console.log(kleur.dim("  Included: ") + summary({ useTailwind, useDb, useGit }));
+  console.log(kleur.dim("  Included: ") + summary({ useTailwind, useDb, useAuth, useGit }));
   console.log();
   console.log(kleur.cyan("Next steps:\n"));
   console.log(kleur.cyan(`  cd ${projectName}`));
   if (!doInstall) console.log(kleur.cyan("  bun install"));
   if (useDb) console.log(kleur.cyan("  fast db:migrate   # create the todos table"));
+  if (useDb) console.log(kleur.cyan("  fast db:seed      # add two example todos"));
   console.log(kleur.cyan("  fast dev          # app + Studio at /__studio\n"));
 } catch (err) {
   console.error(kleur.red("\nFailed to create project:"), err);
   process.exit(1);
 }
 
-function summary(o: { useTailwind: boolean; useDb: boolean; useGit: boolean }): string {
+function navLinks(o: { useDb: boolean; useAuth: boolean }): { href: string; label: string }[] {
+  const links: { href: string; label: string }[] = [];
+  if (o.useDb) links.push({ href: "/todos", label: "Todos" });
+  if (o.useAuth) links.push({ href: "/admin", label: "Admin" });
+  return links;
+}
+
+/**
+ * Replaces the `{/* fast:nav *\/}` marker line in the layout with a link per
+ * chosen feature, styled like the links already there. The marker is removed
+ * even when there is nothing to add, so no project ships with it.
+ */
+async function writeNavLinks(
+  layoutPath: string,
+  links: { href: string; label: string }[],
+  o: { useTailwind: boolean },
+): Promise<void> {
+  const layout = await Bun.file(layoutPath).text();
+  const marker = /^( *)\{\/\* fast:nav \*\/\}\n/m;
+  const match = marker.exec(layout);
+  if (match === null) return;
+  const indent = match[1] ?? "";
+  const style = o.useTailwind
+    ? 'className="text-sm text-muted-foreground hover:text-foreground"'
+    : 'style={{ color: "#38bdf8", textDecoration: "none" }}';
+  const markup = links
+    .map((l) => `${indent}<a href="${l.href}" ${style}>\n${indent}  ${l.label}\n${indent}</a>\n`)
+    .join("");
+  await writeFile(layoutPath, layout.replace(marker, markup));
+}
+
+function summary(o: {
+  useTailwind: boolean;
+  useDb: boolean;
+  useAuth: boolean;
+  useGit: boolean;
+}): string {
   const parts = ["Fast core"];
   if (o.useTailwind) parts.push("Tailwind + UI kit");
-  if (o.useDb) parts.push("SQLite database");
+  if (o.useDb) parts.push("SQLite database + todos page");
+  if (o.useAuth) parts.push("protected /admin");
   if (o.useGit) parts.push("git");
   return parts.join(", ");
 }
 
-function readme(name: string, o: { useTailwind: boolean; useDb: boolean }): string {
+function readme(
+  name: string,
+  o: { useTailwind: boolean; useDb: boolean; useAuth: boolean },
+): string {
   return `# ${name}
 
 A [Fast](https://github.com/tusharjain3105/fast) app.
@@ -186,5 +246,5 @@ fast dev
 
 - App: http://localhost:3000
 - Fast Studio: http://localhost:3000/__studio
-${o.useDb ? "\n## Database\n\n```bash\nfast db:migrate   # apply migrations\nfast db:seed      # seed data\n```\n\nExplore the schema and run queries in Studio's Database panel.\n" : ""}${o.useTailwind ? "\n## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.\n" : ""}`;
+${o.useDb ? "\n## Database\n\n```bash\nfast db:migrate   # apply migrations\nfast db:seed      # seed data\n```\n\n`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.\n" : ""}${o.useAuth ? "\n## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.\n" : ""}${o.useTailwind ? "\n## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.\n" : ""}`;
 }

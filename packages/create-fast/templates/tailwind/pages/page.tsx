@@ -2,8 +2,10 @@ import { state } from "@fast/core";
 
 import { Button } from "./_ui/button";
 import { Card, CardBody, CardTitle } from "./_ui/card";
-import { Input } from "./_ui/input";
+import { inputClass } from "./_ui/input";
 
+// The component runs once; only the text nodes that read `count` and `name`
+// update. `value={name}` binds the input both ways: typing writes the signal.
 export default function Page() {
   const count = state(0);
   const name = state("World");
@@ -11,7 +13,7 @@ export default function Page() {
   return (
     <div className="space-y-6">
       <div className="space-y-1">
-        <h1 className="text-3xl font-bold tracking-tight">Hello, {name.value}!</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Hello, {name}!</h1>
         <p className="text-muted-foreground">
           A Fast app styled with Tailwind + a shadcn-inspired UI kit.
         </p>
@@ -21,7 +23,7 @@ export default function Page() {
         <CardTitle>Fine-grained reactivity</CardTitle>
         <CardBody>
           <div className="flex items-center gap-3">
-            <Button onClick={() => count.value++}>Count: {count.value}</Button>
+            <Button onClick={() => count.value++}>Count: {count}</Button>
             <Button variant="outline" onClick={() => count.value--}>
               Decrement
             </Button>
@@ -32,11 +34,7 @@ export default function Page() {
       <Card>
         <CardTitle>Your name</CardTitle>
         <CardBody>
-          <Input
-            value={name.value}
-            placeholder="Type your name…"
-            onInput={(e: Event) => (name.value = (e.target as HTMLInputElement).value)}
-          />
+          <input value={name} placeholder="Type your name…" className={inputClass} />
         </CardBody>
       </Card>
     </div>
