@@ -15,7 +15,7 @@ import { coveredPrefixes, isCoveredPath } from "../../src/middleware/resolve";
 import { scanMiddleware } from "../../src/middleware/scan";
 import { renderToString } from "../../src/ssr/render";
 
-describe("isCoveredPath() — what the client forces to the server", () => {
+describe("isCoveredPath() - what the client forces to the server", () => {
   it("covers everything when the root has middleware", () => {
     expect(isCoveredPath(["", "/admin"], "/about")).toBe(true);
   });
@@ -47,7 +47,7 @@ function stateOf(html: string): Record<string, unknown> {
   return JSON.parse(match?.[1] ?? "{}") as Record<string, unknown>;
 }
 
-describe("renderToString() — the prefixes ride in the bootstrap payload", () => {
+describe("renderToString() - the prefixes ride in the bootstrap payload", () => {
   let root = "";
 
   beforeAll(async () => {

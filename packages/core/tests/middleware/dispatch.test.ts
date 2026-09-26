@@ -53,7 +53,7 @@ function page(body: string): () => Promise<Response> {
 // Pages, handlers and paths no route claims
 // ---------------------------------------------------------------------------
 
-describe("createMiddlewareDispatch() — the chain around pages and handlers", () => {
+describe("createMiddlewareDispatch() - the chain around pages and handlers", () => {
   const entries = [
     entry("/admin", async (_ctx, next) => {
       const response = await next();
@@ -104,7 +104,7 @@ describe("createMiddlewareDispatch() — the chain around pages and handlers", (
 // Reserved paths
 // ---------------------------------------------------------------------------
 
-describe("createMiddlewareDispatch() — reserved paths stay reachable", () => {
+describe("createMiddlewareDispatch() - reserved paths stay reachable", () => {
   const denyAll = [entry("", () => new Response("denied", { status: 401 }))];
   const fetchLike = makeFetch(denyAll, { "/": page("home") });
 
@@ -139,7 +139,7 @@ describe("createMiddlewareDispatch() — reserved paths stay reachable", () => {
   });
 });
 
-describe("isReservedPath() — matching by segment, not by string prefix", () => {
+describe("isReservedPath() - matching by segment, not by string prefix", () => {
   it("matches the prefix itself and paths beneath it", () => {
     expect(isReservedPath(["/__studio"], "/__studio")).toBe(true);
     expect(isReservedPath(["/__studio"], "/__studio/reactivity")).toBe(true);
@@ -159,7 +159,7 @@ describe("isReservedPath() — matching by segment, not by string prefix", () =>
 // Redirects
 // ---------------------------------------------------------------------------
 
-describe("createMiddlewareDispatch() — a redirect reaches each audience in its shape", () => {
+describe("createMiddlewareDispatch() - a redirect reaches each audience in its shape", () => {
   const entries = [entry("/admin", () => redirectResponse("/login"))];
   const fetchLike = makeFetch(entries, { "/admin": page("admin page") });
 
@@ -192,7 +192,7 @@ describe("createMiddlewareDispatch() — a redirect reaches each audience in its
 // One context for the chain and whatever it wraps
 // ---------------------------------------------------------------------------
 
-describe("createMiddlewareDispatch() — the context a middleware writes is the one downstream reads", () => {
+describe("createMiddlewareDispatch() - the context a middleware writes is the one downstream reads", () => {
   const populate = [
     entry("", (ctx, next) => {
       ctx.session = { userId: 7 };

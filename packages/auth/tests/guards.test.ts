@@ -128,7 +128,7 @@ function sameRefusal(a: Response | undefined, b: Response | undefined): void {
   expect(a?.headers.get("Location")).toBe(b?.headers.get("Location"));
 }
 
-describe("requireAuth / requireGuest / requireRole / requirePlan — middleware", () => {
+describe("requireAuth / requireGuest / requireRole / requirePlan - middleware", () => {
   const guards = createGuards({ login: "/login", dashboard: "/dashboard" });
 
   const scenarios = [
@@ -145,28 +145,28 @@ describe("requireAuth / requireGuest / requireRole / requirePlan — middleware"
   ];
 
   for (const { name, opts } of scenarios) {
-    it(`requireAuth decides as auth.required does — ${name}`, async () => {
+    it(`requireAuth decides as auth.required does - ${name}`, async () => {
       const guard = guards.required(ctx(opts));
       const outcome = await run(requireAuth(), middlewareCtx(opts));
       expect(outcome.passed).toBe(guard === undefined);
       sameRefusal(outcome.response, guard);
     });
 
-    it(`requireGuest decides as auth.guest does — ${name}`, async () => {
+    it(`requireGuest decides as auth.guest does - ${name}`, async () => {
       const guard = guards.guest(ctx(opts));
       const outcome = await run(requireGuest(), middlewareCtx(opts));
       expect(outcome.passed).toBe(guard === undefined);
       sameRefusal(outcome.response, guard);
     });
 
-    it(`requireRole decides as auth.role does — ${name}`, async () => {
+    it(`requireRole decides as auth.role does - ${name}`, async () => {
       const guard = guards.role("admin")(ctx(opts));
       const outcome = await run(requireRole("admin"), middlewareCtx(opts));
       expect(outcome.passed).toBe(guard === undefined);
       sameRefusal(outcome.response, guard);
     });
 
-    it(`requirePlan decides as auth.plan does — ${name}`, async () => {
+    it(`requirePlan decides as auth.plan does - ${name}`, async () => {
       const guard = guards.plan("pro")(ctx(opts));
       const outcome = await run(requirePlan("pro"), middlewareCtx(opts));
       expect(outcome.passed).toBe(guard === undefined);

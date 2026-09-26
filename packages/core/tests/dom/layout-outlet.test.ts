@@ -537,7 +537,7 @@ describe("ProgressBar — pending state indicator", () => {
 // ---------------------------------------------------------------------------
 // PRD-48: paths a middleware covers reach the server
 // ---------------------------------------------------------------------------
-describe("Outlet — middleware-covered paths", () => {
+describe("Outlet - middleware-covered paths", () => {
   const originalFetch = globalThis.fetch;
   let fetched: { href: string; nav: string | null }[] = [];
   let answer: unknown = {};

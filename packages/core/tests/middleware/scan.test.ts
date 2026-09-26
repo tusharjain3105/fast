@@ -94,14 +94,14 @@ describe("scanMiddleware() — failing closed", () => {
 // A built server has no pages/ to walk
 // ---------------------------------------------------------------------------
 
-describe("findMiddlewareFiles() — locating without importing", () => {
+describe("findMiddlewareFiles() - locating without importing", () => {
   it("lists a module that would throw on import, since nothing is imported", () => {
     const found = findMiddlewareFiles(join(root, "throws"));
     expect(found.map((location) => location.prefix)).toEqual([""]);
   });
 });
 
-describe("loadMiddlewareEntries() — the manifest refuses what the scan refuses", () => {
+describe("loadMiddlewareEntries() - the manifest refuses what the scan refuses", () => {
   it("raises a MiddlewareError naming the file when a load throws", async () => {
     const sources = [
       {

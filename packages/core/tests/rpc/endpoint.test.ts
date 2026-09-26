@@ -269,7 +269,7 @@ describe("request context", () => {
 // PRD-48: middleware around an rpc call
 // ---------------------------------------------------------------------------
 
-describe("handleRpcRequest() — middleware", () => {
+describe("handleRpcRequest() - middleware", () => {
   const PAGES = "/app/pages";
   const ADMIN_MODULE = "/app/pages/admin/actions.server.ts";
   const LIB_MODULE = "/app/lib/helpers.server.ts";

@@ -67,6 +67,6 @@
       "Step 6: Add the example under packages/example/src/demos/ and verify it with bun run packages/example/src/index.ts",
       "Step 7: Delete the middleware line from docs/README.md and the Middleware row from docs/compare/nextjs.mdx, and update the roadmap coverage table to say PRD-48 is done"
     ],
-    "passes": false
+    "passes": true
   }
 ]

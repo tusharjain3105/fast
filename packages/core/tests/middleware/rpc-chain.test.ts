@@ -12,7 +12,7 @@ import { pathnameForModule } from "../../src/middleware/rpc-chain";
 
 const PAGES = "/app/pages";
 
-describe("pathnameForModule() — mapping a module to its directory", () => {
+describe("pathnameForModule() - mapping a module to its directory", () => {
   it("maps a module in a subdirectory to that directory's path", () => {
     expect(pathnameForModule("/app/pages/admin/actions.server.ts", PAGES)).toBe("/admin");
   });
