@@ -1,0 +1,65 @@
+[
+  {
+    "category": "functional",
+    "description": "The compiler treats form() and query() as reactive roots, so a member read like {f.name.error} or {q.loading} is wrapped in compute() and stays live",
+    "steps": [
+      "Step 1: Write a compiler test asserting {f.name.error} emits a compute() wrap, and watch it fail",
+      "Step 2: Write a compiler test asserting {q.loading} emits a compute() wrap, and watch it fail",
+      "Step 3: Write a compiler test asserting {f.name.value} emits exactly one wrap with no doubled .value, so form ids join storeIds rather than signalIds",
+      "Step 4: Write the recurrence test: every @fast/core export whose return value carries .subscribe appears in the compiler's factory list. It must fail on form and query today",
+      "Step 5: Implement the collector change and the store-root check",
+      "Step 6: Revert the collector line and confirm each test fails for its own reason, not because the file stopped compiling"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "In value= and checked= position the compiler passes a writable box through unwrapped, so the runtime can tell value={name} from value={name.value}",
+    "steps": [
+      "Step 1: Write a compiler test asserting value={name} and value={name.value} now emit different output, and watch it fail since they are byte identical today",
+      "Step 2: Write tests for each shape that must pass through: a bare signal identifier, a form field member, a store member. And for each that must not: a trailing .value, a call, any expression with an operator",
+      "Step 3: Write a test asserting the rule applies in checked= and in no other attribute, so value= on a component prop is untouched",
+      "Step 4: Implement the passthrough in the JSX attribute visitor",
+      "Step 5: Reintroduce the rewrite for each shape and confirm the matching test fails"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "h() binds two way to a writable box, one way to a Computed, statically to a plain value, and sets touched when the box has one",
+    "steps": [
+      "Step 1: Write a runtime test that a writable box receives writes from an input event, and watch it fail",
+      "Step 2: Write a runtime test that a Computed in the same position binds one way and does not throw",
+      "Step 3: Write a runtime test that a box carrying a settable touched has it set on input and on blur, which is what drives validateOn blur",
+      "Step 4: Write a Playwright spec for text and checkbox round trips against a real dev server, on a server rendered page and after client navigation",
+      "Step 5: Implement the binding in h()'s prop handling",
+      "Step 6: Break each branch in turn and confirm its own test fails"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The control matrix: number coercion including the cleared field, array-only select multiple, and radio groups over a fixed option set",
+    "steps": [
+      "Step 1: Write a Playwright spec that a number input coerces to the signal's current type, and watch it fail",
+      "Step 2: Write a spec that clearing a number field writes null rather than 0, NaN, or the previous value",
+      "Step 3: Write a spec that select multiple round trips an array, and that a non-array signal raises a dev time error naming the attribute",
+      "Step 4: Write a spec that a radio group writes the selected option, and that a signal value matching no option leaves every radio unselected",
+      "Step 5: Implement each control's read and write path",
+      "Step 6: Reintroduce each coercion bug in turn and confirm the matching spec fails"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "The back compat count is measured rather than assumed, and the docs describe the rule that now exists",
+    "steps": [
+      "Step 1: Grep apps/ and docs/ for value={identifier} in its bare form and record the real count in the solution note, since value={c} gains writes under this change",
+      "Step 2: Update docs/tooling/cli-and-compiler.mdx, which currently claims the compiler wraps every expression and does not decide what is reactive. That sentence is what made this bug invisible",
+      "Step 3: Document the model in docs/reactivity/form.mdx and the events reference: pass the box for two way, .value for one way, peek() for static",
+      "Step 4: Document the forwarded-prop and destructuring holes with the compute() escape hatch, so meeting them reads as a constraint rather than a bug",
+      "Step 5: Deprecate bind() in the docs, keeping it as a thin wrapper, and delete the gap line this PRD closes from both published gap lists"
+    ],
+    "passes": false
+  }
+]
