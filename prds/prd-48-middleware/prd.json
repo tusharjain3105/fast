@@ -40,7 +40,7 @@
       "Step 6: Wire the resolver and runner into the single Bun.serve fetch, with the isDev flag gating only how the tree is sourced",
       "Step 7: Confirm dev and start take the identical dispatch path, by running the suite against both"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -53,7 +53,7 @@
       "Step 5: Write a test that a middleware short-circuit for an rpc call returns the middleware's own Response rather than the uniform 400, and document why in the test name",
       "Step 6: Implement chain resolution from the registry's modulePath and invoke it inside handleRpcRequest, after lookup and before invoke"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -67,6 +67,6 @@
       "Step 6: Add the example under packages/example/src/demos/ and verify it with bun run packages/example/src/index.ts",
       "Step 7: Delete the middleware line from docs/README.md and the Middleware row from docs/compare/nextjs.mdx, and update the roadmap coverage table to say PRD-48 is done"
     ],
-    "passes": false
+    "passes": true
   }
 ]

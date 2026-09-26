@@ -89,7 +89,23 @@ export async function POST({ body, request }: RouteHandlerContext) {
 }
 ```
 
-Every protected handler authenticates itself. There is no middleware that does it for you, and a client-side [guard](../routing/navigation.mdx) does not count: a guard runs in the browser and an attacker is not using your browser.
+A handler can authenticate itself, as above. To cover a whole directory at once, put the check in a `_middleware.ts` beside the routes: it runs on the server for every page, route handler and `rpc()` call beneath it. A client-side [guard](../routing/navigation.mdx) does not count: a guard runs in the browser and an attacker is not using your browser.
+
+```ts
+// pages/admin/_middleware.ts
+import { type Middleware, redirectResponse } from "@fast/core/server";
+
+const middleware: Middleware = async (ctx, next) => {
+  if (ctx.session === null) return redirectResponse("/login");
+  const response = await next();
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+};
+
+export default middleware;
+```
+
+One function per file, composed by directory depth with the root outermost. `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500 with the error logged and not exposed. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
 
 Cookies:
 
@@ -108,10 +124,10 @@ For sessions, use [`@fast/session`](../data/session.mdx) rather than setting coo
 | Handler signature | `(ctx) => Response`, params and body pre-parsed | `(request, { params }) => Response`, body parsed by you | `({ request, params }) => Response` | `({ request, params })` |
 | Ambient request | `Fast.server`, AsyncLocalStorage | `headers()`, `cookies()`, request-scoped functions | `Astro.request`, `Astro.locals` | `getWebRequest()` |
 | Cookies | `CookieAPI`, staged writes | `cookies()` read and write | `Astro.cookies` | `getCookie` / `setCookie` |
-| Middleware | None | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
+| Middleware | `_middleware.ts`, chosen by directory | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
 | Body parsing | Automatic into `ctx.body` | `await request.json()` | Manual | Depends |
 
-The missing row is middleware, and it is a real gap. Next's `middleware.ts` runs before every matching request, on the server, which is the right place for authentication, redirects, locale detection and rate limiting; you write it once and it cannot be forgotten. Fast has no equivalent, so `requireUser` is called at the top of every protected handler and a handler that forgets it is unprotected. That is a per-route discipline where Next gives you a per-application one.
+Middleware is where the designs differ most. Next's `middleware.ts` is one file for the application with a `matcher` deciding what it covers. Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
 
 `Astro.locals` plus its middleware is the same pattern and works well: middleware populates `locals`, handlers read it.
 

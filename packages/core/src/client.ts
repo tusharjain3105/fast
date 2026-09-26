@@ -32,6 +32,7 @@ export { registerRoutes } from "./router/routes";
 export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
 
+import { _hardNavigate } from "./dom/layout-outlet";
 import { navigate } from "./router/url";
 import { hydrateApp } from "./ssr/hydrate";
 
@@ -116,15 +117,23 @@ export interface NavPartial {
   html: string;
   head?: { title?: string; meta?: unknown[] };
   state?: Record<string, unknown>;
+  /** Set when a server middleware redirected the navigation (PRD-48). */
+  redirect?: string;
 }
 
 /**
  * Fetches a route as a Fast navigation (X-Fast-Nav: 1) so the server returns a
  * JSON partial (PRD-25 dual-response) rather than a full HTML document.
+ *
+ * A middleware redirect is followed with a full page load, because the
+ * destination may sit behind different middleware and only the server can
+ * answer for it. The partial is still returned so a caller can see why.
  */
 export async function navFetch(href: string): Promise<NavPartial> {
   const res = await fetch(href, { headers: { "X-Fast-Nav": "1" } });
-  return (await res.json()) as NavPartial;
+  const partial = (await res.json()) as NavPartial;
+  if (typeof partial.redirect === "string") _hardNavigate(partial.redirect);
+  return partial;
 }
 
 export interface FastErrorInfo {

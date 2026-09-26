@@ -90,7 +90,7 @@ const requireAdmin: GuardFn = async (ctx) => {
 };
 ```
 
-Guards are not a substitute for server-side checks. A guard runs in the client for a client navigation, so it improves the experience and protects nothing. Every protected API route must still call `requireUser` itself.
+Guards are not a substitute for server-side checks. A guard runs in the client for a client navigation, so it improves the experience and protects nothing. Guards are deprecated in favour of a [`_middleware.ts`](../server/context-and-api-routes.mdx), which runs on the server for pages, route handlers and `rpc()` calls. A client navigation to a path a middleware covers always reaches the server, and a middleware redirect becomes a real navigation.
 
 ## Compared with
 

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { _setSSR } from "@fast/core";
 
 import { bootstrap, h, initRouter, installErrorHandlers, navFetch } from "../../src/client";
+import { _setHardNavigate } from "../../src/dom/layout-outlet";
 
 beforeEach(() => {
   _setSSR(false);
@@ -97,6 +98,22 @@ describe("navFetch()", () => {
       expect(partial.head?.title).toBe("T");
     } finally {
       globalThis.fetch = original;
+    }
+  });
+
+  it("follows a middleware redirect with a full page load (PRD-48)", async () => {
+    const original = globalThis.fetch;
+    const loads: string[] = [];
+    _setHardNavigate((href) => loads.push(href));
+    globalThis.fetch = (async () =>
+      Response.json({ redirect: "/login" })) as unknown as typeof fetch;
+    try {
+      const partial = await navFetch("/admin");
+      expect(loads).toEqual(["/login"]);
+      expect(partial.redirect).toBe("/login");
+    } finally {
+      globalThis.fetch = original;
+      _setHardNavigate(null);
     }
   });
 });

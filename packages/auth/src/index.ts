@@ -12,7 +12,7 @@ export {
 } from "./components/user-menu";
 export { createAuth } from "./create-auth";
 export { ConfigError } from "./errors";
-export { createGuards } from "./guards";
+export { createGuards, requireAuth, requireGuest, requirePlan, requireRole } from "./guards";
 export { migrateAuth } from "./migrate";
 export {
   apple,

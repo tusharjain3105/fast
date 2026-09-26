@@ -29,17 +29,26 @@ function isMiddlewareFile(file: string): boolean {
   return (MIDDLEWARE_FILES as readonly string[]).includes(file);
 }
 
+/** Where a middleware lives and what it covers, before anything is imported. */
+export interface MiddlewareLocation {
+  readonly filePath: string;
+  readonly prefix: string;
+}
+
+/** A located middleware and how to obtain its module. */
+export interface MiddlewareSource extends MiddlewareLocation {
+  readonly load: () => unknown;
+}
+
 /**
- * Walks `dir` and returns one entry per `_middleware.ts`, unordered.
+ * Every `_middleware.ts` under `dir` and the prefix it covers, without importing
+ * any of them.
  *
- * Unordered because `resolveChain` sorts, and sorting in one place means a
- * caller cannot depend on an accident of directory traversal.
+ * Split from the import so a build can record the files in its manifest and a
+ * built server can load them from there, with no source tree to walk.
  */
-export async function scanMiddleware(
-  dir: string,
-  options: ScanMiddlewareOptions = {},
-): Promise<MiddlewareEntry[]> {
-  const found: { filePath: string; prefix: string }[] = [];
+export function findMiddlewareFiles(dir: string): MiddlewareLocation[] {
+  const found: MiddlewareLocation[] = [];
 
   function walk(currentDir: string, prefix = ""): void {
     let files: string[] = [];
@@ -65,14 +74,23 @@ export async function scanMiddleware(
   }
 
   walk(dir);
+  return found;
+}
 
+/**
+ * Loads and validates each source, throwing on the first that cannot be used.
+ *
+ * Shared by the filesystem scan and the built server's manifest, so both refuse
+ * the same things in the same words.
+ */
+export async function loadMiddlewareEntries(
+  sources: readonly MiddlewareSource[],
+): Promise<MiddlewareEntry[]> {
   const entries: MiddlewareEntry[] = [];
-  for (const { filePath, prefix } of found) {
-    const specifier = options.bustCache === true ? `${filePath}?scan=${Date.now()}` : filePath;
-
+  for (const { filePath, prefix, load } of sources) {
     let module: Record<string, unknown>;
     try {
-      module = (await import(specifier)) as Record<string, unknown>;
+      module = (await load()) as Record<string, unknown>;
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       throw new MiddlewareError(
@@ -90,6 +108,25 @@ export async function scanMiddleware(
 
     entries.push({ prefix, filePath, middleware: exported as Middleware });
   }
-
   return entries;
+}
+
+/**
+ * Walks `dir` and returns one entry per `_middleware.ts`, unordered.
+ *
+ * Unordered because `resolveChain` sorts, and sorting in one place means a
+ * caller cannot depend on an accident of directory traversal.
+ */
+export async function scanMiddleware(
+  dir: string,
+  options: ScanMiddlewareOptions = {},
+): Promise<MiddlewareEntry[]> {
+  const sources = findMiddlewareFiles(dir).map((location) => ({
+    ...location,
+    load: () =>
+      import(
+        options.bustCache === true ? `${location.filePath}?scan=${Date.now()}` : location.filePath
+      ),
+  }));
+  return loadMiddlewareEntries(sources);
 }

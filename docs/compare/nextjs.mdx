@@ -39,7 +39,7 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 | Routing | `pages/`, filename free, exports classify | `app/`, fixed filenames |
 | Page and API at one URL | Yes | No |
 | Layouts | `_layout.tsx` with `<Outlet />` | `layout.tsx` with `{children}` |
-| Middleware | None | `middleware.ts` |
+| Middleware | `_middleware.ts`, by directory, covering pages, handlers and `rpc()` | `middleware.ts` |
 | Data fetching | `query()` with an SSR key | Async Server Components |
 | Streaming | No | Yes, `<Suspense>` boundaries |
 | ISR | TTL only | TTL plus `revalidateTag` and `revalidatePath` |
@@ -61,8 +61,6 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 **Streaming.** Next sends the shell and streams `<Suspense>` boundaries as their data resolves, so time-to-first-byte is not held hostage by the slowest query. Fast renders the whole page before sending anything.
 
 **Server Actions have progressive enhancement.** `<form action={fn}>` submits and works before the bundle loads. Fast's `form()` requires JavaScript. This is a genuine capability gap, not a style difference.
-
-**Middleware.** One file protecting every matching route, on the server, for every request. Fast has no equivalent, so `requireUser` is called per handler and forgetting it means an unprotected endpoint.
 
 **Cache invalidation.** `revalidateTag` reaches every replica. `@fast/cache` bumps a version in one Redis, which is fine for one deployment and not a platform feature.
 

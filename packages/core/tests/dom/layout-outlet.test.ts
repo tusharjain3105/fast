@@ -15,7 +15,8 @@ import {
   url,
 } from "@fast/core";
 
-import { _setSSR } from "../../src/reactivity/env";
+import { _setHardNavigate } from "../../src/dom/layout-outlet";
+import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _routes } from "../../src/router/routes";
 
 // ---------------------------------------------------------------------------
@@ -530,5 +531,119 @@ describe("ProgressBar — pending state indicator", () => {
     const bar = container.querySelector(".fast-progress-bar");
     expect(bar).not.toBeNull();
     container.remove();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-48: paths a middleware covers reach the server
+// ---------------------------------------------------------------------------
+describe("Outlet - middleware-covered paths", () => {
+  const originalFetch = globalThis.fetch;
+  let fetched: { href: string; nav: string | null }[] = [];
+  let answer: unknown = {};
+  let hardNavigations: string[] = [];
+
+  function AdminPage(): Node {
+    const el = document.createElement("div");
+    el.className = "page-admin-client";
+    el.textContent = "Admin rendered in the browser";
+    return el;
+  }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+    fetched = [];
+    hardNavigations = [];
+    answer = { html: '<div class="from-server">Admin from the server</div>', state: {} };
+    const bootState = document.createElement("script");
+    bootState.id = "fast-state";
+    bootState.type = "application/json";
+    bootState.textContent = JSON.stringify({ __fastMiddlewarePrefixes: ["/admin"] });
+    document.body.appendChild(bootState);
+    _resetBootState();
+    _setHardNavigate((href) => hardNavigations.push(href));
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      fetched.push({ href: String(input), nav: headers["X-Fast-Nav"] ?? null });
+      return Response.json(answer);
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    document.getElementById("fast-state")?.remove();
+    _resetBootState();
+    _setHardNavigate(null);
+    _setSSR(true);
+  });
+
+  it("fetches a covered route from the server though it never declared navigation: server", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/admin", page: AdminPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/admin");
+    await settle();
+
+    expect(fetched).toEqual([{ href: "/admin", nav: "1" }]);
+    expect(container.querySelector(".from-server")).not.toBeNull();
+    expect(container.querySelector(".page-admin-client")).toBeNull();
+    cleanup(container);
+  });
+
+  it("keeps an uncovered route on the zero-round-trip client render", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/about", page: AboutPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/about");
+    await settle();
+
+    expect(fetched).toEqual([]);
+    expect(container.querySelector(".page-about")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("performs a real navigation for a redirect instead of swapping a partial in", async () => {
+    answer = { redirect: "/login" };
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/admin", page: AdminPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/admin");
+    await settle();
+
+    expect(hardNavigations).toEqual(["/login"]);
+    expect(container.querySelector(".page-admin-client")).toBeNull();
+    expect(container.querySelector(".page-contact")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("loads the page for real when the server refuses, rather than rendering it in the browser", async () => {
+    globalThis.fetch = (async () =>
+      Response.json({ ok: false, error: "nope" }, { status: 401 })) as unknown as typeof fetch;
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/admin", page: AdminPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/admin");
+    await settle();
+
+    expect(hardNavigations).toEqual(["/admin"]);
+    expect(container.querySelector(".page-admin-client")).toBeNull();
+    cleanup(container);
   });
 });

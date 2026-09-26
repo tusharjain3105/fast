@@ -6,7 +6,7 @@ export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from ".
 export { column, createDb, table } from "./db";
 export { MiddlewareError } from "./middleware/errors";
 export { isRedirectResponse, redirectResponse, toNavRedirect } from "./middleware/redirect";
-export { coveredPrefixes, resolveChain } from "./middleware/resolve";
+export { coveredPrefixes, isCoveredPath, resolveChain } from "./middleware/resolve";
 export { runChain, type RunChainOptions } from "./middleware/run";
 export { scanMiddleware, type ScanMiddlewareOptions } from "./middleware/scan";
 export type {

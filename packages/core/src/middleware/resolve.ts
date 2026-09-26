@@ -71,3 +71,15 @@ export function coveredPrefixes(entries: readonly MiddlewareEntry[]): string[] {
   const seen = new Set(entries.map((entry) => entry.prefix));
   return [...seen].sort((left, right) => segmentsOf(left).length - segmentsOf(right).length);
 }
+
+/**
+ * True when `pathname` sits under any covered prefix.
+ *
+ * The client uses this to decide whether a navigation must reach the server.
+ * It shares `covers()` with `resolveChain` deliberately: a client rule that
+ * disagreed with the server's would send the wrong navigations, and the
+ * symptom would be a protected page rendering before its redirect.
+ */
+export function isCoveredPath(prefixes: readonly string[], pathname: string): boolean {
+  return prefixes.some((prefix) => covers(prefix, pathname));
+}

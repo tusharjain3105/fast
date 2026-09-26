@@ -16,6 +16,8 @@ export interface RpcEntry {
   readonly fn: (...args: unknown[]) => Promise<unknown>;
   /** `path#export`, for log lines. Never sent to a client. */
   readonly describe: string;
+  /** Where the function was defined. Selects its middleware chain (PRD-48). */
+  readonly modulePath: string;
 }
 
 const entries = new Map<string, RpcEntry>();
@@ -46,6 +48,7 @@ export function registerRpcModule(modulePath: string, module: Record<string, unk
     entries.set(id, {
       fn: value as RpcEntry["fn"],
       describe: `${modulePath}#${exportName}`,
+      modulePath,
     });
     ids.push(id);
   }

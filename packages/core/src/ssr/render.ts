@@ -9,6 +9,7 @@
 //     via AsyncLocalStorage, guaranteeing isolation between concurrent requests
 // ---------------------------------------------------------------------------
 
+import { MIDDLEWARE_PREFIXES_KEY, middlewarePrefixes } from "../middleware/prefixes";
 import {
   _getSSRRegistry,
   _resetEventRegistry,
@@ -126,14 +127,21 @@ export async function renderToString(
   _resetSSRRegistry();
   _resetEventRegistry();
 
+  // A render inside a request scope (a middleware chain) inherits what that
+  // scope holds, so a session a middleware assigned is the session the page
+  // reads. Explicit options still win, for callers that render in isolation.
+  const ambient = serverStorage.getStore();
   const context: FastServerContext = {
-    cookies: normalizeCookies(ctx?.cookies),
-    headers: ctx?.headers ?? {},
+    cookies:
+      ctx?.cookies === undefined && ambient !== undefined
+        ? ambient.cookies
+        : normalizeCookies(ctx?.cookies),
+    headers: ctx?.headers ?? ambient?.headers ?? {},
     styles: ctx?.styles ?? new Set<string>(),
-    session: ctx?.session ?? null,
-    user: ctx?.user ?? null,
-    locale: ctx?.locale ?? "en",
-    request: ctx?.request ?? new Request("http://localhost/"),
+    session: ctx?.session ?? ambient?.session ?? null,
+    user: ctx?.user ?? ambient?.user ?? null,
+    locale: ctx?.locale ?? ambient?.locale ?? "en",
+    request: ctx?.request ?? ambient?.request ?? new Request("http://localhost/"),
   };
 
   // Keep the backward-compat let binding in sync for sequential callers.
@@ -160,7 +168,11 @@ export async function renderToString(
   // Caller-supplied state (module-level query() results, keyed by the route
   // pipeline) is merged in alongside the render's own binding values. Rendered
   // ids win a collision: they describe what is actually in the HTML.
-  const stateData = { ...(ctx?.state ?? {}), ..._getSSRRegistry() };
+  const stateData: Record<string, unknown> = { ...(ctx?.state ?? {}), ..._getSSRRegistry() };
+  // Only when something is covered, so an app without middleware ships the
+  // payload it always did.
+  const prefixes = middlewarePrefixes();
+  if (prefixes.length > 0) stateData[MIDDLEWARE_PREFIXES_KEY] = prefixes;
   const stateScript = `<script id="fast-state" type="application/json">${JSON.stringify(stateData)}</script>`;
   return html + stateScript;
 }

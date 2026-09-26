@@ -16,8 +16,10 @@
 // ---------------------------------------------------------------------------
 
 import { adoptInstanceAt, buildInstance, componentId, componentSignature } from "../hmr/registry";
+import { MIDDLEWARE_PREFIXES_KEY } from "../middleware/prefixes";
+import { isCoveredPath } from "../middleware/resolve";
 import { compute } from "../reactivity/compute";
-import { isHydrating, isSSR } from "../reactivity/env";
+import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
 import { matchRoute } from "../router/routes";
 import { navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
@@ -49,6 +51,38 @@ _registerSpaLinkHandler((el: HTMLAnchorElement, href: string, dataActive?: strin
     updateActiveClass(pathnameSignal.value);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Middleware-covered paths (PRD-48)
+// ---------------------------------------------------------------------------
+
+// Read at load rather than on first navigation: a client-mounted production
+// page empties #root, and the state script inside it, before anyone asks.
+if (typeof document !== "undefined") _readBootState(MIDDLEWARE_PREFIXES_KEY);
+
+/** True when the server said a middleware covers `pathname`. */
+function isCoveredByMiddleware(pathname: string): boolean {
+  const shipped = _readBootState(MIDDLEWARE_PREFIXES_KEY);
+  if (!Array.isArray(shipped)) return false;
+  const prefixes = shipped.filter((prefix): prefix is string => typeof prefix === "string");
+  return isCoveredPath(prefixes, pathname);
+}
+
+let hardNavigateOverride: ((href: string) => void) | null = null;
+
+/** Test seam: records full navigations instead of performing them. */
+export function _setHardNavigate(fn: ((href: string) => void) | null): void {
+  hardNavigateOverride = fn;
+}
+
+/** A full page load, which only the server can answer. Internal. */
+export function _hardNavigate(href: string): void {
+  if (hardNavigateOverride !== null) {
+    hardNavigateOverride(href);
+    return;
+  }
+  window.location.assign(href);
+}
 
 // ---------------------------------------------------------------------------
 // Outlet
@@ -163,13 +197,26 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     params: Record<string, unknown>,
   ): Promise<void> {
     if (!start.parentNode) return;
+    const covered = isCoveredByMiddleware(url.pathname);
     try {
       const res = await fetch(href, { headers: { "X-Fast-Nav": "1" } });
+      // A middleware refusal carries no partial. For a covered path the
+      // browser has to see the server's own answer, not a client render of
+      // the page the middleware just refused.
+      if (covered && !res.ok) throw new Error(`Navigation refused with ${res.status}`);
       const partial = (await res.json()) as {
         html?: string;
         head?: { title?: string };
         state?: Record<string, unknown>;
+        redirect?: string;
       };
+
+      // A full load rather than a client navigate(): the destination may sit
+      // behind different middleware, and only the server can answer for it.
+      if (typeof partial.redirect === "string") {
+        _hardNavigate(partial.redirect);
+        return;
+      }
 
       if (partial.head?.title && typeof document !== "undefined") {
         document.title = partial.head.title;
@@ -192,6 +239,10 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       clearContent();
       start.parentNode?.insertBefore(frag, end);
     } catch {
+      if (covered) {
+        _hardNavigate(href);
+        return;
+      }
       // Fallback: render the page client-side so navigation never dead-ends.
       clearContent();
       const node = page(params);
@@ -231,7 +282,12 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     // the browser (enables server-only data without a full reload). Only at
     // page depth, post-hydration, on the client — layouts always render
     // client-side, and the initial load adopts the server DOM via hydration.
-    if (!isLayout && match?.route.serverNav && !isSSR && !isHydrating) {
+    //
+    // A path a server middleware covers takes the same route whatever the page
+    // declared (PRD-48): a client render would never reach the middleware.
+    const serverNav =
+      match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
+    if (!isLayout && serverNav && match !== null && !isSSR && !isHydrating) {
       const href = url.pathname + (typeof location === "undefined" ? "" : location.search);
       if (nextComponent === currentComponent && href === currentHref) return;
       currentComponent = nextComponent;
