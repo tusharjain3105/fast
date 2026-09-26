@@ -14,13 +14,27 @@ curl -fsSL https://bun.sh/install | bash
 
 ## Create a new project
 
-The fastest way to start is the Fast CLI scaffolder:
+Fast is not on npm yet, and `bun create fast` fetches an unrelated package that
+owns that name there. Projects come from a local release instead: tarballs built
+from the Fast repo into `~/.fast/releases`.
+
+Once, in the Fast repo, make a release and install its scaffolder:
 
 ```bash
-bun create fast my-app
-cd my-app
-bun install
+bun run release minor          # bumps, tags, packs into ~/.fast/releases/<version>/
+bun add -g file:$HOME/.fast/releases/<version>/create-fast-<version>.tgz
 ```
+
+Then, anywhere:
+
+```bash
+create-fast my-app             # prompts for Tailwind, SQLite, a protected /admin, git, install
+cd my-app
+```
+
+The project's `@fast/*` dependencies point at that release's tarballs. Inside the
+Fast repo itself, `create-fast` uses `workspace:*` instead, so an app under `apps/`
+always runs the checkout.
 
 This generates a minimal, ready-to-run project:
 
@@ -46,8 +60,11 @@ Fast is **file-based**: every `page.tsx` under `pages/` becomes a route. The gen
 
 ## Add Fast to an existing project
 
+From a local release (see above), with `<v>` its version:
+
 ```bash
-bun add @fast/core @fast/compiler @fast/cli
+R=$HOME/.fast/releases/<v>
+bun add file:$R/fast-core-<v>.tgz file:$R/fast-compiler-<v>.tgz file:$R/fast-cli-<v>.tgz
 ```
 
 Then set the JSX runtime in your `tsconfig.json`:
@@ -60,6 +77,19 @@ Then set the JSX runtime in your `tsconfig.json`:
   }
 }
 ```
+
+## Staying up to date
+
+`fast dev`, `fast build` and `fast start` print a notice when a newer local
+release exists than the one the app runs:
+
+```text
+Fast v0.3.0 is available (you have v0.2.0). Run "fast upgrade" to update.
+```
+
+`fast upgrade` points the app's `@fast/*` dependencies at the newest release and
+runs `bun install`. `create-fast` warns the same way when it is older than the
+newest release, and when its templates were last synced for an older Fast.
 
 ## Run the development server
 

@@ -1,0 +1,298 @@
+// PRD-61 tasks 2 and 3: local releases and the update notice.
+
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  bumpVersion,
+  compareVersions,
+  fastHome,
+  readLatestRelease,
+  readRelease,
+  runRelease,
+  shouldCheckForUpdate,
+  updateNotice,
+  upgradeManifest,
+} from "../src/releases";
+
+// ---------------------------------------------------------------------------
+// Versions
+// ---------------------------------------------------------------------------
+describe("releases — versions", () => {
+  it("compares numerically, not as strings", () => {
+    expect(compareVersions("0.10.0", "0.9.0")).toBeGreaterThan(0);
+    expect(compareVersions("1.0.0", "1.0.0")).toBe(0);
+    expect(compareVersions("0.1.0", "0.1.1")).toBeLessThan(0);
+  });
+
+  it("bumps patch, minor and major, resetting the lower parts", () => {
+    expect(bumpVersion("0.0.1", "patch")).toBe("0.0.2");
+    expect(bumpVersion("0.3.4", "minor")).toBe("0.4.0");
+    expect(bumpVersion("0.3.4", "major")).toBe("1.0.0");
+  });
+
+  it("defaults FAST_HOME to ~/.fast and honours the override", () => {
+    expect(fastHome({ FAST_HOME: "/x/y" })).toBe("/x/y");
+    expect(fastHome({}).endsWith(".fast")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The notice
+// ---------------------------------------------------------------------------
+describe("releases — update notice", () => {
+  let home: string;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "fast-home-"));
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  function writeLatest(content: string): void {
+    mkdirSync(join(home, "releases"), { recursive: true });
+    writeFileSync(join(home, "releases", "latest.json"), content);
+  }
+
+  it("names both versions and the command when a newer release exists", () => {
+    writeLatest(JSON.stringify({ version: "0.2.0", tarballs: {} }));
+    const notice = updateNotice("0.1.0", readLatestRelease(home));
+    expect(notice).toContain("v0.2.0");
+    expect(notice).toContain("v0.1.0");
+    expect(notice).toContain("fast upgrade");
+  });
+
+  it("is only checked by dev, build and start", () => {
+    for (const command of ["dev", "build", "start"])
+      expect(shouldCheckForUpdate(command)).toBe(true);
+    for (const command of ["db:migrate", "db:seed", "studio", "upgrade", "create", undefined]) {
+      expect(shouldCheckForUpdate(command)).toBe(false);
+    }
+  });
+
+  it("is silent with no latest.json", () => {
+    expect(updateNotice("0.1.0", readLatestRelease(home))).toBeNull();
+  });
+
+  it("is silent when latest.json is not valid", () => {
+    writeLatest("{ not json");
+    expect(updateNotice("0.1.0", readLatestRelease(home))).toBeNull();
+    writeLatest(JSON.stringify({ tarballs: {} }));
+    expect(updateNotice("0.1.0", readLatestRelease(home))).toBeNull();
+  });
+
+  it("is silent when the release is the same or older", () => {
+    writeLatest(JSON.stringify({ version: "0.1.0", tarballs: {} }));
+    expect(updateNotice("0.1.0", readLatestRelease(home))).toBeNull();
+    writeLatest(JSON.stringify({ version: "0.0.9", tarballs: {} }));
+    expect(updateNotice("0.1.0", readLatestRelease(home))).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// fast upgrade
+// ---------------------------------------------------------------------------
+describe("releases — upgradeManifest()", () => {
+  const release = {
+    version: "0.2.0",
+    tarballs: {
+      "@fast/core": "/r/0.2.0/fast-core-0.2.0.tgz",
+      "@fast/cli": "/r/0.2.0/fast-cli-0.2.0.tgz",
+    },
+  };
+
+  it("points every @fast dependency at the new release's tarball", () => {
+    const result = upgradeManifest(
+      {
+        dependencies: { "@fast/core": "file:/r/0.1.0/fast-core-0.1.0.tgz", kleur: "^4" },
+        devDependencies: { "@fast/cli": "file:/r/0.1.0/fast-cli-0.1.0.tgz" },
+      },
+      release,
+    );
+    expect(result.kind).toBe("upgraded");
+    if (result.kind !== "upgraded") return;
+    expect(result.manifest.dependencies?.["@fast/core"]).toBe("file:/r/0.2.0/fast-core-0.2.0.tgz");
+    expect(result.manifest.devDependencies?.["@fast/cli"]).toBe("file:/r/0.2.0/fast-cli-0.2.0.tgz");
+    expect(result.manifest.dependencies?.kleur).toBe("^4");
+  });
+
+  it("refuses an app on workspace deps, which already runs the checkout", () => {
+    const result = upgradeManifest({ dependencies: { "@fast/core": "workspace:*" } }, release);
+    expect(result.kind).toBe("workspace");
+  });
+
+  it("reports a @fast package the release does not carry", () => {
+    const result = upgradeManifest(
+      { dependencies: { "@fast/auth": "file:/r/0.1.0/fast-auth-0.1.0.tgz" } },
+      release,
+    );
+    expect(result.kind).toBe("missing");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The release itself, against a throwaway repo
+// ---------------------------------------------------------------------------
+describe("releases — runRelease()", () => {
+  let root: string;
+  let repo: string;
+  let home: string;
+
+  async function git(...args: string[]): Promise<string> {
+    const proc = Bun.spawn(["git", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
+    const out = await new Response(proc.stdout).text();
+    await proc.exited;
+    return out.trim();
+  }
+
+  function writePackage(dir: string, name: string): void {
+    mkdirSync(join(repo, "packages", dir, "src"), { recursive: true });
+    writeFileSync(
+      join(repo, "packages", dir, "package.json"),
+      `${JSON.stringify({ name, version: "0.0.1", files: ["src"] }, null, 2)}\n`,
+    );
+    writeFileSync(join(repo, "packages", dir, "src", "index.ts"), "export {};\n");
+  }
+
+  beforeEach(async () => {
+    root = mkdtempSync(join(tmpdir(), "fast-release-"));
+    repo = join(root, "repo");
+    home = join(root, "home");
+    mkdirSync(repo);
+    writePackage("core", "@fast/core");
+    writePackage("create-fast", "create-fast");
+    await git("init", "-q", "-b", "main");
+    await git("config", "user.email", "t@example.com");
+    await git("config", "user.name", "T");
+    await git("add", ".");
+    await git("commit", "-q", "-m", "feat: the first thing");
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("refuses a dirty tree", async () => {
+    writeFileSync(join(repo, "stray.txt"), "x");
+    await expect(runRelease({ repoRoot: repo, kind: "minor", home })).rejects.toThrow(/clean/);
+  });
+
+  it("refuses a branch other than main", async () => {
+    await git("switch", "-q", "-c", "feature");
+    await expect(runRelease({ repoRoot: repo, kind: "minor", home })).rejects.toThrow(/main/);
+  });
+
+  it("changes nothing on a dry run", async () => {
+    const plan = await runRelease({ repoRoot: repo, kind: "minor", home, dryRun: true });
+    expect(plan.version).toBe("0.1.0");
+    expect(await git("status", "--porcelain")).toBe("");
+    expect(await git("tag", "-l")).toBe("");
+    expect(existsSync(join(home, "releases"))).toBe(false);
+  });
+
+  it("bumps every package, writes the changelog, commits, tags and packs", async () => {
+    const result = await runRelease({ repoRoot: repo, kind: "minor", home });
+    expect(result.version).toBe("0.1.0");
+
+    for (const dir of ["core", "create-fast"]) {
+      const pkg = JSON.parse(readFileSync(join(repo, "packages", dir, "package.json"), "utf8"));
+      expect(pkg.version).toBe("0.1.0");
+    }
+    const changelog = readFileSync(join(repo, "CHANGELOG.md"), "utf8");
+    expect(changelog).toContain("## v0.1.0");
+    expect(changelog).toContain("feat: the first thing");
+
+    expect(await git("tag", "-l")).toBe("v0.1.0");
+    expect(await git("log", "-1", "--format=%s")).toBe("chore(release): v0.1.0");
+    expect(await git("status", "--porcelain")).toBe("");
+
+    const latest = readLatestRelease(home);
+    expect(latest?.version).toBe("0.1.0");
+    expect(existsSync(latest?.tarballs["@fast/core"] ?? "")).toBe(true);
+    expect(existsSync(latest?.tarballs["create-fast"] ?? "")).toBe(true);
+    expect(readRelease(home, "0.1.0")?.version).toBe("0.1.0");
+  }, 60_000);
+
+  it("lists only the commits since the previous release", async () => {
+    await runRelease({ repoRoot: repo, kind: "minor", home });
+    writeFileSync(join(repo, "packages", "core", "src", "index.ts"), "export const x = 1;\n");
+    await git("commit", "-q", "-am", "fix: the second thing");
+    await runRelease({ repoRoot: repo, kind: "patch", home });
+
+    const changelog = readFileSync(join(repo, "CHANGELOG.md"), "utf8");
+    const newest = changelog.slice(0, changelog.indexOf("## v0.1.0"));
+    expect(newest).toContain("## v0.1.1");
+    expect(newest).toContain("fix: the second thing");
+    expect(newest).not.toContain("feat: the first thing");
+    expect(newest).not.toContain("chore(release)");
+    expect(readLatestRelease(home)?.version).toBe("0.1.1");
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// The CLI surface
+// ---------------------------------------------------------------------------
+describe("fast CLI — version, notice and upgrade", () => {
+  const CLI = join(import.meta.dir, "..", "src", "index.ts");
+  const version = (
+    JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as {
+      version: string;
+    }
+  ).version;
+  let root: string;
+  let home: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "fast-cli-rel-"));
+    home = join(root, "home");
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  async function fast(args: string[], cwd: string): Promise<{ code: number; output: string }> {
+    const proc = Bun.spawn(["bun", CLI, ...args], {
+      cwd,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, FAST_HOME: home },
+    });
+    const [out, err] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    return { code: await proc.exited, output: `${out}${err}` };
+  }
+
+  function publish(v: string): void {
+    mkdirSync(join(home, "releases"), { recursive: true });
+    writeFileSync(
+      join(home, "releases", "latest.json"),
+      JSON.stringify({ version: v, tarballs: {} }),
+    );
+  }
+
+  it("prints its version", async () => {
+    const result = await fast(["--version"], root);
+    expect(result.code).toBe(0);
+    expect(result.output.trim()).toBe(version);
+  });
+
+  it("warns on build when a newer release exists, and not on db commands", async () => {
+    publish("99.0.0");
+    expect((await fast(["build"], root)).output).toContain("Fast v99.0.0 is available");
+    expect((await fast(["db:seed"], root)).output).not.toContain("is available");
+  }, 30_000);
+
+  it("upgrade leaves a workspace app alone", async () => {
+    publish("99.0.0");
+    const manifest = JSON.stringify({ dependencies: { "@fast/core": "workspace:*" } });
+    writeFileSync(join(root, "package.json"), manifest);
+    const result = await fast(["upgrade"], root);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("workspace");
+    expect(readFileSync(join(root, "package.json"), "utf8")).toBe(manifest);
+  });
+
+  it("upgrade explains how to make a release when there is none", async () => {
+    writeFileSync(join(root, "package.json"), JSON.stringify({ dependencies: {} }));
+    const result = await fast(["upgrade"], root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("bun run release");
+  });
+});

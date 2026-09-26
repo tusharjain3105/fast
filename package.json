@@ -10,6 +10,8 @@
     "test": "bun test packages/ apps/*/tests/ --parallel --timeout 20000",
     "prds:index": "bun run prds/build-index.ts",
     "prds:check": "bun run prds/check-consistency.ts && bun run prds/build-index.ts --check",
+    "release": "bun run scripts/release.ts",
+    "verify:scaffold": "bun run scripts/verify-scaffold.ts",
     "lint": "oxlint --report-unused-disable-directives",
     "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",

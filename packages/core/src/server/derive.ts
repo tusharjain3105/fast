@@ -1,4 +1,8 @@
-import type { Elysia } from "elysia";
+// Structural rather than imported from elysia: @fast/core/server re-exports these,
+// and an app that never installs Elysia still has to type-check that barrel.
+interface DerivingApp {
+  derive: (...args: never[]) => unknown;
+}
 
 /**
  * deriveUser — Elysia plugin factory.
@@ -11,8 +15,8 @@ import type { Elysia } from "elysia";
  */
 export function deriveUser<T>(
   getUser: (session: Record<string, unknown>) => T | null | Promise<T | null>,
-): (app: Elysia) => Elysia {
-  return (app: Elysia) =>
+): <A extends DerivingApp>(app: A) => A {
+  return <A extends DerivingApp>(app: A): A =>
     // oxlint-disable-next-line typescript/no-explicit-any -- Elysia context types are too narrow to express generically here
     (app as any).derive(async ({ cookie }: { cookie: Record<string, any> }) => {
       // oxlint-disable-next-line typescript/no-explicit-any -- cookie value may be object or string
@@ -30,7 +34,7 @@ export function deriveUser<T>(
         // Malformed session — treat as unauthenticated rather than crashing.
         return { user: null as T | null };
       }
-    }) as unknown as Elysia;
+    }) as unknown as A;
 }
 
 // ---------------------------------------------------------------------------
@@ -70,11 +74,11 @@ function parseAcceptLanguage(header: string | undefined): string {
  * Usage:
  *   app.use(deriveLocale())
  */
-export function deriveLocale(): (app: Elysia) => Elysia {
-  return (app: Elysia) =>
+export function deriveLocale(): <A extends DerivingApp>(app: A) => A {
+  return <A extends DerivingApp>(app: A): A =>
     // oxlint-disable-next-line typescript/no-explicit-any -- Elysia context types are too narrow to express generically here
     (app as any).derive(({ headers }: { headers: Record<string, string | undefined> }) => {
       const locale = parseAcceptLanguage(headers["accept-language"]);
       return { locale };
-    }) as unknown as Elysia;
+    }) as unknown as A;
 }

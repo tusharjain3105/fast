@@ -1,11 +1,22 @@
 #!/usr/bin/env bun
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 import prompts from "prompts";
+
+import {
+  fastHome,
+  findMonorepoRoot,
+  isInside,
+  readLatestRelease,
+  readRelease,
+  type Release,
+  staleNotice,
+  templatesLagNotice,
+} from "./releases";
 
 const argv = Bun.argv.slice(2);
 const { values, positionals } = parseArgs({
@@ -22,6 +33,22 @@ const { values, positionals } = parseArgs({
 });
 
 const yes = values.yes === true;
+
+const ownVersion = (
+  JSON.parse(readFileSync(join(import.meta.dir, "package.json"), "utf8")) as { version: string }
+).version;
+const home = fastHome();
+const templatesDir = join(import.meta.dir, "templates");
+
+for (const notice of [
+  staleNotice(ownVersion, readLatestRelease(home)),
+  templatesLagNotice(
+    ownVersion,
+    readFileSync(join(templatesDir, ".synced-version"), "utf8").trim(),
+  ),
+]) {
+  if (notice !== null) console.log(kleur.yellow(`${notice}\n`));
+}
 
 // A flag is "explicit" if --flag or --no-flag was passed; otherwise undefined → ask.
 function flag(name: string): boolean | undefined {
@@ -54,6 +81,22 @@ if (!projectName) abort();
 const targetDir = join(process.cwd(), projectName);
 if (existsSync(targetDir)) {
   console.log(kleur.red(`Error: ${projectName} already exists.\n`));
+  process.exit(1);
+}
+
+// Inside the Fast repo a project runs the checkout through the workspace.
+// Anywhere else it installs the local release this scaffolder came from, so its
+// templates and the framework it pins always match.
+const monorepoRoot = findMonorepoRoot(import.meta.dir);
+const inRepo = monorepoRoot !== null && isInside(targetDir, monorepoRoot);
+const release: Release | null = inRepo ? null : readRelease(home, ownVersion);
+if (!inRepo && release === null) {
+  console.log(
+    kleur.red(
+      `No local Fast release v${ownVersion} in ${join(home, "releases")}.\n` +
+        "Make one from the Fast repo first: bun run release minor\n",
+    ),
+  );
   process.exit(1);
 }
 
@@ -101,7 +144,7 @@ const doInstall = await resolveConfirm("install", "Install dependencies now?", t
 // ---------------------------------------------------------------------------
 // Scaffold
 // ---------------------------------------------------------------------------
-const templates = join(import.meta.dir, "templates");
+const templates = templatesDir;
 
 console.log(kleur.blue(`\n⚡ Creating a new Fast project in ${kleur.bold(targetDir)}...\n`));
 
@@ -128,9 +171,10 @@ try {
   const pkg = JSON.parse(await Bun.file(pkgPath).text());
   pkg.name = projectName;
   pkg.dependencies = pkg.dependencies ?? {};
-  pkg.dependencies["@fast/core"] = "workspace:*";
-  pkg.dependencies["@fast/compiler"] = "workspace:*";
-  pkg.dependencies["@fast/cli"] = "workspace:*";
+  for (const name of ["@fast/core", "@fast/compiler", "@fast/cli"]) {
+    const tarball = release?.tarballs[name];
+    pkg.dependencies[name] = tarball === undefined ? "workspace:*" : `file:${tarball}`;
+  }
   delete pkg.dependencies.fast;
   // The base template lists @fast/cli under devDependencies as "latest". Left
   // there it is declared twice, and the "latest" copy sends the install to the

@@ -1,6 +1,9 @@
 {
   "name": "@fast/compiler",
   "version": "0.0.1",
+  "files": [
+    "src"
+  ],
   "type": "module",
   "main": "src/index.ts",
   "scripts": {

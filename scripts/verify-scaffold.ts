@@ -1,0 +1,325 @@
+// bun run verify:scaffold [--mode repo|release|all] [--only <combo>] [--keep]
+//
+// End to end check that create-fast produces working apps. For each option
+// combination it scaffolds, installs, type-checks, lints, migrates and seeds,
+// then drives the app in a real browser under `fast dev` and again under
+// `fast build` + `fast start`.
+//
+//   repo     scaffold inside apps/, on workspace:* deps (the checkout)
+//   release  scaffold in a temp dir outside the repo, installing tarballs packed
+//            from the checkout into a temp FAST_HOME. ~/.fast is never touched.
+//
+// Exits 1 if anything fails. Used by the /sync-create-fast skill.
+
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import { chromium, type Page } from "@playwright/test";
+
+const REPO = resolve(import.meta.dir, "..");
+const CREATE_FAST = join(REPO, "packages", "create-fast", "index.ts");
+
+interface Combo {
+  name: string;
+  tailwind: boolean;
+  db: boolean;
+  auth: boolean;
+}
+
+const COMBOS: Combo[] = [
+  { name: "plain", tailwind: false, db: false, auth: false },
+  { name: "plain-full", tailwind: false, db: true, auth: true },
+  { name: "tailwind", tailwind: true, db: false, auth: false },
+  { name: "tailwind-full", tailwind: true, db: true, auth: true },
+];
+
+const { values } = parseArgs({
+  options: {
+    mode: { type: "string", default: "all" },
+    only: { type: "string" },
+    keep: { type: "boolean", default: false },
+  },
+});
+const modes = values.mode === "all" ? ["repo", "release"] : [values.mode ?? "repo"];
+const combos = COMBOS.filter((combo) => values.only === undefined || combo.name === values.only);
+
+interface Step {
+  app: string;
+  step: string;
+  ok: boolean;
+  detail: string;
+}
+const results: Step[] = [];
+
+async function sh(
+  cmd: string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): Promise<{ code: number; output: string }> {
+  const proc = Bun.spawn(cmd, {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, ...env },
+  });
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { code: await proc.exited, output: `${out}${err}` };
+}
+
+function record(app: string, step: string, ok: boolean, detail = ""): boolean {
+  results.push({ app, step, ok, detail });
+  console.log(`${ok ? "  ok  " : "  FAIL"} ${app} ${step}${detail === "" ? "" : `: ${detail}`}`);
+  return ok;
+}
+
+async function expectCommand(
+  app: string,
+  step: string,
+  cmd: string[],
+  cwd: string,
+  env: Record<string, string> = {},
+): Promise<boolean> {
+  const result = await sh(cmd, cwd, env);
+  const errors = result.output.split("\n").filter((line) => line.includes("error TS"));
+  const ok = result.code === 0 && errors.length === 0;
+  return record(
+    app,
+    step,
+    ok,
+    ok ? "" : (errors[0] ?? result.output.trim().split("\n").at(-1) ?? ""),
+  );
+}
+
+/** Pack the checkout's packages into a throwaway FAST_HOME as the current version's release. */
+async function packRelease(home: string): Promise<void> {
+  const version = (
+    JSON.parse(readFileSync(join(REPO, "packages", "create-fast", "package.json"), "utf8")) as {
+      version: string;
+    }
+  ).version;
+  const releaseDir = join(home, "releases", version);
+  mkdirSync(releaseDir, { recursive: true });
+  const tarballs: Record<string, string> = {};
+  for (const [dir, name] of [
+    ["core", "@fast/core"],
+    ["cli", "@fast/cli"],
+    ["compiler", "@fast/compiler"],
+    ["create-fast", "create-fast"],
+  ] as const) {
+    const packed = await sh(
+      ["bun", "pm", "pack", "--destination", releaseDir],
+      join(REPO, "packages", dir),
+    );
+    if (packed.code !== 0) throw new Error(`packing ${dir} failed: ${packed.output}`);
+    tarballs[name] = join(releaseDir, `${name.replace(/^@/, "").replace("/", "-")}-${version}.tgz`);
+  }
+  const release = JSON.stringify({ version, tarballs }, null, 2);
+  writeFileSync(join(releaseDir, "release.json"), release);
+  writeFileSync(join(home, "releases", "latest.json"), release);
+}
+
+async function waitForServer(url: string): Promise<boolean> {
+  for (let i = 0; i < 80; i++) {
+    try {
+      if ((await fetch(url)).ok) return true;
+    } catch {
+      // not up yet
+    }
+    await Bun.sleep(250);
+  }
+  return false;
+}
+
+async function browserFlow(app: string, label: string, base: string, combo: Combo): Promise<void> {
+  const browser = await chromium.launch();
+  const page: Page = await browser.newPage();
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const step = (name: string): string => `${label} ${name}`;
+
+  try {
+    await page.goto(`${base}/`);
+    await page.waitForTimeout(800);
+    const counter = page.getByRole("button", { name: /Count/ });
+    await counter.click();
+    record(app, step("counter"), ((await counter.textContent()) ?? "").includes("1"));
+    await page.locator("input").first().fill("Verifier");
+    record(app, step("two-way binding"), (await page.getByText("Hello, Verifier!").count()) > 0);
+
+    const nav = await page
+      .locator("nav a")
+      .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+    record(
+      app,
+      step("nav links"),
+      nav.includes("/todos") === combo.db && nav.includes("/admin") === combo.auth,
+      nav.join(" "),
+    );
+
+    if (combo.db) {
+      await page.click('a[href="/todos"]');
+      await page.waitForTimeout(1200);
+      const seeded = await page.locator("li").allTextContents();
+      record(
+        app,
+        step("todos load"),
+        seeded.some((t) => t.includes("Try Fast Studio")),
+      );
+      const draft = page.locator('input[placeholder="What needs doing?"]');
+      await draft.fill("Verify the scaffold");
+      await page.locator('form button[type="submit"]').click();
+      await page.waitForTimeout(800);
+      record(
+        app,
+        step("todo add"),
+        (await page.locator("li").allTextContents()).some((t) =>
+          t.includes("Verify the scaffold"),
+        ) && (await draft.inputValue()) === "",
+      );
+      const box = page.locator('li input[type="checkbox"]').first();
+      const before = await box.isChecked();
+      await box.click();
+      await page.waitForTimeout(800);
+      await page.reload();
+      await page.waitForTimeout(1200);
+      record(
+        app,
+        step("todo toggle persists"),
+        (await page.locator('li input[type="checkbox"]').first().isChecked()) !== before,
+      );
+      await page.locator('form button[type="submit"]').click();
+      await page.waitForTimeout(400);
+      record(
+        app,
+        step("empty todo refused"),
+        (await page.getByText("A todo needs a title.").count()) > 0,
+      );
+    }
+
+    if (combo.auth) {
+      await page.goto(`${base}/admin`);
+      record(app, step("admin redirects anonymous"), page.url().endsWith("/login"));
+      await page.getByRole("button", { name: /Log in/ }).click();
+      await page.waitForTimeout(800);
+      record(app, step("login reaches admin"), page.url().endsWith("/admin"));
+      await page.getByRole("button", { name: /Log out/ }).click();
+      await page.waitForTimeout(800);
+      await page.goto(`${base}/admin`);
+      record(app, step("logout guards again"), page.url().endsWith("/login"));
+    }
+
+    record(app, step("no console errors"), errors.length === 0, errors[0] ?? "");
+  } catch (error) {
+    record(
+      app,
+      step("browser flow"),
+      false,
+      error instanceof Error ? error.message : String(error),
+    );
+  } finally {
+    await browser.close();
+  }
+}
+
+async function serveAndCheck(
+  app: string,
+  label: string,
+  appDir: string,
+  args: string[],
+  port: number,
+  combo: Combo,
+  env: Record<string, string>,
+): Promise<void> {
+  const server = Bun.spawn(
+    ["bun", join(appDir, "node_modules", ".bin", "fast"), ...args, "--port", String(port)],
+    {
+      cwd: appDir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, ...env },
+    },
+  );
+  try {
+    const base = `http://localhost:${port}`;
+    if (!record(app, `${label} server up`, await waitForServer(`${base}/`))) return;
+    await browserFlow(app, label, base, combo);
+  } finally {
+    server.kill();
+    await server.exited;
+  }
+}
+
+async function verify(mode: string, combo: Combo, port: number, home: string): Promise<void> {
+  const app = `${mode}/${combo.name}`;
+  const parent = mode === "repo" ? join(REPO, "apps") : mkdtempSync(join(tmpdir(), "fast-verify-"));
+  const name = `verify-${combo.name}`;
+  const appDir = join(parent, name);
+  const env = { FAST_HOME: home };
+  rmSync(appDir, { recursive: true, force: true });
+
+  const flags = [
+    combo.tailwind ? "--tailwind" : "--no-tailwind",
+    combo.db ? "--db" : "--no-db",
+    combo.auth ? "--auth" : "--no-auth",
+    "--no-git",
+    "--no-install",
+  ];
+  try {
+    if (!(await expectCommand(app, "scaffold", ["bun", CREATE_FAST, name, ...flags], parent, env)))
+      return;
+    const installDir = mode === "repo" ? REPO : appDir;
+    if (!(await expectCommand(app, "install", ["bun", "install"], installDir, env))) return;
+    await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
+    await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
+    const fast = join(appDir, "node_modules", ".bin", "fast");
+    if (combo.db) {
+      await expectCommand(app, "db:migrate", ["bun", fast, "db:migrate"], appDir, env);
+      await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);
+    }
+    await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
+    if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
+      await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, env);
+    }
+  } finally {
+    if (!values.keep) {
+      rmSync(mode === "repo" ? appDir : parent, { recursive: true, force: true });
+    } else {
+      console.log(`  kept ${appDir}`);
+    }
+  }
+}
+
+const home = mkdtempSync(join(tmpdir(), "fast-verify-home-"));
+try {
+  if (modes.includes("release")) await packRelease(home);
+  let port = 3700;
+  for (const mode of modes) {
+    console.log(`\n${mode} mode`);
+    for (const combo of combos) {
+      await verify(mode, combo, port, home);
+      port += 2;
+    }
+  }
+} finally {
+  rmSync(home, { recursive: true, force: true });
+  // Repo-mode apps joined the workspace; reinstalling drops them from bun.lock.
+  if (modes.includes("repo") && !values.keep && existsSync(join(REPO, "bun.lock"))) {
+    await sh(["bun", "install"], REPO);
+  }
+}
+
+const failed = results.filter((result) => !result.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+if (failed.length > 0) {
+  for (const f of failed)
+    console.log(`  FAIL ${f.app} ${f.step}${f.detail === "" ? "" : `: ${f.detail}`}`);
+  process.exit(1);
+}

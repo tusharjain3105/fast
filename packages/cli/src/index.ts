@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -35,9 +35,11 @@ import {
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
+import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
+import { runUpgrade } from "./upgrade";
 import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 
 // Imported by name from the entrypoint that `fast build --compile` generates, as
@@ -45,34 +47,14 @@ import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
 // only reference lives inside a template literal. Do not delete as dead code.
 export const _isFastCLI = true;
 
-function findMonoRoot(startDir: string): string {
-  let curr = startDir;
-  while (curr !== "/" && curr !== ".") {
-    if (existsSync(join(curr, "bun.lock")) || existsSync(join(curr, "bun.lockb"))) {
-      return curr;
-    }
-    const parent = dirname(curr);
-    if (parent === curr) break;
-    curr = parent;
-  }
-  // Fallback to searching for packages/core if lockfile missing
-  curr = startDir;
-  while (curr !== "/" && curr !== ".") {
-    if (existsSync(join(curr, "packages", "core"))) {
-      return curr;
-    }
-    const parent = dirname(curr);
-    if (parent === curr) break;
-    curr = parent;
-  }
-  return startDir;
-}
-
-const monoRoot = findMonoRoot(import.meta.dir);
-const pkgCoreDir = join(monoRoot, "packages", "core");
-const pkgCompilerDir = join(monoRoot, "packages", "compiler");
-const pkgDbDir = join(monoRoot, "packages", "db");
-const pkgAuthDir = join(monoRoot, "packages", "auth");
+// Sibling packages, found from this file rather than from a repo root. The
+// monorepo's packages/{core,cli,...} and an install's node_modules/@fast/{core,
+// cli,...} have the same shape, so one relative path serves both.
+const pkgCliDir = resolve(import.meta.dir, "..");
+const pkgCoreDir = resolve(pkgCliDir, "..", "core");
+const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
+const pkgDbDir = resolve(pkgCliDir, "..", "db");
+const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
 
 const { positionals, values: globalValues } = parseArgs({
   args: process.argv.slice(2),
@@ -82,10 +64,24 @@ const { positionals, values: globalValues } = parseArgs({
     port: { type: "string", short: "p" },
     // Skips the client-bundle audit that `fast build` runs before it succeeds.
     "no-audit": { type: "boolean" },
+    version: { type: "boolean", short: "v" },
   },
 });
 
 const command = positionals[0];
+const cliVersion = (
+  JSON.parse(readFileSync(join(pkgCliDir, "package.json"), "utf8")) as { version: string }
+).version;
+
+if (globalValues.version === true) {
+  console.log(cliVersion);
+  process.exit(0);
+}
+
+if (shouldCheckForUpdate(command)) {
+  const notice = updateNotice(cliVersion, readLatestRelease());
+  if (notice !== null) console.log(kleur.yellow(`\n${notice}\n`));
+}
 
 if (!command) {
   console.log(kleur.blue("\n⚡ Fast CLI\n"));
@@ -95,7 +91,8 @@ if (!command) {
   console.log("  dev      Start development server");
   console.log("  build    Build for production");
   console.log("  db       Database management");
-  console.log("  studio   Open Fast Studio\n");
+  console.log("  studio   Open Fast Studio");
+  console.log("  upgrade  Move this app to the newest local Fast release\n");
   process.exit(0);
 }
 
@@ -921,7 +918,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     // import only bare @fast/core specifiers (resolved by the shell's import map), so
     // we run the Fast compiler + browser transpile + import re-injection — no
     // relative-path remapping needed. Directory-confined to prevent traversal.
-    const studioUiDir = join(monoRoot, "packages", "cli", "src", "studio", "ui");
+    const studioUiDir = join(pkgCliDir, "src", "studio", "ui");
     const serveStudioClientAsset = async (assetPath: string): Promise<Response | undefined> => {
       const resolved = pathResolve(studioUiDir, assetPath);
       if (!resolved.startsWith(studioUiDir)) return undefined;
@@ -3058,6 +3055,11 @@ console.log("[binary] argv spoofed");
   // -----------------------------------------------------------------------
   // fast db:push / db:migrate / db:rollback / db:seed / db:studio
   // -----------------------------------------------------------------------
+  case "upgrade": {
+    await runUpgrade(positionals[1] ?? process.cwd());
+    break;
+  }
+
   case "db:push": {
     const { dbPush, CLIError } = await import("./db");
     try {

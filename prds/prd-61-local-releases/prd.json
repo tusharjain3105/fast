@@ -1,0 +1,54 @@
+[
+  {
+    "category": "functional",
+    "description": "Portable install: the @fast packages packed as tarballs install outside the monorepo and run dev, build and start",
+    "steps": [
+      "Step 1: Write a test that packs core, cli and compiler, installs them into a temp directory outside the repo, and runs fast build there",
+      "Step 2: Resolve sibling packages from the CLI's own location instead of a repo root",
+      "Step 3: Exclude tests from packed tarballs",
+      "Step 4: Confirm the test fails with the old root lookup restored"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Release script bumps every package together, writes the changelog, commits, tags, and packs tarballs into FAST_HOME/releases",
+    "steps": [
+      "Step 1: Write tests for the version bump, the changelog section, the refusals (dirty tree, not main) and dry run, against a temp repo and temp FAST_HOME",
+      "Step 2: Write a test that a real run leaves a commit, a tag, tarballs and latest.json",
+      "Step 3: Implement scripts/release.ts and the root release script"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "fast dev, build and start warn when a newer local release exists; fast --version and fast upgrade",
+    "steps": [
+      "Step 1: Write tests for version comparison, the warning text, and silence when latest.json is missing, broken, equal or older",
+      "Step 2: Write tests that only dev, build and start warn",
+      "Step 3: Write tests that fast upgrade rewrites tarball deps to the newest release, and refuses on workspace deps",
+      "Step 4: Implement the check, --version and the upgrade command"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "create-fast pins releases outside the monorepo and warns when it or its templates are behind",
+    "steps": [
+      "Step 1: Write tests that inside the repo deps stay workspace:*, and outside they point at the release matching create-fast's version",
+      "Step 2: Write tests for the stale-scaffolder warning and the templates-lag warning",
+      "Step 3: Implement both, and add templates/.synced-version"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "The /sync-create-fast skill and a deterministic scaffold verification script",
+    "steps": [
+      "Step 1: Write scripts/verify-scaffold.ts covering every option combination in dev and production, inside the repo and outside it from release tarballs",
+      "Step 2: Write .claude/skills/sync-create-fast/SKILL.md around it",
+      "Step 3: Run the skill end to end once and bump templates/.synced-version"
+    ],
+    "passes": false
+  }
+]

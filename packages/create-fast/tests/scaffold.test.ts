@@ -16,6 +16,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -23,23 +24,59 @@ import { join, resolve } from "node:path";
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const CREATE_FAST = join(REPO_ROOT, "packages", "create-fast", "index.ts");
 const CLI = join(REPO_ROOT, "packages", "cli", "src", "index.ts");
+const VERSION = (
+  JSON.parse(readFileSync(join(REPO_ROOT, "packages", "create-fast", "package.json"), "utf8")) as {
+    version: string;
+  }
+).version;
+
+// A scaffold outside the repo pins @fast/* to the local release matching
+// create-fast's version, so the tests give it one. The tarballs need not exist:
+// nothing here installs them.
+const FIXTURE_HOME = mkdtempSync(join(tmpdir(), "fast-home-fixture-"));
+function writeRelease(home: string, version: string): Record<string, string> {
+  const tarballs = Object.fromEntries(
+    ["core", "cli", "compiler"].map((pkg) => [
+      `@fast/${pkg}`,
+      join(home, "releases", version, `fast-${pkg}-${version}.tgz`),
+    ]),
+  );
+  tarballs["create-fast"] = join(home, "releases", version, `create-fast-${version}.tgz`);
+  mkdirSync(join(home, "releases", version), { recursive: true });
+  const release = JSON.stringify({ version, tarballs });
+  writeFileSync(join(home, "releases", version, "release.json"), release);
+  writeFileSync(join(home, "releases", "latest.json"), release);
+  return tarballs;
+}
+writeRelease(FIXTURE_HOME, VERSION);
 
 // Non-interactive base flags — no styling/db/git/install prompts, nothing installed.
 const BASE = ["--no-tailwind", "--no-db", "--no-auth", "--no-git", "--no-install"];
 
-async function runScaffold(cwd: string, name: string, args: string[] = BASE): Promise<void> {
+async function runScaffold(
+  cwd: string,
+  name: string,
+  args: string[] = BASE,
+  home: string = FIXTURE_HOME,
+): Promise<{ code: number; output: string }> {
   const proc = Bun.spawn(["bun", CREATE_FAST, name, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
+    env: { ...process.env, FAST_HOME: home },
   });
-  await proc.exited;
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { code: await proc.exited, output: `${out}${err}` };
 }
 
 // No name argument — flag every boolean so ONLY the name text-prompt fires; feed stdin.
 async function runScaffoldInteractive(cwd: string, name: string): Promise<void> {
   const proc = Bun.spawn(["bun", CREATE_FAST, ...BASE], {
     cwd,
+    env: { ...process.env, FAST_HOME: FIXTURE_HOME },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -55,6 +92,12 @@ function linkWorkspacePackages(appDir: string): void {
   for (const pkg of ["core", "cli", "compiler"]) {
     symlinkSync(join(REPO_ROOT, "packages", pkg), join(fastModules, pkg));
   }
+  // The template's tsconfig names "bun" in types, which an install would provide.
+  mkdirSync(join(appDir, "node_modules", "@types"), { recursive: true });
+  symlinkSync(
+    join(REPO_ROOT, "node_modules", "@types", "bun"),
+    join(appDir, "node_modules", "@types", "bun"),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -87,8 +130,11 @@ describe("create-fast — base project", () => {
     expect(existsSync(join(appDir, "db/index.ts"))).toBe(false);
   });
 
-  it("wires @fast/* workspace deps and dev/build/start scripts", () => {
-    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+  it("wires @fast/* workspace deps and dev/build/start scripts inside the repo", async () => {
+    const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
+    await runScaffold(repoTmp, "ws-app");
+    const pkg = JSON.parse(readFileSync(join(repoTmp, "ws-app", "package.json"), "utf8"));
+    rmSync(repoTmp, { recursive: true, force: true });
     expect(pkg.dependencies["@fast/core"]).toBe("workspace:*");
     expect(pkg.dependencies["@fast/compiler"]).toBe("workspace:*");
     expect(pkg.dependencies["@fast/cli"]).toBe("workspace:*");
@@ -385,9 +431,17 @@ describe("create-fast — the generated manifest is installable", () => {
     expect(strays).toEqual([]);
   });
 
-  it("pins every @fast dependency to the workspace", async () => {
-    await runScaffold(dir, "app", ["--no-git", "--no-install", "--no-auth", "--tailwind", "--db"]);
-    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+  it("pins every @fast dependency to the workspace inside the repo", async () => {
+    const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
+    await runScaffold(repoTmp, "app", [
+      "--no-git",
+      "--no-install",
+      "--no-auth",
+      "--tailwind",
+      "--db",
+    ]);
+    const pkg = JSON.parse(readFileSync(join(repoTmp, "app", "package.json"), "utf8"));
+    rmSync(repoTmp, { recursive: true, force: true });
     for (const [name, range] of Object.entries(pkg.dependencies ?? {})) {
       if (name.startsWith("@fast/")) expect(range).toBe("workspace:*");
     }
@@ -583,5 +637,75 @@ describe("template integrity", () => {
     for (const name of ours) {
       expect(exports.has(name)).toBe(true);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-61: release mode outside the repo, and the two warnings
+// ---------------------------------------------------------------------------
+describe("create-fast — outside the repo it installs from a local release", () => {
+  let dir: string;
+  let home: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-release-"));
+    home = mkdtempSync(join(tmpdir(), "create-fast-home-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("pins @fast/* to the tarballs of the release matching its own version", async () => {
+    const tarballs = writeRelease(home, VERSION);
+    const result = await runScaffold(dir, "app", BASE, home);
+    expect(result.code).toBe(0);
+    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    for (const name of ["@fast/core", "@fast/cli", "@fast/compiler"]) {
+      expect(pkg.dependencies[name]).toBe(`file:${tarballs[name]}`);
+    }
+  });
+
+  it("refuses, creating nothing, when that release does not exist", async () => {
+    const result = await runScaffold(dir, "app", BASE, home);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("bun run release");
+    expect(existsSync(join(dir, "app"))).toBe(false);
+  });
+
+  it("warns that it is behind when a newer release exists", async () => {
+    writeRelease(home, VERSION);
+    const newer = writeRelease(home, "99.0.0");
+    const result = await runScaffold(dir, "app", BASE, home);
+    expect(result.code).toBe(0);
+    expect(result.output).toContain("v99.0.0");
+    expect(result.output).toContain(`bun add -g file:${newer["create-fast"]}`);
+  });
+
+  it("does not warn when it is the newest release", async () => {
+    writeRelease(home, VERSION);
+    const result = await runScaffold(dir, "app", BASE, home);
+    expect(result.output).not.toContain("is behind");
+    expect(result.output).not.toContain("templates were last synced");
+  });
+});
+
+describe("create-fast — template sync notice", () => {
+  it("names the synced version and the skill when the framework has moved on", async () => {
+    const { templatesLagNotice } = await import("../releases");
+    const notice = templatesLagNotice("0.3.0", "0.2.0");
+    expect(notice).toContain("v0.2.0");
+    expect(notice).toContain("/sync-create-fast");
+    expect(templatesLagNotice("0.2.0", "0.2.0")).toBeNull();
+  });
+
+  it("records a synced version no newer than the package", async () => {
+    // A release bumps the version before the templates are re-synced, so lagging
+    // is expected; being ahead would mean the file was edited by hand.
+    const { compareVersions } = await import("../releases");
+    const synced = readFileSync(
+      join(REPO_ROOT, "packages", "create-fast", "templates", ".synced-version"),
+      "utf8",
+    ).trim();
+    expect(compareVersions(synced, VERSION)).toBeLessThanOrEqual(0);
   });
 });

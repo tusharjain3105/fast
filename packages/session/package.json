@@ -1,6 +1,9 @@
 {
   "name": "@fast/session",
   "version": "0.0.1",
+  "files": [
+    "src"
+  ],
   "type": "module",
   "main": "src/index.ts",
   "exports": {

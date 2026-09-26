@@ -27,7 +27,8 @@
     "./packages/*/src/**/*",
     "./packages/*/tests/**/*",
     "./apps/*/**/*.ts",
-    "./apps/*/**/*.tsx"
+    "./apps/*/**/*.tsx",
+    "./scripts/**/*.ts"
   ],
   "exclude": ["**/node_modules", "**/.fast", "**/dist", "**/test-results"]
 }

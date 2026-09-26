@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**46 of 52 PRDs complete**, 260 of 278 tasks ticked.
+**46 of 53 PRDs complete**, 260 of 283 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (6)
+## Open (7)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -30,6 +30,7 @@ its own commits and solution note saying the old number.
 | 43 | [examples](./prd-43-examples/) | Fast Website — Interactive Examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Fast Website — React Comparison Page | Not started |
 | 59 | [reactive-binding](./prd-59-reactive-binding/) | Reactive reads and two-way input binding | In progress (4/5) |
+| 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | Not started |
 
 ## Complete (46)
 

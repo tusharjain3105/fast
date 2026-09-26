@@ -1,6 +1,9 @@
 {
   "name": "@fast/cli",
   "version": "0.0.1",
+  "files": [
+    "src"
+  ],
   "description": "Fast Framework CLI",
   "type": "module",
   "main": "src/index.ts",
