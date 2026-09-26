@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**44 of 52 PRDs complete**, 252 of 278 tasks ticked.
+**45 of 52 PRDs complete**, 253 of 278 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,11 +20,10 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (8)
+## Open (7)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
-| 39 | [production-routing](./prd-39-production-routing/) | Routing in Production | In progress (13/14) |
 | 40 | [website-setup](./prd-40-website-setup/) | Fast Website — Project Setup & Layout | Not started |
 | 41 | [landing-page](./prd-41-landing-page/) | Fast Website — Landing Page | Not started |
 | 42 | [docs-page](./prd-42-docs-page/) | Fast Website — Documentation Page | Not started |
@@ -33,7 +32,7 @@ its own commits and solution note saying the old number.
 | 48 | [middleware](./prd-48-middleware/) | Middleware | In progress (2/5) |
 | 59 | [reactive-binding](./prd-59-reactive-binding/) | Reactive reads and two-way input binding | Not started |
 
-## Complete (44)
+## Complete (45)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -78,6 +77,7 @@ its own commits and solution note saying the old number.
 | 38 | [ppr-stability](./prd-38-ppr-stability/) | PPR Stability Tests | 5 | yes |
 | 38 | [unified-routes](./prd-38-unified-routes/) | Unified Route Files + Request Discrimination | 19 | yes |
 | 39 | [dev-server-render-modes](./prd-39-dev-server-render-modes/) | Dev Server Render Mode Dispatch | 5 |  |
+| 39 | [production-routing](./prd-39-production-routing/) | Routing in Production | 14 | yes |
 | 45 | [oxc-migration](./prd-45-oxc-migration/) | Biome → oxc Migration | 5 |  |
 | 46 | [hot-module-replacement](./prd-46-hot-module-replacement/) | Hot Module Replacement | 6 | yes |
 | 47 | [server-functions](./prd-47-server-functions/) | Server functions | 7 | yes |

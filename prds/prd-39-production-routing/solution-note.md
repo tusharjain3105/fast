@@ -198,3 +198,70 @@ existing dev suites unchanged.
 3. Should the startup check compare manifest against filesystem at all, or is
    "the build emits what the scan found" a build-time assertion instead? The
    build-time version is stricter and needs no runtime source tree.
+
+## Regression run (task 13)
+
+Run on 2026-09-26 from a fresh worktree off `main`, so no state left behind by
+an earlier run could hide anything.
+
+### Which four apps
+
+The PRD was written when `apps/` held riffline, blog, website and aura-home.
+aura-home has since been deleted (its ORM leak, F24), and `apps/playground`
+arrived. The four are therefore blog, riffline, website and playground. The
+e2e fixture app under `tests/e2e/` was built as well, as a fifth.
+
+### Builds and bundle audit
+
+| App | Pages | Build | Bundle audit |
+|---|---|---|---|
+| blog | 5 | pass | pass |
+| riffline | 9 | pass | pass |
+| website | 16 | pass | pass |
+| playground | 4 | pass | pass |
+| tests/e2e fixture | - | pass | pass |
+
+The build also runs the manifest completeness check from task 8, so each pass
+means the manifest carried every scanned route. A built blog answered by hand:
+page 200 HTML, `GET /api/articles` 200 JSON, `PUT` 405 with `Allow: GET, POST`.
+
+### E2E suites
+
+| Suite | Result |
+|---|---|
+| Framework fixture (root config) | 34 passed |
+| Blog (dev) | 14 passed |
+| Riffline (dev) | 56 passed |
+| Riffline (production) | 13 passed |
+
+`bun run test:e2e` ran all four back to back, green, starting from a checkout
+with no fixture links and no blog database. `bun run check` exits 0;
+`bun run test` is 1877 pass, 15 skip, 0 fail. The skips are the Redis half of
+the cache adapter contract, which needs a Redis server.
+
+### What the first run found
+
+Two suites failed on the first run, both for the same reason: Playwright starts
+`webServer` before `globalSetup`, and both suites assumed the reverse. They had
+passed before only because an earlier run had left its state behind, which a
+fresh checkout, and CI, never has.
+
+- **Framework fixture: 34 of 34 failed with 500.** Its global setup symlinked
+  `@fast/*` into the fixture's `node_modules`. The dev server had already
+  booted without them, Bun cached the failed `@fast/core` lookup, and every
+  route failed for the whole run. The links are now made when the config
+  loads. The SSR plugin's `onResolve` for `@fast/core` does not rescue this: a
+  Bun runtime plugin does not see a bare specifier Bun cannot resolve itself.
+- **Blog: 10 of 14 failed with `disk I/O error`.** Its global setup deleted
+  `app.db`. Since server functions landed (2efb4b1), the dev server imports
+  every `.server` module at boot, `articles.server.ts` opens the database, and
+  the unlink left the server writing to a deleted inode. Riffline hit and fixed
+  the same thing earlier. The blog now migrates and reseeds in place.
+
+Reseeding in place exposed a framework bug: `fast db:seed --reset` cleared the
+rows but not `sqlite_sequence`, so ids continued from the deleted rows and the
+blog's seeded comment on article 1 pointed at nothing on a second run. Fixed in
+`@fast/cli` with a failing test first.
+
+No app source changed. The blog edit is its e2e global setup; pages, db and
+seed are untouched.
