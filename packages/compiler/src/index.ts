@@ -192,7 +192,19 @@ interface ReactiveIdentifiers {
   allIds: Set<string>;
 }
 
-// Pass 1: collect names of variables declared as state(), compute(), or store().
+// Factories whose result is read through .value: a bare identifier gets .value appended.
+export const SIGNAL_FACTORIES: ReadonlySet<string> = new Set(["state", "compute"]);
+// Factories whose result is read through its members, like a store proxy: members
+// are reactive reads on their own, so nothing is appended.
+export const STORE_FACTORIES: ReadonlySet<string> = new Set([
+  "store",
+  "form",
+  "query",
+  "channel",
+  "live",
+]);
+
+// Pass 1: collect names of variables assigned from a reactive factory.
 function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const signalIds = new Set<string>();
   const storeIds = new Set<string>();
@@ -206,9 +218,9 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
       ) {
         const calleeName = ((node.init as CallExpression).callee as IdentifierReference).name;
         const varName = (node.id as BindingIdentifier).name;
-        if (calleeName === "state" || calleeName === "compute") {
+        if (SIGNAL_FACTORIES.has(calleeName)) {
           signalIds.add(varName);
-        } else if (calleeName === "store") {
+        } else if (STORE_FACTORIES.has(calleeName)) {
           storeIds.add(varName);
         }
       }

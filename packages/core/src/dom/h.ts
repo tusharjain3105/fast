@@ -1,4 +1,5 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
+import { compute } from "../reactivity/compute";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import {
   LIFECYCLE_EVENTS,
@@ -91,6 +92,21 @@ export function deepResolveReactive(v: unknown): {
     v = v.value;
   }
   return { value: v, innermost };
+}
+
+function peekValue(v: ReactiveChild): unknown {
+  const peek = (v as { peek?: unknown }).peek;
+  return typeof peek === "function" ? (peek as () => unknown).call(v) : v.value;
+}
+
+// The compiler wraps a member of a query() or channel() result, which is itself a
+// signal, so {q.loading} arrives as compute(() => q.loading). Readers that follow
+// only the outer layer would render the inner signal and never see it change.
+// Collapsing into one compute that reads through every layer tracks them all, and
+// costs nothing for a reactive whose value is already plain.
+export function flattenReactive<T>(v: T): T {
+  if (!isReactive(v) || !isReactive(peekValue(v))) return v;
+  return compute(() => deepResolveReactive(v).value) as unknown as T;
 }
 
 // Coerce a reactive value to a string for text node content.
@@ -296,8 +312,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       childHtml += child.html;
     } else if (isReactive(child)) {
       hasReactive = true;
-      const id = _nextSSRId(child);
-      const val = child.value;
+      const flat = flattenReactive(child);
+      const id = _nextSSRId(flat);
+      const val = flat.value;
       if (val instanceof SafeHtml) {
         // JSX conditional wrapped in compute() — already-serialized HTML.
         childHtml += `<!--fast:${id}-->${val.html}<!--/fast-->`;
@@ -395,7 +412,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     for (const child of flat) {
       if (child === null || child === undefined || child === false) continue;
       if (isReactive(child)) {
-        _nextSSRId(child);
+        _nextSSRId(flattenReactive(child));
       }
     }
 
@@ -636,6 +653,7 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
   }
 
   if (isReactive(child)) {
+    const source = flattenReactive(child);
     // Reactive child — may produce a primitive (string/number) for simple
     // interpolations, or a DOM Node / array of Nodes when the compiler wraps
     // JSX conditionals in compute(). Use a comment anchor as a stable
@@ -655,10 +673,10 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
       insertReactiveContent(p, ref, val, currentNodes);
     }
 
-    apply(child.value);
+    apply(source.value);
 
     const parentEl = parent instanceof Element ? parent : null;
-    child.subscribe(makeGuardedUpdate(parentEl, () => apply(child.value)));
+    source.subscribe(makeGuardedUpdate(parentEl, () => apply(source.value)));
     return;
   }
 

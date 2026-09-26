@@ -10,7 +10,7 @@
       "Step 5: Implement the collector change and the store-root check",
       "Step 6: Revert the collector line and confirm each test fails for its own reason, not because the file stopped compiling"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
