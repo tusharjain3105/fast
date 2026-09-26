@@ -147,6 +147,7 @@ describe("planChange", () => {
       kind: "update",
       modules: ["pages/counter.tsx"],
       version: "7",
+      styles: [],
     });
   });
 
@@ -161,6 +162,7 @@ describe("planChange", () => {
       kind: "update",
       modules: ["pages/lib/format.ts", "pages/counter.tsx"],
       version: "3",
+      styles: [],
     });
   });
 
@@ -188,15 +190,15 @@ describe("planChange", () => {
 
 describe("encode, for updates", () => {
   it("carries the version and the module list", () => {
-    expect(encode({ kind: "update", modules: ["pages/a.tsx"], version: "9" })).toBe(
-      "update:9:pages/a.tsx",
+    expect(encode({ kind: "update", modules: ["pages/a.tsx"], version: "9", styles: [] })).toBe(
+      "update:9:pages/a.tsx:",
     );
   });
 
   it("separates several modules", () => {
-    expect(encode({ kind: "update", modules: ["pages/a.tsx", "pages/b.ts"], version: "9" })).toBe(
-      "update:9:pages/a.tsx,pages/b.ts",
-    );
+    expect(
+      encode({ kind: "update", modules: ["pages/a.tsx", "pages/b.ts"], version: "9", styles: [] }),
+    ).toBe("update:9:pages/a.tsx,pages/b.ts:");
   });
 });
 
@@ -287,36 +289,169 @@ describe("mergePending", () => {
     // queued update with the newer one silently drops the first file's change,
     // and the page keeps rendering code the developer already edited.
     const merged = mergePending(
-      { kind: "update", modules: ["pages/a.tsx"], version: "1" },
-      { kind: "update", modules: ["pages/b.tsx"], version: "2" },
+      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: [] },
+      { kind: "update", modules: ["pages/b.tsx"], version: "2", styles: [] },
     );
     expect(merged).toEqual({
       kind: "update",
       modules: ["pages/a.tsx", "pages/b.tsx"],
       version: "2",
+      styles: [],
     });
   });
 
   it("does not repeat a module present in both updates", () => {
     const merged = mergePending(
-      { kind: "update", modules: ["pages/a.tsx"], version: "1" },
-      { kind: "update", modules: ["pages/a.tsx", "pages/b.tsx"], version: "2" },
+      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: [] },
+      { kind: "update", modules: ["pages/a.tsx", "pages/b.tsx"], version: "2", styles: [] },
     );
     expect(merged).toEqual({
       kind: "update",
       modules: ["pages/a.tsx", "pages/b.tsx"],
       version: "2",
+      styles: [],
     });
   });
 
   it("falls back to a reload when a stylesheet and a module change together", () => {
     // The socket carries one message. Rather than choosing which edit to
     // deliver, deliver both the only way one message can.
-    expect(mergePending(css, { kind: "update", modules: ["pages/a.tsx"], version: "2" })).toEqual(
-      reload,
+    expect(
+      mergePending(css, { kind: "update", modules: ["pages/a.tsx"], version: "2", styles: [] }),
+    ).toEqual(reload);
+    expect(
+      mergePending({ kind: "update", modules: ["pages/a.tsx"], version: "1", styles: [] }, css),
+    ).toEqual(reload);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A stylesheet generated from source changes when the source changes
+// ---------------------------------------------------------------------------
+//
+// Tailwind builds its stylesheet from the class names it scans out of every
+// source file, so editing a component can add a rule the page does not have.
+// The update path re-imported the component and nothing else, so a class used
+// for the first time had no rule until the developer reloaded by hand. It
+// looked intermittent, because an edit to a file that imports the stylesheet
+// carries the stylesheet along with it and heals itself.
+
+describe("planChange, for stylesheets generated from source", () => {
+  const noGraph = { affectedBy: (m: string) => [m], reloadOnly: () => false };
+
+  it("carries the generated stylesheets with a component update", () => {
+    // Without these the browser swaps the component and keeps the stylesheet it
+    // loaded at boot, so a newly used utility class renders unstyled.
+    expect(planChange("counter.tsx", noGraph, "7", ["global.css"])).toEqual({
+      kind: "update",
+      modules: ["pages/counter.tsx"],
+      version: "7",
+      styles: ["global.css"],
+    });
+  });
+
+  it("carries every generated stylesheet, not just the first", () => {
+    expect(planChange("counter.tsx", noGraph, "7", ["global.css", "admin/theme.css"])).toEqual({
+      kind: "update",
+      modules: ["pages/counter.tsx"],
+      version: "7",
+      styles: ["global.css", "admin/theme.css"],
+    });
+  });
+
+  it("carries none when the project generates no stylesheet", () => {
+    // A project with only hand-written CSS cannot have its stylesheet changed
+    // by a component edit, so there is nothing to refetch.
+    expect(planChange("counter.tsx", noGraph, "7", [])).toEqual({
+      kind: "update",
+      modules: ["pages/counter.tsx"],
+      version: "7",
+      styles: [],
+    });
+  });
+
+  it("leaves a stylesheet edit as its own swap", () => {
+    expect(planChange("global.css", noGraph, "1", ["global.css"])).toEqual({
+      kind: "css",
+      href: "global.css",
+    });
+  });
+
+  it("leaves a reload alone", () => {
+    expect(planChange("data/seed.json", noGraph, "1", ["global.css"])).toEqual({ kind: "reload" });
+  });
+});
+
+describe("encode, for updates carrying stylesheets", () => {
+  it("carries the stylesheets after the modules", () => {
+    expect(
+      encode({ kind: "update", modules: ["pages/a.tsx"], version: "9", styles: ["global.css"] }),
+    ).toBe("update:9:pages/a.tsx:global.css");
+  });
+
+  it("separates several stylesheets", () => {
+    expect(
+      encode({
+        kind: "update",
+        modules: ["pages/a.tsx"],
+        version: "9",
+        styles: ["global.css", "admin/theme.css"],
+      }),
+    ).toBe("update:9:pages/a.tsx:global.css,admin/theme.css");
+  });
+
+  it("keeps the separator when there are none, so one parse reads every update", () => {
+    expect(encode({ kind: "update", modules: ["pages/a.tsx"], version: "9", styles: [] })).toBe(
+      "update:9:pages/a.tsx:",
     );
-    expect(mergePending({ kind: "update", modules: ["pages/a.tsx"], version: "1" }, css)).toEqual(
-      reload,
+  });
+});
+
+describe("mergePending, for updates carrying stylesheets", () => {
+  it("unions the stylesheets of two updates in one save", () => {
+    const merged = mergePending(
+      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: ["global.css"] },
+      { kind: "update", modules: ["pages/b.tsx"], version: "2", styles: ["admin/theme.css"] },
     );
+    expect(merged).toEqual({
+      kind: "update",
+      modules: ["pages/a.tsx", "pages/b.tsx"],
+      version: "2",
+      styles: ["global.css", "admin/theme.css"],
+    });
+  });
+
+  it("does not repeat a stylesheet present in both updates", () => {
+    const merged = mergePending(
+      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: ["global.css"] },
+      { kind: "update", modules: ["pages/b.tsx"], version: "2", styles: ["global.css"] },
+    );
+    expect(merged).toEqual({
+      kind: "update",
+      modules: ["pages/a.tsx", "pages/b.tsx"],
+      version: "2",
+      styles: ["global.css"],
+    });
+  });
+});
+
+describe("clientScript, refreshing a generated stylesheet", () => {
+  const script = clientScript("/__fast_hmr");
+
+  it("reads the stylesheets off an update message", () => {
+    expect(script).toContain("refreshStyles");
+  });
+
+  it("refetches a stylesheet with a cache-busting query", () => {
+    // The browser already has this URL. Without the query it answers from cache
+    // and the refetch hands back exactly the stylesheet that is already stale.
+    expect(script).toContain("'?t=' + Date.now()");
+  });
+
+  it("ignores a stylesheet the page is not carrying instead of reloading", () => {
+    // A stylesheet swap reloads on a miss, because the page needs the server to
+    // render it. An update is different: the stylesheet simply belongs to
+    // another page, and reloading would undo the swap that just succeeded.
+    expect(script).toContain("if (found === null) return;");
   });
 });

@@ -93,6 +93,37 @@ if (!command) {
 // Cache for CSS processing (PostCSS/Tailwind is expensive)
 const cssCache = new Map<string, string>();
 
+/**
+ * True when `css` is built from the project's source rather than written by hand.
+ *
+ * Tailwind generates its rules from the class names it scans out of every file
+ * it is pointed at, so a stylesheet importing it changes whenever any component
+ * changes. A hand-written stylesheet only changes when someone edits it.
+ */
+function isGeneratedFromSource(css: string): boolean {
+  return css.includes('@import "tailwindcss"') || css.includes("@tailwind");
+}
+
+/**
+ * The generated stylesheets under `pagesDir`, as paths relative to it.
+ *
+ * Relative to the pages directory because that is what the watcher reports and
+ * what a css message already carries, so the client resolves both the same way.
+ */
+async function findGeneratedStylesheets(pagesDir: string): Promise<string[]> {
+  const found: string[] = [];
+  try {
+    const glob = new Bun.Glob("**/*.css");
+    for await (const file of glob.scan({ cwd: pagesDir })) {
+      if (isGeneratedFromSource(await Bun.file(join(pagesDir, file)).text())) found.push(file);
+    }
+  } catch {
+    // A project with no stylesheet has nothing to refresh, which is the empty
+    // list this already returns.
+  }
+  return found;
+}
+
 async function processCSS(filePath: string, projectRoot: string): Promise<string> {
   try {
     const file = Bun.file(filePath);
@@ -100,7 +131,7 @@ async function processCSS(filePath: string, projectRoot: string): Promise<string
     let css = await file.text();
 
     // Optional PostCSS/Tailwind processing
-    if (css.includes('@import "tailwindcss"') || css.includes("@tailwind")) {
+    if (isGeneratedFromSource(css)) {
       const cached = cssCache.get(filePath);
       if (cached) {
         css = cached;
@@ -2312,6 +2343,11 @@ ${prodCssLinks}    <style>
 
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
     if (isDev) {
+      // Which stylesheets a component edit can have rebuilt. Scanned once here
+      // rather than per change, because it only moves when a stylesheet is added
+      // or starts importing Tailwind, which is itself a stylesheet change.
+      let generatedStyles = await findGeneratedStylesheets(pagesDir);
+
       watch(pagesDir, { recursive: true }, (event, filename) => {
         // An editor's temp or backup file is not a source edit, and letting one
         // through means its non-stylesheet name queues a reload that supersedes
@@ -2319,7 +2355,7 @@ ${prodCssLinks}    <style>
         if (filename && !shouldIgnoreChange(filename)) {
           // The version is what makes the re-import miss the browser's module
           // cache, and it has to be the same for every module in one update.
-          const message = planChange(filename, importGraph, String(Date.now()));
+          const message = planChange(filename, importGraph, String(Date.now()), generatedStyles);
           const note =
             message.kind === "css"
               ? " (style swap, no reload)"
@@ -2339,6 +2375,14 @@ ${prodCssLinks}    <style>
           // edit you just made never arrives, and neither does a style for a
           // class you just wrote.
           cssCache.clear();
+          // A stylesheet may have just been added, deleted, or had its Tailwind
+          // import added or removed, any of which changes what a later component
+          // edit has to refresh.
+          if (message.kind === "css") {
+            void findGeneratedStylesheets(pagesDir).then((styles) => {
+              generatedStyles = styles;
+            });
+          }
           // A stylesheet cannot change a route or a rendered page, so leave the
           // route table and the render caches alone for one. A module change
           // can do both, whether or not the browser answers it with a swap:

@@ -48,8 +48,13 @@ export type HmrMessage =
    * module by URL, so a fresh importer would otherwise be handed the cached
    * copy of the dependency you just edited; stamping the whole set with one
    * version gives the update a consistent view of itself.
+   *
+   * `styles` are the stylesheets the project generates from its source, which
+   * the browser has to refetch alongside the swap. Tailwind builds its output
+   * from the class names it scans out of every file, so editing a component can
+   * add a rule the loaded stylesheet does not have.
    */
-  | { kind: "update"; modules: string[]; version: string };
+  | { kind: "update"; modules: string[]; version: string; styles: string[] };
 
 /** Serialises a message for the socket. Plain "reload" is kept as-is. */
 export function encode(message: HmrMessage): string {
@@ -59,7 +64,9 @@ export function encode(message: HmrMessage): string {
     case "css":
       return `css:${message.href}`;
     case "update":
-      return `update:${message.version}:${message.modules.join(",")}`;
+      // The separator is written even with no stylesheets, so the client reads
+      // every update the same way rather than branching on the message's shape.
+      return `update:${message.version}:${message.modules.join(",")}:${message.styles.join(",")}`;
   }
 }
 
@@ -78,7 +85,12 @@ const MODULE_EXTENSION = /\.[jt]sx?$/;
  * Anything the update path cannot answer for falls back to a reload, which is
  * what every change did before, so the worst case is today's behaviour.
  */
-export function planChange(filename: string, graph: ModuleGraph, version: string): HmrMessage {
+export function planChange(
+  filename: string,
+  graph: ModuleGraph,
+  version: string,
+  generatedStyles: readonly string[] = [],
+): HmrMessage {
   // Match the extension, not a substring: "styles.css.ts" is a TypeScript
   // module, and swapping it as a stylesheet would leave the page running the
   // old code with no reload to correct it.
@@ -91,7 +103,7 @@ export function planChange(filename: string, graph: ModuleGraph, version: string
   // replace, and its importers need the server's new behaviour rather than a
   // new copy of their own code. Same for route and websocket handlers.
   if (modules.some((module) => graph.reloadOnly(module))) return { kind: "reload" };
-  return { kind: "update", modules, version };
+  return { kind: "update", modules, version, styles: [...generatedStyles] };
 }
 
 // Static imports, re-exports, and dynamic imports, in that order.
@@ -147,6 +159,10 @@ export function styleTag(href: string, css: string): string {
  * tag's text. On anything else, and on a stylesheet the page does not already
  * carry, it reloads.
  *
+ * An update refetches the stylesheets the message names as well as swapping the
+ * modules, because a generated stylesheet is derived from the source that just
+ * changed and the copy the page is holding predates the edit.
+ *
  * The socket reconnects with backoff rather than reloading on close. The
  * previous version scheduled an unconditional reload one second after any
  * disconnect, so a dev server that took a moment to restart reloaded the page
@@ -187,7 +203,28 @@ export function clientScript(hmrPath: string): string {
       .catch(function(){ location.reload(); });
   }
 
-  function applyUpdate(version, modules){
+  function refreshStyles(hrefs){
+    for (var i = 0; i < hrefs.length; i++) refreshStyle(hrefs[i]);
+  }
+
+  // A generated stylesheet rebuilt because a component changed. Unlike a
+  // stylesheet edit, the developer did not touch this file and the page may
+  // legitimately not carry it, so every failure here is silent: reloading would
+  // undo the swap that the update is in the middle of applying.
+  function refreshStyle(href){
+    var found = findStyle(href);
+    if (found === null) return;
+    fetch(found.path + '?t=' + Date.now())
+      .then(function(r){ return r.ok ? r.text() : null; })
+      .then(function(css){ if (css !== null) found.el.textContent = css; })
+      .catch(function(){});
+  }
+
+  function applyUpdate(version, modules, styles){
+    // Started before the swap, not after: the stylesheet and the modules are
+    // independent fetches, and the rebuilt CSS should be in the document by the
+    // time the new DOM paints.
+    refreshStyles(styles);
     // The framework is imported unversioned on purpose: the registry of mounted
     // instances lives in a module, and a versioned copy of it is empty.
     var loads = modules.map(function(m){ return import('/' + m + '?v=' + version); });
@@ -222,8 +259,16 @@ export function clientScript(hmrPath: string): string {
       if (data.indexOf('css:') === 0) { swapCss(data.slice(4)); return; }
       if (data.indexOf('update:') === 0) {
         var rest = data.slice(7);
-        var split = rest.indexOf(':');
-        applyUpdate(rest.slice(0, split), rest.slice(split + 1).split(','));
+        var afterVersion = rest.indexOf(':');
+        var version = rest.slice(0, afterVersion);
+        var body = rest.slice(afterVersion + 1);
+        var afterModules = body.lastIndexOf(':');
+        var styles = body.slice(afterModules + 1);
+        applyUpdate(
+          version,
+          body.slice(0, afterModules).split(','),
+          styles === '' ? [] : styles.split(',')
+        );
         return;
       }
       if (data === 'reload') location.reload();
@@ -260,6 +305,7 @@ export function mergePending(pending: HmrMessage | null, next: HmrMessage): HmrM
       kind: "update",
       modules: Array.from(new Set([...pending.modules, ...next.modules])),
       version: next.version,
+      styles: Array.from(new Set([...pending.styles, ...next.styles])),
     };
   }
   if (pending.kind === next.kind) return next;
