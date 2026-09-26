@@ -1,8 +1,8 @@
-import { bind, compute, form, Show, state } from "@fast/core";
+import { form, Show, state } from "@fast/core";
 
-// Demonstrates input binding: bind() spreads value + onValueChange + onBlur
-// onto an input, and every field owns its own signal, so a keystroke in one
-// field touches only the nodes that read that field.
+// Demonstrates input binding: value={field} binds a form field two way and sets
+// touched on input and blur. Every field owns its own signal, so a keystroke in
+// one field touches only the nodes that read that field.
 export default function Page() {
   const submitted = state("");
 
@@ -45,7 +45,7 @@ export default function Page() {
             id="handle"
             className="w-full rounded border px-3 py-2"
             placeholder="at least 3 characters"
-            {...bind(signup.handle)}
+            value={signup.handle}
           />
           <p
             id="handle-mirror"
@@ -57,9 +57,9 @@ export default function Page() {
           >
             {signup.handle.value}
           </p>
-          <Show when={compute(() => signup.handle.error !== null)}>
+          <Show when={signup.handle.error !== null}>
             <p id="handle-error" className="text-sm text-red-600">
-              {compute(() => signup.handle.error ?? "")}
+              {signup.handle.error}
             </p>
           </Show>
         </div>
@@ -70,7 +70,7 @@ export default function Page() {
             id="email"
             className="w-full rounded border px-3 py-2"
             placeholder="you@example.com"
-            {...bind(signup.email)}
+            value={signup.email}
           />
           <p
             id="email-mirror"
@@ -87,7 +87,7 @@ export default function Page() {
         <button
           id="submit"
           className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
-          disabled={compute(() => !signup.valid || signup.submitting)}
+          disabled={!signup.valid || signup.submitting}
         >
           Create account
         </button>
