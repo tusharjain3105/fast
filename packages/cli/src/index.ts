@@ -1199,8 +1199,15 @@ ${ERROR_OVERLAY_SCRIPT}`
         // the whole application, so there is one place to apply authentication
         // and, when PRD-48 lands, middleware.
         if (url.pathname === RPC_PATH) {
+          // No chain to select while a middleware cannot load, so no call runs.
+          if (middlewareLoadError !== null) {
+            return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
+          }
           return handleRpcRequest(req, {
             withContext: withRequestContext,
+            // Registered module paths are project-relative, so the pages
+            // directory is too, or every function would map to the root chain.
+            middleware: { entries: middlewareEntries, pagesDir: relative(projectPath, pagesDir) },
             onError: (describe, error) => {
               // The client is told the message and nothing else, so the server
               // log is the only place the rest of it exists.

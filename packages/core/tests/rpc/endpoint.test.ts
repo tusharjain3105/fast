@@ -8,10 +8,13 @@
 
 import { beforeEach, describe, expect, it } from "bun:test";
 
+import type { MiddlewareEntry } from "../../src/middleware/types";
 import { decode, encode } from "../../src/rpc/codec";
+import { withRequestContext } from "../../src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../src/rpc/endpoint";
 import { rpc, rpcId } from "../../src/rpc/marker";
 import { _clearRpcRegistry, registerRpcModule } from "../../src/rpc/registry";
+import { Fast } from "../../src/server/context";
 
 const MODULE = "pages/riffs.server.ts";
 const idFor = (name: string) => rpcId(MODULE, name);
@@ -259,5 +262,142 @@ describe("request context", () => {
   it("works without a context, so a test or a script can call directly", async () => {
     const response = await call({ id: idFor("listRiffs"), args: encode([1]) });
     expect(response.status).toBe(200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-48: middleware around an rpc call
+// ---------------------------------------------------------------------------
+
+describe("handleRpcRequest() — middleware", () => {
+  const PAGES = "/app/pages";
+  const ADMIN_MODULE = "/app/pages/admin/actions.server.ts";
+  const LIB_MODULE = "/app/lib/helpers.server.ts";
+
+  function marking(prefix: string, marker: string): MiddlewareEntry {
+    return {
+      prefix,
+      filePath: `pages${prefix}/_middleware.ts`,
+      middleware: async (_ctx, next) => {
+        const response = await next();
+        response.headers.set("x-mw", marker);
+        return response;
+      },
+    };
+  }
+
+  function callWith(body: unknown, entries: MiddlewareEntry[]): Promise<Response> {
+    return handleRpcRequest(
+      new Request(`http://localhost${RPC_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      { withContext: withRequestContext, middleware: { entries, pagesDir: PAGES } },
+    );
+  }
+
+  beforeEach(() => {
+    _clearRpcRegistry();
+    registerRpcModule(ADMIN_MODULE, { wipe: rpc(async () => "wiped") });
+    registerRpcModule("/app/pages/actions.server.ts", { ping: rpc(async () => "pong") });
+    registerRpcModule(LIB_MODULE, { help: rpc(async () => "helped") });
+  });
+
+  it("runs the chain of the directory the function was defined in", async () => {
+    const response = await callWith({ id: rpcId(ADMIN_MODULE, "wipe"), args: [] }, [
+      marking("/admin", "admin"),
+    ]);
+    expect(response.headers.get("x-mw")).toBe("admin");
+    expect(await response.json()).toEqual({ ok: true, value: "wiped" });
+  });
+
+  it("does not run a child directory's chain for a function defined above it", async () => {
+    const response = await callWith(
+      { id: rpcId("/app/pages/actions.server.ts", "ping"), args: [] },
+      [marking("/admin", "admin")],
+    );
+    expect(response.headers.get("x-mw")).toBeNull();
+  });
+
+  it("gives a function outside pages/ the root chain only", async () => {
+    const response = await callWith({ id: rpcId(LIB_MODULE, "help"), args: [] }, [
+      marking("", "root"),
+      marking("/admin", "admin"),
+    ]);
+    expect(response.headers.get("x-mw")).toBe("root");
+  });
+
+  it("refuses an unregistered id with the uniform 400, without entering any middleware", async () => {
+    let entered = false;
+    const spy: MiddlewareEntry = {
+      prefix: "",
+      filePath: "pages/_middleware.ts",
+      middleware: (_ctx, next) => {
+        entered = true;
+        return next();
+      },
+    };
+    const unknown = await callWith({ id: "not-a-real-id", args: [] }, [spy]);
+    const malformed = await callWith("not an object", [spy]);
+    expect(unknown.status).toBe(400);
+    expect(await unknown.text()).toBe(await malformed.text());
+    expect(entered).toBe(false);
+  });
+
+  it("ignores a path supplied in the payload, since the caller does not choose", async () => {
+    const response = await callWith(
+      { id: rpcId(LIB_MODULE, "help"), args: [], path: "/admin", pathname: "/admin" },
+      [marking("", "root"), marking("/admin", "admin")],
+    );
+    expect(response.headers.get("x-mw")).toBe("root");
+  });
+
+  it("returns a middleware refusal rather than the uniform 400, because a legitimate caller must be told", async () => {
+    let ran = false;
+    registerRpcModule(ADMIN_MODULE, {
+      wipe: rpc(async () => {
+        ran = true;
+        return "wiped";
+      }),
+    });
+    const deny: MiddlewareEntry = {
+      prefix: "/admin",
+      filePath: "pages/admin/_middleware.ts",
+      middleware: () => new Response("nope", { status: 401 }),
+    };
+    const response = await callWith({ id: rpcId(ADMIN_MODULE, "wipe"), args: [] }, [deny]);
+    expect(response.status).toBe(401);
+    expect(await response.text()).toBe("nope");
+    expect(ran).toBe(false);
+  });
+
+  it("lets a middleware populate the session the rpc function reads", async () => {
+    registerRpcModule(ADMIN_MODULE, {
+      whoami: rpc(async () => (Fast.server?.session as { userId?: number } | null)?.userId),
+    });
+    const populate: MiddlewareEntry = {
+      prefix: "",
+      filePath: "pages/_middleware.ts",
+      middleware: (ctx, next) => {
+        ctx.session = { userId: 7 };
+        return next();
+      },
+    };
+    const response = await callWith({ id: rpcId(ADMIN_MODULE, "whoami"), args: [] }, [populate]);
+    expect(await response.json()).toEqual({ ok: true, value: 7 });
+  });
+
+  it("still answers a throwing function with its message and no more", async () => {
+    registerRpcModule(ADMIN_MODULE, {
+      explode: rpc(async () => {
+        throw new Error("the admin table is on fire");
+      }),
+    });
+    const response = await callWith({ id: rpcId(ADMIN_MODULE, "explode"), args: [] }, [
+      marking("", "root"),
+    ]);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ ok: false, error: "the admin table is on fire" });
   });
 });

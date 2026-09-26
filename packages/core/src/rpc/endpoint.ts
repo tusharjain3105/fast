@@ -11,7 +11,13 @@
 // stack trace describes the shape of the server: its paths, its dependencies,
 // and which line is reachable from outside.
 
+import { resolveChain } from "../middleware/resolve";
+import { pathnameForModule } from "../middleware/rpc-chain";
+import { runChain } from "../middleware/run";
+import type { MiddlewareEntry } from "../middleware/types";
+import { serverStorage } from "../server/context";
 import { decode, encode } from "./codec";
+import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
 
 /** Where the client posts. One path, for the whole application. */
@@ -27,6 +33,17 @@ export interface RpcHandlerOptions {
   withContext?: <T>(request: Request, fn: () => Promise<T>) => Promise<T>;
   /** Called when a function throws, so a server can log what a client cannot see. */
   onError?: (describe: string, error: unknown) => void;
+  /**
+   * The middleware to apply, and the pages directory chains are keyed against.
+   *
+   * The chain is chosen from the registry's record of where the function was
+   * defined, so a caller cannot choose its own (PRD-48). `pagesDir` must be in
+   * the same form as the registered module paths, absolute or project-relative.
+   */
+  middleware?: {
+    entries: readonly MiddlewareEntry[];
+    pagesDir: string;
+  };
 }
 
 /**
@@ -83,20 +100,42 @@ export async function handleRpcRequest(
     return badRequest();
   }
 
-  const invoke = async (): Promise<unknown> => entry.fn(...decoded);
+  const invoke = async (): Promise<Response> => {
+    try {
+      const value = encode(await entry.fn(...decoded));
+      return Response.json({ ok: true, value }, { status: 200 });
+    } catch (error: unknown) {
+      options.onError?.(entry.describe, error);
+      // Only the message, and only when it is an Error. A thrown string, object
+      // or rejected value was not written as something a user should read, and
+      // may be carrying whatever it was holding at the time.
+      const message = error instanceof Error ? error.message : "Server error";
+      return Response.json({ ok: false, error: message }, { status: 500 });
+    }
+  };
 
-  try {
-    const result =
-      options.withContext === undefined
-        ? await invoke()
-        : await options.withContext(request, invoke);
-    return Response.json({ ok: true, value: encode(result) }, { status: 200 });
-  } catch (error: unknown) {
-    options.onError?.(entry.describe, error);
-    // Only the message, and only when it is an Error. A thrown string, object
-    // or rejected value was not written as something a user should read, and
-    // may be carrying whatever it was holding at the time.
-    const message = error instanceof Error ? error.message : "Server error";
-    return Response.json({ ok: false, error: message }, { status: 500 });
+  // After lookup, so an id that was never registered is refused above without
+  // any user code running, and before invoke, so a refusal stops the call.
+  const chain =
+    options.middleware === undefined
+      ? []
+      : resolveChain(
+          options.middleware.entries,
+          pathnameForModule(entry.modulePath, options.middleware.pagesDir),
+        );
+
+  if (chain.length === 0) {
+    return options.withContext === undefined ? invoke() : options.withContext(request, invoke);
   }
+
+  // One scope for the chain and the function, so a session a middleware
+  // assigns is the one the function reads. Wrapping invoke in a second scope
+  // would hand the function a fresh context with the write lost.
+  const establish = options.withContext ?? withRequestContext;
+  const url = new URL(request.url);
+  return establish(request, async () => {
+    const ctx = serverStorage.getStore();
+    if (ctx === undefined) return invoke();
+    return runChain(chain, Object.assign(ctx, { url }), invoke, { onError: options.onError });
+  });
 }

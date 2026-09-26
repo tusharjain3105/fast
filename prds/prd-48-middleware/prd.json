@@ -53,7 +53,7 @@
       "Step 5: Write a test that a middleware short-circuit for an rpc call returns the middleware's own Response rather than the uniform 400, and document why in the test name",
       "Step 6: Implement chain resolution from the registry's modulePath and invoke it inside handleRpcRequest, after lookup and before invoke"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
