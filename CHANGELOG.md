@@ -1,0 +1,165 @@
+# Changelog
+
+## v1.0.0 (2026-09-26)
+
+- docs(prd): PRD-61 passes, and what running it found
+- fix(cli): release git calls ignore a GIT_INDEX_FILE inherited from a hook
+- test(create-fast): the newest-release check no longer depends on template sync state
+- fix(cli): a rejected release commit leaves the tree as it found it
+- feat: local releases, update notices, fast upgrade, and a create-fast sync skill
+- feat(create-fast): scaffold what the framework can do now
+- Merge branch 'chore/prd-39-regression'
+- Merge branch 'feat/reactive-binding'
+- Merge branch 'feat/middleware'
+- docs(prd): PRD-39 task 13 passes, every app built and every suite green from a fresh checkout
+- test(e2e): prepare each suite before its dev server boots, not after
+- fix(cli): db:seed --reset restarts AUTOINCREMENT ids, so a reseed matches a fresh one
+- docs: say what the compiler actually treats as reactive, and deprecate bind()
+- docs(prd): PRD-48 passes, and what running it found
+- feat: middleware reaches the client, the auth guards, and the gap lists
+- refactor(playground): drop the PRD-59 workarounds from the form and bind pages
+- test(e2e): prove the binding matrix in a browser, server rendered and after client nav
+- feat(core): bind value= and checked= two way when h() receives a writable box
+- feat(core): an rpc call runs the chain of the directory it was written in
+- feat(cli): one dispatcher, one chain, and the paths it must never cover
+- feat(compiler): pass a writable box through value= and checked=, so h() can bind two way
+- feat(compiler): see form() and query() as reactive roots, so {f.name.error} stays live
+- docs(prd): PRD-48 tasks 1 and 2 pass
+- feat(core): the onion, and what it refuses to accept from a middleware
+- fix(core): require a catch-all to consume a segment, matching :param
+- feat(core): find every _middleware.ts, and refuse to serve what will not load
+- docs(prd): two pre-flight rulings on the PRD-48 plan
+- docs(prd): implementation plan for PRD-48
+- docs(prd): plan secure-by-default as a phase, for review
+- docs(prd): PRD-48 middleware
+- chore(apps): a playground app, with the PRD-59 form repro
+- docs(prd): PRD-59 reactive reads and two-way input binding
+- feat(cli): refetch the Tailwind stylesheet on a hot update
+- fix(prds): the completeness rule was keyed on a word every line can use
+- chore(prds): wire the guard into the gate, and give it the teeth it claimed
+- docs(prd): split the reclassified row, and a check so this stops happening
+- docs(prd): a gap with no PRD to close it, and a table that miscounted itself
+- docs: the hydration reload was filed as a decision, and it is a gap
+- docs: a third reload case, and a solution note the code had overtaken
+- docs: three pages still described a framework from before PRD-46 and PRD-47
+- docs(prd): record what the cleanup actually did, and where the plan was wrong
+- docs(prd): the gap roadmap described a repository that has moved on
+- chore(core): one dead export removed, and three that only looked dead
+- chore(prds): generate the index, and collapse three folders holding two specs
+- chore: delete two sample apps that demonstrated nothing, or the wrong thing
+- chore: remove the second documentation set and three other root leftovers
+- feat: wire server functions end to end, and document them
+- docs: separate deliberate constraints from gaps, and fix a stale line
+- feat(core): a wrapped export becomes a caller in the client build
+- feat(core): the RPC registry and the one endpoint it answers through
+- feat(core): rpc() marks a function callable, and names it without a path
+- feat(core): a value codec for the server boundary
+- docs(prd): PRD-47 server functions
+- docs(prd): map every published gap to the PRD that closes it
+- docs(prd): roadmap for closing every documented gap
+- fix(core): hot-swap the page component, which is the one people edit
+- docs(prd): record what a browser actually does, and what still reloads
+- feat(cli): deliver a component edit as a hot update, not a reload
+- feat(core): turn a re-imported module into swapped components
+- fix(compiler): a page's own components were invisible to the swap
+- fix(cli): keep the HMR registry out of production bundles
+- feat(core): swap a mounted component, and refuse when it would be wrong
+- feat(cli): import graph, so editing a shared module updates its importers
+- feat(compiler): component ids and state signatures behind a dev flag
+- docs: state() does compare, and the reference page said it does not
+- feat(core): dev-only registry of mounted component instances
+- docs(prd): PRD-46 hot module replacement
+- fix(cli): style edits still reloaded, and Tailwind served stale CSS
+- feat(cli): swap stylesheets in place instead of reloading the page
+- fix(create-fast): a scaffolded project failed type-check and the CLI docs pointed at source
+- fix(create-fast): a scaffolded project could never be installed
+- docs: framework reference covering the full API surface
+- docs: components and events reference
+- docs: reactivity reference with why, comparison and examples
+- test(cache): cover the redis adapter without a redis server (#13)
+- Merge pull request #12 from tusharjain3105/feat/production-routing
+- Merge pull request #11 from tusharjain3105/chore/ci-gaps
+- test(riffline): give assertions a budget that fits argon2
+- test(riffline): run the e2e suite against a built app, and fail the build that would break it
+- feat(cli): serve API routes and websockets in production
+- feat(cli): one route table, buildable from a scan or a manifest
+- chore(ci): run app tests, type-check apps, and audit the client bundle at build
+- Merge pull request #10 from tusharjain3105/feat/unified-routes
+- Merge pull request #9 from tusharjain3105/feat/riffline
+- fix(cli): resolve @fast/* subpaths to files, never directories
+- chore(prd-38): mark all tasks complete
+- docs(riffline): record the four framework findings from PRD-38
+- docs(routing): describe classification by export, discrimination, and .server modules
+- fix(cli): report SSR transform failures instead of serving untransformed source
+- wip(prd-38): unified routes, request discrimination, bundle split
+- feat(riffline): social app exercising the whole framework, plus five framework fixes
+- Merge pull request #8 from tusharjain3105/fix/routing-ws
+- fix(core,cli): drop the doubled /ws prefix from websocket routes
+- fix(core): match routes with an optional trailing slash
+- Merge pull request #7 from tusharjain3105/fix/realtime-ssr
+- fix(blog): gate and scope draft listing; record eager route-query bug
+- fix(core): don't open sockets during SSR; let channel() take a relative path
+- Merge pull request #6 from tusharjain3105/fix/precommit-format-drift
+- fix(tooling): stop the pre-commit hook rewriting files mid-commit
+- Merge pull request #5 from tusharjain3105/fix/scaffold-templates
+- fix(create-fast): repair the scaffolded app's imports and dependencies
+- Merge pull request #4 from tusharjain3105/chore/oxfmt-drift
+- style: apply oxfmt to two files the pre-commit hook missed
+- Merge pull request #3 from tusharjain3105/chore/toolchain-current
+- Merge pull request #2 from tusharjain3105/feat/create-fast-prompt
+- perf(core): pool snapshot buffers by depth instead of per signal
+- fix(cli): compile SSR and client with the same devtools flag; test(core): lock depth-0 layout hydration
+- fix(auth): default Better Auth telemetry to off; perf(compiler): hoist rope materialization
+- fix(core): make the @fast/core barrel browser-safe
+- perf(core): stop allocating a snapshot array on every notification
+- chore(tooling): move toolchain to current, adopt TypeScript 7
+- fix(core): resolve nested reactives for input value bindings ([object Object])
+- feat(apps/blog): cookie-session auth — signup/login/logout, gated authoring
+- feat(apps): blog example app — articles, drafts, comments, likes
+- fix(cli,core): serve route.ts APIs in dev, populate url on SSR, fix db:migrate path
+- feat(create-fast): interactive options — Tailwind + shadcn-style UI, SQLite, extras
+- feat(cli): floating Studio launcher injected into dev pages
+- feat(create-fast): prompt for the app name when none is given
+- Merge pull request #1 from tusharjain3105/feat/api-routes-prd-25
+- fix(cli): link fast + create-fast bins via root devDependencies
+- docs: rewrite Get Started section + correct Studio URLs
+- feat(studio): Database panel (PRD-30) — schema, migrations, query runner, seed
+- feat(studio,core): reactivity graph bridge + Studio panel (PRD-29 tasks 4–5)
+- feat(studio,core): Fast Studio Tier 1 (PRD-28) + reactivity devtools (PRD-29 1–3)
+- fix(core,cli): event + reactivity hydration for compiler-built apps (PRD-36.1-3)
+- feat(core,cli): public API exports + create-fast scaffolding (PRD-36.4-5)
+- style: reformat repository with oxfmt (PRD-45)
+- chore(tooling): migrate Biome → oxlint + oxfmt (PRD-45)
+- feat(cli): production build pipeline — asset manifest, static prerender, server bundle, immutable caching (PRD-35)
+- feat(core): client bootstrap — entry selection, SPA links, nav-fetch, error handlers (PRD-33)
+- feat(cli): dev error overlay + source-mapped error page (PRD-34.5)
+- docs(prd-32): defer control-flow hydration adoption (32.5) with rationale
+- feat(core): hydration mismatch detection + lock-in tests (PRD-32.1-4)
+- docs(prds): author SPECs for client-runtime PRDs 32-36
+- feat(apps): aura-home example app + website landing updates
+- feat(core,cli): client-runtime hydration pipeline
+- test(core): PPR stability + correctness hardening (PRD-38)
+- feat(auth): auth UI components (PRD-24)
+- feat(auth): OAuth providers, magic link, OTP, guards + user fields (PRD-23)
+- feat(core): API routes + dual-response GET (PRD-25)
+- refactor(query): complete reactive-signal redesign + migrate tests
+- refactor: clean up whitespace and formatting in peek example page
+- refactor: update withTracking to return values and improve compute.peek() stale evaluation logic
+- refactor: transition event modifiers to array syntax and add bun:sqlite client-side stub
+- fix: prevent body stream drainage in auth routes by setting type to none in Elysia hook
+- feat: implement WebSocket and SSE support, add reactive channel primitives, and remove legacy example package.
+- feat: Introduce synthetic event registration and routing, enhance compiler import injection for core utilities, and update CLI with new functionalities.
+- feat: Introduce synthetic event registration and routing, enhance compiler import injection for core utilities, and update CLI with new functionalities.
+- refactor: Overhaul website examples by removing `my-app`, adding new reactivity demonstrations, and updating core reactivity and compiler components.
+- feat: Add a mock UI blog section to the website and implement new control flow components in the core framework.
+- feat: Implement CSS processing in the CLI, add server-side style context, and refine DOM style reactivity cleanup.
+- chore: setup pre-commit hooks with husky
+- fix: Correct compiler's event registration for elements following JSX expressions or comments and enable website layout event handlers.
+- feat: Implement client-side hydration for reactive props and events, including style reconciliation and input value updates.
+- feat: Initialize website application with pages, PRDs, and SSR support for core control flow components.
+- feat: streamline monorepo development with a new setup guide, workspace dependencies, and dynamic CLI core imports.
+- feat: Introduce new `auth` package, enhance server-side rendering and reactivity in `core`, add CLI render modes, and establish a rendering playground application.
+- feat: Introduce session management, database adapters, lazy loading, router enhancements, and e2e testing infrastructure.
+- feat: implement client-side hydration and transpiling dev server
+- feat: initial commit with Fast framework, CLI, and docs server
+
