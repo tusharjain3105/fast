@@ -388,6 +388,37 @@ export default function(db: Database) {
     expect(users[0].name).toBe("NewUser");
   });
 
+  it("--reset restarts AUTOINCREMENT ids, so a seed that references id 1 still works", async () => {
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        posts: table("posts", {
+          id: column.integer().primaryKey().autoIncrement(),
+          title: column.text().notNull(),
+        }),
+      },
+    });
+    if (!dbInstance._config.schema) throw new Error("Schema is missing");
+    applySchema(dbInstance._db, dbInstance._config.schema);
+    for (const title of ["a", "b", "c"]) {
+      dbInstance._db.run("INSERT INTO posts (title) VALUES (?)", [title]);
+    }
+
+    writeFileSync(
+      join(tmpDir, "db", "seed.ts"),
+      `import { Database } from "bun:sqlite";
+export default function(db: Database) {
+  db.run("INSERT INTO posts (title) VALUES (?)", ["first"]);
+}
+`,
+    );
+
+    await dbSeed({ projectRoot: tmpDir, reset: true, dbInstance });
+
+    const posts = dbInstance._db.query("SELECT id, title FROM posts").all();
+    expect(posts).toEqual([{ id: 1, title: "first" }]);
+  });
+
   it("--reset does not clear _migrations table", async () => {
     const dbInstance = buildDb();
     ensureMigrationsTable(dbInstance._db);

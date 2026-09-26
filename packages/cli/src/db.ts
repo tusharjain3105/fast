@@ -230,6 +230,12 @@ export async function dbSeed(opts: {
     for (const { name } of tables) {
       db.exec(`DELETE FROM "${name}"`);
     }
+    // Without this, AUTOINCREMENT ids carry on from the old rows, and a seed
+    // that links rows by id (a comment on article 1) points at nothing.
+    const hasSequence = db
+      .query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
+      .get();
+    if (hasSequence !== null) db.exec("DELETE FROM sqlite_sequence");
     db.exec("PRAGMA foreign_keys = ON");
 
     console.log(kleur.yellow(`✓ Reset: cleared ${tables.length} table(s)`));
