@@ -89,7 +89,9 @@ Fast v0.3.0 is available (you have v0.2.0). Run "fast upgrade" to update.
 
 `fast upgrade` points the app's `@fast/*` dependencies at the newest release and
 runs `bun install`. `create-fast` warns the same way when it is older than the
-newest release, and when its templates were last synced for an older Fast.
+newest release, and prints the command to replace it (`bun remove -g create-fast`
+first: adding a newer tarball over an existing global install keeps the old one).
+It also warns when its templates were last synced for an older Fast.
 
 ## Run the development server
 

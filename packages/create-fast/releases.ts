@@ -74,7 +74,11 @@ export function isInside(target: string, root: string): boolean {
 export function staleNotice(own: string, latest: Release | null): string | null {
   if (latest === null || compareVersions(latest.version, own) <= 0) return null;
   const tarball = latest.tarballs["create-fast"];
-  const update = tarball === undefined ? "" : ` Update it: bun add -g file:${tarball}`;
+  // Remove first: `bun add -g` over an existing file: install keeps the old copy.
+  const update =
+    tarball === undefined
+      ? ""
+      : ` Update it: bun remove -g create-fast && bun add -g file:${tarball}`;
   return `create-fast v${own} is behind the newest Fast release v${latest.version}.${update}`;
 }
 

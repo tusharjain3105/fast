@@ -8,7 +8,7 @@
       "Step 3: Exclude tests from packed tarballs",
       "Step 4: Confirm the test fails with the old root lookup restored"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -18,7 +18,7 @@
       "Step 2: Write a test that a real run leaves a commit, a tag, tarballs and latest.json",
       "Step 3: Implement scripts/release.ts and the root release script"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -29,7 +29,7 @@
       "Step 3: Write tests that fast upgrade rewrites tarball deps to the newest release, and refuses on workspace deps",
       "Step 4: Implement the check, --version and the upgrade command"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -39,7 +39,7 @@
       "Step 2: Write tests for the stale-scaffolder warning and the templates-lag warning",
       "Step 3: Implement both, and add templates/.synced-version"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -49,6 +49,6 @@
       "Step 2: Write .claude/skills/sync-create-fast/SKILL.md around it",
       "Step 3: Run the skill end to end once and bump templates/.synced-version"
     ],
-    "passes": false
+    "passes": true
   }
 ]
