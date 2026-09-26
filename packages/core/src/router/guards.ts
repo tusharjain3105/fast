@@ -17,6 +17,11 @@ export interface RedirectResult {
   url: string;
 }
 
+/**
+ * @deprecated A route guard covers page navigations only, never route handlers
+ * or rpc() calls. Use a `_middleware.ts` beside the route, which runs on the
+ * server for all three. Removed in PRD-56.
+ */
 export type GuardFn<P = Record<string, string | string[]>> = (
   ctx: GuardContext<P>,
 ) => Promise<undefined | RedirectResult>;
@@ -25,6 +30,9 @@ export type GuardFn<P = Record<string, string | string[]>> = (
  * Helper to return a redirect response from a guard function.
  * When a guard returns this, the router aborts the current navigation
  * and immediately navigates to the returned URL.
+ *
+ * @deprecated Return `redirectResponse(url)` from a `_middleware.ts` instead.
+ * Removed in PRD-56.
  */
 export function redirect(url: string): RedirectResult {
   return {

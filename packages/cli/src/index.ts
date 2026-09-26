@@ -6,6 +6,8 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
+import { _setMiddlewarePrefixes, middlewarePrefixes } from "../../core/src/middleware/prefixes";
+import { coveredPrefixes, isCoveredPath } from "../../core/src/middleware/resolve";
 import {
   loadMiddlewareEntries,
   type MiddlewareSource,
@@ -1103,8 +1105,13 @@ ${ERROR_OVERLAY_SCRIPT}`
     // it is fixed, because the alternative is serving the paths it covers
     // without it.
     let middlewareLoadError: unknown = null;
+    function setMiddleware(entries: MiddlewareEntry[]): void {
+      middlewareEntries = entries;
+      // What the client is told comes from the same entries the server runs.
+      _setMiddlewarePrefixes(coveredPrefixes(entries));
+    }
     try {
-      middlewareEntries = await loadMiddleware();
+      setMiddleware(await loadMiddleware());
     } catch (error: unknown) {
       const detail = error instanceof Error ? error.message : String(error);
       if (!isDev) {
@@ -1117,7 +1124,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     async function reloadMiddleware(): Promise<void> {
       try {
-        middlewareEntries = await loadMiddleware();
+        setMiddleware(await loadMiddleware());
         middlewareLoadError = null;
       } catch (error: unknown) {
         console.error(
@@ -1142,6 +1149,8 @@ ${ERROR_OVERLAY_SCRIPT}`
         );
       },
     });
+
+    let warnedApiHook = false;
 
     /** Runs the chain covering this request around an app response. */
     async function withMiddleware(
@@ -1226,8 +1235,19 @@ ${ERROR_OVERLAY_SCRIPT}`
         }
 
         // --- API Middleware Hook ---
+        // Runs ahead of the middleware chain, as it always ran ahead of
+        // everything, which is one reason it is on its way out.
         const apiPath = pathResolve(projectPath, "pages/api.ts");
         if (existsSync(apiPath)) {
+          if (!warnedApiHook) {
+            warnedApiHook = true;
+            console.warn(
+              kleur.yellow(
+                "[api] pages/api.ts is deprecated. Move it to pages/_middleware.ts; " +
+                  "this hook is removed in PRD-56.",
+              ),
+            );
+          }
           const tApiStart = performance.now();
           try {
             const apiMod = await import(`${apiPath}?update=${Date.now()}`);
@@ -1954,7 +1974,15 @@ export default undefined;
               // receives a JSON partial — the page rendered WITHOUT its layout,
               // plus the resolved title and hydration state. The client swaps it
               // into the Outlet, keeping the layout (and its state) mounted.
-              if (req.headers.get("x-fast-nav") === "1" && metaModule.navigation === "server") {
+              //
+              // A covered path gets the partial whatever the page declared: the
+              // client forces nav-fetch there so the middleware sees the
+              // navigation, and must be answered in the shape it asked for.
+              const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
+              if (
+                req.headers.get("x-fast-nav") === "1" &&
+                (metaModule.navigation === "server" || coveredByMiddleware)
+              ) {
                 const Page = metaModule.default;
                 if (Page) {
                   // Await module-level query() promises so server data is ready.

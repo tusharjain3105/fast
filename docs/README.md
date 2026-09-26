@@ -60,7 +60,6 @@ in [the roadmap](../prds/ROADMAP-gap-closure.md), and a PRD is not done until it
 has deleted its own line from here:
 
 - Two database layers share the name `createDb`: `@fast/db` (Drizzle, supported) and `@fast/core/server` (thin, SQLite-only, legacy). See [database](data/database.mdx).
-- No server-side middleware. Every protected handler authenticates itself.
 - Routes, path params and search params are untyped strings.
 - Form submission goes through REST. `rpc()` exists, but `form()` does not use it yet, and a form still needs JavaScript to submit.
 - No streaming SSR. A page renders in full before any of it is sent.
