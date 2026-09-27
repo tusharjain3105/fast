@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.1 (2026-09-27)
+
+- fix(create-fast): every command it tells you to run actually runs
+- feat(create-fast): sync templates with v1.0.0
+
 ## v1.0.0 (2026-09-26)
 
 - docs(prd): PRD-61 passes, and what running it found

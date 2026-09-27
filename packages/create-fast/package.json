@@ -1,6 +1,6 @@
 {
   "name": "create-fast",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Scaffold a new Fast project",
   "bin": "index.ts",
   "files": [
