@@ -183,7 +183,16 @@ try {
   for (const name of Object.keys(pkg.devDependencies ?? {})) {
     if (name.startsWith("@fast/")) delete pkg.devDependencies[name];
   }
-  pkg.scripts = { ...pkg.scripts, dev: "fast dev", build: "fast build", start: "fast start" };
+  // Scripts, because `fast` is not on PATH inside a project: every command the
+  // next steps and README mention has to run as `bun run <name>`.
+  pkg.scripts = {
+    ...pkg.scripts,
+    dev: "fast dev",
+    build: "fast build",
+    start: "fast start",
+    ...(useDb ? { "db:migrate": "fast db:migrate", "db:seed": "fast db:seed" } : {}),
+    ...(release !== null ? { upgrade: "fast upgrade" } : {}),
+  };
 
   if (useTailwind) {
     pkg.devDependencies = {
@@ -221,9 +230,10 @@ try {
   console.log(kleur.cyan("Next steps:\n"));
   console.log(kleur.cyan(`  cd ${projectName}`));
   if (!doInstall) console.log(kleur.cyan("  bun install"));
-  if (useDb) console.log(kleur.cyan("  fast db:migrate   # create the todos table"));
-  if (useDb) console.log(kleur.cyan("  fast db:seed      # add two example todos"));
-  console.log(kleur.cyan("  fast dev          # app + Studio at /__studio\n"));
+  if (useDb) console.log(kleur.cyan("  bun run db:migrate   # create the todos table"));
+  if (useDb) console.log(kleur.cyan("  bun run db:seed      # add two example todos"));
+  console.log(kleur.cyan("  bun run dev          # app + Studio at /__studio\n"));
+  console.log(kleur.dim("  Any other Fast command: bunx fast <command>\n"));
 } catch (err) {
   console.error(kleur.red("\nFailed to create project:"), err);
   process.exit(1);
@@ -278,17 +288,42 @@ function readme(
   name: string,
   o: { useTailwind: boolean; useDb: boolean; useAuth: boolean; fromRelease: boolean },
 ): string {
-  return `# ${name}
-
-A [Fast](https://github.com/tusharjain3105/fast) app.
-
-## Develop
-
-\`\`\`bash
-fast dev
-\`\`\`
-
-- App: http://localhost:3000
-- Fast Studio: http://localhost:3000/__studio
-${o.useDb ? "\n## Database\n\n```bash\nfast db:migrate   # apply migrations\nfast db:seed      # seed data\n```\n\n`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.\n" : ""}${o.useAuth ? "\n## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.\n" : ""}${o.useTailwind ? "\n## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.\n" : ""}${o.fromRelease ? "\n## Staying up to date\n\n`fast dev`, `fast build` and `fast start` say when a newer local Fast release exists.\n\n```bash\nfast upgrade      # move @fast/* to the newest release and reinstall\n```\n" : ""}`;
+  const sections = [
+    `# ${name}\n\nA [Fast](https://github.com/tusharjain3105/fast) app.`,
+    [
+      "## Develop",
+      "```bash\nbun run dev\n```",
+      "- App: http://localhost:3000\n- Fast Studio: http://localhost:3000/__studio",
+      "Any other Fast command runs as `bunx fast <command>`, for example `bunx fast db:rollback`.",
+    ].join("\n\n"),
+  ];
+  if (o.useDb) {
+    sections.push(
+      [
+        "## Database",
+        "```bash\nbun run db:migrate   # apply migrations\nbun run db:seed      # seed data\n```",
+        "`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.",
+      ].join("\n\n"),
+    );
+  }
+  if (o.useAuth) {
+    sections.push(
+      "## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
+    );
+  }
+  if (o.useTailwind) {
+    sections.push(
+      "## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.",
+    );
+  }
+  if (o.fromRelease) {
+    sections.push(
+      [
+        "## Staying up to date",
+        "`bun run dev`, `bun run build` and `bun run start` say when a newer local Fast release exists.",
+        "```bash\nbun run upgrade      # move @fast/* to the newest release and reinstall\n```",
+      ].join("\n\n"),
+    );
+  }
+  return `${sections.join("\n\n")}\n`;
 }

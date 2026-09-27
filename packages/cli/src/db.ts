@@ -71,7 +71,7 @@ export async function dbPush(opts: {
   // Refuse to run in production — could cause destructive data loss.
   if (process.env.NODE_ENV === "production") {
     throw new CLIError(
-      "db:push is not allowed in production. Use `fast db:migrate` to apply changes safely.",
+      "db:push is not allowed in production. Use `bunx fast db:migrate` to apply changes safely.",
     );
   }
 

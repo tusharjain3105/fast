@@ -75,7 +75,7 @@ export function shouldCheckForUpdate(command: string | undefined): boolean {
 
 export function updateNotice(current: string, latest: Release | null): string | null {
   if (latest === null || compareVersions(latest.version, current) <= 0) return null;
-  return `Fast v${latest.version} is available (you have v${current}). Run "fast upgrade" to update.`;
+  return `Fast v${latest.version} is available (you have v${current}). Run "bunx fast upgrade" to update.`;
 }
 
 export type UpgradeResult =

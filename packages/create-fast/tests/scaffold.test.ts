@@ -436,7 +436,7 @@ describe("create-fast — the generated manifest is installable", () => {
     await runScaffold(repoTmp, "app");
     const readme = readFileSync(join(repoTmp, "app", "README.md"), "utf8");
     rmSync(repoTmp, { recursive: true, force: true });
-    expect(readme).not.toContain("fast upgrade");
+    expect(readme).not.toContain("upgrade");
   });
 
   it("pins every @fast dependency to the workspace inside the repo", async () => {
@@ -677,7 +677,7 @@ describe("create-fast — outside the repo it installs from a local release", ()
     writeRelease(home, VERSION);
     await runScaffold(dir, "app", BASE, home);
     const readme = readFileSync(join(dir, "app", "README.md"), "utf8");
-    expect(readme).toContain("fast upgrade");
+    expect(readme).toContain("bun run upgrade");
   });
 
   it("refuses, creating nothing, when that release does not exist", async () => {
@@ -723,5 +723,68 @@ describe("create-fast — template sync notice", () => {
       "utf8",
     ).trim();
     expect(compareVersions(synced, VERSION)).toBeLessThanOrEqual(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Every command the scaffolder tells you to run has to run as printed. `fast`
+// is not on PATH in a new project, so bare `fast db:migrate` failed, and the
+// natural guess, `bunx db:migrate`, asked Bun to install a package by that name.
+// ---------------------------------------------------------------------------
+describe("create-fast — the commands it prints are runnable", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-cmds-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const FULL = ["--tailwind", "--db", "--auth", "--no-git", "--no-install"];
+
+  function commandLines(text: string): string[] {
+    return text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /^(bun|bunx|fast)\b/.test(line));
+  }
+
+  it("adds db and upgrade scripts alongside dev, build and start", async () => {
+    await runScaffold(dir, "app", FULL);
+    const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    expect(scripts).toMatchObject({
+      dev: "fast dev",
+      build: "fast build",
+      start: "fast start",
+      "db:migrate": "fast db:migrate",
+      "db:seed": "fast db:seed",
+      upgrade: "fast upgrade",
+    });
+  });
+
+  it("leaves db scripts out without --db", async () => {
+    await runScaffold(dir, "app");
+    const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    expect(scripts["db:migrate"]).toBeUndefined();
+    expect(scripts["db:seed"]).toBeUndefined();
+  });
+
+  it("prints next steps and a README with no bare fast command", async () => {
+    const result = await runScaffold(dir, "app", FULL);
+    const readme = readFileSync(join(dir, "app", "README.md"), "utf8");
+    for (const line of [...commandLines(result.output), ...commandLines(readme)]) {
+      expect(line.startsWith("fast ")).toBe(false);
+    }
+    expect(result.output).toContain("bun run db:migrate");
+    expect(result.output).toContain("bun run dev");
+  });
+
+  it("only mentions bun run scripts that the generated package.json defines", async () => {
+    const result = await runScaffold(dir, "app", FULL);
+    const readme = readFileSync(join(dir, "app", "README.md"), "utf8");
+    const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    const mentioned = [...`${result.output}\n${readme}`.matchAll(/bun run ([\w:-]+)/g)].map(
+      (m) => m[1] as string,
+    );
+    expect(mentioned.length).toBeGreaterThan(0);
+    for (const name of mentioned) expect(Object.keys(scripts)).toContain(name);
   });
 });

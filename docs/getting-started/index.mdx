@@ -132,7 +132,7 @@ curl -X PUT -i localhost:3999/                       # 405, with an Allow header
 **The server-only boundary.** Put a database import in a page and watch the build refuse it:
 
 ```bash
-fast build
+bunx fast build
 # 🔒 Client bundle audit passed     ← before
 # ...audit failure naming the module   ← after you import db/index.ts from a page
 ```
@@ -151,10 +151,10 @@ Without the key the client's first render differs from the server's, hydration i
 ## Build and serve
 
 ```bash
-fast build
+bunx fast build
 # ✅ Build complete in 144ms!
 # 🔒 Client bundle audit passed
-fast start
+bunx fast start
 ```
 
 `fast start` does not check that the build is current, so it will happily serve a stale `dist`. Keep them adjacent:

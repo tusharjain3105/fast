@@ -80,14 +80,14 @@ Then set the JSX runtime in your `tsconfig.json`:
 
 ## Staying up to date
 
-`fast dev`, `fast build` and `fast start` print a notice when a newer local
+`bun run dev`, `bun run build` and `bun run start` print a notice when a newer local
 release exists than the one the app runs:
 
 ```text
-Fast v0.3.0 is available (you have v0.2.0). Run "fast upgrade" to update.
+Fast v0.3.0 is available (you have v0.2.0). Run "bunx fast upgrade" to update.
 ```
 
-`fast upgrade` points the app's `@fast/*` dependencies at the newest release and
+`bun run upgrade` (or `bunx fast upgrade` in an app without the script) points the app's `@fast/*` dependencies at the newest release and
 runs `bun install`. `create-fast` warns the same way when it is older than the
 newest release, and prints the command to replace it (`bun remove -g create-fast`
 first: adding a newer tarball over an existing global install keeps the old one).

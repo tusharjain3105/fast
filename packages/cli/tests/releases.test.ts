@@ -60,7 +60,8 @@ describe("releases — update notice", () => {
     const notice = updateNotice("0.1.0", readLatestRelease(home));
     expect(notice).toContain("v0.2.0");
     expect(notice).toContain("v0.1.0");
-    expect(notice).toContain("fast upgrade");
+    // bunx, because `fast` is not on PATH in an app and older apps have no script.
+    expect(notice).toContain("bunx fast upgrade");
   });
 
   it("is only checked by dev, build and start", () => {

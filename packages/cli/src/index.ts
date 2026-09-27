@@ -3173,7 +3173,9 @@ console.log("[binary] argv spoofed");
     const studioUrl = `http://localhost:${studioPort}/__studio`;
     console.log(kleur.cyan(`🎨 Fast Studio: ${studioUrl}`));
     console.log(
-      kleur.dim("   (Studio runs inside `fast dev` — start the dev server if it isn't running.)"),
+      kleur.dim(
+        "   (Studio runs inside the dev server. Start it with `bunx fast dev` if it isn't running.)",
+      ),
     );
     try {
       const opener =
