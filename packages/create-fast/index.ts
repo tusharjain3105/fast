@@ -202,7 +202,7 @@ try {
   );
   await writeFile(
     join(targetDir, "README.md"),
-    readme(projectName, { useTailwind, useDb, useAuth }),
+    readme(projectName, { useTailwind, useDb, useAuth, fromRelease: release !== null }),
   );
 
   if (useGit) {
@@ -276,7 +276,7 @@ function summary(o: {
 
 function readme(
   name: string,
-  o: { useTailwind: boolean; useDb: boolean; useAuth: boolean },
+  o: { useTailwind: boolean; useDb: boolean; useAuth: boolean; fromRelease: boolean },
 ): string {
   return `# ${name}
 
@@ -290,5 +290,5 @@ fast dev
 
 - App: http://localhost:3000
 - Fast Studio: http://localhost:3000/__studio
-${o.useDb ? "\n## Database\n\n```bash\nfast db:migrate   # apply migrations\nfast db:seed      # seed data\n```\n\n`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.\n" : ""}${o.useAuth ? "\n## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.\n" : ""}${o.useTailwind ? "\n## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.\n" : ""}`;
+${o.useDb ? "\n## Database\n\n```bash\nfast db:migrate   # apply migrations\nfast db:seed      # seed data\n```\n\n`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.\n" : ""}${o.useAuth ? "\n## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.\n" : ""}${o.useTailwind ? "\n## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.\n" : ""}${o.fromRelease ? "\n## Staying up to date\n\n`fast dev`, `fast build` and `fast start` say when a newer local Fast release exists.\n\n```bash\nfast upgrade      # move @fast/* to the newest release and reinstall\n```\n" : ""}`;
 }

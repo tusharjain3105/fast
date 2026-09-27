@@ -431,6 +431,14 @@ describe("create-fast — the generated manifest is installable", () => {
     expect(strays).toEqual([]);
   });
 
+  it("leaves upgrade out of a workspace app's README, where it does nothing", async () => {
+    const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
+    await runScaffold(repoTmp, "app");
+    const readme = readFileSync(join(repoTmp, "app", "README.md"), "utf8");
+    rmSync(repoTmp, { recursive: true, force: true });
+    expect(readme).not.toContain("fast upgrade");
+  });
+
   it("pins every @fast dependency to the workspace inside the repo", async () => {
     const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
     await runScaffold(repoTmp, "app", [
@@ -663,6 +671,13 @@ describe("create-fast — outside the repo it installs from a local release", ()
     for (const name of ["@fast/core", "@fast/cli", "@fast/compiler"]) {
       expect(pkg.dependencies[name]).toBe(`file:${tarballs[name]}`);
     }
+  });
+
+  it("tells a release-installed app how to upgrade, in its README", async () => {
+    writeRelease(home, VERSION);
+    await runScaffold(dir, "app", BASE, home);
+    const readme = readFileSync(join(dir, "app", "README.md"), "utf8");
+    expect(readme).toContain("fast upgrade");
   });
 
   it("refuses, creating nothing, when that release does not exist", async () => {

@@ -136,7 +136,18 @@ async function waitForServer(url: string): Promise<boolean> {
 }
 
 async function browserFlow(app: string, label: string, base: string, combo: Combo): Promise<void> {
-  const browser = await chromium.launch();
+  let browser: Awaited<ReturnType<typeof chromium.launch>>;
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    record(
+      app,
+      `${label} browser`,
+      false,
+      error instanceof Error ? error.message.split("\n")[0] : "",
+    );
+    return;
+  }
   const page: Page = await browser.newPage();
   const errors: string[] = [];
   page.on("console", (m) => {
@@ -295,6 +306,13 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       console.log(`  kept ${appDir}`);
     }
   }
+}
+
+// Checked up front: Playwright deletes browser builds no installed version still
+// needs, so another project upgrading it can remove ours between runs.
+if (!existsSync(chromium.executablePath())) {
+  console.error("Playwright's Chromium is not installed. Run: bunx playwright install chromium");
+  process.exit(1);
 }
 
 const home = mkdtempSync(join(tmpdir(), "fast-verify-home-"));
