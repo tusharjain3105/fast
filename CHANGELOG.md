@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.0 (2026-10-09)
+
+- Merge branch 'feat/bind-directive'
+- docs(prd): a launch roadmap for the public beta
+- feat: bind:value and bind:checked are the one way to bind two way
+- feat(create-fast): sync templates with v1.0.1
+
 ## v1.0.1 (2026-09-27)
 
 - fix(create-fast): every command it tells you to run actually runs
