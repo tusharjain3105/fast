@@ -133,6 +133,8 @@ export interface ReleasePlan {
   previousTag: string | null;
   commits: string[];
   packages: { dir: string; name: string }[];
+  /** The templates were current for the previous version and nothing they teach has changed since. */
+  templatesCarried: boolean;
 }
 
 // Variables that point git at a repository other than the one in `cwd`. Git sets
@@ -208,7 +210,37 @@ async function planRelease(repoRoot: string, kind: BumpKind): Promise<ReleasePla
     previousTag,
     commits,
     packages: packages.map(({ dir, name }) => ({ dir, name })),
+    templatesCarried: await templatesStillCurrent(repoRoot, current),
   };
+}
+
+const SYNCED_VERSION = join("packages", "create-fast", "templates", ".synced-version");
+// What the templates teach comes from these; the /sync-create-fast skill audits the same set.
+// Tests and the release machinery itself never change what a template should show.
+const TEMPLATE_SOURCES = [
+  "packages/core",
+  "packages/compiler",
+  "packages/cli",
+  "docs",
+  ":(exclude,glob)packages/*/tests/**",
+  ":(exclude)packages/cli/src/releases.ts",
+  ":(exclude)packages/cli/src/upgrade.ts",
+];
+
+async function templatesStillCurrent(repoRoot: string, current: string): Promise<boolean> {
+  const path = join(repoRoot, SYNCED_VERSION);
+  if (!existsSync(path) || readFileSync(path, "utf8").trim() !== current) return false;
+  const sync = await sh(["git", "log", "-1", "--format=%H", "--", SYNCED_VERSION], repoRoot);
+  if (sync === "") return false;
+  const since = await sh(
+    ["git", "log", "--format=%s", `${sync}..HEAD`, "--", ...TEMPLATE_SOURCES],
+    repoRoot,
+  );
+  // A release commit touches packages/*/package.json and nothing the templates teach.
+  const changes = since
+    .split("\n")
+    .filter((subject) => subject !== "" && !subject.startsWith("chore(release):"));
+  return changes.length === 0;
 }
 
 function writeVersion(repoRoot: string, dir: string, version: string): void {
@@ -236,6 +268,7 @@ export async function runRelease(options: ReleaseOptions): Promise<ReleasePlan> 
   try {
     for (const pkg of plan.packages) writeVersion(repoRoot, pkg.dir, plan.version);
     prependChangelog(repoRoot, plan);
+    if (plan.templatesCarried) writeFileSync(join(repoRoot, SYNCED_VERSION), `${plan.version}\n`);
     // The lockfile records workspace versions, so it moves with them.
     if (existsSync(join(repoRoot, "bun.lock"))) await sh(["bun", "install"], repoRoot);
     await sh(["git", "add", "-A"], repoRoot);
