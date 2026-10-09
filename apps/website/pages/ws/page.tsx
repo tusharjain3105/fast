@@ -54,8 +54,7 @@ export default function WsPage() {
       <div style={{ display: "flex", gap: "0.5rem" }}>
         <input
           type="text"
-          value={input}
-          onInput={(e: InputEvent) => (input.value = (e.target as HTMLInputElement).value)}
+          bind:value={input}
           onKeyDown={(e: KeyboardEvent) => e.key === "Enter" && sendMessage()}
           placeholder="Type a message..."
           style={{ flex: 1, padding: "0.5rem" }}

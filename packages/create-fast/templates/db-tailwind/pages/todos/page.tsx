@@ -43,7 +43,7 @@ export default function TodosPage() {
         <CardTitle>Stored in SQLite</CardTitle>
         <CardBody>
           <form onSubmit={add} className="flex gap-2">
-            <input value={draft} placeholder="What needs doing?" className={inputClass} />
+            <input bind:value={draft} placeholder="What needs doing?" className={inputClass} />
             <Button type="submit">Add</Button>
           </form>
           <p className="mt-2 text-sm text-red-500">{error}</p>

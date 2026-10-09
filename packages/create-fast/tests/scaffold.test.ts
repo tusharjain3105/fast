@@ -231,7 +231,7 @@ describe("create-fast — home page binds an input two way", () => {
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   for (const styling of ["--no-tailwind", "--tailwind"]) {
-    it(`${styling} — binds value={name} with no hand-written input handler`, async () => {
+    it(`${styling} - binds bind:value={name} with no hand-written input handler`, async () => {
       await runScaffold(tmpDir, "app", [
         styling,
         "--no-db",
@@ -240,9 +240,16 @@ describe("create-fast — home page binds an input two way", () => {
         "--no-auth",
       ]);
       const page = readFileSync(join(tmpDir, "app", "pages/page.tsx"), "utf8");
-      expect(page).toContain("value={name}");
-      expect(page).not.toContain("value={name.value}");
+      expect(page).toContain("bind:value={name}");
+      expect(page).not.toMatch(/[^:]value=\{name/);
       expect(page).not.toContain("onInput");
+    });
+
+    it(`${styling} - the todos draft binds with bind:value`, async () => {
+      await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
+      const page = readFileSync(join(tmpDir, "app", "pages/todos/page.tsx"), "utf8");
+      expect(page).toContain("bind:value={draft}");
+      expect(page).not.toMatch(/[^:]value=\{draft\}/);
     });
   }
 });
@@ -786,5 +793,12 @@ describe("create-fast — the commands it prints are runnable", () => {
     );
     expect(mentioned.length).toBeGreaterThan(0);
     for (const name of mentioned) expect(Object.keys(scripts)).toContain(name);
+  });
+
+  it("gives runnable commands in the generated source comments", async () => {
+    await runScaffold(dir, "app", FULL);
+    const seed = readFileSync(join(dir, "app", "db", "seed.ts"), "utf8");
+    const hints = [...seed.matchAll(/Run with: (.+?)(?:\s{2,}|$)/gm)].map((m) => m[1] as string);
+    expect(hints).toEqual(["bun run db:seed"]);
   });
 });

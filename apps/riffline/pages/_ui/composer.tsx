@@ -71,10 +71,7 @@ export function Composer(props: ComposerProps): Node {
           rows={3}
           data-testid="composer-input"
           placeholder={placeholder}
-          value={text}
-          onInput={(e: InputEvent) => {
-            text.value = (e.target as HTMLTextAreaElement).value;
-          }}
+          bind:value={text}
           onKeyDown={(e: KeyboardEvent) => {
             // Ctrl/Cmd+Enter posts, the convention every writing box uses.
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void submit();

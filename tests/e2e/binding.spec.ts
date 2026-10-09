@@ -1,4 +1,4 @@
-// PRD-59: two way binding and reactive reads, in a real browser against the dev
+// PRD-59: bind:value / bind:checked and reactive reads, in a real browser against the dev
 // server. Every control matrix row runs twice: on a server rendered page, and on
 // the same page reached by client navigation.
 import { expect, type Page, test } from "@playwright/test";
@@ -22,13 +22,37 @@ for (const [label, open] of [
   ["after client navigation", clientNavigated],
 ] as const) {
   test.describe(`two way binding (${label})`, () => {
-    test("text round trips; value={x.value} does not write back", async ({ page }) => {
+    test("bind:value text round trips; plain value= never writes back", async ({ page }) => {
       await open(page);
       await page.getByTestId("text").fill("typed");
       await expect(page.getByTestId("text-out")).toHaveText("typed");
 
       await page.getByTestId("one-way").fill("ignored");
       await expect(page.getByTestId("one-way-out")).toHaveText("fixed");
+
+      await expect(page.getByTestId("plain")).toHaveValue("plain");
+      await page.getByTestId("plain").fill("ignored");
+      await expect(page.getByTestId("plain-out")).toHaveText("plain");
+    });
+
+    test("a store member round trips through bind:value and bind:checked", async ({ page }) => {
+      await open(page);
+      await expect(page.getByTestId("store-handle")).toHaveValue("ada");
+      await page.getByTestId("store-handle").fill("grace");
+      await expect(page.getByTestId("store-handle-out")).toHaveText("grace");
+
+      await expect(page.getByTestId("store-done")).not.toBeChecked();
+      await page.getByTestId("store-done").check();
+      await expect(page.getByTestId("store-done-out")).toHaveText("true");
+    });
+
+    test("bind:checked on a <For> item writes the store member", async ({ page }) => {
+      await open(page);
+      await expect(page.getByTestId("todo-b")).toBeChecked();
+      await page.getByTestId("todo-a").check();
+      await expect(page.getByTestId("todos-done")).toHaveText("a,b");
+      await page.getByTestId("todo-b").uncheck();
+      await expect(page.getByTestId("todos-done")).toHaveText("a");
     });
 
     test("checkbox round trips as a boolean", async ({ page }) => {
@@ -70,7 +94,9 @@ for (const [label, open] of [
       await expect(page.getByTestId("orphan-b")).not.toBeChecked();
     });
 
-    test("value={f.name} and {...bind(f.name)} both drive validateOn blur", async ({ page }) => {
+    test("bind:value={f.name} and {...bind(f.name)} both drive validateOn blur", async ({
+      page,
+    }) => {
       await open(page);
       for (const id of ["via-value", "via-bind"]) {
         // Blur alone, no typing: only touched-on-blur can make the error appear.
@@ -95,9 +121,11 @@ for (const [label, open] of [
   });
 }
 
-test("select multiple bound to a non-array signal is an error naming value=", async ({ page }) => {
+test("select multiple bound to a non-array signal is an error naming bind:value", async ({
+  page,
+}) => {
   const response = await page.goto("/binding/bad-select");
   expect(response?.status()).toBe(500);
-  await expect(page.locator("body")).toContainText("value=");
+  await expect(page.locator("body")).toContainText("bind:value");
   await expect(page.locator("body")).toContainText("array signal");
 });

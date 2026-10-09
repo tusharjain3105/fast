@@ -14,36 +14,36 @@
   },
   {
     "category": "functional",
-    "description": "In value= and checked= position the compiler passes a writable box through unwrapped, so the runtime can tell value={name} from value={name.value}",
+    "description": "The compiler accepts bind:value= and bind:checked= on a state() signal, a form() field or a store() member, emits an accessor box for a store member, rejects any other source at compile time, and keeps plain value= one way",
     "steps": [
-      "Step 1: Write a compiler test asserting value={name} and value={name.value} now emit different output, and watch it fail since they are byte identical today",
-      "Step 2: Write tests for each shape that must pass through: a bare signal identifier, a form field member, a store member. And for each that must not: a trailing .value, a call, any expression with an operator",
-      "Step 3: Write a test asserting the rule applies in checked= and in no other attribute, so value= on a component prop is untouched",
-      "Step 4: Implement the passthrough in the JSX attribute visitor",
-      "Step 5: Reintroduce the rewrite for each shape and confirm the matching test fails"
+      "Step 1: Write a compiler test asserting plain value={name} compiles to a one way compute() again, and bind:value={name} reaches h() unwrapped under the bind:value key, and watch it fail",
+      "Step 2: Write tests for each accepted source in both bind:value and bind:checked: a bare state() identifier, a form field member, a store member and a <For> item member, asserting the store shapes emit a get/set accessor box",
+      "Step 3: Write tests that a compute() identifier, a trailing .value, a literal, a call, an operator, an untracked identifier such as props.x, an unknown bind: name, and bind: on a component or a non-form element each throw a compile error naming the file and line",
+      "Step 4: Implement the bind: visitor and the accessor box, and drop the implicit value= passthrough",
+      "Step 5: Reintroduce each bug in turn (the passthrough, a missing source, a missing rejection) and confirm the matching test fails"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "h() binds two way to a writable box, one way to a Computed, statically to a plain value, and sets touched when the box has one",
+    "description": "h() binds two way only under the bind:value and bind:checked keys, throws when that key carries no writable box, keeps plain value= one way, and sets touched when the box has one",
     "steps": [
-      "Step 1: Write a runtime test that a writable box receives writes from an input event, and watch it fail",
-      "Step 2: Write a runtime test that a Computed in the same position binds one way and does not throw",
+      "Step 1: Write a runtime test that a writable box under bind:value receives writes from an input event, and watch it fail",
+      "Step 2: Write runtime tests that a writable signal on plain value= binds one way, and that a Computed or a plain value under bind:value throws naming the attribute",
       "Step 3: Write a runtime test that a box carrying a settable touched has it set on input and on blur, which is what drives validateOn blur",
-      "Step 4: Write a Playwright spec for text and checkbox round trips against a real dev server, on a server rendered page and after client navigation",
-      "Step 5: Implement the binding in h()'s prop handling",
+      "Step 4: Write a Playwright spec for text, checkbox and store member round trips against a real dev server, on a server rendered page and after client navigation",
+      "Step 5: Implement the binding in h()'s prop handling, on the client, in server render and in hydration",
       "Step 6: Break each branch in turn and confirm its own test fails"
     ],
     "passes": true
   },
   {
     "category": "functional",
-    "description": "The control matrix: number coercion including the cleared field, array-only select multiple, and radio groups over a fixed option set",
+    "description": "The control matrix under bind:: number coercion including the cleared field, array-only select multiple, and radio groups over a fixed option set",
     "steps": [
       "Step 1: Write a Playwright spec that a number input coerces to the signal's current type, and watch it fail",
       "Step 2: Write a spec that clearing a number field writes null rather than 0, NaN, or the previous value",
-      "Step 3: Write a spec that select multiple round trips an array, and that a non-array signal raises a dev time error naming the attribute",
+      "Step 3: Write a spec that select multiple round trips an array, and that a non-array signal raises a dev time error naming bind:value",
       "Step 4: Write a spec that a radio group writes the selected option, and that a signal value matching no option leaves every radio unselected",
       "Step 5: Implement each control's read and write path",
       "Step 6: Reintroduce each coercion bug in turn and confirm the matching spec fails"
@@ -52,13 +52,13 @@
   },
   {
     "category": "non-functional",
-    "description": "The back compat count is measured rather than assumed, and the docs describe the rule that now exists",
+    "description": "Existing two way usage is migrated to bind:, the count is measured, and the docs describe the rule that now exists",
     "steps": [
-      "Step 1: Grep apps/ and docs/ for value={identifier} in its bare form and record the real count in the solution note, since value={c} gains writes under this change",
-      "Step 2: Update docs/tooling/cli-and-compiler.mdx, which currently claims the compiler wraps every expression and does not decide what is reactive. That sentence is what made this bug invisible",
-      "Step 3: Document the model in docs/reactivity/form.mdx and the events reference: pass the box for two way, .value for one way, peek() for static",
+      "Step 1: Grep apps/, docs/, packages/ and the create-fast templates for inputs that copy their value back through onInput or use the implicit value={box} form, migrate each straight copy to bind:, and record the count in the solution note",
+      "Step 2: Update docs/tooling/cli-and-compiler.mdx so it describes what the compiler treats as reactive and the bind: rule, including the compile errors",
+      "Step 3: Document the model in docs/reactivity/form.mdx, docs/reactivity/store.mdx and the events reference: bind: for two way, .value or the bare signal for one way, peek() for static",
       "Step 4: Document the forwarded-prop and destructuring holes with the compute() escape hatch, so meeting them reads as a constraint rather than a bug",
-      "Step 5: Deprecate bind() in the docs, keeping it as a thin wrapper, and delete the gap line this PRD closes from both published gap lists"
+      "Step 5: Deprecate bind() in the docs in favour of bind:value, keeping it as a thin wrapper, and make bind:value and bind:checked typecheck in user .tsx"
     ],
     "passes": true
   }

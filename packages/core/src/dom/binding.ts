@@ -1,10 +1,11 @@
 // ---------------------------------------------------------------------------
-// dom/binding.ts - two way binding for value= and checked= (PRD-59).
+// dom/binding.ts - two way binding for bind:value= and bind:checked= (PRD-59).
 //
-// What reaches h() decides the contract: a box with a settable .value binds two
-// way, a Computed binds one way through the ordinary reactive prop path, and a
-// plain value is static. When the box also has a settable touched (a form
-// field), input and blur set it, which is what blur validation runs on.
+// Only the bind: keys bind two way, and they require a box with a settable
+// .value: a state(), a form field, or the get/set box the compiler emits for a
+// store member. Plain value= and checked= stay one way. When the box also has a
+// settable touched (a form field), input and blur set it, which is what blur
+// validation runs on.
 // ---------------------------------------------------------------------------
 
 import { compute } from "../reactivity/compute";
@@ -29,13 +30,39 @@ function isSettable(obj: object, key: string): boolean {
   return false;
 }
 
-export function isWritableBox(v: unknown): v is WritableBox {
+function isWritableBox(v: unknown): v is WritableBox {
   return v !== null && typeof v === "object" && "value" in v && isSettable(v, "value");
 }
 
-export function isBindableElement(tag: string, key: string): boolean {
-  if (key === "checked") return tag === "input";
-  return key === "value" && (tag === "input" || tag === "textarea" || tag === "select");
+const BIND_KEYS: ReadonlyMap<string, { attribute: string; tags: ReadonlySet<string> }> = new Map([
+  ["bind:value", { attribute: "value", tags: new Set(["input", "textarea", "select"]) }],
+  ["bind:checked", { attribute: "checked", tags: new Set(["input"]) }],
+]);
+
+export interface BoundProp {
+  attribute: string;
+  box: WritableBox;
+}
+
+// Null for any key that is not bind:value or bind:checked. The compiler already
+// rejects bad sources; these throws catch a hand written h() call and a value the
+// compiler could not see.
+export function boundProp(tag: string, key: string, value: unknown): BoundProp | null {
+  const spec = BIND_KEYS.get(key);
+  if (spec === undefined) return null;
+  if (!spec.tags.has(tag)) throw new Error(`[fast] ${key} is not valid on <${tag}>.`);
+  if (!isWritableBox(value)) {
+    throw new Error(
+      `[fast] ${key} needs something it can write to: a state() signal, a form() field or a ` +
+        `store() member. Got ${value === null ? "null" : typeof value}${isReadOnlyReactive(value) ? " (a read only Computed)" : ""}. ` +
+        `For a one way read use ${spec.attribute}={...}.`,
+    );
+  }
+  return { attribute: spec.attribute, box: value };
+}
+
+function isReadOnlyReactive(v: unknown): boolean {
+  return v !== null && typeof v === "object" && "subscribe" in v;
 }
 
 // A static option value may still be a compiler compute() wrap; read through it.
@@ -65,7 +92,7 @@ function assertArrayForMultiple(kind: ControlKind, current: unknown): void {
   // Worded to avoid "select" followed by a word: the production build audit
   // reads that as SQL leaking into the client bundle.
   throw new Error(
-    `[fast] value= on a <select> with the multiple attribute binds only to an array signal, got ${current === null ? "null" : typeof current}. ` +
+    `[fast] bind:value on a <select> with the multiple attribute binds only to an array signal, got ${current === null ? "null" : typeof current}. ` +
       "Initialise the signal with an array, e.g. state([]).",
   );
 }

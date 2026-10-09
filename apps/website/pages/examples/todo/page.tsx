@@ -141,8 +141,7 @@ function TodoApp() {
       <For each={filtered.value} key="id">
         {(todo) => (
           <div>
-            <input type="checkbox" checked={todo.done}
-              onChange={() => todo.done = !todo.done} />
+            <input type="checkbox" bind:checked={todo.done} />
             <span>{todo.text}</span>
             <button onClick={() => {
               const idx = todos.findIndex(t => t.id === todo.id);
@@ -335,10 +334,7 @@ export default function TodoExample() {
                   >
                     <input
                       type="checkbox"
-                      checked={todo.done}
-                      onChange={() => {
-                        todo.done = !todo.done;
-                      }}
+                      bind:checked={todo.done}
                       style={{ cursor: "pointer", accentColor: "#38bdf8" }}
                     />
                     <span

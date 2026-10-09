@@ -38,7 +38,7 @@ export default function TodosPage() {
 
       <form onSubmit={add} style={{ display: "flex", gap: "0.5rem" }}>
         <input
-          value={draft}
+          bind:value={draft}
           placeholder="What needs doing?"
           style={{
             flex: 1,

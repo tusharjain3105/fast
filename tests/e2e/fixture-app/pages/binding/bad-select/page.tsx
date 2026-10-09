@@ -4,7 +4,7 @@ import { state } from "@fast/core";
 export default function BadSelect() {
   const picked = state("red");
   return (
-    <select multiple value={picked}>
+    <select multiple bind:value={picked}>
       <option value="red">Red</option>
     </select>
   );

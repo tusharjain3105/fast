@@ -1,7 +1,7 @@
 import { state } from "@fast/core";
 
 // Home page. The component runs once; only the text nodes that read `count` and
-// `name` update. `value={name}` binds the input both ways: typing writes the signal.
+// `name` update. `bind:value={name}` binds the input both ways: typing writes the signal.
 export default function Page() {
   const count = state(0);
   const name = state("World");
@@ -41,7 +41,7 @@ export default function Page() {
       </button>
 
       <input
-        value={name}
+        bind:value={name}
         placeholder="Type your name"
         style={{
           padding: "0.5rem 0.75rem",

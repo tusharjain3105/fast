@@ -52,10 +52,7 @@ export default function LoginPage() {
             name="identifier"
             autoComplete="username"
             data-testid="login-identifier"
-            value={identifier}
-            onInput={(e: InputEvent) => {
-              identifier.value = (e.target as HTMLInputElement).value;
-            }}
+            bind:value={identifier}
           />
         </div>
 
@@ -67,10 +64,7 @@ export default function LoginPage() {
             type="password"
             autoComplete="current-password"
             data-testid="login-password"
-            value={password}
-            onInput={(e: InputEvent) => {
-              password.value = (e.target as HTMLInputElement).value;
-            }}
+            bind:value={password}
           />
         </div>
 

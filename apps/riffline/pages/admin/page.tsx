@@ -77,26 +77,12 @@ export default function AdminPage() {
 
           <div className="field">
             <label htmlFor="target">Handle</label>
-            <input
-              id="target"
-              data-testid="admin-handle"
-              placeholder="alice"
-              value={handle}
-              onInput={(e: InputEvent) => {
-                handle.value = (e.target as HTMLInputElement).value;
-              }}
-            />
+            <input id="target" data-testid="admin-handle" placeholder="alice" bind:value={handle} />
           </div>
 
           <div className="field">
             <label htmlFor="role">Role</label>
-            <select
-              id="role"
-              data-testid="admin-role"
-              onChange={(e: Event) => {
-                role.value = (e.target as HTMLSelectElement).value as Role;
-              }}
-            >
+            <select bind:value={role} id="role" data-testid="admin-role">
               <option value="moderator">moderator</option>
               <option value="member">member</option>
               <option value="admin">admin</option>

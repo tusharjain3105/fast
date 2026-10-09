@@ -1,8 +1,8 @@
 import { form, state } from "@fast/core";
 
-// PRD-59: form fields read bare and bind by passing the field itself.
+// PRD-59: form fields read bare and bind two way through bind:value.
 // {userForm.name.error} is live because the compiler knows form() results are
-// reactive, and value={userForm.name} binds two way, setting touched on input
+// reactive, and bind:value={userForm.name} binds two way, setting touched on input
 // and blur so validation runs.
 export default function Page() {
   // Inside the component, not at module scope. On the server a module-scope
@@ -40,7 +40,7 @@ export default function Page() {
   return (
     <div class="space-y-4">
       <div class="grid grid-cols-2 items-center gap-4">
-        <input id="count" class="border p-1" type="number" value={count} />
+        <input id="count" class="border p-1" type="number" bind:value={count} />
         <button
           id="count-button"
           class="px-2 py-1 bg-blue-400 text-white rounded-xl"
@@ -50,19 +50,19 @@ export default function Page() {
         </button>
 
         <p>Name: {userForm.name.value}</p>
-        <input id="name" class="border p-1" value={userForm.name} />
+        <input id="name" class="border p-1" bind:value={userForm.name} />
         <p id="name-error" class="col-span-2 text-sm text-red-600">
           {userForm.name.error}
         </p>
 
         <p>Age: {userForm.age.value}</p>
-        <input id="age" class="border p-1" type="number" value={userForm.age} />
+        <input id="age" class="border p-1" type="number" bind:value={userForm.age} />
         <p id="age-error" class="col-span-2 text-sm text-red-600">
           {userForm.age.error}
         </p>
 
         <p>Role: {userForm.role.value}</p>
-        <select id="role" class="border p-1" value={userForm.role}>
+        <select id="role" class="border p-1" bind:value={userForm.role}>
           <option value="">Choose...</option>
           <option value="admin">Admin</option>
           <option value="editor">Editor</option>

@@ -54,10 +54,10 @@ export default function NewArticle() {
         onInput={(e: Event) => (author.value = (e.target as HTMLInputElement).value)}
       />
       <textarea
+        bind:value={body}
         className="flex min-h-40 w-full rounded-md border border-border bg-transparent px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-2 focus:ring-ring"
         placeholder="Write your article…"
         data-testid="body-input"
-        onInput={(e: Event) => (body.value = (e.target as HTMLTextAreaElement).value)}
       />
 
       <p className="text-sm text-red-500" data-testid="error">

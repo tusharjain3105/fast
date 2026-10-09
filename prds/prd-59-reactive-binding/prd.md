@@ -15,9 +15,16 @@ that `<input value={name} />` and `<input value={name.value} />` compile to byte
 identical output, so a writable signal can never reach `h()` and two way binding is
 not expressible at all.
 
-This PRD fixes both. It also makes `bind()` redundant rather than extending it: once
-`value={f.name}` carries `touched`, the helper has nothing left that the attribute
-does not do, so it is deprecated rather than deleted.
+This PRD fixes both. Two way binding is spelled with an explicit marker,
+`bind:value={...}` and `bind:checked={...}`, and plain `value=` stays one way. It
+also makes `bind()` redundant rather than extending it: once `bind:value={f.name}`
+carries `touched`, the helper has nothing left that the attribute does not do, so it
+is deprecated rather than deleted.
+
+**Revised 2026-10-09.** The first version of this PRD made direction implicit: a
+writable box on plain `value=` bound two way. It shipped for signals and form fields
+and was then replaced by the `bind:` marker, for two reasons recorded under "Why the
+implicit model was dropped" below.
 
 ## Background: what is actually happening
 
@@ -55,39 +62,70 @@ read, and it never sees anything else.
 
 ## The model
 
-What you pass decides the contract. Nothing else to remember.
+Two way is something you write, not something the runtime infers.
 
 | Written | Passed to `h()` | Behaviour |
 |---|---|---|
-| `value={name}` | a writable box | two way |
-| `value={name.value}` | a `Computed` | one way, reactive |
+| `bind:value={name}` | the signal, under the `bind:value` key | two way |
+| `bind:value={f.name}` | the form field, under the `bind:value` key | two way, sets `touched` |
+| `bind:value={draft.handle}` | a compiler emitted accessor box over the store member | two way |
+| `value={name}` or `value={name.value}` | a `Computed` | one way, reactive |
 | `value={name.peek()}` | a plain value | static |
 
-Direction falls out of writability rather than a separate keyword, which is why
-`bind=` is not part of this design. The one way case is already free: the compiler
-wraps `{name.value}` into a `Computed`, and a `Computed` cannot be written to.
+`bind:checked=` follows the identical rule. The marker is a JSX namespaced
+attribute; it parses in oxc and reaches `h()` as the prop key `"bind:value"`. `@value`
+was considered and rejected because it does not parse.
 
-`checked=` follows the identical rule. No exception on day one.
+A store member is usually a primitive, so it cannot be passed as itself. For
+`bind:value={draft.handle}` the compiler emits
+`{ get value() { return draft.handle }, set value(v) { draft.handle = v } }`, which
+reads through the store proxy (so it stays reactive) and writes back to the member.
+
+Anything else in `bind:` position is a compile time error naming the file and line:
+a `compute()`, a `.value` read, a literal, a call, an operator, or an identifier the
+compiler does not track such as `props.x`.
+
+### Why the implicit model was dropped
+
+1. **Store members cannot be passed as boxes.** `checked={todo.done}` hands `h()` a
+   boolean. Passing it through would freeze a working one way binding, and keeping
+   it wrapped left stores as the one source with no two way form. With an explicit
+   marker the compiler knows the author asked for a write, so it can build the
+   accessor box without changing what plain `value=` means.
+2. **The implicit form silently changed existing code.** Every `value={c}` written
+   before the change gained a write back. The measured count was ten, all redundant
+   with a hand written `onInput`, but redundant by luck rather than by design. With
+   the marker, plain `value=` keeps exactly the meaning it had before this PRD.
 
 ## Functional requirements
 
 1. The compiler treats identifiers assigned from `form()` and `query()` as reactive
    roots, grouped with `store()` so no `.value` is appended to member reads.
-2. In `value=` and `checked=` attribute position only, an expression that is a bare
-   reactive identifier, or a member expression rooted in a `form()` or `store()`
-   identifier with no trailing `.value`, is passed through unwrapped.
-3. `h()` binds two way when it receives an object with a settable `.value`, one way
-   when it receives a `Computed`, and statically otherwise.
+2. `bind:value=` (on `input`, `textarea`, `select`) and `bind:checked=` (on `input`)
+   accept three sources: a bare `state()` identifier, a member chain rooted in a
+   `form()` identifier with no trailing `.value`, and a member chain rooted in a
+   `store()` identifier or a `<For>` item. The first two pass through unwrapped; a
+   store member becomes an accessor box. Any other expression, any other `bind:`
+   name, or `bind:` on a component or another element is a compile time error that
+   names the file and line. Plain `value=` and `checked=` are always one way and
+   compile exactly as they did before this PRD.
+3. `h()` binds two way only under the `bind:value` and `bind:checked` keys the
+   compiler emits; it does not sniff writability on plain `value=`. Under a `bind:`
+   key it requires an object with a settable `.value` and throws otherwise, which
+   catches a hand written `h()` call or a value the compiler could not see.
 4. When the box also has a settable `touched`, two way binding sets it to `true` on
    input and on blur. This is what makes `bind()` redundant rather than merely
    overlapping: `validateOn: "blur"` and `"blur+change"` are driven by `touched`, and
-   a `value={f.name}` that did not set it would silently stop blur validation from
-   ever running. The box declares what it supports; the runtime looks.
+   a `bind:value={f.name}` that did not set it would silently stop blur validation
+   from ever running. The box declares what it supports; the runtime looks.
 5. Two way binding covers text inputs, textarea, `checked`, `type="number"`,
    `<select multiple>` and radio groups, per the matrix below.
-6. A `Computed` in a two way position binds one way and does not throw.
+6. A `Computed` on plain `value=` binds one way. A `Computed` under `bind:` is an
+   error, at compile time when the compiler can see it and at runtime otherwise.
 
 ### The control matrix
+
+Every row applies to `bind:value` and `bind:checked`.
 
 | Control | Rule |
 |---|---|
@@ -96,7 +134,7 @@ wraps `{name.value}` into a `Computed`, and a `Computed` cannot be written to.
 | `type="number"` | coerced to the type of the signal's current value |
 | `type="number"`, field cleared | the raw value is `""`, and **`null` is written** |
 | `<select multiple>` | binds only to an array signal; anything else is a dev time error |
-| radio group | two way over the option set; a value matching no option selects nothing |
+| radio group | `bind:checked` on each radio, two way over the option set; a value matching no option selects nothing |
 
 The empty number case deserves its reasoning recorded, because every alternative is
 worse. `Number("")` is `0`, so naive coercion types a zero into a field the user
@@ -109,10 +147,10 @@ honest about what happened, and it means a number bound signal is typed
 
 1. No runtime cost added to expressions that already wrap. Requirement 1 adds two
    strings to a compile time `Set`.
-2. No change to the output of any expression that works today, other than the
-   documented back compat item below.
-3. Hydration output stays symmetric. Both sides run the same compiler, but the SSR
-   value rendered for a passed through box must match what the client binds.
+2. No change to the output of any expression that works today. Plain `value=` and
+   `checked=` compile as they did before this PRD.
+3. Hydration output stays symmetric. Both sides run the same compiler, and the SSR
+   value rendered for a `bind:` box must match what the client binds.
 
 ## Out of scope
 
@@ -130,10 +168,12 @@ honest about what happened, and it means a number bound signal is typed
 
 ## Back compat
 
-`value={c}` is one way today and two way after this change, so existing code written
-that way silently gains writes. The docs teach `.value` everywhere, so the expected
-count is zero, but expected is not measured: task 5 greps `apps/` and `docs/` for the
-bare form and records the real number in the solution note before the change lands.
+Plain `value={c}` means what it meant before this PRD: one way. Nothing gains a
+write. Two way is opt in through `bind:`, so the migration is the other direction:
+every input that hand writes the same value back in an `onInput` (or used the
+implicit form while it shipped, or `{...bind(f)}`) is moved to `bind:` where the
+handler is a straight copy. Handlers that transform the value stay. Task 5 records
+the real count in the solution note.
 
 ## Testing plan
 
@@ -150,10 +190,11 @@ round trips an array is worth nothing unless a browser produced the event.
 1. `{userForm.name.error}` updates in a browser, on a server rendered page and after
    client navigation.
 2. `{q.loading}` updates.
-3. `<input value={name} />` writes back to `name`; `<input value={name.value} />`
-   does not.
+3. `<input bind:value={name} />` writes back to `name`; `<input value={name} />` and
+   `<input value={name.value} />` do not. `bind:checked={todo.done}` writes back to a
+   store member.
 4. Every row of the control matrix passes in a browser.
-5. `{...bind(f.name)}` and `value={f.name}` are behaviourally identical, including
-   `touched` on blur, proven by a browser test running `validateOn: "blur"` through
-   both. `bind()` is then deprecated in the docs with `value=` documented in its
-   place, and kept as a thin wrapper for one release rather than deleted.
+5. `{...bind(f.name)}` and `bind:value={f.name}` are behaviourally identical,
+   including `touched` on blur, proven by a browser test running `validateOn: "blur"`
+   through both. `bind()` is then deprecated in the docs with `bind:value` documented
+   in its place, and kept as a thin wrapper for one release rather than deleted.

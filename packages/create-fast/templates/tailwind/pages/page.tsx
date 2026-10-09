@@ -5,7 +5,7 @@ import { Card, CardBody, CardTitle } from "./_ui/card";
 import { inputClass } from "./_ui/input";
 
 // The component runs once; only the text nodes that read `count` and `name`
-// update. `value={name}` binds the input both ways: typing writes the signal.
+// update. `bind:value={name}` binds the input both ways: typing writes the signal.
 export default function Page() {
   const count = state(0);
   const name = state("World");
@@ -34,7 +34,7 @@ export default function Page() {
       <Card>
         <CardTitle>Your name</CardTitle>
         <CardBody>
-          <input value={name} placeholder="Type your name…" className={inputClass} />
+          <input bind:value={name} placeholder="Type your name…" className={inputClass} />
         </CardBody>
       </Card>
     </div>
