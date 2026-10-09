@@ -1,7 +1,7 @@
-# Runbook: test Fast v1.1.0 before it goes live
+# Runbook: test Fast v1.1.1 before it goes live
 
 A hands-on pass over what a new user gets, run on your own machine before anything is pushed or
-published. Parts 0 to 2, 4 and 5 were run end to end on 2026-10-10 against the v1.1.0
+published. Parts 0 to 2, 4, 5 and 5b were run end to end on 2026-10-10 against the v1.1.1
 release, and their expected output is what that run printed. The browser checklists in parts 3
 and 6 describe intended behaviour; some are covered by `verify:scaffold` and the e2e suites, the
 rest are first checked by you.
@@ -17,13 +17,13 @@ at the end. Anything else is a no-go: note it in the results table and stop befo
 
 ```bash
 cd ~/projects/personal/fast/fast
-git status -sb                       # "## main...origin/main [ahead 7]", nothing else listed
-git tag | tail -1                    # v1.1.0
-cat ~/.fast/releases/latest.json | head -2    # "version": "1.1.0"
+git status -sb                       # "## main...origin/main [ahead N]", nothing else listed
+git tag | tail -1                    # v1.1.1
+cat ~/.fast/releases/latest.json | head -2    # "version": "1.1.1"
 lsof -i :3000                        # nothing: every server below uses port 3000
 ```
 
-- [ ] Tree clean, on `main`, tag `v1.1.0` exists, `latest.json` says 1.1.0, port 3000 free.
+- [ ] Tree clean, on `main`, tag `v1.1.1` exists, `latest.json` says 1.1.1, port 3000 free.
 
 If another Claude session is open on this checkout, close it first. One switched branches under
 the last session and overwrote `package.json`.
@@ -32,7 +32,7 @@ the last session and overwrote `package.json`.
 
 ```bash
 bun install
-bun run test            # expect: 2064 pass, 15 skip, 0 fail
+bun run test            # expect: 2071 pass, 15 skip, 0 fail
 bun run check           # expect: exit 0. Lint warnings are known; errors are not
 bun run test:e2e        # every Playwright suite: root, blog, riffline dev, riffline production
 bun run verify:scaffold # expect last line: 184/184 checks passed
@@ -50,18 +50,20 @@ reports about 50 false failures.
 
 Outside the repo, so nothing resolves through the workspace. Run `create-fast`, the global
 binary, never `bunx create-fast`: inside the Fast repo `bunx` picks the repo's own copy, which
-writes `workspace:*` dependencies. From v1.1.1 it refuses anywhere in the repo except `apps/`.
+writes `workspace:*` dependencies. It refuses anywhere in the repo except `apps/`, and an app in
+`apps/` blocks the next release, so keep test apps in `~/fast-test` and upgrade them instead.
 
 ```bash
 bun remove -g create-fast 2>/dev/null       # a stale global copy survives bun add -g
-bun add -g file:$HOME/.fast/releases/1.1.0/create-fast-1.1.0.tgz
+bun add -g file:$HOME/.fast/releases/1.1.1/create-fast-1.1.1.tgz
 mkdir -p ~/fast-test && cd ~/fast-test
 create-fast my-app                          # answer: Tailwind yes, SQLite yes, /admin yes, git no, install yes
 ```
 
 - [ ] Prompts appear for name, styling, database, protected area, git and install.
 - [ ] Ends with "Project created!" and next steps that say `bun run db:migrate`, `db:seed`, `dev`.
-- [ ] `my-app/package.json` points `@fast/*` at `file:.../.fast/releases/1.1.0/...` tarballs.
+- [ ] `my-app/package.json` points `@fast/*` at `file:.../.fast/releases/1.1.1/...` tarballs.
+- [ ] No "templates were last synced" warning.
 
 ```bash
 cd my-app
@@ -178,7 +180,7 @@ bun run start
 - [ ] Name binding on `/` and adding a todo work.
 - [ ] `/__studio` returns 404 in production.
 - [ ] No console errors.
-- [ ] `bun run upgrade` prints "Already on Fast v1.1.0."
+- [ ] `bun run upgrade` prints "Already on Fast v1.1.1."
 
 **The smallest app**, to check the scaffolder's other end:
 
@@ -190,6 +192,35 @@ cd tiny && bun run dev
 
 - [ ] Home page renders unstyled, the counter and name binding work, and the nav has no
       `/todos` or `/admin`.
+
+## Part 5b: upgrade an older app (10 min)
+
+How an existing user moves to a new release, and how you keep a test app going from now on:
+`bun run upgrade` after every release, never delete and re-create.
+
+```bash
+bun remove -g create-fast && bun add -g file:$HOME/.fast/releases/1.1.0/create-fast-1.1.0.tgz
+cd ~/fast-test
+create-fast old-app --no-tailwind --no-db --no-auth --no-git --install
+cd old-app
+bun run build           # prints the update notice
+bun run upgrade
+bunx fast --version     # 1.1.1
+bun run dev
+```
+
+- [ ] The v1.1.0 scaffolder warns it is behind v1.1.1 and prints the command to update itself. It
+      also says its templates were synced for v1.0.1: expected for that old release.
+- [ ] `bun run build` prints "Fast v1.1.1 is available (you have v1.1.0)".
+- [ ] `bun run upgrade` ends with "Now on Fast v1.1.1." and `package.json` points at the 1.1.1
+      tarballs.
+- [ ] The app serves at http://localhost:3000 after the upgrade.
+
+Put the current scaffolder back:
+
+```bash
+bun remove -g create-fast && bun add -g file:$HOME/.fast/releases/1.1.1/create-fast-1.1.1.tgz
+```
 
 ## Part 6: the apps in the repo (10 min)
 
@@ -224,6 +255,7 @@ bun run --cwd apps/blog dev
 | 3 Development | | |
 | 4 `bind:` | | |
 | 5 Production | | |
+| 5b Upgrade | | |
 | 6 Repo apps | | |
 
 ## Part 8: go or no-go
@@ -255,10 +287,6 @@ bun remove -g create-fast
 
 ## Known, not a failure
 
-- **create-fast prints "templates were last synced for Fast v1.0.1, and this is v1.1.0".** The
-  v1.1.0 tarball was cut before the template sync commit. The templates are in fact current. A
-  v1.1.1 patch release would clear it; the root cause is that the release flow syncs after
-  packing.
 - **`/todos` server render shows a loading state, then fills in.** A component's `query()` resolves
   after hydration. Listed in the create-fast skill's known limits.
 - **TypeScript accepts `bind:value={upper}`** in part 4. Only the runtime rejects it. Recorded as a
