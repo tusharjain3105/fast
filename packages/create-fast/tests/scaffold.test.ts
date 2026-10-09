@@ -37,7 +37,7 @@ const VERSION = (
 const FIXTURE_HOME = mkdtempSync(join(tmpdir(), "fast-home-fixture-"));
 function writeRelease(home: string, version: string): Record<string, string> {
   const tarballs = Object.fromEntries(
-    ["core", "cli", "compiler"].map((pkg) => [
+    ["core", "cli", "compiler", "session", "auth", "cache", "db"].map((pkg) => [
       `@fast/${pkg}`,
       join(home, "releases", version, `fast-${pkg}-${version}.tgz`),
     ]),
@@ -686,6 +686,15 @@ describe("create-fast — outside the repo it installs from a local release", ()
     const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
     for (const name of ["@fast/core", "@fast/cli", "@fast/compiler"]) {
       expect(pkg.dependencies[name]).toBe(`file:${tarballs[name]}`);
+    }
+  });
+
+  it("overrides every @fast package to its tarball, so packed inter-package deps resolve", async () => {
+    const tarballs = writeRelease(home, VERSION);
+    await runScaffold(dir, "app", BASE, home);
+    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    for (const name of ["@fast/core", "@fast/session", "@fast/db"]) {
+      expect(pkg.overrides[name]).toBe(`file:${tarballs[name]}`);
     }
   });
 

@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 import prompts from "prompts";
 
+import { pinFastDeps } from "./manifest";
 import {
   fastHome,
   findMonorepoRoot,
@@ -180,19 +181,10 @@ try {
   const pkgPath = join(targetDir, "package.json");
   const pkg = JSON.parse(await Bun.file(pkgPath).text());
   pkg.name = projectName;
-  pkg.dependencies = pkg.dependencies ?? {};
-  for (const name of ["@fast/core", "@fast/compiler", "@fast/cli"]) {
-    const tarball = release?.tarballs[name];
-    pkg.dependencies[name] = tarball === undefined ? "workspace:*" : `file:${tarball}`;
-  }
-  delete pkg.dependencies.fast;
-  // The base template lists @fast/cli under devDependencies as "latest". Left
-  // there it is declared twice, and the "latest" copy sends the install to the
-  // registry for a package that is not published, which fails the whole install
-  // before any file is fetched. Dependencies is the copy that wins.
-  for (const name of Object.keys(pkg.devDependencies ?? {})) {
-    if (name.startsWith("@fast/")) delete pkg.devDependencies[name];
-  }
+  const pinned = pinFastDeps(pkg, release);
+  pkg.dependencies = pinned.dependencies;
+  pkg.devDependencies = pinned.devDependencies;
+  if (pinned.overrides !== undefined) pkg.overrides = pinned.overrides;
   // Scripts, because `fast` is not on PATH inside a project: every command the
   // next steps and README mention has to run as `bun run <name>`.
   pkg.scripts = {

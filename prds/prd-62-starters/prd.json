@@ -16,7 +16,7 @@
       "Step 1: Write tests for the package.json rewrite in repo and release mode, for starters and for the blank flow, including overrides for every @fast/* tarball",
       "Step 2: Extract the rewrite into manifest.ts and implement overrides"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
