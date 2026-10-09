@@ -1,10 +1,11 @@
 // Fast Studio — built-in dev dashboard, mounted same-origin at /__studio.
 //
 // This module is wired into the dev server only (see cli/src/index.ts). It closes
-// over the live route registry, log buffer, and ws-client set so every panel reads
+// over the live route registry, trace buffer, and ws-client set so every panel reads
 // real in-process state. Nothing here is reachable in a production build.
 
-import type { LogBuffer } from "./logs";
+import type { Trace, TraceBuffer } from "../../../core/src/server/trace";
+import { logEntryFromTrace } from "./logs";
 import type { StudioRoute } from "./routes";
 
 const DEFAULT_MOUNT_PATH = "/__studio";
@@ -43,8 +44,8 @@ export interface StudioContext {
   mountPath?: string;
   // Route Explorer data source (PRD-28 task 2).
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
-  // Server Logs source — snapshot + live stream (PRD-28 task 3).
-  logBuffer?: LogBuffer;
+  // Request traces — snapshot, by id, and live stream (PRD-63).
+  traceBuffer?: TraceBuffer;
   // Compile + serve a Studio UI client module (PRD-28 task 4). `assetPath` is the path
   // after the `/_client/` segment (e.g. "app.tsx").
   serveClientAsset?: (assetPath: string) => Promise<Response | undefined>;
@@ -98,14 +99,24 @@ export function createStudioHandler(
       return jsonResponse(ctx.getRoutes());
     }
 
-    // Server Logs snapshot (PRD-28 task 3).
-    if (req.method === "GET" && pathname === `${mountPath}/api/logs` && ctx.logBuffer) {
-      return jsonResponse(ctx.logBuffer.entries());
-    }
-
-    // Server Logs live stream (PRD-28 task 3).
-    if (req.method === "GET" && pathname === `${mountPath}/events` && ctx.logBuffer) {
-      return logEventStream(ctx.logBuffer);
+    // Request traces (PRD-63). Plain JSON, so the agent bridge reads what the UI reads.
+    if (req.method === "GET" && ctx.traceBuffer) {
+      const traces = ctx.traceBuffer;
+      if (pathname === `${mountPath}/api/traces`) return jsonResponse(traces.entries());
+      if (pathname.startsWith(`${mountPath}/api/traces/`)) {
+        const trace = traces.get(pathname.slice(`${mountPath}/api/traces/`.length));
+        return trace === undefined ? notFound() : jsonResponse(trace);
+      }
+      if (pathname === `${mountPath}/trace-events`) return eventStream(traces.subscribe);
+      // The Logs panel's flat view, until PRD-63 task 2 replaces the panel.
+      if (pathname === `${mountPath}/api/logs`) {
+        return jsonResponse(traces.entries().map(logEntryFromTrace));
+      }
+      if (pathname === `${mountPath}/events`) {
+        return eventStream((send) =>
+          traces.subscribe((trace: Trace) => send(logEntryFromTrace(trace))),
+        );
+      }
     }
 
     // Reactivity graph snapshot (PRD-29 task 4).
@@ -123,7 +134,7 @@ export function createStudioHandler(
       pathname === `${mountPath}/reactivity-events` &&
       ctx.subscribeReactivity
     ) {
-      return diffEventStream(ctx.subscribeReactivity);
+      return eventStream(ctx.subscribeReactivity);
     }
 
     // Database panel (PRD-30).
@@ -204,17 +215,17 @@ async function jsonResponse(data: unknown | Promise<unknown>): Promise<Response>
 }
 
 /**
- * SSE stream of live log entries. Subscribes to the buffer; each new entry is written
- * as a `data:` event. The subscription is torn down when the client disconnects.
+ * SSE stream: each value the source sends is written as a `data:` event. The
+ * subscription is torn down when the client disconnects.
  */
-function logEventStream(logBuffer: LogBuffer): Response {
+function eventStream<T>(subscribe: (listener: (value: T) => void) => () => void): Response {
   let unsubscribe: (() => void) | null = null;
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      unsubscribe = logBuffer.subscribe((entry) => {
+      unsubscribe = subscribe((value) => {
         try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(entry)}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
         } catch {
           // Controller closed (client gone) — drop the subscription.
           unsubscribe?.();
@@ -251,37 +262,6 @@ const STUDIO_IMPORT_MAP = {
     "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
   },
 };
-
-/**
- * SSE stream of reactivity-graph diffs to the Studio UI. Subscribes to the hub; each
- * batch of diffs is written as a `data:` event. Torn down on client disconnect.
- */
-// oxlint-disable-next-line typescript/no-explicit-any -- diff shape lives in core
-function diffEventStream(subscribe: (listener: (diffs: any) => void) => () => void): Response {
-  let unsubscribe: (() => void) | null = null;
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      unsubscribe = subscribe((diffs) => {
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(diffs)}\n\n`));
-        } catch {
-          unsubscribe?.();
-        }
-      });
-    },
-    cancel() {
-      unsubscribe?.();
-    },
-  });
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    },
-  });
-}
 
 /**
  * The Studio HTML shell. Boots the Studio UI (a Fast app) client-side: the import map

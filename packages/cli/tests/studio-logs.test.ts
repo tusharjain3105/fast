@@ -1,90 +1,30 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
+import {
+  annotateTrace,
+  createTraceBuffer,
+  disableTracing,
+  enableTracing,
+  runTraced,
+  type Trace,
+} from "../../core/src/server/trace";
 import { createStudioHandler } from "../src/studio";
-import { createLogBuffer, levelForStatus } from "../src/studio/logs";
+import { levelForStatus, logEntryFromTrace } from "../src/studio/logs";
 
-// ---------------------------------------------------------------------------
-// Task 3: structured server log sink
-// ---------------------------------------------------------------------------
-describe("createLogBuffer() — ring buffer", () => {
-  it("records entries, stamping an incrementing id and a timestamp", () => {
-    const buf = createLogBuffer();
-    const e = buf.record({
-      level: "info",
-      method: "GET",
-      path: "/",
-      status: 200,
-      durationMs: 12,
-      kind: "page",
-    });
-    expect(e.id).toBe(1);
-    expect(typeof e.time).toBe("number");
-    expect(buf.entries()).toHaveLength(1);
-    expect(buf.entries()[0]).toMatchObject({ path: "/", status: 200, kind: "page" });
-  });
-
-  it("bounds its size to the capacity, evicting oldest entries", () => {
-    const buf = createLogBuffer(3);
-    for (let i = 0; i < 5; i++) {
-      buf.record({
-        level: "info",
-        method: "GET",
-        path: `/${i}`,
-        status: 200,
-        durationMs: 1,
-        kind: "page",
-      });
-    }
-    const entries = buf.entries();
-    expect(entries).toHaveLength(3);
-    // Oldest two (/0, /1) evicted; newest three remain in order.
-    expect(entries.map((e) => e.path)).toEqual(["/2", "/3", "/4"]);
-  });
-
-  it("notifies subscribers of each new entry and stops after unsubscribe", () => {
-    const buf = createLogBuffer();
-    const seen: string[] = [];
-    const unsubscribe = buf.subscribe((e) => seen.push(e.path));
-    buf.record({
-      level: "info",
-      method: "GET",
-      path: "/a",
-      status: 200,
-      durationMs: 1,
-      kind: "page",
-    });
-    unsubscribe();
-    buf.record({
-      level: "info",
-      method: "GET",
-      path: "/b",
-      status: 200,
-      durationMs: 1,
-      kind: "page",
-    });
-    expect(seen).toEqual(["/a"]);
-  });
-
-  it("isolates a throwing subscriber from the rest of logging", () => {
-    const buf = createLogBuffer();
-    const seen: string[] = [];
-    buf.subscribe(() => {
-      throw new Error("boom");
-    });
-    buf.subscribe((e) => seen.push(e.path));
-    expect(() =>
-      buf.record({
-        level: "info",
-        method: "GET",
-        path: "/a",
-        status: 200,
-        durationMs: 1,
-        kind: "page",
-      }),
-    ).not.toThrow();
-    expect(seen).toEqual(["/a"]);
-  });
-});
+function trace(overrides: Partial<Trace> = {}): Trace {
+  return {
+    id: "t1",
+    startedAt: 1_700_000_000_000,
+    method: "GET",
+    path: "/x",
+    kind: "page",
+    status: 200,
+    durationMs: 4.6,
+    attrs: {},
+    spans: [],
+    ...overrides,
+  };
+}
 
 describe("levelForStatus() — status → level", () => {
   it("maps status ranges to levels", () => {
@@ -95,10 +35,14 @@ describe("levelForStatus() — status → level", () => {
   });
 });
 
-describe("createStudioHandler() — log endpoints", () => {
-  it("serves the current buffer from /api/logs", async () => {
-    const buf = createLogBuffer();
-    buf.record({
+// ---------------------------------------------------------------------------
+// PRD-63 Task 1: the Logs panel reads traces until task 2 replaces it
+// ---------------------------------------------------------------------------
+describe("logEntryFromTrace() — flat view of a trace", () => {
+  it("keeps the request line, status, rounded duration and kind", () => {
+    expect(logEntryFromTrace(trace())).toEqual({
+      id: "t1",
+      time: 1_700_000_000_000,
       level: "info",
       method: "GET",
       path: "/x",
@@ -106,34 +50,64 @@ describe("createStudioHandler() — log endpoints", () => {
       durationMs: 5,
       kind: "page",
     });
-    const handler = createStudioHandler({ enabled: true, logBuffer: buf });
-    const res = (await handler(new Request("http://localhost:3000/__studio/api/logs"))) as Response;
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body).toHaveLength(1);
-    expect(body[0].path).toBe("/x");
   });
 
-  it("streams new entries from /events as text/event-stream", async () => {
-    const buf = createLogBuffer();
-    const handler = createStudioHandler({ enabled: true, logBuffer: buf });
-    const res = (await handler(new Request("http://localhost:3000/__studio/events"))) as Response;
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/event-stream");
+  it("carries the error of a failed request", () => {
+    const entry = logEntryFromTrace(trace({ status: 500, attrs: { error: "boom" } }));
+    expect(entry).toMatchObject({ level: "error", error: "boom" });
+  });
+});
 
-    const reader = res.body!.getReader();
-    buf.record({
-      level: "info",
-      method: "GET",
-      path: "/live",
-      status: 200,
-      durationMs: 3,
-      kind: "page",
-    });
-    const { value } = await reader.read();
-    const chunk = new TextDecoder().decode(value);
-    expect(chunk).toContain("data:");
-    expect(chunk).toContain("/live");
-    await reader.cancel();
+describe("createStudioHandler() — trace endpoints", () => {
+  afterEach(() => disableTracing());
+
+  it("serves traces from /api/traces and one by id", async () => {
+    const buffer = createTraceBuffer();
+    buffer.record(trace({ id: "a" }));
+    buffer.record(trace({ id: "b", path: "/y" }));
+    const handler = createStudioHandler({ enabled: true, traceBuffer: buffer });
+
+    const list = (await handler(new Request("http://localhost/__studio/api/traces"))) as Response;
+    expect(((await list.json()) as Trace[]).map((t) => t.id)).toEqual(["a", "b"]);
+
+    const one = (await handler(new Request("http://localhost/__studio/api/traces/b"))) as Response;
+    expect(((await one.json()) as Trace).path).toBe("/y");
+
+    const missing = (await handler(
+      new Request("http://localhost/__studio/api/traces/nope"),
+    )) as Response;
+    expect(missing.status).toBe(404);
+  });
+
+  it("serves the log view from /api/logs", async () => {
+    const buffer = createTraceBuffer();
+    buffer.record(trace());
+    const handler = createStudioHandler({ enabled: true, traceBuffer: buffer });
+    const res = (await handler(new Request("http://localhost/__studio/api/logs"))) as Response;
+    expect(await res.json()).toEqual([logEntryFromTrace(trace())]);
+  });
+
+  it("streams new traces and their log view as server-sent events", async () => {
+    const buffer = createTraceBuffer();
+    enableTracing(buffer);
+    const handler = createStudioHandler({ enabled: true, traceBuffer: buffer });
+
+    for (const [path, expected] of [
+      ["/__studio/trace-events", '"spans"'],
+      ["/__studio/events", '"level"'],
+    ] as const) {
+      const res = (await handler(new Request(`http://localhost${path}`))) as Response;
+      expect(res.headers.get("content-type")).toContain("text/event-stream");
+      const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+      await runTraced({ method: "GET", path: "/live" }, async () => {
+        annotateTrace({ kind: "page" });
+        return new Response("ok");
+      });
+      const chunk = new TextDecoder().decode((await reader.read()).value);
+      expect(chunk).toContain("data:");
+      expect(chunk).toContain("/live");
+      expect(chunk).toContain(expected);
+      await reader.cancel();
+    }
   });
 });

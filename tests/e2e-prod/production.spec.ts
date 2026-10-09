@@ -144,4 +144,12 @@ test.describe("dev tools are not shipped", () => {
   test("Studio does not exist in a built app", async ({ request }) => {
     expect((await request.get("/__studio")).status()).toBe(404);
   });
+
+  // PRD-81: Studio traces are a dev tool. A built server must not record or expose them.
+  test("responses carry no trace header and the trace API does not exist", async ({ request }) => {
+    const page = await request.get("/");
+    expect(page.status()).toBe(200);
+    expect(page.headers()["x-fast-trace"]).toBeUndefined();
+    expect((await request.get("/__studio/api/traces")).status()).toBe(404);
+  });
 });
