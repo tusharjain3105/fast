@@ -787,4 +787,11 @@ describe("create-fast — the commands it prints are runnable", () => {
     expect(mentioned.length).toBeGreaterThan(0);
     for (const name of mentioned) expect(Object.keys(scripts)).toContain(name);
   });
+
+  it("gives runnable commands in the generated source comments", async () => {
+    await runScaffold(dir, "app", FULL);
+    const seed = readFileSync(join(dir, "app", "db", "seed.ts"), "utf8");
+    const hints = [...seed.matchAll(/Run with: (.+?)(?:\s{2,}|$)/gm)].map((m) => m[1] as string);
+    expect(hints).toEqual(["bun run db:seed"]);
+  });
 });
