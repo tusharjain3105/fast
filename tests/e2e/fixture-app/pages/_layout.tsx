@@ -1,5 +1,7 @@
 import { state } from "@fast/core";
 
+import "./global.css";
+
 // E2E fixture layout — mounts once and must STAY mounted across SPA navigation.
 // The stateful layout-counter proves the layout is neither re-rendered nor reset
 // when navigating between pages within the same layout group (PRD-32.5 / -36).

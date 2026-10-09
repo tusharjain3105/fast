@@ -12,7 +12,7 @@
     "prds:check": "bun run prds/check-consistency.ts && bun run prds/build-index.ts --check",
     "release": "bun run scripts/release.ts",
     "verify:scaffold": "bun run scripts/verify-scaffold.ts",
-    "lint": "oxlint --report-unused-disable-directives",
+    "lint": "oxlint --report-unused-disable-directives --ignore-pattern '.claude/**'",
     "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "check": "bun run lint && bun run format:check && tsc --noEmit && bun run prds:check",

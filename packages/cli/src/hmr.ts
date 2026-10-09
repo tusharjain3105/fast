@@ -146,10 +146,13 @@ function escapeAttribute(value: string): string {
  * An SSR style tag carrying its source path.
  *
  * Dev inlines stylesheets rather than linking them, so without the path there
- * is nothing on the page identifying which tag a changed file produced.
+ * is nothing on the page identifying which tag a changed file produced. The id
+ * is the one the client's `?import` CSS module looks up, so on hydration it
+ * adopts this tag instead of appending a second copy.
  */
 export function styleTag(href: string, css: string): string {
-  return `<style data-ssr-style data-href="${escapeAttribute(href)}">${css}</style>`;
+  const path = escapeAttribute(href);
+  return `<style id="/${path}" data-ssr-style data-href="${path}">${css}</style>`;
 }
 
 /**
