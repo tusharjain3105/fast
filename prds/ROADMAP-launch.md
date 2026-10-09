@@ -1,0 +1,178 @@
+# Roadmap: the public beta
+
+What stands between Fast today and a stranger running one command, getting a working app, and
+trusting it. This roadmap orders work that the other three roadmaps already specify; it specifies
+little new itself.
+
+## Scope decisions taken before writing this
+
+1. **Launch means a public beta.** Published to npm as `0.x`, website live, announced to early
+   adopters, with an honest gap list. Not a 1.0, and not a private alpha.
+2. **The name is researched first.** Nothing is published, registered or announced until the name
+   and npm scope are settled. Every later phase writes the name into something permanent.
+3. **Security by default ships before launch.** Strict CSP, the request boundary and production
+   preflight are launch blockers, and strict CSP by default is a launch headline, not a footnote.
+4. **Everything else on the gap list ships after launch**, in the open, against the published list.
+
+## What is true today
+
+Established on 2026-10-09 by running and reading, not by memory.
+
+| Claim | Evidence |
+|---|---|
+| The suite is green | `bun run test`: 2064 pass, 15 skip, 0 fail. Plain `bun test` also collects the Playwright specs and is not the gate |
+| 48 of 53 PRDs are complete | `prds/INDEX.md`. PRD-59 (`bind:value`) closed today, uncommitted |
+| **`create-fast` on npm belongs to someone else** | `npm view create-fast`: maintainer `wasmts`, created 2022-09-10. `bun create fast` outside this monorepo installs a stranger's package today |
+| `@fast/*` is unpublished, scope ownership unknown | `npm view @fast/core` is a 404. A 404 does not mean the scope is free |
+| "Fast" is a crowded name | Microsoft FAST, Fastify and fast.com already exist in this space |
+| No LICENSE, no root README | Root listing. Nobody can legally use an unlicensed package |
+| No CI at all | No `.github/`. Releases are local tarballs from `bun run release`; nothing outside this machine runs a test |
+| Local tags already say v1 | `v1.0.0`, `v1.0.1`, and every `package.json` reads `1.0.1`. Never published, so nothing depends on them |
+| The remote repository is not reachable from the active GitHub account | `origin` is `tusharjain3105/fast`; `gh repo view` from `tushar-tequity` cannot resolve it |
+| The website is built but its PRDs are not ticked | `apps/website/pages` has landing, docs, compare and eight examples; PRDs 40 to 44 read 0 tasks passing |
+| Security PRD numbers collide | `ROADMAP-security-by-default.md` drafts PRD-58 and PRD-59. 58 is reserved by gap closure, and 59 is the shipped binding PRD |
+
+## The critical path
+
+```
+Phase 0 name, scope, licence, repo, CI            (blocks everything public)
+   |
+Phase 1 housekeeping                              (small, parallel with 0)
+   |
+Phase 2 security by default                       (PRD-62 is the long pole)
+   |                                    PRD-55 benchmarks run beside 2 and 3
+Phase 3 freeze the surface: PRD-54, PRD-56 + PRD-60
+   |
+Phase 4 publish: PRD-57, a real install from the registry, in CI
+   |
+Phase 5 launch: website, docs, numbers, announcement
+```
+
+PRD-62 (headers and CSP) is the largest item before launch. Start it as soon as Phase 0 is through,
+and run PRD-55 alongside it, because PRD-62 touches every inline script SSR emits.
+
+---
+
+## Phase 0: the name and the safety net
+
+Nothing here is code. All of it is permanent once it is public, which is why it goes first.
+
+| Item | Done when |
+|---|---|
+| Validate the name | `/marketing name` run on "Fast" and two or three alternatives: npm, GitHub, trademark, domain and search collisions. Keep or rename, decided and recorded here |
+| Secure the npm scope | An npm org owned by you for the chosen scope, with 2FA on. `@fast` if it is genuinely free, otherwise a scope you can hold |
+| Secure the scaffolder name | `create-<name>` unclaimed on npm and reserved by publishing a placeholder. `bun create <name>` resolves to `create-<name>`, so this name *is* the install command |
+| Rename in code, if renamed | Package names, the `fast` CLI bin, docs, website, templates and `create-fast`'s update notice, done in one commit |
+| Licence | A `LICENSE` at the root and a `license` field in every `package.json`. MIT is the norm for a framework |
+| Root README | What it is, the one install command, a 20-line example, the gap list link |
+| Repository | The public home decided (personal or org account), reachable from the account that will publish, `main` pushed |
+| CI | GitHub Actions on every push: `bun run test`, `bun run check`, the Playwright suites, and every app built. The cleanup roadmap flagged its absence; a public project cannot ship without it |
+
+**Risk.** Registering a scope or a placeholder package is outward facing and close to permanent.
+Each one is confirmed before it happens, not batched.
+
+## Phase 1: housekeeping
+
+Small, independent, and each one makes the status honest.
+
+- **Commit PRD-59** and cut a release, then run `/sync-create-fast`. Scaffolds currently install
+  1.0.1, which predates `bind:`, so a fresh project's `bind:value` silently binds one way.
+- **Close or rewrite PRDs 40 to 44.** Audit each against `apps/website`, tick what exists, and fold
+  what is missing into Phase 5 rather than leaving five "Not started" rows that are not true.
+- **Renumber the security PRDs** before any folder exists: headers and CSP becomes **PRD-62**, the
+  request boundary **PRD-63**, production preflight stays **PRD-60**. Update
+  `ROADMAP-security-by-default.md` and its "Changes to the gap-closure roadmap" section.
+- **Add the two missing gaps** to `docs/README.md` and the comparison page: no security headers, no
+  CSRF protection. The gap-closure rule applies: the list is true on the way in as well as out.
+- **Record the two PRD-59 follow-ups** on the gap list or as issues: TypeScript accepts a plain value
+  under `bind:` (only the compiler rejects it), and `bind:value={f.valid}` fails at runtime rather
+  than at compile time.
+
+## Phase 2: secure by default
+
+Specified in [ROADMAP-security-by-default.md](./ROADMAP-security-by-default.md). Depends on PRD-48,
+which is done.
+
+| PRD | What | Size |
+|---|---|---|
+| PRD-62 | Headers and strict CSP, nonce or hash per render mode, with no configuration | Large |
+| PRD-63 | The request boundary: CSRF for non-JSON posts, hardened cookie defaults, no leaked error messages, body-size cap | Medium |
+
+The security roadmap's four open questions are answered before PRD-62 starts. This roadmap answers
+one of them: the apps in `apps/` migrate **during** the work, because they are the only evidence the
+defaults do not break a real application.
+
+## Phase 3: freeze the surface
+
+Publishing freezes the API. Everything that would be a breaking change afterwards happens here.
+
+| PRD | What | Size |
+|---|---|---|
+| PRD-54 | One database layer, not two functions called `createDb` | Small, breaking |
+| PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |
+| PRD-55 | Benchmark harness: update cost, hydration cost, cold start, bundle size, SSR time, recorded per commit | Medium, started in Phase 2 |
+
+PRD-55 gates launch for a reason beyond regressions: the framework is named for speed, and the
+comparison page currently says it has no numbers. A beta that leads with "fast" needs at least the
+numbers the architecture claims.
+
+## Phase 4: publish
+
+PRD-57, as specified in [ROADMAP-gap-closure.md](./ROADMAP-gap-closure.md), with these settled:
+
+- **Version.** Publish as `0.x` (proposed: `0.9.0`). The local v1 tags were never published, and a
+  `0.x` tells adopters the API may still move, which is what a beta is.
+- **The release workflow moves into CI.** `bun run release` stays the local dry run; publishing
+  happens from a tagged CI run with npm provenance, never from a laptop.
+- **The test that matters**, in CI, on every release: scaffold outside the monorepo, install from
+  the registry, type-check, dev-serve, build and start. Every `create-fast` option combination.
+
+**Risk.** The only irreversible step on this roadmap. Phases 0 to 3 are done first, and the first
+publish is a prerelease tag (`npm publish --tag beta`) so `latest` is only moved once the
+outside-the-monorepo install has passed from the registry itself.
+
+## Phase 5: launch
+
+| Item | Done when |
+|---|---|
+| Website hosting | A host that runs Bun decided, the website deployed from CI, on its own domain |
+| Docs pass | Every page in `docs/` read against the published packages, install commands using the real names |
+| Numbers | PRD-55 results on the comparison page, with method and machine stated |
+| Gap list | Current, honest, and linked from the README and the landing page |
+| Feedback path | GitHub issues and discussions open, with templates |
+| Announcement | Positioning and channels planned with `/marketing launch`. Headline candidates: fine-grained reactivity with no virtual DOM, strict CSP by default, full stack in one Bun process |
+
+## Launch gates
+
+All of these are true before the announcement, each checked rather than remembered:
+
+1. `bun create <name> app && cd app && bun install && bun run dev` works on a clean machine, from the
+   registry, with every scaffold option.
+2. A scaffolded app with no configuration serves a strict CSP and the full header set.
+3. CI is green on `main`, including every Playwright suite and every app build.
+4. No underscore export in a public barrel without a documented reason.
+5. The gap list matches reality, both directions.
+6. Benchmark numbers are published with their method.
+7. LICENSE, README and changelog exist and say the same version as npm.
+
+## After the beta, toward 1.0
+
+The rest of the gap-closure roadmap, in its dependency order:
+
+- **PRD-49** form progressive enhancement, after PRD-63.
+- **PRD-50** typed routes, params and search.
+- **PRD-51** stable hydration identity, then **PRD-52** streaming SSR and **PRD-58** hot replacement
+  for hydrated components.
+- **PRD-53** ISR on-demand invalidation.
+
+1.0 is declared when the gap list holds only the deliberate constraints (Bun only, layout reload),
+and beta users have upgraded through at least one breaking release without a migration surprise.
+
+## Open questions
+
+1. **Keep "Fast"?** Answered by Phase 0's research, not here.
+2. **Personal account or an organisation** for the repository and the npm scope? An organisation
+   survives a change of maintainer and reads as more serious to adopters.
+3. **Which licence?** MIT proposed.
+4. **Where does the website run?** It needs a Bun runtime, which rules out pure static hosting for
+   the SSE and WebSocket examples.
