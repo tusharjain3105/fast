@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   bumpVersion,
@@ -262,6 +262,66 @@ describe("releases — runRelease()", () => {
     expect(newest).not.toContain("chore(release)");
     expect(readLatestRelease(home)?.version).toBe("0.1.1");
   }, 60_000);
+
+  // v1.1.0 shipped a create-fast that called its own current templates stale,
+  // because the sync could only be committed after the release that needed it.
+  describe("carrying the template sync forward", () => {
+    const synced = (): string =>
+      join(repo, "packages", "create-fast", "templates", ".synced-version");
+
+    async function syncAt(version: string): Promise<void> {
+      mkdirSync(dirname(synced()), { recursive: true });
+      writeFileSync(synced(), `${version}\n`);
+      await git("add", ".");
+      await git("commit", "-q", "-m", `feat(create-fast): sync templates with v${version}`);
+    }
+
+    async function change(file: string, subject: string): Promise<void> {
+      mkdirSync(dirname(join(repo, file)), { recursive: true });
+      writeFileSync(join(repo, file), `${subject}\n`);
+      await git("add", ".");
+      await git("commit", "-q", "-m", subject);
+    }
+
+    it("bumps .synced-version when only create-fast changed since the sync", async () => {
+      await syncAt("0.0.1");
+      await change("packages/create-fast/index.ts", "fix(create-fast): a scaffolder fix");
+      const plan = await runRelease({ repoRoot: repo, kind: "patch", home });
+      expect(plan.templatesCarried).toBe(true);
+      expect(readFileSync(synced(), "utf8").trim()).toBe("0.0.2");
+      expect(await git("status", "--porcelain")).toBe("");
+    }, 60_000);
+
+    it("still bumps it when only tests or the release tooling changed", async () => {
+      await syncAt("0.0.1");
+      await change("packages/core/tests/x.test.ts", "test(core): a test");
+      await change("packages/cli/src/releases.ts", "fix(cli): the release itself");
+      const plan = await runRelease({ repoRoot: repo, kind: "patch", home });
+      expect(plan.templatesCarried).toBe(true);
+    }, 60_000);
+
+    it("leaves it when core, compiler, cli or docs changed since the sync", async () => {
+      await syncAt("0.0.1");
+      await change("packages/core/src/index.ts", "feat(core): a new idiom");
+      const plan = await runRelease({ repoRoot: repo, kind: "patch", home });
+      expect(plan.templatesCarried).toBe(false);
+      expect(readFileSync(synced(), "utf8").trim()).toBe("0.0.1");
+    }, 60_000);
+
+    it("leaves it when the templates were synced for an older version", async () => {
+      await syncAt("0.0.0");
+      const plan = await runRelease({ repoRoot: repo, kind: "patch", home });
+      expect(plan.templatesCarried).toBe(false);
+      expect(readFileSync(synced(), "utf8").trim()).toBe("0.0.0");
+    }, 60_000);
+
+    it("reports the carry on a dry run without writing it", async () => {
+      await syncAt("0.0.1");
+      const plan = await runRelease({ repoRoot: repo, kind: "patch", home, dryRun: true });
+      expect(plan.templatesCarried).toBe(true);
+      expect(readFileSync(synced(), "utf8").trim()).toBe("0.0.1");
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -4,8 +4,9 @@
 // exercises the name prompt by flagging every boolean option (so only the text prompt
 // for the name remains) and feeding it through stdin.
 //
-// The live `fast dev` serve check scaffolds into a REPO-LOCAL temp dir: the generated
-// app uses `workspace:*` deps for @fast/*, which only resolve inside the monorepo tree.
+// In-repo checks scaffold under apps/, the only place create-fast accepts inside the
+// repo: the generated app uses `workspace:*` deps for @fast/*, which only resolve for
+// a workspace member.
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
@@ -100,6 +101,14 @@ function linkWorkspacePackages(appDir: string): void {
   );
 }
 
+// A fresh app name under apps/. Hidden, so a run that dies before cleanup leaves
+// nothing that looks like a real app.
+function repoApp(prefix: string): { cwd: string; name: string; dir: string } {
+  const name = `.${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+  const cwd = join(REPO_ROOT, "apps");
+  return { cwd, name, dir: join(cwd, name) };
+}
+
 // ---------------------------------------------------------------------------
 // Base scaffold (no options)
 // ---------------------------------------------------------------------------
@@ -131,10 +140,10 @@ describe("create-fast — base project", () => {
   });
 
   it("wires @fast/* workspace deps and dev/build/start scripts inside the repo", async () => {
-    const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
-    await runScaffold(repoTmp, "ws-app");
-    const pkg = JSON.parse(readFileSync(join(repoTmp, "ws-app", "package.json"), "utf8"));
-    rmSync(repoTmp, { recursive: true, force: true });
+    const app = repoApp("create-fast-ws");
+    await runScaffold(app.cwd, app.name);
+    const pkg = JSON.parse(readFileSync(join(app.dir, "package.json"), "utf8"));
+    rmSync(app.dir, { recursive: true, force: true });
     expect(pkg.dependencies["@fast/core"]).toBe("workspace:*");
     expect(pkg.dependencies["@fast/compiler"]).toBe("workspace:*");
     expect(pkg.dependencies["@fast/cli"]).toBe("workspace:*");
@@ -355,16 +364,16 @@ describe("create-fast — prompts for a name when none is given", () => {
 // Live serve — fast dev responds with SSR HTML
 // ---------------------------------------------------------------------------
 describe("create-fast — fast dev serves the scaffold", () => {
-  let repoTmp: string;
+  let app: { cwd: string; name: string; dir: string };
 
   beforeEach(() => {
-    repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-serve-"));
+    app = repoApp("create-fast-serve");
   });
-  afterEach(() => rmSync(repoTmp, { recursive: true, force: true }));
+  afterEach(() => rmSync(app.dir, { recursive: true, force: true }));
 
   it("serves SSR HTML containing the counter", async () => {
-    await runScaffold(repoTmp, "serve-app");
-    const appDir = join(repoTmp, "serve-app");
+    await runScaffold(app.cwd, app.name);
+    const appDir = app.dir;
     linkWorkspacePackages(appDir);
     const port = 8791;
 
@@ -439,24 +448,24 @@ describe("create-fast — the generated manifest is installable", () => {
   });
 
   it("leaves upgrade out of a workspace app's README, where it does nothing", async () => {
-    const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
-    await runScaffold(repoTmp, "app");
-    const readme = readFileSync(join(repoTmp, "app", "README.md"), "utf8");
-    rmSync(repoTmp, { recursive: true, force: true });
+    const app = repoApp("create-fast-ws");
+    await runScaffold(app.cwd, app.name);
+    const readme = readFileSync(join(app.dir, "README.md"), "utf8");
+    rmSync(app.dir, { recursive: true, force: true });
     expect(readme).not.toContain("upgrade");
   });
 
   it("pins every @fast dependency to the workspace inside the repo", async () => {
-    const repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-ws-"));
-    await runScaffold(repoTmp, "app", [
+    const app = repoApp("create-fast-ws");
+    await runScaffold(app.cwd, app.name, [
       "--no-git",
       "--no-install",
       "--no-auth",
       "--tailwind",
       "--db",
     ]);
-    const pkg = JSON.parse(readFileSync(join(repoTmp, "app", "package.json"), "utf8"));
-    rmSync(repoTmp, { recursive: true, force: true });
+    const pkg = JSON.parse(readFileSync(join(app.dir, "package.json"), "utf8"));
+    rmSync(app.dir, { recursive: true, force: true });
     for (const [name, range] of Object.entries(pkg.dependencies ?? {})) {
       if (name.startsWith("@fast/")) expect(range).toBe("workspace:*");
     }
@@ -500,11 +509,11 @@ describe("create-fast — the scaffold type-checks", () => {
 // Live serve with every option: the guard and the database page actually work
 // ---------------------------------------------------------------------------
 describe("create-fast — fast dev serves the db and auth overlays", () => {
-  let repoTmp: string;
+  let app: { cwd: string; name: string; dir: string };
   beforeEach(() => {
-    repoTmp = mkdtempSync(join(REPO_ROOT, ".create-fast-full-"));
+    app = repoApp("create-fast-full");
   });
-  afterEach(() => rmSync(repoTmp, { recursive: true, force: true }));
+  afterEach(() => rmSync(app.dir, { recursive: true, force: true }));
 
   async function cli(appDir: string, ...args: string[]): Promise<void> {
     const proc = Bun.spawn(["bun", CLI, ...args], { cwd: appDir, stdout: "pipe", stderr: "pipe" });
@@ -512,14 +521,14 @@ describe("create-fast — fast dev serves the db and auth overlays", () => {
   }
 
   it("redirects /admin until logged in, and renders seeded todos", async () => {
-    await runScaffold(repoTmp, "full-app", [
+    await runScaffold(app.cwd, app.name, [
       "--tailwind",
       "--db",
       "--auth",
       "--no-git",
       "--no-install",
     ]);
-    const appDir = join(repoTmp, "full-app");
+    const appDir = app.dir;
     linkWorkspacePackages(appDir);
     await cli(appDir, "db:migrate");
     await cli(appDir, "db:seed");
@@ -709,6 +718,30 @@ describe("create-fast — outside the repo it installs from a local release", ()
     // Only the scaffolder notice: the templates notice depends on .synced-version,
     // which lags on purpose between a release and the next sync.
     expect(result.output).not.toContain("is behind");
+  });
+});
+
+describe("create-fast — inside the repo but outside apps/", () => {
+  // `bunx create-fast` at the repo root used to write workspace:* deps into a
+  // folder no workspace glob covers, so nothing linked and db:seed failed.
+  it("refuses, creating nothing, and says where to scaffold instead", async () => {
+    const cwd = mkdtempSync(join(REPO_ROOT, ".create-fast-root-"));
+    const result = await runScaffold(cwd, "app");
+    const created = existsSync(join(cwd, "app"));
+    rmSync(cwd, { recursive: true, force: true });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("apps/");
+    expect(result.output).toContain("outside the repo");
+    expect(created).toBe(false);
+  });
+
+  it("accepts a direct child of a workspace glob, and nothing deeper", async () => {
+    const { isWorkspaceMember } = await import("../releases");
+    expect(isWorkspaceMember(join(REPO_ROOT, "apps", "blog"), REPO_ROOT)).toBe(true);
+    expect(isWorkspaceMember(join(REPO_ROOT, "packages", "core"), REPO_ROOT)).toBe(true);
+    expect(isWorkspaceMember(join(REPO_ROOT, "sample"), REPO_ROOT)).toBe(false);
+    expect(isWorkspaceMember(join(REPO_ROOT, "apps", "blog", "nested"), REPO_ROOT)).toBe(false);
+    expect(isWorkspaceMember(join(REPO_ROOT, "docs", "x"), REPO_ROOT)).toBe(false);
   });
 });
 

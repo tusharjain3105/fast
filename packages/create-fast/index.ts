@@ -11,6 +11,7 @@ import {
   fastHome,
   findMonorepoRoot,
   isInside,
+  isWorkspaceMember,
   readLatestRelease,
   readRelease,
   type Release,
@@ -89,6 +90,15 @@ if (existsSync(targetDir)) {
 // templates and the framework it pins always match.
 const monorepoRoot = findMonorepoRoot(import.meta.dir);
 const inRepo = monorepoRoot !== null && isInside(targetDir, monorepoRoot);
+if (monorepoRoot !== null && inRepo && !isWorkspaceMember(targetDir, monorepoRoot)) {
+  console.log(
+    kleur.red(
+      `${projectName} would be inside the Fast repo but not under apps/, so @fast/* cannot link.\n` +
+        "Create it under apps/ to run the checkout, or outside the repo to install a release.\n",
+    ),
+  );
+  process.exit(1);
+}
 const release: Release | null = inRepo ? null : readRelease(home, ownVersion);
 if (!inRepo && release === null) {
   console.log(
