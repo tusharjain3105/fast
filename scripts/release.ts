@@ -29,7 +29,9 @@ try {
     resolve(import.meta.dir, "..", "packages", "create-fast", "templates", ".synced-version"),
     "utf8",
   ).trim();
-  if (synced !== plan.version) {
+  if (plan.templatesCarried) {
+    console.log(`  create-fast templates carried forward to v${plan.version}: nothing they teach changed.`);
+  } else if (synced !== plan.version) {
     console.log(
       `  create-fast templates are synced for v${synced}. Run /sync-create-fast to bring them to v${plan.version}.`,
     );
