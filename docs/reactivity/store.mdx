@@ -80,11 +80,11 @@ A form model where each field updates independently:
 ```tsx
 const draft = store({ handle: "", email: "", bio: "" });
 
-<input value={draft.handle} onInput={(e) => (draft.handle = e.target.value)} />
-<input value={draft.email} onInput={(e) => (draft.email = e.target.value)} />
+<input bind:value={draft.handle} />
+<input bind:value={draft.email} />
 ```
 
-Typing in `handle` writes one text node. The `email` input is not touched.
+Typing in `handle` writes one text node. The `email` input is not touched. A store member is usually a plain string by the time it reaches the element, so for `bind:value={draft.handle}` the compiler passes a small box whose getter reads `draft.handle` and whose setter writes it. `bind:checked={todo.done}` works the same way on a `<For>` item. Plain `value={draft.handle}` is one way.
 
 A reactive list:
 

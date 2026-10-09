@@ -1,6 +1,6 @@
 import { form, Show, state } from "@fast/core";
 
-// Demonstrates input binding: value={field} binds a form field two way and sets
+// Demonstrates input binding: bind:value={field} binds a form field two way and sets
 // touched on input and blur. Every field owns its own signal, so a keystroke in
 // one field touches only the nodes that read that field.
 export default function Page() {
@@ -45,7 +45,7 @@ export default function Page() {
             id="handle"
             className="w-full rounded border px-3 py-2"
             placeholder="at least 3 characters"
-            value={signup.handle}
+            bind:value={signup.handle}
           />
           <p
             id="handle-mirror"
@@ -70,7 +70,7 @@ export default function Page() {
             id="email"
             className="w-full rounded border px-3 py-2"
             placeholder="you@example.com"
-            value={signup.email}
+            bind:value={signup.email}
           />
           <p
             id="email-mirror"

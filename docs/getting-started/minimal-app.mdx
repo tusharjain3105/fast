@@ -12,7 +12,7 @@ export default function Page() {
   return (
     <main>
       <h1>Hello, {name.value}!</h1>
-      <input value={name.value} onInput={(e) => (name.value = e.target.value)} />
+      <input bind:value={name} />
     </main>
   );
 }
@@ -32,7 +32,8 @@ tree, or re-create any DOM.
 
 Fast's compiler wraps dynamic expressions like `{name.value}` in fine-grained reactive
 bindings for you. There are no hooks, no dependency arrays, and no manual memoization —
-reading `.value` in JSX is all it takes to make a binding reactive.
+reading `.value` in JSX is all it takes to make a binding reactive. `bind:value={name}`
+goes the other way too: typing writes the signal, with no handler.
 
 ## Add another route
 

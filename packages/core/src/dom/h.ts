@@ -1,14 +1,7 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { compute } from "../reactivity/compute";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
-import {
-  bindControl,
-  isBindableElement,
-  isWritableBox,
-  renderBoundSSR,
-  validateBinding,
-  type WritableBox,
-} from "./binding";
+import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -271,8 +264,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children") continue;
-      if (isBindableElement(tag, key) && isWritableBox(value)) {
-        const bound = renderBoundSSR(tag, key, value, props, escapeAttr);
+      const binding = boundProp(tag, key, value);
+      if (binding !== null) {
+        const bound = renderBoundSSR(tag, binding.attribute, binding.box, props, escapeAttr);
         attrStr += bound.attr;
         boundContent = bound.content ?? boundContent;
         boundSelected = bound.selected ?? boundSelected;
@@ -422,13 +416,14 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
-        if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
+        const binding = boundProp(tag, key, value);
+        if (binding !== null) {
+          binders.push((el) => bindControl(el, binding.attribute, binding.box, props));
+        } else if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
           eventBindings.push({
             eventType: normalizeEventName(key),
             handler: value as EventListener,
           });
-        } else if (isBindableElement(tag, key) && isWritableBox(value)) {
-          binders.push((el) => bindControl(el, key, value, props));
         } else if (isReactive(value)) {
           propBindings.push({
             propName: key,
@@ -487,7 +482,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   let _anchorDataActive: string | undefined;
   let _anchorPrefetch = false;
   // Bound after children exist: a <select> cannot select options it has not got yet.
-  const pendingBindings: [string, WritableBox][] = [];
+  const pendingBindings: BoundProp[] = [];
 
   if (props) {
     for (const [key, value] of Object.entries(props)) {
@@ -502,6 +497,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         continue;
       }
 
+      const binding = boundProp(tag as string, key, value);
       if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
         const eventType = normalizeEventName(key);
 
@@ -549,9 +545,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
           // All other onX props go through the delegation system.
           if (!isSSR) registerEvent(el, eventType, value as EventListener);
         }
-      } else if (isBindableElement(tag, key) && isWritableBox(value)) {
-        validateBinding(tag, key, value, props);
-        pendingBindings.push([key, value]);
+      } else if (binding !== null) {
+        validateBinding(tag, binding.attribute, binding.box, props);
+        pendingBindings.push(binding);
       } else if (isReactive(value)) {
         // Reactive prop value — apply immediately and re-apply on every signal change.
         // This covers reactive style strings, className, and generic attributes.
@@ -655,7 +651,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     appendChildNode(el, child);
   }
 
-  for (const [key, box] of pendingBindings) bindControl(el, key, box, props);
+  for (const { attribute, box } of pendingBindings) bindControl(el, attribute, box, props);
 
   return el;
 }

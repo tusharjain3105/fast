@@ -26,10 +26,6 @@ export default function BlogPage() {
     });
   });
 
-  function handleSearchInput(e: Event) {
-    searchQuery.value = (e.target as HTMLInputElement).value;
-  }
-
   function setCategoryAll() {
     activeCategory.value = "all";
   }
@@ -85,7 +81,7 @@ export default function BlogPage() {
         <input
           type="text"
           placeholder="Search posts..."
-          onInput={handleSearchInput}
+          bind:value={searchQuery}
           style={{
             width: "100%",
             maxWidth: "24rem",

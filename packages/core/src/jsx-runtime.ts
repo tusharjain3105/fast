@@ -90,8 +90,11 @@ declare global {
     // ---------------------------------------------------------------------------
     type Reactive<T> = { readonly value: T; subscribe(cb: (v: T) => void): () => void };
     type MaybeReactive<T> = T | Reactive<T>;
-    // A writable box (a signal or a form field) on value= or checked= binds two way.
-    type Bindable<T> = { value: T };
+    // What bind:value= and bind:checked= write to: a state(), a form field, or a
+    // store member. A store member is typed as its plain value because the box
+    // around it only exists after compilation, so the compiler, not the type,
+    // rejects a source it cannot write to.
+    type Bindable<T> = { value: T } | T;
 
     // ---------------------------------------------------------------------------
     // CSS property object — camelCase keys with string or numeric values.
@@ -330,7 +333,9 @@ declare global {
       alt?: MaybeReactive<string>;
       autocomplete?: MaybeReactive<string>;
       capture?: MaybeReactive<"user" | "environment">;
-      checked?: MaybeReactive<boolean> | Bindable<unknown>;
+      checked?: MaybeReactive<boolean>;
+      // A radio compares the bound value with its own value=, so any type is allowed.
+      "bind:checked"?: Bindable<unknown>;
       dirname?: MaybeReactive<string>;
       disabled?: MaybeReactive<boolean>;
       form?: MaybeReactive<string>;
@@ -378,7 +383,8 @@ declare global {
         | "url"
         | "week"
       >;
-      value?: MaybeReactive<string | number | readonly string[]> | Bindable<string | number | null>;
+      value?: MaybeReactive<string | number | readonly string[]>;
+      "bind:value"?: Bindable<string | number | null>;
       width?: MaybeReactive<number | string>;
     }
 
@@ -390,7 +396,8 @@ declare global {
       name?: MaybeReactive<string>;
       required?: MaybeReactive<boolean>;
       size?: MaybeReactive<number>;
-      value?: MaybeReactive<string | readonly string[] | number> | Bindable<unknown>;
+      value?: MaybeReactive<string | readonly string[] | number>;
+      "bind:value"?: Bindable<string | number | null | readonly string[]>;
     }
 
     interface TextareaHTMLAttributes extends HTMLAttributes {
@@ -407,7 +414,8 @@ declare global {
       required?: MaybeReactive<boolean>;
       rows?: MaybeReactive<number>;
       wrap?: MaybeReactive<"hard" | "soft" | "off">;
-      value?: MaybeReactive<string> | Bindable<string>;
+      value?: MaybeReactive<string>;
+      "bind:value"?: Bindable<string>;
     }
 
     interface FormHTMLAttributes extends HTMLAttributes {

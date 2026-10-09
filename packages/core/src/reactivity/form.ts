@@ -10,9 +10,9 @@ export interface FormField<T> {
   readonly dirty: boolean;
 }
 
-/** @deprecated Pass the field itself: `value={f.name}`. */
+/** @deprecated Bind the field itself: `bind:value={f.name}`. */
 export interface BindProps<T> {
-  value: FormField<T>;
+  "bind:value": FormField<T>;
 }
 
 // Internal per-field state container.
@@ -473,9 +473,9 @@ function extractValues(output: Record<string, unknown>): Record<string, unknown>
   return result;
 }
 
-// bind(field) spreads value={field}, which h() binds two way and which sets
+// bind(field) spreads bind:value={field}, which h() binds two way and which sets
 // touched on input and blur. Kept one release so existing spreads keep working.
-/** @deprecated Write `value={field}` instead of `{...bind(field)}`. */
+/** @deprecated Write `bind:value={field}` instead of `{...bind(field)}`. */
 export function bind<T>(field: FormField<T>): BindProps<T> {
-  return { value: field };
+  return { "bind:value": field };
 }

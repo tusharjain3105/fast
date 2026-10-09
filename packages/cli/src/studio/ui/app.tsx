@@ -244,29 +244,19 @@ function LogsPanel(): Node {
         Server Logs <span className="conn-dot" title="live" />
       </h1>
       <div className="filters">
-        <select
-          onChange={(ev: Event) => (fLevel.value = (ev.target as HTMLSelectElement).value as never)}
-        >
+        <select bind:value={fLevel}>
           <option value="all">All levels</option>
           <option value="info">info</option>
           <option value="warn">warn</option>
           <option value="error">error</option>
         </select>
-        <select
-          onChange={(ev: Event) =>
-            (fStatus.value = (ev.target as HTMLSelectElement).value as never)
-          }
-        >
+        <select bind:value={fStatus}>
           <option value="all">All status</option>
           <option value="2xx">2xx</option>
           <option value="4xx">4xx</option>
           <option value="5xx">5xx</option>
         </select>
-        <input
-          type="text"
-          placeholder="path prefix…"
-          onInput={(ev: Event) => (fPath.value = (ev.target as HTMLInputElement).value)}
-        />
+        <input bind:value={fPath} type="text" placeholder="path prefix…" />
       </div>
       <table className="tbl">
         <thead>
@@ -379,20 +369,12 @@ function PlaygroundPanel(): Node {
     <section className="panel">
       <h1>API Playground</h1>
       <div className="pg-row">
-        <select
-          className="pg-method"
-          onChange={(ev: Event) => (method.value = (ev.target as HTMLSelectElement).value)}
-        >
+        <select bind:value={method} className="pg-method">
           <For each={["GET", "POST", "PUT", "PATCH", "DELETE"]}>
             {(m: string) => (<option value={m}>{m}</option>) as Node}
           </For>
         </select>
-        <input
-          className="pg-path mono"
-          type="text"
-          value={path}
-          onInput={(ev: Event) => (path.value = (ev.target as HTMLInputElement).value)}
-        />
+        <input className="pg-path mono" type="text" bind:value={path} />
         <button className="btn" onClick={() => void send()}>
           Send
         </button>
@@ -414,17 +396,9 @@ function PlaygroundPanel(): Node {
       </div>
 
       <label className="pg-label">Headers (one per line, Key: Value)</label>
-      <textarea
-        className="mono"
-        rows={3}
-        onInput={(ev: Event) => (headersText.value = (ev.target as HTMLTextAreaElement).value)}
-      />
+      <textarea bind:value={headersText} className="mono" rows={3} />
       <label className="pg-label">Body (JSON)</label>
-      <textarea
-        className="mono"
-        rows={4}
-        onInput={(ev: Event) => (bodyText.value = (ev.target as HTMLTextAreaElement).value)}
-      />
+      <textarea bind:value={bodyText} className="mono" rows={4} />
 
       <label className="pg-label">curl</label>
       <pre className="snippet">{curlSnippet}</pre>
@@ -869,24 +843,13 @@ function DatabasePanel(): Node {
 
           <div className="db-section">
             <h2>Query runner</h2>
-            <textarea
-              className="mono"
-              rows={3}
-              onInput={(ev: Event) => (sql.value = (ev.target as HTMLTextAreaElement).value)}
-            >
-              SELECT 1
-            </textarea>
+            <textarea bind:value={sql} className="mono" rows={3} />
             <div className="db-actions">
               <button className="btn" onClick={() => void runSql()}>
                 Run
               </button>
               <label className="db-danger">
-                <input
-                  type="checkbox"
-                  onChange={(ev: Event) =>
-                    (dangerousWrite.value = (ev.target as HTMLInputElement).checked)
-                  }
-                />
+                <input type="checkbox" bind:checked={dangerousWrite} />
                 dangerous write
               </label>
             </div>

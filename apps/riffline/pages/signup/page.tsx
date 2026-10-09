@@ -52,26 +52,12 @@ export default function SignupPage() {
             Handle ({MIN_HANDLE_LENGTH}-{MAX_HANDLE_LENGTH} characters, letters, digits and
             underscores)
           </label>
-          <input
-            id="handle"
-            data-testid="signup-handle"
-            value={handle}
-            onInput={(e: InputEvent) => {
-              handle.value = (e.target as HTMLInputElement).value;
-            }}
-          />
+          <input id="handle" data-testid="signup-handle" bind:value={handle} />
         </div>
 
         <div className="field">
           <label htmlFor="displayName">Display name</label>
-          <input
-            id="displayName"
-            data-testid="signup-name"
-            value={displayName}
-            onInput={(e: InputEvent) => {
-              displayName.value = (e.target as HTMLInputElement).value;
-            }}
-          />
+          <input id="displayName" data-testid="signup-name" bind:value={displayName} />
         </div>
 
         <div className="field">
@@ -81,10 +67,7 @@ export default function SignupPage() {
             type="email"
             autoComplete="email"
             data-testid="signup-email"
-            value={email}
-            onInput={(e: InputEvent) => {
-              email.value = (e.target as HTMLInputElement).value;
-            }}
+            bind:value={email}
           />
         </div>
 
@@ -95,10 +78,7 @@ export default function SignupPage() {
             type="password"
             autoComplete="new-password"
             data-testid="signup-password"
-            value={password}
-            onInput={(e: InputEvent) => {
-              password.value = (e.target as HTMLInputElement).value;
-            }}
+            bind:value={password}
           />
         </div>
 

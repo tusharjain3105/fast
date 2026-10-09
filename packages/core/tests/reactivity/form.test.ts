@@ -646,14 +646,14 @@ describe("form() — reset()", () => {
 // Task 5: bind() - deprecated thin wrapper over value={field} (PRD-59)
 // ---------------------------------------------------------------------------
 describe("bind() - deprecated field binding helper", () => {
-  it("spreads the field itself as value, so h() binds it two way", () => {
+  it("spreads the field itself under bind:value, so h() binds it two way", () => {
     const f = form({ fields: { name: { value: "alice" } } });
     const props = bind(f.name);
-    expect(props.value).toBe(f.name);
+    expect(props["bind:value"]).toBe(f.name);
   });
 
-  it("carries nothing but value, so it cannot drift from value={field}", () => {
+  it("carries nothing but bind:value, so it cannot drift from bind:value={field}", () => {
     const f = form({ fields: { name: { value: "" } } });
-    expect(Object.keys(bind(f.name))).toEqual(["value"]);
+    expect(Object.keys(bind(f.name))).toEqual(["bind:value"]);
   });
 });
