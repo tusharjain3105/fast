@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.1 (2026-10-09)
+
+- Merge branch 'fix/release-message'
+- fix(release): say when the template sync was carried forward, instead of asking for one
+- Merge branch 'fix/scaffold-in-repo'
+- docs(prd): a pre-launch test runbook
+- feat(cli): a release carries the template sync forward when nothing changed
+- fix(create-fast): refuse a folder inside the repo that no workspace covers
+- Merge branch 'sync-create-fast-v1.1.0'
+- feat(create-fast): sync templates with v1.1.0
+
 ## v1.1.0 (2026-10-09)
 
 - Merge branch 'feat/bind-directive'
