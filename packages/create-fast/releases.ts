@@ -71,6 +71,19 @@ export function isInside(target: string, root: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/");
 }
 
+/** Whether `target` is a package the root's `workspaces` globs cover, so workspace:* links. */
+export function isWorkspaceMember(target: string, root: string): boolean {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+    workspaces?: unknown;
+  };
+  const globs = Array.isArray(pkg.workspaces) ? pkg.workspaces : [];
+  return globs.some((glob) => {
+    if (typeof glob !== "string") return false;
+    if (glob.endsWith("/*")) return dirname(target) === join(root, glob.slice(0, -2));
+    return target === join(root, glob);
+  });
+}
+
 export function staleNotice(own: string, latest: Release | null): string | null {
   if (latest === null || compareVersions(latest.version, own) <= 0) return null;
   const tarball = latest.tarballs["create-fast"];
