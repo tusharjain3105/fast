@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**49 of 54 PRDs complete**, 269 of 286 tasks ticked.
+**49 of 55 PRDs complete**, 269 of 291 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (5)
+## Open (6)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,6 +29,7 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Fast Website — Documentation Page | Not started |
 | 43 | [examples](./prd-43-examples/) | Fast Website — Interactive Examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Fast Website — React Comparison Page | Not started |
+| 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | Not started |
 
 ## Complete (49)
 
