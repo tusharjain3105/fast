@@ -7,7 +7,7 @@
       "Step 2: Add apps/starters/* to root workspaces",
       "Step 3: Implement starter listing and source resolution in create-fast"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

@@ -6,7 +6,10 @@
   "files": [
     "index.ts",
     "releases.ts",
-    "templates"
+    "starters.ts",
+    "manifest.ts",
+    "templates",
+    "starters"
   ],
   "type": "module",
   "main": "index.ts",
