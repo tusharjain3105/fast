@@ -24,7 +24,7 @@ Read every solution note and docs page in that list. For each change, decide:
 
 | Kind of change | Template action |
 |---|---|
-| New idiom replacing an old one (e.g. `value={name}` over `onInput`) | Rewrite the templates to the new idiom |
+| New idiom replacing an old one (e.g. `bind:value={name}` over `onInput`) | Rewrite the templates to the new idiom |
 | API deprecated | Remove every use from the templates (`grep -rn <symbol> packages/create-fast/templates`) |
 | New feature a starter should show | Propose it. A new prompt, flag, page or dependency is a product decision: ask the user first, with options |
 | Internal change, no user-facing shape | Nothing |
@@ -69,7 +69,8 @@ These are framework gaps at the time of writing. Check whether each still holds
 before working around it again.
 
 - A writable signal passed through a component prop arrives read-only, so
-  two-way binding goes on the native element: `<input value={name} className={inputClass} />`.
+  two-way binding goes on the native element: `<input bind:value={name} className={inputClass} />`.
+  The compiler rejects `bind:` on a component.
 - The SSR pipeline only awaits module-level `query()` exports, so a component's
   query renders its loading state on the server and fills in after hydration.
 - A page hydrates in the browser, so it must not render from `Fast.server`
