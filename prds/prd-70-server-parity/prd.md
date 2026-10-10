@@ -2,7 +2,7 @@
 
 **Type:** feature (plan for PRD-70 to PRD-73)
 **Services:** `@fast/core`, `@fast/cli`, `@fast/session`, `@fast/auth`, `@fast/cache`, docs
-**Approved:** pending
+**Approved:** 2026-10-10, all review decisions as proposed ("let's go")
 **Updated:** 2026-10-10, from review comments (see Review log)
 
 ## Overview
@@ -31,6 +31,7 @@ Comments from review and what changed in this plan:
 | `ctx.locals`, `requestId`, `ip` and the like should be built in, e.g. a request identifier and request timeline metrics | Built in, no setup: every request gets an id and an automatic timeline (routing, each middleware, loader, handler or render, db, cache, rpc), surfaced as a log line, `Server-Timing`, a Studio waterfall and per-route metrics. FR7, block 11. Pending approval | Block 11, FR7 |
 | Why is an Express `req`/`res` layer out of scope? Won't it block third-party middleware? | Yes, it would. Proposed: an opt-in `fromExpress(mw)` wrapper (PRD-75) so Express and Connect middleware run in `_middleware.ts` or a `use` list, paying the shim cost only on routes that use one. Pending approval | Roadmap, Out of scope |
 | Add request encryption to target gRPC users | All three meanings: mutual TLS, encrypted payloads, protobuf. gRPC users get `.proto` services over the Connect protocol (Connect, gRPC-Web, and native gRPC on an HTTP/2 listener). PRD-76, last in the series. Pending approval | Roadmap |
+| All these things should not be forced | Principle 8: every built-in can be switched off in `fast.config.ts`; every protocol and security extra is opt-in. Approved with all other decisions as proposed | Principle 8 |
 | Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
 
 ## Code style principles
@@ -59,6 +60,15 @@ Fast keeps what already makes it different and closes the rest:
    `securityHeaders()` are middleware factories from `@fast/core/server`.
 7. **The server is a value too.** `createApp()` returns `{ fetch, listen,
    stop }` so tests and embedding need no CLI.
+8. **Nothing is forced.** Two kinds of feature:
+   - *Defaults you can switch off* in `fast.config.ts`: request id, timeline,
+     log line, security headers, compression, ETag, crash protection's process
+     handlers, the dev `Server-Timing` header.
+   - *Opt-in, absent until you use them*: schemas and `route()`, `/__fast/metrics`
+     in production, `Server-Timing` in production, CORS, rate limiting,
+     `fromExpress`, gRPC services, protobuf, mutual TLS, payload encryption,
+     the native gRPC listener.
+   A plain `export async function GET()` with no config keeps working.
 
 ## Side by side
 

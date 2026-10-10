@@ -2,7 +2,7 @@
 
 **Type:** feature
 **Services:** `@fast/core`, `@fast/cli`, `@fast/compiler`, `create-fast`, apps, docs
-**Approved:** 2026-10-10 (shape, in chat); details pending
+**Approved:** 2026-10-10 (all decisions as proposed)
 
 ## Overview
 
