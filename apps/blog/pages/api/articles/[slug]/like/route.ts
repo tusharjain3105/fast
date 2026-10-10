@@ -1,4 +1,5 @@
-// POST /api/articles/:slug/like - increment the like counter. Drafts are 404 except to their author.
+// POST /api/articles/:slug/like - increment the like counter.
+// Drafts are 404 except to their author.
 import db from "../../../../../db";
 import { findVisibleArticle } from "../../../../../lib/articles.server";
 import { session } from "../../../../../session";
