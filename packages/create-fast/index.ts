@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
+import { initRepo } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
   fastHome,
@@ -335,7 +336,7 @@ try {
   else await scaffoldStarter(start);
 
   if (useGit) {
-    await Bun.spawn(["git", "init"], { cwd: targetDir, stdout: "ignore", stderr: "ignore" }).exited;
+    await initRepo(targetDir);
   }
   if (doInstall) {
     console.log(kleur.dim("Installing dependencies...\n"));
