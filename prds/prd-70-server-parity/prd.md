@@ -25,6 +25,9 @@ Comments from review and what changed in this plan:
 | Keep a file-based option | The URL comes from the file path by default; `export const path` overrides it | Block 1, PRD-74 |
 | Only `_layout` is a reasonable special file; keep `_middleware.ts` | Special files are `_layout` and `_middleware` only. 404 and error pages are `_layout` exports, not new files | Principle 5, blocks 4 and 5 |
 | Routing change first | PRD-74 lands before the rest of 69, 68 and this series | Roadmap |
+| Why always `Ctx<path>`? | TypeScript cannot see a file's path, so the string carries it. Proposed: a generated route map makes the string a checked key (a typo or a stale path after a rename is a type error), and plain `Ctx` works when params are not needed. Pending approval | Principle 3, Type safety |
+| Is everything type safe? | No. Proposed table of what is typed today and the target, below. Pending approval | Type safety |
+| Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
 
 ## Code style principles
 
@@ -37,9 +40,11 @@ Fast keeps what already makes it different and closes the rest:
 2. **Web standards in, Web standards out.** Handlers take a context built on
    `Request` and return a `Response` or a plain value. No `res.send` mutation
    (Express) and no `set.status` side channel (Elysia).
-3. **One context object, typed from the path.** `params` types come from the
-   file path or the `path` export; `body`, `query` types come from a schema
-   when one is given.
+3. **One context object, typed from the path.** `fast dev` and `fast build`
+   generate a route map from the file paths and `path` exports. `Ctx<"/users/[id]">`
+   only accepts a path in that map, so a typo or a renamed file is a type error.
+   `body` and `query` types come from a schema when one is given, and are
+   `unknown` (never `any`) when not.
 4. **Throw to fail.** `throw error(404, "Not found")` anywhere in the request
    path, rendered by one error convention.
 5. **Two special files, no more.** `_layout` (UI shell, plus `NotFound` and
@@ -238,19 +243,39 @@ export default compose(
 // Elysia
 app.ws("/chat", { message(ws, msg) { ws.publish("room", msg); } });
 
-// Fast today: pages/chat/ws.ts with open/message/close;
-// no way to reject an upgrade, no server-wide publish
+// Elysia also has: message schemas, an upgrade hook, typed ws.data, a typed
+// Eden client. Fast today has none of these.
 
-// Fast proposed: a socket export on the route file (PRD-74)
-export const socket = {
-  async upgrade({ session }: Ctx<"/chat">) {
-    if ((await session.get()) === null) throw error(401);
+// Fast today: pages/chat/ws.ts exports open/message/close; ws adds
+// join/leave/broadcast/broadcastAll over Bun pub/sub, 30s heartbeat, a throwing
+// handler drops the connection not the server. Messages are untyped strings,
+// an upgrade cannot be refused, and handlers cannot publish (riffline keeps a
+// Set of sockets to work around it).
+
+// Fast proposed: a socket export on the route file (PRD-74), schemas both ways
+// pages/chat.tsx  ->  GET /chat is the page, an Upgrade on /chat is the socket
+export const socket = defineSocket({
+  receive: z.object({ text: z.string().max(500) }),          // client -> server
+  send: z.object({ from: z.string(), text: z.string() }),    // server -> client
+  async upgrade({ session }) {
+    const user = await session.get();
+    if (user === null) throw error(401);
+    return { user };                                          // becomes ws.data, typed
   },
-  message(ws, data) { ws.publish("room:1", data); },
-};
-// from any handler:
-import { publish } from "@fast/core/server";
-publish("room:1", { type: "message", text });
+  open(ws) { ws.join("lobby"); },
+  message(ws, msg) {                                          // msg: { text: string }
+    ws.broadcastAll("lobby", { from: ws.data.user.name, text: msg.text }); // checked against send
+  },
+});
+
+// Any handler, loader or rpc can publish (no socket in hand needed):
+publish("lobby", { from: "system", text: "Deploy finished" });
+
+// Browser: typed by the route map, reactive, reconnects with backoff
+const chat = socket("/chat");          // types come from pages/chat.tsx's socket export
+chat.status;                           // state: "connecting" | "open" | "closed"
+chat.last;                             // state: last { from, text } received
+chat.send({ text: "hi" });             // type error if the shape is wrong
 ```
 
 ### 9. Testing and embedding
@@ -282,6 +307,24 @@ const res = await app.fetch(new Request("http://localhost/api/users/1"));
 // fast.config.ts
 export default { server: { openapi: { path: "/__fast/openapi.json" } } };
 ```
+
+## Type safety
+
+What is typed today and the target. "Generated" means the route map from
+principle 3.
+
+| Surface | Today | Target | PRD |
+|---|---|---|---|
+| Route params | `Record<string, string>`; catch-all type says `slug: string[]`, runtime gives a string | from the route map, checked path string | 74 |
+| `loader` data into the page | n/a | `PageProps<typeof loader>` infers it | 74 |
+| Request body | `any` | schema type, else `unknown` | 70, 71 |
+| Query | `Record<string, string>`, repeats lost | schema type, else `Record<string, string \| string[]>` | 70, 71 |
+| Handler return to a browser `fetch` | untyped | typed via route map when called with `api("/users/[id]").get()` (decision 8) | 71 |
+| `rpc()` server functions | typed end to end | kept | - |
+| `ctx.locals` from middleware | n/a | declared once with interface merging (`declare module "@fast/core/server" { interface Locals { user: User \| null } }`); `use` lists add their own types per export | 70, 71 |
+| WebSocket messages and `ws.data` | untyped strings | schemas both ways, `upgrade` return types `ws.data` | 74 |
+| `<a href>` and `navigate()` | strings | checked against the route map | 73 |
+| Env vars (`process.env`) | strings | out of scope | - |
 
 ## Feature matrix
 

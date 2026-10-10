@@ -64,8 +64,17 @@ and capability fail at startup naming both files, as today. Typed params
 follow the override.
 
 **FR3 `socket` export.** Replaces `ws.ts`. A route file may serve a page,
-methods and a socket on one URL. `upgrade(ctx)` may throw `error(401)` to
-refuse.
+methods and a socket on one URL. `defineSocket({ receive, send, upgrade, open,
+message, close })`: `receive` and `send` are optional Standard Schemas that type
+and validate messages both ways; `upgrade(ctx)` may throw `error(401)` to
+refuse, and its return value becomes the typed `ws.data`. `publish(topic, data)`
+works from any handler, loader or rpc. The browser gets `socket(path)`, typed
+from the route map, with reactive `status` and `last`, and reconnect with
+backoff (see PRD-70 block 8).
+
+**FR6 Route map types.** `fast dev` and `fast build` generate a route map from
+file paths and `path` exports. `Ctx<P>`, `LoaderArgs<P>` and `socket(P)` accept
+only paths in the map; params are typed from it, catch-alls as `string[]`.
 
 **FR4 No `page`/`route` aliases.** Only `index` adds no segment. A file named
 `page.tsx` or `route.ts` serves `/…/page` and `/…/route`, and dev prints a
