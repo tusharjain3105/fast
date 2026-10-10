@@ -30,6 +30,7 @@ Comments from review and what changed in this plan:
 | Is it crash proof? Error handlers and process hooks must be optional, a feature like Express's | No: a stray rejection or a throw in a timer kills the server (probe below). Proposed FR6: the server survives every app error with no setup; `onError` and `ErrorPage` stay optional. Pending approval | Block 5, FR6 |
 | `ctx.locals`, `requestId`, `ip` and the like should be built in, e.g. a request identifier and request timeline metrics | Built in, no setup: every request gets an id and an automatic timeline (routing, each middleware, loader, handler or render, db, cache, rpc), surfaced as a log line, `Server-Timing`, a Studio waterfall and per-route metrics. FR7, block 11. Pending approval | Block 11, FR7 |
 | Why is an Express `req`/`res` layer out of scope? Won't it block third-party middleware? | Yes, it would. Proposed: an opt-in `fromExpress(mw)` wrapper (PRD-75) so Express and Connect middleware run in `_middleware.ts` or a `use` list, paying the shim cost only on routes that use one. Pending approval | Roadmap, Out of scope |
+| Add request encryption to target gRPC users | All three meanings: mutual TLS, encrypted payloads, protobuf. gRPC users get `.proto` services over the Connect protocol (Connect, gRPC-Web, and native gRPC on an HTTP/2 listener). PRD-76, last in the series. Pending approval | Roadmap |
 | Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
 
 ## Code style principles
@@ -413,6 +414,10 @@ principle 3.
 | Server config file | code | code | studio only | `fast.config.ts` `server` | 73 |
 | SSE | manual | generator | `sse()` | kept | - |
 | Server functions | no | no | `rpc()` | kept | - |
+| gRPC / Connect services from `.proto` | grpc-js, separate server | community plugin | no | `defineService`, all three protocols | 76 |
+| Protobuf bodies | lib | lib | no | `proto(Type)` schema | 76 |
+| Mutual TLS, `ctx.peer` | `https` options | Bun TLS options | no | config plus `requirePeer()` | 76 |
+| Encrypted payloads (JWE) | lib | lib | no | opt-in per route or folder, key rotation | 76 |
 
 ## Functional requirements (this PRD: request and response)
 
@@ -501,6 +506,7 @@ repeated). Catch-all params use their own name, not `slug`.
 | 6 | 72 | Production middleware and defaults, `public/`, graceful shutdown, worker supervision |
 | 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
 | 8 | 75 | `fromExpress(mw)`: run Express and Connect middleware, with a tested compatibility list |
+| 9 | 76 | gRPC services over Connect (Connect, gRPC-Web, native gRPC on HTTP/2), protobuf, mutual TLS, encrypted payloads |
 
 ### PRD-75 sketch: Express middleware
 
@@ -531,6 +537,75 @@ export default compose(
 - Not supported: anything that needs the Express `app` object (`app.set`,
   `req.app`), Express `Router` trees, and view engines.
 - Precedent: h3 (Nuxt, Nitro) ships `fromNodeMiddleware()` for the same job.
+
+### PRD-76 sketch: gRPC services, mutual TLS, encrypted payloads
+
+```ts
+// orders.proto -> `fast proto` generates gen/orders_pb.ts (protobuf-es)
+
+// pages/rpc/orders.ts  (served at /orders.v1.OrderService/<Method>)
+import { OrderService } from "../../gen/orders_pb";
+
+export const service = defineService(OrderService, {
+  async createOrder(req, { peer, requestId }) {      // req typed from the .proto
+    return { id: await insertOrder(req) };
+  },
+  async *watchOrders(req) {                          // server streaming
+    yield* orderEvents(req.customerId);
+  },
+});
+// Callers: grpcurl, any gRPC stub (Go, Java, Python), @connectrpc clients,
+// and browsers through Connect-Web. No proxy such as Envoy needed.
+
+// Protobuf on ordinary routes too, negotiated by content type
+export const POST = route(
+  { body: proto(CreateOrder), response: proto(Order) },   // JSON still accepted
+  async ({ body }) => createOrder(body),
+);
+
+// fast.config.ts: mutual TLS and payload encryption
+export default {
+  server: {
+    tls: { cert: "server.pem", key: "server.key" },
+    clientCerts: { ca: "ca.pem", require: true },          // mTLS
+    grpc: { port: 50051 },                                 // native gRPC listener
+    encryption: { keys: env.PAYLOAD_KEYS },                // key ring, rotated by kid
+  },
+};
+
+// handlers see who called
+export async function POST({ peer }: Ctx<"/orders">) {
+  if (peer.subject !== "CN=billing") throw error(403);
+}
+// or for a folder: _middleware.ts -> requirePeer("CN=billing")
+```
+
+- **Protocols.** Connect and gRPC-Web run on Fast's existing server, which
+  speaks HTTP/1.1. Native gRPC needs HTTP/2 with trailers, which `Bun.serve`
+  cannot serve, so `fast start` opens a second listener on Bun's
+  `node:http2`; the same handlers back both. Probe on 2026-10-10: Bun 1.4.2
+  served h2c and delivered a `grpc-status` trailer. Unary and server streaming
+  work on every protocol; client and bidirectional streaming need HTTP/2.
+- **Protobuf.** Generated types from `.proto` with protobuf-es. `proto(Type)`
+  is a schema like zod's, so ordinary routes get binary bodies by content type
+  (`application/proto`), with JSON still accepted.
+- **Mutual TLS.** Client certificates checked against a CA, on both listeners.
+  `ctx.peer` carries subject, issuer, fingerprint and whether it was
+  verified; `requirePeer()` restricts a folder. Task 1 confirms `Bun.serve`
+  exposes the peer certificate; if it does not, TLS terminates on `node:https`.
+- **Encrypted payloads.** JWE, so clients in any language interoperate.
+  Service-to-service uses a shared key (`dir` + `A256GCM`) from a key ring with
+  rotation by `kid`. Browsers encrypt to the server's public key
+  (`ECDH-ES+A256KW`) and get responses encrypted back, since a browser cannot
+  hold a shared secret. Opt-in per route or folder. Logs, the timeline and
+  Studio never record decrypted bodies.
+- **Built-ins carry over.** Request id travels as gRPC metadata, the timeline
+  records each call, errors map to gRPC status codes, and FR6 crash safety
+  applies.
+- **Tests.** The Connect conformance suite (connectrpc/conformance) on all
+  three protocols; e2e calls from grpcurl, a grpc-js client and Connect-Web in
+  a browser; mTLS accept and reject cases; JWE round trips, wrong key, key
+  rotation; bench shows no change for routes not using these features.
 
 68 comes before the parity work so the benchmark exists to catch slowdowns as
 features land.
