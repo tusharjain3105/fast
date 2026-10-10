@@ -108,7 +108,7 @@ describe("scanRoutes - classification by export", () => {
 
   it("keeps dynamic and catch-all segment mapping unchanged", async () => {
     expect(await routeFor("/posts/:id")).toBeDefined();
-    expect(await routeFor("/docs/*")).toBeDefined();
+    expect(await routeFor("/docs/*slug")).toBeDefined();
   });
 
   it("does not mistake a config export for a handler", async () => {

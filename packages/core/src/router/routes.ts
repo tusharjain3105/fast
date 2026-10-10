@@ -1,5 +1,6 @@
 import type { FastComponent } from "../dom/h";
 import type { GuardFn } from "./guards";
+import { matchPath } from "./match-path";
 
 export type RenderMode = "static" | "isr" | "ppr" | "ssr";
 
@@ -14,8 +15,8 @@ export type ExtractParams<T extends string> = string extends T
     ? { [K in Param]: string } & ExtractParams<Rest>
     : T extends `${string}:${infer Param}`
       ? { [K in Param]: string }
-      : T extends `${string}*`
-        ? { slug: string[] }
+      : T extends `${string}*${infer Name}`
+        ? { [K in Name extends "" ? "slug" : Name]: string[] }
         : Record<string, never>;
 
 export interface RouteConfig<P extends string = string> {
@@ -47,7 +48,8 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | 
  */
 export interface RouteHandlerContext {
   request: Request;
-  params: Record<string, string>;
+  // A catch-all param is an array of its decoded segments.
+  params: Record<string, string | string[]>;
   query: Record<string, string>;
   // oxlint-disable-next-line typescript/no-explicit-any -- request body is handler-defined
   body?: any;
@@ -105,9 +107,9 @@ function compileRoutePath(path: string): { regex: RegExp; paramNames: string[] }
   });
 
   // Handle wildcards/catch-alls
-  regexStr = regexStr.replace(/\*/g, () => {
-    paramNames.push("slug"); // Default array param implicitly returned as "slug"
-    return "(.*)";
+  regexStr = regexStr.replace(/\*([A-Za-z0-9_]*)/g, (_, name: string) => {
+    paramNames.push(name || "slug");
+    return "(.+)";
   });
 
   // Exact matching, tolerating one optional trailing slash. "/drafts" and
@@ -153,27 +155,10 @@ export interface RouteMatchResult<P extends string = string> {
  */
 export function matchRoute(pathname: string): RouteMatchResult | null {
   for (const route of _routes) {
-    const match = pathname.match(route._regex);
-    if (match) {
-      const params: Record<string, string | string[]> = {};
-
-      for (let i = 0; i < route._paramNames.length; i++) {
-        const paramName = route._paramNames[i];
-        const matchValue = match[i + 1] || "";
-
-        // Automatically split multiple slash-separated values for wildcards.
-        // In scanner.ts `[...foo]` will be compiled to `*` and parameter name `foo`.
-        if (paramName.includes("slug") && matchValue.includes("/")) {
-          params[paramName] = matchValue.split("/").filter(Boolean);
-        } else {
-          params[paramName] = matchValue;
-        }
-      }
-
-      // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
-      return { route: route as any, params: params as any };
-    }
+    const params = matchPath(route.path, pathname);
+    if (params === null) continue;
+    // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
+    return { route: route as any, params: params as any };
   }
-
   return null;
 }

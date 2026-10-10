@@ -7,6 +7,6 @@ describe("convertSegment() - path segments", () => {
     expect(convertSegment("about")).toBe("about");
     expect(convertSegment("index")).toBe("");
     expect(convertSegment("[id]")).toBe(":id");
-    expect(convertSegment("[...slug]")).toBe("*");
+    expect(convertSegment("[...slug]")).toBe("*slug");
   });
 });

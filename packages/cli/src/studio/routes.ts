@@ -48,13 +48,13 @@ const METHOD_ORDER: readonly HttpMethod[] = [
 ];
 
 /**
- * Extract param names from a router path. `:id` → "id", a trailing `*` catch-all → "slug".
+ * Extract param names from a router path. `:id` → "id", a trailing `*name` catch-all gives name, a bare `*` gives slug.
  */
 export function paramNamesFromPath(path: string): string[] {
   const names: string[] = [];
   for (const segment of path.split("/")) {
     if (segment.startsWith(":")) names.push(segment.slice(1));
-    else if (segment === "*") names.push("slug");
+    else if (segment.startsWith("*")) names.push(segment.slice(1) || "slug");
   }
   return names;
 }

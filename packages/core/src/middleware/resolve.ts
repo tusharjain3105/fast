@@ -30,7 +30,7 @@ function covers(prefix: string, pathname: string): boolean {
     // [id] never match their own parent. Covering the parent path is expressed
     // by placing a middleware there instead.
     if (index >= actual.length) return false;
-    if (segment === "*") return true;
+    if (segment?.startsWith("*") === true) return true;
     if (segment?.startsWith(":") === true) continue;
     if (!Object.is(segment, actual[index])) return false;
   }

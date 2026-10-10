@@ -13,6 +13,7 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    "node_modules/@fast/core/src/assets.d.ts"
+    "node_modules/@fast/core/src/assets.d.ts",
+    ".fast/routes.d.ts"
   ]
 }

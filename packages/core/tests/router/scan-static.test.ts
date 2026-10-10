@@ -103,7 +103,7 @@ describe("scanRoutes() - static export analysis", () => {
     write(ORDER, "docs/intro.tsx", PAGE);
     const paths = (await scanRoutes(ORDER)).map((r) => r.path);
     expect(paths.indexOf("/users/new")).toBeLessThan(paths.indexOf("/users/:id"));
-    expect(paths.indexOf("/docs/intro")).toBeLessThan(paths.indexOf("/docs/*"));
+    expect(paths.indexOf("/docs/intro")).toBeLessThan(paths.indexOf("/docs/*slug"));
   });
 });
 

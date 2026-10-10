@@ -11,6 +11,11 @@ export const title = "…";           // document title for the page
 export async function GET(ctx: RouteHandlerContext) {}
 export async function POST(ctx: RouteHandlerContext) {}
 // PUT, PATCH, DELETE, HEAD, OPTIONS likewise
+
+export const path = "/u/:id";      // optional: serve this file at another URL
+
+import type { Ctx, LoaderArgs } from "@fast/core";
+export async function GET({ params }: Ctx<"/users/[id]">) {}   // params.id: string
 ```
 
 ```ts
@@ -30,6 +35,10 @@ Discrimination order:
 | Otherwise | `html` |
 
 A method with no matching export returns `405` with an `Allow` header listing what the file does export.
+
+`export const path` must be a string literal starting with `/`, built from plain segments, `:name` params and one trailing `*name` catch-all. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
+
+`fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override. `Ctx<"...">` and `LoaderArgs<"...">` accept only keys in that map, and type `params` from it: `[id]` and `:id` are strings, `[...rest]` and `*rest` are `string[]`. Plain `Ctx`, or no annotation at all, keeps working.
 
 ## Why
 
@@ -71,6 +80,17 @@ import { getRequestType } from "@fast/core/server";
 export async function GET({ request }: RouteHandlerContext) {
   if (getRequestType(request) === "nav") return json(partial);
   return json(full);
+}
+```
+
+Give an old URL to a file without moving it:
+
+```tsx
+// pages/legacy-profile.tsx serves /u/:id
+export const path = "/u/:id";
+
+export async function GET({ params }: Ctx<"/u/:id">) {
+  return findUser(params.id);
 }
 ```
 

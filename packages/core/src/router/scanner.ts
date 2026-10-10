@@ -120,13 +120,17 @@ const ROUTE_EXPORT_NAMES = new Set<string>(["default", "loader", "socket", ...HT
 
 export interface RouteFileInfo {
   filePath: string;
-  /** URL pattern: `/users/:id`, `/docs/*`. */
+  /** URL pattern: `/users/:id`, `/docs/*rest`. */
   routePath: string;
+  /** Route map key: the file-style path (/users/[id]) or the path override. */
+  id: string;
   exports: RouteExports;
 }
 
 export interface ScannedRouteEntry {
   path: string;
+  /** Route map key: the file-style path (/users/[id]) or the path override. */
+  id: string;
   /** The page file when there is one, else the first contributor. */
   filePath: string;
   /** Every file contributing to this path, for error messages and the manifest. */
@@ -188,10 +192,12 @@ function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
     const methods: Partial<Record<HttpMethod, string>> = {};
     for (const method of HTTP_METHODS) if (names.has(method)) methods[method] = info.filePath;
 
-    const existing = byPath.get(info.routePath);
+    const shape = shapeOf(info.routePath);
+    const existing = byPath.get(shape);
     if (existing === undefined) {
-      byPath.set(info.routePath, {
+      byPath.set(shape, {
         path: info.routePath,
+        id: info.id,
         filePath: info.filePath,
         filePaths: [info.filePath],
         hasPage,
@@ -201,6 +207,12 @@ function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
         navigation: hasPage ? info.exports.literals.navigation : undefined,
       });
       continue;
+    }
+    if (existing.path !== info.routePath) {
+      throw new RouteTableError(
+        `${existing.filePath} and ${info.filePath} both serve ${shape}, but name its parameters ` +
+          `differently (${existing.path} and ${info.routePath}). Use the same names.`,
+      );
     }
 
     // Several files may serve one path only while their capabilities are disjoint.
@@ -229,6 +241,7 @@ function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
     if (hasLoader) existing.hasLoader = true;
     if (hasPage) {
       existing.hasPage = true;
+      existing.id = info.id;
       // The page module is the one the client bundle needs.
       existing.filePath = info.filePath;
       existing.navigation = info.exports.literals.navigation;
@@ -236,6 +249,52 @@ function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
   }
 
   return [...byPath.values()].sort((a, b) => compareRouteSpecificity(a.path, b.path));
+}
+
+const STATIC_SEGMENT = /^[A-Za-z0-9._~-]+$/;
+const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Checks an `export const path` value and returns it. Throws naming the file. */
+export function validatePathOverride(value: string, filePath: string): string {
+  function fail(reason: string): never {
+    throw new RouteTableError(
+      `${filePath} exports path = ${JSON.stringify(value)}, which ${reason}.`,
+    );
+  }
+  if (!value.startsWith("/")) fail("must start with /");
+  if (value === "/") return value;
+  if (value.endsWith("/")) fail("must not end with /");
+  const segments = value.slice(1).split("/");
+  const names = new Set<string>();
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i];
+    if (segment === "") fail("has an empty segment");
+    if (!segment.startsWith(":") && !segment.startsWith("*")) {
+      if (!STATIC_SEGMENT.test(segment)) {
+        fail(`has ${segment}, which is neither a plain segment nor :name or *name`);
+      }
+      continue;
+    }
+    if (segment.startsWith("*") && i !== segments.length - 1)
+      fail("has a * segment before the end");
+    const name = segment === "*" ? "slug" : segment.slice(1);
+    if (!PARAM_NAME.test(name)) fail(`has an invalid parameter name in ${segment}`);
+    if (names.has(name)) fail(`names the parameter ${name} twice`);
+    names.add(name);
+  }
+  return value;
+}
+
+function routeIdFor(dir: string, filePath: string): string {
+  const parts = relative(dir, filePath).split(sep);
+  const file = (parts.pop() ?? "").replace(/\.(tsx|ts|jsx|js)$/, "");
+  if (convertSegment(file) !== "") parts.push(file);
+  return `/${parts.join("/")}`;
+}
+
+/** Two patterns that match the same URLs share a shape, whatever their params are called. */
+function shapeOf(routePath: string): string {
+  return routePath.replace(/:[^/]+/g, ":").replace(/\*[^/]*$/, "*");
 }
 
 /**
@@ -298,11 +357,29 @@ export function createRouteIndex(dir: string): RouteIndex {
 
     const converted = convertSegment(name.replace(/\.(tsx|ts|jsx|js)$/, ""));
     const prefix = routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1));
-    byFile.set(filePath, {
-      filePath,
-      routePath: `${prefix}${converted ? `/${converted}` : ""}` || "/",
-      exports,
-    });
+    let routePath = `${prefix}${converted ? `/${converted}` : ""}` || "/";
+    let id = routeIdFor(dir, filePath);
+    if (exports.names.includes("path")) {
+      const override = exports.literals.path;
+      if (override === undefined) {
+        broken.set(
+          filePath,
+          new RouteTableError(
+            `${filePath} exports path, but not as a string literal. Fast reads it without ` +
+              `running the file, so write it as export const path = "/u/:id".`,
+          ),
+        );
+        return;
+      }
+      try {
+        routePath = validatePathOverride(override, filePath);
+      } catch (error) {
+        broken.set(filePath, error as RouteTableError);
+        return;
+      }
+      id = override;
+    }
+    byFile.set(filePath, { filePath, routePath, id, exports });
   }
 
   function walk(currentDir: string): void {

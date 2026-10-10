@@ -1,5 +1,13 @@
 // Server entry point — import from "@fast/core/server"
 
+/**
+ * Request-scoped values middleware hands to handlers and loaders. Empty until an
+ * app (or PRD-70) extends it with interface merging.
+ */
+export interface Locals {}
+
+export type { Ctx, LoaderArgs } from "./router/route-types";
+
 export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
 export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from "./db";

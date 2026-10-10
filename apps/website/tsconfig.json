@@ -11,5 +11,5 @@
       "@fast/core/*": ["../../packages/core/src/*"]
     }
   },
-  "include": ["pages/**/*.tsx", "pages/**/*.ts"]
+  "include": ["pages/**/*.tsx", "pages/**/*.ts", ".fast/routes.d.ts"]
 }

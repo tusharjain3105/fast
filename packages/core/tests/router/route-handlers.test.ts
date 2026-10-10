@@ -40,7 +40,7 @@ describe("scanRouteHandlers() — file-based route.ts discovery", () => {
     expect(paths.has("/")).toBe(true);
     expect(paths.has("/users")).toBe(true);
     expect(paths.has("/users/:id")).toBe(true);
-    expect(paths.has("/posts/*")).toBe(true);
+    expect(paths.has("/posts/*slug")).toBe(true);
   });
 
   it("extracts each exported HTTP method as its own handler entry", async () => {

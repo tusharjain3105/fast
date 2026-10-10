@@ -4,6 +4,17 @@
 // on subpaths: database helpers on @fast/core/server (which already exports
 // column/createDb/table), the Elysia adapter on @fast/core/elysia. Re-exporting
 // ./db here pulled bun:sqlite into every browser bundle of the barrel.
+
+/**
+ * Every route the app serves, keyed by its file-style path (`/users/[id]`) or
+ * its `path` override. `fast dev` and `fast build` augment it from
+ * `.fast/routes.d.ts`; while it is empty, any path string is accepted.
+ */
+export interface RouteMap {}
+
+export type { Ctx, LoaderArgs, ParamsOf, RoutePath } from "./router/route-types";
+export { matchPath, type RouteParams } from "./router/match-path";
+
 export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
 export type {

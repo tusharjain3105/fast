@@ -16,7 +16,7 @@
       "Step 1: Write tests for literal validation, override routing, conflicts naming both files, and param types",
       "Step 2: Implement it in the scanner and the build manifest"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

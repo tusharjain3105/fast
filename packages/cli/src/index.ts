@@ -14,6 +14,7 @@ import {
   scanMiddleware,
 } from "../../core/src/middleware/scan";
 import type { MiddlewareEntry } from "../../core/src/middleware/types";
+import { matchPath } from "../../core/src/router/match-path";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import {
@@ -343,26 +344,6 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
 // Resolve the SQLite file path the project's db/index.ts is configured with, so
 // `db:migrate`/`db:rollback` target the SAME database the app and Studio read. Falls
 // back to <projectRoot>/db.sqlite when there is no db/index.ts.
-// Match a route pattern (/api/articles/:slug, /docs/*) against a pathname, returning
-// the extracted params or null. Used to dispatch file-based route.ts handlers.
-function matchRoutePattern(pattern: string, pathname: string): Record<string, string> | null {
-  const pSegs = pattern.split("/").filter(Boolean);
-  const uSegs = pathname.split("/").filter(Boolean);
-  const params: Record<string, string> = {};
-  for (let i = 0; i < pSegs.length; i++) {
-    const seg = pSegs[i];
-    if (seg === "*" || seg.startsWith("*")) {
-      params.slug = uSegs.slice(i).join("/");
-      return params;
-    }
-    const u = uSegs[i];
-    if (u === undefined) return null;
-    if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(u);
-    else if (seg !== u) return null;
-  }
-  return uSegs.length === pSegs.length ? params : null;
-}
-
 async function resolveDbPath(projectRoot: string): Promise<string> {
   const { join } = await import("node:path");
   const { existsSync } = await import("node:fs");
@@ -448,7 +429,7 @@ switch (command) {
               "@fast/compiler/*": ["../../packages/compiler/src/*"],
             },
           },
-          include: ["pages/**/*.tsx", "pages/**/*.ts"],
+          include: ["pages/**/*.tsx", "pages/**/*.ts", ".fast/routes.d.ts"],
         },
         null,
         2,
@@ -690,6 +671,7 @@ export default function Page() {
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
       | undefined;
+    const { writeRouteMap } = await import("./route-map");
     // Dev parses pages/ once and then re-reads one changed file at a time. A
     // conflict or a parse error at boot stops the server naming the files.
     const routeIndex = isDev ? createRouteIndex(pagesDir) : null;
@@ -700,6 +682,7 @@ export default function Page() {
         console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
         process.exit(1);
       }
+      writeRouteMap(projectPath, routeIndex.files());
     }
     let devGeneration = 0;
 
@@ -1382,14 +1365,13 @@ ${ERROR_OVERLAY_SCRIPT}`
             });
 
             const method = req.method.toUpperCase();
-            const entry = table.find((e) => matchRoutePattern(e.path, url.pathname) !== null);
+            const entry = table.find((e) => matchPath(e.path, url.pathname) !== null);
 
             if (entry) {
-              const params = matchRoutePattern(entry.path, url.pathname) ?? {};
+              const params = matchPath(entry.path, url.pathname) ?? {};
               const handlerFile = entry.methods[method as keyof typeof entry.methods];
               const hasPage =
-                entry.hasPage ||
-                routes.some((r) => matchRoutePattern(r.path, url.pathname) !== null);
+                entry.hasPage || routes.some((r) => matchPath(r.path, url.pathname) !== null);
 
               // Only GET is ambiguous: there is no HTML rendering path for the
               // other methods, so they always belong to the handler.
@@ -1411,7 +1393,7 @@ ${ERROR_OVERLAY_SCRIPT}`
                     }
                     const result = await (
                       handler as import("../../core/src/router/routes").RouteHandler["handler"]
-                    )({ request: req, params, query, body });
+                    )({ request: req, params, query, body, locals: {} });
                     const res =
                       result instanceof Response
                         ? result
@@ -2597,6 +2579,7 @@ ${prodCssLinks}    <style>
           if (message.kind !== "css") {
             devGeneration += 1;
             routeIndex?.update(join(pagesDir, filename));
+            if (routeIndex !== null) writeRouteMap(projectPath, routeIndex.files());
             try {
               routes = pageRoutesFrom(routeIndex?.entries() ?? []);
             } catch (e) {
@@ -2638,6 +2621,9 @@ ${prodCssLinks}    <style>
 
     // Discover routes
     const scannedRoutes = await scanRoutes(pagesDir);
+    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { writeRouteMap } = await import("./route-map");
+    writeRouteMap(projectPath, createRouteIndex(pagesDir).files());
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({ path: entry.path, filePath: entry.filePath }));

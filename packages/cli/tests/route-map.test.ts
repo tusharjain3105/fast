@@ -1,0 +1,106 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { createRouteIndex } from "../../core/src/router/scanner";
+import { renderRouteMap, writeRouteMap } from "../src/route-map";
+import { fixtureDir, typecheck, writeFixture } from "./helpers/typecheck";
+
+// PRD-74 FR6: Ctx<P> and LoaderArgs<P> accept only mapped paths and type params from them.
+
+const TYPES = fixtureDir("route-map-types");
+const OPEN = fixtureDir("route-map-open");
+
+afterAll(() => {
+  rmSync(TYPES, { recursive: true, force: true });
+  rmSync(OPEN, { recursive: true, force: true });
+});
+
+describe("renderRouteMap() - generated declarations", () => {
+  it("lists every route id, sorted, and imports socket types relative to the output", () => {
+    const out = renderRouteMap(
+      [
+        {
+          filePath: "/app/pages/users/[id].tsx",
+          routePath: "/users/:id",
+          id: "/users/[id]",
+          exports: { names: ["default"], literals: {}, hasStarExport: false },
+        },
+        {
+          filePath: "/app/pages/chat.tsx",
+          routePath: "/chat",
+          id: "/chat",
+          exports: { names: ["socket"], literals: {}, hasStarExport: false },
+        },
+      ],
+      "/app/.fast/routes.d.ts",
+    );
+    expect(out).toContain('declare module "@fast/core"');
+    expect(out).toContain('"/chat": { socket: typeof import("../pages/chat").socket };');
+    expect(out).toContain('"/users/[id]": { socket: never };');
+    expect(out.indexOf('"/chat"')).toBeLessThan(out.indexOf('"/users/[id]"'));
+  });
+});
+
+describe("route map types - Ctx and LoaderArgs", () => {
+  it("accepts mapped paths, types params from them, and rejects unknown paths", () => {
+    writeFixture(TYPES, {
+      "pages/users/[id].ts": `import type { Ctx } from "@fast/core";
+export function GET({ params }: Ctx<"/users/[id]">): string {
+  const id: string = params.id;
+  return id;
+}
+`,
+      "pages/files/[...rest].ts": `import type { Ctx } from "@fast/core";
+export function GET({ params }: Ctx<"/files/[...rest]">): string[] {
+  const rest: string[] = params.rest;
+  return rest;
+}
+`,
+      "pages/legacy.ts": `import type { LoaderArgs } from "@fast/core";
+export const path = "/u/:handle";
+export async function loader({ params }: LoaderArgs<"/u/:handle">): Promise<string> {
+  return params.handle;
+}
+export default function Legacy(): null {
+  return null;
+}
+`,
+      "pages/plain.ts": `import type { Ctx } from "@fast/core";
+export async function GET(): Promise<{ ok: boolean }> {
+  return { ok: true };
+}
+export function POST(ctx: Ctx): unknown {
+  return ctx.params;
+}
+`,
+      "pages/wrong.ts": `import type { Ctx } from "@fast/core";
+// @ts-expect-error "/nope" is not a route in the map
+export function GET(ctx: Ctx<"/nope">): unknown {
+  return ctx;
+}
+export function POST({ params }: Ctx<"/users/[id]">): number {
+  // @ts-expect-error params.id is a string
+  return params.id;
+}
+`,
+    });
+    writeRouteMap(TYPES, createRouteIndex(join(TYPES, "pages")).files());
+    const result = typecheck(TYPES);
+    expect(result.output).toBe("");
+    expect(result.exitCode).toBe(0);
+  }, 60_000);
+
+  it("accepts any path while no route map has been generated", () => {
+    writeFixture(OPEN, {
+      "pages/any.ts": `import type { Ctx } from "@fast/core";
+export function GET({ params }: Ctx<"/whatever/[id]">): string {
+  return params.id;
+}
+`,
+    });
+    const result = typecheck(OPEN);
+    expect(result.output).toBe("");
+    expect(result.exitCode).toBe(0);
+  }, 60_000);
+});
