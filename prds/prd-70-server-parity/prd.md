@@ -28,6 +28,7 @@ Comments from review and what changed in this plan:
 | Why always `Ctx<path>`? | TypeScript cannot see a file's path, so the string carries it. Proposed: a generated route map makes the string a checked key (a typo or a stale path after a rename is a type error), and plain `Ctx` works when params are not needed. Pending approval | Principle 3, Type safety |
 | Is everything type safe? | No. Proposed table of what is typed today and the target, below. Pending approval | Type safety |
 | Is it crash proof? Error handlers and process hooks must be optional, a feature like Express's | No: a stray rejection or a throw in a timer kills the server (probe below). Proposed FR6: the server survives every app error with no setup; `onError` and `ErrorPage` stay optional. Pending approval | Block 5, FR6 |
+| `ctx.locals`, `requestId`, `ip` and the like should be built in, e.g. a request identifier and request timeline metrics | Built in, no setup: every request gets an id and an automatic timeline (routing, each middleware, loader, handler or render, db, cache, rpc), surfaced as a log line, `Server-Timing`, a Studio waterfall and per-route metrics. FR7, block 11. Pending approval | Block 11, FR7 |
 | Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
 
 ## Code style principles
@@ -321,6 +322,38 @@ const res = await app.fetch(new Request("http://localhost/api/users/1"));
 export default { server: { openapi: { path: "/__fast/openapi.json" } } };
 ```
 
+### 11. Request ID and timeline
+
+```ts
+// Express: assembled from packages
+app.use(requestId());                         // express-request-id
+app.use(morgan("combined"));                  // access log, total time only
+app.use(responseTime());                      // one number, no phases
+// metrics: prom-client plus a middleware per route; timeline: OpenTelemetry setup
+
+// Elysia: plugins
+app.use(serverTiming()).use(opentelemetry({ ... }));
+
+// Fast today: Studio's dev log has method, path, status and total time. No
+// request id, no phases, nothing in production.
+
+// Fast proposed: nothing to install or write. Every request already has:
+export async function GET({ requestId, timeline, ip }: Ctx<"/orders/[id]">) {
+  // requestId: from x-request-id (or traceparent) when trusted, otherwise generated
+  // The timeline already holds routing, each _middleware, loader, this handler,
+  // every @fast/db query, @fast/cache hit or miss, and rpc call, with durations.
+  const quote = await timeline.span("stripe.quote", () => stripe.quote(...)); // optional extra span
+  return json(quote);
+}
+
+// What comes out, with no code:
+// 1. Response headers:  x-request-id: 01J9Z...   Server-Timing: mw;dur=1.2, loader;dur=8.4, db;dur=6.1, render;dur=3.0
+// 2. One log line:       {"id":"01J9Z...","method":"GET","route":"/orders/[id]","status":200,"ms":14.2,"phases":{...}}
+// 3. Studio (dev):       a waterfall per request, filterable by route, status, id
+// 4. /__fast/metrics:    per-route counts, error rate, p50/p95/p99, in-flight (Prometheus text)
+// 5. Error pages and 500 JSON carry the id: "Reference 01J9Z..." for support tickets
+```
+
 ## Type safety
 
 What is typed today and the target. "Generated" means the route map from
@@ -364,7 +397,10 @@ principle 3.
 | Compression | lib | plugin | no | default for text types | 72 |
 | ETag / 304 | yes | partial | hashed assets only | default for GET | 72 |
 | `public/` static dir, full MIME | yes | plugin | no, 4 MIME types | yes | 72 |
-| Request logging | morgan | plugin | no | built in, JSON in production | 72 |
+| Request id | lib | plugin | no | built in, echoed, on errors and logs | 70 |
+| Request timeline (phases, db, cache, rpc) | OpenTelemetry setup | plugins | dev total time only | built in, `Server-Timing`, Studio waterfall | 70 |
+| Per-route metrics | prom-client | plugin | no | `/__fast/metrics`, token in production | 70 |
+| Request logging | morgan | plugin | dev only | built in, JSON in production | 70 |
 | WebSocket auth on upgrade | lib | yes | no | `socket.upgrade` (PRD-74) | 74 |
 | Server-wide publish | lib | yes | no | `publish()` | 72 |
 | Graceful shutdown | manual | yes | no | SIGTERM drains, closes sockets | 72 |
@@ -417,6 +453,27 @@ and server up; async throw 500 and up; page render throw 500 and up; stream
 throw drops that response and server up; un-awaited rejection kills the
 server; throw in a `setTimeout` kills the server. These six become the tests.
 
+**FR7 Request identity and timeline, built in.** No setup, no import:
+- **Identity.** Every request gets `ctx.requestId`: the incoming `x-request-id`
+  or W3C `traceparent` trace id when `trustProxy` is on, otherwise a generated
+  sortable id. It is echoed as `x-request-id`, attached to every log line and
+  error from that request (including FR6's out-of-request errors started by
+  it), and shown on error pages and in 500 JSON.
+- **Timeline.** `ctx.timeline` records phases automatically: routing, each
+  `_middleware` (by file), `loader`, handler or page render, serialization,
+  first byte, end of stream. `@fast/db` queries, `@fast/cache` reads and
+  writes (hit or miss), and `rpc` calls add spans themselves.
+  `timeline.span(name, fn)` adds one by hand; it is optional.
+- **Outputs.** A structured log line per request (pretty in dev, JSON in
+  production). A `Server-Timing` header (on in dev; in production only when
+  `server.timing` is set, since it reveals internals). Studio shows a waterfall
+  per request. `/__fast/metrics` serves per-route request counts, error rate,
+  p50/p95/p99 latency and in-flight requests in Prometheus text: open in dev,
+  and in production only with `FAST_METRICS_TOKEN` set.
+- **Context fields.** `requestId`, `timeline`, `ip`, `locals` and `startedAt`
+  are always present on `Ctx`, middleware context and `LoaderArgs`.
+- **Cost.** With everything on, PRD-68's bench drops no more than 3%.
+
 **FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
 repeated). Catch-all params use their own name, not `slug`.
 
@@ -438,9 +495,9 @@ repeated). Catch-all params use their own name, not `slug`.
 | 1 | 74 | Routes from exports: `path` override, `socket`, `loader`, no `page`/`route` aliases |
 | 2 | 69 | Rest of it: browser loads only the visited route; `apps/blog` drafts private |
 | 3 | 68 | Remove Elysia, benchmark and load test |
-| 4 | 70 | This: context, body parsing, response helpers, errors, query and catch-all fixes |
+| 4 | 70 | This: context, body parsing, response helpers, errors and crash safety, request id and timeline, query and catch-all fixes |
 | 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
-| 6 | 72 | Production middleware and defaults, `public/`, logging, graceful shutdown, worker supervision |
+| 6 | 72 | Production middleware and defaults, `public/`, graceful shutdown, worker supervision |
 | 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
 
 68 comes before the parity work so the benchmark exists to catch slowdowns as

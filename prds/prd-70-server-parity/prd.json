@@ -11,19 +11,10 @@
   },
   {
     "category": "functional",
-    "description": "Body parsing by content type with 400 on malformed input and a configurable 413 limit",
+    "description": "Body parsing by content type (400 malformed, 413 over limit) and response helpers json, text, html, file, stream, redirect, created, noContent",
     "steps": [
-      "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, and an oversized body",
-      "Step 2: Implement parsing and the limit"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Response helpers: json, text, html, file, stream, redirect, created, noContent",
-    "steps": [
-      "Step 1: Write tests for each helper's status, headers and body, including file MIME and Range",
-      "Step 2: Implement them in @fast/core/server and replace app-local json() helpers in riffline and the blog template"
+      "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, an oversized body, and each helper's status, headers and body including file MIME and Range",
+      "Step 2: Implement parsing, the limit and the helpers in @fast/core/server; replace app-local json() helpers in riffline and the blog template"
     ],
     "passes": false
   },
@@ -33,6 +24,16 @@
     "steps": [
       "Step 1: Write tests for thrown HttpError, unknown throws, 404, browser vs fetch responses, dev vs production, and the six FR6 probes (sync, async, render, stream, un-awaited rejection, timer) asserting the server keeps serving",
       "Step 2: Implement error rendering, onError, and the framework's process-level handlers in fast dev and fast start"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Request identity and timeline built in: requestId, automatic phases plus db/cache/rpc spans, log line, Server-Timing, Studio waterfall, /__fast/metrics (FR7)",
+    "steps": [
+      "Step 1: Write tests for id generation and adoption, echo header, phases recorded per request, db/cache/rpc spans, Server-Timing dev vs production, metrics output and token",
+      "Step 2: Implement in the CLI request path, @fast/db, @fast/cache and rpc; add the Studio waterfall",
+      "Step 3: Run bun run bench with everything on and record the overhead"
     ],
     "passes": false
   },
