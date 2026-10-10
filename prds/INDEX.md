@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 59 PRDs complete**, 274 of 310 tasks ticked.
+**53 of 62 PRDs complete**, 287 of 323 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -34,7 +34,7 @@ its own commits and solution note saying the old number.
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
 
-## Complete (50)
+## Complete (53)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -88,6 +88,9 @@ its own commits and solution note saying the old number.
 | 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | 5 | yes |
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
+| 81 | [studio-2-foundation](./prd-81-studio-2-foundation/) | Studio 2 foundation: traces, Requests, Speed, Playground | 5 | yes |
+| 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
+| 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |
 
 ## Planned, with no folder yet
 
