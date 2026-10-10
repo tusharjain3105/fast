@@ -1,5 +1,5 @@
 // `@fast/core/testing`: calling an app's server functions from `bun test` the way
-// the browser does (PRD-64). A call goes through the same endpoint code as a
+// the browser does (PRD-82). A call goes through the same endpoint code as a
 // real one, so the app's middleware, its request context and the rpc codec all
 // apply. Studio's Playground writes tests that use it.
 

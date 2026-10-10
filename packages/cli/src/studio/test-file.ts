@@ -1,4 +1,4 @@
-// Playground "Save as test" (PRD-64 task 4): a call becomes a bun test that
+// Playground "Save as test" (PRD-82 task 4): a call becomes a bun test that
 // goes through the endpoint with @fast/core/testing, written to the app's tests/.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

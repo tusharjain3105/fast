@@ -1,4 +1,4 @@
-// Server function signatures, read from source (PRD-64 task 3).
+// Server function signatures, read from source (PRD-82 task 3).
 //
 // Studio's Playground builds a typed form for each `rpc()` export: one field per
 // parameter, typed from its annotation. That is a syntactic question, answered

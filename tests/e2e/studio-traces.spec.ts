@@ -1,4 +1,4 @@
-// PRD-63 task 1 — every app request in the dev server becomes a trace.
+// PRD-81 task 1 — every app request in the dev server becomes a trace.
 //
 // Driven over HTTP against the real dev server, because the instrumentation is
 // spread across the CLI's fetch handler, the rpc endpoint, the middleware

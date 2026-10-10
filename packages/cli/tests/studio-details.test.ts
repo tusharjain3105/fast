@@ -14,7 +14,7 @@ function stream(chunks: string[], { endless = false } = {}): ReadableStream<Uint
 }
 
 // ---------------------------------------------------------------------------
-// PRD-65 Task 1: bodies are read capped in size and in time
+// PRD-83 Task 1: bodies are read capped in size and in time
 // ---------------------------------------------------------------------------
 describe("readCapped() — a body, within limits", () => {
   it("reads a text body whole when it fits", async () => {
@@ -58,7 +58,7 @@ describe("readCapped() — a body, within limits", () => {
 });
 
 // ---------------------------------------------------------------------------
-// PRD-65 Task 1: what a request's details hold
+// PRD-83 Task 1: what a request's details hold
 // ---------------------------------------------------------------------------
 describe("captureDetails() — request and response, in full", () => {
   it("keeps every header with its value, the cookies, and both bodies", async () => {
@@ -122,7 +122,7 @@ describe("captureDetails() — request and response, in full", () => {
 });
 
 // ---------------------------------------------------------------------------
-// PRD-65 Task 2: the store
+// PRD-83 Task 2: the store
 // ---------------------------------------------------------------------------
 describe("createDetailsStore() — bounded, in memory", () => {
   it("drops the oldest past its capacity", () => {

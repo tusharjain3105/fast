@@ -20,7 +20,7 @@ function call(over: Partial<SavedCall> = {}): SavedCall {
 }
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 4: a Playground call becomes a bun test
+// PRD-82 Task 4: a Playground call becomes a bun test
 // ---------------------------------------------------------------------------
 describe("generateTest() — the source", () => {
   it("names the test by condition and outcome", () => {

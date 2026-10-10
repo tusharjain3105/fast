@@ -1,4 +1,4 @@
-// Playground dry runs (PRD-64 task 2): a call whose database writes are undone.
+// Playground dry runs (PRD-82 task 2): a call whose database writes are undone.
 //
 // The call runs inside a transaction on the app's one createDb() handle, which is
 // then rolled back. That transaction would also swallow any other request's

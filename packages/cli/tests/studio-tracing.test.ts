@@ -92,7 +92,7 @@ describe("withTracing() — wraps Bun.serve options", () => {
     ).toBeUndefined();
   });
 
-  it("hands copies of the request and response to afterResponse, leaving the app's intact (PRD-65)", async () => {
+  it("hands copies of the request and response to afterResponse, leaving the app's intact (PRD-83)", async () => {
     enableTracing(createTraceBuffer());
     const seen: { id: string; sent: string; got: string }[] = [];
     const pending: Promise<void>[] = [];

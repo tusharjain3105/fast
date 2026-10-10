@@ -1,4 +1,4 @@
-// Studio 2's stylesheet (PRD-63 task 2). Tokens and measurements are the design
+// Studio 2's stylesheet (PRD-81 task 2). Tokens and measurements are the design
 // canvas's ("Fast Studio 2"): warm light ground, Geist and Geist Mono, orange for
 // the browser and reactive work, blue for the server and its data.
 //
@@ -203,7 +203,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-family: "Geist Mono", monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .code.sunk { background: var(--sunk); padding: 12px; border-radius: 10px; line-height: 1.7; }
-/* Request and response, in full (PRD-65) */
+/* Request and response, in full (PRD-83) */
 .exchange { align-items: stretch; }
 .exchange > .exchange-card { flex: 1 1 380px; }
 .exchange-pre { position: relative; }

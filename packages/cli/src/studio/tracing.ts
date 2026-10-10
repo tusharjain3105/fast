@@ -1,5 +1,5 @@
 // Which dev-server requests become Studio traces, and the wrapper that records
-// them (PRD-63).
+// them (PRD-81).
 //
 // Only what the app answers is traced. Studio polling itself, HMR, and the
 // stream of module and asset requests a dev page makes would bury the requests
@@ -43,7 +43,7 @@ export interface TracingHooks {
   beforeApp?: (req: Request) => Promise<void>;
   /**
    * Called with copies of a traced request and its response once the response is
-   * on its way (PRD-65). The copies are the hook's to read; the app's are untouched.
+   * on its way (PRD-83). The copies are the hook's to read; the app's are untouched.
    */
   afterResponse?: (traceId: string, req: Request, res: Response) => void;
 }

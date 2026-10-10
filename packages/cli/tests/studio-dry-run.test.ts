@@ -12,7 +12,7 @@ function req(token?: string): Request {
 }
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 2: while a dry run holds the gate, other requests wait
+// PRD-82 Task 2: while a dry run holds the gate, other requests wait
 // ---------------------------------------------------------------------------
 describe("createRequestGate() — holding other requests", () => {
   it("lets requests straight through when nothing holds it", async () => {
@@ -78,7 +78,7 @@ describe("createRequestGate() — holding other requests", () => {
 });
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 2: a dry run's writes are rolled back
+// PRD-82 Task 2: a dry run's writes are rolled back
 // ---------------------------------------------------------------------------
 describe("runInRollback() — writes undone", () => {
   function db(): Database {

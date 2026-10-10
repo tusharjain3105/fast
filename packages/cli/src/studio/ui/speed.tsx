@@ -1,4 +1,4 @@
-// Speed (PRD-63 task 4): how fast each page renders in this dev server, its
+// Speed (PRD-81 task 4): how fast each page renders in this dev server, its
 // render mode and why, and a faster mode when one is provably safe.
 
 import { compute, For, Show, state } from "@fast/core";
@@ -274,7 +274,7 @@ async function copyLine(line: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Apply (PRD-64): preview the one-line edit, write it on confirm, re-measure
+// Apply (PRD-82): preview the one-line edit, write it on confirm, re-measure
 // ---------------------------------------------------------------------------
 interface ApplyPreview {
   path: string;

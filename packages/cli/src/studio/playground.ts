@@ -1,4 +1,4 @@
-// Studio's Playground (PRD-63 task 5): the app's endpoints, found rather than
+// Studio's Playground (PRD-81 task 5): the app's endpoints, found rather than
 // declared, and calls to its server functions made the way the app makes them.
 //
 // A server function is called through the real /__fast/rpc endpoint with the
@@ -21,7 +21,7 @@ export interface RpcFunction {
   id: string;
   name: string;
   module: string;
-  /** Read from the module's source; null when it could not be (PRD-64). */
+  /** Read from the module's source; null when it could not be (PRD-82). */
   signature: RpcSignature | null;
 }
 
@@ -118,12 +118,12 @@ export interface PlaygroundResult {
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface PlaygroundOptions {
-  /** Roll back the call's database writes (PRD-64 task 2). */
+  /** Roll back the call's database writes (PRD-82 task 2). */
   dryRun: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// Call as (PRD-64): a profile is a set of cookies. The browser cannot set a
+// Call as (PRD-82): a profile is a set of cookies. The browser cannot set a
 // Cookie header on fetch, so Studio's server sends every Playground request.
 // ---------------------------------------------------------------------------
 export type CookieProfile = { mode: "tab" } | { mode: "none" } | { mode: "custom"; cookie: string };

@@ -1,4 +1,4 @@
-// What a request sent and what came back, in full (PRD-65): every header with its
+// What a request sent and what came back, in full (PRD-83): every header with its
 // value, the cookies, both bodies, and an rpc call's arguments and value decoded.
 
 import { compute, state } from "@fast/core";

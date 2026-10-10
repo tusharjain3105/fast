@@ -1,4 +1,4 @@
-# PRD - PRD-64: Studio 2 power tools: call as, dry run, typed forms, save as test, apply
+# PRD - PRD-82: Studio 2 power tools: call as, dry run, typed forms, save as test, apply
 
 **Type:** feature
 **Services:** `@fast/cli` (Studio), `@fast/core` (testing helper)
@@ -6,7 +6,7 @@
 
 ## Overview
 
-PRD-63 shipped the Playground and Speed views. The design (canvas: Fast Studio 2,
+PRD-81 shipped the Playground and Speed views. The design (canvas: Fast Studio 2,
 artboards 7 and 8) shows five more things those views do, and this PRD builds them:
 
 - **Call as** another user, from named cookie profiles;

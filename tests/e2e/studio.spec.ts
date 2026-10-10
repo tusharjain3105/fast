@@ -1,4 +1,4 @@
-// PRD-63 — Fast Studio 2 in a real browser against the fixture dev server:
+// PRD-81 — Fast Studio 2 in a real browser against the fixture dev server:
 // the shell, Requests, Speed, Playground, Signals and Database.
 import { expect, type Page, test } from "@playwright/test";
 
@@ -93,7 +93,7 @@ test.describe("Requests", () => {
     expect(errors).toEqual([]);
   });
 
-  test("shows what a request sent and what came back, in full (PRD-65)", async ({ page }) => {
+  test("shows what a request sent and what came back, in full (PRD-83)", async ({ page }) => {
     const res = await page.request.post("/api/echo", {
       data: { msg: "hello from the test" },
       headers: { cookie: "user=ada; theme=dark", "x-debug": "on" },
@@ -120,7 +120,7 @@ test.describe("Requests", () => {
     expect(trace).not.toContain("dark");
   });
 
-  test("shows a server function's arguments and returned value decoded (PRD-65)", async ({
+  test("shows a server function's arguments and returned value decoded (PRD-83)", async ({
     page,
   }) => {
     await page.goto("/rpc");
@@ -177,7 +177,7 @@ test.describe("Playground", () => {
     const errors = collectErrors(page);
     await page.goto("/__studio#/playground");
     await page.locator(".ep-item", { hasText: "tracedLookup" }).click();
-    // Its parameter is typed in its source, so the form has an email field (PRD-64).
+    // Its parameter is typed in its source, so the form has an email field (PRD-82).
     await page.getByRole("textbox", { name: /email/ }).fill("ada@example.com");
     await page.getByRole("button", { name: /^Send/ }).click();
 

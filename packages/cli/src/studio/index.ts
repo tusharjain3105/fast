@@ -58,15 +58,15 @@ export interface StudioContext {
   appName?: string;
   // Route Explorer data source (PRD-28 task 2).
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
-  // Request traces — snapshot, by id, and live stream (PRD-63).
+  // Request traces — snapshot, by id, and live stream (PRD-81).
   traceBuffer?: TraceBuffer;
-  // Every header, cookie and body of a traced request (PRD-65). Never in a trace.
+  // Every header, cookie and body of a traced request (PRD-83). Never in a trace.
   getDetails?: (id: string) => RequestDetails | undefined;
-  // Speed view: per-page render mode, timings and suggestions (PRD-63 task 4).
+  // Speed view: per-page render mode, timings and suggestions (PRD-81 task 4).
   getSpeed?: () => Promise<SpeedReport>;
-  // Playground: the app's endpoints, and server function calls (PRD-63 task 5).
+  // Playground: the app's endpoints, and server function calls (PRD-81 task 5).
   getCatalog?: () => Promise<EndpointCatalog>;
-  // Every Playground request is sent from here, with the chosen profile's cookies (PRD-64).
+  // Every Playground request is sent from here, with the chosen profile's cookies (PRD-82).
   callRpc?: (
     id: string,
     args: unknown[],
@@ -78,13 +78,13 @@ export interface StudioContext {
     cookie: string | null,
     options: PlaygroundOptions,
   ) => Promise<PlaygroundResult>;
-  // Save a Playground call as a bun test in the app's tests/ (PRD-64).
+  // Save a Playground call as a bun test in the app's tests/ (PRD-82).
   // `write: false` previews. The cookie is resolved here: "This tab" may be HttpOnly.
   saveTest?: (
     call: SavedCall,
     write: boolean,
   ) => Promise<{ file: string; created?: boolean; exists?: boolean; source?: string }>;
-  // Speed's Apply: preview, then write, a page's suggested render mode (PRD-64).
+  // Speed's Apply: preview, then write, a page's suggested render mode (PRD-82).
   applyRenderMode?: (path: string, write: boolean) => Promise<RenderModeEdit & { file: string }>;
   // Compile + serve a Studio UI client module (PRD-28 task 4). `assetPath` is the path
   // after the `/_client/` segment (e.g. "app.tsx").
@@ -139,7 +139,7 @@ export function createStudioHandler(
       return jsonResponse(ctx.getRoutes());
     }
 
-    // Request traces (PRD-63). Plain JSON, so the agent bridge reads what the UI reads.
+    // Request traces (PRD-81). Plain JSON, so the agent bridge reads what the UI reads.
     if (req.method === "GET" && ctx.traceBuffer) {
       const traces = ctx.traceBuffer;
       if (pathname === `${mountPath}/api/traces`) return jsonResponse(traces.entries());

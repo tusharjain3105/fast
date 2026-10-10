@@ -1,4 +1,4 @@
-// Speed's Apply (PRD-64 task 5): write a suggested render mode into a page.
+// Speed's Apply (PRD-82 task 5): write a suggested render mode into a page.
 //
 // One line, after the imports, shown as a diff before it is written. Only page
 // files under pages/ are ever edited, and only on the developer's confirm.

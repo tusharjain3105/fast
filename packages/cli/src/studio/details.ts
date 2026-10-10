@@ -1,4 +1,4 @@
-// Full request and response details for Studio's Requests view (PRD-65).
+// Full request and response details for Studio's Requests view (PRD-83).
 //
 // Everything a developer wants to see in dev: every header with its value, the
 // cookies, and both bodies. Kept apart from traces on purpose: traces hold no

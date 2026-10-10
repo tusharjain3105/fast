@@ -917,7 +917,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 })();
 </script>`
       : "";
-    // Request traces for Studio (PRD-63). Only a dev server with Studio on records
+    // Request traces for Studio (PRD-81). Only a dev server with Studio on records
     // them: a built server never calls enableTracing, so span() stays a no-op.
     const traceBuffer = studioCfg.enabled ? createTraceBuffer() : null;
     if (traceBuffer !== null) enableTracing(traceBuffer);
@@ -1101,7 +1101,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     const studioRoutes = async (): Promise<import("./studio/routes").StudioRoute[]> =>
       (await studioContext.getRoutes?.()) ?? [];
 
-    // Full request and response details for Requests (PRD-65). In memory, dev only,
+    // Full request and response details for Requests (PRD-83). In memory, dev only,
     // and apart from traces, which hold no values.
     const { captureDetails, createDetailsStore } = await import("./studio/details");
     const requestDetails = studioCfg.enabled ? createDetailsStore() : null;
@@ -1111,7 +1111,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     };
     if (requestDetails !== null) studioContext.getDetails = (id) => requestDetails.get(id);
 
-    // Playground dry runs (PRD-64): one at a time, other app requests held meanwhile.
+    // Playground dry runs (PRD-82): one at a time, other app requests held meanwhile.
     const { createRequestGate, DRY_RUN_HEADER, runInRollback } = await import("./studio/dry-run");
     const dryRunGate = createRequestGate();
 

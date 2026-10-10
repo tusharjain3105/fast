@@ -410,7 +410,7 @@ describe("handleRpcRequest() - middleware", () => {
 });
 
 // ---------------------------------------------------------------------------
-// PRD-63 Task 1: a traced rpc call names its function and its middleware
+// PRD-81 Task 1: a traced rpc call names its function and its middleware
 // ---------------------------------------------------------------------------
 describe("handleRpcRequest() - tracing", () => {
   afterEach(() => disableTracing());

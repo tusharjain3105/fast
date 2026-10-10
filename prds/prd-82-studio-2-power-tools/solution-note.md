@@ -1,4 +1,4 @@
-# PRD-64 solution note: Studio 2 power tools
+# PRD-82 solution note: Studio 2 power tools
 
 ## What shipped
 

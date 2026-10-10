@@ -1,4 +1,4 @@
-# PRD - PRD-65: Studio Requests: full request and response details
+# PRD - PRD-83: Studio Requests: full request and response details
 
 **Type:** feature
 **Services:** `@fast/cli` (Studio, dev server)
@@ -6,14 +6,14 @@
 
 ## Overview
 
-Requests (PRD-63) shows a trace's spans, route and sizes, but not what was sent or
+Requests (PRD-81) shows a trace's spans, route and sizes, but not what was sent or
 what came back. In development a developer wants all of it: every header with its
 value, the cookies, the request body and the response body. This PRD captures them
 for each traced request and shows them in Requests.
 
 ## Background
 
-- PRD-63 kept traces to names, timings and SQL text, with no values, because the
+- PRD-81 kept traces to names, timings and SQL text, with no values, because the
   planned Claude Code bridge will hand traces to a model. That boundary stays:
   traces are unchanged. Details live in a separate store that only the Studio UI
   reads.

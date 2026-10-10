@@ -1,4 +1,4 @@
-# PRD-63 solution note: Studio 2 foundation
+# PRD-81 solution note: Studio 2 foundation
 
 ## What shipped
 
@@ -78,7 +78,7 @@
 
 ## Left for later
 
-- PRD-64: Playground typed forms from TypeScript signatures, call as another user,
+- PRD-82: Playground typed forms from TypeScript signatures, call as another user,
   dry run in a transaction, save as test, and Speed's Apply.
 - Live canvas, mini studio, causality timeline, the Claude Code bridge, browser-side
   timings, and production measurement in Speed.

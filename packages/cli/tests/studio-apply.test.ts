@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { applyRenderMode, renderModeEdit } from "../src/studio/apply";
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 5: Speed's Apply writes one line into the page
+// PRD-82 Task 5: Speed's Apply writes one line into the page
 // ---------------------------------------------------------------------------
 describe("renderModeEdit() — where the line goes", () => {
   it("goes after the last import, with a blank line either side", () => {

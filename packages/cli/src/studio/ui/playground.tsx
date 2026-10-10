@@ -1,4 +1,4 @@
-// Playground (PRD-63 task 5, PRD-64): Postman for this app, with nothing to
+// Playground (PRD-81 task 5, PRD-82): Postman for this app, with nothing to
 // import. Endpoints are read from the app; every request is sent by Studio's
 // server with the chosen profile's cookies, optionally as a dry run; server
 // functions get a form typed from their source, and a call can become a test.

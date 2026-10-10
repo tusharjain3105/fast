@@ -26,7 +26,7 @@ function trace(overrides: Partial<Trace> = {}): Trace {
 }
 
 // ---------------------------------------------------------------------------
-// PRD-63 Task 1: traces over HTTP, the one shape every consumer reads
+// PRD-81 Task 1: traces over HTTP, the one shape every consumer reads
 // ---------------------------------------------------------------------------
 describe("createStudioHandler() — trace endpoints", () => {
   afterEach(() => disableTracing());
@@ -70,7 +70,7 @@ describe("createStudioHandler() — trace endpoints", () => {
     await reader.cancel();
   });
 
-  it("serves a request's full details beside its trace, and 404s once they are gone (PRD-65)", async () => {
+  it("serves a request's full details beside its trace, and 404s once they are gone (PRD-83)", async () => {
     const details = { request: { method: "GET" }, response: { status: 200 } } as never;
     const handler = createStudioHandler({
       enabled: true,
@@ -97,7 +97,7 @@ describe("createStudioHandler() — trace endpoints", () => {
 });
 
 // ---------------------------------------------------------------------------
-// PRD-63 Task 2: the Studio 2 shell
+// PRD-81 Task 2: the Studio 2 shell
 // ---------------------------------------------------------------------------
 describe("createStudioHandler() — Studio 2 shell", () => {
   async function shell(appName?: string): Promise<string> {

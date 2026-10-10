@@ -71,7 +71,7 @@ describe("buildCatalog() — endpoints from routes and the rpc registry", () => 
     ]);
   });
 
-  it("attaches each function's signature when its source was read (PRD-64)", () => {
+  it("attaches each function's signature when its source was read (PRD-82)", () => {
     const signature = {
       params: [{ name: "title", type: "string", optional: false }],
       returns: null,
@@ -143,7 +143,7 @@ describe("callRpc() — through the app's rpc endpoint", () => {
 });
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 1: every Playground request goes through Studio, with a profile's cookies
+// PRD-82 Task 1: every Playground request goes through Studio, with a profile's cookies
 // ---------------------------------------------------------------------------
 describe("sendRequest() — forwarded to the app", () => {
   type Seen = { url: string; method: string; headers: Headers; body: string | null };

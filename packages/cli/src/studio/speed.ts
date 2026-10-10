@@ -1,4 +1,4 @@
-// Studio's Speed view (PRD-63 task 4): how fast each page renders in this dev
+// Studio's Speed view (PRD-81 task 4): how fast each page renders in this dev
 // server, what render mode it uses and why, and whether a faster mode is safe.
 //
 // Numbers come from the trace buffer, so they are dev timings: compile time is

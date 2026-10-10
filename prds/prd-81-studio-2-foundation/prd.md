@@ -1,4 +1,4 @@
-# PRD - PRD-63: Studio 2 foundation: traces, Requests, Speed, Playground
+# PRD - PRD-81: Studio 2 foundation: traces, Requests, Speed, Playground
 
 **Type:** feature
 **Services:** `@fast/cli` (Studio, dev server), `@fast/core` (rpc, middleware), `@fast/db`

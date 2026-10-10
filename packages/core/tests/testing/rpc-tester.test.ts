@@ -7,7 +7,7 @@ const ROOT = join(import.meta.dir, "..", "fixtures", "rpc-app");
 const MODULE = "server/notes.server.ts";
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 4: tests call server functions through the endpoint
+// PRD-82 Task 4: tests call server functions through the endpoint
 // ---------------------------------------------------------------------------
 describe("createRpcTester() — through the endpoint", () => {
   const app = createRpcTester({ root: ROOT });

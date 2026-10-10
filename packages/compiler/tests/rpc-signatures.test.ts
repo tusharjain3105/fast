@@ -3,7 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { rpcSignatures } from "../src/signatures";
 
 // ---------------------------------------------------------------------------
-// PRD-64 Task 3: a server function's parameters, read from its source
+// PRD-82 Task 3: a server function's parameters, read from its source
 // ---------------------------------------------------------------------------
 describe("rpcSignatures() — parameters and return type", () => {
   it("reads names, types and optionality", () => {

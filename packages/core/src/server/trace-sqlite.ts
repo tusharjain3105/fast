@@ -1,4 +1,4 @@
-// Times bun:sqlite statements for Fast Studio traces (PRD-63).
+// Times bun:sqlite statements for Fast Studio traces (PRD-81).
 //
 // Apps hand `db._db` around as a plain Database and call query(), prepare() and
 // run() on it directly, so the timing has to live on the handle itself. A Proxy
