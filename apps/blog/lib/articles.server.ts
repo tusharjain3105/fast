@@ -32,13 +32,28 @@ export function listArticles(status: "published" | "draft"): Article[] {
     .all(status) as Article[];
 }
 
-export function findArticleWithComments(slug: string): {
-  article: Article | null;
-  comments: Comment[];
-} {
+/**
+ * An article the viewer may see: any published one, or a draft they wrote. Drafts
+ * are a 404 for everyone else, so a slug alone never reveals unpublished writing.
+ * Pages render without the session and pass `null`, which limits them to published.
+ */
+export function findVisibleArticle(slug: string, viewer: string | null): Article | null {
   const article = db._db
     .query(`SELECT ${COLUMNS} FROM articles WHERE slug = ?`)
     .get(slug) as Article | null;
+  if (article === null) return null;
+  if (article.status === "published" || article.author === viewer) return article;
+  return null;
+}
+
+export function findArticleWithComments(
+  slug: string,
+  viewer: string | null,
+): {
+  article: Article | null;
+  comments: Comment[];
+} {
+  const article = findVisibleArticle(slug, viewer);
   if (article === null) return { article: null, comments: [] };
   const comments = db._db
     .query(

@@ -1,20 +1,15 @@
-// /api/articles/:slug — a single article plus its comments.
-import db from "../../../../db";
+// /api/articles/:slug - a single article plus its comments. Drafts are 404 except to their author.
+import { findArticleWithComments } from "../../../../lib/articles.server";
+import { session } from "../../../../session";
 
-export function GET({ params }: { params: { slug: string } }) {
-  const article = db._db.query("SELECT * FROM articles WHERE slug = ?").get(params.slug) as
-    | { id: number }
-    | undefined;
-  if (!article) {
+export async function GET({ params, request }: { params: { slug: string }; request: Request }) {
+  const viewer = (await session.get(request))?.email ?? null;
+  const found = findArticleWithComments(params.slug, viewer);
+  if (found.article === null) {
     return new Response(JSON.stringify({ error: "not found" }), {
       status: 404,
       headers: { "Content-Type": "application/json" },
     });
   }
-  const comments = db._db
-    .query(
-      "SELECT id, author, body, createdAt FROM comments WHERE articleId = ? ORDER BY createdAt ASC",
-    )
-    .all(article.id);
-  return { article, comments };
+  return found;
 }

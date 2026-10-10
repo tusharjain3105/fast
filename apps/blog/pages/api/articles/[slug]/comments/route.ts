@@ -1,16 +1,25 @@
-// POST /api/articles/:slug/comments — add a comment to an article.
+// POST /api/articles/:slug/comments - add a comment. Drafts are 404 except to their author.
 import db from "../../../../../db";
+import { findVisibleArticle } from "../../../../../lib/articles.server";
+import { session } from "../../../../../session";
 
 interface CommentBody {
   author?: string;
   body?: string;
 }
 
-export function POST({ params, body }: { params: { slug: string }; body?: CommentBody }) {
-  const article = db._db.query("SELECT id FROM articles WHERE slug = ?").get(params.slug) as
-    | { id: number }
-    | undefined;
-  if (!article) {
+export async function POST({
+  params,
+  body,
+  request,
+}: {
+  params: { slug: string };
+  body?: CommentBody;
+  request: Request;
+}) {
+  const viewer = (await session.get(request))?.email ?? null;
+  const article = findVisibleArticle(params.slug, viewer);
+  if (article === null) {
     return new Response(JSON.stringify({ error: "not found" }), {
       status: 404,
       headers: { "Content-Type": "application/json" },
