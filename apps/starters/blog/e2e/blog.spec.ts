@@ -37,6 +37,21 @@ test.describe("Fast Blog - reading", () => {
     await expect(btn).toContainText(`(${before + 1})`);
   });
 
+  test("a like shows on the home list after going back, without a reload", async ({ page }) => {
+    await page.goto("/");
+    const card = page.getByTestId("article-link").filter({ hasText: "Hello, Fast" });
+    const before = Number((await card.textContent())?.match(/♥ (\d+)/)?.[1] ?? "0");
+
+    await card.click();
+    const btn = page.getByTestId("like-btn");
+    await expect(btn).toContainText(`(${before})`);
+    await btn.click();
+    await expect(btn).toContainText(`(${before + 1})`);
+
+    await page.goBack();
+    await expect(card).toContainText(`♥ ${before + 1}`);
+  });
+
   test("posting a comment shows it immediately", async ({ page }) => {
     await page.goto("/articles/why-no-vdom");
     const before = await page.getByTestId("comment").count();
