@@ -2,6 +2,7 @@ import { compute, For, query, Show, state, url } from "@fast/core";
 
 import { Button } from "../../_ui/button";
 import { Input } from "../../_ui/input";
+import { articlesQuery } from "../../page";
 
 interface ArticleRow {
   id: number;
@@ -54,6 +55,8 @@ export default function ArticlePage({ slug }: { slug: string }) {
   async function like(): Promise<void> {
     await fetch(`/api/articles/${slug}/like`, { method: "POST" });
     q.refetch();
+    // Home shows like counts from its own query, which nothing else refreshes.
+    articlesQuery.refetch();
   }
 
   async function addComment(): Promise<void> {

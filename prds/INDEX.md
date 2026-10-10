@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 57 PRDs complete**, 274 of 300 tasks ticked.
+**50 of 59 PRDs complete**, 274 of 310 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (7)
+## Open (9)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,8 +29,10 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Fast Website — Documentation Page | Not started |
 | 43 | [examples](./prd-43-examples/) | Fast Website — Interactive Examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Fast Website — React Comparison Page | Not started |
+| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | Not started |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
+| 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
 
 ## Complete (50)
 

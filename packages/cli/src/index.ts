@@ -674,7 +674,10 @@ export default function Page() {
       } catch (e) {
         // The app's server modules failed at import (e.g. a missing production secret).
         // Serving 500s on every request would hide that, so refuse to start.
-        console.error(kleur.red(`[server] Failed to load manifest from ${manifestPath}: ${e}`));
+        const reason = e instanceof Error ? e.message : String(e);
+        console.error(
+          kleur.red(`\n✗ Could not start: the app threw while loading.\n\n  ${reason}\n`),
+        );
         process.exit(1);
       }
     }

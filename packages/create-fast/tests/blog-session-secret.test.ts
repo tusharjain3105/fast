@@ -24,6 +24,12 @@ describe("blog starter - resolveSessionSecret", () => {
     );
   });
 
+  it("production error says where to put the secret", () => {
+    expect(() => resolveSessionSecret({ NODE_ENV: "production" })).toThrow(
+      /SESSION_SECRET=\$\(openssl rand -base64 48\)" > \.env/,
+    );
+  });
+
   it("throws in production when shorter than 32 characters", () => {
     expect(() => resolveSessionSecret({ NODE_ENV: "production", SESSION_SECRET: "short" })).toThrow(
       /32/,
