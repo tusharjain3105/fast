@@ -98,8 +98,10 @@ test.describe("Requests", () => {
     await page.goto("/__studio#/requests");
     await page.getByRole("group", { name: "Filter requests" }).getByRole("button", { name: "API" }).click();
     await expect(page.locator(".req-item").first()).toContainText("/api/echo");
+    // route.ts calls only: no pages, no server functions.
     for (const label of await page.locator(".req-item").allInnerTexts()) {
-      expect(label).toContain("/api/");
+      expect(label).not.toContain("rpc ");
+      expect(label).not.toMatch(/GET \/(binding|rpc|control-flow|user)\b/);
     }
   });
 });
@@ -131,7 +133,8 @@ test.describe("Playground", () => {
     const errors = collectErrors(page);
     await page.goto("/__studio#/playground");
     await page.locator(".ep-item", { hasText: "tracedLookup" }).click();
-    await page.getByRole("textbox", { name: /args/ }).fill('["ada@example.com"]');
+    // Its parameter is typed in its source, so the form has an email field (PRD-64).
+    await page.getByRole("textbox", { name: /email/ }).fill("ada@example.com");
     await page.getByRole("button", { name: /^Send/ }).click();
 
     const response = page.getByRole("region", { name: "Response" });
@@ -150,7 +153,7 @@ test.describe("Playground", () => {
     page,
   }) => {
     await page.goto("/__studio#/playground");
-    await page.locator(".ep-item", { hasText: "/traced" }).click();
+    await page.locator(".ep-item", { hasText: /^\s*GET\s*\/traced\s*$/ }).click();
     await page.getByRole("button", { name: /^Send/ }).click();
     const response = page.getByRole("region", { name: "Response" });
     await expect(response).toContainText('"through": "middleware"');

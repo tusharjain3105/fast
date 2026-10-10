@@ -4,7 +4,7 @@
 import { compute, For, Show, state } from "@fast/core";
 
 import { CheckIcon, CopyIcon } from "./icons";
-import { activeView, ago, bytes, copyText, getJson, ms, traces } from "./shared";
+import { activeView, ago, bytes, copyText, getJson, ms, postJson, traces, view } from "./shared";
 
 type RenderMode = "static" | "isr" | "ppr" | "ssr";
 
@@ -273,6 +273,189 @@ async function copyLine(line: string): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Apply (PRD-64): preview the one-line edit, write it on confirm, re-measure
+// ---------------------------------------------------------------------------
+interface ApplyPreview {
+  path: string;
+  file: string;
+  line: number;
+  diff: { kind: "context" | "add"; text: string }[];
+}
+
+interface Applied {
+  path: string;
+  file: string;
+  mode: RenderMode;
+  before: number | null;
+  after: number | null;
+  measuring: boolean;
+  note: string;
+}
+
+const preview = state<ApplyPreview | null>(null);
+const applyError = state("");
+const applied = state<Applied | null>(null);
+
+async function startApply(row: SpeedRow): Promise<void> {
+  applyError.value = "";
+  const res = await postJson<ApplyPreview | { error: string }>("/api/speed/preview", {
+    path: row.path,
+  });
+  if ("error" in res) applyError.value = res.error;
+  else preview.value = { ...res, path: row.path };
+}
+
+function serverP75Since(pattern: string, since: number): number | null {
+  const want = pattern.split("/").filter(Boolean);
+  const times = traces.value
+    .filter((t) => {
+      if (t.kind !== "page" || t.startedAt < since) return false;
+      const got = t.path.split("/").filter(Boolean);
+      return want.length === got.length && want.every((s, i) => s.startsWith(":") || s === got[i]);
+    })
+    .map(
+      (t) =>
+        t.durationMs - t.spans.reduce((n, s) => (s.kind === "compile" ? n + s.durationMs : n), 0),
+    )
+    .sort((a, b) => a - b);
+  if (times.length === 0) return null;
+  return times[Math.max(0, Math.ceil(times.length * 0.75) - 1)] ?? null;
+}
+
+async function confirmApply(row: SpeedRow): Promise<void> {
+  const mode = row.suggestion?.mode;
+  if (mode === undefined) return;
+  const res = await postJson<ApplyPreview | { error: string }>("/api/speed/apply", {
+    path: row.path,
+  });
+  preview.value = null;
+  if ("error" in res) {
+    applyError.value = res.error;
+    return;
+  }
+  const before = row.samples > 0 ? row.serverP75 : null;
+  const measurable = !row.path.includes(":") && !row.path.includes("*");
+  applied.value = {
+    path: row.path,
+    file: res.file,
+    mode,
+    before,
+    after: null,
+    measuring: measurable,
+    note: measurable ? "" : "This page has params; open it once and its new time shows here.",
+  };
+  if (!measurable) return;
+  // The file watcher reloads the page; the first request after it compiles.
+  const since = Date.now();
+  for (let i = 0; i < 6; i++) await fetch(row.path, { headers: { Accept: "text/html" } });
+  await refresh();
+  // The trace stream may land a moment after the responses do.
+  await new Promise((r) => setTimeout(r, 300));
+  applied.value = { ...applied.value, after: serverP75Since(row.path, since), measuring: false };
+}
+
+function AppliedCallout({ done }: { done: Applied }): Node {
+  return (
+    <section className="callout ok" style="flex-direction: column; align-items: stretch; gap: 10px">
+      <span style="display: flex; gap: 10px; align-items: center">
+        <CheckIcon />
+        <span className="callout-title">{`Now ${done.mode}`}</span>
+      </span>
+      <span>{`Wrote the line into ${done.file}.`}</span>
+      <div className="grid-2">
+        <div className="stat">
+          <div className="k">server p75 before</div>
+          <div className="v">{done.before === null ? "–" : ms(done.before)}</div>
+        </div>
+        <div className="stat">
+          <div className="k">after</div>
+          <div className="v">
+            {done.measuring ? "measuring…" : done.after === null ? "–" : ms(done.after)}
+          </div>
+        </div>
+      </div>
+      {done.note === "" ? null : ((<span style="font-size: 12px">{done.note}</span>) as Node)}
+    </section>
+  ) as Node;
+}
+
+function SuggestionCallout({ row }: { row: SpeedRow }): Node {
+  const suggestion = row.suggestion;
+  if (suggestion === null) return (<span />) as Node;
+  return (
+    <section className="callout sig">
+      <span className="callout-title">{`Make it ${suggestion.mode}`}</span>
+      <span>{suggestion.why}</span>
+      {view(
+        () => preview.value,
+        (p) => {
+          if (p === null || p.path !== row.path) {
+            return [
+              (<pre className="code">{suggestion.line}</pre>) as Node,
+              (
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => void startApply(row)}
+                >
+                  Apply and re-measure
+                </button>
+              ) as Node,
+              (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void copyLine(suggestion.line)}
+                >
+                  <CopyIcon />
+                  {compute(() => (copied.value ? "Copied" : "Copy the line"))}
+                </button>
+              ) as Node,
+            ];
+          }
+          return [
+            (
+              <span className="mono" style="font-size: 12px">
+                {`${p.file}, line ${p.line}`}
+              </span>
+            ) as Node,
+            (
+              <pre className="code diff" aria-label="The change">
+                {p.diff.map(
+                  (d) =>
+                    (
+                      <span
+                        className={`diff-${d.kind}`}
+                      >{`${d.kind === "add" ? "+ " : "  "}${d.text}`}</span>
+                    ) as Node,
+                )}
+              </pre>
+            ) as Node,
+            (
+              <div className="call-bar">
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => void confirmApply(row)}
+                >
+                  Write it
+                </button>
+                <button type="button" className="btn" onClick={() => (preview.value = null)}>
+                  Cancel
+                </button>
+              </div>
+            ) as Node,
+          ];
+        },
+      )}
+      <Show when={compute(() => applyError.value !== "")}>
+        <span style="font-size: 12px">{applyError}</span>
+      </Show>
+    </section>
+  ) as Node;
+}
+
 function PageDetail({ row }: { row: SpeedRow }): Node {
   const reasons = [{ where: row.file.split("/").pop() ?? row.file, what: row.reason }];
   if (row.suggestion) reasons.push({ where: "analysis", what: row.suggestion.why });
@@ -306,28 +489,20 @@ function PageDetail({ row }: { row: SpeedRow }): Node {
         <Breakdown row={row} />
       </section>
 
-      {row.suggestion
-        ? ((
-            <section className="callout sig">
-              <span className="callout-title">{`Make it ${row.suggestion.mode}`}</span>
-              <span>{row.suggestion.why}</span>
-              <pre className="code">{row.suggestion.line}</pre>
-              <button
-                type="button"
-                className="btn btn-accent"
-                onClick={() => void copyLine(row.suggestion?.line ?? "")}
-              >
-                <CopyIcon />
-                {compute(() => (copied.value ? "Copied" : "Copy the line"))}
-              </button>
-            </section>
-          ) as Node)
-        : ((
+      {view(
+        () => applied.value,
+        (done) => {
+          if (done !== null && done.path === row.path)
+            return (<AppliedCallout done={done} />) as Node;
+          if (row.suggestion !== null) return (<SuggestionCallout row={row} />) as Node;
+          return (
             <section className="callout ok">
               <CheckIcon />
               <span>No faster mode is safe for this page.</span>
             </section>
-          ) as Node)}
+          ) as Node;
+        },
+      )}
     </aside>
   ) as Node;
 }
@@ -407,10 +582,10 @@ export function SpeedView(): Node {
           <PageTable />
         </Show>
       </main>
-      {compute(() => {
-        const row = current.value;
-        return row === null ? null : ((<PageDetail row={row} />) as Node);
-      })}
+      {view(
+        () => current.value,
+        (row) => (row === null ? null : ((<PageDetail row={row} />) as Node)),
+      )}
     </div>
   ) as Node;
 }

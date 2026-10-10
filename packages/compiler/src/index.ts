@@ -18,6 +18,8 @@ import type {
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
+export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
+
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection
 // ---------------------------------------------------------------------------

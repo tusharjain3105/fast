@@ -1,0 +1,56 @@
+[
+  {
+    "category": "functional",
+    "description": "Call as: cookie profiles (This tab, Anonymous, added ones) stored in the browser; every Playground request sent through POST /__studio/api/playground/send with the chosen cookies; history records the profile",
+    "steps": [
+      "Step 1: Write tests for the send proxy: forwards method, path, headers and body to the app; sets exactly the profile's cookies (none for Anonymous); returns status, headers, body and X-Fast-Trace",
+      "Step 2: Implement the proxy and route rpc calls through it",
+      "Step 3: Implement the profile control and editor in the Playground",
+      "Step 4: Write a Playwright spec against a fixture function guarded by a cookie: Anonymous gets 401, a profile with the cookie gets 200"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Dry run: the call runs in a transaction on the app's createDb() handle and rolls back, other requests wait while it runs, and a Side effects tab lists the writes from its trace",
+    "steps": [
+      "Step 1: Write tests for the request gate: requests wait while a dry run holds it, the dry run's own request passes, and the wait is bounded",
+      "Step 2: Write tests that a dry-run insert leaves the row count unchanged, a concurrent normal write survives, and an app-managed transaction is reported rather than broken",
+      "Step 3: Implement the gate, the transaction wrapper and the Side effects tab",
+      "Step 4: Write a Playwright spec: dry-run an insert, see it in Side effects, and see the table unchanged in Database"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Typed forms: parameter names, types and optionality read from server module source give the call bar signature, one field per parameter, edge-case buttons, and a raw JSON fallback",
+    "steps": [
+      "Step 1: Write tests for signature extraction: plain, optional, defaulted, destructured and untyped parameters, return types, and a module that does not parse",
+      "Step 2: Write tests for turning form values into the arguments array, including edge cases and missing optional arguments",
+      "Step 3: Implement the extraction endpoint and the form",
+      "Step 4: Write a Playwright spec: fill a typed form, use an edge case, switch to raw JSON and back"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Save as test: an As a test tab and Save, writing a bun test that calls the function through the endpoint with @fast/core/testing's createRpcTester",
+    "steps": [
+      "Step 1: Write tests for createRpcTester: calls through the endpoint, applies middleware, carries cookies, decodes values, and reports errors",
+      "Step 2: Write tests for the generated source and for writing it: new file, append, refuse a duplicate name, stay inside the project",
+      "Step 3: Implement the helper, the generator, the save endpoint and the tab",
+      "Step 4: Save a test from the Playground in the fixture app and run it with bun test"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Apply in Speed: preview the one-line renderMode change, write it into the page on confirm, re-measure the page and show p75 before and after",
+    "steps": [
+      "Step 1: Write tests for the edit: after imports, at the top with no imports, refused when an export already exists, refused outside pages/",
+      "Step 2: Implement preview and apply endpoints and the confirm flow in Speed",
+      "Step 3: Write a Playwright spec on a copy of a fixture page: apply, see the file change, see the new mode and before and after numbers"
+    ],
+    "passes": true
+  }
+]

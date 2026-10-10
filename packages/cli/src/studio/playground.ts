@@ -11,11 +11,18 @@ import { RPC_PATH } from "../../../core/src/rpc/endpoint";
 import { TRACE_HEADER } from "../../../core/src/server/trace";
 import type { StudioRoute } from "./routes";
 
+export interface RpcSignature {
+  params: { name: string; type: string; optional: boolean; defaultValue?: string }[];
+  returns: string | null;
+}
+
 export interface RpcFunction {
   kind: "rpc";
   id: string;
   name: string;
   module: string;
+  /** Read from the module's source; null when it could not be (PRD-64). */
+  signature: RpcSignature | null;
 }
 
 export interface RouteEndpoint {
@@ -55,6 +62,7 @@ export function buildCatalog(
   routes: readonly StudioRoute[],
   rpcs: readonly RegisteredRpc[],
   projectPath: string,
+  signatures: Record<string, Record<string, RpcSignature>> = {},
 ): EndpointCatalog {
   const rel = (file: string): string => relative(projectPath, file);
 
@@ -62,7 +70,8 @@ export function buildCatalog(
   for (const rpc of rpcs) {
     const name = rpc.describe.slice(rpc.describe.lastIndexOf("#") + 1);
     const items = byModule.get(rpc.modulePath) ?? [];
-    items.push({ kind: "rpc", id: rpc.id, name, module: rpc.modulePath });
+    const signature = signatures[rpc.modulePath]?.[name] ?? null;
+    items.push({ kind: "rpc", id: rpc.id, name, module: rpc.modulePath, signature });
     byModule.set(rpc.modulePath, items);
   }
   const functions = [...byModule.entries()]
@@ -99,21 +108,65 @@ export interface PlaygroundResult {
   durationMs: number;
   sizeBytes: number;
   headers: [string, string][];
-  /** Pretty-printed JSON of the decoded value, or of the endpoint's error. */
+  /** Pretty-printed JSON of the decoded value or error, or the body as it came. */
   body: string;
   traceId: string | null;
+  /** Present when the call ran as a dry run. */
+  dryRun?: { rolledBack: boolean; isolated: boolean };
+}
+
+type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface PlaygroundOptions {
+  /** Roll back the call's database writes (PRD-64 task 2). */
+  dryRun: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Call as (PRD-64): a profile is a set of cookies. The browser cannot set a
+// Cookie header on fetch, so Studio's server sends every Playground request.
+// ---------------------------------------------------------------------------
+export type CookieProfile = { mode: "tab" } | { mode: "none" } | { mode: "custom"; cookie: string };
+
+/** The Cookie header a profile sends, given the Studio tab's own. */
+export function resolveCookie(profile: CookieProfile, tabCookie: string | null): string | null {
+  if (profile.mode === "tab") return tabCookie;
+  if (profile.mode === "none") return null;
+  const normalised = profile.cookie
+    .split(";")
+    .map((pair) => pair.trim())
+    .filter((pair) => pair !== "")
+    .join("; ");
+  return normalised === "" ? null : normalised;
+}
+
+async function readResult(
+  res: Response,
+  start: number,
+  pretty: (text: string) => string,
+): Promise<PlaygroundResult> {
+  const text = await res.text();
+  return {
+    status: res.status,
+    ok: res.ok,
+    durationMs: performance.now() - start,
+    sizeBytes: Buffer.byteLength(text),
+    headers: [...res.headers.entries()],
+    body: pretty(text),
+    traceId: res.headers.get(TRACE_HEADER),
+  };
 }
 
 export interface RpcCall {
   origin: string;
   id: string;
   args: unknown[];
-  /** The Studio page's own cookies, so the call runs as the developer's session. */
+  /** The Cookie header to send: the chosen profile's, or null for none. */
   cookie: string | null;
 }
 
 export interface RpcCallDeps {
-  fetch: (url: string, init: RequestInit) => Promise<Response>;
+  fetch: Fetch;
   encode: (value: unknown) => unknown;
   decode: (value: unknown) => unknown;
 }
@@ -128,28 +181,57 @@ export async function callRpc(call: RpcCall, deps: RpcCallDeps): Promise<Playgro
     headers,
     body: JSON.stringify({ id: call.id, args: call.args.map((a) => deps.encode(a)) }),
   });
-  const text = await res.text();
-  const durationMs = performance.now() - start;
+  return readResult(res, start, (text) => {
+    try {
+      const payload = JSON.parse(text) as { ok?: boolean; value?: unknown; error?: unknown };
+      return JSON.stringify(
+        payload.ok === true ? deps.decode(payload.value) : { error: payload.error },
+        null,
+        2,
+      );
+    } catch {
+      return text;
+    }
+  });
+}
 
-  let body: string;
-  try {
-    const payload = JSON.parse(text) as { ok?: boolean; value?: unknown; error?: unknown };
-    body = JSON.stringify(
-      payload.ok === true ? deps.decode(payload.value) : { error: payload.error },
-      null,
-      2,
-    );
-  } catch {
-    body = text;
+export interface PlainRequest {
+  origin: string;
+  method: string;
+  /** Path and query on this server. */
+  path: string;
+  headers: Record<string, string>;
+  body?: string;
+  cookie: string | null;
+}
+
+export async function sendRequest(
+  request: PlainRequest,
+  deps: { fetch: Fetch },
+): Promise<PlaygroundResult> {
+  // Studio forwards with the developer's cookies, so it must never be pointed elsewhere.
+  if (!request.path.startsWith("/") || request.path.startsWith("//")) {
+    throw new Error("The path must start with a single /, on this dev server.");
   }
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(request.headers)) {
+    // The profile decides the cookies; a Cookie typed into the headers would bypass it.
+    if (name.toLowerCase() !== "cookie") headers[name] = value;
+  }
+  if (request.cookie !== null) headers.cookie = request.cookie;
 
-  return {
-    status: res.status,
-    ok: res.ok,
-    durationMs,
-    sizeBytes: Buffer.byteLength(text),
-    headers: [...res.headers.entries()],
-    body,
-    traceId: res.headers.get(TRACE_HEADER),
-  };
+  const start = performance.now();
+  const res = await deps.fetch(`${request.origin}${request.path}`, {
+    method: request.method,
+    headers,
+    body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+    redirect: "manual",
+  });
+  return readResult(res, start, (text) => {
+    try {
+      return JSON.stringify(JSON.parse(text), null, 2);
+    } catch {
+      return text;
+    }
+  });
 }

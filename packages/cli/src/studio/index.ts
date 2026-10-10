@@ -5,10 +5,19 @@
 // real in-process state. Nothing here is reachable in a production build.
 
 import type { TraceBuffer } from "../../../core/src/server/trace";
-import type { EndpointCatalog, PlaygroundResult } from "./playground";
+import type { RenderModeEdit } from "./apply";
+import {
+  type CookieProfile,
+  type EndpointCatalog,
+  type PlainRequest,
+  type PlaygroundOptions,
+  type PlaygroundResult,
+  resolveCookie,
+} from "./playground";
 import type { StudioRoute } from "./routes";
 import { STUDIO_CSS } from "./shell-styles";
 import type { SpeedReport } from "./speed";
+import type { SavedCall } from "./test-file";
 
 const DEFAULT_MOUNT_PATH = "/__studio";
 
@@ -54,7 +63,26 @@ export interface StudioContext {
   getSpeed?: () => Promise<SpeedReport>;
   // Playground: the app's endpoints, and server function calls (PRD-63 task 5).
   getCatalog?: () => Promise<EndpointCatalog>;
-  callRpc?: (id: string, args: unknown[], cookie: string | null) => Promise<PlaygroundResult>;
+  // Every Playground request is sent from here, with the chosen profile's cookies (PRD-64).
+  callRpc?: (
+    id: string,
+    args: unknown[],
+    cookie: string | null,
+    options: PlaygroundOptions,
+  ) => Promise<PlaygroundResult>;
+  sendRequest?: (
+    request: Omit<PlainRequest, "origin" | "cookie">,
+    cookie: string | null,
+    options: PlaygroundOptions,
+  ) => Promise<PlaygroundResult>;
+  // Save a Playground call as a bun test in the app's tests/ (PRD-64).
+  // `write: false` previews. The cookie is resolved here: "This tab" may be HttpOnly.
+  saveTest?: (
+    call: SavedCall,
+    write: boolean,
+  ) => Promise<{ file: string; created?: boolean; exists?: boolean; source?: string }>;
+  // Speed's Apply: preview, then write, a page's suggested render mode (PRD-64).
+  applyRenderMode?: (path: string, write: boolean) => Promise<RenderModeEdit & { file: string }>;
   // Compile + serve a Studio UI client module (PRD-28 task 4). `assetPath` is the path
   // after the `/_client/` segment (e.g. "app.tsx").
   serveClientAsset?: (assetPath: string) => Promise<Response | undefined>;
@@ -131,7 +159,53 @@ export function createStudioHandler(
         call(
           String(body.id ?? ""),
           Array.isArray(body.args) ? body.args : [],
-          req.headers.get("cookie"),
+          resolveCookie(profileFrom(body.profile), req.headers.get("cookie")),
+          { dryRun: body.dryRun === true },
+        ),
+      );
+    }
+    if (
+      req.method === "POST" &&
+      pathname === `${mountPath}/api/playground/save-test` &&
+      ctx.saveTest
+    ) {
+      const save = ctx.saveTest;
+      return jsonAction(req, (body) =>
+        save(
+          {
+            ...(body.call as SavedCall),
+            cookie: resolveCookie(profileFrom(body.profile), req.headers.get("cookie")),
+          },
+          body.write === true,
+        ),
+      );
+    }
+    if (
+      req.method === "POST" &&
+      (pathname === `${mountPath}/api/speed/preview` ||
+        pathname === `${mountPath}/api/speed/apply`) &&
+      ctx.applyRenderMode
+    ) {
+      const apply = ctx.applyRenderMode;
+      const write = pathname.endsWith("/apply");
+      return jsonAction(req, (body) => apply(String(body.path ?? ""), write));
+    }
+    if (
+      req.method === "POST" &&
+      pathname === `${mountPath}/api/playground/send` &&
+      ctx.sendRequest
+    ) {
+      const send = ctx.sendRequest;
+      return jsonAction(req, (body) =>
+        send(
+          {
+            method: String(body.method ?? "GET").toUpperCase(),
+            path: String(body.path ?? "/"),
+            headers: stringRecord(body.headers),
+            body: typeof body.body === "string" ? body.body : undefined,
+          },
+          resolveCookie(profileFrom(body.profile), req.headers.get("cookie")),
+          { dryRun: body.dryRun === true },
         ),
       );
     }
@@ -194,6 +268,18 @@ export function createStudioHandler(
 
     return notFound();
   };
+}
+
+function profileFrom(value: unknown): CookieProfile {
+  const raw = (value ?? {}) as { mode?: unknown; cookie?: unknown };
+  if (raw.mode === "none") return { mode: "none" };
+  if (raw.mode === "custom") return { mode: "custom", cookie: String(raw.cookie ?? "") };
+  return { mode: "tab" };
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+  if (value === null || typeof value !== "object") return {};
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, String(v)]));
 }
 
 function notFound(): Response {

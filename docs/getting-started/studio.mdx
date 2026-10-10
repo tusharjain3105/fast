@@ -1,7 +1,7 @@
 # Open Fast Studio
 
 Fast Studio is the built-in development dashboard. It starts automatically with the dev
-server — **same-origin**, no extra process — and is excluded entirely from production
+server, **same-origin** with no extra process, and is excluded entirely from production
 builds.
 
 ```bash
@@ -18,13 +18,39 @@ Then open **[http://localhost:3000/__studio](http://localhost:3000/__studio)**.
 | View | What it shows |
 |---|---|
 | **Requests** | Every page, `route.ts` call and server function call your app answered, live. Open one for its server waterfall: middleware, page load, compile, SSR render and each SQL statement, timed on one axis. Beside it: the route file and render mode, the cookie names sent (never values), and the HTML and hydration-state sizes. |
-| **Speed** | One row per page: its render mode and why, dev server time (p50 and p75, compile excluded) and HTML size. When a page provably needs no per-request render, Speed says so and gives you the line to add, such as `export const renderMode = "static";`. **Measure** requests every page without params to fill in the numbers. |
-| **Playground** | Postman for your app, with nothing to import. Endpoints are read from your routes and `rpc()` exports. Server functions are called through the real rpc endpoint, so middleware applies exactly as for the app. Every response links to its trace. |
+| **Speed** | One row per page: its render mode and why, dev server time (p50 and p75, compile excluded) and HTML size. When a page provably needs no per-request render, Speed says so and shows the line to add, such as `export const renderMode = "static";`. **Apply** previews that one-line change, writes it into the page on confirm, and re-measures. **Measure** requests every page without params to fill in the numbers. |
+| **Playground** | Postman for your app, with nothing to import. Endpoints are read from your routes and `rpc()` exports, and a server function gets a form typed from its parameters, with edge cases. Requests go through the real endpoints, so middleware applies exactly as for the app. **Call as** sends a profile's cookies (This tab, Anonymous, or your own, kept in the browser). **Dry run** rolls back the call's database writes and lists them under Side effects. **As a test** turns a server function call into a `bun test` in `tests/`. Every response links to its trace. |
 | **Signals** | A live dependency graph of your `state` / `store` / `compute` / `query` signals in the open app tab: names, values, edges, and cycles highlighted. |
 | **Database** | Schema, migrations with apply and roll back, a seed runner, and a SQL runner that refuses writes unless you allow them. Appears when the project has a `db/index.ts`. |
 
 Studio is light by default, follows a dark OS, and remembers the theme you pick. The view
 is in the URL (`/__studio#/speed`), so a reload or a link keeps it.
+
+## Testing server functions
+
+A test Studio saves uses `@fast/core/testing`, which you can use by hand too. It calls a
+server function through the same endpoint code the browser reaches, so your middleware
+and request context apply:
+
+```ts
+import { join } from "node:path";
+
+import { expect, it } from "bun:test";
+
+import { createRpcTester } from "@fast/core/testing";
+import db from "../db/index";
+
+const app = createRpcTester({ root: join(import.meta.dir, "..") });
+
+it("addTodo as ada: answers 200", async () => {
+  const res = await app.call("server/todos.server.ts", "addTodo", ["Buy milk"], {
+    cookie: "user=ada",
+    rollback: db, // undo the call's writes
+  });
+  expect(res.status).toBe(200);
+  expect(res.value).toMatchObject({ title: "Buy milk" });
+});
+```
 
 ## Traces
 

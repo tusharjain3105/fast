@@ -1,13 +1,31 @@
 // State and helpers every Studio view shares. Module-level signals, because a
 // signal passed through a JSX prop arrives read-only (see PRODUCT.md).
 
-import { compute, state } from "@fast/core";
+import { compute, state, withTracking } from "@fast/core";
 import { live } from "@fast/core/client";
 
 import type { Trace } from "./types";
 
 export { ago, bytes, curlFor, ms } from "./format";
 export type { SpanKind, Trace, TraceSpan } from "./types";
+
+/**
+ * A reactive region that rebuilds when what `read` returns changes, and only then.
+ *
+ * `build` runs untracked. A subtree reads its own signals while it is built (a
+ * checkbox's label reads `checked`); tracked, those reads would make the region
+ * rebuild on every click and reset the subtree's state. The subtree's own
+ * bindings still update it.
+ */
+export function view<T>(
+  read: () => T,
+  build: (value: T) => Node | Node[] | null,
+): ReturnType<typeof compute<Node | Node[] | null>> {
+  return compute(() => {
+    const value = read();
+    return withTracking(null, () => build(value));
+  });
+}
 
 export type View = "requests" | "speed" | "playground" | "signals" | "database";
 

@@ -203,6 +203,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-family: "Geist Mono", monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .code.sunk { background: var(--sunk); padding: 12px; border-radius: 10px; line-height: 1.7; }
+.code.diff { padding: 8px 0; line-height: 1.7; }
+/* Wrapped under its own text, so a long line never hides past the panel's edge. */
+.code.diff > span { display: block; padding: 0 10px 0 26px; text-indent: -16px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.7em; }
+.diff-add { background: var(--ok-soft); color: var(--ok); }
+.diff-context { color: var(--muted); }
 .empty {
   padding: 28px 16px; text-align: center; color: var(--muted); line-height: 1.6;
   border: 1px dashed var(--line); border-radius: 14px;
@@ -316,8 +321,25 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .mini-wf { display: grid; grid-template-columns: 170px minmax(0, 1fr) 56px; gap: 10px; align-items: center; min-height: 28px; font-family: "Geist Mono", monospace; font-size: 12px; }
 .mini-wf .track { position: relative; height: 10px; border-radius: 3px; background: var(--sunk); }
 .mini-wf .track > span { position: absolute; top: 0; height: 10px; border-radius: 3px; min-width: 2px; }
+.call-as { position: relative; }
+.seg-label { padding: 0 8px; font-size: 12px; color: var(--muted); align-self: center; }
+.popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(360px, calc(100vw - 32px)); box-shadow: var(--shadow-pop); }
+.link-btn { border: 0; background: transparent; padding: 0; color: var(--link); cursor: pointer; text-decoration: underline; font-size: 12px; }
+.edge-cases { display: flex; flex-wrap: wrap; gap: 6px; }
+.edge {
+  min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 99px;
+  background: var(--panel); color: var(--ink); cursor: pointer; font-family: "Geist Mono", monospace; font-size: 11px;
+}
+.edge:hover { background: var(--sunk); }
+.edge[aria-pressed="true"] { background: var(--warn-soft); color: var(--warn-ink); border-color: var(--warn-ink); }
+.dry-run { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; cursor: pointer; }
+.dry-run input { width: 18px; height: 18px; accent-color: var(--ok); flex: none; }
+.dry-run.on { background: var(--ok-soft); color: var(--ok); }
+.dry-run.off { background: var(--sunk); color: var(--muted); }
+.effect { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.effect-sql { flex: 1; min-width: 0; font-family: "Geist Mono", monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-row {
-  display: grid; grid-template-columns: 56px 60px minmax(0, 1fr) 72px; gap: 10px; align-items: center;
+  display: grid; grid-template-columns: 56px 52px minmax(0, 1fr) minmax(0, 140px) 64px; gap: 10px; align-items: center;
   min-height: 38px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--line); width: 100%;
   background: transparent; color: var(--ink); text-align: left; cursor: pointer;
   font-family: "Geist Mono", monospace; font-size: 12px;

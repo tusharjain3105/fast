@@ -15,6 +15,7 @@ import {
   type Trace,
   traceLabel,
   traces,
+  view,
   viewHref,
 } from "./shared";
 import { ticks, waterfall, type WaterfallRow } from "./waterfall";
@@ -386,21 +387,23 @@ export function RequestsView(): Node {
   return (
     <div className="layout">
       <RequestList />
-      {compute(() => {
-        const trace = selected.value;
-        if (trace === null) {
-          return (
-            <main className="content">
-              <div className="empty">
-                <strong>No requests yet</strong>
-                Open your app in another tab. Every page, route.ts call and server function call
-                appears here with its full server waterfall.
-              </div>
-            </main>
-          ) as Node;
-        }
-        return [(<Overview trace={trace} />) as Node, (<Detail trace={trace} />) as Node];
-      })}
+      {view(
+        () => selected.value,
+        (trace) => {
+          if (trace === null) {
+            return (
+              <main className="content">
+                <div className="empty">
+                  <strong>No requests yet</strong>
+                  Open your app in another tab. Every page, route.ts call and server function call
+                  appears here with its full server waterfall.
+                </div>
+              </main>
+            ) as Node;
+          }
+          return [(<Overview trace={trace} />) as Node, (<Detail trace={trace} />) as Node];
+        },
+      )}
     </div>
   ) as Node;
 }

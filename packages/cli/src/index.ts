@@ -1101,6 +1101,31 @@ ${ERROR_OVERLAY_SCRIPT}`
     const studioRoutes = async (): Promise<import("./studio/routes").StudioRoute[]> =>
       (await studioContext.getRoutes?.()) ?? [];
 
+    // Playground dry runs (PRD-64): one at a time, other app requests held meanwhile.
+    const { createRequestGate, DRY_RUN_HEADER, runInRollback } = await import("./studio/dry-run");
+    const dryRunGate = createRequestGate();
+
+    function withHeaders(init: RequestInit, extra: Record<string, string>): RequestInit {
+      return { ...init, headers: { ...(init.headers as Record<string, string>), ...extra } };
+    }
+
+    async function playgroundCall(
+      options: import("./studio/playground").PlaygroundOptions,
+      run: (
+        headers: Record<string, string>,
+      ) => Promise<import("./studio/playground").PlaygroundResult>,
+    ): Promise<import("./studio/playground").PlaygroundResult> {
+      if (!options.dryRun) return run({});
+      const db = await loadDbInstance();
+      if (db === null) {
+        throw new Error("Dry run needs a database, and this app has no db/index.ts.");
+      }
+      return dryRunGate.hold(async (token, isolation) => {
+        const result = await runInRollback(db._db, () => run({ [DRY_RUN_HEADER]: token }));
+        return { ...result, dryRun: { rolledBack: true, isolated: !isolation.breached } };
+      });
+    }
+
     if (studioCfg.enabled && traceBuffer !== null) {
       const traces = traceBuffer;
       studioContext.getSpeed = async () => {
@@ -1134,15 +1159,55 @@ ${ERROR_OVERLAY_SCRIPT}`
             ? []
             : [{ id, describe: entry.describe, modulePath: entry.modulePath }];
         });
-        return buildCatalog(await studioRoutes(), rpcs, projectPath);
+        // Read from source for the Playground's typed forms; never by running the module.
+        const { rpcSignatures } = await import(join(pkgCompilerDir, "src/index"));
+        const signatures: Record<string, ReturnType<typeof rpcSignatures>> = {};
+        for (const modulePath of new Set(rpcs.map((r) => r.modulePath))) {
+          const file = Bun.file(pathResolve(projectPath, modulePath));
+          if (await file.exists())
+            signatures[modulePath] = rpcSignatures(modulePath, await file.text());
+        }
+        return buildCatalog(await studioRoutes(), rpcs, projectPath, signatures);
       };
-      studioContext.callRpc = async (id, args, cookie) => {
+      studioContext.callRpc = async (id, args, cookie, options) => {
         const { callRpc } = await import("./studio/playground");
         const { decode, encode } = await import("../../core/src/rpc/codec");
-        return callRpc(
-          { origin: `http://localhost:${server.port}`, id, args, cookie },
-          { fetch: (url, init) => fetch(url, init), encode: (v) => encode(v), decode },
+        return playgroundCall(options, (headers) =>
+          callRpc(
+            { origin: `http://localhost:${server.port}`, id, args, cookie },
+            {
+              fetch: (url, init) => fetch(url, withHeaders(init, headers)),
+              encode: (v) => encode(v),
+              decode,
+            },
+          ),
         );
+      };
+      studioContext.sendRequest = async (request, cookie, options) => {
+        const { sendRequest } = await import("./studio/playground");
+        return playgroundCall(options, (headers) =>
+          sendRequest(
+            { ...request, origin: `http://localhost:${server.port}`, cookie },
+            { fetch: (url, init) => fetch(url, withHeaders(init, headers)) },
+          ),
+        );
+      };
+      studioContext.saveTest = async (call, write) => {
+        const { previewTest, writeTest } = await import("./studio/test-file");
+        return write ? writeTest(projectPath, call) : previewTest(projectPath, call);
+      };
+      studioContext.applyRenderMode = async (path, write) => {
+        // The mode is the one Speed suggests now, never one the browser names.
+        const report = await studioContext.getSpeed?.();
+        const row = report?.pages.find((p) => p.path === path);
+        if (row?.suggestion == null) throw new Error(`Speed has no suggestion for ${path}.`);
+        const { applyRenderMode, previewRenderMode } = await import("./studio/apply");
+        const edit = (write ? applyRenderMode : previewRenderMode)(
+          projectPath,
+          row.file,
+          row.suggestion.mode,
+        );
+        return { ...edit, file: row.file };
       };
     }
 
@@ -2547,7 +2612,9 @@ ${prodCssLinks}    <style>
         },
       },
     };
-    const server = Bun.serve<WsData>(withTracing(serveOptions, untracedPrefixes));
+    const server = Bun.serve<WsData>(
+      withTracing(serveOptions, untracedPrefixes, (req) => dryRunGate.wait(req)),
+    );
 
     /**
      * Augments the Bun WS object with pub-sub helpers.

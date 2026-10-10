@@ -41,12 +41,15 @@ type Fetch = (req: Request, server: unknown) => Promise<MaybeResponse> | MaybeRe
 export function withTracing<T extends { fetch?: unknown }>(
   options: T,
   skipPrefixes: readonly string[],
+  // Runs before each app request; a Playground dry run holds requests here.
+  beforeApp: (req: Request) => Promise<void> = async () => undefined,
 ): T {
   const inner = options.fetch as Fetch;
   const fetch: Fetch = (req, server) => {
     if (!isTracedRequest(req, skipPrefixes)) return inner(req, server);
     const { pathname } = new URL(req.url);
     return runTraced({ method: req.method, path: pathname }, async () => {
+      await beforeApp(req);
       const cookies = cookieNames(req.headers.get("cookie"));
       if (cookies !== "") annotateTrace({ attrs: { cookies } });
       // Upgrades are filtered above, so a traced request always gets a response.

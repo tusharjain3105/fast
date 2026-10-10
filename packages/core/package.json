@@ -22,6 +22,7 @@
       "browser": "./src/client.ts",
       "default": "./src/client.ts"
     },
+    "./testing": "./src/testing.ts",
     "./elysia": "./src/adapters/elysia.ts"
   },
   "scripts": {
