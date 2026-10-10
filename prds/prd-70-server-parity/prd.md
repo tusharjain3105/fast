@@ -29,6 +29,7 @@ Comments from review and what changed in this plan:
 | Is everything type safe? | No. Proposed table of what is typed today and the target, below. Pending approval | Type safety |
 | Is it crash proof? Error handlers and process hooks must be optional, a feature like Express's | No: a stray rejection or a throw in a timer kills the server (probe below). Proposed FR6: the server survives every app error with no setup; `onError` and `ErrorPage` stay optional. Pending approval | Block 5, FR6 |
 | `ctx.locals`, `requestId`, `ip` and the like should be built in, e.g. a request identifier and request timeline metrics | Built in, no setup: every request gets an id and an automatic timeline (routing, each middleware, loader, handler or render, db, cache, rpc), surfaced as a log line, `Server-Timing`, a Studio waterfall and per-route metrics. FR7, block 11. Pending approval | Block 11, FR7 |
+| Why is an Express `req`/`res` layer out of scope? Won't it block third-party middleware? | Yes, it would. Proposed: an opt-in `fromExpress(mw)` wrapper (PRD-75) so Express and Connect middleware run in `_middleware.ts` or a `use` list, paying the shim cost only on routes that use one. Pending approval | Roadmap, Out of scope |
 | Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
 
 ## Code style principles
@@ -499,12 +500,44 @@ repeated). Catch-all params use their own name, not `slug`.
 | 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
 | 6 | 72 | Production middleware and defaults, `public/`, graceful shutdown, worker supervision |
 | 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
+| 8 | 75 | `fromExpress(mw)`: run Express and Connect middleware, with a tested compatibility list |
+
+### PRD-75 sketch: Express middleware
+
+```ts
+// pages/_middleware.ts
+import { fromExpress } from "@fast/core/express";
+import passport from "passport";
+import { expressMiddleware } from "@apollo/server/express4";
+
+export default compose(
+  fromExpress(passport.initialize()),
+  fromExpress(expressMiddleware(apollo)),  // a middleware that ends the response works too
+);
+// req.user set by passport is readable as ctx.locals.user
+```
+
+- The wrapper builds Node-style `req` and `res` on Bun's `node:http` objects,
+  runs the middleware, then copies headers, status, body and `req` additions
+  back (`req.user` and friends land in `ctx.locals`). If the middleware ends
+  the response, that response is returned.
+- Native routes never pay for it: the shim only exists on paths whose
+  middleware uses `fromExpress`. PRD-68's bench must not move.
+- A compatibility suite runs real packages: passport (local and one OAuth
+  strategy), helmet, cors, morgan, express-rate-limit, multer, cookie-parser,
+  express-session, compression, Apollo Server, swagger-ui-express, and a
+  Stripe webhook check that needs the raw body. Each one passes or the docs
+  list it as unsupported with the reason.
+- Not supported: anything that needs the Express `app` object (`app.set`,
+  `req.app`), Express `Router` trees, and view engines.
+- Precedent: h3 (Nuxt, Nitro) ships `fromNodeMiddleware()` for the same job.
 
 68 comes before the parity work so the benchmark exists to catch slowdowns as
 features land.
 
 ## Out of scope
 
-- An Express-compatible `req`/`res` layer, or running Express middleware.
+- Running Express middleware in this PRD. It is planned as PRD-75 above,
+  pending approval, because every native handler stays on `Request`/`Response`.
 - A typed client for method handlers like Eden (revisit after PRD-71;
   `rpc()` already covers typed calls).
