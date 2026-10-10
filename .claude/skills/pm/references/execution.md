@@ -1,0 +1,75 @@
+# Getting PRDs built
+
+## 1. Readiness gate, per PRD
+
+Read `prd.md` and `prd.json`. Before dispatching anything, check:
+
+- every Decision the tasks depend on is approved (not *Proposed*)
+- prerequisites are shipped, wherever the order is tracked (a roadmap's dependency
+  block, or the owning PRD's Roadmap table)
+- `prd.json` still matches `prd.md` (tasks that moved to another PRD are gone)
+
+Fix bookkeeping drift yourself in `prds/` (a task that moved to another PRD, a
+doubled table header). These are questions for the user, not drift you fix:
+
+- an FR with no task, when adding one would break the 5-task cap (scope)
+- a header that says *Approved* while a Decisions or Review log row says
+  *Pending*: the row is the more specific claim, so treat it as pending and ask
+- a missing off switch. Opt-in by export or by config counts as one; a bug fix
+  needs none
+
+Collect every open decision into **one batch of questions** and send it, with an
+honest read on any deadline the user gave. Include: may worktree streams be
+merged into the feature branch during the run? Dispatch nothing until the
+answers that touch a task are in; a task no question touches may start now.
+
+## 2. Plan: order, and worktree or in place
+
+Build a task order from the dependency block and from shared files
+(`git grep` the files each task will touch).
+
+| Situation | Where it runs |
+|---|---|
+| Tasks that must run in order, or edit the same files | In place on the current feature branch, one subagent at a time |
+| A PRD or task independent of everything else in flight | `Agent` with `isolation: "worktree"`, in parallel |
+| Main branch is checked out | Create a feature branch first; never build on `main` |
+| Two in-flight streams touch the same file | Serialize them; do not parallelize into a merge conflict |
+
+State the plan to the user in a few bullets, including the order and which
+streams run in worktrees, then start.
+
+## 3. The implementer prompt
+
+Each subagent prompt has exactly these parts, in order:
+
+1. **Where:** repo path, branch, worktree or in place.
+2. **What:** `Implement PRD-NN task K` with the paths to `prd.md` and `prd.json`.
+   Point at the spec; do not paraphrase it.
+3. **Boundaries:** what not to touch (later tasks, other PRDs' files).
+4. **Approved answers** that are not yet in `prd.md`, verbatim.
+5. **Done means:** tests written first and failing, then passing; the exact
+   commands to run (`bun test <pkg>`, `bun run check`, the e2e config); one
+   conventional commit; do not push; do not edit `prds/`.
+6. **Report:** files changed, commands run with pass counts, decisions the PRD did
+   not cover (stop and report rather than guess on anything user-visible), and
+   what running it found, for the solution note.
+
+`CLAUDE.md` asks for demos in `packages/example/src/demos/`. That package does not
+exist: tell the implementer to skip it and say so, not create it.
+
+## 4. Verify each report yourself
+
+Read the diff, rerun the commands, and check each FR against the code. If it does
+not hold, send the subagent back with the specific failure. Only then set
+`"passes": true` for that task.
+
+## 5. Close out
+
+- Write `solution-note.md` from the reports: what shipped, what was decided, what
+  running it found.
+- Run the `sync` audit scoped to these PRDs (layer 2 at least).
+- `bun run prds:index`, `bun run prds:check`, commit `docs(prds): ...`.
+- Integration is the user's call. If they already said what to do, do it (rule
+  4 in `SKILL.md` covers the exceptions). Otherwise present: (a) open a PR to `main` (use the
+  `raise-pr` skill), (b) merge locally into `<branch>`, (c) leave it for review.
+  For worktrees add (d) keep or remove the worktree.
