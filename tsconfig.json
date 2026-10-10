@@ -30,7 +30,8 @@
     "./apps/*/**/*.ts",
     "./apps/*/**/*.tsx",
     "./scripts/**/*.ts",
-    "./bench/harness/**/*.ts"
+    "./bench/harness/**/*.ts",
+    "./bench/suites/**/*.ts"
   ],
   "exclude": ["**/node_modules", "**/.fast", "**/dist", "**/test-results"]
 }

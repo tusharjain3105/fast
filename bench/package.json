@@ -5,6 +5,9 @@
   "description": "PRD-79 benchmarks. Outside the root workspaces on purpose: competitor dependencies install here, each with its own lockfile, and never enter the workspace bun.lock.",
   "scripts": {
     "bench": "bun harness/src/cli.ts",
-    "test": "bun test harness/tests/"
+    "test": "bun test harness/tests/ suites/"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "20.8.9"
   }
 }

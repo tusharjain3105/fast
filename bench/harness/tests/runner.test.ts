@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -366,10 +366,35 @@ describe("runner — runBench", () => {
 });
 
 describe("bun run bench — entry point", () => {
-  it("with no suites registered — prints the message and exits 0", () => {
-    const repoRoot = join(import.meta.dir, "..", "..", "..");
-    const proc = Bun.spawnSync(["bun", "run", "bench"], { cwd: repoRoot });
-    expect(proc.exitCode).toBe(0);
-    expect(proc.stdout.toString()).toMatch(/No benchmark suites are registered yet/);
+  const repoRoot = join(import.meta.dir, "..", "..", "..");
+  const repoResults = join(repoRoot, "bench", "results");
+  let dir = "";
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fast-bench-cli-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function repoResultFiles(): string[] {
+    return existsSync(repoResults) ? readdirSync(repoResults) : [];
+  }
+
+  // Never a real run from `bun test`: an unknown suite exits before any scenario,
+  // and FAST_BENCH_RESULTS_DIR keeps even that away from bench/results/.
+  it("an unknown suite — lists the registered suites (self among them), exits 1, writes nothing", () => {
+    const before = repoResultFiles();
+    const proc = Bun.spawnSync(["bun", "run", "bench", "no-such-suite"], {
+      cwd: repoRoot,
+      env: { ...process.env, FAST_BENCH_RESULTS_DIR: dir },
+    });
+    expect(proc.exitCode).toBe(1);
+    expect(proc.stdout.toString()).toMatch(
+      /Unknown suite\(s\): no-such-suite\. Registered: .*self/,
+    );
+    expect(readdirSync(dir)).toEqual([]);
+    expect(repoResultFiles()).toEqual(before);
   });
 });

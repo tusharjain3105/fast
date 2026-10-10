@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -211,7 +211,38 @@ describe("compare — findBaseline", () => {
     writeFileSync(join(dir, "broken.json"), "{ not json");
     writeFileSync(join(dir, "wrong-shape.json"), JSON.stringify({ suite: "self" }));
     saveResult(dir, run({ time: metric({ median: 4 }) }));
-    expect(medianOf(findBaseline(dir, "self", "machine-a"), "fast")).toBe(4);
+    expect(
+      medianOf(
+        findBaseline(dir, "self", "machine-a", () => {}),
+        "fast",
+      ),
+    ).toBe(4);
+  });
+
+  it("an invalid saved file — warns naming the file and why, once per file", () => {
+    writeFileSync(join(dir, "broken.json"), "{ not json");
+    writeFileSync(join(dir, "wrong-shape.json"), JSON.stringify({ suite: "self" }));
+    saveResult(dir, run({ time: metric({ median: 4 }) }));
+    const warnings: string[] = [];
+    findBaseline(dir, "self", "machine-a", (line) => warnings.push(line));
+    expect(warnings).toHaveLength(2);
+    expect(warnings.find((line) => line.includes(join(dir, "broken.json")))).toMatch(/not JSON/);
+    expect(warnings.find((line) => line.includes(join(dir, "wrong-shape.json")))).toMatch(
+      /schemaVersion/,
+    );
+  });
+
+  it("a valid file from another suite or machine — no warning", () => {
+    saveResult(dir, run({ time: metric() }, { suite: "server" }));
+    const warnings: string[] = [];
+    findBaseline(dir, "self", "machine-a", (line) => warnings.push(line));
+    expect(warnings).toEqual([]);
+  });
+
+  it("saveResult with an invalid result — throws naming the field, writes nothing", () => {
+    const bad = run({ time: metric({ median: Number.NaN }) });
+    expect(() => saveResult(dir, bad)).toThrow(/scenarios\[0\]\.metrics\.time\.median/);
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it("saveResult writes one JSON file named by suite and time", () => {

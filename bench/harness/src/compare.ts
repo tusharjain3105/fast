@@ -57,13 +57,18 @@ export function compareRuns(previous: HasScenarios, current: HasScenarios): Chan
   return changes;
 }
 
-function readResult(path: string): BenchResult | null {
+type ReadOutcome = { ok: true; result: BenchResult } | { ok: false; reason: string };
+
+function readResult(path: string): ReadOutcome {
+  let parsed: unknown;
   try {
-    const validation = validateResult(JSON.parse(readFileSync(path, "utf8")));
-    return validation.ok ? validation.result : null;
-  } catch {
-    return null;
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return { ok: false, reason: `not JSON (${error instanceof Error ? error.message : error})` };
   }
+  const validation = validateResult(parsed);
+  if (!validation.ok) return { ok: false, reason: validation.errors.join("; ") };
+  return { ok: true, result: validation.result };
 }
 
 export interface Baseline {
@@ -78,13 +83,20 @@ export function findBaseline(
   resultsDir: string,
   suite: string,
   machineKey: string,
+  warn: (line: string) => void = (line) => console.warn(line),
 ): Baseline | null {
   if (!existsSync(resultsDir)) return null;
   const latest = new Map<string, { scenario: ScenarioResult; startedAt: string }>();
   for (const file of readdirSync(resultsDir)) {
     if (!file.endsWith(".json")) continue;
-    const result = readResult(join(resultsDir, file));
-    if (result === null || result.suite !== suite || result.machine.key !== machineKey) continue;
+    const path = join(resultsDir, file);
+    const outcome = readResult(path);
+    if (!outcome.ok) {
+      warn(`  warning: skipped ${path}, not a valid result: ${outcome.reason}`);
+      continue;
+    }
+    const { result } = outcome;
+    if (result.suite !== suite || result.machine.key !== machineKey) continue;
     for (const scenario of result.scenarios) {
       const key = scenarioKey(scenario);
       const seen = latest.get(key);
@@ -101,7 +113,14 @@ export function findBaseline(
   return { scenarios: entries.map((entry) => entry.scenario), from };
 }
 
+// Validated on the way out: a file findBaseline would later skip must fail the run that wrote it.
 export function saveResult(resultsDir: string, result: BenchResult): string {
+  const validation = validateResult(result);
+  if (!validation.ok) {
+    throw new Error(
+      `refusing to save an invalid ${result.suite} result: ${validation.errors.join("; ")}`,
+    );
+  }
   mkdirSync(resultsDir, { recursive: true });
   const stamp = result.startedAt.replace(/[:.]/g, "-");
   const path = join(resultsDir, `${result.suite}-${stamp}.json`);

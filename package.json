@@ -8,15 +8,15 @@
     "apps/starters/*"
   ],
   "scripts": {
-    "test": "bun test packages/ bench/harness/tests/ --parallel --timeout 20000",
+    "test": "bun test packages/ bench/harness/tests/ bench/suites/ --parallel --timeout 20000",
     "bench": "bun bench/harness/src/cli.ts",
     "prds:index": "bun run prds/build-index.ts",
     "prds:check": "bun run prds/check-consistency.ts && bun run prds/build-index.ts --check",
     "release": "bun run scripts/release.ts",
     "verify:scaffold": "bun run scripts/verify-scaffold.ts",
     "lint": "oxlint --report-unused-disable-directives --ignore-pattern '.claude/**'",
-    "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}' 'bench/harness/**/*.ts'",
-    "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}' 'bench/harness/**/*.ts'",
+    "format": "oxfmt --write 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}' 'bench/harness/**/*.ts' 'bench/suites/**/*.ts'",
+    "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}' 'bench/harness/**/*.ts' 'bench/suites/**/*.ts'",
     "check": "bun run lint && bun run format:check && tsc --noEmit && bun run prds:check",
     "prepare": "husky",
     "test:e2e": "bunx playwright test && bunx playwright test --config apps/starters/blog/playwright.config.ts && bun run test:e2e:prod && bun run test:e2e:start",

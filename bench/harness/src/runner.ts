@@ -179,7 +179,7 @@ async function runSuite(
     scenarios: results,
   };
   // Read the baseline before saving, or this run would be its own baseline.
-  const baseline = findBaseline(options.resultsDir, suite.name, machine.key);
+  const baseline = findBaseline(options.resultsDir, suite.name, machine.key, log);
   const changes = baseline === null ? [] : compareRuns(baseline, result);
   for (const scenario of results) formatScenario(scenario, changes, log);
 

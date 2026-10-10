@@ -1,4 +1,5 @@
 // bun run bench [suite...] [--only a,b] [--runtime node|bun]
+// FAST_BENCH_RESULTS_DIR redirects saved runs, so tests never write into bench/results/.
 import { join } from "node:path";
 
 import { runBench } from "./runner";
@@ -9,7 +10,7 @@ const benchRoot = join(import.meta.dir, "..", "..");
 const code = await runBench({
   argv: Bun.argv.slice(2),
   suites,
-  resultsDir: join(benchRoot, "results"),
+  resultsDir: process.env.FAST_BENCH_RESULTS_DIR ?? join(benchRoot, "results"),
   log: (line) => console.log(line),
   cwd: benchRoot,
 });
