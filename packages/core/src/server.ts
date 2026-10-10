@@ -29,7 +29,6 @@ export { handleRpcRequest, RPC_PATH, type RpcHandlerOptions } from "./rpc/endpoi
 export { rpc, type RpcFunction } from "./rpc/marker";
 export { registerRpcModule } from "./rpc/registry";
 export type { RouteHandler, RouteHandlerContext } from "./router/routes";
-export { scanRouteHandlers } from "./router/scanner";
 export { Fast, serverStorage } from "./server/context";
 export type { CookieAPI, CookieSetOptions } from "./server/cookie";
 export {

@@ -18,6 +18,7 @@ import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
+import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
@@ -1203,7 +1204,13 @@ ${ERROR_OVERLAY_SCRIPT}`
             const response = await withMiddleware(req, async () => {
               const outcome = await runSocketUpgrade(
                 definition,
-                { request: req, params, query: Object.fromEntries(url.searchParams), locals: {} },
+                {
+                  request: req,
+                  url,
+                  params,
+                  query: Object.fromEntries(url.searchParams),
+                  locals: {},
+                },
                 (error) => console.error(kleur.red(`[ws] upgrade for ${entry.path} threw:`), error),
               );
               if (!outcome.ok) return outcome.response;
@@ -1360,7 +1367,7 @@ ${ERROR_OVERLAY_SCRIPT}`
                     }
                     const result = await (
                       handler as import("../../core/src/router/routes").RouteHandler["handler"]
-                    )({ request: req, params, query, body, locals: {} });
+                    )({ request: req, url, params, query, body, locals: {} });
                     const res =
                       result instanceof Response
                         ? result
@@ -1377,7 +1384,17 @@ ${ERROR_OVERLAY_SCRIPT}`
                     });
                     return res;
                   } catch (e) {
-                    return routeFailed(e);
+                    if (!isHttpError(e)) return routeFailed(e);
+                    const res = httpErrorJson(e);
+                    studioLogs?.record({
+                      level: res.status >= 500 ? "error" : "warn",
+                      method,
+                      path: url.pathname,
+                      status: res.status,
+                      durationMs: Math.round(performance.now() - tRouteStart),
+                      kind: "api",
+                    });
+                    return res;
                   }
                 };
               }
@@ -1970,6 +1987,7 @@ export default undefined;
 
                 const routeParams = (match?.params ?? {}) as RouteParams;
                 const loaderArgs = {
+                  url,
                   params: routeParams,
                   query: Object.fromEntries(url.searchParams),
                   request: req,
@@ -2016,7 +2034,9 @@ export default undefined;
                     const { renderToString } = await import("../../core/src/ssr/render");
                     const navStyles = new Set<string>();
                     const navLoad = await runLoader(metaModule, loaderArgs, route.path);
-                    if (navLoad.kind === "response") return loaderReply(navLoad);
+                    if (navLoad.kind === "response" || navLoad.kind === "error") {
+                      return loaderReply(navLoad);
+                    }
                     if (navLoad.kind === "data") {
                       navQueryState[LOADER_STATE_KEY] = {
                         href: url.pathname + url.search,
@@ -2067,6 +2087,7 @@ export default undefined;
                 const pageLoad = await runLoader(metaModule, loaderArgs, route.path);
                 // A loader may answer for the page: a redirect, a 404.
                 if (pageLoad.kind === "response") return pageLoad.response;
+                if (pageLoad.kind === "error") return httpErrorPage(pageLoad.error);
                 const pageData = pageLoad.kind === "data" ? pageLoad.data : undefined;
                 if (pageLoad.kind === "data") {
                   hydrationState[LOADER_STATE_KEY] = {

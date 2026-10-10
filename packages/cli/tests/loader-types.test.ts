@@ -25,6 +25,23 @@ export default function Item({ data }: PageProps<typeof loader>): string {
   return name + wrong;
 }
 `,
+      "pages/ctx-url.ts": `import { type Ctx, defineSocket, type LoaderArgs } from "@fast/core";
+export async function loader({ url }: LoaderArgs): Promise<{ path: string }> {
+  return { path: url.pathname };
+}
+export async function GET({ url }: Ctx): Promise<{ tab: string | null }> {
+  return { tab: url.searchParams.get("tab") };
+}
+export const socket = defineSocket({
+  upgrade({ url }) {
+    const where: URL = url;
+    return { where: where.pathname };
+  },
+});
+export default function CtxUrl(): string {
+  return "";
+}
+`,
       "pages/static.ts": `import type { PageProps } from "@fast/core";
 export default function Static({ data }: PageProps): string {
   const nothing: undefined = data;

@@ -26,7 +26,13 @@ const text: StandardSchemaV1<{ text: string }> = {
   },
 };
 
-const ctx = { request: new Request("http://localhost/chat"), params: {}, query: {}, locals: {} };
+const ctx = {
+  request: new Request("http://localhost/chat"),
+  url: new URL("http://localhost/chat"),
+  params: {},
+  query: {},
+  locals: {},
+};
 // The runtime handles every socket as untyped; the fixtures are typed only where they are written.
 const asAny = (definition: object): SocketDefinition<unknown, unknown, unknown> =>
   definition as SocketDefinition<unknown, unknown, unknown>;

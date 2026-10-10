@@ -9,6 +9,7 @@ import type { LoaderArgs, PageProps } from "@fast/core";
 
 export async function loader(args: LoaderArgs<"/users/[id]">): Promise<T | Response>;
 //   args.params   typed from the route map
+//   args.url      the request URL (pathname, searchParams)
 //   args.query    Record<string, string>
 //   args.request  the incoming Request (cookies, headers)
 //   args.locals   values middleware provided
@@ -16,7 +17,7 @@ export async function loader(args: LoaderArgs<"/users/[id]">): Promise<T | Respo
 export default function Page({ data, params }: PageProps<typeof loader>) {}
 ```
 
-The loader runs on every request for the page, is awaited before rendering, and its return value travels to the browser as JSON in `#fast-state`. Return a `Response` instead of data to answer for the page (a redirect, a 404). A `loader` needs a default export in the same file. It never reaches the client bundle.
+The loader runs on every request for the page, is awaited before rendering, and its return value travels to the browser as JSON in `#fast-state`. Return a `Response` instead of data to answer for the page (a redirect), or `throw error(404, "No such user")` to answer with that status: a full page load gets a plain status page, a client navigation's fetch gets `{ error }` JSON with the status, and the router then loads the URL in full. Method handlers and a socket's `upgrade` answer `error(status)` the same way. A `loader` cannot be combined with `renderMode` `"static"`, `"isr"` or `"ppr"`: cached HTML would not match data loaded per request. A `loader` needs a default export in the same file. It never reaches the client bundle.
 
 ## Why
 

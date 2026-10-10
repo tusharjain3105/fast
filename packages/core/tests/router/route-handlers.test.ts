@@ -67,6 +67,7 @@ describe("scanRouteHandlers() — file-based route.ts discovery", () => {
     expect(get).toBeDefined();
     const result = await get?.handler({
       request: new Request("http://localhost/users/42"),
+      url: new URL("http://localhost/users/42"),
       params: { id: "42" },
       query: {},
     });

@@ -24,8 +24,8 @@ export function GET(): { room: string } {
 
 export const socket = defineSocket({
   receive: incoming,
-  upgrade({ request }) {
-    if (new URL(request.url).searchParams.get("token") !== "ok") throw error(401, "Sign in to chat");
+  upgrade({ url }) {
+    if (url.searchParams.get("token") !== "ok") throw error(401, "Sign in to chat");
     return { name: "guest" };
   },
   open(ws) {

@@ -7,6 +7,10 @@ import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from 
 import { getRequestType } from "../server/request-type";
 import { invokeRouteHandler } from "./handler";
 
+// Here rather than on @fast/core/server: the scanner parses with oxc, and the
+// browser loads @fast/core/server's module graph whenever a page imports it.
+export { scanRouteHandlers } from "../router/scanner";
+
 /** A legacy socket module path for the Elysia adapter, which keeps the old open/message/close shape. */
 export interface WebSocketRoute {
   path: string;
@@ -204,6 +208,7 @@ function toHandlerContext(context: ElysiaContext, params: RouteParams): RouteHan
   return {
     ...context,
     request: context.request,
+    url: new URL(context.request.url),
     params,
     query: (context.query ?? {}) as Record<string, string>,
     body: context.body,

@@ -50,6 +50,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | 
  */
 export interface RouteHandlerContext {
   request: Request;
+  url: URL;
   // A catch-all param is an array of its decoded segments.
   params: Record<string, string | string[]>;
   query: Record<string, string>;

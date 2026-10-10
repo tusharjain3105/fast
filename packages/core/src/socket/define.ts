@@ -4,6 +4,7 @@ import type { StandardSchemaV1 } from "./standard-schema";
 
 export interface UpgradeContext {
   request: Request;
+  url: URL;
   params: RouteParams;
   query: Record<string, string>;
   locals: Locals;

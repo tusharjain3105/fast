@@ -204,6 +204,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     page: AnyComponent,
     params: RouteParams,
     token: number,
+    hasLoader: boolean,
   ): Promise<void> {
     if (!start.parentNode) return;
     const covered = isCoveredByMiddleware(url.pathname);
@@ -249,11 +250,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       clearContent();
       start.parentNode?.insertBefore(frag, end);
     } catch {
-      if (covered) {
+      // A newer navigation owns the screen; this one's failure must not move it.
+      if (token !== renderToken) return;
+      // A loader route has no data to render with on the client, so only the server can answer.
+      if (covered || hasLoader) {
         _hardNavigate(href);
         return;
       }
-      if (token !== renderToken) return;
       // Fallback: render the page client-side so navigation never dead-ends.
       clearContent();
       start.parentNode?.insertBefore(page(pageProps(params, undefined)), end);
@@ -335,7 +338,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       currentKey = key;
       const token = ++renderToken;
       setActivePattern(match.route.path);
-      void applyServerNav(key, nextComponent as AnyComponent, match.params as RouteParams, token);
+      void applyServerNav(
+        key,
+        nextComponent as AnyComponent,
+        match.params as RouteParams,
+        token,
+        match.route.loader === true,
+      );
       return;
     }
 
@@ -371,7 +380,11 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         return;
       }
       const page = nextComponent;
-      void fetchLoaderData(key, _hardNavigate).then((outcome) => {
+      // Guarded: a stale load that fails or redirects must not unload the newer page.
+      const guardedHardNavigate = (target: string): void => {
+        if (token === renderToken) _hardNavigate(target);
+      };
+      void fetchLoaderData(key, guardedHardNavigate).then((outcome) => {
         if (!outcome.ok || token !== renderToken) return;
         clearContent();
         mount(page, pageProps(params, outcome.data), true);

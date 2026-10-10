@@ -654,6 +654,8 @@ describe("Outlet - loader routes", () => {
   const originalFetch = globalThis.fetch;
   let fetched: { href: string; loader: string | null }[] = [];
   let pending = new Map<string, (body: unknown) => void>();
+  let pendingRaw = new Map<string, (response: Response) => void>();
+  let hardNavigations: string[] = [];
 
   function ItemPage(props: { id?: string; data?: { name?: string } }): Node {
     const el = document.createElement("div");
@@ -673,18 +675,23 @@ describe("Outlet - loader routes", () => {
     _resetBootLoaderData();
     fetched = [];
     pending = new Map();
+    pendingRaw = new Map();
+    hardNavigations = [];
+    _setHardNavigate((href) => hardNavigations.push(href));
     globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const href = String(input);
       fetched.push({ href, loader: headers["X-Fast-Loader"] ?? null });
       return new Promise<Response>((resolve) => {
         pending.set(href, (body) => resolve(Response.json(body)));
+        pendingRaw.set(href, resolve);
       });
     }) as typeof fetch;
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    _setHardNavigate(null);
     _resetBootState();
     _resetBootLoaderData();
     _setSSR(true);
@@ -744,5 +751,112 @@ describe("Outlet - loader routes", () => {
 
     expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
     cleanup(container);
+  });
+
+  // Review fix: a stale load that fails must not hard-navigate over the newer page.
+  it("ignores a stale loader fetch that answers 500", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ data: { name: "two" } });
+    await settle();
+    pendingRaw.get("/items/1")?.(new Response("boom", { status: 500 }));
+    await settle();
+
+    expect(hardNavigations).toEqual([]);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+  });
+
+  it("ignores a stale loader fetch that answers a redirect", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ data: { name: "two" } });
+    await settle();
+    pending.get("/items/1")?.({ redirect: "/login" });
+    await settle();
+
+    expect(hardNavigations).toEqual([]);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+  });
+
+  it("follows a redirect from the current loader fetch", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ redirect: "/login" });
+    await settle();
+
+    expect(hardNavigations).toEqual(["/login"]);
+    cleanup(container);
+  });
+
+  it("hard-navigates when a server-nav loader route cannot fetch its partial", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    pendingRaw.get("/items/1")?.(new Response("not json", { status: 200 }));
+    await settle();
+
+    expect(hardNavigations).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBeNull();
+    cleanup(container);
+  });
+
+  it("ignores a stale middleware-covered partial that is refused", async () => {
+    const bootState = document.createElement("script");
+    bootState.id = "fast-state";
+    bootState.type = "application/json";
+    bootState.textContent = JSON.stringify({ __fastMiddlewarePrefixes: ["/items"] });
+    document.body.appendChild(bootState);
+    _resetBootState();
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ html: '<div class="page-item">two</div>', state: {} });
+    await settle();
+    pendingRaw.get("/items/1")?.(new Response("refused", { status: 403 }));
+    await settle();
+
+    expect(hardNavigations).toEqual([]);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+    bootState.remove();
   });
 });

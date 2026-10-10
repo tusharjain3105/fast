@@ -27,3 +27,20 @@ export function isHttpError(value: unknown): value is HttpError {
     typeof (value as { status?: unknown }).status === "number"
   );
 }
+
+/** The answer to a fetch (a handler call, a loader fetch): `{ error }` with the error's status. */
+export function httpErrorJson(failure: HttpError): Response {
+  return Response.json({ error: failure.message }, { status: failure.status });
+}
+
+/** The answer to a browser's full page load: a plain page carrying the status. */
+export function httpErrorPage(failure: HttpError): Response {
+  const text = `${failure.status} ${failure.message}`.replace(
+    /[&<>"]/g,
+    (c) => `&#${c.charCodeAt(0)};`,
+  );
+  return new Response(
+    `<!doctype html><html><head><meta charset="utf-8"><title>${text}</title></head><body><h1>${text}</h1></body></html>`,
+    { status: failure.status, headers: { "Content-Type": "text/html; charset=utf-8" } },
+  );
+}

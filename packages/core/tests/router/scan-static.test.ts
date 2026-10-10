@@ -111,6 +111,40 @@ describe("scanRoutes() - static export analysis", () => {
     write(LONE, "data.ts", `export async function loader() { return {}; }`);
     await expect(scanRoutes(LONE)).rejects.toThrow(/data\.ts[\s\S]*default export/);
   });
+
+  it("rejects a loader with a cached renderMode", async () => {
+    for (const mode of ["static", "isr", "ppr"]) {
+      const CASE = join(DIR, `loader-${mode}-case`);
+      write(
+        CASE,
+        "cached.tsx",
+        `export const renderMode = "${mode}";\nexport async function loader() { return {}; }\n${PAGE}`,
+      );
+      await expect(scanRoutes(CASE)).rejects.toThrow(
+        new RegExp(`cached\\.tsx[\\s\\S]*"${mode}"[\\s\\S]*"ssr"`),
+      );
+    }
+  });
+
+  it("rejects a loader with a computed renderMode", async () => {
+    const CASE = join(DIR, "loader-computed-mode-case");
+    write(
+      CASE,
+      "computed.tsx",
+      `const mode = "ssr";\nexport const renderMode = mode;\nexport async function loader() { return {}; }\n${PAGE}`,
+    );
+    await expect(scanRoutes(CASE)).rejects.toThrow(/computed\.tsx[\s\S]*computed renderMode/);
+  });
+
+  it("accepts a loader with renderMode ssr", async () => {
+    const CASE = join(DIR, "loader-ssr-case");
+    write(
+      CASE,
+      "fresh.tsx",
+      `export const renderMode = "ssr";\nexport async function loader() { return {}; }\n${PAGE}`,
+    );
+    expect((await scanRoutes(CASE)).map((r) => r.path)).toEqual(["/fresh"]);
+  });
 });
 
 describe("compareRouteSpecificity() - ranking", () => {

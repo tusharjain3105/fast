@@ -1,8 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
+import { error } from "../../core/src/server/http-error";
 import { loaderReply, runLoader } from "../src/route-loader";
 
 const args = {
+  url: new URL("http://localhost/items/7?tab=x"),
   params: { id: "7" },
   query: { tab: "x" },
   request: new Request("http://localhost/items/7?tab=x"),
@@ -45,7 +47,43 @@ describe("runLoader() - per request", () => {
   });
 });
 
+describe("runLoader() - error(status)", () => {
+  it("reports a thrown error(404) for the caller to answer", async () => {
+    const result = await runLoader(
+      {
+        loader: () => {
+          throw error(404, "No such item");
+        },
+      },
+      args,
+      "/items/:id",
+    );
+    expect(result.kind).toBe("error");
+    expect(result.kind === "error" ? result.error.status : 0).toBe(404);
+  });
+
+  it("lets any other throw propagate", async () => {
+    const loader = (): never => {
+      throw new Error("db down");
+    };
+    await expect(runLoader({ loader }, args, "/items/:id")).rejects.toThrow("db down");
+  });
+
+  it("receives url with pathname and searchParams", async () => {
+    let seen: URL | undefined;
+    await runLoader({ loader: (input: typeof args) => void (seen = input.url) }, args, "/x");
+    expect(seen?.pathname).toBe("/items/7");
+    expect(seen?.searchParams.get("tab")).toBe("x");
+  });
+});
+
 describe("loaderReply() - the X-Fast-Loader answer", () => {
+  it("answers error(status) with that status and { error }", async () => {
+    const reply = loaderReply({ kind: "error", error: error(403, "Not yours") });
+    expect(reply.status).toBe(403);
+    expect(await reply.json()).toEqual({ error: "Not yours" });
+  });
+
   it("answers data as JSON", async () => {
     expect(await loaderReply({ kind: "data", data: { a: 1 } }).json()).toEqual({ data: { a: 1 } });
     expect(await loaderReply({ kind: "none", data: undefined }).json()).toEqual({ data: null });
