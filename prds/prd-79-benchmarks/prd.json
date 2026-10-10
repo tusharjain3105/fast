@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "One bench harness: bun run bench [suite] with the FR1 result schema, machine capture and comparison with the last run",
+    "steps": [
+      "Step 1: Write harness tests for stats (median, p95, spread), result schema validation, machine capture and regression detection against a saved run",
+      "Step 2: Implement bench/harness and the bun run bench entry point, with competitor dependencies kept inside bench/",
+      "Step 3: Run the tests and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "self suite (PRD-55): update cost, hydration cost, cold start, bundle size and SSR time, with a deliberate-regression fixture",
+    "steps": [
+      "Step 1: Write a test that a deliberate regression fixture is flagged by bun run bench self",
+      "Step 2: Implement the five self scenarios",
+      "Step 3: Save a baseline run and record it in solution-note.md"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "client and server suites: Fast keyed js-framework-benchmark entry, and Fast vs Elysia, Hono and Express on PRD-68's five routes",
+    "steps": [
+      "Step 1: Write a conformance test that every server implementation returns identical bodies for the five routes",
+      "Step 2: Implement the Fast js-framework-benchmark entry and the runner that imports its results",
+      "Step 3: Implement the four server apps and the k6 scripts at 50, 200 and 1000 connections, Express on Node and Bun"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "app suite: one reference app in Fast, Next.js, SvelteKit, SolidStart, TanStack Start and Astro, proven equal by one conformance spec",
+    "steps": [
+      "Step 1: Write suites/app/SPEC.md and the Playwright conformance.spec.ts, and make the Fast implementation pass it",
+      "Step 2: Build each competitor from its official starter until it passes conformance",
+      "Step 3: Implement the FR5 measurements on each framework's recommended runtime and on Bun where supported"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Publishing: /benchmarks page from a published results file, links from the compare pages, correction guide",
+    "steps": [
+      "Step 1: Write an e2e test that renders /benchmarks from a fixture results file",
+      "Step 2: Implement the page with method, machine, versions, raw data and where Fast loses, and link it from docs/compare",
+      "Step 3: Write bench/README.md with how a framework community submits a correction, then run bun run check"
+    ],
+    "passes": false
+  }
+]

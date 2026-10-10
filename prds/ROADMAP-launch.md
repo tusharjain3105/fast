@@ -40,7 +40,7 @@ Phase 0 name, scope, licence, repo, CI            (blocks everything public)
 Phase 1 housekeeping                              (small, parallel with 0)
    |
 Phase 2 security by default                       (PRD-77 is the long pole)
-   |                                    PRD-55 benchmarks run beside 2 and 3
+   |                                    PRD-79 benchmarks run beside 2 and 3
 Phase 3 freeze the surface: PRD-54, PRD-56 + PRD-60
    |
 Phase 4 publish: PRD-57, a real install from the registry, in CI
@@ -49,7 +49,7 @@ Phase 5 launch: website, docs, numbers, announcement
 ```
 
 PRD-77 (headers and CSP) is the largest item before launch. Start it as soon as Phase 0 is through,
-and run PRD-55 alongside it, because PRD-77 touches every inline script SSR emits.
+and run PRD-79 alongside it, because PRD-77 touches every inline script SSR emits.
 
 ---
 
@@ -110,9 +110,9 @@ Publishing freezes the API. Everything that would be a breaking change afterward
 |---|---|---|
 | PRD-54 | One database layer, not two functions called `createDb` | Small, breaking |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |
-| PRD-55 | Benchmark harness: update cost, hydration cost, cold start, bundle size, SSR time, recorded per commit | Medium, started in Phase 2 |
+| PRD-79 | Benchmarks: one `bench/` harness with the PRD-55 `self` suite, js-framework-benchmark, a server suite (Elysia, Hono, Express) and a reference app across Next.js, SvelteKit, SolidStart, TanStack Start and Astro | Large, started in Phase 2 |
 
-PRD-55 gates launch for a reason beyond regressions: the framework is named for speed, and the
+PRD-79 (which delivers PRD-55) gates launch for a reason beyond regressions: the framework is named for speed, and the
 comparison page currently says it has no numbers. A beta that leads with "fast" needs at least the
 numbers the architecture claims.
 
@@ -137,7 +137,7 @@ outside-the-monorepo install has passed from the registry itself.
 |---|---|
 | Website hosting | A host that runs Bun decided, the website deployed from CI, on its own domain |
 | Docs pass | Every page in `docs/` read against the published packages, install commands using the real names |
-| Numbers | PRD-55 results on the comparison page, with method and machine stated |
+| Numbers | PRD-79's `/benchmarks` page, with method, machine and versions stated, linked from the comparison pages |
 | Gap list | Current, honest, and linked from the README and the landing page |
 | Feedback path | GitHub issues and discussions open, with templates |
 | Announcement | Positioning and channels planned with `/marketing launch`. Headline candidates: fine-grained reactivity with no virtual DOM, strict CSP by default, full stack in one Bun process |

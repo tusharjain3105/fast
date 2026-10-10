@@ -1,19 +1,9 @@
 [
   {
     "category": "non-functional",
-    "description": "Bench harness: Fast and Elysia apps with the same five routes, k6 scripts, bun run bench with fair-run rules, baseline numbers recorded",
-    "steps": [
-      "Step 1: Build bench/fast and bench/elysia with plaintext, JSON, params, POST JSON body and SSR routes returning identical bodies; test that both return the same bodies",
-      "Step 2: Write k6 scripts and bench/run.ts: warmup, 3 alternating runs, 50/200/1000 connections, load-average guard, results to bench/results",
-      "Step 3: Record the baseline in solution-note.md"
-    ],
-    "passes": false
-  },
-  {
-    "category": "non-functional",
     "description": "Fast wins every scenario: profile and optimize the server hot path until FR5 holds",
     "steps": [
-      "Step 1: Profile each scenario Fast loses and write a regression test or micro-benchmark for each fix",
+      "Step 1: Using PRD-79's bun run bench server (tasks 1 and 3 land first), Profile each scenario Fast loses and write a regression test or micro-benchmark for each fix",
       "Step 2: Optimize the request path (routing, request-type detection, SSR shell) without changing behaviour",
       "Step 3: Rerun bun run bench until every scenario meets FR5; record the numbers"
     ],

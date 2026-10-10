@@ -1,7 +1,8 @@
 # PRD - PRD-68: Fast's own server, no Elysia, proven faster
 
 **Type:** feature
-**Services:** `@fast/core`, `@fast/cli`, `@fast/auth`, `@fast/session`, `bench/`
+**Services:** `@fast/core`, `@fast/cli`, `@fast/auth`, `@fast/session`
+**Depends on:** PRD-79 tasks 1 and 3 (the `bench/` harness and its `server` suite)
 **Approved:** 2026-10-10 (in chat)
 
 ## Overview
@@ -24,9 +25,15 @@ under sustained and spiking load.
 | Elysia side | A minimal Elysia app with the same routes; SSR via `@elysiajs/html` |
 | If Fast loses a scenario | Gate: optimize until it wins; an unclosable loss goes back to the user with a profile |
 | Load testing | Throughput and latency, soak, spike |
-| Where results live | `bun run bench` script plus results in `solution-note.md`; no CI gate (machine noise) |
+| Where results live | PRD-79's `bun run bench server`, results in `solution-note.md`; no CI gate (machine noise) |
 | Tool | k6 (installed) |
 | Compatibility | Breaking removal: Fast has no users, so no deprecation period |
+
+## Review log
+
+| Comment | Decision | Where |
+|---|---|---|
+| One benchmark harness, against existing players (2026-10-10) | The harness and the Elysia comparison move to PRD-79's `server` suite; this PRD keeps the "Fast wins" gate | Header, Decisions, FR4, prd.json |
 
 ## Functional requirements
 
@@ -43,11 +50,10 @@ on plugin mount today.
 `session.get(request)`, `session.set(response, data)` and
 `session.destroy(response, request)` directly; the docs show the pattern.
 
-**FR4 Bench harness.** `bench/` holds a Fast app and an Elysia app with the same
-five routes and the same response bodies, plus k6 scripts. `bun run bench`
-builds the Fast app, starts each server alone in turn, and reports per
-scenario: requests per second, p50, p99 and error rate, at 50, 200 and 1000
-connections. Elysia is a dependency of `bench/` only.
+**FR4 Bench harness.** Moved to PRD-79 (2026-10-10): its `server` suite holds
+these five scenarios with Elysia, Hono and Express. `bun run bench server`
+reports per scenario requests per second, p50, p99 and error rate at 50, 200
+and 1000 connections; this PRD's FR5 gate reads those numbers.
 
 **FR5 Faster on every scenario.** For each of the 5 scenarios at each of the 3
 concurrency levels, Fast's median-of-3 requests per second is at least

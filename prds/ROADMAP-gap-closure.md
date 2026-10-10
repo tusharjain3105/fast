@@ -37,7 +37,7 @@ dropped: the count went stale twice in a single day, which is the same failure `
 | Hot reload does not cover everything: a component that has only hydrated | PRD-58 |
 | Two database layers share the name `createDb` | PRD-54 |
 | Fourteen underscore-prefixed internals are exported | PRD-56 |
-| No benchmark harness | PRD-55 |
+| No benchmark harness | PRD-55, delivered by PRD-79 |
 | `fast start` does not check that the build is current | PRD-56 |
 | `detectRenderMode` is exported and never called | Closed in the cleanup. Off the barrel, and its parked status documented |
 
@@ -304,6 +304,9 @@ complains.
 commits. A deliberate regression, introduced on purpose, shows up in the output.
 
 **Size.** Medium.
+
+**Delivered by PRD-79** (`prds/prd-79-benchmarks/`) as its `self` suite, alongside head-to-head
+suites against other frameworks. No separate PRD-55 folder will exist.
 
 ### PRD-56 Public API and hygiene
 

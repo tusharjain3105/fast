@@ -510,7 +510,7 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
 |---|---|---|
 | 1 | 74 | Routes from exports: `path` override, `socket`, `loader`, no `page`/`route` aliases |
 | 2 | 69 | Rest of it: browser loads only the visited route; `apps/blog` drafts private |
-| 3 | 68 | Remove Elysia, benchmark and load test |
+| 3 | 68 | Remove Elysia, benchmark and load test. Runs PRD-79's `bench server`, so PRD-79 tasks 1 and 3 land first |
 | 4 | 70 | This: context, body parsing, response helpers, errors and crash safety, request id and timeline, query and catch-all fixes |
 | 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
 | 6 | 72 | Production middleware and defaults, `public/`, graceful shutdown, worker supervision |
