@@ -1,0 +1,49 @@
+[
+  {
+    "category": "functional",
+    "description": "Context: Ctx<Path> with typed params, url, writable cookies, locals, requestId, ip; catch-all and multi-value query fixes",
+    "steps": [
+      "Step 1: Write tests for each context field, typed params (type tests), catch-all under its folder name as string[], repeated query keys",
+      "Step 2: Build the context in the CLI request path and apply staged cookies and x-request-id to the response",
+      "Step 3: Keep RouteHandlerContext handlers working unchanged"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Body parsing by content type with 400 on malformed input and a configurable 413 limit",
+    "steps": [
+      "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, and an oversized body",
+      "Step 2: Implement parsing and the limit"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Response helpers: json, text, html, file, stream, redirect, created, noContent",
+    "steps": [
+      "Step 1: Write tests for each helper's status, headers and body, including file MIME and Range",
+      "Step 2: Implement them in @fast/core/server and replace app-local json() helpers in riffline and the blog template"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Errors: error()/HttpError, pages/_error.tsx for browsers, JSON for fetch, 500 messages hidden in production",
+    "steps": [
+      "Step 1: Write unit and e2e tests for thrown HttpError, unknown throws, 404, browser vs fetch responses, dev vs production",
+      "Step 2: Implement error rendering in the CLI request path"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and speed: docs sections plus the Express and Elysia to Fast page; bun run bench shows no regression",
+    "steps": [
+      "Step 1: Document each feature with the snippets from prd.md",
+      "Step 2: Write docs/server/coming-from-express-and-elysia.mdx",
+      "Step 3: Run bun run bench and record results in solution-note.md"
+    ],
+    "passes": false
+  }
+]
