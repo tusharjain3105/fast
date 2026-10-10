@@ -6,6 +6,7 @@
 
 import type { TraceBuffer } from "../../../core/src/server/trace";
 import type { RenderModeEdit } from "./apply";
+import type { RequestDetails } from "./details";
 import {
   type CookieProfile,
   type EndpointCatalog,
@@ -59,6 +60,8 @@ export interface StudioContext {
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
   // Request traces — snapshot, by id, and live stream (PRD-63).
   traceBuffer?: TraceBuffer;
+  // Every header, cookie and body of a traced request (PRD-65). Never in a trace.
+  getDetails?: (id: string) => RequestDetails | undefined;
   // Speed view: per-page render mode, timings and suggestions (PRD-63 task 4).
   getSpeed?: () => Promise<SpeedReport>;
   // Playground: the app's endpoints, and server function calls (PRD-63 task 5).
@@ -141,7 +144,12 @@ export function createStudioHandler(
       const traces = ctx.traceBuffer;
       if (pathname === `${mountPath}/api/traces`) return jsonResponse(traces.entries());
       if (pathname.startsWith(`${mountPath}/api/traces/`)) {
-        const trace = traces.get(pathname.slice(`${mountPath}/api/traces/`.length));
+        const rest = pathname.slice(`${mountPath}/api/traces/`.length);
+        if (rest.endsWith("/details")) {
+          const details = ctx.getDetails?.(rest.slice(0, -"/details".length));
+          return details === undefined ? notFound() : jsonResponse(details);
+        }
+        const trace = traces.get(rest);
         return trace === undefined ? notFound() : jsonResponse(trace);
       }
       if (pathname === `${mountPath}/trace-events`) return eventStream(traces.subscribe);

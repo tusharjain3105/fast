@@ -203,6 +203,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-family: "Geist Mono", monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .code.sunk { background: var(--sunk); padding: 12px; border-radius: 10px; line-height: 1.7; }
+/* Request and response, in full (PRD-65) */
+.exchange { align-items: stretch; }
+.exchange > .exchange-card { flex: 1 1 380px; }
+.exchange-pre { position: relative; }
+.exchange-pre .response-pre { padding-right: 64px; }
+.copy-btn { position: absolute; top: 10px; right: 12px; display: inline-flex; align-items: center; gap: 4px; text-decoration: none; color: var(--muted); }
+.copy-btn:hover { color: var(--ink); }
+.exchange-kv { display: grid; grid-template-columns: minmax(96px, 32%) minmax(0, 1fr); gap: 6px 14px; padding: 12px 14px; font-family: "Geist Mono", monospace; font-size: 12px; line-height: 1.5; max-height: 420px; overflow: auto; }
+.exchange-kv .k { color: var(--muted); overflow-wrap: anywhere; }
+.exchange-kv .v { overflow-wrap: anywhere; }
+.exchange-note { margin: 0; padding: 8px 14px; font-size: 12px; background: var(--warn-soft); color: var(--warn-ink); }
+.exchange-empty { padding: 14px; }
 .code.diff { padding: 8px 0; line-height: 1.7; }
 /* Wrapped under its own text, so a long line never hides past the panel's edge. */
 .code.diff > span { display: block; padding: 0 10px 0 26px; text-indent: -16px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.7em; }

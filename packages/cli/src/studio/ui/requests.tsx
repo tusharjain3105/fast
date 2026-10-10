@@ -3,6 +3,7 @@
 
 import { compute, For, Show, state } from "@fast/core";
 
+import { Exchange, loadDetails } from "./exchange";
 import { AlertIcon, ArrowRightIcon } from "./icons";
 import {
   bytes,
@@ -63,8 +64,16 @@ async function replay(): Promise<void> {
 async function copyCurl(): Promise<void> {
   const trace = selected.value;
   if (trace === null) return;
-  const url = `${location.origin}${trace.path}`;
-  if (await copyText(curlFor(trace.method, url, {}))) {
+  // The real request when it is still kept: its full URL, headers and body.
+  const details = await loadDetails(trace.id);
+  const url = details?.request.url ?? `${location.origin}${trace.path}`;
+  const headers = Object.fromEntries(
+    (details?.request.headers ?? []).filter(
+      ([name]) => !/^(host|content-length|connection)$/i.test(name),
+    ),
+  );
+  const body = details?.request.body?.text ?? undefined;
+  if (await copyText(curlFor(trace.method, url, headers, body))) {
     copied.value = true;
     setTimeout(() => (copied.value = false), 1500);
   }
@@ -379,6 +388,7 @@ function Overview({ trace }: { trace: Trace }): Node {
             </div>
           ) as Node)}
       <Waterfall trace={trace} />
+      <Exchange trace={trace} />
     </main>
   ) as Node;
 }

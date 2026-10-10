@@ -1,0 +1,33 @@
+[
+  {
+    "category": "functional",
+    "description": "Capture every traced request's headers, cookies and body and its response's status, headers and body, capped at 256 KB and 2 s, from clones after the response is returned; rpc arguments and value decoded",
+    "steps": [
+      "Step 1: Write tests for capped reading: text under and over the cap, a stream that never ends, binary bodies",
+      "Step 2: Write tests for the details of a JSON POST, a page, and an rpc call with decoded arguments and value",
+      "Step 3: Write a test that capture does not delay or change the response",
+      "Step 4: Implement the capture in the dev server's fetch wrapper"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Bounded in-memory details store served at GET /__studio/api/traces/:id/details; traces unchanged",
+    "steps": [
+      "Step 1: Write tests for the store: bounded, oldest dropped, 404 once dropped",
+      "Step 2: Write tests that traces still hold no header values, cookie values or bodies",
+      "Step 3: Implement the store and endpoint"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Requests view: Request and Response cards with Headers, Cookies and Body tabs, decoded rpc Arguments and Returned, truncation and binary notes, copy buttons, and copy as curl with the real headers and body",
+    "steps": [
+      "Step 1: Implement the cards in Requests",
+      "Step 2: Write a Playwright spec: a JSON POST shows its body and response; an rpc call shows decoded arguments and value; cookies show with values",
+      "Step 3: Screenshot both themes and phone width and compare with the design"
+    ],
+    "passes": true
+  }
+]

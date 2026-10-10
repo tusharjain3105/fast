@@ -70,6 +70,23 @@ describe("createStudioHandler() — trace endpoints", () => {
     await reader.cancel();
   });
 
+  it("serves a request's full details beside its trace, and 404s once they are gone (PRD-65)", async () => {
+    const details = { request: { method: "GET" }, response: { status: 200 } } as never;
+    const handler = createStudioHandler({
+      enabled: true,
+      traceBuffer: createTraceBuffer(),
+      getDetails: (id) => (id === "a" ? details : undefined),
+    });
+    const found = (await handler(
+      new Request("http://localhost/__studio/api/traces/a/details"),
+    )) as Response;
+    expect(await found.json()).toEqual(details);
+    const gone = (await handler(
+      new Request("http://localhost/__studio/api/traces/b/details"),
+    )) as Response;
+    expect(gone.status).toBe(404);
+  });
+
   it("no longer serves the Studio 1 log endpoints", async () => {
     const handler = createStudioHandler({ enabled: true, traceBuffer: createTraceBuffer() });
     for (const path of ["/__studio/api/logs", "/__studio/events"]) {

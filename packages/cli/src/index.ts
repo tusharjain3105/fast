@@ -1101,6 +1101,16 @@ ${ERROR_OVERLAY_SCRIPT}`
     const studioRoutes = async (): Promise<import("./studio/routes").StudioRoute[]> =>
       (await studioContext.getRoutes?.()) ?? [];
 
+    // Full request and response details for Requests (PRD-65). In memory, dev only,
+    // and apart from traces, which hold no values.
+    const { captureDetails, createDetailsStore } = await import("./studio/details");
+    const requestDetails = studioCfg.enabled ? createDetailsStore() : null;
+    const captureRequestDetails = async (req: Request, res: Response) => {
+      const { decode } = await import("../../core/src/rpc/codec");
+      return captureDetails(req, res, { decode });
+    };
+    if (requestDetails !== null) studioContext.getDetails = (id) => requestDetails.get(id);
+
     // Playground dry runs (PRD-64): one at a time, other app requests held meanwhile.
     const { createRequestGate, DRY_RUN_HEADER, runInRollback } = await import("./studio/dry-run");
     const dryRunGate = createRequestGate();
@@ -2613,7 +2623,17 @@ ${prodCssLinks}    <style>
       },
     };
     const server = Bun.serve<WsData>(
-      withTracing(serveOptions, untracedPrefixes, (req) => dryRunGate.wait(req)),
+      withTracing(serveOptions, untracedPrefixes, {
+        beforeApp: (req) => dryRunGate.wait(req),
+        afterResponse:
+          requestDetails === null
+            ? undefined
+            : (id, req, res) => {
+                void captureRequestDetails(req, res)
+                  .then((details) => requestDetails.set(id, details))
+                  .catch(() => undefined);
+              },
+      }),
     );
 
     /**

@@ -91,4 +91,33 @@ describe("withTracing() — wraps Bun.serve options", () => {
       await options.fetch(req("/chat", { headers: { upgrade: "websocket" } }), {}),
     ).toBeUndefined();
   });
+
+  it("hands copies of the request and response to afterResponse, leaving the app's intact (PRD-65)", async () => {
+    enableTracing(createTraceBuffer());
+    const seen: { id: string; sent: string; got: string }[] = [];
+    const pending: Promise<void>[] = [];
+    const options = withTracing<Opts>(
+      {
+        port: 1,
+        // The app reads the body itself, which a request allows only once.
+        fetch: async (r) => new Response(`echo:${await r.text()}`),
+      },
+      SKIP,
+      {
+        afterResponse: (id, r, res) => {
+          pending.push(
+            (async () => {
+              seen.push({ id, sent: await r.text(), got: await res.text() });
+            })(),
+          );
+        },
+      },
+    );
+    const res = await options.fetch(req("/api/x", { method: "POST", body: "hello" }), {});
+    expect(await res?.text()).toBe("echo:hello");
+    await Promise.all(pending);
+    expect(seen).toEqual([
+      { id: res?.headers.get(TRACE_HEADER) ?? "", sent: "hello", got: "echo:hello" },
+    ]);
+  });
 });

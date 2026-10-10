@@ -93,6 +93,50 @@ test.describe("Requests", () => {
     expect(errors).toEqual([]);
   });
 
+  test("shows what a request sent and what came back, in full (PRD-65)", async ({ page }) => {
+    const res = await page.request.post("/api/echo", {
+      data: { msg: "hello from the test" },
+      headers: { cookie: "user=ada; theme=dark", "x-debug": "on" },
+    });
+    const id = res.headers()["x-fast-trace"];
+    await page.goto("/__studio#/requests");
+    await page.locator(".req-item", { hasText: "POST /api/echo" }).first().click();
+
+    const request = page.getByRole("region", { name: "Request" });
+    const response = page.getByRole("region", { name: "Response" });
+    await expect(request).toContainText('"msg": "hello from the test"');
+    await expect(response).toContainText('"echo": "hello from the test"');
+
+    await request.getByRole("tab", { name: /^Headers/ }).click();
+    await expect(request).toContainText("x-debug");
+    await expect(request).toContainText("on");
+    await request.getByRole("tab", { name: /^Cookies/ }).click();
+    await expect(request.locator(".exchange-kv")).toContainText("userada");
+    await expect(request.locator(".exchange-kv")).toContainText("themedark");
+
+    // The trace itself still holds no values; only the details do.
+    const trace = await (await page.request.get(`/__studio/api/traces/${id}`)).text();
+    expect(trace).not.toContain("hello from the test");
+    expect(trace).not.toContain("dark");
+  });
+
+  test("shows a server function's arguments and returned value decoded (PRD-65)", async ({
+    page,
+  }) => {
+    await page.goto("/rpc");
+    await page.getByTestId("rpc-call").click();
+    await expect(page.getByTestId("rpc-result")).toHaveText("hello ada, from the server");
+
+    await page.goto("/__studio#/requests");
+    await page.locator(".req-item", { hasText: "rpc greet" }).first().click();
+    const request = page.getByRole("region", { name: "Request" });
+    const response = page.getByRole("region", { name: "Response" });
+    await expect(request.getByRole("tab", { name: "Arguments" })).toHaveAttribute("aria-selected", "true");
+    await expect(request).toContainText('"ada"');
+    await expect(response.getByRole("tab", { name: "Returned" })).toHaveAttribute("aria-selected", "true");
+    await expect(response).toContainText('"hello ada, from the server"');
+  });
+
   test("filters by kind", async ({ page }) => {
     await page.request.get("/api/echo?x=1");
     await page.goto("/__studio#/requests");

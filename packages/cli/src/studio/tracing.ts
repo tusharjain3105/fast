@@ -5,7 +5,7 @@
 // stream of module and asset requests a dev page makes would bury the requests
 // a developer is looking for.
 
-import { annotateTrace, runTraced } from "../../../core/src/server/trace";
+import { annotateTrace, runTraced, TRACE_HEADER } from "../../../core/src/server/trace";
 
 /** "a=1; b=2" → "a, b". Values never leave this function. */
 function cookieNames(header: string | null): string {
@@ -38,23 +38,43 @@ type MaybeResponse = Response | void | undefined;
 type Fetch = (req: Request, server: unknown) => Promise<MaybeResponse> | MaybeResponse;
 
 /** Returns `options` with its fetch recording a trace for each app request. */
+export interface TracingHooks {
+  /** Runs before each app request; a Playground dry run holds requests here. */
+  beforeApp?: (req: Request) => Promise<void>;
+  /**
+   * Called with copies of a traced request and its response once the response is
+   * on its way (PRD-65). The copies are the hook's to read; the app's are untouched.
+   */
+  afterResponse?: (traceId: string, req: Request, res: Response) => void;
+}
+
 export function withTracing<T extends { fetch?: unknown }>(
   options: T,
   skipPrefixes: readonly string[],
-  // Runs before each app request; a Playground dry run holds requests here.
-  beforeApp: (req: Request) => Promise<void> = async () => undefined,
+  hooks: TracingHooks = {},
 ): T {
   const inner = options.fetch as Fetch;
-  const fetch: Fetch = (req, server) => {
+  const fetch: Fetch = async (req, server) => {
     if (!isTracedRequest(req, skipPrefixes)) return inner(req, server);
     const { pathname } = new URL(req.url);
-    return runTraced({ method: req.method, path: pathname }, async () => {
-      await beforeApp(req);
+    // Cloned before the app reads the body, which it can do only once.
+    const requestCopy = hooks.afterResponse === undefined ? null : req.clone();
+    const res = await runTraced({ method: req.method, path: pathname }, async () => {
+      await hooks.beforeApp?.(req);
       const cookies = cookieNames(req.headers.get("cookie"));
       if (cookies !== "") annotateTrace({ attrs: { cookies } });
       // Upgrades are filtered above, so a traced request always gets a response.
       return (await inner(req, server)) ?? new Response(null, { status: 204 });
     });
+    const id = res.headers.get(TRACE_HEADER);
+    if (requestCopy !== null && id !== null) {
+      try {
+        hooks.afterResponse?.(id, requestCopy, res.clone());
+      } catch {
+        // Details are a dev nicety; failing to copy a body must not fail the request.
+      }
+    }
+    return res;
   };
   return { ...options, fetch };
 }
