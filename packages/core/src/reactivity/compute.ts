@@ -145,12 +145,12 @@ export function compute<T>(getter: () => T): Computed<T> {
       return _cache;
     },
 
-    // Read the current cached value without registering a tracking dependency.
-    // Still evaluates if stale, but does not subscribe the caller.
+    // Read the current value without subscribing the caller. A stale compute is
+    // evaluated and cached, so a later .value reuses this run instead of calling
+    // the getter again: during SSR a second run re-allocates event ids (PRD-84).
+    // evaluate() tracks under this compute's own scoped effect, never the caller's.
     peek(): T {
-      if (_stale) {
-        return withTracking(null, getter);
-      }
+      if (_stale) evaluate();
       return _cache;
     },
 
