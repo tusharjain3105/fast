@@ -1,0 +1,30 @@
+[
+  {
+    "category": "functional",
+    "description": "fast dev inlines every SSR-imported stylesheet in <head> on every request",
+    "steps": [
+      "Step 1: Write an e2e that loads the fixture app with JavaScript disabled and expects the layout stylesheet applied, on first and later requests",
+      "Step 2: Record stylesheets in a process-wide set from the SSR plugin's CSS loader and inline them in the dev shell"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "The client's CSS import adopts the server's style tag instead of adding a second",
+    "steps": [
+      "Step 1: Write tests that the SSR style tag carries the import module's id and that hydration leaves exactly one tag",
+      "Step 2: Add the id to styleTag and skip identical rewrites in the import module"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Pre-rendered pages link their ancestor layouts' CSS, also when Bun roots output above the project",
+    "steps": [
+      "Step 1: Write manifest tests for layout CSS order and for output rooted above the project",
+      "Step 2: Match ancestor _layout identities and trailing path segments in generateAssetManifest",
+      "Step 3: Build and start a throwaway app with a static page and confirm the link and the stylesheet are served"
+    ],
+    "passes": true
+  }
+]

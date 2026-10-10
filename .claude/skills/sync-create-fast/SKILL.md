@@ -37,7 +37,10 @@ Read every solution note and docs page in that list. For each change, decide:
    tailwind one (`db` + `db-tailwind`, `auth` + `auth-tailwind`): change both.
    Nav links come from `navLinks()` in `packages/create-fast/index.ts`, which
    replaces the `{/* fast:nav */}` marker.
-3. Re-run until green.
+3. Starters in `apps/starters/<name>/` teach too. Apply the same idiom changes to
+   each, run its own e2e (`bunx playwright test --config apps/starters/<name>/playwright.config.ts`),
+   and remember a starter is copied whole: no overlays, one Tailwind version.
+4. Re-run until green.
 
 ## 3. Verify
 
@@ -50,6 +53,7 @@ bun run check
 `verify:scaffold` must end with every check passing. It scaffolds, installs,
 type-checks, lints, migrates, seeds, and drives each app in a real browser. Use
 `--mode repo|release`, `--only <combo>` and `--keep` to narrow a failure.
+`verify:scaffold` covers starters too (`--only <starter-name>`).
 Release mode runs outside the repo, which is the only place missing dependencies
 and type roots show up; do not skip it.
 

@@ -99,6 +99,11 @@ if (!command) {
 // Cache for CSS processing (PostCSS/Tailwind is expensive)
 const cssCache = new Map<string, string>();
 
+// Every stylesheet SSR has imported, for the life of the process. Not per
+// request: Bun loads a CSS module once and caches it, and its loader runs
+// outside the request's async context, so Fast.server is unset there.
+const ssrStylesheets = new Set<string>();
+
 /**
  * True when `css` is built from the project's source rather than written by hand.
  *
@@ -258,7 +263,6 @@ function ensureSsrPlugin(
   _ssrPluginReady ??= (async () => {
     if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] registering");
     const { plugin } = await import("bun");
-    const { Fast } = await import("../../core/src/server/context");
     plugin({
       name: "monorepo-runtime-ssr",
       setup(build) {
@@ -310,11 +314,8 @@ function ensureSsrPlugin(
             return { contents: source, loader: "tsx" };
           }
         });
-        // Collect CSS imports during SSR
         build.onLoad({ filter: /\.css$/ }, (args) => {
-          if (Fast.server) {
-            Fast.server.styles.add(args.path);
-          }
+          ssrStylesheets.add(args.path);
           return { contents: "export default {};", loader: "js" };
         });
       },
@@ -642,6 +643,10 @@ export default function Page() {
   case "dev":
   case "start": {
     const isDev = command === "dev";
+    if (!isDev) {
+      const { defaultStartEnv } = await import("./start-env");
+      defaultStartEnv(process.env);
+    }
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
     const { scanPages, scanWebSockets } = await import("../../core/src/router/scanner");
@@ -667,7 +672,10 @@ export default function Page() {
         const manifestMod = await import(manifestPath);
         (globalThis as Record<string, unknown>).__FAST_MANIFEST__ = manifestMod;
       } catch (e) {
-        console.warn(kleur.yellow(`[server] Failed to load manifest from ${manifestPath}: ${e}`));
+        // The app's server modules failed at import (e.g. a missing production secret).
+        // Serving 500s on every request would hide that, so refuse to start.
+        console.error(kleur.red(`[server] Failed to load manifest from ${manifestPath}: ${e}`));
+        process.exit(1);
       }
     }
 
@@ -1692,13 +1700,15 @@ ${ERROR_OVERLAY_SCRIPT}`
                     .replace(/\$/g, "\\$");
                   const js = `
 const id = "${url.pathname}";
+const css = \`${escapedCss}\`;
 let el = document.getElementById(id);
 if (!el) {
   el = document.createElement('style');
   el.id = id;
   document.head.appendChild(el);
 }
-el.textContent = \`${escapedCss}\`;
+// The server usually inlined this already; rewriting identical text restyles the page for nothing.
+if (el.textContent !== css) el.textContent = css;
 export default undefined;
 `;
                   return new Response(js, {
@@ -2257,7 +2267,7 @@ export default undefined;
               let prodCssLinks = "";
 
               if (isDev) {
-                const stylePaths = Array.from(collectedStyles);
+                const stylePaths = Array.from(new Set([...ssrStylesheets, ...collectedStyles]));
                 const contents = await Promise.all(
                   stylePaths.map((path) => processCSS(path, projectPath)),
                 );

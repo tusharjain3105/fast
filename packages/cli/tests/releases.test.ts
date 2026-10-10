@@ -263,6 +263,24 @@ describe("releases — runRelease()", () => {
     expect(readLatestRelease(home)?.version).toBe("0.1.1");
   }, 60_000);
 
+  it("runs beforePack after the release commit and before packing", async () => {
+    let tagged = "";
+    await runRelease({
+      repoRoot: repo,
+      kind: "minor",
+      home,
+      beforePack: async () => {
+        tagged = await git("tag", "-l");
+        mkdirSync(join(repo, "packages", "create-fast", "src", "extra"), { recursive: true });
+        writeFileSync(join(repo, "packages", "create-fast", "src", "extra", "a.txt"), "a");
+      },
+    });
+    expect(tagged).toBe("v0.1.0");
+    const tarball = join(home, "releases", "0.1.0", "create-fast-0.1.0.tgz");
+    const list = Bun.spawnSync(["tar", "-tzf", tarball]).stdout.toString();
+    expect(list).toContain("package/src/extra/a.txt");
+  }, 60_000);
+
   // v1.1.0 shipped a create-fast that called its own current templates stale,
   // because the sync could only be committed after the release that needed it.
   describe("carrying the template sync forward", () => {

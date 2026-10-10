@@ -58,6 +58,20 @@ function routeIdentity(filePath: string, projectRoot: string): string {
   return ext ? rel.slice(0, -ext.length) : rel;
 }
 
+// Bun roots output at the common ancestor of every entrypoint and resolved
+// module. Inside a monorepo that can sit above the project, so "pages/page"
+// emits as "apps/site/pages/page"; match on whole trailing path segments.
+function sameSource(output: string, identity: string): boolean {
+  return output === identity || output.endsWith(`/${identity}`);
+}
+
+// The `_layout` identities wrapping a route, outermost first:
+// "pages/blog/post/page" → ["pages/_layout", "pages/blog/_layout", "pages/blog/post/_layout"].
+function layoutIdentities(identity: string): string[] {
+  const dirs = identity.split("/").slice(0, -1);
+  return dirs.map((_, i) => `${dirs.slice(0, i + 1).join("/")}/_layout`);
+}
+
 // generateAssetManifest — derive a source→assets map from Bun.build outputs.
 //
 // Matching is by full source-relative path (NOT basename) because file-based
@@ -80,13 +94,18 @@ export function generateAssetManifest(
     const identity = routeIdentity(route.filePath, projectRoot);
 
     const entry = outputs.find(
-      (o) => o.kind === "entry-point" && normaliseOutput(o.path, clientDir) === identity,
+      (o) => o.kind === "entry-point" && sameSource(normaliseOutput(o.path, clientDir), identity),
     );
     if (!entry) continue;
 
-    const css = outputs
-      .filter((o) => o.path.endsWith(".css") && normaliseOutput(o.path, clientDir) === identity)
-      .map((o) => toRelative(o.path));
+    // A page is styled by every layout above it as well as by itself.
+    const owners = [...layoutIdentities(identity), identity];
+    const stylesheets = outputs.filter((o) => o.path.endsWith(".css"));
+    const css = owners.flatMap((owner) =>
+      stylesheets
+        .filter((o) => sameSource(normaliseOutput(o.path, clientDir), owner))
+        .map((o) => toRelative(o.path)),
+    );
 
     manifest[route.filePath] = {
       file: toRelative(entry.path),

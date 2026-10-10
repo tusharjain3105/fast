@@ -93,6 +93,49 @@ describe("generateAssetManifest() — source → hashed output mapping", () => {
     expect(manifest["/app/pages/about.tsx"].imports).toContain("chunk-99zz.js");
   });
 
+  it("gives each page its ancestor layouts' css, outermost first, then its own", () => {
+    const clientDir = join(tmpDir, "client");
+    const routes = [
+      { path: "/blog/post", filePath: "/app/pages/blog/post/page.tsx" },
+      { path: "/shop", filePath: "/app/pages/shop/page.tsx" },
+    ];
+    const outputs = [
+      artifact(clientDir, "pages/blog/post/page-aaaa.js", "entry-point"),
+      artifact(clientDir, "pages/shop/page-bbbb.js", "entry-point"),
+      artifact(clientDir, "pages/_layout.css", "asset"),
+      artifact(clientDir, "pages/blog/_layout-cccc.css", "asset"),
+      artifact(clientDir, "pages/blog/post/page-dddd.css", "asset"),
+      artifact(clientDir, "pages/shop/_layout-eeee.css", "asset"),
+    ];
+
+    const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
+
+    expect(manifest["/app/pages/blog/post/page.tsx"].css).toEqual([
+      "pages/_layout.css",
+      "pages/blog/_layout-cccc.css",
+      "pages/blog/post/page-dddd.css",
+    ]);
+    expect(manifest["/app/pages/shop/page.tsx"].css).toEqual([
+      "pages/_layout.css",
+      "pages/shop/_layout-eeee.css",
+    ]);
+  });
+
+  it("matches output Bun rooted above the project, as it does inside a monorepo", () => {
+    const clientDir = join(tmpDir, "client");
+    const routes = [{ path: "/docs", filePath: "/app/pages/docs/page.tsx" }];
+    const outputs = [
+      artifact(clientDir, "apps/site/pages/docs/page.js", "entry-point"),
+      artifact(clientDir, "apps/site/pages/_layout.css", "asset"),
+      artifact(clientDir, "apps/site/otherpages/_layout.css", "asset"),
+    ];
+
+    const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
+
+    expect(manifest["/app/pages/docs/page.tsx"].file).toBe("apps/site/pages/docs/page.js");
+    expect(manifest["/app/pages/docs/page.tsx"].css).toEqual(["apps/site/pages/_layout.css"]);
+  });
+
   it("omits routes that have no matching build output", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [{ path: "/ghost", filePath: "/app/pages/ghost.tsx" }];

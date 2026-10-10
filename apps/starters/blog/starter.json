@@ -1,0 +1,7 @@
+{
+  "name": "blog",
+  "title": "Blog",
+  "description": "Posts, drafts, comments and likes, with sign-in.",
+  "kind": "template",
+  "nextSteps": ["bun run db:migrate", "bun run db:seed"]
+}

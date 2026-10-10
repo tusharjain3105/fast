@@ -35,6 +35,10 @@ export default defineConfig({
     port: PORT,
     timeout: 120_000,
     reuseExistingServer: false,
-    env: { DATABASE_URL: new URL("./db/e2e.db", import.meta.url).pathname },
+    env: {
+      DATABASE_URL: new URL("./db/e2e.db", import.meta.url).pathname,
+      // `fast start` runs in production, where riffline requires a real secret.
+      SESSION_SECRET: "riffline-e2e-production-secret-0123456789abcdef",
+    },
   },
 });

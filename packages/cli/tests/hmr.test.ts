@@ -31,7 +31,7 @@ describe("encode", () => {
 describe("styleTag", () => {
   it("records the source so the client can find the tag to swap", () => {
     expect(styleTag("pages/global.css", "body{color:red}")).toBe(
-      '<style data-ssr-style data-href="pages/global.css">body{color:red}</style>',
+      '<style id="/pages/global.css" data-ssr-style data-href="pages/global.css">body{color:red}</style>',
     );
   });
 

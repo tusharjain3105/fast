@@ -22,6 +22,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { writeStarter } from "./starter-fixture";
+
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const CREATE_FAST = join(REPO_ROOT, "packages", "create-fast", "index.ts");
 const CLI = join(REPO_ROOT, "packages", "cli", "src", "index.ts");
@@ -37,7 +39,7 @@ const VERSION = (
 const FIXTURE_HOME = mkdtempSync(join(tmpdir(), "fast-home-fixture-"));
 function writeRelease(home: string, version: string): Record<string, string> {
   const tarballs = Object.fromEntries(
-    ["core", "cli", "compiler"].map((pkg) => [
+    ["core", "cli", "compiler", "session", "auth", "cache", "db"].map((pkg) => [
       `@fast/${pkg}`,
       join(home, "releases", version, `fast-${pkg}-${version}.tgz`),
     ]),
@@ -689,6 +691,15 @@ describe("create-fast — outside the repo it installs from a local release", ()
     }
   });
 
+  it("overrides every @fast package to its tarball, so packed inter-package deps resolve", async () => {
+    const tarballs = writeRelease(home, VERSION);
+    await runScaffold(dir, "app", BASE, home);
+    const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    for (const name of ["@fast/core", "@fast/session", "@fast/db"]) {
+      expect(pkg.overrides[name]).toBe(`file:${tarballs[name]}`);
+    }
+  });
+
   it("tells a release-installed app how to upgrade, in its README", async () => {
     writeRelease(home, VERSION);
     await runScaffold(dir, "app", BASE, home);
@@ -834,4 +845,243 @@ describe("create-fast — the commands it prints are runnable", () => {
     const hints = [...seed.matchAll(/Run with: (.+?)(?:\s{2,}|$)/gm)].map((m) => m[1] as string);
     expect(hints).toEqual(["bun run db:seed"]);
   });
+});
+
+// ---------------------------------------------------------------------------
+// Starters: tutorial and templates
+// ---------------------------------------------------------------------------
+const GIT_INSTALL = ["--no-git", "--no-install"];
+
+async function runWithStarters(
+  cwd: string,
+  starters: string,
+  args: string[],
+  answers: string[] = [],
+): Promise<{ code: number; output: string }> {
+  const proc = Bun.spawn(["bun", CREATE_FAST, ...args], {
+    cwd,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, FAST_HOME: FIXTURE_HOME, FAST_STARTERS_DIR: starters },
+  });
+  // One answer per prompt, spaced out: prompts reads each through a fresh readline.
+  for (const answer of answers) {
+    await Bun.sleep(400);
+    proc.stdin.write(answer);
+  }
+  await Bun.sleep(400);
+  await proc.stdin.end();
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { code: await proc.exited, output: `${out}${err}` };
+}
+
+const DOWN = "\x1b[B";
+
+describe("create-fast - starters", () => {
+  let tmpDir: string;
+  let starters: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-starters-"));
+    starters = join(tmpDir, "starters");
+    writeStarter(starters, "blog");
+    writeStarter(starters, "chat", { title: "Chat", description: "Rooms and presence." });
+    writeStarter(starters, "learn", { kind: "tutorial", nextSteps: [] });
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("--template copies the starter, renamed, with pinned deps and no local files", async () => {
+    const { code } = await runWithStarters(tmpDir, starters, [
+      "app",
+      "--template",
+      "blog",
+      ...GIT_INSTALL,
+    ]);
+    expect(code).toBe(0);
+    const app = join(tmpDir, "app");
+    expect(existsSync(join(app, "pages/page.tsx"))).toBe(true);
+    for (const gone of ["starter.json", ".env", "db/app.db", "e2e", "playwright.config.ts"]) {
+      expect(existsSync(join(app, gone))).toBe(false);
+    }
+    const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8"));
+    expect(pkg.name).toBe("app");
+    expect(pkg.dependencies["@fast/session"]).toMatch(/^file:.*fast-session-/);
+    expect(pkg.overrides["@fast/db"]).toMatch(/^file:.*fast-db-/);
+    expect(pkg.scripts.upgrade).toBe("fast upgrade");
+    const readme = readFileSync(join(app, "README.md"), "utf8");
+    expect(readme.split("\n")[0]).toBe("# app");
+    expect(readme).toContain("What this starter shows.");
+    expect(readme).toContain("bun run upgrade");
+  }, 60_000);
+
+  it("--template prints the starter's next steps", async () => {
+    const { output } = await runWithStarters(tmpDir, starters, [
+      "app",
+      "--template",
+      "blog",
+      ...GIT_INSTALL,
+    ]);
+    expect(output).toContain("bun run db:migrate");
+    expect(output).toContain("bun run dev");
+    expect(output).toContain("Title blog");
+  }, 60_000);
+
+  it("--tutorial copies the tutorial starter", async () => {
+    const { code } = await runWithStarters(tmpDir, starters, ["app", "--tutorial", ...GIT_INSTALL]);
+    expect(code).toBe(0);
+    expect(JSON.parse(readFileSync(join(tmpDir, "app", "package.json"), "utf8")).name).toBe("app");
+  }, 60_000);
+
+  for (const [args, message] of [
+    [["--template", "nope"], 'Unknown template "nope". Available: blog, chat'],
+    [["--template"], "--template needs a name. Available: blog, chat"],
+    [["--tutorial", "--template", "blog"], "--tutorial and --template cannot be used together"],
+    [["--template", "blog", "--tailwind"], "--tailwind only applies to a blank app"],
+    [["--tutorial", "--no-db"], "--db only applies to a blank app"],
+  ] as const) {
+    it(`${args.join(" ")} - exits 1 and creates nothing`, async () => {
+      const { code, output } = await runWithStarters(tmpDir, starters, [
+        "app",
+        ...args,
+        ...GIT_INSTALL,
+      ]);
+      expect(code).toBe(1);
+      expect(output).toContain(message);
+      expect(existsSync(join(tmpDir, "app"))).toBe(false);
+    }, 60_000);
+  }
+
+  it("--tutorial with no tutorial starter - says it is not available yet", async () => {
+    rmSync(join(starters, "learn"), { recursive: true });
+    const { code, output } = await runWithStarters(tmpDir, starters, [
+      "app",
+      "--tutorial",
+      ...GIT_INSTALL,
+    ]);
+    expect(code).toBe(1);
+    expect(output).toContain("The tutorial is not available yet");
+  }, 60_000);
+
+  it("prompt - Enter on the first choice starts the tutorial", async () => {
+    const { code } = await runWithStarters(tmpDir, starters, ["app", ...GIT_INSTALL], ["\n"]);
+    expect(code).toBe(0);
+    expect(existsSync(join(tmpDir, "app", "pages/page.tsx"))).toBe(true);
+  }, 60_000);
+
+  it("prompt - template then the second template scaffolds that template", async () => {
+    const { code, output } = await runWithStarters(
+      tmpDir,
+      starters,
+      ["app", ...GIT_INSTALL],
+      [`${DOWN}\n`, `${DOWN}\n`],
+    );
+    expect(code).toBe(0);
+    expect(output).toContain("Chat");
+  }, 60_000);
+
+  it("prompt - hides Learn Fast when there is no tutorial", async () => {
+    rmSync(join(starters, "learn"), { recursive: true });
+    const { output } = await runWithStarters(
+      tmpDir,
+      starters,
+      ["app", ...GIT_INSTALL],
+      ["\n", "\n"],
+    );
+    expect(output).not.toContain("Learn Fast");
+  }, 60_000);
+
+  it("feature flags alone - blank app, no how-to-start prompt", async () => {
+    const { code, output } = await runWithStarters(tmpDir, starters, [
+      "app",
+      "--db",
+      "--no-tailwind",
+      "--no-auth",
+      ...GIT_INSTALL,
+    ]);
+    expect(code).toBe(0);
+    expect(output).not.toContain("How do you want to start?");
+    expect(existsSync(join(tmpDir, "app", "pages/todos/page.tsx"))).toBe(true);
+  }, 60_000);
+
+  it("--yes alone - blank app with defaults", async () => {
+    const { code } = await runWithStarters(tmpDir, starters, ["app", "--yes", ...GIT_INSTALL]);
+    expect(code).toBe(0);
+    expect(existsSync(join(tmpDir, "app", "pages/global.css"))).toBe(true);
+    expect(existsSync(join(tmpDir, "app", "pages/todos"))).toBe(false);
+  }, 60_000);
+
+  it("stdin closed at a prompt - exits 1 instead of hanging", async () => {
+    const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...GIT_INSTALL], {
+      cwd: tmpDir,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, FAST_HOME: FIXTURE_HOME, FAST_STARTERS_DIR: starters },
+    });
+    const timeout = setTimeout(() => proc.kill(), 5000);
+    const code = await proc.exited;
+    clearTimeout(timeout);
+    expect(code).toBe(1);
+    expect(await new Response(proc.stdout).text()).toContain("stdin closed");
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// The blank app is unchanged by starters
+// ---------------------------------------------------------------------------
+describe("create-fast - blank file lists are unchanged", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-blank-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  function files(dir: string, prefix = ""): string[] {
+    return readdirSync(join(dir, prefix), { withFileTypes: true }).flatMap((entry) => {
+      const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      return entry.isDirectory() ? files(dir, path) : [path];
+    });
+  }
+
+  const PLAIN = [
+    ".env.example",
+    ".oxfmtrc.json",
+    ".oxlintrc.json",
+    "README.md",
+    "package.json",
+    "pages/_layout.tsx",
+    "pages/about/page.tsx",
+    "pages/page.tsx",
+    "tsconfig.json",
+  ];
+  const FULL = [
+    ...PLAIN,
+    "db/index.ts",
+    "db/migrations/0001_init.down.sql",
+    "db/migrations/0001_init.sql",
+    "db/seed.ts",
+    "pages/_ui/button.tsx",
+    "pages/_ui/card.tsx",
+    "pages/_ui/input.tsx",
+    "pages/admin/_middleware.ts",
+    "pages/admin/page.tsx",
+    "pages/global.css",
+    "pages/login.tsx",
+    "pages/logout.ts",
+    "pages/todos/page.tsx",
+    "server/todos.server.ts",
+  ];
+
+  for (const [label, flags, expected] of [
+    ["plain", ["--no-tailwind", "--no-db", "--no-auth"], PLAIN],
+    ["full", ["--tailwind", "--db", "--auth"], FULL],
+  ] as const) {
+    it(`${label} - same files as before starters`, async () => {
+      await runScaffold(tmpDir, "app", [...flags, ...GIT_INSTALL]);
+      expect(files(join(tmpDir, "app")).sort()).toEqual([...expected].sort());
+    });
+  }
 });

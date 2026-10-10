@@ -1,0 +1,51 @@
+[
+  {
+    "category": "functional",
+    "description": "Starter layout and source resolution: apps/starters/<name> with starter.json, listed from the checkout or from create-fast's bundled copy",
+    "steps": [
+      "Step 1: Write tests that list starters from a fixture apps/starters dir and from a fixture bundled starters dir, reject a starter.json missing a field or a second tutorial, and hide the tutorial choice when none exists",
+      "Step 2: Add apps/starters/* to root workspaces",
+      "Step 3: Implement starter listing and source resolution in create-fast"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Dependency pinning: every @fast/* dep rewritten, plus overrides to tarballs outside the repo",
+    "steps": [
+      "Step 1: Write tests for the package.json rewrite in repo and release mode, for starters and for the blank flow, including overrides for every @fast/* tarball",
+      "Step 2: Extract the rewrite into manifest.ts and implement overrides"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "CLI flow: how-to-start prompt, template prompt, --tutorial and --template flags with conflict errors, blank flow unchanged",
+    "steps": [
+      "Step 1: Write tests for each flag, each conflict, an unknown template name, and the two-step prompt via stdin",
+      "Step 2: Write a test that a blank scaffold produces the same files as before this change",
+      "Step 3: Implement the prompts, flags and starter copy, with summary and next steps from starter.json"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Release bundling and sync: starters copied into create-fast with exclusions, gitignored, packed, and covered by the sync skill",
+    "steps": [
+      "Step 1: Write tests that bundling copies every starter without the excluded files, and that the packed create-fast tarball contains them",
+      "Step 2: Implement bundleStarters, call it before packing in the release and in verify:scaffold, gitignore the bundle",
+      "Step 3: Extend the /sync-create-fast skill to starters"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Blog template, verified end to end in repo and release mode",
+    "steps": [
+      "Step 1: Write the blog template's Playwright e2e (sign in, draft, publish, comment, like)",
+      "Step 2: Build apps/starters/blog from apps/blog with Tailwind, the shared _ui kit, seed data and a README",
+      "Step 3: Extend verify:scaffold to starters with --only <name>, and run it for blog in both modes"
+    ],
+    "passes": true
+  }
+]
