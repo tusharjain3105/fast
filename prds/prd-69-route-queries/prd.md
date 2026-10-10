@@ -26,7 +26,8 @@ visitors, on `/drafts` and by slug. The blog template fixed this in PRD-62
 
 **Update 2026-10-10:** the route data API (`loader`) moved to PRD-74 task 4, which
 lands first. FR2, FR3 and FR5 are met by it; this PRD keeps FR1 (lazy client
-route modules) and FR4 (apps/blog drafts).
+route modules) and FR4 (apps/blog drafts). Tasks 1, 3 and 5 left `prd.json`
+for the same reason; two tasks remain.
 
 ## Functional requirements
 

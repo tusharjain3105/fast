@@ -1,16 +1,6 @@
 [
   {
     "category": "functional",
-    "description": "Investigate and design per-route, per-request route data; present the design for approval",
-    "steps": [
-      "Step 1: Write failing e2e tests: home runs no foreign queries; two direct /articles/:slug loads each SSR their own article",
-      "Step 2: Trace how the boot script imports routes and how SSR evaluates module-level queries; write the root cause into solution-note.md",
-      "Step 3: Propose the route data pattern and get approval"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
     "description": "Only the visited route's queries run: lazy route modules on the client",
     "steps": [
       "Step 1: Unit tests for the boot script importing only the current route and its layouts",
@@ -21,29 +11,10 @@
   },
   {
     "category": "functional",
-    "description": "Per-request route data on the server, in dev and start",
-    "steps": [
-      "Step 1: Unit tests in @fast/core for the approved pattern resolving params per request",
-      "Step 2: Implement it in the SSR pipeline and hydration serialization",
-      "Step 3: Document it in docs/data and update the examples"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
     "description": "apps/blog drafts private, matching the template",
     "steps": [
       "Step 1: Write e2e tests that an anonymous visitor and another author get no drafts by list or slug",
       "Step 2: Port findVisibleArticle and the route checks from apps/starters/blog"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Blog template uses the new pattern and drops its workaround",
-    "steps": [
-      "Step 1: Move the template's route data to the approved pattern",
-      "Step 2: Run /sync-create-fast and verify:scaffold --only blog in both modes"
     ],
     "passes": false
   }

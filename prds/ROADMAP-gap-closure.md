@@ -1,6 +1,6 @@
 # Roadmap: closing the gaps
 
-Fast's documentation lists twelve things it does not do. This is the plan to remove that list, so
+Fast's documentation lists the things it does not do. This is the plan to remove that list, so
 what the framework promises and what it delivers are the same thing.
 
 Scope decisions taken before writing this:

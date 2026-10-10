@@ -1,9 +1,9 @@
 [
   {
     "category": "functional",
-    "description": "Context: Ctx<Path> with typed params, url, writable cookies, locals, requestId, ip; catch-all and multi-value query fixes",
+    "description": "Context: url, writable cookies, locals, requestId, ip on Ctx; catch-all and multi-value query fixes (typed params come from PRD-74's route map)",
     "steps": [
-      "Step 1: Write tests for each context field, typed params (type tests), catch-all under its folder name as string[], repeated query keys",
+      "Step 1: Write tests for each context field, catch-all under its folder name as string[], repeated query keys",
       "Step 2: Build the context in the CLI request path and apply staged cookies and x-request-id to the response",
       "Step 3: Keep RouteHandlerContext handlers working unchanged"
     ],
@@ -33,7 +33,8 @@
     "steps": [
       "Step 1: Write tests for id generation and adoption, echo header, phases recorded per request, db/cache/rpc spans, Server-Timing dev vs production, metrics output and token",
       "Step 2: Implement in the CLI request path, @fast/db, @fast/cache and rpc; add the Studio waterfall",
-      "Step 3: Run bun run bench with everything on and record the overhead"
+      "Step 3: Run bun run bench with everything on and record the overhead",
+      "Step 4: Principle 8 off switches: request id, timeline, log line and the crash handlers can each be turned off in fast.config.ts; write a test for each switch"
     ],
     "passes": false
   },

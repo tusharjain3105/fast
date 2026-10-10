@@ -30,7 +30,7 @@ Established on 2026-10-09 by running and reading, not by memory.
 | Local tags already say v1 | `v1.0.0`, `v1.0.1`, and every `package.json` reads `1.0.1`. Never published, so nothing depends on them |
 | The remote repository is not reachable from the active GitHub account | `origin` is `tusharjain3105/fast`; `gh repo view` from `tushar-tequity` cannot resolve it |
 | The website is built but its PRDs are not ticked | `apps/website/pages` has landing, docs, compare and eight examples; PRDs 40 to 44 read 0 tasks passing |
-| Security PRD numbers collide | `ROADMAP-security-by-default.md` drafts PRD-58 and PRD-59. 58 is reserved by gap closure, and 59 is the shipped binding PRD |
+| Security PRD numbers collide | `ROADMAP-security-by-default.md` drafts PRD-58 and PRD-59. 58 is reserved by gap closure, and 59 is the shipped binding PRD. Renumbered below to PRD-77 and PRD-78 |
 
 ## The critical path
 
@@ -39,7 +39,7 @@ Phase 0 name, scope, licence, repo, CI            (blocks everything public)
    |
 Phase 1 housekeeping                              (small, parallel with 0)
    |
-Phase 2 security by default                       (PRD-62 is the long pole)
+Phase 2 security by default                       (PRD-77 is the long pole)
    |                                    PRD-55 benchmarks run beside 2 and 3
 Phase 3 freeze the surface: PRD-54, PRD-56 + PRD-60
    |
@@ -48,8 +48,8 @@ Phase 4 publish: PRD-57, a real install from the registry, in CI
 Phase 5 launch: website, docs, numbers, announcement
 ```
 
-PRD-62 (headers and CSP) is the largest item before launch. Start it as soon as Phase 0 is through,
-and run PRD-55 alongside it, because PRD-62 touches every inline script SSR emits.
+PRD-77 (headers and CSP) is the largest item before launch. Start it as soon as Phase 0 is through,
+and run PRD-55 alongside it, because PRD-77 touches every inline script SSR emits.
 
 ---
 
@@ -79,8 +79,8 @@ Small, independent, and each one makes the status honest.
   1.0.1, which predates `bind:`, so a fresh project's `bind:value` silently binds one way.
 - **Close or rewrite PRDs 40 to 44.** Audit each against `apps/website`, tick what exists, and fold
   what is missing into Phase 5 rather than leaving five "Not started" rows that are not true.
-- **Renumber the security PRDs** before any folder exists: headers and CSP becomes **PRD-62**, the
-  request boundary **PRD-63**, production preflight stays **PRD-60**. Update
+- **Renumber the security PRDs** before any folder exists: headers and CSP becomes **PRD-77**, the
+  request boundary **PRD-78**, production preflight stays **PRD-60**. Update
   `ROADMAP-security-by-default.md` and its "Changes to the gap-closure roadmap" section.
 - **Add the two missing gaps** to `docs/README.md` and the comparison page: no security headers, no
   CSRF protection. The gap-closure rule applies: the list is true on the way in as well as out.
@@ -95,10 +95,10 @@ which is done.
 
 | PRD | What | Size |
 |---|---|---|
-| PRD-62 | Headers and strict CSP, nonce or hash per render mode, with no configuration | Large |
-| PRD-63 | The request boundary: CSRF for non-JSON posts, hardened cookie defaults, no leaked error messages, body-size cap | Medium |
+| PRD-77 | Headers and strict CSP, nonce or hash per render mode, with no configuration | Large |
+| PRD-78 | The request boundary: CSRF for non-JSON posts, hardened cookie defaults, no leaked error messages, body-size cap | Medium |
 
-The security roadmap's four open questions are answered before PRD-62 starts. This roadmap answers
+The security roadmap's four open questions are answered before PRD-77 starts. This roadmap answers
 one of them: the apps in `apps/` migrate **during** the work, because they are the only evidence the
 defaults do not break a real application.
 
@@ -159,7 +159,7 @@ All of these are true before the announcement, each checked rather than remember
 
 The rest of the gap-closure roadmap, in its dependency order:
 
-- **PRD-49** form progressive enhancement, after PRD-63.
+- **PRD-49** form progressive enhancement, after PRD-78.
 - **PRD-50** typed routes, params and search.
 - **PRD-51** stable hydration identity, then **PRD-52** streaming SSR and **PRD-58** hot replacement
   for hydrated components.

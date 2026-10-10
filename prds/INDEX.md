@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 59 PRDs complete**, 274 of 311 tasks ticked.
+**50 of 59 PRDs complete**, 274 of 308 tasks ticked.
 
 ## Duplicate numbers (3)
 

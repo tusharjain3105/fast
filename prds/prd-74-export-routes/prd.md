@@ -29,6 +29,7 @@ request, which is part of PRD-69's root cause.
 | Filename aliases | `index` only. `page` and `route` stop being aliases |
 | Route data | `export async function loader(...)`, per request (folded in from PRD-69) |
 | Migration | Big bang: no users, so no dual support |
+| 404 and error pages | `NotFound` and `ErrorPage` exports of `_layout`, not new special files (PRD-70 FR4 and Review log) |
 
 ## The shape
 
@@ -40,9 +41,9 @@ export async function loader({ params }: LoaderArgs<"/users/[id]">) {
 export default function UserPage({ data }: PageProps<typeof loader>) { ... } // HTML
 export async function GET({ params }: Ctx<"/users/[id]">) { ... }             // JSON
 export async function PUT({ params, body }: Ctx<"/users/[id]">) { ... }
-export const socket = {                                                       // WebSocket
+export const socket = defineSocket({                                          // WebSocket
   upgrade(ctx) { ... }, open(ws) { ... }, message(ws, data) { ... }, close(ws) { ... },
-};
+});
 
 // pages/legacy-profile.tsx  ->  /u/:id
 export const path = "/u/:id";
@@ -72,10 +73,6 @@ works from any handler, loader or rpc. The browser gets `socket(path)`, typed
 from the route map, with reactive `status` and `last`, and reconnect with
 backoff (see PRD-70 block 8).
 
-**FR6 Route map types.** `fast dev` and `fast build` generate a route map from
-file paths and `path` exports. `Ctx<P>`, `LoaderArgs<P>` and `socket(P)` accept
-only paths in the map; params are typed from it, catch-alls as `string[]`.
-
 **FR4 No `page`/`route` aliases.** Only `index` adds no segment. A file named
 `page.tsx` or `route.ts` serves `/…/page` and `/…/route`, and dev prints a
 one-line hint the first time it sees one. Every app (riffline, blog, playground,
@@ -85,6 +82,15 @@ new names.
 **FR5 `loader` export.** Called per request with `{ params, query, request,
 locals }`, awaited, serialized for hydration, and passed to the page as `data`.
 Navigating between two URLs of the same route remounts the page.
+A module-level exported `query()` keeps working for routes without params;
+the docs mark `loader` as the route data pattern (PRD-69 FR3). The starters
+drop their in-component data workaround for `loader` (PRD-69 FR5).
+
+**FR6 Route map types.** `fast dev` and `fast build` generate a route map from
+file paths and `path` exports. `Ctx<P>`, `LoaderArgs<P>` and `socket(P)` accept
+only paths in the map; params are typed from it, catch-alls as `string[]`.
+Plain `Ctx` (no path) stays valid when params are not needed (PRD-70 Review
+log).
 
 ## Testing
 

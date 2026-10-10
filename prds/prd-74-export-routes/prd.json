@@ -33,7 +33,8 @@
     "steps": [
       "Step 1: Write unit tests and flip PRD-69's article SSR spec to a normal test",
       "Step 2: Implement loader in the SSR pipeline, hydration serialization and client navigation, remounting on param change",
-      "Step 3: Move the blog template's article and drafts data to loader"
+      "Step 3: Move the blog template's article and drafts data to loader",
+      "Step 4: Document loader as the route data pattern in docs/, in both fast dev and fast start"
     ],
     "passes": false
   },

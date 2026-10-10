@@ -42,7 +42,7 @@ nowhere else. That is what "by default" is supposed to fix.
 
 ### A note on honesty
 
-`docs/README.md` lists eleven things Fast does not do. "No security headers" is
+`docs/README.md` lists the things Fast does not do. "No security headers" is
 not one of them, and neither is CSRF. By the gap-closure roadmap's own rule —
 the published list is the promise — an unlisted gap is worse than a listed one.
 **The first commit of this phase should add these to the gap list**, before any
@@ -132,7 +132,7 @@ Studio injects a dev launcher into development pages. Under a strict CSP that
 script needs nonce treatment, or the first thing security-by-default does is
 kill the dev tools.
 
-## PRD-58 — Headers and CSP
+## PRD-77: Headers and CSP
 
 **Depends on:** PRD-48.
 **Size:** Large.
@@ -175,7 +175,7 @@ security config wholesale, which costs more than it buys.
 intermittently if determinism regresses. This wants a browser sweep across all
 five render modes before merge, not a happy-dom suite.
 
-## PRD-59 — The request boundary
+## PRD-78: The request boundary
 
 **Depends on:** PRD-48. **Must land before PRD-49.**
 **Size:** Medium.
@@ -218,9 +218,10 @@ route handlers and the RPC endpoint.
   throw in development reaches the overlay in full.
 - A body over the limit is refused before it is buffered.
 
-## PRD-60 — Production preflight
+## PRD-60: Production preflight
 
-**Depends on:** PRD-58, PRD-59. Merges with PRD-56's stale-build check.
+**Depends on:** PRD-77, PRD-78. Merges with PRD-56's stale-build check;
+[ROADMAP-launch.md](./ROADMAP-launch.md) merges PRD-60 with PRD-56 in Phase 3.
 **Size:** Small to medium.
 
 `fast build` and `fast start` inspect the app and refuse, or warn, before
@@ -243,8 +244,8 @@ check runs in CI as well as locally.
 
 ## Changes to the gap-closure roadmap
 
-1. **New dependency:** PRD-59 before PRD-49.
-2. **New dependents on PRD-48:** PRDs 58 and 59, which makes 48 load-bearing for
+1. **New dependency:** PRD-78 before PRD-49.
+2. **New dependents on PRD-48:** PRDs 77 and 78, which makes 48 load-bearing for
    more than it was.
 3. **PRD-60 overlaps PRD-56**, which already owns "`fast start` does not check
    that the build is current". They should be one implementation.
@@ -256,10 +257,10 @@ Revised Phase 1:
 ```
 PRD-47 server functions                              done
    └── PRD-48 middleware
-          ├── PRD-58 headers and CSP
-          └── PRD-59 the request boundary
+          ├── PRD-77 headers and CSP
+          └── PRD-78 the request boundary
                  └── PRD-49 form progressive enhancement
-PRD-60 production preflight   (after 58 and 59; merge with 56)
+PRD-60 production preflight   (after 77 and 78; merge with 56)
 ```
 
 ## Deliberately out of scope
@@ -271,7 +272,7 @@ PRD-60 production preflight   (after 58 and 59; merge with 56)
   cover this. This phase is about the defaults underneath it.
 - **Dependency and secret scanning.** A CI concern, not a framework one.
 - **Subresource Integrity for third-party scripts.** Worth doing, but it needs
-  the build to know about external origins, and that is a PRD-58 follow-up
+  the build to know about external origins, and that is a PRD-77 follow-up
   rather than part of it.
 
 ## Open questions for review
@@ -279,6 +280,7 @@ PRD-60 production preflight   (after 58 and 59; merge with 56)
 1. **Is PRD-60 its own PRD, or the security half of PRD-56?** Merging is tidier;
    splitting means the security work is not blocked behind PRD-56, which the
    gap-closure roadmap puts near the end.
+   *Answered in [ROADMAP-launch.md](./ROADMAP-launch.md): merge, as PRD-56 + PRD-60 in Phase 3.*
 2. **How far does `create-fast` go?** A scaffolded app could include a commented
    `security` block showing how to extend the policy, or include nothing on the
    grounds that nothing needs configuring. The second is more in keeping with
@@ -289,3 +291,4 @@ PRD-60 production preflight   (after 58 and 59; merge with 56)
 4. **Do the apps in `apps/` migrate as part of this, or after?** `blog`,
    `riffline` and `website` are the only real evidence that the defaults do not
    break working applications, which argues for during.
+   *Answered in [ROADMAP-launch.md](./ROADMAP-launch.md): during the work.*

@@ -1,6 +1,6 @@
 # PRD - PRD-70: Server code style and feature parity with Express and Elysia
 
-**Type:** feature (plan for PRD-70 to PRD-73)
+**Type:** feature (plan for PRD-74, 69, 68, 70 to 73, 75 and 76)
 **Services:** `@fast/core`, `@fast/cli`, `@fast/session`, `@fast/auth`, `@fast/cache`, docs
 **Approved:** 2026-10-10, all review decisions as proposed ("let's go")
 **Updated:** 2026-10-10, from review comments (see Review log)
@@ -10,7 +10,7 @@
 PRD-68 removes Elysia and proves Fast's server is faster. Speed alone does not
 win a developer who already knows Express (the most used Node server) or
 Elysia (the Bun-native one). This plan compares the three side by side, picks
-Fast's code style, lists every gap, and splits the work into four PRDs.
+Fast's code style, lists every gap, and orders the work across nine PRDs (see Roadmap).
 
 Inventory source: the code on `main` at 63ed145 (file refs below are to
 `packages/cli/src/index.ts` as `cli`, unless a path is given).
@@ -25,14 +25,14 @@ Comments from review and what changed in this plan:
 | Keep a file-based option | The URL comes from the file path by default; `export const path` overrides it | Block 1, PRD-74 |
 | Only `_layout` is a reasonable special file; keep `_middleware.ts` | Special files are `_layout` and `_middleware` only. 404 and error pages are `_layout` exports, not new files | Principle 5, blocks 4 and 5 |
 | Routing change first | PRD-74 lands before the rest of 69, 68 and this series | Roadmap |
-| Why always `Ctx<path>`? | TypeScript cannot see a file's path, so the string carries it. Proposed: a generated route map makes the string a checked key (a typo or a stale path after a rename is a type error), and plain `Ctx` works when params are not needed. Pending approval | Principle 3, Type safety |
-| Is everything type safe? | No. Proposed table of what is typed today and the target, below. Pending approval | Type safety |
-| Is it crash proof? Error handlers and process hooks must be optional, a feature like Express's | No: a stray rejection or a throw in a timer kills the server (probe below). Proposed FR6: the server survives every app error with no setup; `onError` and `ErrorPage` stay optional. Pending approval | Block 5, FR6 |
-| `ctx.locals`, `requestId`, `ip` and the like should be built in, e.g. a request identifier and request timeline metrics | Built in, no setup: every request gets an id and an automatic timeline (routing, each middleware, loader, handler or render, db, cache, rpc), surfaced as a log line, `Server-Timing`, a Studio waterfall and per-route metrics. FR7, block 11. Pending approval | Block 11, FR7 |
-| Why is an Express `req`/`res` layer out of scope? Won't it block third-party middleware? | Yes, it would. Proposed: an opt-in `fromExpress(mw)` wrapper (PRD-75) so Express and Connect middleware run in `_middleware.ts` or a `use` list, paying the shim cost only on routes that use one. Pending approval | Roadmap, Out of scope |
-| Add request encryption to target gRPC users | All three meanings: mutual TLS, encrypted payloads, protobuf. gRPC users get `.proto` services over the Connect protocol (Connect, gRPC-Web, and native gRPC on an HTTP/2 listener). PRD-76, last in the series. Pending approval | Roadmap |
+| Why always `Ctx<path>`? | TypeScript cannot see a file's path, so the string carries it. Proposed: a generated route map makes the string a checked key (a typo or a stale path after a rename is a type error), and plain `Ctx` works when params are not needed. Approved | Principle 3, Type safety |
+| Is everything type safe? | No. Proposed table of what is typed today and the target, below. Approved | Type safety |
+| Is it crash proof? Error handlers and process hooks must be optional, a feature like Express's | No: a stray rejection or a throw in a timer kills the server (probe below). Proposed FR6: the server survives every app error with no setup; `onError` and `ErrorPage` stay optional. Approved | Block 5, FR6 |
+| `ctx.locals`, `requestId`, `ip` and the like should be built in, e.g. a request identifier and request timeline metrics | Built in, no setup: every request gets an id and an automatic timeline (routing, each middleware, loader, handler or render, db, cache, rpc), surfaced as a log line, `Server-Timing`, a Studio waterfall and per-route metrics. FR7, block 11. Approved | Block 11, FR7 |
+| Why is an Express `req`/`res` layer out of scope? Won't it block third-party middleware? | Yes, it would. Proposed: an opt-in `fromExpress(mw)` wrapper (PRD-75) so Express and Connect middleware run in `_middleware.ts` or a `use` list, paying the shim cost only on routes that use one. Approved | Roadmap, Out of scope |
+| Add request encryption to target gRPC users | All three meanings: mutual TLS, encrypted payloads, protobuf. gRPC users get `.proto` services over the Connect protocol (Connect, gRPC-Web, and native gRPC on an HTTP/2 listener). PRD-76, last in the series. Approved | Roadmap |
 | All these things should not be forced | Principle 8: every built-in can be switched off in `fast.config.ts`; every protocol and security extra is opt-in. Approved with all other decisions as proposed | Principle 8 |
-| Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
+| Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Approved | Block 8 |
 
 ## Code style principles
 
@@ -373,11 +373,11 @@ principle 3.
 
 | Surface | Today | Target | PRD |
 |---|---|---|---|
-| Route params | `Record<string, string>`; catch-all type says `slug: string[]`, runtime gives a string | from the route map, checked path string | 74 |
+| Route params | `Record<string, string>`; catch-all type says `slug: string[]`, runtime gives a string | from the route map, checked path string (74); runtime catch-all gives `string[]` (70) | 74, 70 |
 | `loader` data into the page | n/a | `PageProps<typeof loader>` infers it | 74 |
 | Request body | `any` | schema type, else `unknown` | 70, 71 |
 | Query | `Record<string, string>`, repeats lost | schema type, else `Record<string, string \| string[]>` | 70, 71 |
-| Handler return to a browser `fetch` | untyped | typed via route map when called with `api("/users/[id]").get()` (decision 8) | 71 |
+| Handler return to a browser `fetch` | untyped | untyped; a route client is deferred (Out of scope), `rpc()` covers typed calls | - |
 | `rpc()` server functions | typed end to end | kept | - |
 | `ctx.locals` from middleware | n/a | declared once with interface merging (`declare module "@fast/core/server" { interface Locals { user: User \| null } }`); `use` lists add their own types per export | 70, 71 |
 | WebSocket messages and `ws.data` | untyped strings | schemas both ways, `upgrade` return types `ws.data` | 74 |
@@ -390,7 +390,7 @@ principle 3.
 |---|---|---|---|---|---|
 | How a route is declared | `app.get(path)` | `app.get(path)` | file path, exports decide; `page`/`route` aliases | file path or `export const path`, exports decide | 74 |
 | Per-request page data | n/a | n/a | module-level `query()`, stale per process | `loader` export | 74 |
-| Typed params from path | no | yes | declared type wrong for catch-all | yes | 70 |
+| Typed params from path | no | yes | declared type wrong for catch-all | yes: typed from the route map (74), catch-all runtime fixed (70) | 74, 70 |
 | Multi-value query | yes | yes | lost (`Object.fromEntries`) | `query` plus `url.searchParams` | 70 |
 | JSON / form / multipart / text body | via middleware | yes | JSON only, bad JSON is `undefined` | all four, bad input 400, size limit | 70 |
 | Response helpers | yes | yes | redirect only | json, text, html, file, stream, redirect, created, noContent | 70 |
@@ -414,7 +414,7 @@ principle 3.
 | Per-route metrics | prom-client | plugin | no | `/__fast/metrics`, token in production | 70 |
 | Request logging | morgan | plugin | dev only | built in, JSON in production | 70 |
 | WebSocket auth on upgrade | lib | yes | no | `socket.upgrade` (PRD-74) | 74 |
-| Server-wide publish | lib | yes | no | `publish()` | 72 |
+| Server-wide publish | lib | yes | no | `publish()` | 74 |
 | Graceful shutdown | manual | yes | no | SIGTERM drains, closes sockets | 72 |
 | Survives stray errors (timers, un-awaited promises) | no, process.on plus PM2 | no | no, the server dies | yes, no setup | 70 |
 | Restart after out-of-memory or a native crash | PM2 | no | no | `fast start` supervises its worker | 72 |
@@ -432,10 +432,11 @@ principle 3.
 ## Functional requirements (this PRD: request and response)
 
 **FR1 Context.** `Ctx<Path>` adds `url`, `cookies` (readable and writable,
-applied to the response), `locals`, `requestId` (from `x-request-id` or
-generated, echoed on the response) and `ip` to today's `request`, `params`,
-`query`, `body`. `params` is typed from the path; a catch-all is
-`string[]` under its own name (`[...rest].tsx` gives `params.rest`).
+applied to the response), `locals`, `requestId` (from `x-request-id` only
+when `trustProxy` is on, otherwise generated, as in FR7; echoed on the
+response) and `ip` to today's `request`, `params`, `query`, `body`. Typing `params` from the route map is PRD-74's; this PRD makes
+the runtime match it: a catch-all is `string[]` under its own name
+(`[...rest].tsx` gives `params.rest`).
 
 **FR2 Body parsing.** By content type: JSON, `application/x-www-form-urlencoded`,
 `multipart/form-data` (files as `File`), text. Malformed input is a 400. A
@@ -447,6 +448,9 @@ default 1 MB limit (configurable) returns 413.
 **FR4 Errors.** `error(status, message?, details?)` throws an `HttpError`.
 `NotFound` and `ErrorPage` exported from the nearest `_layout` render 404 and 500 for browsers; fetch clients get
 `{ error, details? }` JSON. Production never sends a 500's message.
+
+**FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
+repeated). Catch-all params use their own name, not `slug`.
 
 **FR6 Crash proof with no setup.** No app code (handler, middleware, page,
 `loader`, stream body, socket callback, `rpc`, timer, un-awaited promise)
@@ -488,10 +492,8 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
   and in production only with `FAST_METRICS_TOKEN` set.
 - **Context fields.** `requestId`, `timeline`, `ip`, `locals` and `startedAt`
   are always present on `Ctx`, middleware context and `LoaderArgs`.
-- **Cost.** With everything on, PRD-68's bench drops no more than 3%.
-
-**FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
-repeated). Catch-all params use their own name, not `slug`.
+- **Cost.** With everything on, PRD-68's bench drops no more than 3%, a
+  sub-budget inside NFR1's 5% per PRD.
 
 ## Non-functional requirements
 
@@ -504,8 +506,6 @@ repeated). Catch-all params use their own name, not `slug`.
 
 ## Roadmap
 
-| PRD | Scope |
-|---|---|
 | Order | PRD | Scope |
 |---|---|---|
 | 1 | 74 | Routes from exports: `path` override, `socket`, `loader`, no `page`/`route` aliases |
@@ -623,6 +623,6 @@ features land.
 ## Out of scope
 
 - Running Express middleware in this PRD. It is planned as PRD-75 above,
-  pending approval, because every native handler stays on `Request`/`Response`.
+  approved, because every native handler stays on `Request`/`Response`.
 - A typed client for method handlers like Eden (revisit after PRD-71;
   `rpc()` already covers typed calls).
