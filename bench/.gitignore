@@ -1,0 +1,3 @@
+# One JSON file per run; only runs promoted to results/published/ are committed.
+results/*
+!results/published/

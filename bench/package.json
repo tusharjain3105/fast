@@ -1,0 +1,10 @@
+{
+  "name": "fast-bench",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 benchmarks. Outside the root workspaces on purpose: competitor dependencies install here, each with its own lockfile, and never enter the workspace bun.lock.",
+  "scripts": {
+    "bench": "bun harness/src/cli.ts",
+    "test": "bun test harness/tests/"
+  }
+}

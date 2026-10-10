@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { compareRuns, findPreviousRun, saveResult } from "../src/compare";
+import { RESULT_SCHEMA_VERSION } from "../src/schema";
+import type { BenchResult, MetricResult } from "../src/schema";
+
+function metric(overrides: Partial<MetricResult> = {}): MetricResult {
+  return {
+    unit: "ms",
+    better: "lower",
+    samples: 20,
+    median: 10,
+    p95: 12,
+    spread: 1,
+    min: 9,
+    max: 13,
+    ...overrides,
+  };
+}
+
+function run(
+  metrics: Record<string, MetricResult>,
+  overrides: Partial<BenchResult> = {},
+): BenchResult {
+  return {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    suite: "self",
+    startedAt: "2026-10-10T10:00:00.000Z",
+    commit: { sha: "aaaaaaa", dirty: false },
+    machine: {
+      key: "machine-a",
+      cpuModel: "Apple M3 Pro",
+      cores: 12,
+      memoryBytes: 36 * 1024 ** 3,
+      os: { platform: "darwin", release: "27.0.0", arch: "arm64" },
+    },
+    scenarios: [
+      {
+        scenario: "update",
+        framework: { name: "fast", version: "1.0.1" },
+        runtime: { name: "bun", version: "1.3.11" },
+        warmup: 5,
+        metrics,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Task 1: regression detection
+// ---------------------------------------------------------------------------
+
+describe("compare — compareRuns", () => {
+  it("a slower median beyond the spread — regression", () => {
+    const [change] = compareRuns(run({ time: metric() }), run({ time: metric({ median: 12 }) }));
+    expect(change?.status).toBe("regression");
+    expect(change?.delta).toBe(2);
+    expect(change?.threshold).toBe(1);
+  });
+
+  it("a slower median within the spread — unchanged, that is noise", () => {
+    const [change] = compareRuns(run({ time: metric() }), run({ time: metric({ median: 10.8 }) }));
+    expect(change?.status).toBe("unchanged");
+  });
+
+  it("a faster median beyond the spread — improvement, not a regression", () => {
+    const [change] = compareRuns(run({ time: metric() }), run({ time: metric({ median: 7 }) }));
+    expect(change?.status).toBe("improvement");
+  });
+
+  it("higher-is-better metrics invert the direction", () => {
+    const previous = run({ rps: metric({ unit: "req/s", better: "higher", median: 1000 }) });
+    const dropped = run({ rps: metric({ unit: "req/s", better: "higher", median: 900 }) });
+    const rose = run({ rps: metric({ unit: "req/s", better: "higher", median: 1100 }) });
+    expect(compareRuns(previous, dropped)[0]?.status).toBe("regression");
+    expect(compareRuns(previous, rose)[0]?.status).toBe("improvement");
+  });
+
+  it("threshold is the wider of the two runs' spreads — a noisy run cannot flag a regression", () => {
+    const [change] = compareRuns(
+      run({ time: metric({ spread: 0.5 }) }),
+      run({ time: metric({ median: 12, spread: 3 }) }),
+    );
+    expect(change?.threshold).toBe(3);
+    expect(change?.status).toBe("unchanged");
+  });
+
+  it("zero spread on both sides (bundle bytes) — any worse value is a regression", () => {
+    const previous = run({ bytes: metric({ unit: "B", median: 4096, spread: 0 }) });
+    const current = run({ bytes: metric({ unit: "B", median: 4097, spread: 0 }) });
+    expect(compareRuns(previous, current)[0]?.status).toBe("regression");
+  });
+
+  it("matches by scenario, framework, runtime and metric — a new one is reported as new", () => {
+    const previous = run({ time: metric() });
+    const current = run({ time: metric(), memory: metric({ unit: "B" }) });
+    const changes = compareRuns(previous, current);
+    expect(changes.map((change) => [change.metric, change.status])).toEqual([
+      ["time", "unchanged"],
+      ["memory", "new"],
+    ]);
+  });
+
+  it("a different runtime is not compared against the other runtime's numbers", () => {
+    const previous = run({ time: metric() });
+    const current = run({ time: metric({ median: 50 }) });
+    const scenario = current.scenarios[0];
+    if (scenario === undefined) throw new Error("fixture has a scenario");
+    scenario.runtime = { name: "node", version: "24.0.0" };
+    expect(compareRuns(previous, current)[0]?.status).toBe("new");
+  });
+});
+
+describe("compare — findPreviousRun", () => {
+  let dir = "";
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fast-bench-"));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("no saved runs — null", () => {
+    expect(findPreviousRun(dir, "self", "machine-a")).toBeNull();
+  });
+
+  it("missing directory — null", () => {
+    expect(findPreviousRun(join(dir, "absent"), "self", "machine-a")).toBeNull();
+  });
+
+  it("returns the latest run of the same suite on the same machine", () => {
+    saveResult(
+      dir,
+      run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
+    );
+    saveResult(
+      dir,
+      run({ time: metric({ median: 2 }) }, { startedAt: "2026-10-03T00:00:00.000Z" }),
+    );
+    saveResult(
+      dir,
+      run({ time: metric({ median: 3 }) }, { startedAt: "2026-10-02T00:00:00.000Z" }),
+    );
+    const previous = findPreviousRun(dir, "self", "machine-a");
+    expect(previous?.scenarios[0]?.metrics.time?.median).toBe(2);
+  });
+
+  it("ignores other suites and other machines", () => {
+    saveResult(
+      dir,
+      run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
+    );
+    saveResult(
+      dir,
+      run(
+        { time: metric({ median: 2 }) },
+        { suite: "server", startedAt: "2026-10-05T00:00:00.000Z" },
+      ),
+    );
+    const other = run({ time: metric({ median: 3 }) }, { startedAt: "2026-10-06T00:00:00.000Z" });
+    other.machine = { ...other.machine, key: "machine-b" };
+    saveResult(dir, other);
+    expect(findPreviousRun(dir, "self", "machine-a")?.scenarios[0]?.metrics.time?.median).toBe(1);
+  });
+
+  it("skips files that are not valid results instead of crashing", () => {
+    writeFileSync(join(dir, "broken.json"), "{ not json");
+    writeFileSync(join(dir, "wrong-shape.json"), JSON.stringify({ suite: "self" }));
+    saveResult(dir, run({ time: metric({ median: 4 }) }));
+    expect(findPreviousRun(dir, "self", "machine-a")?.scenarios[0]?.metrics.time?.median).toBe(4);
+  });
+
+  it("saveResult writes one JSON file named by suite and time", () => {
+    const path = saveResult(dir, run({ time: metric() }));
+    expect(path.startsWith(dir)).toBe(true);
+    expect(path).toMatch(/self-2026-10-10T10-00-00-000Z\.json$/);
+  });
+});

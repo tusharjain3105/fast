@@ -1,0 +1,218 @@
+import { parseArgs } from "node:util";
+
+import { compareRuns, findPreviousRun, saveResult } from "./compare";
+import type { Change } from "./compare";
+import { captureMachine } from "./machine";
+import { RESULT_SCHEMA_VERSION } from "./schema";
+import type { BenchResult, Direction, MetricResult, ScenarioResult, Versioned } from "./schema";
+import { summarize } from "./stats";
+
+export type RuntimeName = "node" | "bun";
+
+export interface MetricSpec {
+  unit: string;
+  better: Direction;
+}
+
+export interface Scenario {
+  name: string;
+  framework: Versioned;
+  /** Defaults to the process running the harness. */
+  runtime?: Versioned;
+  warmup: number;
+  iterations: number;
+  metrics: Record<string, MetricSpec>;
+  /** One iteration: returns one sample per declared metric. */
+  run: () => Record<string, number> | Promise<Record<string, number>>;
+}
+
+export interface SuiteContext {
+  only: string[];
+  runtime: RuntimeName | null;
+}
+
+export interface Suite {
+  name: string;
+  /** Suites may skip work the filters exclude, e.g. not building a filtered-out framework. */
+  scenarios: (context: SuiteContext) => Scenario[] | Promise<Scenario[]>;
+}
+
+export interface BenchArgs {
+  suites: string[];
+  only: string[];
+  runtime: RuntimeName | null;
+}
+
+export interface RunBenchOptions {
+  argv: string[];
+  suites: Suite[];
+  resultsDir: string;
+  log: (line: string) => void;
+  /** Where `git` is asked for the commit; defaults to the current directory. */
+  cwd?: string;
+}
+
+function currentRuntime(): Versioned {
+  if (typeof Bun !== "undefined") return { name: "bun", version: Bun.version };
+  return { name: "node", version: process.versions.node };
+}
+
+export function parseBenchArgs(argv: string[]): BenchArgs {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: { only: { type: "string" }, runtime: { type: "string" } },
+  });
+  const runtime = values.runtime ?? null;
+  if (runtime !== null && runtime !== "node" && runtime !== "bun") {
+    throw new Error(`--runtime must be node or bun, got "${runtime}"`);
+  }
+  const only = (values.only ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name.length > 0);
+  return { suites: positionals, only, runtime };
+}
+
+export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
+  const samples = new Map<string, number[]>(
+    Object.keys(scenario.metrics).map((name) => [name, []]),
+  );
+  for (let index = 0; index < scenario.warmup; index++) await scenario.run();
+  for (let index = 0; index < scenario.iterations; index++) {
+    const measured = await scenario.run();
+    for (const [name, list] of samples) {
+      const value = measured[name];
+      if (value === undefined) {
+        throw new Error(`scenario "${scenario.name}" did not report declared metric "${name}"`);
+      }
+      list.push(value);
+    }
+  }
+  const metrics: Record<string, MetricResult> = {};
+  for (const [name, spec] of Object.entries(scenario.metrics)) {
+    metrics[name] = { unit: spec.unit, better: spec.better, ...summarize(samples.get(name) ?? []) };
+  }
+  return {
+    scenario: scenario.name,
+    framework: scenario.framework,
+    runtime: scenario.runtime ?? currentRuntime(),
+    warmup: scenario.warmup,
+    metrics,
+  };
+}
+
+function captureCommit(cwd: string | undefined): BenchResult["commit"] {
+  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd, stderr: "ignore" });
+  if (head.exitCode !== 0) return { sha: null, dirty: false };
+  const status = Bun.spawnSync(["git", "status", "--porcelain"], { cwd, stderr: "ignore" });
+  return { sha: head.stdout.toString().trim(), dirty: status.stdout.toString().trim().length > 0 };
+}
+
+function formatNumber(value: number): string {
+  return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(2);
+}
+
+function formatScenario(
+  scenario: ScenarioResult,
+  changes: Change[],
+  log: (line: string) => void,
+): void {
+  const label = `${scenario.scenario} [${scenario.framework.name} ${scenario.framework.version} / ${scenario.runtime.name} ${scenario.runtime.version}]`;
+  log(`  ${label}`);
+  for (const [name, metric] of Object.entries(scenario.metrics)) {
+    const stats = `median ${formatNumber(metric.median)} ${metric.unit}, p95 ${formatNumber(metric.p95)}, spread ${formatNumber(metric.spread)}, n=${metric.samples}`;
+    const change = changes.find(
+      (candidate) =>
+        candidate.scenario === scenario.scenario &&
+        candidate.framework === scenario.framework.name &&
+        candidate.runtime === scenario.runtime.name &&
+        candidate.metric === name,
+    );
+    let suffix = "";
+    if (change !== undefined && change.status !== "new") {
+      const sign = change.delta > 0 ? "+" : "";
+      suffix = `  ${sign}${formatNumber(change.delta)} vs last (threshold ${formatNumber(change.threshold)})`;
+      if (change.status === "regression") suffix += "  REGRESSION";
+      if (change.status === "improvement") suffix += "  improved";
+    }
+    log(`    ${name}: ${stats}${suffix}`);
+  }
+}
+
+async function runSuite(
+  suite: Suite,
+  context: SuiteContext,
+  options: RunBenchOptions,
+): Promise<void> {
+  const { log } = options;
+  const startedAt = new Date().toISOString();
+  const machine = captureMachine();
+  const scenarios = (await suite.scenarios(context))
+    .filter(
+      (scenario) => context.only.length === 0 || context.only.includes(scenario.framework.name),
+    )
+    .filter(
+      (scenario) =>
+        context.runtime === null || (scenario.runtime ?? currentRuntime()).name === context.runtime,
+    );
+  log(`${suite.name}: ${scenarios.length} scenario(s)`);
+  const results: ScenarioResult[] = [];
+  for (const scenario of scenarios) results.push(await runScenario(scenario));
+
+  const result: BenchResult = {
+    schemaVersion: RESULT_SCHEMA_VERSION,
+    suite: suite.name,
+    startedAt,
+    commit: captureCommit(options.cwd),
+    machine,
+    scenarios: results,
+  };
+  // Read the previous run before saving, or this run would be its own baseline.
+  const previous = findPreviousRun(options.resultsDir, suite.name, machine.key);
+  const changes = previous === null ? [] : compareRuns(previous, result);
+  for (const scenario of results) formatScenario(scenario, changes, log);
+
+  const path = saveResult(options.resultsDir, result);
+  if (previous === null) {
+    log(`  no previous run of ${suite.name} on this machine; this one is the baseline`);
+  } else {
+    const regressions = changes.filter((change) => change.status === "regression").length;
+    log(`  compared with ${previous.startedAt}: ${regressions} regression(s)`);
+  }
+  log(`  saved ${path}`);
+}
+
+/** Returns the process exit code. Regressions are printed, not failed: there is no CI gate. */
+export async function runBench(options: RunBenchOptions): Promise<number> {
+  const { log } = options;
+  let args: BenchArgs;
+  try {
+    args = parseBenchArgs(options.argv);
+  } catch (error) {
+    log(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+
+  if (options.suites.length === 0) {
+    log("No benchmark suites are registered yet, so there is nothing to run.");
+    log("Suites live in bench/suites/<name>/ and are registered in bench/harness/src/suites.ts.");
+    return 0;
+  }
+
+  const registered = options.suites.map((suite) => suite.name);
+  const unknown = args.suites.filter((name) => !registered.includes(name));
+  if (unknown.length > 0) {
+    log(`Unknown suite(s): ${unknown.join(", ")}. Registered: ${registered.join(", ")}.`);
+    return 1;
+  }
+
+  const chosen =
+    args.suites.length === 0
+      ? options.suites
+      : options.suites.filter((suite) => args.suites.includes(suite.name));
+  // A bare `bun run bench` is the quick self-check: Fast only. Naming a suite runs every framework in it.
+  const only = args.only.length === 0 && args.suites.length === 0 ? ["fast"] : args.only;
+  for (const suite of chosen) await runSuite(suite, { only, runtime: args.runtime }, options);
+  return 0;
+}

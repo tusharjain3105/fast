@@ -29,7 +29,8 @@
     "./packages/*/tests/**/*",
     "./apps/*/**/*.ts",
     "./apps/*/**/*.tsx",
-    "./scripts/**/*.ts"
+    "./scripts/**/*.ts",
+    "./bench/harness/**/*.ts"
   ],
   "exclude": ["**/node_modules", "**/.fast", "**/dist", "**/test-results"]
 }
