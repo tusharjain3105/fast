@@ -11,12 +11,30 @@ export async function GET(ctx: RouteHandlerContext): Promise<Response>
 
 interface RouteHandlerContext {
   request: Request;
-  params: Record<string, string>;
+  url: URL;                                  // the request URL: pathname, searchParams
+  params: Record<string, string | string[]>; // a catch-all is string[]
   query: Record<string, string>;
-  body?: unknown;               // parsed for methods that carry one
+  body?: unknown;                            // parsed for methods that carry one
   [key: string]: unknown;
 }
 ```
+
+`Ctx<"/users/[id]">` is the same context with `params` typed from the route map. A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
+
+Errors with a status, from `@fast/core` or `@fast/core/server`:
+
+```ts
+import { error, isHttpError, type HttpError } from "@fast/core";
+
+function error(status: number, message?: string): HttpError  // throw it
+function isHttpError(value: unknown): value is HttpError
+
+interface HttpError extends Error {
+  readonly status: number;
+}
+```
+
+`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500 with the error logged and not exposed.
 
 Ambient request state, from `@fast/core/server`:
 

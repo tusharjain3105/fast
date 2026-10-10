@@ -5,17 +5,17 @@ One file can serve an HTML page and a JSON API at the same URL. The request deci
 ## API
 
 ```ts
+// pages/users/[id].tsx
+import type { Ctx, RouteHandlerContext } from "@fast/core";
+
 export default function Page() {}   // or: export const Page = ...
 export const title = "…";           // document title for the page
 
-export async function GET(ctx: RouteHandlerContext) {}
+export async function GET({ params }: Ctx<"/users/[id]">) {}   // params.id: string
 export async function POST(ctx: RouteHandlerContext) {}
 // PUT, PATCH, DELETE, HEAD, OPTIONS likewise
 
 export const path = "/u/:id";      // optional: serve this file at another URL
-
-import type { Ctx, LoaderArgs } from "@fast/core";
-export async function GET({ params }: Ctx<"/users/[id]">) {}   // params.id: string
 ```
 
 ```ts

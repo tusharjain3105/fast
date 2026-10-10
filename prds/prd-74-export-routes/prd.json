@@ -35,7 +35,7 @@
       "Step 2: Implement loader in the SSR pipeline, hydration serialization and client navigation, remounting on param change",
       "Step 3: Move the blog template's article and drafts data to loader",
       "Step 4: Document loader as the route data pattern in docs/, in both fast dev and fast start",
-      "Step 4: Add url to Ctx, LoaderArgs and UpgradeContext; a thrown error(status) from a handler or loader answers with that status; tests for both"
+      "Step 5: Add url to Ctx, LoaderArgs and UpgradeContext; a thrown error(status) from a handler or loader answers with that status; tests for both"
     ],
     "passes": true
   },
