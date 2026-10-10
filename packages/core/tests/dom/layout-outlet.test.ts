@@ -831,6 +831,23 @@ describe("Outlet - loader routes", () => {
     cleanup(container);
   });
 
+  it("hard-navigates when a server-nav loader route's partial answers error(404)", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    pendingRaw.get("/items/1")?.(Response.json({ error: "No such item" }, { status: 404 }));
+    await settle();
+
+    expect(hardNavigations).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBeNull();
+    cleanup(container);
+  });
+
   it("ignores a stale middleware-covered partial that is refused", async () => {
     const bootState = document.createElement("script");
     bootState.id = "fast-state";

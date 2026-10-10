@@ -213,7 +213,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       // A middleware refusal carries no partial. For a covered path the
       // browser has to see the server's own answer, not a client render of
       // the page the middleware just refused.
-      if (covered && !res.ok) throw new Error(`Navigation refused with ${res.status}`);
+      // A loader route's refusal ({ error } with a 4xx) has no partial to render either.
+      if ((covered || hasLoader) && !res.ok)
+        throw new Error(`Navigation refused with ${res.status}`);
       const partial = (await res.json()) as {
         html?: string;
         head?: { title?: string };

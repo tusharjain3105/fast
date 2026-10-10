@@ -32,9 +32,11 @@ A file exporting both a default and a method handler serves both, and the reques
 Programmatic surface, from `@fast/core`:
 
 ```ts
-matchRoute, registerRoutes, scanPages, scanRouteHandlers, generateRouteConfig
+matchRoute, registerRoutes, scanPages, generateRouteConfig
 type RouteConfig, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
 ```
+
+`scanRouteHandlers` is on `@fast/core/elysia`, beside the adapter that registers its handlers.
 
 ## Why
 
