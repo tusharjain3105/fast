@@ -290,3 +290,44 @@ describe("h() — reactive string style prop", () => {
     expect(el.getAttribute("style")).toBe("color:blue;font-weight:bold");
   });
 });
+
+// ---------------------------------------------------------------------------
+// SVG — inline icons only draw when every element is in the SVG namespace
+// ---------------------------------------------------------------------------
+describe("h() — SVG elements", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  it("creates svg and its shapes in the SVG namespace", () => {
+    const svg = h(
+      "svg",
+      { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none" },
+      h("path", { d: "M5 12l5 5 9-10", stroke: "currentColor" }),
+      h("circle", { cx: "12", cy: "12", r: "9" }),
+      h("g", null, h("rect", { x: "1", y: "1", width: "2", height: "2" })),
+    ) as Element;
+    expect(svg.namespaceURI).toBe(SVG_NS);
+    for (const child of svg.querySelectorAll("*")) expect(child.namespaceURI).toBe(SVG_NS);
+    expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
+    expect(svg.querySelector("path")?.getAttribute("d")).toBe("M5 12l5 5 9-10");
+  });
+
+  it("sets className on an SVG element as its class attribute", () => {
+    const svg = h("svg", { className: "icon" }) as Element;
+    expect(svg.getAttribute("class")).toBe("icon");
+  });
+
+  it("applies a reactive className to an SVG element", () => {
+    const cls = state("a");
+    const svg = h("svg", { className: compute(() => cls.value) }) as Element;
+    expect(svg.getAttribute("class")).toBe("a");
+    cls.value = "b";
+    expect(svg.getAttribute("class")).toBe("b");
+  });
+
+  it("keeps HTML elements in the HTML namespace", () => {
+    expect((h("div", null) as Element).namespaceURI).toBe("http://www.w3.org/1999/xhtml");
+  });
+});
