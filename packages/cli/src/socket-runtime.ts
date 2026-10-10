@@ -3,6 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { isHttpError } from "../../core/src/server/http-error";
 import type { ServerSocket, SocketDefinition, UpgradeContext } from "../../core/src/socket/define";
 import { validateStandard } from "../../core/src/socket/standard-schema";
+import { safeInvoke, type WsPhase } from "./ws-augment";
 
 /** `ws.data` for a connection to a route's socket export. */
 export interface UserSocketData {
@@ -112,4 +113,29 @@ export function createServerSocket(
       raw.close(code, reason);
     },
   };
+}
+
+/** 1011: the server hit an unexpected condition. The reason never carries the error text. */
+const INTERNAL_ERROR = 1011;
+
+/**
+ * Runs a socket callback so a throw drops that connection, never the server. A
+ * client left on an open socket with a broken handler behind it would wait forever.
+ * A throwing `close` is only reported: the connection is already going.
+ */
+export async function guardSocket(
+  phase: WsPhase,
+  raw: { close(code?: number, reason?: string): void },
+  run: () => unknown,
+  report: (error: unknown, phase: WsPhase) => void,
+): Promise<void> {
+  await safeInvoke(phase, run, (error) => {
+    report(error, phase);
+    if (Object.is(phase, "close")) return;
+    try {
+      raw.close(INTERNAL_ERROR, "Internal error");
+    } catch {
+      // Already closed by the peer; nothing left to drop.
+    }
+  });
 }

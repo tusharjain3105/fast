@@ -30,7 +30,7 @@ export interface RouteTable {
 }
 
 /** Bumped whenever the emitted shape changes, so an old build is refused by name. */
-export const MANIFEST_VERSION = 2;
+export const MANIFEST_VERSION = 3;
 
 export interface RouteManifestEntry {
   path: string;

@@ -44,12 +44,12 @@ import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules
 import {
   createServerSocket,
   decodeIncoming,
+  guardSocket,
   readSocketDefinition,
   runUpgrade as runSocketUpgrade,
   type UserSocketData,
 } from "./socket-runtime";
 import { runUpgrade } from "./upgrade";
-import { safeInvoke } from "./ws-augment";
 
 // Imported by name from the entrypoint that `fast build --compile` generates, as
 // a string, further down this file. A search for callers finds none because the
@@ -2374,11 +2374,16 @@ ${prodCssLinks}    <style>
           };
 
           // Loading the module sits inside the guard too: a socket file that fails
-          // to import, or no longer exports socket, is logged and the server stays up.
-          await safeInvoke("open", async () => {
-            const definition = await socketDefinitionFor(userWs.data.file);
-            await definition.open?.(serverSocketFor(userWs, definition));
-          });
+          // to import, or no longer exports socket, drops this connection with 1011.
+          await guardSocket(
+            "open",
+            userWs,
+            async () => {
+              const definition = await socketDefinitionFor(userWs.data.file);
+              await definition.open?.(serverSocketFor(userWs, definition));
+            },
+            reportSocketError,
+          );
         },
         async message(ws, raw) {
           if ("isReactivity" in ws.data) {
@@ -2394,17 +2399,22 @@ ${prodCssLinks}    <style>
           if (!("isUserWS" in ws.data)) return;
           const userWs = ws as import("bun").ServerWebSocket<UserSocketData>;
           // A receive schema can throw as well as fail, so decoding is guarded too.
-          await safeInvoke("message", async () => {
-            const definition = await socketDefinitionFor(userWs.data.file);
-            const onMessage = definition.message;
-            if (onMessage === undefined) return;
-            const incoming = await decodeIncoming(definition, raw);
-            if (!incoming.ok) {
-              userWs.send(JSON.stringify({ error: "invalid message", issues: incoming.issues }));
-              return;
-            }
-            await onMessage(serverSocketFor(userWs, definition), incoming.value);
-          });
+          await guardSocket(
+            "message",
+            userWs,
+            async () => {
+              const definition = await socketDefinitionFor(userWs.data.file);
+              const onMessage = definition.message;
+              if (onMessage === undefined) return;
+              const incoming = await decodeIncoming(definition, raw);
+              if (!incoming.ok) {
+                userWs.send(JSON.stringify({ error: "invalid message", issues: incoming.issues }));
+                return;
+              }
+              await onMessage(serverSocketFor(userWs, definition), incoming.value);
+            },
+            reportSocketError,
+          );
         },
         async close(ws, code, reason) {
           if ("isHMR" in ws.data) {
@@ -2418,16 +2428,25 @@ ${prodCssLinks}    <style>
           wsClients.delete(ws);
           const userWs = ws as import("bun").ServerWebSocket<UserSocketData>;
           if (userWs.data._pingInterval) clearInterval(userWs.data._pingInterval);
-          await safeInvoke("close", async () => {
-            const definition = await socketDefinitionFor(userWs.data.file);
-            await definition.close?.(serverSocketFor(userWs, definition), code, reason);
-          });
+          await guardSocket(
+            "close",
+            userWs,
+            async () => {
+              const definition = await socketDefinitionFor(userWs.data.file);
+              await definition.close?.(serverSocketFor(userWs, definition), code, reason);
+            },
+            reportSocketError,
+          );
         },
         async pong(ws) {
           if ("isUserWS" in ws.data) ws.data._updatePong?.();
         },
       },
     });
+
+    function reportSocketError(error: unknown, phase: string): void {
+      console.error(kleur.red(`[ws] handler threw during ${phase}:`), error);
+    }
 
     function serverSocketFor(
       ws: import("bun").ServerWebSocket<UserSocketData>,

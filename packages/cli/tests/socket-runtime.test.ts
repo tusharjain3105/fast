@@ -7,6 +7,7 @@ import {
   createServerSocket,
   decodeIncoming,
   encodeOutgoing,
+  guardSocket,
   readSocketDefinition,
   runUpgrade,
   type UserSocketData,
@@ -150,5 +151,85 @@ describe("createServerSocket() - the handler's socket", () => {
 describe("readSocketDefinition() - the socket export", () => {
   it("names the file when socket is not an object", () => {
     expect(() => readSocketDefinition({ socket: 1 }, "pages/chat.tsx")).toThrow(/pages\/chat\.tsx/);
+  });
+});
+
+describe("guardSocket() - a throwing callback drops the connection", () => {
+  function fakeSocket(): {
+    closes: [number | undefined, string | undefined][];
+    close: (code?: number, reason?: string) => void;
+  } {
+    const closes: [number | undefined, string | undefined][] = [];
+    return { closes, close: (code, reason) => closes.push([code, reason]) };
+  }
+
+  it("closes with 1011 and a generic reason when open throws", async () => {
+    const raw = fakeSocket();
+    const seen: unknown[] = [];
+    await guardSocket(
+      "open",
+      raw,
+      () => {
+        throw new Error("secret db password in here");
+      },
+      (e) => seen.push(e),
+    );
+    expect(raw.closes).toEqual([[1011, "Internal error"]]);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("closes with 1011 when message handling rejects", async () => {
+    const raw = fakeSocket();
+    await guardSocket(
+      "message",
+      raw,
+      () => Promise.reject(new Error("x")),
+      () => {},
+    );
+    expect(raw.closes).toEqual([[1011, "Internal error"]]);
+  });
+
+  it("does not close again when close itself throws", async () => {
+    const raw = fakeSocket();
+    const seen: unknown[] = [];
+    await guardSocket(
+      "close",
+      raw,
+      () => {
+        throw new Error("x");
+      },
+      (e) => seen.push(e),
+    );
+    expect(raw.closes).toEqual([]);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("leaves a healthy connection open", async () => {
+    const raw = fakeSocket();
+    await guardSocket(
+      "open",
+      raw,
+      () => {},
+      () => {},
+    );
+    expect(raw.closes).toEqual([]);
+  });
+
+  it("survives a close() that throws on an already-closed socket", async () => {
+    const seen: unknown[] = [];
+    const raw = {
+      close(): void {
+        throw new Error("already closed");
+      },
+    };
+    await guardSocket(
+      "open",
+      raw,
+      () => {
+        throw new Error("x");
+      },
+      (e) => seen.push(e),
+    );
+    expect(seen).toHaveLength(1);
   });
 });

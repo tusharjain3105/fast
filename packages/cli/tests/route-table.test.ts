@@ -133,8 +133,8 @@ describe("manifestFor - portable manifest", () => {
     }
   });
 
-  it("stamps version 2", async () => {
-    expect(manifestFor(await fromScan(join(DIR, "pages")), DIR).version).toBe(2);
+  it("stamps version 3", async () => {
+    expect(manifestFor(await fromScan(join(DIR, "pages")), DIR).version).toBe(3);
   });
 
   it("records every file contributing to a path", async () => {
@@ -151,10 +151,16 @@ describe("manifestFor - portable manifest", () => {
 });
 
 describe("manifest validation - refusals", () => {
-  const base = { version: 2, routes: [] };
+  const base = { version: 3, routes: [] };
 
   it("refuses a manifest version it does not know, naming the version", () => {
     expect(() => fromManifest({ ...base, version: 99 } as never)).toThrow(/99[\s\S]*[Rr]ebuild/);
+  });
+
+  it("refuses a version 2 build, which still listed sockets separately", () => {
+    expect(() => fromManifest({ ...base, version: 2 } as never)).toThrow(
+      /version 2[\s\S]*[Rr]ebuild/,
+    );
   });
 
   it("accepts the current version", () => {

@@ -55,4 +55,20 @@ test.describe("socket export", () => {
     );
     expect(JSON.parse(hello)).toEqual({ hello: "guarded" });
   });
+
+  test("a socket whose open throws is closed with 1011 and the server keeps serving", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/");
+    const code = await page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          const ws = new WebSocket(`ws://${location.host}/broken-socket`);
+          ws.onclose = (event) => resolve(event.code);
+        }),
+    );
+    expect(code).toBe(1011);
+    expect((await request.get("/")).status()).toBe(200);
+  });
 });
