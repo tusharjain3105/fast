@@ -71,6 +71,29 @@ const { positionals, values: globalValues } = parseArgs({
 });
 
 const command = positionals[0];
+
+// dev, build and start run from the app's directory, or Bun ignores its tsconfig.
+{
+  const { RERUN_ENV, rerunInApp } = await import("./run-in-app");
+  const rerun = rerunInApp({
+    args: process.argv.slice(2),
+    positionals,
+    cwd: process.cwd(),
+    env: process.env,
+  });
+  if (rerun !== null) {
+    const child = Bun.spawn([process.execPath, process.argv[1] as string, ...rerun.args], {
+      cwd: rerun.cwd,
+      env: { ...process.env, [RERUN_ENV]: "1" },
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => child.kill(signal));
+    }
+    process.exit(await child.exited);
+  }
+}
+
 const cliVersion = (
   JSON.parse(readFileSync(join(pkgCliDir, "package.json"), "utf8")) as { version: string }
 ).version;

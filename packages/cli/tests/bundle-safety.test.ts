@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { linkFixturePackages } from "../../../tests/e2e/link-fixture-packages";
@@ -174,5 +175,28 @@ describe("fast build — output layout", () => {
     buildFrom(REPO);
     expect(existsSync(ENTRY)).toBe(true);
     expect(existsSync(join(DIST, "client", "pages", "page.js"))).toBe(true);
+  }, 120_000);
+
+  it("builds from a directory outside the app, with the app's own tsconfig", () => {
+    // Bun applies a file's tsconfig only when the file sits under the directory
+    // the process started in. From anywhere else every page compiled with
+    // React's JSX runtime and the build failed with "Cannot find package 'react'".
+    const elsewhere = mkdtempSync(join(tmpdir(), "fast-build-elsewhere-"));
+    try {
+      buildFrom(elsewhere);
+      expect(existsSync(ENTRY)).toBe(true);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("resolves a relative app path against where it was run from", () => {
+    // The re-run starts in the app, so a relative path must be resolved first.
+    rmSync(join(APP, ".fast"), { recursive: true, force: true });
+    const result = Bun.spawnSync(["bun", CLI, "build", "e2e/fixture-app"], {
+      cwd: join(REPO, "tests"),
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(existsSync(ENTRY)).toBe(true);
   }, 120_000);
 });
