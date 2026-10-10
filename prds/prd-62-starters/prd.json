@@ -26,7 +26,7 @@
       "Step 2: Write a test that a blank scaffold produces the same files as before this change",
       "Step 3: Implement the prompts, flags and starter copy, with summary and next steps from starter.json"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
