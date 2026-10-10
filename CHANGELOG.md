@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.2.2 (2026-10-10)
+
+- docs(prds): PRD-68 own server without Elysia, PRD-69 route queries
+- Merge branch 'feat/starters'
+- fix(cli): fast start runs in production by default and fails on a broken manifest
+- fix(starters): blog session secret, .env variants, test timeouts, notes
+- feat(starters): blog template, verified in repo and from a release
+- feat(release): bundle starters into create-fast and pack every package for verify
+- feat(create-fast): choose a tutorial, a template or a blank app
+- feat(create-fast): pin every @fast dep and override them to release tarballs
+- feat(create-fast): list, validate and copy starters
+- docs(prd): PRD-62 starters spec and implementation plan
+- fix(cli): css arrives with the HTML in dev and on pre-rendered pages
+- Merge branch 'docs/runbook-v1.1.1'
+- docs(prd): the runbook tests v1.1.1, and upgrading to it
+
 Releases before 0.2.2 were first tagged 1.0.0 to 1.1.1 and renumbered while Fast is unreleased.
 
 ## v0.2.1 (2026-10-09)
