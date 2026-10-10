@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**53 of 62 PRDs complete**, 287 of 323 tasks ticked.
+**53 of 63 PRDs complete**, 287 of 328 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (9)
+## Open (10)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -33,6 +33,7 @@ its own commits and solution note saying the old number.
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
+| 85 | [studio-live-canvas-and-mini-studio](./prd-85-studio-live-canvas-and-mini-studio/) | Studio sees the browser: Live canvas and the mini studio | Not started |
 
 ## Complete (53)
 
