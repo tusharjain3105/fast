@@ -1,8 +1,11 @@
 import fs from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
-import type { FastComponent } from "../dom/h";
+import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
+import { convertSegment } from "./segments";
+
+export { convertSegment } from "./segments";
 
 // HTTP method names a route.ts may export. Order is irrelevant to behaviour.
 const HTTP_METHODS: readonly HttpMethod[] = [
@@ -22,131 +25,6 @@ export interface ScannedRoute extends RouteConfig {
 export interface WebSocketRoute {
   path: string;
   filePath: string;
-}
-
-/**
- * Converts a file-system path segment into a router segment.
- * e.g., '[id]' -> ':id'
- *       '[...slug]' -> '*'
- */
-export function convertSegment(segment: string): string {
-  if (segment.startsWith("[...") && segment.endsWith("]")) {
-    return "*";
-  }
-  if (segment.startsWith("[") && segment.endsWith("]")) {
-    return `:${segment.slice(1, -1)}`;
-  }
-  // `index`, `page` and `route` name a file rather than a path segment, so a
-  // directory holding any of them maps to the directory's own path.
-  if (segment === "index" || segment === "page" || segment === "route") {
-    return "";
-  }
-  return segment;
-}
-
-/**
- * Scans a directory (usually process.cwd() + '/pages') and returns
- * a list of RouteConfig objects representing the file-system routes.
- *
- * Note: Since this requires `fs`, it should only be called at build-time
- * or during SSR server initialization, NOT on the client.
- */
-export function scanPages(dir: string): ScannedRoute[] {
-  const routes: ScannedRoute[] = [];
-
-  // Map of directory path to its _layout.tsx component (represented as a string/symbol for now since we aren't actually importing them in the mock)
-  // In a real build step, you would generate imports. For this runtime scanner, we just record a placeholder/function.
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic layout map
-  const layoutMap = new Map<string, FastComponent<any>>();
-
-  function walk(currentDir: string, routePrefix = "") {
-    let files: string[] = [];
-    try {
-      files = fs.readdirSync(currentDir) as string[];
-    } catch {
-      return;
-    }
-
-    // First pass: locate _layout.tsx for the current directory
-    for (const file of files) {
-      if (file === "_layout.tsx" || file === "_layout.jsx") {
-        // We insert a dummy function to represent the imported layout component
-        layoutMap.set(currentDir, function Layout() {
-          return null;
-        } as unknown as FastComponent<any>);
-      }
-    }
-
-    // Second pass: process pages and subdirectories
-    for (const file of files) {
-      // Skip _layout files (handled above), ws files, and any _-prefixed helper modules.
-      // Files starting with _ are private shared modules (e.g. _shell.tsx), not pages.
-      if (file === "_layout.tsx" || file === "_layout.jsx" || file === "ws.ts") continue;
-      if (file.startsWith("_")) continue;
-
-      const fullPath = join(currentDir, file);
-      const stat = fs.statSync(fullPath);
-
-      if (stat.isDirectory()) {
-        walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
-      } else if (file.endsWith(".tsx") || file.endsWith(".jsx")) {
-        // Strip extension
-        const nameWithoutExt = file.replace(/\.(tsx|jsx)$/, "");
-        const converted = convertSegment(nameWithoutExt);
-
-        // Validate catch-all placement
-        if (converted === "*" && routePrefix) {
-          // Ensure it's the last possible segment. Since we loop, we just warn if we're generating a route ending with *
-          // Actually, the warning is if a folder is a catch-all but has children. We handle that below conceptually.
-        }
-
-        let routePath = `${routePrefix}${converted ? `/${converted}` : ""}`;
-        if (routePath === "") routePath = "/"; // Ensure root is / instead of empty scalar
-
-        if (routePath.includes("*") && !routePath.endsWith("*")) {
-          console.warn(
-            `Catch-all segment [...slug] should be the last segment in route ${routePath}`,
-          );
-        }
-
-        // Find closest layout
-        let closestLayout = null;
-        let searchDir = currentDir;
-        while (searchDir.startsWith(dir)) {
-          if (layoutMap.has(searchDir)) {
-            closestLayout = layoutMap.get(searchDir);
-            break;
-          }
-          const parentDir = join(searchDir, "..");
-          if (parentDir === searchDir) break;
-          searchDir = parentDir;
-        }
-
-        routes.push({
-          path: routePath,
-          page: function Page() {
-            return null;
-          } as unknown as RouteConfig["page"], // Cast dummy component
-          layout: closestLayout ?? undefined,
-          filePath: fullPath,
-        });
-      }
-    }
-  }
-
-  walk(dir);
-
-  // Sort routes so catch-alls are at the bottom, exact matches are at the top
-  // This helps guarantee `matchRoute` tries specific routes before wildcards
-  routes.sort((a, b) => {
-    if (a.path.includes("*") && !b.path.includes("*")) return 1;
-    if (!a.path.includes("*") && b.path.includes("*")) return -1;
-    if (a.path.includes(":") && !b.path.includes(":")) return 1;
-    if (!a.path.includes(":") && b.path.includes(":")) return -1;
-    return a.path.localeCompare(b.path);
-  });
-
-  return routes;
 }
 
 /**
@@ -190,112 +68,30 @@ export function scanWebSockets(dir: string): WebSocketRoute[] {
 }
 
 /**
- * Scans for `route.ts` files under the pages/ directory and extracts their
- * exported HTTP-method handlers (GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS).
- *
- * Path mapping reuses the page convention (`[id]` -> `:id`, `[...slug]` -> `*`);
- * the `route` filename itself contributes no segment, so:
- *   pages/route.ts          -> /
- *   pages/users/route.ts    -> /users
- *   pages/users/[id]/route.ts -> /users/:id
- *
- * Each module is dynamically imported once at scan time (startup only) so the
- * actual handler functions are available for registration.
+ * Every method handler under `dir`, imported. Kept for the Elysia adapter, which
+ * registers handlers up front; the Fast server imports a handler only when a
+ * request reaches it.
  */
 export async function scanRouteHandlers(dir: string): Promise<RouteHandler[]> {
-  const discovered: Array<{ filePath: string; routePath: string }> = [];
-
-  function walk(currentDir: string, routePrefix = ""): void {
-    let files: string[] = [];
-    try {
-      files = fs.readdirSync(currentDir) as string[];
-    } catch {
-      return;
-    }
-
-    for (const file of files) {
-      const fullPath = join(currentDir, file);
-      const stat = fs.statSync(fullPath);
-
-      if (stat.isDirectory()) {
-        walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
-      } else if (file === "route.ts" || file === "route.js") {
-        // The route file itself adds no segment; an empty prefix is the root.
-        discovered.push({ filePath: fullPath, routePath: routePrefix === "" ? "/" : routePrefix });
-      }
-    }
-  }
-
-  walk(dir);
-
   const handlers: RouteHandler[] = [];
-  for (const { filePath, routePath } of discovered) {
-    const module = (await import(filePath)) as Record<string, unknown>;
-    for (const method of HTTP_METHODS) {
+  for (const entry of await scanRoutes(dir)) {
+    for (const [method, filePath] of Object.entries(entry.methods) as [HttpMethod, string][]) {
+      const module = (await import(filePath)) as Record<string, unknown>;
       const handler = module[method];
-      if (typeof handler === "function") {
-        handlers.push({
-          path: routePath,
-          method,
-          handler: handler as RouteHandler["handler"],
-          filePath,
-        });
-      }
+      if (typeof handler !== "function") continue;
+      handlers.push({
+        path: entry.path,
+        method,
+        handler: handler as RouteHandler["handler"],
+        filePath,
+      });
     }
   }
-
   return handlers;
 }
 
-// ---------------------------------------------------------------------------
-// PRD-38: classification by export
-//
-// `page.tsx` and `route.ts` stop being magic filenames and become the two
-// degenerate cases of one rule: a module exporting `default` is a page, a
-// module exporting `GET`/`POST`/... serves those methods, and a module doing
-// both serves one URL to both audiences.
-//
-// This scan imports every candidate, which the filename-matched scans never
-// had to do. That is the cost of asking what a module exports rather than what
-// it is called.
-// ---------------------------------------------------------------------------
-
 /** File extensions that can carry a route. */
 const ROUTE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js"] as const;
-
-// oxlint-disable-next-line typescript/no-explicit-any -- page components receive dynamic params
-type AnyPage = FastComponent<any>;
-
-export interface ScannedRouteEntry {
-  path: string;
-  /**
-   * The module that supplies the page, or the sole contributor when there is
-   * no page. This is what the CLI compiles and serves to the browser.
-   */
-  filePath: string;
-  /** Every file contributing to this path, for error messages. */
-  filePaths: string[];
-  /** Present when the module has a default export. */
-  page?: AnyPage;
-  /** Method handlers found on the module. Empty for a page-only route. */
-  methods: Partial<Record<HttpMethod, RouteHandler["handler"]>>;
-  /**
-   * The imported module, so callers can read the config exports (`title`,
-   * `renderMode`, `revalidate`, `navigation`) without importing it a second
-   * time. Method names are uppercase and config names are camelCase, so the
-   * two sets cannot collide.
-   */
-  module: Record<string, unknown>;
-}
-
-export interface ScanRoutesOptions {
-  /**
-   * Append a cache-busting query to each import so an edited module is picked
-   * up. The dev server needs this; a production start does not, and paying it
-   * there would re-evaluate every route module on every scan.
-   */
-  bustCache?: boolean;
-}
 
 function isRouteFile(file: string): boolean {
   if (file.endsWith(".d.ts")) return false;
@@ -319,128 +115,234 @@ export class RouteTableError extends Error {
   }
 }
 
-/**
- * Walks `dir` and returns one entry per route, classified by module exports.
- *
- * Skips the same things the page scan always skipped: `_`-prefixed files and
- * directories (layouts and shared modules), and `ws.ts`, which the websocket
- * scanner owns.
- */
-export async function scanRoutes(
-  dir: string,
-  options: ScanRoutesOptions = {},
-): Promise<ScannedRouteEntry[]> {
-  const candidates: { filePath: string; routePath: string }[] = [];
+/** Exports that make a file under pages/ a route. A file with none of them is a helper. */
+const ROUTE_EXPORT_NAMES = new Set<string>(["default", "loader", "socket", ...HTTP_METHODS]);
 
-  function walk(currentDir: string, routePrefix = ""): void {
-    let files: string[] = [];
-    try {
-      files = fs.readdirSync(currentDir) as string[];
-    } catch {
-      return;
-    }
+export interface RouteFileInfo {
+  filePath: string;
+  /** URL pattern: `/users/:id`, `/docs/*`. */
+  routePath: string;
+  exports: RouteExports;
+}
 
-    for (const file of files) {
-      // Underscore marks a module that is not a route: layouts, shared UI,
-      // helpers. Checked before the directory test so `_ui/` is skipped whole.
-      if (file.startsWith("_")) continue;
-      if (file === "ws.ts" || file === "ws.js") continue;
+export interface ScannedRouteEntry {
+  path: string;
+  /** The page file when there is one, else the first contributor. */
+  filePath: string;
+  /** Every file contributing to this path, for error messages and the manifest. */
+  filePaths: string[];
+  hasPage: boolean;
+  hasLoader: boolean;
+  socketFile: string | undefined;
+  /** Method name to the file that exports it. */
+  methods: Partial<Record<HttpMethod, string>>;
+  /** The page file's `navigation` string literal, read without importing it. */
+  navigation: string | undefined;
+}
 
-      const fullPath = join(currentDir, file);
-      if (fs.statSync(fullPath).isDirectory()) {
-        walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
-        continue;
-      }
-      if (!isRouteFile(file)) continue;
-      if (isServerModuleName(file)) {
-        throw new RouteTableError(
-          `${join(currentDir, file)} is under pages/, so it is a route, but its ` +
-            `.server. suffix marks it as a server-only module that the client ` +
-            `build stubs. Move it out of pages/, or drop the suffix.`,
-        );
-      }
+export interface RouteIndex {
+  files(): RouteFileInfo[];
+  /** The merged table; throws the first parse or conflict error. */
+  entries(): ScannedRouteEntry[];
+  /** Re-reads one changed path: an edit, an addition, a deletion or a directory. */
+  update(changedPath: string): void;
+}
 
-      const converted = convertSegment(file.replace(/\.(tsx|ts|jsx|js)$/, ""));
-      const routePath = `${routePrefix}${converted ? `/${converted}` : ""}` || "/";
-      candidates.push({ filePath: fullPath, routePath });
-    }
+function segmentRank(segment: string | undefined): number {
+  if (segment === undefined) return -1;
+  if (segment.startsWith("*")) return 2;
+  if (segment.startsWith(":")) return 1;
+  return 0;
+}
+
+/** Static segments outrank params, which outrank catch-alls; the first difference decides. */
+export function compareRouteSpecificity(a: string, b: string): number {
+  const left = a.split("/").filter(Boolean);
+  const right = b.split("/").filter(Boolean);
+  const length = Math.max(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const diff = segmentRank(left[i]) - segmentRank(right[i]);
+    if (diff !== 0) return diff;
   }
+  return a.localeCompare(b);
+}
 
-  walk(dir);
+function routePrefixFor(dir: string, currentDir: string): string {
+  const rel = relative(dir, currentDir);
+  if (rel === "") return "";
+  return rel
+    .split(sep)
+    .map((part) => `/${convertSegment(part)}`)
+    .join("");
+}
 
-  // Several files may legitimately serve one path: `page.tsx` alongside
-  // `route.ts` is the classic pair, and it must merge into a single route
-  // rather than two entries fighting over the URL. What is *not* legitimate is
-  // two files claiming the same capability, which task 6 rejects at startup.
+function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
   const byPath = new Map<string, ScannedRouteEntry>();
+  const ordered = [...files].sort((a, b) => a.filePath.localeCompare(b.filePath));
 
-  for (const { filePath, routePath } of candidates) {
-    const specifier = options.bustCache === true ? `${filePath}?scan=${Date.now()}` : filePath;
-    let module: Record<string, unknown>;
-    try {
-      module = (await import(specifier)) as Record<string, unknown>;
-    } catch (cause) {
-      // Loud, and naming the file. The dev server used to swallow this into an
-      // empty handler list, so one bad module 404'd every API route with
-      // nothing logged anywhere.
-      const detail = cause instanceof Error ? cause.message : String(cause);
-      throw new RouteTableError(`Failed to load route module ${filePath}: ${detail}`);
-    }
+  for (const info of ordered) {
+    const names = new Set(info.exports.names);
+    const hasPage = names.has("default");
+    const hasLoader = names.has("loader");
+    const hasSocket = names.has("socket");
+    const methods: Partial<Record<HttpMethod, string>> = {};
+    for (const method of HTTP_METHODS) if (names.has(method)) methods[method] = info.filePath;
 
-    const methods: ScannedRouteEntry["methods"] = {};
-    for (const method of HTTP_METHODS) {
-      const handler = module[method];
-      if (typeof handler === "function") {
-        methods[method] = handler as RouteHandler["handler"];
-      }
-    }
-
-    const page = typeof module.default === "function" ? (module.default as AnyPage) : undefined;
-
-    // Neither a page nor a handler: a helper that happens to sit under pages/.
-    // Registering it would create a route that answers nothing.
-    if (page === undefined && Object.keys(methods).length === 0) continue;
-
-    const existing = byPath.get(routePath);
+    const existing = byPath.get(info.routePath);
     if (existing === undefined) {
-      byPath.set(routePath, {
-        path: routePath,
-        filePath,
-        filePaths: [filePath],
-        page,
+      byPath.set(info.routePath, {
+        path: info.routePath,
+        filePath: info.filePath,
+        filePaths: [info.filePath],
+        hasPage,
+        hasLoader,
+        socketFile: hasSocket ? info.filePath : undefined,
         methods,
-        module,
+        navigation: hasPage ? info.exports.literals.navigation : undefined,
       });
       continue;
     }
 
-    // Two files may serve one path only while their capabilities are disjoint.
-    // A page plus a handler is the classic pair; two pages, or two files
-    // answering the same method, is a conflict with no defensible winner.
-    if (page !== undefined && existing.page !== undefined) {
+    // Several files may serve one path only while their capabilities are disjoint.
+    if (hasPage && existing.hasPage) {
       throw new RouteTableError(
-        `Two files both provide a page for ${routePath}: ${existing.filePath} and ${filePath}.`,
+        `Two files both provide a page for ${info.routePath}: ${existing.filePath} and ${info.filePath}.`,
       );
     }
     for (const method of Object.keys(methods) as HttpMethod[]) {
-      if (existing.methods[method] !== undefined) {
+      const owner = existing.methods[method];
+      if (owner !== undefined) {
         throw new RouteTableError(
-          `Two files both handle ${method} ${routePath}: ` +
-            `${existing.filePaths.join(", ")} and ${filePath}.`,
+          `Two files both handle ${method} ${info.routePath}: ${owner} and ${info.filePath}.`,
         );
       }
     }
+    if (hasSocket && existing.socketFile !== undefined) {
+      throw new RouteTableError(
+        `Two files both provide a socket for ${info.routePath}: ${existing.socketFile} and ${info.filePath}.`,
+      );
+    }
 
-    existing.filePaths.push(filePath);
+    existing.filePaths.push(info.filePath);
     Object.assign(existing.methods, methods);
-    if (page !== undefined) {
-      existing.page = page;
-      // The page module is the one the client bundle needs, so it wins the
-      // filePath slot regardless of which file the walk reached first.
-      existing.filePath = filePath;
-      existing.module = module;
+    if (hasSocket) existing.socketFile = info.filePath;
+    if (hasLoader) existing.hasLoader = true;
+    if (hasPage) {
+      existing.hasPage = true;
+      // The page module is the one the client bundle needs.
+      existing.filePath = info.filePath;
+      existing.navigation = info.exports.literals.navigation;
     }
   }
 
-  return [...byPath.values()];
+  return [...byPath.values()].sort((a, b) => compareRouteSpecificity(a.path, b.path));
+}
+
+/**
+ * Parses every route file under `dir` once, then keeps the result current one
+ * changed path at a time. Nothing here imports a route module.
+ */
+export function createRouteIndex(dir: string): RouteIndex {
+  const byFile = new Map<string, RouteFileInfo>();
+  // Kept per file so fixing the file clears its error, and one broken file
+  // fails the whole table rather than silently dropping its route.
+  const broken = new Map<string, RouteTableError>();
+
+  function readOne(filePath: string): void {
+    const name = filePath.slice(filePath.lastIndexOf(sep) + 1);
+    if (name.startsWith("_") || name === "ws.ts" || name === "ws.js" || !isRouteFile(name)) return;
+    if (isServerModuleName(name)) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} is under pages/, so it is a route, but its .server. suffix marks it as ` +
+            `a server-only module that the client build stubs. Move it out of pages/, or drop the suffix.`,
+        ),
+      );
+      return;
+    }
+
+    let exports: RouteExports;
+    try {
+      exports = readRouteExports(filePath, fs.readFileSync(filePath, "utf8"));
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      broken.set(
+        filePath,
+        new RouteTableError(`Failed to parse route module ${filePath}: ${detail}`),
+      );
+      return;
+    }
+    if (exports.hasStarExport) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} uses export *, so its route exports cannot be read without running it. ` +
+            `Export the names explicitly.`,
+        ),
+      );
+      return;
+    }
+    if (!exports.names.some((exported) => ROUTE_EXPORT_NAMES.has(exported))) return;
+
+    const converted = convertSegment(name.replace(/\.(tsx|ts|jsx|js)$/, ""));
+    const prefix = routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1));
+    byFile.set(filePath, {
+      filePath,
+      routePath: `${prefix}${converted ? `/${converted}` : ""}` || "/",
+      exports,
+    });
+  }
+
+  function walk(currentDir: string): void {
+    let names: string[];
+    try {
+      names = fs.readdirSync(currentDir) as string[];
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      // Underscore marks a module that is not a route; checked first so `_ui/` is skipped whole.
+      if (name.startsWith("_")) continue;
+      const fullPath = join(currentDir, name);
+      if (fs.statSync(fullPath).isDirectory()) walk(fullPath);
+      else readOne(fullPath);
+    }
+  }
+
+  function forget(path: string): void {
+    for (const key of [...byFile.keys(), ...broken.keys()]) {
+      if (key === path || key.startsWith(`${path}${sep}`)) {
+        byFile.delete(key);
+        broken.delete(key);
+      }
+    }
+  }
+
+  function update(changedPath: string): void {
+    forget(changedPath);
+    const rel = relative(dir, changedPath);
+    if (rel.startsWith("..") || rel.split(sep).some((part) => part.startsWith("_"))) return;
+    let isDirectory: boolean;
+    try {
+      isDirectory = fs.statSync(changedPath).isDirectory();
+    } catch {
+      return;
+    }
+    if (isDirectory) walk(changedPath);
+    else readOne(changedPath);
+  }
+
+  function entries(): ScannedRouteEntry[] {
+    for (const error of broken.values()) throw error;
+    return mergeRouteFiles([...byFile.values()]);
+  }
+
+  walk(dir);
+  return { files: () => [...byFile.values()], entries, update };
+}
+
+/** The route table for `dir`, built by parsing. Async for its existing callers. */
+export async function scanRoutes(dir: string): Promise<ScannedRouteEntry[]> {
+  return createRouteIndex(dir).entries();
 }

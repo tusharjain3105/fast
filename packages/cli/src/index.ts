@@ -649,7 +649,7 @@ export default function Page() {
     }
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { scanPages, scanWebSockets } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, scanWebSockets } = await import("../../core/src/router/scanner");
     const { renderForMode } = await import("./render-modes");
     const { _clearISRCache } = await import("../../core/src/ssr/isr");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
@@ -690,11 +690,46 @@ export default function Page() {
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
       | undefined;
-    // Handler-only routes are in the manifest too now, and must not reach the
-    // page matcher: /api/auth/login has no page to render.
-    let routes = manifest
-      ? manifest.routes.filter((r) => (r as { hasPage?: boolean }).hasPage !== false)
-      : scanPages(pagesDir);
+    // Dev parses pages/ once and then re-reads one changed file at a time. A
+    // conflict or a parse error at boot stops the server naming the files.
+    const routeIndex = isDev ? createRouteIndex(pagesDir) : null;
+    if (routeIndex !== null) {
+      try {
+        routeIndex.entries();
+      } catch (e) {
+        console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
+    }
+    let devGeneration = 0;
+
+    function placeholderPage(): null {
+      return null;
+    }
+
+    function pageRoutesFrom(
+      entries: import("../../core/src/router/scanner").ScannedRouteEntry[],
+    ): LoadableRoute[] {
+      return entries
+        .filter((entry) => entry.hasPage)
+        .map((entry) => ({
+          path: entry.path,
+          filePath: entry.filePath,
+          page: placeholderPage as unknown as LoadableRoute["page"],
+          serverNav: entry.navigation === "server",
+        }));
+    }
+
+    // Handler-only routes are in the manifest too, and must not reach the page matcher.
+    // The manifest carries the parsed `navigation` literal, so serverNav comes from it.
+    let routes: LoadableRoute[] = manifest
+      ? manifest.routes
+          .filter((r) => (r as { hasPage?: boolean }).hasPage !== false)
+          .map((r) => ({
+            ...r,
+            serverNav: (r as { navigation?: string }).navigation === "server",
+          }))
+      : pageRoutesFrom(routeIndex?.entries() ?? []);
     // Sockets come from the same place routes do. This used to be
     // `isDev ? scan : []`, so a built app had no websocket table at all and
     // every upgrade 404'd.
@@ -1026,9 +1061,15 @@ ${ERROR_OVERLAY_SCRIPT}`
       getRoutes: studioCfg.enabled
         ? async () => {
             const { collectRoutes } = await import("./studio/routes");
-            const { scanRouteHandlers } = await import("../../core/src/router/scanner");
             const pages = routes.map((r) => ({ path: r.path, filePath: r.filePath }));
-            const apiHandlers = await scanRouteHandlers(pagesDir).catch(() => []);
+            const apiHandlers = (routeIndex?.entries() ?? []).flatMap((entry) =>
+              (
+                Object.entries(entry.methods) as [
+                  import("../../core/src/router/routes").HttpMethod,
+                  string,
+                ][]
+              ).map(([method, filePath]) => ({ path: entry.path, method, filePath })),
+            );
 
             // Tally live user-WS connections per route path from the shared set.
             const wsConnectionCounts: Record<string, number> = {};
@@ -1173,6 +1214,25 @@ ${ERROR_OVERLAY_SCRIPT}`
       }
       return dispatchMiddleware(req, handler);
     }
+
+    const { devLoader, loadExport, manifestLoader, tableFromEntries } =
+      await import("./route-table");
+    // Every route module import goes through here: dev needs the compiler
+    // plugin registered before the first .tsx import, and a built server can
+    // reach modules only through the manifest.
+    const devModules = devLoader(() => devGeneration);
+    const loadRouteModule: import("./route-table").ModuleLoader = isDev
+      ? async (file) => {
+          await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+          return devModules(file);
+        }
+      : manifestLoader(
+          (
+            manifest as unknown as {
+              routes?: { modules?: { file: string; load: () => unknown }[] }[];
+            }
+          )?.routes ?? [],
+        );
 
     const server = Bun.serve<WsData>({
       port,
@@ -1326,9 +1386,9 @@ ${ERROR_OVERLAY_SCRIPT}`
 
             if (entry) {
               const params = matchRoutePattern(entry.path, url.pathname) ?? {};
-              const handler = entry.methods[method as keyof typeof entry.methods];
+              const handlerFile = entry.methods[method as keyof typeof entry.methods];
               const hasPage =
-                entry.page !== undefined ||
+                entry.hasPage ||
                 routes.some((r) => matchRoutePattern(r.path, url.pathname) !== null);
 
               // Only GET is ambiguous: there is no HTML rendering path for the
@@ -1337,15 +1397,21 @@ ${ERROR_OVERLAY_SCRIPT}`
               const pageWins =
                 method === "GET" && hasPage && (requestType === "html" || requestType === "nav");
 
-              if (handler !== undefined && !pageWins) {
+              if (handlerFile !== undefined && !pageWins) {
                 answer = async () => {
                   try {
+                    const handler = await loadExport(loadRouteModule, handlerFile, method);
+                    if (typeof handler !== "function") {
+                      throw new Error(`${handlerFile} exports ${method}, but not as a function.`);
+                    }
                     const query = Object.fromEntries(url.searchParams);
                     let body: unknown;
                     if (method !== "GET" && method !== "HEAD") {
                       body = await req.json().catch(() => undefined);
                     }
-                    const result = await handler({ request: req, params, query, body });
+                    const result = await (
+                      handler as import("../../core/src/router/routes").RouteHandler["handler"]
+                    )({ request: req, params, query, body });
                     const res =
                       result instanceof Response
                         ? result
@@ -1374,7 +1440,7 @@ ${ERROR_OVERLAY_SCRIPT}`
               // GET and HEAD are excluded: a page answers both. OPTIONS is
               // answered from the same list rather than refused.
               const known = Object.keys(entry.methods);
-              if (handler === undefined && method !== "GET" && method !== "HEAD") {
+              if (handlerFile === undefined && method !== "GET" && method !== "HEAD") {
                 const allow = [...new Set([...known, ...(hasPage ? ["GET", "HEAD"] : [])])].sort();
                 if (allow.length > 0) {
                   answer = async () => {
@@ -1449,37 +1515,17 @@ ${ERROR_OVERLAY_SCRIPT}`
          * behave differently in one environment than the other.
          */
         async function routeTableFor(): Promise<import("./route-table").RouteEntry[]> {
-          if (isDev) {
-            // Before any .tsx import: classification imports page modules, and
-            // Bun caches whatever the first import produced. Without the
-            // compiler plugin in place first, that cached copy is untransformed
-            // and the later render silently reuses it, which diverges the
-            // control-flow marker ids and breaks hydration.
-            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
-            const { fromScan } = await import("./route-table");
-            return (await fromScan(pagesDir)).routes;
+          if (routeIndex !== null) {
+            const sockets = scanWebSockets(pagesDir).map((s) => ({
+              path: s.path,
+              file: s.filePath,
+            }));
+            return tableFromEntries(routeIndex.entries(), sockets).routes;
           }
-
-          const loaded = manifest as unknown as {
-            routes?: { modules?: { file: string; load: () => unknown }[] }[];
-          } | null;
+          const loaded = manifest as unknown as import("./route-table").RouteManifest | null;
           if (loaded?.routes === undefined) return [];
-
           const { fromManifest } = await import("./route-table");
-          // The loader reads the manifest's own static-import closures, so a
-          // bundled server resolves handlers without touching the filesystem.
-          const byFile = new Map<string, () => unknown>();
-          for (const route of loaded.routes) {
-            for (const mod of route.modules ?? []) byFile.set(mod.file, mod.load);
-          }
-          const table = await fromManifest(manifest as never, async (file) => {
-            const load = byFile.get(file);
-            if (load === undefined) {
-              throw new Error(`Route manifest has no module for ${file}`);
-            }
-            return (await load()) as Record<string, unknown>;
-          });
-          return table.routes;
+          return fromManifest(loaded).routes;
         }
 
         function remapImports(code: string, currentFilePath: string): string {
@@ -2128,11 +2174,10 @@ export default undefined;
                 if (!isDev) {
                   relPath = relPath.replace(/\.tsx?$/, ".js");
                 }
-                // Namespace import so the client can read the page's `navigation`
-                // export (PRD-33.4 opt-in) alongside its default export.
                 routeImports.push(`import * as Route${i} from "/${relPath}";`);
+                // The server already parsed `navigation`, so the client does not read it off the module.
                 routeEntries.push(
-                  `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: Route${i}.navigation === "server" }`,
+                  `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: ${r.serverNav === true} }`,
                 );
               }
 
@@ -2550,7 +2595,14 @@ ${prodCssLinks}    <style>
           // can do both, whether or not the browser answers it with a swap:
           // the next full load has to serve the new code.
           if (message.kind !== "css") {
-            routes = scanPages(pagesDir);
+            devGeneration += 1;
+            routeIndex?.update(join(pagesDir, filename));
+            try {
+              routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+            } catch (e) {
+              // Reported here and again by the request that meets the broken table.
+              console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+            }
             _staticCache.clear();
             _clearISRCache();
             // A middleware may have been added, edited, broken or fixed.
@@ -2575,7 +2627,7 @@ ${prodCssLinks}    <style>
 
     const { resolve: pathResolve, join } = await import("node:path");
     const { rm } = await import("node:fs/promises");
-    const { scanPages } = await import("../../core/src/router/scanner");
+    const { scanRoutes } = await import("../../core/src/router/scanner");
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const pagesDir = pathResolve(projectPath, "pages");
@@ -2585,7 +2637,10 @@ ${prodCssLinks}    <style>
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
 
     // Discover routes
-    const routes = scanPages(pagesDir);
+    const scannedRoutes = await scanRoutes(pagesDir);
+    const routes = scannedRoutes
+      .filter((entry) => entry.hasPage)
+      .map((entry) => ({ path: entry.path, filePath: entry.filePath }));
 
     const entrypoints = routes.map((r) => r.filePath);
 
@@ -2674,16 +2729,19 @@ if (root) {
       const modules = route.files
         .map((file) => `{ file: ${JSON.stringify(file)}, load: () => ${idFor(file)} }`)
         .join(", ");
-      // filePath and load describe the page module specifically: the render
-      // path needs one module and one identity, while dispatch needs every
-      // contributing file. Both are project-relative.
-      const pageFile = route.hasPage ? route.files[0] : undefined;
-      const pageBits =
-        pageFile === undefined
+      const pageBits = route.hasPage
+        ? `, filePath: ${JSON.stringify(route.file)}, load: () => ${idFor(route.file)}`
+        : "";
+      // Optional fields are left out rather than written as null, so the module
+      // reads back as a RouteManifestEntry without normalising.
+      const optional =
+        (route.socketFile === undefined
           ? ""
-          : `, filePath: ${JSON.stringify(pageFile)}, load: () => ${idFor(pageFile)}`;
+          : `, socketFile: ${JSON.stringify(route.socketFile)}`) +
+        (route.navigation === undefined ? "" : `, navigation: ${JSON.stringify(route.navigation)}`);
       return (
-        `{ path: ${JSON.stringify(route.path)}, hasPage: ${route.hasPage}, ` +
+        `{ path: ${JSON.stringify(route.path)}, file: ${JSON.stringify(route.file)}, ` +
+        `hasPage: ${route.hasPage}, hasLoader: ${route.hasLoader}${optional}, ` +
         `methods: ${JSON.stringify(route.methods)}, files: ${JSON.stringify(route.files)}, ` +
         `modules: [${modules}]${pageBits} }`
       );

@@ -94,7 +94,6 @@ export {
   type RouteHandlerContext,
   registerRoutes,
 } from "./router/routes";
-export { scanPages, scanRouteHandlers } from "./router/scanner";
 export type { InternalUrlState, UrlStore } from "./router/url";
 export {
   _reinitUrlStore,

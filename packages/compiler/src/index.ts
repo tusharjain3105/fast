@@ -1372,3 +1372,5 @@ function nextSpecifierStart(source: string, spec: any, list: any[], index: numbe
     ? spec.end
     : spanThroughComma(source, spec.end as number, next.start as number);
 }
+
+export { readRouteExports, type RouteExports } from "./route-exports";

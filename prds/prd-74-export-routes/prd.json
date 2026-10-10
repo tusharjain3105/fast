@@ -7,7 +7,7 @@
       "Step 2: Implement export parsing with oxc and incremental dev rescans",
       "Step 3: Run the CLI, core and e2e suites"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

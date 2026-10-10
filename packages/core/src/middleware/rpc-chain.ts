@@ -10,7 +10,7 @@
 // Plain string work rather than node:path: this module is reachable from the
 // server barrel, which client builds also bundle against a stubbed node:path.
 
-import { convertSegment } from "../router/scanner";
+import { convertSegment } from "../router/segments";
 
 function segmentsOf(path: string): string[] {
   return path.split(/[\\/]+/).filter((segment) => segment.length > 0 && segment !== ".");

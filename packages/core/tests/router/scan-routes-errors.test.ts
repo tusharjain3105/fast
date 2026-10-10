@@ -16,15 +16,7 @@ import { scanRoutes } from "../../src/router/scanner";
 
 const ROOT = join(process.cwd(), "temp-pages-scan-errors");
 
-/**
- * Each test gets its own directory.
- *
- * Bun caches modules by absolute path, so two tests writing different content
- * to the same filename would have the second import the first one's module and
- * assert against the wrong exports. That is not a test artefact: it is the same
- * staleness the dev server hits when a route module is edited, which is what
- * `scanRoutes({ bustCache })` exists for.
- */
+/** Each test gets its own directory, so no fixture leaks into the next scan. */
 let DIR = ROOT;
 let caseId = 0;
 
@@ -79,7 +71,7 @@ describe("route collisions", () => {
     write("classic/route.ts", `export const GET = () => 1;`);
     const routes = await scanRoutes(DIR);
     expect(routes).toHaveLength(1);
-    expect(routes[0]?.page).toBeDefined();
+    expect(routes[0]?.hasPage).toBe(true);
     expect(Object.keys(routes[0]?.methods ?? {})).toEqual(["GET"]);
   });
 
@@ -92,17 +84,16 @@ describe("route collisions", () => {
   });
 });
 
-describe("modules that fail to import", () => {
+describe("modules that fail to parse", () => {
   it("reports the failure rather than returning an empty table", async () => {
     fixture();
-    // The behaviour the dev server's catch(() => []) hides today.
-    write("broken.tsx", `throw new Error("module blew up at import");`);
+    write("broken.tsx", "export default function (");
     await expect(scanRoutes(DIR)).rejects.toThrow();
   });
 
   it("names the file that failed", async () => {
     fixture();
-    write("broken.tsx", `throw new Error("module blew up at import");`);
+    write("broken.tsx", "export default function (");
     const error = await scanRoutes(DIR).then(
       () => null,
       (e: unknown) => e as Error,
@@ -111,24 +102,18 @@ describe("modules that fail to import", () => {
     expect(error!.message).toContain("broken.tsx");
   });
 
-  it("keeps the original error message", async () => {
-    fixture();
-    write("broken.tsx", `throw new Error("module blew up at import");`);
-    const error = await scanRoutes(DIR).then(
-      () => null,
-      (e: unknown) => e as Error,
-    );
-    expect(error).not.toBeNull();
-    expect(error!.message).toContain("module blew up at import");
-  });
-
   it("fails even when other routes are healthy", async () => {
     fixture();
-    // Returning the healthy ones and dropping the broken one is exactly the
-    // silent-partial-table failure this replaces.
     write("healthy.tsx", PAGE);
-    write("broken.tsx", `throw new Error("boom");`);
+    write("broken.tsx", "export default function (");
     await expect(scanRoutes(DIR)).rejects.toThrow(/broken\.tsx/);
+  });
+
+  it("does not fail for a module that would throw when imported", async () => {
+    fixture();
+    // Import-time failures now surface when a request imports the module.
+    write("throws.tsx", `throw new Error("boom");\n${PAGE}`);
+    expect((await scanRoutes(DIR)).map((r) => r.path)).toEqual(["/throws"]);
   });
 });
 

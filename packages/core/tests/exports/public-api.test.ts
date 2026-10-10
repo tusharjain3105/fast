@@ -111,5 +111,7 @@ describe("client build — no server-only leakage", () => {
     const code = (await Promise.all(result.outputs.map((o) => o.text()))).join("\n");
     expect(code).not.toContain("bun:sqlite");
     expect(code).not.toContain("node:async_hooks");
+    // The route scanner parses with oxc and must never reach a browser bundle.
+    expect(code).not.toContain("oxc-parser");
   });
 });

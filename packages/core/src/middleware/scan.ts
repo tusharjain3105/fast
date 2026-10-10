@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import { join } from "node:path";
 
-import { convertSegment } from "../router/scanner";
+import { convertSegment } from "../router/segments";
 import { MiddlewareError } from "./errors";
 import type { Middleware, MiddlewareEntry } from "./types";
 
