@@ -24,6 +24,10 @@ Also in scope: `apps/blog` still shows every author's drafts to anonymous
 visitors, on `/drafts` and by slug. The blog template fixed this in PRD-62
 (`findVisibleArticle`); `apps/blog` was out of scope then.
 
+**Update 2026-10-10:** the route data API (`loader`) moved to PRD-74 task 4, which
+lands first. FR2, FR3 and FR5 are met by it; this PRD keeps FR1 (lazy client
+route modules) and FR4 (apps/blog drafts).
+
 ## Functional requirements
 
 **FR1 Only the visited route's queries run.** Loading a page runs the queries of

@@ -18,8 +18,10 @@ Inventory source: the code on `main` at 63ed145 (file refs below are to
 
 Fast keeps what already makes it different and closes the rest:
 
-1. **Files are the router.** `pages/**/route.ts` with named verb exports, like
-   today. No `app.get(...)` chains in app code.
+1. **Files are the router, exports decide.** A file under `pages/` is a route;
+   its URL is its path (or `export const path`), and its exports (`default`,
+   `GET`, `loader`, `socket`) decide what it serves (PRD-74). No `app.get(...)`
+   chains in app code.
 2. **Web standards in, Web standards out.** Handlers take a context built on
    `Request` and return a `Response` or a plain value. No `res.send` mutation
    (Express) and no `set.status` side channel (Elysia).
@@ -50,7 +52,7 @@ app.get("/users/:id", async (req, res) => {
 // Elysia
 app.get("/users/:id", ({ params: { id } }) => findUser(id));
 
-// Fast today: pages/users/[id]/route.ts (works, kept)
+// Fast today: pages/users/[id].tsx (works, kept)
 export async function GET({ params }: RouteHandlerContext) {
   return findUser(params.id);
 }
@@ -148,8 +150,9 @@ app.onError(({ code, error }) => (code === "NOT_FOUND" ? "Not here" : error));
 // Fast proposed
 throw error(404, "Post not found");          // anywhere in the request path
 
-// pages/_error.tsx: one page for 404 and 500, HTML for browsers, JSON for fetch
-export default function ErrorPage({ status, message }: ErrorProps) { ... }
+// pages/_layout.tsx exports: HTML for browsers, JSON for fetch clients
+export function NotFound() { ... }
+export function ErrorPage({ status, message }: ErrorProps) { ... }
 // Production hides 500 messages; dev shows the overlay as today.
 ```
 
@@ -201,13 +204,16 @@ export default compose(
 // Elysia
 app.ws("/chat", { message(ws, msg) { ws.publish("room", msg); } });
 
-// Fast today: pages/chat/ws.ts with open/message/close (works, kept);
+// Fast today: pages/chat/ws.ts with open/message/close;
 // no way to reject an upgrade, no server-wide publish
 
-// Fast proposed
-export async function upgrade({ session }: Ctx<"/chat">) {
-  if ((await session.get()) === null) throw error(401);
-}
+// Fast proposed: a socket export on the route file (PRD-74)
+export const socket = {
+  async upgrade({ session }: Ctx<"/chat">) {
+    if ((await session.get()) === null) throw error(401);
+  },
+  message(ws, data) { ws.publish("room:1", data); },
+};
 // from any handler:
 import { publish } from "@fast/core/server";
 publish("room:1", { type: "message", text });
@@ -255,7 +261,7 @@ export default { server: { openapi: { path: "/__fast/openapi.json" } } };
 | Writable cookies in handlers | yes | yes | no | yes | 70 |
 | `ctx.locals`, `ctx.requestId`, `ctx.ip` | partial | yes | no | yes (`ip` honours `trustProxy`) | 70 |
 | HttpError / `error()` | via libs | yes | no | yes | 70 |
-| Custom 404/500 | yes | yes | no | `pages/_error.tsx` | 70 |
+| Custom 404/500 | yes | yes | no | `NotFound`/`ErrorPage` exports of `_layout` | 70 |
 | 500 message hidden in prod | yes | yes | exposed | hidden | 70 |
 | Schema validation | no | TypeBox | no | Standard Schema | 71 |
 | Per-route middleware | yes | yes | no | `route({ use })` | 71 |
@@ -268,7 +274,7 @@ export default { server: { openapi: { path: "/__fast/openapi.json" } } };
 | ETag / 304 | yes | partial | hashed assets only | default for GET | 72 |
 | `public/` static dir, full MIME | yes | plugin | no, 4 MIME types | yes | 72 |
 | Request logging | morgan | plugin | no | built in, JSON in production | 72 |
-| WebSocket auth on upgrade | lib | yes | no | `upgrade()` export | 72 |
+| WebSocket auth on upgrade | lib | yes | no | `socket.upgrade` (PRD-74) | 74 |
 | Server-wide publish | lib | yes | no | `publish()` | 72 |
 | Graceful shutdown | manual | yes | no | SIGTERM drains, closes sockets | 72 |
 | Programmatic app | yes | yes | no | `createApp()` | 73 |
@@ -293,7 +299,7 @@ default 1 MB limit (configurable) returns 413.
 `created`, `noContent` from `@fast/core/server`, each returning a `Response`.
 
 **FR4 Errors.** `error(status, message?, details?)` throws an `HttpError`.
-`pages/_error.tsx` renders 404 and 500 for browsers; fetch clients get
+`NotFound` and `ErrorPage` exported from the nearest `_layout` render 404 and 500 for browsers; fetch clients get
 `{ error, details? }` JSON. Production never sends a 500's message.
 
 **FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
@@ -303,7 +309,7 @@ repeated). Catch-all params use the folder name.
 
 - **NFR1 Speed.** Each PRD in this series reruns PRD-68's `bun run bench`;
   no scenario drops more than 5% and Fast still beats Elysia on all of them.
-- **NFR2 Compatible.** Existing `route.ts` handlers keep working unchanged.
+- **NFR2 Compatible.** Existing handlers (`GET({ request, params, query, body })`) keep working unchanged.
 - **NFR3 Documented.** Each feature gets a docs page section with the Fast
   snippet from this plan, and the docs gain an "Express and Elysia to Fast"
   page built from the side-by-side blocks above.
@@ -318,11 +324,13 @@ repeated). Catch-all params use the folder name.
 | 72 | Production middleware and defaults, `public/`, logging, WebSocket upgrade and publish, graceful shutdown |
 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
 
-Order: PRD-69, then 68, then 70 to 73. 68 comes before the parity work so the
+| 74 | Routes from exports: path override, `socket`, `loader`, no `page`/`route` aliases |
+
+Order: PRD-74, then the rest of 69, then 68, then 70 to 73. 68 comes before the parity work so the
 benchmark exists to catch slowdowns as features land.
 
 ## Out of scope
 
 - An Express-compatible `req`/`res` layer, or running Express middleware.
-- A typed client for `route.ts` handlers like Eden (revisit after PRD-71;
+- A typed client for method handlers like Eden (revisit after PRD-71;
   `rpc()` already covers typed calls).

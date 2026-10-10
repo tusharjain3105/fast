@@ -35,8 +35,8 @@ no `packages/*/package.json` lists `elysia` or `@elysiajs/*`. The
 `@fast/core/elysia` export and `fastElysiaPlugin` are deleted.
 
 **FR2 Auth as a request handler.** `auth.plugin` is replaced by
-`auth.handler(request: Request): Promise<Response>`, mounted from a catch-all
-`route.ts` under `/api/auth`. The auth tables migrate on first use as they do
+`auth.handler(request: Request): Promise<Response>`, mounted from a catch-all route
+file (`pages/api/auth/[...all].ts` exporting `GET` and `POST`). The auth tables migrate on first use as they do
 on plugin mount today.
 
 **FR3 Session without derive.** `deriveSession` is deleted. Handlers use
