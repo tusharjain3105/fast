@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { compareRuns, findPreviousRun, saveResult } from "../src/compare";
+import { compareRuns, findBaseline, saveResult } from "../src/compare";
 import { RESULT_SCHEMA_VERSION } from "../src/schema";
 import type { BenchResult, MetricResult } from "../src/schema";
 
@@ -115,7 +115,25 @@ describe("compare — compareRuns", () => {
   });
 });
 
-describe("compare — findPreviousRun", () => {
+function withFramework(result: BenchResult, name: string): BenchResult {
+  return {
+    ...result,
+    scenarios: result.scenarios.map((scenario) => ({
+      ...scenario,
+      framework: { ...scenario.framework, name },
+    })),
+  };
+}
+
+function medianOf(
+  baseline: ReturnType<typeof findBaseline>,
+  framework: string,
+): number | undefined {
+  return baseline?.scenarios.find((scenario) => scenario.framework.name === framework)?.metrics.time
+    ?.median;
+}
+
+describe("compare — findBaseline", () => {
   let dir = "";
 
   beforeEach(() => {
@@ -127,14 +145,14 @@ describe("compare — findPreviousRun", () => {
   });
 
   it("no saved runs — null", () => {
-    expect(findPreviousRun(dir, "self", "machine-a")).toBeNull();
+    expect(findBaseline(dir, "self", "machine-a")).toBeNull();
   });
 
   it("missing directory — null", () => {
-    expect(findPreviousRun(join(dir, "absent"), "self", "machine-a")).toBeNull();
+    expect(findBaseline(join(dir, "absent"), "self", "machine-a")).toBeNull();
   });
 
-  it("returns the latest run of the same suite on the same machine", () => {
+  it("takes the latest saved run of each scenario on the same machine", () => {
     saveResult(
       dir,
       run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
@@ -147,8 +165,28 @@ describe("compare — findPreviousRun", () => {
       dir,
       run({ time: metric({ median: 3 }) }, { startedAt: "2026-10-02T00:00:00.000Z" }),
     );
-    const previous = findPreviousRun(dir, "self", "machine-a");
-    expect(previous?.scenarios[0]?.metrics.time?.median).toBe(2);
+    const baseline = findBaseline(dir, "self", "machine-a");
+    expect(baseline?.scenarios).toHaveLength(1);
+    expect(medianOf(baseline, "fast")).toBe(2);
+    expect(baseline?.from).toEqual(["2026-10-03T00:00:00.000Z"]);
+  });
+
+  it("a later filtered run does not hide the scenarios it skipped", () => {
+    saveResult(
+      dir,
+      run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
+    );
+    saveResult(
+      dir,
+      withFramework(
+        run({ time: metric({ median: 7 }) }, { startedAt: "2026-10-02T00:00:00.000Z" }),
+        "next",
+      ),
+    );
+    const baseline = findBaseline(dir, "self", "machine-a");
+    expect(medianOf(baseline, "fast")).toBe(1);
+    expect(medianOf(baseline, "next")).toBe(7);
+    expect(baseline?.from).toEqual(["2026-10-01T00:00:00.000Z", "2026-10-02T00:00:00.000Z"]);
   });
 
   it("ignores other suites and other machines", () => {
@@ -166,14 +204,14 @@ describe("compare — findPreviousRun", () => {
     const other = run({ time: metric({ median: 3 }) }, { startedAt: "2026-10-06T00:00:00.000Z" });
     other.machine = { ...other.machine, key: "machine-b" };
     saveResult(dir, other);
-    expect(findPreviousRun(dir, "self", "machine-a")?.scenarios[0]?.metrics.time?.median).toBe(1);
+    expect(medianOf(findBaseline(dir, "self", "machine-a"), "fast")).toBe(1);
   });
 
   it("skips files that are not valid results instead of crashing", () => {
     writeFileSync(join(dir, "broken.json"), "{ not json");
     writeFileSync(join(dir, "wrong-shape.json"), JSON.stringify({ suite: "self" }));
     saveResult(dir, run({ time: metric({ median: 4 }) }));
-    expect(findPreviousRun(dir, "self", "machine-a")?.scenarios[0]?.metrics.time?.median).toBe(4);
+    expect(medianOf(findBaseline(dir, "self", "machine-a"), "fast")).toBe(4);
   });
 
   it("saveResult writes one JSON file named by suite and time", () => {

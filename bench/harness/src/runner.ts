@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 
-import { compareRuns, findPreviousRun, saveResult } from "./compare";
+import { compareRuns, findBaseline, saveResult } from "./compare";
 import type { Change } from "./compare";
 import { captureMachine } from "./machine";
 import { RESULT_SCHEMA_VERSION } from "./schema";
@@ -78,6 +78,11 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   const samples = new Map<string, number[]>(
     Object.keys(scenario.metrics).map((name) => [name, []]),
   );
+  if (!Number.isInteger(scenario.iterations) || scenario.iterations < 1) {
+    throw new Error(
+      `scenario "${scenario.name}": iterations must be at least 1, got ${scenario.iterations}`,
+    );
+  }
   for (let index = 0; index < scenario.warmup; index++) await scenario.run();
   for (let index = 0; index < scenario.iterations; index++) {
     const measured = await scenario.run();
@@ -102,10 +107,15 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   };
 }
 
-function captureCommit(cwd: string | undefined): BenchResult["commit"] {
-  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd, stderr: "ignore" });
+export function captureCommit(cwd: string | undefined): BenchResult["commit"] {
+  // Drop GIT_DIR, GIT_INDEX_FILE and friends: under a git hook they would point
+  // at the repository running the hook, not the one at cwd.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
+  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd, env, stderr: "ignore" });
   if (head.exitCode !== 0) return { sha: null, dirty: false };
-  const status = Bun.spawnSync(["git", "status", "--porcelain"], { cwd, stderr: "ignore" });
+  const status = Bun.spawnSync(["git", "status", "--porcelain"], { cwd, env, stderr: "ignore" });
   return { sha: head.stdout.toString().trim(), dirty: status.stdout.toString().trim().length > 0 };
 }
 
@@ -168,17 +178,17 @@ async function runSuite(
     machine,
     scenarios: results,
   };
-  // Read the previous run before saving, or this run would be its own baseline.
-  const previous = findPreviousRun(options.resultsDir, suite.name, machine.key);
-  const changes = previous === null ? [] : compareRuns(previous, result);
+  // Read the baseline before saving, or this run would be its own baseline.
+  const baseline = findBaseline(options.resultsDir, suite.name, machine.key);
+  const changes = baseline === null ? [] : compareRuns(baseline, result);
   for (const scenario of results) formatScenario(scenario, changes, log);
 
   const path = saveResult(options.resultsDir, result);
-  if (previous === null) {
+  if (baseline === null) {
     log(`  no previous run of ${suite.name} on this machine; this one is the baseline`);
   } else {
     const regressions = changes.filter((change) => change.status === "regression").length;
-    log(`  compared with ${previous.startedAt}: ${regressions} regression(s)`);
+    log(`  compared with runs from ${baseline.from.join(", ")}: ${regressions} regression(s)`);
   }
   log(`  saved ${path}`);
 }
@@ -194,17 +204,18 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
     return 1;
   }
 
+  const registered = options.suites.map((suite) => suite.name);
+  const unknown = args.suites.filter((name) => !registered.includes(name));
+  if (unknown.length > 0) {
+    const known = registered.length === 0 ? "none" : registered.join(", ");
+    log(`Unknown suite(s): ${unknown.join(", ")}. Registered: ${known}.`);
+    return 1;
+  }
+
   if (options.suites.length === 0) {
     log("No benchmark suites are registered yet, so there is nothing to run.");
     log("Suites live in bench/suites/<name>/ and are registered in bench/harness/src/suites.ts.");
     return 0;
-  }
-
-  const registered = options.suites.map((suite) => suite.name);
-  const unknown = args.suites.filter((name) => !registered.includes(name));
-  if (unknown.length > 0) {
-    log(`Unknown suite(s): ${unknown.join(", ")}. Registered: ${registered.join(", ")}.`);
-    return 1;
   }
 
   const chosen =

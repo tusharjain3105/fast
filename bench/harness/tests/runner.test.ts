@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseBenchArgs, runBench, runScenario } from "../src/runner";
+import { captureCommit, parseBenchArgs, runBench, runScenario } from "../src/runner";
 import type { Suite } from "../src/runner";
 import { validateResult } from "../src/schema";
 
@@ -57,6 +57,89 @@ describe("runner — runScenario", () => {
       run: () => ({ time: 1 }),
     });
     expect(result.runtime).toEqual({ name: "bun", version: Bun.version });
+  });
+
+  it("iterations: 0 — throws naming the scenario, instead of a bare 'no samples'", async () => {
+    await expect(
+      runScenario({
+        name: "empty",
+        framework: { name: "fast", version: "1.0.1" },
+        warmup: 0,
+        iterations: 0,
+        metrics: { time: { unit: "ms", better: "lower" } },
+        run: () => ({ time: 1 }),
+      }),
+    ).rejects.toThrow(/scenario "empty".*iterations must be at least 1/);
+  });
+});
+
+describe("runner — captureCommit", () => {
+  let repo = "";
+
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "fast-bench-git-"));
+  });
+
+  afterEach(() => {
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  // A git hook exports GIT_DIR and GIT_INDEX_FILE; inheriting them would point these
+  // commands at the outer repository instead of the temp one.
+  function git(...args: string[]): string {
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+    );
+    const proc = Bun.spawnSync(["git", ...args], { cwd: repo, env });
+    if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
+    return proc.stdout.toString().trim();
+  }
+
+  it("not a git checkout — null sha, not dirty", () => {
+    expect(captureCommit(repo)).toEqual({ sha: null, dirty: false });
+  });
+
+  it("records HEAD and whether the tree is dirty", () => {
+    git("init", "-q");
+    writeFileSync(join(repo, "a.txt"), "one\n");
+    git("add", "a.txt");
+    git("-c", "user.name=bench", "-c", "user.email=bench@example.com", "commit", "-q", "-m", "one");
+    const sha = git("rev-parse", "HEAD");
+    expect(captureCommit(repo)).toEqual({ sha, dirty: false });
+    writeFileSync(join(repo, "a.txt"), "two\n");
+    expect(captureCommit(repo)).toEqual({ sha, dirty: true });
+  });
+
+  it("GIT_DIR from a surrounding hook — still reads the repository at cwd", () => {
+    git("init", "-q");
+    writeFileSync(join(repo, "a.txt"), "one\n");
+    git("add", "a.txt");
+    git("-c", "user.name=bench", "-c", "user.email=bench@example.com", "commit", "-q", "-m", "one");
+    const sha = git("rev-parse", "HEAD");
+    const saved = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(tmpdir(), "not-a-repo");
+    try {
+      expect(captureCommit(repo)).toEqual({ sha, dirty: false });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved;
+    }
+  });
+});
+
+describe("bench — kept out of the root workspaces", () => {
+  it("no root workspace glob matches bench/, so its dependencies never reach bun.lock", () => {
+    const repoRoot = join(import.meta.dir, "..", "..", "..");
+    const root = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+      workspaces: string[];
+    };
+    expect(root.workspaces.length).toBeGreaterThan(0);
+    for (const pattern of root.workspaces) {
+      const glob = new Bun.Glob(pattern);
+      for (const path of ["bench", "bench/harness", "bench/suites/app", "bench/suites/app/next"]) {
+        expect(glob.match(path)).toBe(false);
+      }
+    }
   });
 });
 
@@ -115,6 +198,68 @@ describe("runner — runBench", () => {
     expect(code).toBe(0);
     expect(lines.join("\n")).toMatch(/No benchmark suites are registered yet/);
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("an unknown suite name with none registered — exits 1, not the empty-registry 0", async () => {
+    const code = await runBench({ argv: ["bogus"], suites: [], resultsDir: dir, log });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(/Unknown suite\(s\): bogus\. Registered: none\./);
+  });
+
+  it("the summary counts regressions; an unchanged or improved run prints no REGRESSION", async () => {
+    let sample = 10;
+    const suite = fixtureSuite(() => sample);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+
+    lines = [];
+    await Bun.sleep(2);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    expect(lines.join("\n")).toContain(": 0 regression(s)");
+    expect(lines.join("\n")).not.toContain("REGRESSION");
+
+    lines = [];
+    sample = 5;
+    await Bun.sleep(2);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    expect(lines.join("\n")).toContain("improved");
+    expect(lines.join("\n")).toContain(": 0 regression(s)");
+    expect(lines.join("\n")).not.toContain("REGRESSION");
+
+    lines = [];
+    sample = 50;
+    await Bun.sleep(2);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    expect(lines.join("\n")).toContain(": 1 regression(s)");
+    expect(lines.join("\n")).toContain("REGRESSION");
+  });
+
+  it("a filtered run does not become the baseline — the next full run still catches a Fast regression", async () => {
+    const samples: Record<string, number> = { fast: 10, next: 10 };
+    const suite: Suite = {
+      name: "pair",
+      scenarios: () =>
+        ["fast", "next"].map((name) => ({
+          name: "work",
+          framework: { name, version: "1.0.0" },
+          warmup: 0,
+          iterations: 3,
+          metrics: { time: { unit: "ms", better: "lower" as const } },
+          run: () => ({ time: samples[name] ?? 0 }),
+        })),
+    };
+    await runBench({ argv: ["pair"], suites: [suite], resultsDir: dir, log });
+    await Bun.sleep(2);
+    await runBench({ argv: ["pair", "--only", "next"], suites: [suite], resultsDir: dir, log });
+
+    lines = [];
+    samples.fast = 20;
+    await Bun.sleep(2);
+    await runBench({ argv: ["pair"], suites: [suite], resultsDir: dir, log });
+    const output = lines.join("\n");
+    expect(output).toContain(": 1 regression(s)");
+    const fastLine = lines.findIndex((line) => line.includes("work [fast"));
+    expect(lines[fastLine + 1]).toContain("REGRESSION");
+    expect(lines[fastLine + 3] ?? "").not.toContain("REGRESSION");
   });
 
   it("an unknown suite name — lists the registered ones and exits 1", async () => {

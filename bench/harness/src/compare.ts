@@ -25,7 +25,9 @@ function scenarioKey(scenario: ScenarioResult): string {
   return [scenario.scenario, scenario.framework.name, scenario.runtime.name].join("\u0000");
 }
 
-export function compareRuns(previous: BenchResult, current: BenchResult): Change[] {
+type HasScenarios = Pick<BenchResult, "scenarios">;
+
+export function compareRuns(previous: HasScenarios, current: HasScenarios): Change[] {
   const before = new Map(previous.scenarios.map((scenario) => [scenarioKey(scenario), scenario]));
   const changes: Change[] = [];
   for (const scenario of current.scenarios) {
@@ -64,22 +66,39 @@ function readResult(path: string): BenchResult | null {
   }
 }
 
-export function findPreviousRun(
+export interface Baseline {
+  scenarios: ScenarioResult[];
+  /** startedAt of every saved run that contributed a scenario, oldest first. */
+  from: string[];
+}
+
+// Per scenario, not per file: a run filtered with --only or --runtime holds only
+// some scenarios, and taking the latest whole file would drop the rest from comparison.
+export function findBaseline(
   resultsDir: string,
   suite: string,
   machineKey: string,
-): BenchResult | null {
+): Baseline | null {
   if (!existsSync(resultsDir)) return null;
-  let latest: BenchResult | null = null;
+  const latest = new Map<string, { scenario: ScenarioResult; startedAt: string }>();
   for (const file of readdirSync(resultsDir)) {
     if (!file.endsWith(".json")) continue;
     const result = readResult(join(resultsDir, file));
     if (result === null || result.suite !== suite || result.machine.key !== machineKey) continue;
-    if (latest === null || Date.parse(result.startedAt) > Date.parse(latest.startedAt)) {
-      latest = result;
+    for (const scenario of result.scenarios) {
+      const key = scenarioKey(scenario);
+      const seen = latest.get(key);
+      if (seen === undefined || Date.parse(result.startedAt) > Date.parse(seen.startedAt)) {
+        latest.set(key, { scenario, startedAt: result.startedAt });
+      }
     }
   }
-  return latest;
+  if (latest.size === 0) return null;
+  const entries = [...latest.values()];
+  const from = [...new Set(entries.map((entry) => entry.startedAt))].sort(
+    (a, b) => Date.parse(a) - Date.parse(b),
+  );
+  return { scenarios: entries.map((entry) => entry.scenario), from };
 }
 
 export function saveResult(resultsDir: string, result: BenchResult): string {
