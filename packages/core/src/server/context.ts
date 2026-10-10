@@ -2,6 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { CookieAPI } from "./cookie";
 
+/** The request's path and matched route pattern, so `url` on the server is per request. */
+export interface RouteUrl {
+  href: string;
+  pattern: string;
+}
+
 export interface FastServerContext {
   cookies: CookieAPI;
   headers: Record<string, string>;
@@ -10,6 +16,7 @@ export interface FastServerContext {
   user: unknown;
   locale: string;
   request: Request;
+  routeUrl?: RouteUrl;
 }
 
 // One AsyncLocalStorage instance per process — never recreated.

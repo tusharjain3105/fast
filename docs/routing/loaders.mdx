@@ -1,0 +1,50 @@
+# Loaders
+
+A page's data, loaded on the server per request and handed to the page as `data`.
+
+## API
+
+```ts
+import type { LoaderArgs, PageProps } from "@fast/core";
+
+export async function loader(args: LoaderArgs<"/users/[id]">): Promise<T | Response>;
+//   args.params   typed from the route map
+//   args.query    Record<string, string>
+//   args.request  the incoming Request (cookies, headers)
+//   args.locals   values middleware provided
+
+export default function Page({ data, params }: PageProps<typeof loader>) {}
+```
+
+The loader runs on every request for the page, is awaited before rendering, and its return value travels to the browser as JSON in `#fast-state`. Return a `Response` instead of data to answer for the page (a redirect, a 404). A `loader` needs a default export in the same file. It never reaches the client bundle.
+
+## Why
+
+Data that depends on the request (the URL's params, the visitor's session) cannot live in module scope: a module is evaluated once per process, so a module-level `query()` reading `url.params` rendered the first visitor's article for everyone. A function called per request has no such ambiguity, and because it only runs on the server it can read the database directly.
+
+## How to use
+
+```tsx
+// pages/articles/[slug].tsx
+export async function loader({ params, request }: LoaderArgs<"/articles/[slug]">) {
+  return articleForRequest(params.slug, request);
+}
+
+export default function Article({ data }: PageProps<typeof loader>) {
+  return <h1>{data.article?.title}</h1>;
+}
+```
+
+On a client navigation the router fetches the next page's data (`X-Fast-Loader: 1`) before rendering it. Moving between two URLs of the same route, `/articles/a` to `/articles/b` or a query change, remounts the page with fresh data. Values cross as JSON: a `Date` arrives as its ISO string on both server and client, and a value JSON cannot hold (a `BigInt`) fails naming the route.
+
+## Compared with
+
+| | Fast | Next.js App Router | Remix |
+|---|---|---|---|
+| Where data loads | `loader` export, per request | async server component | `loader` export |
+| Typed into the page | `PageProps<typeof loader>` | props of the component | `useLoaderData<typeof loader>()` |
+| Client navigation | fetches the loader's JSON | RSC payload | fetches the loader's JSON |
+
+## Examples
+
+`apps/starters/blog/pages/articles/[slug]/page.tsx` and `pages/drafts/page.tsx` (session-aware loaders); `tests/e2e/fixture-app/pages/loader/[id].tsx` (params, query, a `Date`, remount on navigation).

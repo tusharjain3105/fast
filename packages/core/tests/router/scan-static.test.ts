@@ -105,6 +105,12 @@ describe("scanRoutes() - static export analysis", () => {
     expect(paths.indexOf("/users/new")).toBeLessThan(paths.indexOf("/users/:id"));
     expect(paths.indexOf("/docs/intro")).toBeLessThan(paths.indexOf("/docs/*slug"));
   });
+
+  it("rejects a loader with no page in the same file", async () => {
+    const LONE = join(DIR, "lone-loader-case");
+    write(LONE, "data.ts", `export async function loader() { return {}; }`);
+    await expect(scanRoutes(LONE)).rejects.toThrow(/data\.ts[\s\S]*default export/);
+  });
 });
 
 describe("compareRouteSpecificity() - ranking", () => {

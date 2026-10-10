@@ -69,6 +69,12 @@ ${PAGE}`,
     const result = stripServerExports("page.tsx", `export const GET = () => 1;\n${PAGE}`);
     expect(result.stripped).toEqual(["GET"]);
   });
+
+  it("removes export async function loader", () => {
+    const out = strip(`export async function loader() { return { secret: 1 }; }\n${PAGE}`);
+    expect(out).not.toContain("secret");
+    expect(out).toContain("function Page()");
+  });
 });
 
 describe("stripServerExports - specifier forms", () => {

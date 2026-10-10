@@ -23,6 +23,7 @@ import type { FastServerContext } from "../server/context";
 import { serverStorage } from "../server/context";
 import type { CookieAPI } from "../server/cookie";
 import { createCookieAPI } from "../server/cookie";
+import "./server-url";
 
 // Re-export so consumers can import FastServerContext from this module path.
 export type { FastServerContext };
@@ -142,6 +143,7 @@ export async function renderToString(
     user: ctx?.user ?? ambient?.user ?? null,
     locale: ctx?.locale ?? ambient?.locale ?? "en",
     request: ctx?.request ?? ambient?.request ?? new Request("http://localhost/"),
+    routeUrl: ambient?.routeUrl,
   };
 
   // Keep the backward-compat let binding in sync for sequential callers.
@@ -173,6 +175,8 @@ export async function renderToString(
   // payload it always did.
   const prefixes = middlewarePrefixes();
   if (prefixes.length > 0) stateData[MIDDLEWARE_PREFIXES_KEY] = prefixes;
-  const stateScript = `<script id="fast-state" type="application/json">${JSON.stringify(stateData)}</script>`;
+  // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
+  const stateJson = JSON.stringify(stateData).replace(/</g, "\\u003c");
+  const stateScript = `<script id="fast-state" type="application/json">${stateJson}</script>`;
   return html + stateScript;
 }

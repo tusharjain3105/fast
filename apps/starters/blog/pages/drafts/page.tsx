@@ -1,25 +1,22 @@
-import { compute, For, query, Show } from "@fast/core";
+import { compute, For, type LoaderArgs, type PageProps, Show, state } from "@fast/core";
 
+import { draftsForRequest } from "../../lib/articles.server";
 import type { Article } from "../page";
 
-// Drafts are per user, and a page renders on the server without the session, so
-// only the browser fetches them (the API route checks the session). The query
-// lives in the component, not at module level: the client imports every route
-// module on boot, and a module-level query would fire on every page.
-function loadDrafts(): Promise<{ articles: Article[] }> {
-  if (typeof window === "undefined") return Promise.resolve({ articles: [] });
-  return fetch("/api/articles?status=draft").then((r) => r.json());
+// Drafts are per user: the loader reads the session from this request, so the
+// server renders the right list and the browser fetches nothing on load.
+export async function loader({ request }: LoaderArgs<"/drafts">): Promise<{ articles: Article[] }> {
+  return { articles: (await draftsForRequest(request)) as Article[] };
 }
 
-export default function Drafts() {
-  const draftsQuery = query(() => loadDrafts());
-  const drafts = compute<Article[]>(() => draftsQuery.data.value?.articles ?? []);
+export default function Drafts({ data }: PageProps<typeof loader>) {
+  const drafts = state<Article[]>(data.articles);
 
   return (
     <div className="space-y-6">
       <h1 className="text-3xl font-bold tracking-tight">Drafts</h1>
 
-      <Show when={compute(() => drafts.value.length === 0 && !draftsQuery.loading.value)}>
+      <Show when={compute(() => drafts.value.length === 0)}>
         <p className="text-muted-foreground" data-testid="empty-drafts">
           No drafts.{" "}
           <a href="/new" className="underline">

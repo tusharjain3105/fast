@@ -20,6 +20,8 @@ import { MIDDLEWARE_PREFIXES_KEY } from "../middleware/prefixes";
 import { isCoveredPath } from "../middleware/resolve";
 import { compute } from "../reactivity/compute";
 import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
+import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
+import type { RouteParams } from "../router/match-path";
 import { matchRoute } from "../router/routes";
 import { navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
@@ -59,6 +61,8 @@ _registerSpaLinkHandler((el: HTMLAnchorElement, href: string, dataActive?: strin
 // Read at load rather than on first navigation: a client-mounted production
 // page empties #root, and the state script inside it, before anyone asks.
 if (typeof document !== "undefined") _readBootState(MIDDLEWARE_PREFIXES_KEY);
+// Read at load for the same reason: a production client mount empties #root first.
+if (typeof document !== "undefined") _readBootState(LOADER_STATE_KEY);
 
 /** True when the server said a middleware covers `pathname`. */
 function isCoveredByMiddleware(pathname: string): boolean {
@@ -150,9 +154,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // Track the currently rendered component to detect layout / page changes.
   let currentComponent: AnyComponent | undefined;
 
-  // For server-driven (nav-fetch) routes: the href currently displayed, so a
-  // param-only change to the same server-nav page still re-fetches.
-  let currentHref: string | null = null;
+  // The path and query on screen. A page remounts when it changes, so two URLs
+  // of one route never share a page instance or its loader data.
+  let currentKey: string | null = null;
+
+  // Bumped by every render decision. A load that finishes after a newer
+  // navigation began sees a stale token and drops its result.
+  let renderToken = 0;
 
   // Depth-1 Outlets skip mount firing on initial render: the outer Outlet's
   // fireMountLifecycles call walks the entire layout subtree (including the
@@ -194,7 +202,8 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   async function applyServerNav(
     href: string,
     page: AnyComponent,
-    params: Record<string, unknown>,
+    params: RouteParams,
+    token: number,
   ): Promise<void> {
     if (!start.parentNode) return;
     const covered = isCoveredByMiddleware(url.pathname);
@@ -210,6 +219,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         state?: Record<string, unknown>;
         redirect?: string;
       };
+      if (token !== renderToken) return;
 
       // A full load rather than a client navigate(): the destination may sit
       // behind different middleware, and only the server can answer for it.
@@ -217,11 +227,11 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         _hardNavigate(partial.redirect);
         return;
       }
-
       if (partial.head?.title && typeof document !== "undefined") {
         document.title = partial.head.title;
       }
 
+      const loaded = partial.state?.[LOADER_STATE_KEY] as { data?: unknown } | undefined;
       // Parse the partial HTML, then hydrate it scoped to the detached fragment
       // (so its deterministic ids never collide with the live document) before
       // swapping it into the outlet region.
@@ -231,7 +241,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       _hydrateInto(
         frag,
         () => {
-          page(params);
+          page(pageProps(params, loaded?.data));
         },
         partial.state ?? {},
       );
@@ -243,120 +253,41 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         _hardNavigate(href);
         return;
       }
+      if (token !== renderToken) return;
       // Fallback: render the page client-side so navigation never dead-ends.
       clearContent();
-      const node = page(params);
-      start.parentNode?.insertBefore(node, end);
+      start.parentNode?.insertBefore(page(pageProps(params, undefined)), end);
     }
   }
 
   // ---------------------------------------------------------------------------
-  // update — called on initial render and on each pathname change.
+  // update - called on initial render and on each href change.
   // ---------------------------------------------------------------------------
-  function update(): void {
-    const match = matchRoute(url.pathname);
-
-    // Determine which component to render at this depth.
-    // With nested layouts: layouts[0] is outermost, layouts[N] innermost.
-    // At each depth, render the layout at that index if present,
-    // otherwise render the page. Falls back to single `layout` for compat.
-    let nextComponent: AnyComponent | undefined;
-    let isLayout = false;
-
-    const layouts = match?.route.layouts;
-    if (layouts && layouts.length > depth) {
-      // Nested layouts array — pick the layout at this depth
-      nextComponent = layouts[depth] as AnyComponent;
-      isLayout = true;
-    } else if (depth === 0 && !layouts && match?.route.layout) {
-      // Legacy single layout (backwards compat)
-      nextComponent = match.route.layout as AnyComponent;
-      isLayout = true;
-    } else {
-      // No layout at this depth — render the page
-      nextComponent = match?.route.page as AnyComponent | undefined;
+  function currentHrefKey(): string {
+    try {
+      const parsed = new URL(url.href, "http://localhost");
+      return parsed.pathname + parsed.search;
+    } catch {
+      return url.pathname;
     }
+  }
 
-    // Server-driven navigation (PRD-33.4): an opted-in page route fetches its
-    // server-rendered partial and swaps it in, instead of running the page in
-    // the browser (enables server-only data without a full reload). Only at
-    // page depth, post-hydration, on the client — layouts always render
-    // client-side, and the initial load adopts the server DOM via hydration.
-    //
-    // A path a server middleware covers takes the same route whatever the page
-    // declared (PRD-48): a client render would never reach the middleware.
-    const serverNav =
-      match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
-    if (!isLayout && serverNav && match !== null && !isSSR && !isHydrating) {
-      const href = url.pathname + (typeof location === "undefined" ? "" : location.search);
-      if (nextComponent === currentComponent && href === currentHref) return;
-      currentComponent = nextComponent;
-      currentHref = href;
-      setActivePattern(match.route.path);
-      void applyServerNav(
-        href,
-        nextComponent as AnyComponent,
-        match.params as Record<string, unknown>,
-      );
-      return;
-    }
-    currentHref = null;
-
-    // Layout / page persistence: if the same component is already mounted,
-    // skip a full remount. The inner Outlet handles page swaps.
-    // Still update the active pattern so url.params stays current.
-    if (nextComponent === currentComponent) {
-      if (match) setActivePattern(match.route.path);
-      return;
-    }
-
-    // During hydration the matching server DOM already exists between the
-    // adopted anchors — never clear it. Otherwise tear down the old content.
-    if (!isHydrating) clearContent();
-    currentComponent = nextComponent;
-
-    if (match) setActivePattern(match.route.path);
-    if (!nextComponent) return;
-
-    // Build the subtree. During hydration this re-runs the component tree so
-    // h() collects event handlers / reactive subscriptions and inner Outlets
-    // adopt their own anchors; the produced node is a dummy fragment (h() does
-    // not touch the DOM while hydrating) and is intentionally discarded.
-    let node: Node;
-    // A page component never reaches h(), so this is the only place it can be
-    // recorded for hot replacement. Layouts are deliberately left out: rebuilding
-    // one means rebuilding the children prop that carries the whole page beneath
-    // it, and getting that wrong empties the screen.
-    //
-    // In production componentId() is a stub returning undefined, so this branch
-    // is never taken and nothing extra is built.
-    const hotId = isLayout ? undefined : componentId(nextComponent);
+  /** Builds `component` with `props` between the anchors, or adopts the server DOM while hydrating. */
+  function mount(component: AnyComponent, props: Record<string, unknown>, isPage: boolean): void {
+    // A page never reaches h(), so this is the only place it can be recorded for
+    // hot replacement. Layouts are left out: rebuilding one rebuilds the whole page.
+    const hotId = isPage ? componentId(component) : undefined;
     let hot: ReturnType<typeof buildInstance> | null = null;
-
-    if (isLayout) {
-      node = (nextComponent as AnyComponent)({ children: Outlet({ depth: depth + 1 }) });
+    let node: Node;
+    if (hotId === undefined) {
+      node = component(props);
     } else {
-      const params = match ? (match.params as Record<string, unknown>) : {};
-      if (hotId === undefined) {
-        node = (nextComponent as AnyComponent)(params);
-      } else {
-        hot = buildInstance(
-          hotId,
-          componentSignature(nextComponent),
-          () => (nextComponent as AnyComponent)(params),
-          params,
-        );
-        node = hot.result;
-      }
+      hot = buildInstance(hotId, componentSignature(component), () => component(props), props);
+      node = hot.result;
     }
 
-    /**
-     * The nodes between the anchors, which is what this component owns.
-     *
-     * Taken from the document rather than from what the component returned:
-     * while hydrating it returns a fragment that is thrown away, and the
-     * server-rendered nodes are the ones actually on screen.
-     */
+    // Taken from the document: while hydrating the component returns a throwaway
+    // fragment, and the server-rendered nodes are the ones on screen.
     const registerHot = (): void => {
       if (hot === null) return;
       const live: Node[] = [];
@@ -365,34 +296,97 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     };
 
     if (isHydrating) {
-      // Adoption only — the server already rendered this content in place.
       registerHot();
       isFirstRender = false;
       return;
     }
-
     const parent = start.parentNode;
     if (!parent) return;
-
     parent.insertBefore(node, end);
     registerHot();
-
-    // Fire onMount lifecycle for the newly inserted subtree.
-    // Depth-1 skips on its first render because the outer Outlet's
-    // fireMountLifecycles(layoutDiv) recursively covers all descendants
-    // (including this page) in a single bottom-up pass. On subsequent
-    // page swaps the outer Outlet returns early, so depth-1 must fire
-    // mount itself.
-    if (node instanceof Element && (depth === 0 || !isFirstRender)) {
-      fireMountLifecycles(node);
-    }
+    // Depth-1 skips its first render: the outer Outlet's pass covers it.
+    if (node instanceof Element && (depth === 0 || !isFirstRender)) fireMountLifecycles(node);
     isFirstRender = false;
   }
 
-  // Subscribe to pathname changes so Outlet reactively swaps content.
+  function update(): void {
+    const match = matchRoute(url.pathname);
+    const key = currentHrefKey();
+
+    let nextComponent: AnyComponent | undefined;
+    let isLayout = false;
+    const layouts = match?.route.layouts;
+    if (layouts && layouts.length > depth) {
+      nextComponent = layouts[depth] as AnyComponent;
+      isLayout = true;
+    } else if (depth === 0 && !layouts && match?.route.layout) {
+      nextComponent = match.route.layout as AnyComponent;
+      isLayout = true;
+    } else {
+      nextComponent = match?.route.page as AnyComponent | undefined;
+    }
+
+    // Server-driven navigation (PRD-33.4), forced for middleware-covered paths (PRD-48).
+    const serverNav =
+      match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
+    if (!isLayout && serverNav && match !== null && !isSSR && !isHydrating) {
+      if (nextComponent === currentComponent && key === currentKey) return;
+      currentComponent = nextComponent;
+      currentKey = key;
+      const token = ++renderToken;
+      setActivePattern(match.route.path);
+      void applyServerNav(key, nextComponent as AnyComponent, match.params as RouteParams, token);
+      return;
+    }
+
+    // Layouts persist across navigations; a page remounts whenever its URL changes.
+    if (nextComponent === currentComponent && (isLayout || key === currentKey)) {
+      if (match) setActivePattern(match.route.path);
+      return;
+    }
+
+    currentComponent = nextComponent;
+    currentKey = key;
+    const token = ++renderToken;
+    if (match) setActivePattern(match.route.path);
+
+    if (!nextComponent) {
+      if (!isHydrating) clearContent();
+      return;
+    }
+    if (isLayout) {
+      if (!isHydrating) clearContent();
+      mount(nextComponent, { children: Outlet({ depth: depth + 1 }) }, false);
+      return;
+    }
+
+    const params = match ? (match.params as RouteParams) : {};
+    if (match?.route.loader === true && !isSSR) {
+      // The first render uses what the server rendered with, hydrating or not
+      // (production mounts client-side over the same state).
+      const boot = takeBootLoaderData(key);
+      if (boot.found) {
+        if (!isHydrating) clearContent();
+        mount(nextComponent, pageProps(params, boot.data), true);
+        return;
+      }
+      const page = nextComponent;
+      void fetchLoaderData(key, _hardNavigate).then((outcome) => {
+        if (!outcome.ok || token !== renderToken) return;
+        clearContent();
+        mount(page, pageProps(params, outcome.data), true);
+      });
+      return;
+    }
+
+    if (!isHydrating) clearContent();
+    mount(nextComponent, pageProps(params, undefined), true);
+  }
+
+  // href rather than pathname, so a query-only change reaches a loader that reads it.
   if (!isSSR) {
-    const pathnameSignal = compute(() => url.pathname);
-    pathnameSignal.subscribe(() => update());
+    const hrefSignal = compute(() => url.href);
+    hrefSignal.subscribe(() => update());
   }
 
   // Initial render.
@@ -453,11 +447,12 @@ export function _renderOutletSSR(opts: {
   layouts: AnyComponent[];
   page: AnyComponent | undefined;
   params: Record<string, unknown>;
+  data?: unknown;
 }): Node {
-  const { layouts, page, params } = opts;
+  const { layouts, page, params, data } = opts;
   const pageDepth = layouts.length;
 
-  const pageHtml = page ? unwrapHtml(page(params)) : "";
+  const pageHtml = page ? unwrapHtml(page(pageProps(params as RouteParams, data))) : "";
   let inner = new SafeHtml(
     `<!--outlet-${pageDepth}-start-->${pageHtml}<!--outlet-${pageDepth}-end-->`,
   );

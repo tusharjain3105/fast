@@ -2,6 +2,7 @@ import { compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
 import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
+import type { RouteUrl } from "../server/context";
 import { matchRoute } from "./routes";
 
 export interface UrlStore {
@@ -98,7 +99,7 @@ export function createUrlStore(
   // Define the public facade mixing state and readonly computeds
   const publicStore: UrlStore = {
     get href() {
-      return stateStore.href;
+      return scopedUrl()?.href ?? stateStore.href;
     },
     set href(val: string) {
       // Direct mutation triggers synchronous navigation without guards
@@ -114,16 +115,24 @@ export function createUrlStore(
       return stateStore.to;
     },
     get pathname() {
-      return pathnameNode.value;
+      const scoped = scopedUrl();
+      return scoped === null
+        ? pathnameNode.value
+        : new URL(scoped.href, "http://localhost").pathname;
     },
     get hash() {
-      return hashNode.value;
+      const scoped = scopedUrl();
+      return scoped === null ? hashNode.value : new URL(scoped.href, "http://localhost").hash;
     },
     get query() {
-      return queryNode.value;
+      const scoped = scopedUrl();
+      if (scoped === null) return queryNode.value;
+      return Object.fromEntries(new URL(scoped.href, "http://localhost").searchParams.entries());
     },
     get params() {
-      return paramsNode.value;
+      const scoped = scopedUrl();
+      if (scoped === null) return paramsNode.value;
+      return matchPattern(scoped.pattern, new URL(scoped.href, "http://localhost").pathname);
     },
   };
 
@@ -173,6 +182,22 @@ export function setActivePattern(pattern: string): void {
 export function _setSSRUrl(href: string, pattern: string): void {
   _singletonState.href = href;
   _activePattern.value = pattern;
+}
+
+let serverUrlSource: (() => RouteUrl | null) | null = null;
+
+/**
+ * Installed by the SSR layer. On the server, `url` then reads the current
+ * request's scope rather than the process-wide singleton, whose computes never
+ * re-run under SSR and so froze on their first read.
+ */
+export function _setServerUrlSource(source: (() => RouteUrl | null) | null): void {
+  serverUrlSource = source;
+}
+
+function scopedUrl(): RouteUrl | null {
+  if (!isSSR || serverUrlSource === null) return null;
+  return serverUrlSource();
 }
 
 /**

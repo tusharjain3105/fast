@@ -17,6 +17,7 @@ import {
 
 import { _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
+import { _resetBootLoaderData } from "../../src/router/loader";
 import { _routes } from "../../src/router/routes";
 
 // ---------------------------------------------------------------------------
@@ -288,7 +289,7 @@ describe("Outlet — navigation scenarios", () => {
   });
   afterEach(() => _setSSR(true));
 
-  it("scenario 1: param change — same route, params update, no page remount", async () => {
+  it("scenario 1: param change - same route remounts the page with the new params", async () => {
     let renderCount = 0;
 
     function CountedUserPage({ id }: { id?: string }): Node {
@@ -304,17 +305,15 @@ describe("Outlet — navigation scenarios", () => {
     navigate("http://localhost/users/1");
     await Promise.resolve();
 
-    const outlet = Outlet({});
-    const container = mount(outlet);
+    const container = mount(Outlet({}));
     expect(renderCount).toBe(1);
-    expect(container.querySelector(".page-user")?.textContent).toBe("User 1");
 
-    // Navigate to same route, different param — page component identity unchanged
     navigate("http://localhost/users/2");
     await Promise.resolve();
 
-    // Page component function is the same reference → Outlet returns early
-    expect(renderCount).toBe(1);
+    expect(renderCount).toBe(2);
+    expect(container.querySelectorAll(".page-user")).toHaveLength(1);
+    expect(container.querySelector(".page-user")?.textContent).toBe("User 2");
     cleanup(container);
   });
 
@@ -644,6 +643,106 @@ describe("Outlet - middleware-covered paths", () => {
 
     expect(hardNavigations).toEqual(["/admin"]);
     expect(container.querySelector(".page-admin-client")).toBeNull();
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-74: loader routes
+// ---------------------------------------------------------------------------
+describe("Outlet - loader routes", () => {
+  const originalFetch = globalThis.fetch;
+  let fetched: { href: string; loader: string | null }[] = [];
+  let pending = new Map<string, (body: unknown) => void>();
+
+  function ItemPage(props: { id?: string; data?: { name?: string } }): Node {
+    const el = document.createElement("div");
+    el.className = "page-item";
+    el.textContent = props.data?.name ?? "none";
+    return el;
+  }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+    _resetBootState();
+    _resetBootLoaderData();
+    fetched = [];
+    pending = new Map();
+    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const href = String(input);
+      fetched.push({ href, loader: headers["X-Fast-Loader"] ?? null });
+      return new Promise<Response>((resolve) => {
+        pending.set(href, (body) => resolve(Response.json(body)));
+      });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    _resetBootState();
+    _resetBootLoaderData();
+    _setSSR(true);
+  });
+
+  it("fetches loader data on navigation and renders the page with it", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    expect(fetched).toEqual([{ href: "/items/1", loader: "1" }]);
+
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    expect(container.querySelector(".page-item")?.textContent).toBe("one");
+    cleanup(container);
+  });
+
+  // Review Focus 4: the newest navigation wins, whatever order responses arrive in.
+  it("keeps the newest navigation when responses arrive out of order", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ data: { name: "two" } });
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+
+    expect(container.querySelectorAll(".page-item")).toHaveLength(1);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+  });
+
+  it("reruns the loader for a query-only change", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/1?tab=x");
+    await settle();
+
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
     cleanup(container);
   });
 });

@@ -36,7 +36,7 @@
       "Step 3: Move the blog template's article and drafts data to loader",
       "Step 4: Document loader as the route data pattern in docs/, in both fast dev and fast start"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

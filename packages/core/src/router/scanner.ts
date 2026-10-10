@@ -298,6 +298,16 @@ export function createRouteIndex(dir: string): RouteIndex {
       return;
     }
     if (!exports.names.some((exported) => ROUTE_EXPORT_NAMES.has(exported))) return;
+    if (exports.names.includes("loader") && !exports.names.includes("default")) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} exports loader but no default export. A loader's data goes to the ` +
+            `page in the same file, so add the page or move the loader into it.`,
+        ),
+      );
+      return;
+    }
     // The table reads navigation without running the module, so a computed value would be silently ignored.
     if (exports.names.includes("navigation") && exports.literals.navigation === undefined) {
       broken.set(

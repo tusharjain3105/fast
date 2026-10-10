@@ -35,6 +35,8 @@ export interface RouteConfig<P extends string = string> {
   // a server-rendered partial for this route instead of re-running it in the
   // browser. Enables pages with server-only data without a full reload.
   serverNav?: boolean;
+  // The page exports a loader (PRD-74): client navigation fetches its data before rendering.
+  loader?: boolean;
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }
@@ -78,6 +80,7 @@ export interface CompiledRoute {
   render?: RenderMode;
   revalidate?: number;
   serverNav?: boolean;
+  loader?: boolean;
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
   _regex: RegExp;
   _paramNames: string[];

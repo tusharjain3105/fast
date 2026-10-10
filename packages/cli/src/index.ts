@@ -14,10 +14,12 @@ import {
   scanMiddleware,
 } from "../../core/src/middleware/scan";
 import type { MiddlewareEntry } from "../../core/src/middleware/types";
-import { matchPath } from "../../core/src/router/match-path";
+import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
+import { matchPath, type RouteParams } from "../../core/src/router/match-path";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import { _setPublisher } from "../../core/src/socket/publish";
+import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
   auditClientBundle,
   collectAuditInput,
@@ -39,6 +41,7 @@ import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
+import { loaderReply, runLoader } from "./route-loader";
 import { registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
@@ -708,6 +711,7 @@ export default function Page() {
           filePath: entry.filePath,
           page: placeholderPage as unknown as LoadableRoute["page"],
           serverNav: entry.navigation === "server",
+          loader: entry.hasLoader,
         }));
     }
 
@@ -719,6 +723,7 @@ export default function Page() {
           .map((r) => ({
             ...r,
             serverNav: (r as { navigation?: string }).navigation === "server",
+            loader: (r as { hasLoader?: boolean }).hasLoader === true,
           }))
       : pageRoutesFrom(routeIndex?.entries() ?? []);
     // ---- Live Reload via WebSocket ----
@@ -1918,286 +1923,328 @@ export default undefined;
         const route = match?.route as LoadableRoute | undefined;
 
         if (route) {
-          return withMiddleware(req, async (): Promise<Response> => {
-            const tTotalStart = performance.now();
-            try {
-              let tCompile = 0;
+          return withMiddleware(req, () =>
+            runWithServerUrl(req, route.path, async (): Promise<Response> => {
+              const tTotalStart = performance.now();
+              try {
+                let tCompile = 0;
 
-              // SSR: render the Layout wrapping the matched Page
-              const layoutPath = resolve(pagesDir, "_layout.tsx");
-              const hasLayout = manifest ? !!manifest.layout : await Bun.file(layoutPath).exists();
+                // SSR: render the Layout wrapping the matched Page
+                const layoutPath = resolve(pagesDir, "_layout.tsx");
+                const hasLayout = manifest
+                  ? !!manifest.layout
+                  : await Bun.file(layoutPath).exists();
 
-              if (isDev) {
-                await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
-              }
-
-              // Metadata import (cached)
-              const modulePath = isDev
-                ? route.filePath
-                : pathResolve(
-                    projectPath,
-                    ".fast/dist/client/pages",
-                    // Manifest paths are project-relative ("pages/x/page.tsx"),
-                    // so strip the leading segment rather than an absolute
-                    // build-machine prefix that will not match at runtime.
-                    route.filePath.replace(/^pages[/\\]/, "").replace(/\.tsx?$/, ".js"),
-                  );
-
-              // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
-              // the page module, so module-level query() getters can read url.params etc.
-              {
-                const { _setSSRUrl } = await import("../../core/src/router/url");
-                _setSSRUrl(url.pathname + url.search, route.path);
-              }
-
-              const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
-              const metaModule = route.load
-                ? await route.load()
-                : manifestRoute?.load
-                  ? await manifestRoute.load()
-                  : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
-              const pageRenderMode = metaModule.renderMode || "ssr";
-              const patchDelay = metaModule.pprPatchDelay || 0;
-              const revalidate = metaModule.revalidate || 60;
-
-              const routeParams = match?.params || {};
-
-              // PRD-33.4: server-driven navigation. A Fast nav request
-              // (X-Fast-Nav: 1) to a route that opted in (navigation === "server")
-              // receives a JSON partial — the page rendered WITHOUT its layout,
-              // plus the resolved title and hydration state. The client swaps it
-              // into the Outlet, keeping the layout (and its state) mounted.
-              //
-              // A covered path gets the partial whatever the page declared: the
-              // client forces nav-fetch there so the middleware sees the
-              // navigation, and must be answered in the shape it asked for.
-              const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
-              if (
-                req.headers.get("x-fast-nav") === "1" &&
-                (metaModule.navigation === "server" || coveredByMiddleware)
-              ) {
-                const Page = metaModule.default;
-                if (Page) {
-                  // Await module-level query() promises so server data is ready.
-                  const navPromises: Promise<void>[] = [];
-                  const navKeyed: { key: string; peek: () => unknown }[] = [];
-                  for (const key of Object.keys(metaModule)) {
-                    const val = metaModule[key];
-                    if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
-                      navPromises.push(val._ssrPromise);
-                      if (typeof val._ssrKey === "string") {
-                        navKeyed.push({ key: val._ssrKey, peek: () => val.data.peek() });
-                      }
-                    }
-                  }
-                  if (navPromises.length > 0) await Promise.allSettled(navPromises);
-                  const navQueryState: Record<string, unknown> = {};
-                  for (const q of navKeyed) navQueryState[`q:${q.key}`] = q.peek();
-
-                  const { renderToString } = await import("../../core/src/ssr/render");
-                  const navStyles = new Set<string>();
-                  const full = await renderToString(() => Page(routeParams), {
-                    styles: navStyles,
-                    state: navQueryState,
-                  });
-
-                  // Split the appended <script id="fast-state"> from the markup.
-                  let navState: Record<string, unknown> = {};
-                  const stateMatch = full.match(
-                    /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
-                  );
-                  if (stateMatch) {
-                    try {
-                      navState = JSON.parse(stateMatch[1]);
-                    } catch {
-                      navState = {};
-                    }
-                  }
-                  const partialHtml = full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
-
-                  const titleExport = metaModule.title;
-                  const title =
-                    typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
-
-                  return Response.json({
-                    html: partialHtml,
-                    head: title ? { title } : {},
-                    state: navState,
-                  });
+                if (isDev) {
+                  await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
                 }
-              }
 
-              // Filled in by renderFactory while it awaits the page module's
-              // queries, then embedded in the page's hydration state below.
-              const hydrationState: Record<string, unknown> = {};
+                // Metadata import (cached)
+                const modulePath = isDev
+                  ? route.filePath
+                  : pathResolve(
+                      projectPath,
+                      ".fast/dist/client/pages",
+                      // Manifest paths are project-relative ("pages/x/page.tsx"),
+                      // so strip the leading segment rather than an absolute
+                      // build-machine prefix that will not match at runtime.
+                      route.filePath.replace(/^pages[/\\]/, "").replace(/\.tsx?$/, ".js"),
+                    );
 
-              const renderFactory = async () => {
-                const tCompStart = performance.now();
-                const module = route.load
+                // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
+                // the page module, so module-level query() getters can read url.params etc.
+                {
+                  const { _setSSRUrl } = await import("../../core/src/router/url");
+                  _setSSRUrl(url.pathname + url.search, route.path);
+                }
+
+                const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
+                const metaModule = route.load
                   ? await route.load()
                   : manifestRoute?.load
                     ? await manifestRoute.load()
                     : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
-                const Page = module.default;
-                if (!Page) throw new Error("Default export missing in page");
+                const pageRenderMode = metaModule.renderMode || "ssr";
+                const patchDelay = metaModule.pprPatchDelay || 0;
+                const revalidate = metaModule.revalidate || 60;
 
-                // Await any module-level query() _ssrPromises so data is ready
-                // before renderToString executes the component tree.
-                const ssrPromises: Promise<void>[] = [];
-                const keyedQueries: { key: string; peek: () => unknown }[] = [];
-                for (const key of Object.keys(module)) {
-                  const val = module[key];
-                  if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
-                    ssrPromises.push(val._ssrPromise);
-                    // A query given a hydration key hands its result to the
-                    // browser through the page's state, so the client's first
-                    // render matches this one. Without that the trees diverge and
-                    // every hydration id after the divergence shifts.
-                    if (typeof val._ssrKey === "string") {
-                      keyedQueries.push({ key: val._ssrKey, peek: () => val.data.peek() });
-                    }
-                  }
-                }
-                if (ssrPromises.length > 0) {
-                  await Promise.allSettled(ssrPromises);
-                }
-                for (const q of keyedQueries) {
-                  hydrationState[`q:${q.key}`] = q.peek();
-                }
-
-                let Layout: ((props: { children: unknown }) => unknown) | null = null;
-                if (hasLayout) {
-                  const finalLayoutPath = isDev
-                    ? layoutPath
-                    : pathResolve(projectPath, ".fast/dist/client/pages/_layout.js");
-                  const layoutModule = manifest?.layout
-                    ? await manifest.layout.load()
-                    : await import(
-                        isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
-                      );
-                  Layout = layoutModule.default;
-                }
-                tCompile += performance.now() - tCompStart;
-
-                // Render through the Outlet's SSR helper so the server HTML
-                // carries <!--outlet-N-start/end--> anchors. The client Outlet
-                // adopts these during hydration to enable SPA route-swapping.
-                const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
-                return _renderOutletSSR({
-                  layouts: Layout ? [Layout as (props: { children: unknown }) => Node] : [],
-                  page: Page as (props: Record<string, unknown>) => Node,
+                const routeParams = (match?.params ?? {}) as RouteParams;
+                const loaderArgs = {
                   params: routeParams,
-                });
-              };
-
-              const collectedStyles = new Set<string>();
-              const tSsrStart = performance.now();
-              const { content: ssrContent } = await renderForMode(
-                renderFactory,
-                pageRenderMode as import("./render-modes").DevRenderMode,
-                _staticCache,
-                url.pathname,
-                collectedStyles,
-                patchDelay,
-                revalidate,
-                hydrationState,
-              );
-              const tSsr = performance.now() - tSsrStart - tCompile;
-
-              // Generate client-side route registration code.
-              // Each page (except _layout.tsx) gets an import + registerRoutes entry.
-              const routeImports: string[] = [];
-              const routeEntries: string[] = [];
-              for (let i = 0; i < routes.length; i++) {
-                const r = routes[i];
-                let relPath = `pages${r.filePath.replace(pagesDir, "")}`;
-                if (!isDev) {
-                  relPath = relPath.replace(/\.tsx?$/, ".js");
-                }
-                routeImports.push(`import * as Route${i} from "/${relPath}";`);
-                // The server already parsed `navigation`, so the client does not read it off the module.
-                routeEntries.push(
-                  `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: ${r.serverNav === true} }`,
-                );
-              }
-
-              const layoutImport = hasLayout
-                ? `import Layout from "/pages/_layout.${isDev ? "tsx" : "js"}";`
-                : "";
-
-              // --- Generate Native Import Map ---
-              let importMap: { imports: Record<string, string> } | null = null;
-              if (isDev) {
-                importMap = {
-                  imports: {
-                    // Framework internals
-                    "@fast/core": "/@fast/core/index.ts",
-                    "@fast/core/client": "/@fast/core/client.ts",
-                    "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
-                    "@fast/core/server": "/@fast/core/server.ts",
-                    "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
-                    "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
-
-                    // Node sub stubs
-                    "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
-                    async_hooks: "/@fast/core/stubs/async-hooks.ts",
-                    "node:path": "/@fast/core/stubs/node.ts",
-                    "node:fs": "/@fast/core/stubs/node.ts",
-                    "node:fs/promises": "/@fast/core/stubs/node.ts",
-                    "fs/promises": "/@fast/core/stubs/node.ts",
-                    path: "/@fast/core/stubs/node.ts",
-                    fs: "/@fast/core/stubs/node.ts",
-
-                    // Bun-only API stubs
-                    "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
-
-                    // Stand-ins for *.server.* modules in the client build.
-                    "@fast/core/stubs/server-module": "/@fast/core/stubs/server-module.ts",
-                  },
+                  query: Object.fromEntries(url.searchParams),
+                  request: req,
+                  locals: {},
                 };
 
-                // Dynamically load project dependencies
-                try {
-                  const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
-                  const pkgJson = JSON.parse(pkgJsonStr);
-                  const allDeps = {
-                    ...(pkgJson.dependencies || {}),
-                    ...(pkgJson.devDependencies || {}),
-                  };
+                // A client navigation to a route with a loader asks for its data alone.
+                if (req.headers.get("x-fast-loader") === "1") {
+                  return loaderReply(await runLoader(metaModule, loaderArgs, route.path));
+                }
 
-                  for (const dep of Object.keys(allDeps)) {
-                    if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
-                    // Map the exact package name
-                    importMap.imports[dep] = `/@npm/${dep}`;
-                    // Map subpaths (deep imports like "prismjs/components/...")
-                    importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
+                // PRD-33.4: server-driven navigation. A Fast nav request
+                // (X-Fast-Nav: 1) to a route that opted in (navigation === "server")
+                // receives a JSON partial — the page rendered WITHOUT its layout,
+                // plus the resolved title and hydration state. The client swaps it
+                // into the Outlet, keeping the layout (and its state) mounted.
+                //
+                // A covered path gets the partial whatever the page declared: the
+                // client forces nav-fetch there so the middleware sees the
+                // navigation, and must be answered in the shape it asked for.
+                const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
+                if (
+                  req.headers.get("x-fast-nav") === "1" &&
+                  (metaModule.navigation === "server" || coveredByMiddleware)
+                ) {
+                  const Page = metaModule.default;
+                  if (Page) {
+                    // Await module-level query() promises so server data is ready.
+                    const navPromises: Promise<void>[] = [];
+                    const navKeyed: { key: string; peek: () => unknown }[] = [];
+                    for (const key of Object.keys(metaModule)) {
+                      const val = metaModule[key];
+                      if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
+                        navPromises.push(val._ssrPromise);
+                        if (typeof val._ssrKey === "string") {
+                          navKeyed.push({ key: val._ssrKey, peek: () => val.data.peek() });
+                        }
+                      }
+                    }
+                    if (navPromises.length > 0) await Promise.allSettled(navPromises);
+                    const navQueryState: Record<string, unknown> = {};
+                    for (const q of navKeyed) navQueryState[`q:${q.key}`] = q.peek();
+
+                    const { renderToString } = await import("../../core/src/ssr/render");
+                    const navStyles = new Set<string>();
+                    const navLoad = await runLoader(metaModule, loaderArgs, route.path);
+                    if (navLoad.kind === "response") return loaderReply(navLoad);
+                    if (navLoad.kind === "data") {
+                      navQueryState[LOADER_STATE_KEY] = {
+                        href: url.pathname + url.search,
+                        data: navLoad.data,
+                      };
+                    }
+                    const full = await renderToString(
+                      () => Page(pageProps(routeParams, navLoad.data)),
+                      {
+                        styles: navStyles,
+                        state: navQueryState,
+                      },
+                    );
+
+                    // Split the appended <script id="fast-state"> from the markup.
+                    let navState: Record<string, unknown> = {};
+                    const stateMatch = full.match(
+                      /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
+                    );
+                    if (stateMatch) {
+                      try {
+                        navState = JSON.parse(stateMatch[1]);
+                      } catch {
+                        navState = {};
+                      }
+                    }
+                    const partialHtml = full.replace(
+                      /<script id="fast-state"[\s\S]*?<\/script>/,
+                      "",
+                    );
+
+                    const titleExport = metaModule.title;
+                    const title =
+                      typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
+
+                    return Response.json({
+                      html: partialHtml,
+                      head: title ? { title } : {},
+                      state: navState,
+                    });
                   }
-                } catch (e) {
-                  console.warn(
-                    `[fast] Failed to read package.json for import map generation: ${e}`,
+                }
+
+                // Filled in by renderFactory while it awaits the page module's
+                // queries, then embedded in the page's hydration state below.
+                const hydrationState: Record<string, unknown> = {};
+
+                const pageLoad = await runLoader(metaModule, loaderArgs, route.path);
+                // A loader may answer for the page: a redirect, a 404.
+                if (pageLoad.kind === "response") return pageLoad.response;
+                const pageData = pageLoad.kind === "data" ? pageLoad.data : undefined;
+                if (pageLoad.kind === "data") {
+                  hydrationState[LOADER_STATE_KEY] = {
+                    href: url.pathname + url.search,
+                    data: pageData,
+                  };
+                }
+
+                const renderFactory = async () => {
+                  const tCompStart = performance.now();
+                  const module = route.load
+                    ? await route.load()
+                    : manifestRoute?.load
+                      ? await manifestRoute.load()
+                      : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
+                  const Page = module.default;
+                  if (!Page) throw new Error("Default export missing in page");
+
+                  // Await any module-level query() _ssrPromises so data is ready
+                  // before renderToString executes the component tree.
+                  const ssrPromises: Promise<void>[] = [];
+                  const keyedQueries: { key: string; peek: () => unknown }[] = [];
+                  for (const key of Object.keys(module)) {
+                    const val = module[key];
+                    if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
+                      ssrPromises.push(val._ssrPromise);
+                      // A query given a hydration key hands its result to the
+                      // browser through the page's state, so the client's first
+                      // render matches this one. Without that the trees diverge and
+                      // every hydration id after the divergence shifts.
+                      if (typeof val._ssrKey === "string") {
+                        keyedQueries.push({ key: val._ssrKey, peek: () => val.data.peek() });
+                      }
+                    }
+                  }
+                  if (ssrPromises.length > 0) {
+                    await Promise.allSettled(ssrPromises);
+                  }
+                  for (const q of keyedQueries) {
+                    hydrationState[`q:${q.key}`] = q.peek();
+                  }
+
+                  let Layout: ((props: { children: unknown }) => unknown) | null = null;
+                  if (hasLayout) {
+                    const finalLayoutPath = isDev
+                      ? layoutPath
+                      : pathResolve(projectPath, ".fast/dist/client/pages/_layout.js");
+                    const layoutModule = manifest?.layout
+                      ? await manifest.layout.load()
+                      : await import(
+                          isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
+                        );
+                    Layout = layoutModule.default;
+                  }
+                  tCompile += performance.now() - tCompStart;
+
+                  // Render through the Outlet's SSR helper so the server HTML
+                  // carries <!--outlet-N-start/end--> anchors. The client Outlet
+                  // adopts these during hydration to enable SPA route-swapping.
+                  const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+                  return _renderOutletSSR({
+                    layouts: Layout ? [Layout as (props: { children: unknown }) => Node] : [],
+                    page: Page as (props: Record<string, unknown>) => Node,
+                    params: routeParams,
+                    data: pageData,
+                  });
+                };
+
+                const collectedStyles = new Set<string>();
+                const tSsrStart = performance.now();
+                const { content: ssrContent } = await renderForMode(
+                  renderFactory,
+                  pageRenderMode as import("./render-modes").DevRenderMode,
+                  _staticCache,
+                  url.pathname,
+                  collectedStyles,
+                  patchDelay,
+                  revalidate,
+                  hydrationState,
+                );
+                const tSsr = performance.now() - tSsrStart - tCompile;
+
+                // Generate client-side route registration code.
+                // Each page (except _layout.tsx) gets an import + registerRoutes entry.
+                const routeImports: string[] = [];
+                const routeEntries: string[] = [];
+                for (let i = 0; i < routes.length; i++) {
+                  const r = routes[i];
+                  let relPath = `pages${r.filePath.replace(pagesDir, "")}`;
+                  if (!isDev) {
+                    relPath = relPath.replace(/\.tsx?$/, ".js");
+                  }
+                  routeImports.push(`import * as Route${i} from "/${relPath}";`);
+                  // The server already parsed `navigation`, so the client does not read it off the module.
+                  routeEntries.push(
+                    `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
                   );
                 }
-              }
-              // --- End Import Map ---
 
-              // Static and ISR pages must not boot the SPA — the client-side Outlet
-              // re-invokes the component with new Date(), overwriting the
-              // cached server HTML and defeating the static/ISR render demo.
-              // Serve the pre-built HTML as-is; navigation is via full page loads.
-              const isStaticMode =
-                pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr";
-              let spaBootScript = "";
+                const layoutImport = hasLayout
+                  ? `import Layout from "/pages/_layout.${isDev ? "tsx" : "js"}";`
+                  : "";
 
-              // Studio devtools: a side-effecting import placed BEFORE the page modules so
-              // the reactivity collector is installed before any app signal is created.
-              const studioBridgeImport = studioCfg.enabled
-                ? `import "@fast/core/studio-bridge";\n        `
-                : "";
-
-              if (!isStaticMode) {
+                // --- Generate Native Import Map ---
+                let importMap: { imports: Record<string, string> } | null = null;
                 if (isDev) {
-                  if (pageRenderMode === "ssr") {
-                    spaBootScript = `<script type="module">
+                  importMap = {
+                    imports: {
+                      // Framework internals
+                      "@fast/core": "/@fast/core/index.ts",
+                      "@fast/core/client": "/@fast/core/client.ts",
+                      "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
+                      "@fast/core/server": "/@fast/core/server.ts",
+                      "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
+                      "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+
+                      // Node sub stubs
+                      "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
+                      async_hooks: "/@fast/core/stubs/async-hooks.ts",
+                      "node:path": "/@fast/core/stubs/node.ts",
+                      "node:fs": "/@fast/core/stubs/node.ts",
+                      "node:fs/promises": "/@fast/core/stubs/node.ts",
+                      "fs/promises": "/@fast/core/stubs/node.ts",
+                      path: "/@fast/core/stubs/node.ts",
+                      fs: "/@fast/core/stubs/node.ts",
+
+                      // Bun-only API stubs
+                      "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
+
+                      // Stand-ins for *.server.* modules in the client build.
+                      "@fast/core/stubs/server-module": "/@fast/core/stubs/server-module.ts",
+                    },
+                  };
+
+                  // Dynamically load project dependencies
+                  try {
+                    const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
+                    const pkgJson = JSON.parse(pkgJsonStr);
+                    const allDeps = {
+                      ...(pkgJson.dependencies || {}),
+                      ...(pkgJson.devDependencies || {}),
+                    };
+
+                    for (const dep of Object.keys(allDeps)) {
+                      if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
+                      // Map the exact package name
+                      importMap.imports[dep] = `/@npm/${dep}`;
+                      // Map subpaths (deep imports like "prismjs/components/...")
+                      importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
+                    }
+                  } catch (e) {
+                    console.warn(
+                      `[fast] Failed to read package.json for import map generation: ${e}`,
+                    );
+                  }
+                }
+                // --- End Import Map ---
+
+                // Static and ISR pages must not boot the SPA — the client-side Outlet
+                // re-invokes the component with new Date(), overwriting the
+                // cached server HTML and defeating the static/ISR render demo.
+                // Serve the pre-built HTML as-is; navigation is via full page loads.
+                const isStaticMode =
+                  pageRenderMode === "static" ||
+                  pageRenderMode === "ppr" ||
+                  pageRenderMode === "isr";
+                let spaBootScript = "";
+
+                // Studio devtools: a side-effecting import placed BEFORE the page modules so
+                // the reactivity collector is installed before any app signal is created.
+                const studioBridgeImport = studioCfg.enabled
+                  ? `import "@fast/core/studio-bridge";\n        `
+                  : "";
+
+                if (!isStaticMode) {
+                  if (isDev) {
+                    if (pageRenderMode === "ssr") {
+                      spaBootScript = `<script type="module">
         // Records every mounted component instance so a later edit can swap it.
         // This has to run before hydration: an instance that mounts while the
         // registry is off is invisible to the swap, and the update then reports
@@ -2219,8 +2266,8 @@ export default undefined;
 
         console.log("⚡ Fast: Hydrated!");
     </script>`;
-                  } else {
-                    spaBootScript = `<script type="module">
+                    } else {
+                      spaBootScript = `<script type="module">
         // Records every mounted component instance so a later edit can swap it.
         // This has to run before hydration: an instance that mounts while the
         // registry is off is invisible to the swap, and the update then reports
@@ -2241,44 +2288,44 @@ export default undefined;
 
         console.log("⚡ Fast: SPA mounted!");
     </script>`;
+                    }
+                  } else {
+                    spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
                   }
+                }
+
+                // Process all CSS files collected during SSR (Dev) or inject links to built CSS (Prod)
+                let ssrStyles = "";
+                let prodCssLinks = "";
+
+                if (isDev) {
+                  const stylePaths = Array.from(new Set([...ssrStylesheets, ...collectedStyles]));
+                  const contents = await Promise.all(
+                    stylePaths.map((path) => processCSS(path, projectPath)),
+                  );
+                  ssrStyles = contents
+                    .map((css: string, i: number) => {
+                      if (!css) return "";
+                      // Relative to the project so the client can refetch it by URL.
+                      const href = relative(projectPath, stylePaths[i] as string);
+                      return hmrStyleTag(href, css);
+                    })
+                    .filter(Boolean)
+                    .join("\n");
                 } else {
-                  spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
-                }
-              }
-
-              // Process all CSS files collected during SSR (Dev) or inject links to built CSS (Prod)
-              let ssrStyles = "";
-              let prodCssLinks = "";
-
-              if (isDev) {
-                const stylePaths = Array.from(new Set([...ssrStylesheets, ...collectedStyles]));
-                const contents = await Promise.all(
-                  stylePaths.map((path) => processCSS(path, projectPath)),
-                );
-                ssrStyles = contents
-                  .map((css: string, i: number) => {
-                    if (!css) return "";
-                    // Relative to the project so the client can refetch it by URL.
-                    const href = relative(projectPath, stylePaths[i] as string);
-                    return hmrStyleTag(href, css);
-                  })
-                  .filter(Boolean)
-                  .join("\n");
-              } else {
-                // In production, inject <link> tags for CSS chunks built by 'fast build'
-                try {
-                  const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
-                  const glob = new Bun.Glob("**/*.css");
-                  for await (const file of glob.scan({ cwd: clientDistDir })) {
-                    prodCssLinks += `    <link rel="stylesheet" href="/${file}">\n`;
+                  // In production, inject <link> tags for CSS chunks built by 'fast build'
+                  try {
+                    const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
+                    const glob = new Bun.Glob("**/*.css");
+                    for await (const file of glob.scan({ cwd: clientDistDir })) {
+                      prodCssLinks += `    <link rel="stylesheet" href="/${file}">\n`;
+                    }
+                  } catch {
+                    // Ignore missing CSS
                   }
-                } catch {
-                  // Ignore missing CSS
                 }
-              }
 
-              const html = `
+                const html = `
 <!DOCTYPE html>
 <html>
 <head>
@@ -2299,47 +2346,48 @@ ${prodCssLinks}    <style>
 </body>
 </html>`;
 
-              const tTotal = performance.now() - tTotalStart;
-              console.log(
-                kleur.dim(`[200] ${req.method} ${url.pathname} — `) +
-                  kleur.cyan(`Compile: ${Math.round(tCompile)}ms`) +
-                  kleur.dim(" | ") +
-                  kleur.magenta(`SSR: ${Math.round(tSsr)}ms`) +
-                  kleur.dim(" | ") +
-                  kleur.green(`Total: ${Math.round(tTotal)}ms`),
-              );
-              studioLogs?.record({
-                level: "info",
-                method: req.method,
-                path: url.pathname,
-                status: 200,
-                durationMs: Math.round(tTotal),
-                kind: "page",
-              });
+                const tTotal = performance.now() - tTotalStart;
+                console.log(
+                  kleur.dim(`[200] ${req.method} ${url.pathname} — `) +
+                    kleur.cyan(`Compile: ${Math.round(tCompile)}ms`) +
+                    kleur.dim(" | ") +
+                    kleur.magenta(`SSR: ${Math.round(tSsr)}ms`) +
+                    kleur.dim(" | ") +
+                    kleur.green(`Total: ${Math.round(tTotal)}ms`),
+                );
+                studioLogs?.record({
+                  level: "info",
+                  method: req.method,
+                  path: url.pathname,
+                  status: 200,
+                  durationMs: Math.round(tTotal),
+                  kind: "page",
+                });
 
-              return new Response(html, {
-                headers: { "Content-Type": "text/html" },
-              });
-            } catch (err) {
-              console.error(err);
-              studioLogs?.record({
-                level: "error",
-                method: req.method,
-                path: url.pathname,
-                status: 500,
-                durationMs: Math.round(performance.now() - tTotalStart),
-                kind: "error",
-                error: err instanceof Error ? err.message : String(err),
-              });
-              // Dev: return a styled error page with message + source-mapped stack.
-              // Production: a terse 500 (no internals leaked).
-              const body = isDev ? renderErrorPage(err) : "Internal Server Error";
-              return new Response(body, {
-                status: 500,
-                headers: { "Content-Type": "text/html; charset=utf-8" },
-              });
-            }
-          });
+                return new Response(html, {
+                  headers: { "Content-Type": "text/html" },
+                });
+              } catch (err) {
+                console.error(err);
+                studioLogs?.record({
+                  level: "error",
+                  method: req.method,
+                  path: url.pathname,
+                  status: 500,
+                  durationMs: Math.round(performance.now() - tTotalStart),
+                  kind: "error",
+                  error: err instanceof Error ? err.message : String(err),
+                });
+                // Dev: return a styled error page with message + source-mapped stack.
+                // Production: a terse 500 (no internals leaked).
+                const body = isDev ? renderErrorPage(err) : "Internal Server Error";
+                return new Response(body, {
+                  status: 500,
+                  headers: { "Content-Type": "text/html; charset=utf-8" },
+                });
+              }
+            }),
+          );
         }
 
         // Paths no route claims still run their chain: a middleware adding
@@ -2582,7 +2630,7 @@ ${prodCssLinks}    <style>
     writeRouteMap(projectPath, createRouteIndex(pagesDir).files());
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
-      .map((entry) => ({ path: entry.path, filePath: entry.filePath }));
+      .map((entry) => ({ path: entry.path, filePath: entry.filePath, loader: entry.hasLoader }));
 
     const entrypoints = routes.map((r) => r.filePath);
 
@@ -2601,7 +2649,7 @@ ${prodCssLinks}    <style>
       // Use absolute path for import resolution in the generated temp file
       routeImports.push(`import Route${i} from ${JSON.stringify(r.filePath)};`);
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${(await Bun.file(layoutPath).exists()) ? ", layout: Layout" : ""} }`,
+        `{ path: "${r.path}", page: Route${i}${(await Bun.file(layoutPath).exists()) ? ", layout: Layout" : ""}, loader: ${r.loader} }`,
       );
     }
 

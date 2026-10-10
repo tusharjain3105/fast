@@ -1,5 +1,6 @@
-import { compute, For, query, Show, state, url } from "@fast/core";
+import { compute, For, type LoaderArgs, type PageProps, Show, state } from "@fast/core";
 
+import { articleForRequest } from "../../../lib/articles.server";
 import { Button } from "../../_ui/button";
 import { Input } from "../../_ui/input";
 
@@ -18,34 +19,32 @@ interface CommentRow {
   body: string;
   createdAt: string;
 }
-
-function loadArticle(
-  slug: string,
-): Promise<{ article: ArticleRow | null; comments: CommentRow[] }> {
-  if (typeof window === "undefined") {
-    return import("../../../lib/articles.server").then((m) => {
-      // No session on the server: published only. The browser refetches with the cookie.
-      const found = m.findArticleWithComments(slug, null);
-      return {
-        article: (found.article as ArticleRow | null) ?? null,
-        comments: found.comments as CommentRow[],
-      };
-    });
-  }
-  return fetch(`/api/articles/${slug}`).then((r) =>
-    r.ok ? r.json() : { article: null, comments: [] },
-  );
+interface ArticleData {
+  article: ArticleRow | null;
+  comments: CommentRow[];
 }
 
-// Module-level + exported so the SSR pipeline awaits its _ssrPromise. Reads the slug
-// from url.params (populated by the server before this module evaluates).
-export const articleQuery = query(() => loadArticle(url.params?.slug ?? ""));
+// Per request, with the visitor's session, so each URL renders its own article
+// on the server and an author sees their own draft.
+export async function loader({
+  params,
+  request,
+}: LoaderArgs<"/articles/[slug]">): Promise<ArticleData> {
+  const found = await articleForRequest(params.slug, request);
+  return { article: found.article as ArticleRow | null, comments: found.comments as CommentRow[] };
+}
 
-export default function ArticlePage({ slug }: { slug: string }) {
-  const q = articleQuery;
-  const article = compute<ArticleRow | null>(() => q.data.value?.article ?? null);
-  const comments = compute<CommentRow[]>(() => q.data.value?.comments ?? []);
-  const likes = compute(() => q.data.value?.article?.likes ?? 0);
+export default function ArticlePage({ params, data }: PageProps<typeof loader>) {
+  const slug = String(params.slug);
+  const current = state<ArticleData>(data);
+  const article = compute<ArticleRow | null>(() => current.value.article);
+  const comments = compute<CommentRow[]>(() => current.value.comments);
+  const likes = compute(() => current.value.article?.likes ?? 0);
+
+  async function refresh(): Promise<void> {
+    const res = await fetch(`/api/articles/${slug}`);
+    if (res.ok) current.value = (await res.json()) as ArticleData;
+  }
 
   const commentAuthor = state("");
   const commentBody = state("");
@@ -53,7 +52,7 @@ export default function ArticlePage({ slug }: { slug: string }) {
 
   async function like(): Promise<void> {
     await fetch(`/api/articles/${slug}/like`, { method: "POST" });
-    q.refetch();
+    await refresh();
   }
 
   async function addComment(): Promise<void> {
@@ -66,7 +65,7 @@ export default function ArticlePage({ slug }: { slug: string }) {
     });
     commentBody.value = "";
     posting.value = false;
-    q.refetch();
+    await refresh();
   }
 
   return (
@@ -75,7 +74,7 @@ export default function ArticlePage({ slug }: { slug: string }) {
         when={compute(() => article.value !== null)}
         fallback={
           <p className="text-muted-foreground" data-testid="not-found">
-            Loading…
+            Article not found.
           </p>
         }
       >
