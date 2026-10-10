@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "fast db:new <name> creates the next numbered migration pair",
+    "steps": [
+      "Step 1: Write CLI tests: numbering after existing files, kebab-case validation, refusal without a db/ folder",
+      "Step 2: Implement db:new in @fast/cli and add it to the scaffolded package.json scripts",
+      "Step 3: Run the CLI tests and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "One createDb: remove the layer not chosen and move every user of it",
+    "steps": [
+      "Step 1: Write a test that fails while two packages export createDb, and port @fast/session's database adapter tests to the surviving layer",
+      "Step 2: Remove the other layer, its package.json references, and migrate any app or template using it",
+      "Step 3: Run bun run test and bun run test:e2e"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Typed rows from the table() schema (option A only)",
+    "steps": [
+      "Step 1: Write type tests: a row read through the schema helpers has each column's type, nullable columns include null",
+      "Step 2: Implement the row type inference in @fast/core/server",
+      "Step 3: Use it in the db template's server/todos.server.ts and run tsc"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docs and the website describe one layer and what each db command actually does",
+    "steps": [
+      "Step 1: Add a verify:scaffold step that runs the add-a-column walkthrough (db:new, SQL, db:migrate, insert, read back) in repo and release modes",
+      "Step 2: Rewrite docs/data/database.mdx and the website database section around the walkthrough; delete the two-layers Known gaps line",
+      "Step 3: Update the db template's README pointer and run /sync-create-fast"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "A new user adds a column from the docs alone",
+    "steps": [
+      "Step 1: Rerun prds/RUNBOOK-user-test.md task 3d with only the docs and Studio",
+      "Step 2: Log any friction in the runbook findings table and fix what blocks",
+      "Step 3: Write solution-note.md"
+    ],
+    "passes": false
+  }
+]

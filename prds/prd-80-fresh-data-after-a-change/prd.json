@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "Route data refreshes on every client navigation, Back and Forward included",
+    "steps": [
+      "Step 1: Write e2e tests in the blog template: like, Back, home count is current; previous data stays visible while refetching",
+      "Step 2: Re-run the route's loader on navigation in the @fast/core router",
+      "Step 3: Run every e2e suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "invalidate(key) re-runs live queries and loaders by key and prefix, marks the rest stale",
+    "steps": [
+      "Step 1: Write unit tests: exact and prefix match, mounted versus stale, no-op on the server",
+      "Step 2: Implement invalidate in @fast/core and a key export for loaders",
+      "Step 3: Run bun run test and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "revalidate = false keeps a route's first data across navigation",
+    "steps": [
+      "Step 1: Write an e2e test for a route exporting revalidate = false, with and without an invalidate of its key",
+      "Step 2: Honour the export in the router",
+      "Step 3: Document it next to loader"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The blog template and apps/blog use invalidate instead of importing other pages' queries",
+    "steps": [
+      "Step 1: Add e2e tests: publishing a draft then going home lists it; a comment updates any count shown elsewhere",
+      "Step 2: Replace the 46fe3d5 workaround and the apps/blog equivalents with invalidate",
+      "Step 3: Run verify:scaffold --only blog in both modes and /sync-create-fast"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs describe when data refreshes",
+    "steps": [
+      "Step 1: Rerun prds/RUNBOOK-user-test.md part 4 and confirm no stale counts",
+      "Step 2: Update docs/reactivity/query.mdx and the routing loader page",
+      "Step 3: Write solution-note.md"
+    ],
+    "passes": false
+  }
+]
