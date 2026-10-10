@@ -284,6 +284,17 @@ export function createRouteIndex(dir: string): RouteIndex {
       return;
     }
     if (!exports.names.some((exported) => ROUTE_EXPORT_NAMES.has(exported))) return;
+    // The table reads navigation without running the module, so a computed value would be silently ignored.
+    if (exports.names.includes("navigation") && exports.literals.navigation === undefined) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} exports navigation, but its value must be a string literal ` +
+            `(export const navigation = "server") so the route table can read it without running the module.`,
+        ),
+      );
+      return;
+    }
 
     const converted = convertSegment(name.replace(/\.(tsx|ts|jsx|js)$/, ""));
     const prefix = routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1));

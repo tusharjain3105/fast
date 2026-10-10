@@ -62,6 +62,24 @@ describe("scanRoutes() - static export analysis", () => {
     expect(routes.find((r) => r.path === "/nav-server")?.navigation).toBe("server");
   });
 
+  it("rejects a navigation export that is not a string literal, naming the file", async () => {
+    const NAV = join(DIR, "nav-case");
+    write(
+      NAV,
+      "dynamic-nav.tsx",
+      `${PAGE}\nconst mode = "server";\nexport const navigation = mode;`,
+    );
+    const error = await scanRoutes(NAV).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    // Removed now so later scans of the shared directory do not meet this file.
+    rmSync(NAV, { recursive: true, force: true });
+    expect(error?.name).toBe("RouteTableError");
+    expect(error?.message).toContain("dynamic-nav.tsx");
+    expect(error?.message).toMatch(/string literal/);
+  });
+
   it("records the file that answers each method", async () => {
     write(DIR, "split/index.tsx", PAGE);
     write(DIR, "split/index.ts", `export const DELETE = () => 1;`);

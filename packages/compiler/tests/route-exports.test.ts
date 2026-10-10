@@ -48,6 +48,26 @@ export const revalidate = 60;`,
     expect(result.names).toEqual(["navigation", "mode", "revalidate"]);
   });
 
+  it("unwraps as const, satisfies and parentheses down to the string literal", () => {
+    const result = readRouteExports(
+      "wrapped.tsx",
+      `export const navigation = "server" as const;
+export const a = "x" satisfies string;
+export const b = ("y");
+export const c = (("z" as const) satisfies string);`,
+    );
+    expect(result.literals).toEqual({ navigation: "server", a: "x", b: "y", c: "z" });
+  });
+
+  it("records no literal for a non-literal value", () => {
+    const result = readRouteExports(
+      "ident.tsx",
+      `const mode = "server";\nexport const navigation = mode;`,
+    );
+    expect(result.names).toEqual(["navigation"]);
+    expect(result.literals).toEqual({});
+  });
+
   it("flags a bare export * and names an export * as namespace", () => {
     expect(readRouteExports("a.ts", `export * from "./x";`).hasStarExport).toBe(true);
     const named = readRouteExports("b.ts", `export * as api from "./x";`);

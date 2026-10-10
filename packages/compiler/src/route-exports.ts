@@ -20,7 +20,13 @@ interface Named {
 
 interface Declarator {
   id?: Named;
-  init?: { type: string; value?: unknown } | null;
+  init?: Expression | null;
+}
+
+interface Expression {
+  type: string;
+  value?: unknown;
+  expression?: Expression;
 }
 
 interface Declaration {
@@ -55,6 +61,20 @@ function nameOf(node: Named | null | undefined): string | undefined {
   if (node == null) return undefined;
   if (typeof node.name === "string") return node.name;
   return typeof node.value === "string" ? node.value : undefined;
+}
+
+// Type-only wrappers leave the runtime value untouched, so `"server" as const` is still a literal.
+const TRANSPARENT_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "ParenthesizedExpression",
+]);
+
+function stringLiteralOf(node: Expression | null | undefined): string | undefined {
+  let current = node;
+  while (current != null && TRANSPARENT_WRAPPERS.has(current.type)) current = current.expression;
+  if (current?.type !== "Literal") return undefined;
+  return typeof current.value === "string" ? current.value : undefined;
 }
 
 export function readRouteExports(filename: string, source: string): RouteExports {
@@ -96,14 +116,8 @@ export function readRouteExports(filename: string, source: string): RouteExports
         // A destructuring export has no single name to classify by.
         if (name === undefined) continue;
         names.push(name);
-        const init = declarator.init;
-        if (
-          declaration.kind === "const" &&
-          init?.type === "Literal" &&
-          typeof init.value === "string"
-        ) {
-          literals[name] = init.value;
-        }
+        const literal = stringLiteralOf(declarator.init);
+        if (declaration.kind === "const" && literal !== undefined) literals[name] = literal;
       }
       continue;
     }
