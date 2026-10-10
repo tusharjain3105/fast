@@ -317,6 +317,34 @@ describe("Outlet — navigation scenarios", () => {
     cleanup(container);
   });
 
+  it("query-only change - a page without a loader keeps its instance and state", async () => {
+    let renderCount = 0;
+
+    function SearchPage(): Node {
+      renderCount++;
+      const el = document.createElement("input");
+      el.className = "page-search";
+      return el;
+    }
+
+    registerRoutes([{ path: "/search", page: SearchPage }]);
+    navigate("http://localhost/search");
+    await Promise.resolve();
+
+    const container = mount(Outlet({}));
+    const input = container.querySelector<HTMLInputElement>(".page-search");
+    if (input === null) throw new Error("page did not mount");
+    input.value = "typed";
+
+    navigate("http://localhost/search?q=x");
+    await Promise.resolve();
+
+    expect(renderCount).toBe(1);
+    expect(container.querySelector(".page-search")).toBe(input);
+    expect(input.value).toBe("typed");
+    cleanup(container);
+  });
+
   it("scenario 2: same-layout page change — swaps page, keeps layout", async () => {
     let layoutRenderCount = 0;
 
@@ -750,6 +778,11 @@ describe("Outlet - loader routes", () => {
     await settle();
 
     expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
+
+    pending.get("/items/1?tab=x")?.({ data: { name: "tabbed" } });
+    await settle();
+    expect(container.querySelectorAll(".page-item")).toHaveLength(1);
+    expect(container.querySelector(".page-item")?.textContent).toBe("tabbed");
     cleanup(container);
   });
 

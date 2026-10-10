@@ -40,12 +40,29 @@ export async function runLoader(
   return { kind: "data", data: toWireData(value, routePath) };
 }
 
+// The page's HTML shares this URL, so a cache must neither keep these JSON replies
+// nor hand one to a full page load.
+function uncached(response: Response): Response {
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Vary", "X-Fast-Nav, X-Fast-Loader");
+  return response;
+}
+
 /** The answer to a client navigation's `X-Fast-Loader` request. A redirect becomes JSON the client follows. */
 export function loaderReply(result: LoaderResult): Response {
-  if (result.kind === "error") return httpErrorJson(result.error);
-  if (result.kind !== "response") return Response.json({ data: result.data ?? null });
+  if (result.kind === "error") return uncached(httpErrorJson(result.error));
+  if (result.kind !== "response") return uncached(Response.json({ data: result.data ?? null }));
   const location = result.response.headers.get("location");
   const isRedirect = result.response.status >= 300 && result.response.status < 400;
-  if (isRedirect && location !== null) return Response.json({ redirect: location });
+  if (isRedirect && location !== null) return uncached(Response.json({ redirect: location }));
   return result.response;
+}
+
+/** The JSON partial a `navigation = "server"` route answers an `X-Fast-Nav` request with. */
+export function navPartialReply(body: {
+  html: string;
+  head: Record<string, unknown>;
+  state: Record<string, unknown>;
+}): Response {
+  return uncached(Response.json(body));
 }

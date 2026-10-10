@@ -14,7 +14,7 @@ interface ThreadResponse {
 }
 
 export default function ThreadPage(params: { id?: string }) {
-  const id = Number.parseInt(params.id ?? url.params.id ?? "", 10);
+  const id = Number.parseInt(String(params.id ?? url.params.id ?? ""), 10);
   const riff = state<RiffView | null>(null);
   const replies = state<RiffView[]>([]);
   const kinds = state<ReactionKindView[]>([]);

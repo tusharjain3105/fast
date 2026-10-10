@@ -18,7 +18,8 @@ export default function LoaderPage({ data }: PageProps<typeof loader>): Node {
     <section>
       <h1 data-testid="loader-id">{`loader-${data.id}`}</h1>
       <p data-testid="loader-tab">{`tab-${data.tab}`}</p>
-      <p data-testid="loader-when">{String(data.when)}</p>
+      {/* The loader returns a Date; the page receives it as JSON delivers it, a string. */}
+      <p data-testid="loader-when">{data.when}</p>
       <button type="button" data-testid="bump" onClick={() => (bumps.value += 1)}>
         {compute(() => String(bumps.value))}
       </button>

@@ -51,6 +51,14 @@ export async function runUpgrade(
   }
 }
 
+/**
+ * Whether the middleware chain let a socket upgrade through: the hook accepted it
+ * and the chain answered 2xx, which a middleware wrapping next()'s response keeps.
+ */
+export function admitsUpgrade(response: Response, hookAccepted: boolean): boolean {
+  return hookAccepted && response.status >= 200 && response.status < 300;
+}
+
 export async function decodeIncoming(
   definition: AnySocket,
   raw: string | Buffer,

@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
   _reinitUrlStore,
   createUrlStore,
-  matchPattern,
+  matchPath,
   navigate,
   setActivePattern,
   url,
@@ -85,24 +85,29 @@ describe("Router Core — Fast.url", () => {
   });
 
   describe("Pattern Matching and params", () => {
-    it("matchPattern extracts simple named parameters", () => {
-      const params = matchPattern("/users/:id", "/users/123");
-      expect(params).toEqual({ id: "123" });
+    it("params decodes a percent-encoded segment as matchPath does", () => {
+      const { store: u } = createUrlStore("http://example.com/u/caf%C3%A9");
+      setActivePattern("/u/:id");
+      expect(u.params).toEqual({ id: "café" });
+      expect(u.params).toEqual(matchPath("/u/:id", "/u/caf%C3%A9") ?? {});
     });
 
-    it("matchPattern extracts multiple named parameters", () => {
-      const params = matchPattern("/users/:id/posts/:postId", "/users/42/posts/7");
-      expect(params).toEqual({ id: "42", postId: "7" });
+    it("params fills a catch-all as matchPath does", () => {
+      const { store: u } = createUrlStore("http://example.com/docs/a/b");
+      setActivePattern("/docs/*slug");
+      expect(u.params).toEqual({ slug: ["a", "b"] });
     });
 
-    it("matchPattern returns empty object on mismatch", () => {
-      const params = matchPattern("/users/:id", "/posts/123");
-      expect(params).toEqual({});
+    it("params matches a trailing slash as matchPath does", () => {
+      const { store: u } = createUrlStore("http://example.com/u/x/");
+      setActivePattern("/u/:id");
+      expect(u.params).toEqual({ id: "x" });
     });
 
-    it("matchPattern returns empty object on partial match", () => {
-      const params = matchPattern("/users/:id", "/users/123/extra");
-      expect(params).toEqual({});
+    it("params is empty on a mismatch", () => {
+      const { store: u } = createUrlStore("http://example.com/posts/123");
+      setActivePattern("/users/:id");
+      expect(u.params).toEqual({});
     });
 
     it("params computed property reacts to pathname and _activePattern changes", () => {

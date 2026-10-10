@@ -5,7 +5,7 @@ The url store, client-side navigation, route guards, and chunk prefetching.
 ## API
 
 ```ts
-import { url, navigate, matchPattern, redirect } from "@fast/core";
+import { url, navigate, matchPath, redirect } from "@fast/core";
 import { initRouter, navFetch } from "@fast/core/client";
 
 interface UrlStore {
@@ -16,11 +16,12 @@ interface UrlStore {
   readonly pathname: string;
   readonly hash: string;
   readonly query: Record<string, string>;
-  readonly params: Record<string, string>;
+  readonly params: RouteParams;              // same values as the page's params prop
 }
 
 function navigate(targetHref: string): void            // no-op on the server
-function matchPattern(pattern: string, pathname: string): Record<string, string>
+type RouteParams = Record<string, string | string[]>; // a catch-all is string[]
+function matchPath(pattern: string, pathname: string): RouteParams | null
 ```
 
 Guards:

@@ -37,6 +37,15 @@ test.describe("loader export", () => {
     await expect(page.getByTestId("loader-when")).toHaveText("2026-01-02T00:00:00.000Z");
   });
 
+  test("the loader JSON reply is never cached", async ({ request }) => {
+    const reply = await request.get("/loader/1", {
+      headers: { "X-Fast-Nav": "1", "X-Fast-Loader": "1" },
+    });
+    expect(reply.headers()["content-type"]).toContain("application/json");
+    expect(reply.headers()["cache-control"]).toBe("no-store");
+    expect(reply.headers()["vary"]).toBe("X-Fast-Nav, X-Fast-Loader");
+  });
+
   test("the first load uses the server's data and fetches nothing", async ({ page }) => {
     const calls = trackLoaderRequests(page);
     await page.goto("/loader/1");

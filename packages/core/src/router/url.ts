@@ -3,6 +3,7 @@ import { isSSR } from "../reactivity/env";
 import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
+import { matchPath, type RouteParams } from "./match-path";
 import { matchRoute } from "./routes";
 
 export interface UrlStore {
@@ -13,7 +14,7 @@ export interface UrlStore {
   readonly pathname: string;
   readonly hash: string;
   readonly query: Record<string, string>;
-  readonly params: Record<string, string>;
+  readonly params: RouteParams;
 }
 
 // Internal store for URL state, mutable by the router
@@ -85,7 +86,7 @@ export function createUrlStore(
   });
 
   const paramsNode = compute(() => {
-    return matchPattern(_activePattern.value, pathnameNode.value);
+    return paramsFor(_activePattern.value, pathnameNode.value);
   });
 
   // Attach popstate listener for browser back/forward buttons
@@ -132,7 +133,7 @@ export function createUrlStore(
     get params() {
       const scoped = scopedUrl();
       if (scoped === null) return paramsNode.value;
-      return matchPattern(scoped.pattern, new URL(scoped.href, "http://localhost").pathname);
+      return paramsFor(scoped.pattern, new URL(scoped.href, "http://localhost").pathname);
     },
   };
 
@@ -263,33 +264,8 @@ export function navigate(targetHref: string): void {
   });
 }
 
-/**
- * Matches a URL pathname against a parameterized route pattern (e.g., /users/:id).
- * Supports standard named parameters.
- */
-export function matchPattern(pattern: string, pathname: string): Record<string, string> {
+// The same matcher that fills the page's params prop, so the two never disagree.
+function paramsFor(pattern: string, pathname: string): RouteParams {
   if (!pattern) return {};
-
-  const paramNames: string[] = [];
-
-  // Convert /users/:id/posts/:postId into a RegExp
-  let regexPattern = pattern.replace(/:([a-zA-Z0-9_]+)/g, (_, paramName) => {
-    paramNames.push(paramName);
-    return "([^/]+)";
-  });
-
-  // Ensure exact matching
-  regexPattern = `^${regexPattern}$`;
-  const regex = new RegExp(regexPattern);
-  const match = pathname.match(regex);
-
-  if (!match) return {};
-
-  // Map capture groups to param names
-  const params: Record<string, string> = {};
-  for (let i = 0; i < paramNames.length; i++) {
-    params[paramNames[i]] = match[i + 1];
-  }
-
-  return params;
+  return matchPath(pattern, pathname) ?? {};
 }

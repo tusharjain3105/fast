@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { error } from "../../core/src/server/http-error";
-import { loaderReply, runLoader } from "../src/route-loader";
+import { loaderReply, navPartialReply, runLoader } from "../src/route-loader";
 
 const args = {
   url: new URL("http://localhost/items/7?tab=x"),
@@ -100,5 +100,26 @@ describe("loaderReply() - the X-Fast-Loader answer", () => {
   it("passes any other Response through", () => {
     const notFound = new Response("gone", { status: 404 });
     expect(loaderReply({ kind: "response", response: notFound })).toBe(notFound);
+  });
+});
+
+describe("loaderReply() and navPartialReply() - cache headers", () => {
+  function expectUncached(reply: Response): void {
+    expect(reply.headers.get("cache-control")).toBe("no-store");
+    expect(reply.headers.get("vary")).toBe("X-Fast-Nav, X-Fast-Loader");
+  }
+
+  it("marks data, error and redirect replies no-store and varied on the nav headers", () => {
+    expectUncached(loaderReply({ kind: "data", data: { a: 1 } }));
+    expectUncached(loaderReply({ kind: "error", error: error(404, "Gone") }));
+    expectUncached(
+      loaderReply({ kind: "response", response: Response.redirect("http://localhost/x", 302) }),
+    );
+  });
+
+  it("marks the server-nav partial no-store and varied on the nav headers", async () => {
+    const reply = navPartialReply({ html: "<p>hi</p>", head: {}, state: {} });
+    expectUncached(reply);
+    expect(await reply.json()).toEqual({ html: "<p>hi</p>", head: {}, state: {} });
   });
 });

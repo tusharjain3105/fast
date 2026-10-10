@@ -56,6 +56,21 @@ test.describe("socket export", () => {
     expect(JSON.parse(hello)).toEqual({ hello: "guarded" });
   });
 
+  test("a socket opens through a middleware that wraps the response from next()", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const hello = await page.evaluate(
+      () =>
+        new Promise<string>((resolve, reject) => {
+          const ws = new WebSocket(`ws://${location.host}/wrapped/live`);
+          ws.onmessage = (event) => resolve(String(event.data));
+          ws.onerror = () => reject(new Error("socket refused"));
+        }),
+    );
+    expect(JSON.parse(hello)).toEqual({ hello: "wrapped" });
+  });
+
   test("a socket whose open throws is closed with 1011 and the server keeps serving", async ({
     page,
     request,

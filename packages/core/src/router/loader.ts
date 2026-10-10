@@ -74,9 +74,56 @@ export async function fetchLoaderData(
   }
 }
 
-/** What a loader resolves to, minus a Response it may return instead of data. */
+// What JSON.stringify leaves out of an object and turns into null inside an array.
+type Unserialized = undefined | void | symbol | ((...args: never[]) => unknown);
+
+type Simplify<T> = { [K in keyof T]: T[K] };
+
+type DroppedKeys<T> = {
+  [K in keyof T]-?: [Exclude<T[K], Unserialized>] extends [never] ? K : never;
+}[keyof T];
+
+type MaybeAbsentKeys<T> = {
+  [K in keyof T]-?: undefined extends T[K] ? K : never;
+}[keyof T];
+
+type JsonifyObject<T> = Simplify<
+  {
+    [K in Exclude<keyof T, DroppedKeys<T> | MaybeAbsentKeys<T> | symbol>]: Jsonify<T[K]>;
+  } & {
+    [K in Exclude<MaybeAbsentKeys<T>, DroppedKeys<T> | symbol>]?: Jsonify<
+      Exclude<T[K], Unserialized>
+    >;
+  }
+>;
+
+type JsonifyOrNull<T> =
+  | Jsonify<Exclude<T, Unserialized>>
+  | ([Extract<T, Unserialized>] extends [never] ? never : null);
+
+/**
+ * The type a value has after a JSON round trip, which is how loader data reaches
+ * the page: a Date becomes a string, functions and undefined properties vanish.
+ */
+export type Jsonify<T> = 0 extends 1 & T
+  ? T
+  : unknown extends T
+    ? unknown
+    : T extends string | number | boolean | null
+      ? T
+      : T extends { toJSON(): infer J }
+        ? Jsonify<J>
+        : T extends Unserialized | bigint
+          ? never
+          : T extends readonly unknown[]
+            ? { [I in keyof T]: JsonifyOrNull<T[I]> }
+            : T extends object
+              ? JsonifyObject<T>
+              : never;
+
+/** What a loader's data is in the page: its resolved value as JSON delivers it, minus a Response. */
 export type LoaderData<L> = L extends (...args: never[]) => infer R
-  ? Exclude<Awaited<R>, Response>
+  ? JsonifyOrNull<Exclude<Awaited<R>, Response>>
   : undefined;
 
 export interface PageProps<L = undefined> {

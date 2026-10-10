@@ -152,3 +152,23 @@ describe("ambiguous filenames", () => {
     expect(routes).toHaveLength(1);
   });
 });
+
+describe("scanRoutes() - catch-all folders", () => {
+  it("rejects a file under a [...slug] folder, naming the file", async () => {
+    fixture();
+    write("docs/[...slug]/edit.tsx", PAGE);
+    const error = await scanRoutes(DIR).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toContain(join("docs", "[...slug]", "edit.tsx"));
+    expect(error?.message).toContain("*slug");
+  });
+
+  it("accepts the index file of a [...slug] folder", async () => {
+    fixture();
+    write("docs/[...slug]/index.tsx", PAGE);
+    const routes = await scanRoutes(DIR);
+    expect(routes.map((route) => route.path)).toEqual(["/docs/*slug"]);
+  });
+});

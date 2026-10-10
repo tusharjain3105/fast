@@ -30,4 +30,20 @@ describe("runWithServerUrl() - per-request url on the server", () => {
     expect(await read("one", 0)).toBe("one|one|/articles/one");
     expect(await read("two", 0)).toBe("two|two|/articles/two");
   });
+
+  it("SSR mode - decodes params and fills catch-alls as matchPath does", async () => {
+    _setSSR(true);
+    const decoded = await runWithServerUrl(
+      new Request("http://localhost/u/caf%C3%A9/"),
+      "/u/:id",
+      async () => url.params,
+    );
+    expect(decoded).toEqual({ id: "café" });
+    const rest = await runWithServerUrl(
+      new Request("http://localhost/docs/a/b"),
+      "/docs/*slug",
+      async () => url.params,
+    );
+    expect(rest).toEqual({ slug: ["a", "b"] });
+  });
 });

@@ -339,6 +339,18 @@ export function createRouteIndex(dir: string): RouteIndex {
     const prefix = routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1));
     let routePath = `${prefix}${converted ? `/${converted}` : ""}` || "/";
     let id = routeIdFor(dir, filePath);
+    const segments = routePath.split("/");
+    // matchPath ends at the catch-all, so anything after it would match every URL under it.
+    if (!exports.names.includes("path") && segments.slice(0, -1).some((s) => s.startsWith("*"))) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} would serve ${routePath}, but a catch-all must be the last segment. ` +
+            `Move the file out of the [...name] folder, or export const path for it.`,
+        ),
+      );
+      return;
+    }
     if (exports.names.includes("path")) {
       const override = exports.literals.path;
       if (override === undefined) {

@@ -316,7 +316,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
 
   function update(): void {
     const match = matchRoute(url.pathname);
-    const key = currentHrefKey();
+    const href = currentHrefKey();
+    // Only a loader reads the query on the client's behalf; any other page keeps its instance.
+    const key = match?.route.loader === true ? href : url.pathname;
 
     let nextComponent: AnyComponent | undefined;
     let isLayout = false;
@@ -341,7 +343,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const token = ++renderToken;
       setActivePattern(match.route.path);
       void applyServerNav(
-        key,
+        href,
         nextComponent as AnyComponent,
         match.params as RouteParams,
         token,
@@ -375,7 +377,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     if (match?.route.loader === true && !isSSR) {
       // The first render uses what the server rendered with, hydrating or not
       // (production mounts client-side over the same state).
-      const boot = takeBootLoaderData(key);
+      const boot = takeBootLoaderData(href);
       if (boot.found) {
         if (!isHydrating) clearContent();
         mount(nextComponent, pageProps(params, boot.data), true);
@@ -386,7 +388,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const guardedHardNavigate = (target: string): void => {
         if (token === renderToken) _hardNavigate(target);
       };
-      void fetchLoaderData(key, guardedHardNavigate).then((outcome) => {
+      void fetchLoaderData(href, guardedHardNavigate).then((outcome) => {
         if (!outcome.ok || token !== renderToken) return;
         clearContent();
         mount(page, pageProps(params, outcome.data), true);

@@ -42,10 +42,11 @@ import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
-import { loaderReply, runLoader } from "./route-loader";
+import { loaderReply, navPartialReply, runLoader } from "./route-loader";
 import { registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
+  admitsUpgrade,
   createServerSocket,
   decodeIncoming,
   guardSocket,
@@ -1204,8 +1205,7 @@ ${ERROR_OVERLAY_SCRIPT}`
             const accepted: { ok: boolean; data: unknown } = { ok: false, data: undefined };
             const proceed = new Response(null, { status: 204 });
             // The hook runs inside the middleware chain, so a middleware that
-            // refuses this URL refuses the socket. Only the hook's own response
-            // coming back unchanged lets the upgrade through.
+            // refuses this URL refuses the socket.
             const response = await withMiddleware(req, async () => {
               const outcome = await runSocketUpgrade(
                 definition,
@@ -1223,7 +1223,16 @@ ${ERROR_OVERLAY_SCRIPT}`
               accepted.data = outcome.data;
               return proceed;
             });
-            if (!Object.is(response, proceed) || !accepted.ok) return response;
+            if (!admitsUpgrade(response, accepted.ok)) {
+              if (isDev) {
+                console.warn(
+                  kleur.yellow(
+                    `[ws] ${url.pathname}: upgrade request answered ${response.status}, not upgraded`,
+                  ),
+                );
+              }
+              return response;
+            }
             const upgraded = server.upgrade(req, {
               data: { isUserWS: true, path: entry.path, file: socketFile, data: accepted.data },
             });
@@ -2077,7 +2086,7 @@ export default undefined;
                     const title =
                       typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
 
-                    return Response.json({
+                    return navPartialReply({
                       html: partialHtml,
                       head: title ? { title } : {},
                       state: navState,

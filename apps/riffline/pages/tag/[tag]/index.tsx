@@ -15,7 +15,7 @@ export const title = (params: { tag?: string }) => `#${params.tag ?? ""} - Riffl
  * module loads, so it would pin whichever tag happened to be visited first.
  */
 export default function TagPage(params: { tag?: string }) {
-  const tag = (params.tag ?? url.params.tag ?? "").toLowerCase();
+  const tag = String(params.tag ?? url.params.tag ?? "").toLowerCase();
   const following = state(false);
   const error = state<string | null>(null);
 

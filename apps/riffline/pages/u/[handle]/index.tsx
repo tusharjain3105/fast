@@ -17,7 +17,7 @@ interface ProfileRiffs {
 }
 
 export default function ProfilePage(params: { handle?: string }) {
-  const handle = (params.handle ?? url.params.handle ?? "").toLowerCase();
+  const handle = String(params.handle ?? url.params.handle ?? "").toLowerCase();
   const follow = state<FollowState>({ following: false, counts: { followers: 0, following: 0 } });
   const displayName = state(handle);
   const authorId = state<number | undefined>(undefined);

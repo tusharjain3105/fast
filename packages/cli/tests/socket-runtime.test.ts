@@ -4,6 +4,7 @@ import { error } from "../../core/src/server/http-error";
 import { defineSocket, type SocketDefinition } from "../../core/src/socket/define";
 import type { StandardSchemaV1 } from "../../core/src/socket/standard-schema";
 import {
+  admitsUpgrade,
   createServerSocket,
   decodeIncoming,
   encodeOutgoing,
@@ -237,5 +238,26 @@ describe("guardSocket() - a throwing callback drops the connection", () => {
       (e) => seen.push(e),
     );
     expect(seen).toHaveLength(1);
+  });
+});
+
+describe("admitsUpgrade() - the middleware chain's answer to a socket upgrade", () => {
+  it("admits the proceed response itself", () => {
+    expect(admitsUpgrade(new Response(null, { status: 204 }), true)).toBe(true);
+  });
+
+  it("admits a wrapper a middleware built from next()", () => {
+    const proceed = new Response(null, { status: 204 });
+    const wrapped = new Response(proceed.body, proceed);
+    wrapped.headers.set("X-Wrapped", "1");
+    expect(admitsUpgrade(wrapped, true)).toBe(true);
+  });
+
+  it("refuses when a middleware answered with a non-2xx response", () => {
+    expect(admitsUpgrade(new Response("Forbidden", { status: 403 }), true)).toBe(false);
+  });
+
+  it("refuses when the chain never reached the upgrade hook", () => {
+    expect(admitsUpgrade(new Response("ok", { status: 200 }), false)).toBe(false);
   });
 });

@@ -6,6 +6,8 @@ test.describe("server-driven navigation (nav-fetch)", () => {
     const res = await request.get("/server-nav", { headers: { "X-Fast-Nav": "1" } });
     expect(res.status()).toBe(200);
     expect(res.headers()["content-type"]).toContain("application/json");
+    expect(res.headers()["cache-control"]).toBe("no-store");
+    expect(res.headers()["vary"]).toBe("X-Fast-Nav, X-Fast-Loader");
     const body = await res.json();
     // Page HTML only (no <html>/<body> document shell, no layout <nav>).
     expect(body.html).toContain('data-testid="server-nav-heading"');

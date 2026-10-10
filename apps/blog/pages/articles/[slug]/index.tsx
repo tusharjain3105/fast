@@ -39,7 +39,7 @@ function loadArticle(
 
 // Module-level + exported so the SSR pipeline awaits its _ssrPromise. Reads the slug
 // from url.params (populated by the server before this module evaluates).
-export const articleQuery = query(() => loadArticle(url.params?.slug ?? ""));
+export const articleQuery = query(() => loadArticle(String(url.params?.slug ?? "")));
 
 export default function ArticlePage({ slug }: { slug: string }) {
   const q = articleQuery;
