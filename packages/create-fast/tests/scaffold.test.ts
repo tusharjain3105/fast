@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -729,6 +730,75 @@ describe("create-fast — outside the repo it installs from a local release", ()
     // Only the scaffolder notice: the templates notice depends on .synced-version,
     // which lags on purpose between a release and the next sync.
     expect(result.output).not.toContain("is behind");
+  });
+});
+
+// This suite runs from the pre-commit hook, which exports GIT_DIR and friends. The
+// test's own git calls must drop them too, or they would act on the real repo.
+const HOOK_GIT_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+];
+function cleanGitEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const name of HOOK_GIT_VARS) delete env[name];
+  return env;
+}
+function git(cwd: string, ...args: string[]): string {
+  const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    cwd,
+    env: cleanGitEnv(),
+  });
+  if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
+  return proc.stdout.toString().trim();
+}
+
+describe("create-fast — --git ignores a git hook's environment", () => {
+  let dir: string;
+  let outer: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-git-"));
+    outer = mkdtempSync(join(tmpdir(), "create-fast-outer-repo-"));
+    git(outer, "init", "-q");
+    git(outer, "commit", "-q", "--allow-empty", "-m", "outer");
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outer, { recursive: true, force: true });
+  });
+
+  it("inits the new app's own repo and leaves the hook's repo untouched", async () => {
+    const outerGit = join(outer, ".git");
+    const headBefore = git(outer, "rev-parse", "HEAD");
+    const configBefore = readFileSync(join(outerGit, "config"), "utf8");
+
+    const args = ["--no-tailwind", "--no-db", "--no-auth", "--git", "--no-install"];
+    const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...args], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...cleanGitEnv(),
+        FAST_HOME: FIXTURE_HOME,
+        GIT_DIR: outerGit,
+        GIT_INDEX_FILE: join(outerGit, "index"),
+      },
+    });
+    expect(await proc.exited).toBe(0);
+
+    expect(git(outer, "config", "core.bare")).toBe("false");
+    expect(readFileSync(join(outerGit, "config"), "utf8")).toBe(configBefore);
+    expect(git(outer, "rev-parse", "HEAD")).toBe(headBefore);
+    expect(git(outer, "rev-list", "--count", "HEAD")).toBe("1");
+    expect(existsSync(join(dir, "app", ".git", "HEAD"))).toBe(true);
+    expect(git(join(dir, "app"), "rev-parse", "--show-toplevel")).toBe(
+      realpathSync(join(dir, "app")),
+    );
   });
 });
 
