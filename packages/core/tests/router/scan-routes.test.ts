@@ -163,13 +163,13 @@ describe("scanRoutes - filename equivalence", () => {
     rmSync(EQUIV, { recursive: true, force: true });
   });
 
-  it("skips ws.ts, which the websocket scanner owns", async () => {
+  it("treats a socket export as a route, whatever the file is called", async () => {
     rmSync(EQUIV, { recursive: true, force: true });
-    w("chat/ws.ts", `export const open = () => {};`);
-    w("chat/page.tsx", PAGE);
+    w("chat.ts", `export const socket = {};`);
     const routes = await scanRoutes(EQUIV);
-    expect(routes.map((r) => r.path)).toEqual(["/chat"]);
-    expect(routes[0]?.methods ?? {}).toEqual({});
+    expect(routes.map((r) => [r.path, r.socketFile?.endsWith("chat.ts")])).toEqual([
+      ["/chat", true],
+    ]);
     rmSync(EQUIV, { recursive: true, force: true });
   });
 });

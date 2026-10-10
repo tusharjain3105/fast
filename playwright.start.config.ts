@@ -1,0 +1,32 @@
+import { defineConfig } from "@playwright/test";
+
+import { linkFixturePackages } from "./tests/e2e/link-fixture-packages";
+
+linkFixturePackages(__dirname);
+
+const PORT = 3101;
+
+/**
+ * The framework fixture under `fast build` + `fast start`: the socket and
+ * loader paths must behave the same on a built server as under `fast dev`.
+ */
+export default defineConfig({
+  testDir: "./tests/e2e",
+  testMatch: ["socket.spec.ts"],
+  timeout: 30_000,
+  retries: 1,
+  workers: 1,
+  use: { baseURL: `http://localhost:${PORT}`, headless: true },
+  webServer: {
+    // Run from the app, as riffline's production config does: `fast build <dir>`
+    // from another cwd lays the client bundle out relative to that cwd, so
+    // /.fast/dist/client-entry.js 404s on start.
+    cwd: "tests/e2e/fixture-app",
+    command:
+      "bun ../../../packages/cli/src/index.ts build && " +
+      `bun ../../../packages/cli/src/index.ts start --port ${PORT}`,
+    port: PORT,
+    timeout: 120_000,
+    reuseExistingServer: false,
+  },
+});

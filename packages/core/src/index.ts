@@ -124,3 +124,20 @@ export type { FastServerContext } from "./ssr/render";
 export { registerSSRRoute, renderToString, server, ssrFetch } from "./ssr/render";
 export type { StaticBuildOptions, StaticBuildResult } from "./ssr/static";
 export { buildStaticPages, renderStaticPage } from "./ssr/static";
+export { error, type HttpError, isHttpError } from "./server/http-error";
+export {
+  socket,
+  type SocketClient,
+  type SocketOptions,
+  type SocketPath,
+  type SocketStatus,
+  socketUrl,
+} from "./socket/client";
+export {
+  defineSocket,
+  type ServerSocket,
+  type SocketDefinition,
+  type UpgradeContext,
+} from "./socket/define";
+export { publish } from "./socket/publish";
+export type { StandardIssue, StandardResult, StandardSchemaV1 } from "./socket/standard-schema";

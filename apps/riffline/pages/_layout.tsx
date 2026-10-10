@@ -1,6 +1,5 @@
 import "./global.css";
-import { compute, Show, state } from "@fast/core";
-import { channel } from "@fast/core/client";
+import { compute, Show, socket, state } from "@fast/core";
 
 import { post } from "./_ui/api";
 import { refreshViewer, viewer } from "./_ui/session";
@@ -44,14 +43,14 @@ export default function RootLayout({ children }: { children?: Node }) {
     applyTheme(theme.value);
     void refreshViewer();
 
-    // Presence, over the socket at pages/live/ws.ts. This is the traffic that
-    // genuinely needs two directions; everything server-to-client goes over SSE.
-    const socket = channel<{
-      send: { "typing:start": { handle: string }; "typing:stop": { handle: string } };
-      receive: { "presence:count": { viewers: number } };
-    }>("/live");
-    socket.on("presence:count", (payload) => {
-      viewers.value = payload.viewers;
+    // Presence, over the socket exported by pages/live.ts. Everything
+    // server-to-client that is not per-connection goes over SSE.
+    const live = socket("/live");
+    live.last.subscribe((frame) => {
+      const message = frame as { event?: string; data?: { viewers?: number } } | undefined;
+      if (message?.event === "presence:count" && typeof message.data?.viewers === "number") {
+        viewers.value = message.data.viewers;
+      }
     });
   }
 

@@ -4,9 +4,14 @@ import type { Elysia } from "elysia";
 
 import { matchPath, type RouteParams } from "../router/match-path";
 import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
-import type { WebSocketRoute } from "../router/scanner";
 import { getRequestType } from "../server/request-type";
 import { invokeRouteHandler } from "./handler";
+
+/** A legacy socket module path for the Elysia adapter, which keeps the old open/message/close shape. */
+export interface WebSocketRoute {
+  path: string;
+  filePath: string;
+}
 
 // The Elysia context shape we read from. Kept minimal — Elysia's full context
 // type is large and version-specific.

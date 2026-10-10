@@ -46,3 +46,12 @@ export type { EmitFunction, EmitOptions, SseContext, SseHandler } from "./sse";
 export { sse } from "./sse";
 export type { FastServerContext } from "./ssr/render";
 export { registerSSRRoute, renderToString, server, ssrFetch } from "./ssr/render";
+export { error, type HttpError, isHttpError } from "./server/http-error";
+export {
+  defineSocket,
+  type ServerSocket,
+  type SocketDefinition,
+  type UpgradeContext,
+} from "./socket/define";
+export { publish } from "./socket/publish";
+export type { StandardSchemaV1 } from "./socket/standard-schema";

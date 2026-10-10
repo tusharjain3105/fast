@@ -17,6 +17,7 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { matchPath } from "../../core/src/router/match-path";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
+import { _setPublisher } from "../../core/src/socket/publish";
 import {
   auditClientBundle,
   collectAuditInput,
@@ -40,8 +41,15 @@ import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./release
 import { resolveSourceFile } from "./resolve-source";
 import { registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
+import {
+  createServerSocket,
+  decodeIncoming,
+  readSocketDefinition,
+  runUpgrade as runSocketUpgrade,
+  type UserSocketData,
+} from "./socket-runtime";
 import { runUpgrade } from "./upgrade";
-import { augmentWs as augmentWsImpl, safeInvoke } from "./ws-augment";
+import { safeInvoke } from "./ws-augment";
 
 // Imported by name from the entrypoint that `fast build --compile` generates, as
 // a string, further down this file. A search for callers finds none because the
@@ -630,7 +638,7 @@ export default function Page() {
     }
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { createRouteIndex, scanWebSockets } = await import("../../core/src/router/scanner");
+    const { createRouteIndex } = await import("../../core/src/router/scanner");
     const { renderForMode } = await import("./render-modes");
     const { _clearISRCache } = await import("../../core/src/ssr/isr");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
@@ -713,86 +721,18 @@ export default function Page() {
             serverNav: (r as { navigation?: string }).navigation === "server",
           }))
       : pageRoutesFrom(routeIndex?.entries() ?? []);
-    // Sockets come from the same place routes do. This used to be
-    // `isDev ? scan : []`, so a built app had no websocket table at all and
-    // every upgrade 404'd.
-    const wsRoutes: { path: string; filePath: string }[] = isDev
-      ? scanWebSockets(pagesDir)
-      : (
-          (manifest as unknown as { sockets?: { path: string; file: string }[] } | null)?.sockets ??
-          []
-        ).map((socket) => ({ path: socket.path, filePath: socket.file }));
-
-    /**
-     * How to reach a socket module.
-     *
-     * In dev the path on disk is enough. In a built server the handler is
-     * inside the bundle, reachable only through the manifest's static-import
-     * closure, so the socket's path is the key and the loader does the rest.
-     */
-    const socketLoaders = new Map<string, () => Promise<Record<string, unknown>>>();
-    if (isDev) {
-      for (const route of wsRoutes) {
-        socketLoaders.set(
-          route.path,
-          async () => (await import(route.filePath)) as Record<string, unknown>,
-        );
-      }
-    } else {
-      const sockets =
-        (manifest as unknown as { sockets?: { path: string; load: () => unknown }[] } | null)
-          ?.sockets ?? [];
-      for (const socket of sockets) {
-        socketLoaders.set(
-          socket.path,
-          async () => (await socket.load()) as Record<string, unknown>,
-        );
-      }
-    }
-
     // ---- Live Reload via WebSocket ----
     const HMR_PATH = "/__fast_hmr";
 
     // Discriminated union for all WebSocket connection flavours.
     // Used as the generic data type for Bun.serve<WsData>() so that
     // ws.data is always well-typed instead of `never`.
-    type WsData =
-      | { isHMR: true }
-      | { isReactivity: true }
-      | {
-          isUserWS: true;
-          filePath: string;
-          path: string;
-          _pingInterval?: ReturnType<typeof setInterval>;
-          _updatePong?: () => void;
-        };
+    type WsData = { isHMR: true } | { isReactivity: true } | UserSocketData;
 
-    /**
-     * The lifecycle exports a `ws.ts` module may provide.
-     *
-     * Named rather than left as `any`: the previous `await import(path)` typed
-     * these as any, which is why nothing objected when the module was resolved
-     * a way that could not work in production.
-     */
-    interface SocketModule {
-      open?: (ctx: { ws: unknown; data: unknown }) => unknown;
-      message?: (ctx: { ws: unknown; data: unknown }) => unknown;
-      close?: (ctx: { ws: unknown; code: number; reason: string }) => unknown;
-    }
-
-    /**
-     * Resolves a socket's handler module.
-     *
-     * Keyed on the route path rather than a file path: in a built server the
-     * handler lives inside the bundle and there is no file to import.
-     */
-    async function loadSocketHandler(
-      data: Extract<WsData, { isUserWS: true }>,
-    ): Promise<SocketModule> {
-      const load = socketLoaders.get(data.path);
-      if (load !== undefined) return (await load()) as SocketModule;
-      // Dev fallback for a socket added since boot.
-      return (await import(data.filePath)) as SocketModule;
+    async function socketDefinitionFor(
+      file: string,
+    ): Promise<ReturnType<typeof readSocketDefinition>> {
+      return readSocketDefinition(await loadRouteModule(file), file);
     }
 
     const wsClients = new Set<import("bun").ServerWebSocket<WsData>>();
@@ -1092,6 +1032,11 @@ ${ERROR_OVERLAY_SCRIPT}`
               }),
             );
 
+            const wsRoutes = (routeIndex?.entries() ?? []).flatMap((entry) =>
+              entry.socketFile === undefined
+                ? []
+                : [{ path: entry.path, filePath: entry.socketFile }],
+            );
             return collectRoutes({ pages, apiHandlers, wsRoutes, wsConnectionCounts, pageMeta });
           }
         : undefined,
@@ -1234,22 +1179,39 @@ ${ERROR_OVERLAY_SCRIPT}`
         const studioRes = studioHandler(req);
         if (studioRes) return studioRes;
 
-        // Check if it's a scanned WebSocket route. Only claim the request when
-        // it is actually an upgrade: a page and a socket may share a path
-        // (pages/chat/page.tsx + pages/chat/ws.ts both serve /chat), and a
-        // plain GET must still render the page rather than 400 on a failed
-        // upgrade.
-        const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
-        const wsRoute = isUpgrade ? wsRoutes.find((r) => r.path === url.pathname) : undefined;
-        if (wsRoute) {
-          const ok = server.upgrade(req, {
-            data: {
-              filePath: wsRoute.filePath,
-              path: wsRoute.path,
-              isUserWS: true,
-            },
-          });
-          return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+        // A socket shares its URL with the page and the handlers, so only a real
+        // upgrade request is claimed; a plain GET still renders the page.
+        if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+          const table = await routeTableFor();
+          const entry = table.find(
+            (e) => e.socketFile !== undefined && matchPath(e.path, url.pathname) !== null,
+          );
+          const socketFile = entry?.socketFile;
+          if (entry !== undefined && socketFile !== undefined) {
+            const params = matchPath(entry.path, url.pathname) ?? {};
+            const definition = await socketDefinitionFor(socketFile);
+            const accepted: { ok: boolean; data: unknown } = { ok: false, data: undefined };
+            const proceed = new Response(null, { status: 204 });
+            // The hook runs inside the middleware chain, so a middleware that
+            // refuses this URL refuses the socket. Only the hook's own response
+            // coming back unchanged lets the upgrade through.
+            const response = await withMiddleware(req, async () => {
+              const outcome = await runSocketUpgrade(
+                definition,
+                { request: req, params, query: Object.fromEntries(url.searchParams), locals: {} },
+                (error) => console.error(kleur.red(`[ws] upgrade for ${entry.path} threw:`), error),
+              );
+              if (!outcome.ok) return outcome.response;
+              accepted.ok = true;
+              accepted.data = outcome.data;
+              return proceed;
+            });
+            if (!Object.is(response, proceed) || !accepted.ok) return response;
+            const upgraded = server.upgrade(req, {
+              data: { isUserWS: true, path: entry.path, file: socketFile, data: accepted.data },
+            });
+            return upgraded ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+          }
         }
 
         // Every server function a browser can reach arrives here. One path for
@@ -1498,11 +1460,7 @@ ${ERROR_OVERLAY_SCRIPT}`
          */
         async function routeTableFor(): Promise<import("./route-table").RouteEntry[]> {
           if (routeIndex !== null) {
-            const sockets = scanWebSockets(pagesDir).map((s) => ({
-              path: s.path,
-              file: s.filePath,
-            }));
-            return tableFromEntries(routeIndex.entries(), sockets).routes;
+            return tableFromEntries(routeIndex.entries()).routes;
           }
           const loaded = manifest as unknown as import("./route-table").RouteManifest | null;
           if (loaded?.routes === undefined) return [];
@@ -2390,70 +2348,63 @@ ${prodCssLinks}    <style>
       },
       websocket: {
         async open(ws) {
-          // Narrow via discriminant key — `isHMR` branch
           if ("isHMR" in ws.data) {
             wsClients.add(ws);
             return;
           }
-          // `isUserWS` branch
-          if ("isUserWS" in ws.data) {
-            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
-            const handler = await loadSocketHandler(userWs.data);
+          if (!("isUserWS" in ws.data)) return;
+          wsClients.add(ws);
+          const userWs = ws as import("bun").ServerWebSocket<UserSocketData>;
 
-            // Heartbeat implementation (consistent with Elysia adapter)
-            const interval = 30000;
-            const timeout = 5000;
-            let lastPong = Date.now();
-
-            const pingInterval = setInterval(() => {
-              if (Date.now() - lastPong > interval + timeout) {
-                userWs.close(1001, "Heartbeat timeout");
-                clearInterval(pingInterval);
-                return;
-              }
-              userWs.ping();
-            }, interval);
-
-            userWs.data._pingInterval = pingInterval;
-            userWs.data._updatePong = () => {
-              lastPong = Date.now();
-            };
-
-            const onOpen = handler.open;
-            if (onOpen !== undefined) {
-              await safeInvoke("open", () =>
-                onOpen({
-                  ws: augmentWs(userWs),
-                  data: userWs.data,
-                }),
-              );
+          // Heartbeat: a silent peer behind a proxy is dropped rather than kept forever.
+          const interval = 30000;
+          const timeout = 5000;
+          let lastPong = Date.now();
+          const pingInterval = setInterval(() => {
+            if (Date.now() - lastPong > interval + timeout) {
+              userWs.close(1001, "Heartbeat timeout");
+              clearInterval(pingInterval);
+              return;
             }
-          }
+            userWs.ping();
+          }, interval);
+          userWs.data._pingInterval = pingInterval;
+          userWs.data._updatePong = () => {
+            lastPong = Date.now();
+          };
+
+          // Loading the module sits inside the guard too: a socket file that fails
+          // to import, or no longer exports socket, is logged and the server stays up.
+          await safeInvoke("open", async () => {
+            const definition = await socketDefinitionFor(userWs.data.file);
+            await definition.open?.(serverSocketFor(userWs, definition));
+          });
         },
-        async message(ws, data) {
+        async message(ws, raw) {
           if ("isReactivity" in ws.data) {
-            if (reactivityHub && typeof data === "string") {
+            if (reactivityHub && typeof raw === "string") {
               try {
-                reactivityHub.ingest(JSON.parse(data));
+                reactivityHub.ingest(JSON.parse(raw));
               } catch {
-                /* malformed bridge message — ignore */
+                /* malformed bridge message, ignore */
               }
             }
             return;
           }
-          if ("isUserWS" in ws.data) {
-            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
-            const handler = await loadSocketHandler(userWs.data);
-            const onMessage = handler.message;
-            if (onMessage !== undefined) {
-              await safeInvoke("message", () =>
-                onMessage({
-                  ws: augmentWs(userWs),
-                  data,
-                }),
-              );
+          if (!("isUserWS" in ws.data)) return;
+          const userWs = ws as import("bun").ServerWebSocket<UserSocketData>;
+          // A receive schema can throw as well as fail, so decoding is guarded too.
+          await safeInvoke("message", async () => {
+            const definition = await socketDefinitionFor(userWs.data.file);
+            const onMessage = definition.message;
+            if (onMessage === undefined) return;
+            const incoming = await decodeIncoming(definition, raw);
+            if (!incoming.ok) {
+              userWs.send(JSON.stringify({ error: "invalid message", issues: incoming.issues }));
+              return;
             }
-          }
+            await onMessage(serverSocketFor(userWs, definition), incoming.value);
+          });
         },
         async close(ws, code, reason) {
           if ("isHMR" in ws.data) {
@@ -2461,48 +2412,34 @@ ${prodCssLinks}    <style>
             return;
           }
           if ("isReactivity" in ws.data) {
-            // App page navigated away/reloaded — drop the stale graph.
             reactivityHub?.clear();
             return;
           }
-          if ("isUserWS" in ws.data) {
-            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
-            if (userWs.data._pingInterval) clearInterval(userWs.data._pingInterval);
-
-            const handler = await loadSocketHandler(userWs.data);
-            const onClose = handler.close;
-            if (onClose !== undefined) {
-              await safeInvoke("close", () =>
-                onClose({
-                  ws: augmentWs(userWs),
-                  code,
-                  reason,
-                }),
-              );
-            }
-          }
+          wsClients.delete(ws);
+          const userWs = ws as import("bun").ServerWebSocket<UserSocketData>;
+          if (userWs.data._pingInterval) clearInterval(userWs.data._pingInterval);
+          await safeInvoke("close", async () => {
+            const definition = await socketDefinitionFor(userWs.data.file);
+            await definition.close?.(serverSocketFor(userWs, definition), code, reason);
+          });
         },
         async pong(ws) {
-          if ("isUserWS" in ws.data) {
-            const userWs = ws as import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>;
-            if (userWs.data._updatePong) {
-              userWs.data._updatePong();
-            }
-          }
+          if ("isUserWS" in ws.data) ws.data._updatePong?.();
         },
       },
     });
 
-    /**
-     * Augments the Bun WS object with pub-sub helpers.
-     *
-     * See ./ws-augment.ts: this must not be an object spread, which drops every
-     * prototype method (send, close, ping) and leaves handlers with helpers and
-     * nothing else.
-     */
-    function augmentWs(ws: import("bun").ServerWebSocket<Extract<WsData, { isUserWS: true }>>) {
-      return augmentWsImpl(ws, server);
+    function serverSocketFor(
+      ws: import("bun").ServerWebSocket<UserSocketData>,
+      definition: ReturnType<typeof readSocketDefinition>,
+    ): ReturnType<typeof createServerSocket> {
+      return createServerSocket(ws, (topic, frame) => server.publish(topic, frame), definition);
     }
+
+    // publish() from any handler, loader or rpc reaches this server's sockets.
+    _setPublisher((topic, frame) => {
+      server.publish(topic, frame);
+    });
 
     console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
     if (isDev) {
@@ -2733,12 +2670,6 @@ if (root) {
       );
     });
 
-    const manifestSocketEntries = routeManifest.sockets.map(
-      (socket) =>
-        `{ path: ${JSON.stringify(socket.path)}, file: ${JSON.stringify(socket.file)}, ` +
-        `load: () => ${idFor(socket.file)} }`,
-    );
-
     // Middleware rides in the manifest for the same reason routes do: a built
     // server without a source tree would otherwise find none and serve every
     // protected path unguarded.
@@ -2763,10 +2694,6 @@ export const version = ${routeManifest.version};
 
 export const routes = [
   ${manifestRouteEntries.join(",\n  ")}
-];
-
-export const sockets = [
-  ${manifestSocketEntries.join(",\n  ")}
 ];
 
 export const middleware = [

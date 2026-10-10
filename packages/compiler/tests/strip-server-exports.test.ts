@@ -30,6 +30,12 @@ describe("stripServerExports - declaration forms", () => {
     expect(out).toContain("function Page()");
   });
 
+  it("removes export const socket", () => {
+    const out = strip(`export const socket = defineSocket({ open() {} });\n${PAGE}`);
+    expect(out).not.toContain("defineSocket({");
+    expect(out).toContain("function Page()");
+  });
+
   it("removes export function GET", () => {
     const out = strip(`export function GET() { return 1; }\n${PAGE}`);
     expect(out).not.toContain("GET");

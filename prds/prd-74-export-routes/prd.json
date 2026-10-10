@@ -25,7 +25,7 @@
       "Step 1: Write tests for a socket on a route file, a page plus methods plus socket on one URL, and upgrade refusal",
       "Step 2: Implement it, delete the ws.ts scanner, migrate riffline's live socket"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

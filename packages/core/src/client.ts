@@ -22,6 +22,7 @@ export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
 export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
+export { socket, type SocketClient, type SocketStatus } from "./socket/client";
 export { compute } from "./reactivity/compute";
 export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
 export { live } from "./reactivity/live";

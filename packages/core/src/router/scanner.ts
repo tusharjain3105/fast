@@ -22,51 +22,6 @@ export interface ScannedRoute extends RouteConfig {
   filePath: string;
 }
 
-export interface WebSocketRoute {
-  path: string;
-  filePath: string;
-}
-
-/**
- * Scans for ws.ts files under the pages/ directory.
- * Returns a list of WebSocketRoute objects.
- * pages/chat/ws.ts -> /ws/chat
- * pages/ws.ts -> /ws
- */
-export function scanWebSockets(dir: string): WebSocketRoute[] {
-  const wsRoutes: WebSocketRoute[] = [];
-
-  function walk(currentDir: string, routePrefix = "") {
-    let files: string[] = [];
-    try {
-      files = fs.readdirSync(currentDir) as string[];
-    } catch {
-      return;
-    }
-
-    for (const file of files) {
-      const fullPath = join(currentDir, file);
-      const stat = fs.statSync(fullPath);
-
-      if (stat.isDirectory()) {
-        walk(fullPath, `${routePrefix}/${convertSegment(file)}`);
-      } else if (file === "ws.ts" || file === "ws.js") {
-        // The `ws` filename contributes no segment, matching the route.ts rule
-        // documented below. This used to hardcode a "/ws" prefix and append the
-        // directory on top, so pages/ws/ws.ts served the doubled "/ws/ws" and
-        // pages/chat/ws.ts served "/ws/chat" instead of "/chat".
-        wsRoutes.push({
-          path: routePrefix === "" ? "/" : routePrefix,
-          filePath: fullPath,
-        });
-      }
-    }
-  }
-
-  walk(dir);
-  return wsRoutes;
-}
-
 /**
  * Every method handler under `dir`, imported. Kept for the Elysia adapter, which
  * registers handlers up front; the Fast server imports a handler only when a
@@ -309,7 +264,7 @@ export function createRouteIndex(dir: string): RouteIndex {
 
   function readOne(filePath: string): void {
     const name = filePath.slice(filePath.lastIndexOf(sep) + 1);
-    if (name.startsWith("_") || name === "ws.ts" || name === "ws.js" || !isRouteFile(name)) return;
+    if (name.startsWith("_") || !isRouteFile(name)) return;
     if (isServerModuleName(name)) {
       broken.set(
         filePath,

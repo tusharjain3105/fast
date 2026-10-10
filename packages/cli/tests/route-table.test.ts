@@ -30,7 +30,7 @@ beforeAll(() => {
   write("pages/hashtags.tsx", `${PAGE}\nexport const GET = () => 1;`);
   write("pages/classic/page.tsx", PAGE);
   write("pages/classic/route.ts", `export const DELETE = () => 1;`);
-  write("pages/live/ws.ts", `export const open = () => {};`);
+  write("pages/live.ts", "export const socket = {};");
   write("pages/side.tsx", `globalThis.__routeTableImported = true;\n${PAGE}`);
 });
 
@@ -51,6 +51,7 @@ describe("fromScan - static table", () => {
       { path: "/classic", hasPage: true, methods: ["DELETE"] },
       { path: "/explore", hasPage: true, methods: [] },
       { path: "/hashtags", hasPage: true, methods: ["GET"] },
+      { path: "/live", hasPage: false, methods: [] },
       { path: "/side", hasPage: true, methods: [] },
     ]);
   });
@@ -66,9 +67,9 @@ describe("fromScan - static table", () => {
     expect(classic?.file).toContain(join("classic", "page.tsx"));
   });
 
-  it("finds websocket routes", async () => {
-    const table = await fromScan(join(DIR, "pages"));
-    expect(table.sockets.map((s) => s.path)).toEqual(["/live"]);
+  it("finds socket exports as routes", async () => {
+    const live = (await fromScan(join(DIR, "pages"))).routes.find((r) => r.path === "/live");
+    expect(live?.socketFile).toContain("live.ts");
   });
 });
 
@@ -78,10 +79,11 @@ describe("fromManifest - same table, no imports", () => {
     expect(shape(fromManifest(manifestFor(scanned, DIR)))).toEqual(shape(scanned));
   });
 
-  it("carries the same websocket routes", async () => {
-    const scanned = await fromScan(join(DIR, "pages"));
-    const loaded = fromManifest(manifestFor(scanned, DIR));
-    expect(loaded.sockets.map((s) => s.path)).toEqual(scanned.sockets.map((s) => s.path));
+  it("carries socket files", async () => {
+    const loaded = fromManifest(manifestFor(await fromScan(join(DIR, "pages")), DIR));
+    expect(loaded.routes.find((r) => r.path === "/live")?.socketFile).toBe(
+      join("pages", "live.ts"),
+    );
   });
 
   it("keeps project-relative identities", async () => {
@@ -123,10 +125,7 @@ describe("loadExport - import on demand", () => {
 describe("manifestFor - portable manifest", () => {
   it("writes every path relative to the project root", async () => {
     const manifest = manifestFor(await fromScan(join(DIR, "pages")), DIR);
-    const files = [
-      ...manifest.routes.flatMap((r) => [...r.files, ...Object.values(r.methods)]),
-      ...manifest.sockets.map((s) => s.file),
-    ];
+    const files = [...manifest.routes.flatMap((r) => [...r.files, ...Object.values(r.methods)])];
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       expect(file.startsWith("/")).toBe(false);
@@ -152,7 +151,7 @@ describe("manifestFor - portable manifest", () => {
 });
 
 describe("manifest validation - refusals", () => {
-  const base = { version: 2, routes: [], sockets: [] };
+  const base = { version: 2, routes: [] };
 
   it("refuses a manifest version it does not know, naming the version", () => {
     expect(() => fromManifest({ ...base, version: 99 } as never)).toThrow(/99[\s\S]*[Rr]ebuild/);
@@ -178,11 +177,6 @@ describe("manifest validation - refusals", () => {
     };
     expect(() => fromManifest(manifest as never)).toThrow(/\/x[\s\S]*relative/);
   });
-
-  it("refuses an absolute socket path", () => {
-    const manifest = { ...base, sockets: [{ path: "/live", file: "/Users/someone/ws.ts" }] };
-    expect(() => fromManifest(manifest as never)).toThrow(/\/live/);
-  });
 });
 
 describe("manifest completeness - build-time check", () => {
@@ -193,11 +187,12 @@ describe("manifest completeness - build-time check", () => {
     expect(missingFromManifest(table, manifest)).toEqual(["/api/riffs"]);
   });
 
-  it("reports a dropped websocket route", async () => {
+  it("reports a dropped socket", async () => {
     const table = await fromScan(join(DIR, "pages"));
     const manifest = manifestFor(table, DIR);
-    manifest.sockets = [];
-    expect(missingFromManifest(table, manifest)).toEqual(["/live (websocket)"]);
+    const live = manifest.routes.find((r) => r.path === "/live");
+    if (live !== undefined) delete live.socketFile;
+    expect(missingFromManifest(table, manifest)).toEqual(["/live (socket)"]);
   });
 
   it("reports a route whose methods were dropped", async () => {

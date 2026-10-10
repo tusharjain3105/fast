@@ -1221,8 +1221,17 @@ export function transform(
 // then costs a stubbed module rather than a leaked driver.
 // ---------------------------------------------------------------------------
 
-/** The seven method names a route module may export. Uppercase by convention. */
-const SERVER_EXPORT_NAMES = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+/** The method names and the `socket` export a route module may carry; none of them runs in the browser. */
+const SERVER_EXPORT_NAMES = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+  "socket",
+]);
 
 export interface StripServerExportsResult {
   /** Source with method exports removed; identical when there were none. */

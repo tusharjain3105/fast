@@ -1,4 +1,19 @@
+import { defineSocket } from "@fast/core";
 import { channel, For, state } from "@fast/core/client";
+
+export const socket = defineSocket({
+  open(ws) {
+    ws.join("chat-room");
+  },
+  message(ws, message) {
+    const event = message as { event?: string; data?: { text?: string } } | null;
+    if (typeof event !== "object" || event === null || event.event !== "chat:message") return;
+    ws.broadcast("chat-room", {
+      event: "chat:message",
+      data: { text: event.data?.text ?? "", userId: "server-echo" },
+    });
+  },
+});
 
 export default function WsPage() {
   const messages = state<{ text: string; userId: string }[]>([]);

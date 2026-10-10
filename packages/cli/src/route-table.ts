@@ -1,7 +1,7 @@
 import { isAbsolute, join, relative } from "node:path";
 
 import type { HttpMethod } from "../../core/src/router/routes";
-import { type ScannedRouteEntry, scanRoutes, scanWebSockets } from "../../core/src/router/scanner";
+import { type ScannedRouteEntry, scanRoutes } from "../../core/src/router/scanner";
 
 /**
  * One route table, built two ways: from a parse of `pages/` in dev, and from the
@@ -25,14 +25,8 @@ export interface RouteEntry {
   methods: Partial<Record<HttpMethod, string>>;
 }
 
-export interface SocketEntry {
-  path: string;
-  file: string;
-}
-
 export interface RouteTable {
   routes: RouteEntry[];
-  sockets: SocketEntry[];
 }
 
 /** Bumped whenever the emitted shape changes, so an old build is refused by name. */
@@ -53,7 +47,6 @@ export interface RouteManifestEntry {
 export interface RouteManifest {
   version: number;
   routes: RouteManifestEntry[];
-  sockets: SocketEntry[];
 }
 
 export type ModuleLoader = (file: string) => Promise<Record<string, unknown>>;
@@ -65,7 +58,7 @@ export class ManifestError extends Error {
   }
 }
 
-export function tableFromEntries(entries: ScannedRouteEntry[], sockets: SocketEntry[]): RouteTable {
+export function tableFromEntries(entries: ScannedRouteEntry[]): RouteTable {
   return {
     routes: entries.map((entry) => ({
       path: entry.path,
@@ -77,14 +70,12 @@ export function tableFromEntries(entries: ScannedRouteEntry[], sockets: SocketEn
       navigation: entry.navigation,
       methods: entry.methods,
     })),
-    sockets,
   };
 }
 
 /** Parses a `pages/` directory. Used by `fast build` and tests. */
 export async function fromScan(pagesDir: string): Promise<RouteTable> {
-  const sockets = scanWebSockets(pagesDir).map((s) => ({ path: s.path, file: s.filePath }));
-  return tableFromEntries(await scanRoutes(pagesDir), sockets);
+  return tableFromEntries(await scanRoutes(pagesDir));
 }
 
 export function manifestFor(table: RouteTable, projectRoot: string): RouteManifest {
@@ -107,7 +98,6 @@ export function manifestFor(table: RouteTable, projectRoot: string): RouteManife
         methods,
       };
     }),
-    sockets: table.sockets.map((socket) => ({ path: socket.path, file: rel(socket.file) })),
   };
 }
 
@@ -144,11 +134,7 @@ export function fromManifest(manifest: RouteManifest): RouteTable {
       methods: entry.methods,
     };
   });
-  const sockets = manifest.sockets.map((socket) => {
-    assertRelative(socket.file, `Socket ${socket.path}`);
-    return { path: socket.path, file: socket.file };
-  });
-  return { routes, sockets };
+  return { routes };
 }
 
 /** Imports from disk relative to a project, for tests and a non-bundled start. */
@@ -211,10 +197,6 @@ export function missingFromManifest(table: RouteTable, manifest: RouteManifest):
       if (entry.methods[method as HttpMethod] === undefined)
         missing.push(`${method} ${route.path}`);
     }
-  }
-  const sockets = new Set(manifest.sockets.map((socket) => socket.path));
-  for (const socket of table.sockets) {
-    if (!sockets.has(socket.path)) missing.push(`${socket.path} (websocket)`);
   }
   return missing;
 }
