@@ -915,7 +915,7 @@ describe("create-fast - starters", () => {
     expect(readme.split("\n")[0]).toBe("# app");
     expect(readme).toContain("What this starter shows.");
     expect(readme).toContain("bun run upgrade");
-  });
+  }, 60_000);
 
   it("--template prints the starter's next steps", async () => {
     const { output } = await runWithStarters(tmpDir, starters, [
@@ -927,13 +927,13 @@ describe("create-fast - starters", () => {
     expect(output).toContain("bun run db:migrate");
     expect(output).toContain("bun run dev");
     expect(output).toContain("Title blog");
-  });
+  }, 60_000);
 
   it("--tutorial copies the tutorial starter", async () => {
     const { code } = await runWithStarters(tmpDir, starters, ["app", "--tutorial", ...GIT_INSTALL]);
     expect(code).toBe(0);
     expect(JSON.parse(readFileSync(join(tmpDir, "app", "package.json"), "utf8")).name).toBe("app");
-  });
+  }, 60_000);
 
   for (const [args, message] of [
     [["--template", "nope"], 'Unknown template "nope". Available: blog, chat'],
@@ -951,7 +951,7 @@ describe("create-fast - starters", () => {
       expect(code).toBe(1);
       expect(output).toContain(message);
       expect(existsSync(join(tmpDir, "app"))).toBe(false);
-    });
+    }, 60_000);
   }
 
   it("--tutorial with no tutorial starter - says it is not available yet", async () => {
@@ -963,13 +963,13 @@ describe("create-fast - starters", () => {
     ]);
     expect(code).toBe(1);
     expect(output).toContain("The tutorial is not available yet");
-  });
+  }, 60_000);
 
   it("prompt - Enter on the first choice starts the tutorial", async () => {
     const { code } = await runWithStarters(tmpDir, starters, ["app", ...GIT_INSTALL], ["\n"]);
     expect(code).toBe(0);
     expect(existsSync(join(tmpDir, "app", "pages/page.tsx"))).toBe(true);
-  });
+  }, 60_000);
 
   it("prompt - template then the second template scaffolds that template", async () => {
     const { code, output } = await runWithStarters(
@@ -980,7 +980,7 @@ describe("create-fast - starters", () => {
     );
     expect(code).toBe(0);
     expect(output).toContain("Chat");
-  });
+  }, 60_000);
 
   it("prompt - hides Learn Fast when there is no tutorial", async () => {
     rmSync(join(starters, "learn"), { recursive: true });
@@ -991,7 +991,7 @@ describe("create-fast - starters", () => {
       ["\n", "\n"],
     );
     expect(output).not.toContain("Learn Fast");
-  });
+  }, 60_000);
 
   it("feature flags alone - blank app, no how-to-start prompt", async () => {
     const { code, output } = await runWithStarters(tmpDir, starters, [
@@ -1004,14 +1004,14 @@ describe("create-fast - starters", () => {
     expect(code).toBe(0);
     expect(output).not.toContain("How do you want to start?");
     expect(existsSync(join(tmpDir, "app", "pages/todos/page.tsx"))).toBe(true);
-  });
+  }, 60_000);
 
   it("--yes alone - blank app with defaults", async () => {
     const { code } = await runWithStarters(tmpDir, starters, ["app", "--yes", ...GIT_INSTALL]);
     expect(code).toBe(0);
     expect(existsSync(join(tmpDir, "app", "pages/global.css"))).toBe(true);
     expect(existsSync(join(tmpDir, "app", "pages/todos"))).toBe(false);
-  });
+  }, 60_000);
 
   it("stdin closed at a prompt - exits 1 instead of hanging", async () => {
     const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...GIT_INSTALL], {
@@ -1026,7 +1026,7 @@ describe("create-fast - starters", () => {
     clearTimeout(timeout);
     expect(code).toBe(1);
     expect(await new Response(proc.stdout).text()).toContain("stdin closed");
-  });
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------

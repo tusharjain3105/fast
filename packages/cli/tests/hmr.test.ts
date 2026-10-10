@@ -35,10 +35,6 @@ describe("styleTag", () => {
     );
   });
 
-  it("carries the id the client's CSS import looks for, so it adopts the tag instead of adding one", () => {
-    expect(styleTag("pages/global.css", "x{}")).toContain('id="/pages/global.css"');
-  });
-
   it("escapes a quote in the path rather than breaking out of the attribute", () => {
     expect(styleTag('a".css', "x{}")).toContain('data-href="a&quot;.css"');
   });

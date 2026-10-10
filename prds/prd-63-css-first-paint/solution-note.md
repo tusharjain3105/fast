@@ -42,5 +42,8 @@
 - Server-driven navigation collects `navStyles` but does not return them. All
   pages share every stylesheet today, so nothing is missing; it matters if pages
   ever get their own CSS.
+- Dev inlines every stylesheet SSR has seen, so the set grows with pages visited and its
+  order follows visit order. Pre-rendered pages link only their own and their layouts'
+  CSS, so dev and pre-rendered prod differ for apps with per-page CSS.
 - A stylesheet whose import is deleted stays inlined until the dev server
   restarts.

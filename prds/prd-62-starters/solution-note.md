@@ -47,6 +47,12 @@
 - **The blank flow aborts when a release lacks a tarball for a base `@fast`
   package.** It used to fall back silently to `workspace:*`, which produced an app
   that could not install outside the repo.
+- **The blog starter refuses to start in production without a real `SESSION_SECRET`.**
+  An unset or empty value falls back to a dev-only secret outside production (Bun loads
+  `SESSION_SECRET=` as an empty string, so the check is explicit, not `??`); in
+  production an unset, empty or under-32-character value throws at startup with an
+  `openssl rand -base64 48` hint. The dev secret is public in every scaffold, so it must
+  never sign production cookies.
 - **The blog's drafts page fetches only in the browser**, from a query created
   inside the component. Two reasons, both found by running it (below).
 - **The blog template declares `elysia` as a devDependency**, only so `tsc` passes

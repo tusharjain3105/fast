@@ -1,6 +1,6 @@
 // Starters: complete apps create-fast copies instead of assembling overlays.
 // They live in apps/starters/<name> in the repo and are bundled into a packed
-// create-fast at release (bundleStarters, Task 4).
+// create-fast at release (bundleStarters).
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { cp, rename, rm } from "node:fs/promises";
@@ -82,12 +82,16 @@ export function listStarters(root: string): Starter[] {
   return starters;
 }
 
+function isEnvFile(name: string): boolean {
+  return (name === ".env" || name.startsWith(".env.")) && name !== ".env.example";
+}
+
 /** Files a developer's checkout holds that no user's project should get. */
 export function isExcluded(relativePath: string): boolean {
   const segments = relativePath.split(sep);
   if (segments.some((segment) => EXCLUDED_DIRS.has(segment))) return true;
   const name = segments.at(-1) ?? "";
-  return name === ".env" || /^playwright.*\.config\.ts$/.test(name) || /\.db(-\w+)?$/.test(name);
+  return isEnvFile(name) || /^playwright.*\.config\.ts$/.test(name) || /\.db(-\w+)?$/.test(name);
 }
 
 export async function copyStarter(source: string, target: string): Promise<void> {

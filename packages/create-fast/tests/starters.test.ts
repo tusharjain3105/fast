@@ -101,6 +101,8 @@ describe("starters - copy", () => {
       "db/app.db",
       "db/app.db-wal",
       ".env",
+      ".env.local",
+      ".env.production",
     ]) {
       expect(isExcluded(path)).toBe(true);
     }
