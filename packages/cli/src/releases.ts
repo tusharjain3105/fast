@@ -126,6 +126,8 @@ export interface ReleaseOptions {
   kind: BumpKind;
   home?: string;
   dryRun?: boolean;
+  /** Runs after the release commit and tag, before packing: generated files that ship but are not committed. */
+  beforePack?: () => Promise<void>;
 }
 
 export interface ReleasePlan {
@@ -282,6 +284,7 @@ export async function runRelease(options: ReleaseOptions): Promise<ReleasePlan> 
   }
   await sh(["git", "tag", `v${plan.version}`], repoRoot);
 
+  await options.beforePack?.();
   const releaseDir = join(home, "releases", plan.version);
   mkdirSync(releaseDir, { recursive: true });
   const tarballs: Record<string, string> = {};

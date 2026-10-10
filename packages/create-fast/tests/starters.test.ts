@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { copyStarter, isExcluded, listStarters, startersRoot } from "../starters";
+import { bundleStarters, copyStarter, isExcluded, listStarters, startersRoot } from "../starters";
 import { writeStarter } from "./starter-fixture";
 
 const CREATE_FAST_DIR = resolve(import.meta.dir, "..");
@@ -138,5 +138,54 @@ describe("starters - copy", () => {
     await copyStarter(source, target);
     expect(readFileSync(join(target, ".gitignore"), "utf8")).toBe("node_modules\n");
     expect(existsSync(join(target, "_gitignore"))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: bundling into create-fast
+// ---------------------------------------------------------------------------
+describe("starters - bundle", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "fast-starters-bundle-"));
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it("copies every starter with its metadata and without local files", async () => {
+    const source = join(root, "apps-starters");
+    writeStarter(source, "blog");
+    writeStarter(source, "chat");
+    const target = join(root, "bundle");
+    mkdirSync(join(target, "stale"), { recursive: true });
+    expect(await bundleStarters(source, target)).toEqual(["blog", "chat"]);
+    expect(existsSync(join(target, "stale"))).toBe(false);
+    expect(existsSync(join(target, "blog", "starter.json"))).toBe(true);
+    expect(existsSync(join(target, "blog", "_gitignore"))).toBe(true);
+    expect(existsSync(join(target, "blog", ".gitignore"))).toBe(false);
+    expect(existsSync(join(target, "blog", ".env"))).toBe(false);
+    expect(existsSync(join(target, "blog", "db", "app.db"))).toBe(false);
+    expect(listStarters(target).map((s) => s.name)).toEqual(["blog", "chat"]);
+  });
+
+  it("the packed create-fast carries the bundle, including _gitignore", async () => {
+    const pkgDir = join(root, "pkg");
+    mkdirSync(pkgDir);
+    const manifest = JSON.parse(readFileSync(join(CREATE_FAST_DIR, "package.json"), "utf8"));
+    expect(manifest.files).toContain("starters");
+    writeFileSync(
+      join(pkgDir, "package.json"),
+      JSON.stringify({ name: "x", version: "1.0.0", files: manifest.files }),
+    );
+    writeFileSync(join(pkgDir, ".gitignore"), "starters\n");
+    writeStarter(join(root, "src"), "blog");
+    await bundleStarters(join(root, "src"), join(pkgDir, "starters"));
+    const pack = Bun.spawnSync(["bun", "pm", "pack", "--destination", root], { cwd: pkgDir });
+    expect(pack.exitCode).toBe(0);
+    const list = Bun.spawnSync(["tar", "-tzf", join(root, "x-1.0.0.tgz")]).stdout.toString();
+    expect(list).toContain("package/starters/blog/starter.json");
+    expect(list).toContain("package/starters/blog/_gitignore");
+    expect(list).toContain("package/starters/blog/pages/page.tsx");
+    expect(list).not.toContain(".env\n");
+    expect(list).not.toContain("app.db");
   });
 });

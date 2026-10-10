@@ -3,7 +3,7 @@
 // create-fast at release (bundleStarters, Task 4).
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { cp, rename } from "node:fs/promises";
+import { cp, rename, rm } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 
 import { findMonorepoRoot } from "./releases";
@@ -101,4 +101,18 @@ export async function copyStarter(source: string, target: string): Promise<void>
   // Bundles store it as _gitignore: packers drop or obey a nested .gitignore.
   const bundled = join(target, "_gitignore");
   if (existsSync(bundled)) await rename(bundled, join(target, ".gitignore"));
+}
+
+/** Copies every starter into a packed create-fast's starters/ (release time). */
+export async function bundleStarters(source: string, target: string): Promise<string[]> {
+  await rm(target, { recursive: true, force: true });
+  const starters = listStarters(source);
+  for (const starter of starters) {
+    const dir = join(target, starter.name);
+    await copyStarter(starter.dir, dir);
+    await cp(join(starter.dir, "starter.json"), join(dir, "starter.json"));
+    const ignore = join(dir, ".gitignore");
+    if (existsSync(ignore)) await rename(ignore, join(dir, "_gitignore"));
+  }
+  return starters.map((starter) => starter.name);
 }

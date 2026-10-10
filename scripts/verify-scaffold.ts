@@ -11,12 +11,22 @@
 //
 // Exits 1 if anything fails. Used by the /sync-create-fast skill.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { chromium, type Page } from "@playwright/test";
+
+import { bundleStarters } from "../packages/create-fast/starters";
 
 const REPO = resolve(import.meta.dir, "..");
 const CREATE_FAST = join(REPO, "packages", "create-fast", "index.ts");
@@ -105,18 +115,25 @@ async function packRelease(home: string): Promise<void> {
   const releaseDir = join(home, "releases", version);
   mkdirSync(releaseDir, { recursive: true });
   const tarballs: Record<string, string> = {};
-  for (const [dir, name] of [
-    ["core", "@fast/core"],
-    ["cli", "@fast/cli"],
-    ["compiler", "@fast/compiler"],
-    ["create-fast", "create-fast"],
-  ] as const) {
-    const packed = await sh(
-      ["bun", "pm", "pack", "--destination", releaseDir],
-      join(REPO, "packages", dir),
-    );
-    if (packed.code !== 0) throw new Error(`packing ${dir} failed: ${packed.output}`);
-    tarballs[name] = join(releaseDir, `${name.replace(/^@/, "").replace("/", "-")}-${version}.tgz`);
+  const bundle = join(REPO, "packages", "create-fast", "starters");
+  await bundleStarters(join(REPO, "apps", "starters"), bundle);
+  try {
+    for (const dir of readdirSync(join(REPO, "packages"))) {
+      const manifestPath = join(REPO, "packages", dir, "package.json");
+      if (!existsSync(manifestPath)) continue;
+      const name = (JSON.parse(readFileSync(manifestPath, "utf8")) as { name: string }).name;
+      const packed = await sh(
+        ["bun", "pm", "pack", "--destination", releaseDir],
+        join(REPO, "packages", dir),
+      );
+      if (packed.code !== 0) throw new Error(`packing ${dir} failed: ${packed.output}`);
+      tarballs[name] = join(
+        releaseDir,
+        `${name.replace(/^@/, "").replace("/", "-")}-${version}.tgz`,
+      );
+    }
+  } finally {
+    rmSync(bundle, { recursive: true, force: true });
   }
   const release = JSON.stringify({ version, tarballs }, null, 2);
   writeFileSync(join(releaseDir, "release.json"), release);

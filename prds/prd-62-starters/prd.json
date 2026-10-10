@@ -36,7 +36,7 @@
       "Step 2: Implement bundleStarters, call it before packing in the release and in verify:scaffold, gitignore the bundle",
       "Step 3: Extend the /sync-create-fast skill to starters"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

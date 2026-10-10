@@ -2,10 +2,11 @@
 //
 // Bumps every package together, writes CHANGELOG.md, commits, tags, and packs
 // tarballs into $FAST_HOME/releases (default ~/.fast). Never pushes.
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { type BumpKind, fastHome, runRelease } from "../packages/cli/src/releases";
+import { bundleStarters } from "../packages/create-fast/starters";
 
 const kinds: BumpKind[] = ["patch", "minor", "major"];
 const kind = process.argv[2] as BumpKind | undefined;
@@ -17,7 +18,16 @@ if (kind === undefined || !kinds.includes(kind)) {
 }
 
 try {
-  const plan = await runRelease({ repoRoot: resolve(import.meta.dir, ".."), kind, dryRun });
+  const repoRoot = resolve(import.meta.dir, "..");
+  const bundle = resolve(repoRoot, "packages", "create-fast", "starters");
+  const plan = await runRelease({
+    repoRoot,
+    kind,
+    dryRun,
+    beforePack: async () => {
+      await bundleStarters(resolve(repoRoot, "apps", "starters"), bundle);
+    },
+  }).finally(() => rmSync(bundle, { recursive: true, force: true }));
   const since = plan.previousTag ?? "the first commit";
   console.log(`${dryRun ? "Would release" : "Released"} v${plan.version}`);
   console.log(`  ${plan.packages.length} packages, ${plan.commits.length} commits since ${since}`);
