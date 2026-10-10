@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 55 PRDs complete**, 274 of 291 tasks ticked.
+**50 of 57 PRDs complete**, 274 of 301 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (5)
+## Open (7)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,6 +29,8 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Fast Website — Documentation Page | Not started |
 | 43 | [examples](./prd-43-examples/) | Fast Website — Interactive Examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Fast Website — React Comparison Page | Not started |
+| 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
+| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 
 ## Complete (50)
 

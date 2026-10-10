@@ -1,0 +1,52 @@
+[
+  {
+    "category": "non-functional",
+    "description": "Bench harness: Fast and Elysia apps with the same five routes, k6 scripts, bun run bench with fair-run rules, baseline numbers recorded",
+    "steps": [
+      "Step 1: Build bench/fast and bench/elysia with plaintext, JSON, params, POST JSON body and SSR routes returning identical bodies; test that both return the same bodies",
+      "Step 2: Write k6 scripts and bench/run.ts: warmup, 3 alternating runs, 50/200/1000 connections, load-average guard, results to bench/results",
+      "Step 3: Record the baseline in solution-note.md"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Fast wins every scenario: profile and optimize the server hot path until FR5 holds",
+    "steps": [
+      "Step 1: Profile each scenario Fast loses and write a regression test or micro-benchmark for each fix",
+      "Step 2: Optimize the request path (routing, request-type detection, SSR shell) without changing behaviour",
+      "Step 3: Rerun bun run bench until every scenario meets FR5; record the numbers"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Load testing: soak and spike scenarios with pass criteria checked by the script",
+    "steps": [
+      "Step 1: Add soak (10 min, 200 connections) and spike (10 to 2000 to 10) k6 scenarios, sampling server RSS",
+      "Step 2: bun run bench --soak / --spike exit 1 when FR6 or FR7 fails",
+      "Step 3: Run both against Fast, fix what they find, record results"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Remove Elysia: adapter, auth.handler, session without derive, dependencies",
+    "steps": [
+      "Step 1: Write tests for auth.handler(request), session get/set/destroy on plain Request/Response, and a no-elysia check over package sources and manifests",
+      "Step 2: Delete the adapter and its export, replace auth.plugin with auth.handler, delete deriveSession, drop elysia deps",
+      "Step 3: Port still-relevant adapter tests to the CLI server; run the full suite and e2e suites"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Docs, PRODUCT.md, starters and create-fast updated; blog template drops its elysia dependency",
+    "steps": [
+      "Step 1: Rewrite the Elysia sections of PRODUCT.md and docs/server, docs/data/auth-and-session",
+      "Step 2: Remove elysia from apps/starters/blog and run /sync-create-fast",
+      "Step 3: verify:scaffold full matrix passes"
+    ],
+    "passes": false
+  }
+]
