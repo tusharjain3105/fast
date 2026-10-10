@@ -11,17 +11,17 @@
   },
   {
     "category": "functional",
-    "description": "One createDb: remove the layer not chosen and move every user of it",
+    "description": "One createDb: remove @fast/db and move every user of it",
     "steps": [
       "Step 1: Write a test that fails while two packages export createDb, and port @fast/session's database adapter tests to the surviving layer",
-      "Step 2: Remove the other layer, its package.json references, and migrate any app or template using it",
+      "Step 2: Remove packages/db and its package.json references in @fast/auth and @fast/session",
       "Step 3: Run bun run test and bun run test:e2e"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Typed rows from the table() schema (option A only)",
+    "description": "Typed rows from the table() schema",
     "steps": [
       "Step 1: Write type tests: a row read through the schema helpers has each column's type, nullable columns include null",
       "Step 2: Implement the row type inference in @fast/core/server",

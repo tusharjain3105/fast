@@ -108,7 +108,8 @@ Publishing freezes the API. Everything that would be a breaking change afterward
 
 | PRD | What | Size |
 |---|---|---|
-| PRD-54 | One database layer, not two functions called `createDb` | Small, breaking |
+| PRD-54 | One database layer: `@fast/core/server` stays, `@fast/db` goes, plus `db:new` and typed rows | Small, breaking |
+| PRD-80 | Fresh data after a change: route data reloads on navigation, `invalidate(key)` | Medium, after the route loader |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |
 | PRD-55 | Benchmark harness: update cost, hydration cost, cold start, bundle size, SSR time, recorded per commit | Medium, started in Phase 2 |
 
@@ -120,8 +121,8 @@ numbers the architecture claims.
 
 PRD-57, as specified in [ROADMAP-gap-closure.md](./ROADMAP-gap-closure.md), with these settled:
 
-- **Version.** Publish as `0.x` (proposed: `0.9.0`). The local v1 tags were never published, and a
-  `0.x` tells adopters the API may still move, which is what a beta is.
+- **Version.** Publish as `0.x`. The local v1 tags were renumbered to 0.1.0 to 0.2.1 on 2026-10-10
+  and local releases continue from 0.2.2; a `0.x` tells adopters the API may still move.
 - **The release workflow moves into CI.** `bun run release` stays the local dry run; publishing
   happens from a tagged CI run with npm provenance, never from a laptop.
 - **The test that matters**, in CI, on every release: scaffold outside the monorepo, install from

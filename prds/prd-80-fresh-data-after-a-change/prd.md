@@ -3,7 +3,7 @@
 **Type:** feature
 **Services:** `@fast/core` (query, router), `apps/starters/blog`, `apps/blog`, `docs/`
 **Depends on:** PRD-74 (route `loader`, on `fix/route-queries`), PRD-69 FR1 (lazy route modules)
-**Status:** Draft, decisions pending approval
+**Approved:** 2026-10-10 (in chat, option A)
 
 ## Overview
 
@@ -36,11 +36,11 @@ and non-route `query()` calls.
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| When route data refreshes | *Proposed:* **on every navigation to the route, Back included**, showing the previous data while the new data loads | Never (today); only after an explicit invalidate |
-| After a mutation on the current page | *Proposed:* **`invalidate(key)`** from `@fast/core` re-runs every live query and loader with that key, and marks unmounted ones stale for their next show | Refetch everything on the page after any server call; a full tag graph with stale times (TanStack Query) |
-| Keys | *Proposed:* reuse the existing `query({ key })` and give `loader` a `key` export; a prefix match (`"articles"` covers `"articles:hello-fast"`) | Separate tag lists per query |
-| Off switch | *Proposed:* `export const revalidate = false` on a route keeps today's behaviour (data from the first visit); `query()` without a key cannot be invalidated by key | none |
-| Where this lives | *Proposed:* its own PRD after PRD-74, not folded into PRD-69 or PRD-74 | Fold refetch-on-navigation into PRD-74 FR5 (the loader) |
+| When route data refreshes | **on every navigation to the route, Back included**, showing the previous data while the new data loads | Never (today); only after an explicit invalidate |
+| After a mutation on the current page | **`invalidate(key)`** from `@fast/core` re-runs every live query and loader with that key, and marks unmounted ones stale for their next show | Refetch everything on the page after any server call; a full tag graph with stale times (TanStack Query) |
+| Keys | reuse the existing `query({ key })` and give `loader` a `key` export; a prefix match (`"articles"` covers `"articles:hello-fast"`) | Separate tag lists per query |
+| Off switch | `export const revalidate = false` on a route keeps today's behaviour (data from the first visit); `query()` without a key cannot be invalidated by key | none |
+| Where this lives | its own PRD after PRD-74, not folded into PRD-69 or PRD-74 | Fold refetch-on-navigation into PRD-74 FR5 (the loader) |
 
 On the last row: refetch-on-navigation is a loader behaviour, so PRD-74 could own it. It is
 kept here because PRD-74 is already approved and large, and because `invalidate` needs the

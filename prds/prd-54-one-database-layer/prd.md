@@ -3,7 +3,7 @@
 **Type:** feature, breaking
 **Services:** `@fast/core/server`, `@fast/db`, `@fast/cli` (db commands, Studio), `@fast/create-fast`, `docs/`, `apps/website`
 **Depends on:** nothing
-**Status:** Draft, decisions pending approval
+**Approved:** 2026-10-10 (in chat, option A)
 
 ## Overview
 
@@ -40,9 +40,9 @@ uses, so which layer survives is the decision, and it sets the size.
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| Which layer is the one users get | *Proposed:* **A**, below | A, B, C below |
-| Migrations | *Proposed:* hand-written SQL stays, plus `fast db:new <name>` to create the numbered `.sql` and `.down.sql` pair | Generated from schema diffs (only realistic under B, via drizzle-kit) |
-| The other layer | *Proposed:* removed before publishing, no deprecation period (there are no users) | Kept as an opt-in package with its own docs page |
+| Which layer is the one users get | **A**: `@fast/core/server` | B and C below |
+| Migrations | Hand-written SQL stays, plus `fast db:new <name>` to create the numbered `.sql` and `.down.sql` pair | Generated from schema diffs (only realistic under B, via drizzle-kit) |
+| The other layer | `@fast/db` is removed before publishing, no deprecation period (there are no users) | Kept as an opt-in package with its own docs page |
 | Off switch | A database is already opt-in: `create-fast --no-db`, and an app with no `db/` folder runs no db code. Unchanged | none |
 
 **A. `@fast/core/server` is the one.** Make the docs true to what ships. Remove `@fast/db`,
@@ -62,11 +62,11 @@ optional package for Postgres or a query builder, renamed so the two never share
 *Costs:* two layers to keep working and documented; the CLI and Studio still understand only
 one. *Size:* medium.
 
-*Recommendation:* **A**. Everything users touch already runs on it, the reported failure was
+**Chosen: A.** Everything users touch already runs on it, the reported failure was
 the docs, and it can ship before the beta. Postgres and a query builder can follow as their own
 PRD once there is demand, without carrying an unused layer until then.
 
-## The shape (under A)
+## The shape
 
 ```ts
 // db/index.ts
@@ -110,21 +110,21 @@ migration unless it does.
 the add-a-column steps. `verify:scaffold` runs them end to end: add a column, `db:new`, write
 the SQL, `db:migrate`, insert, read back.
 
-**FR5 Typed rows (A only).** Rows read through the schema's helpers are typed from the
+**FR5 Typed rows.** Rows read through the schema's helpers are typed from the
 `table()` definition, so `dueDate` is `string | null` in the editor without a hand-written
 interface.
 
 ## Testing
 
 - CLI tests for `db:new`: numbering after existing files, name validation, no `db/` folder.
-- Unit tests for the typed row helpers (A).
+- Unit tests for the typed row helpers.
 - `verify:scaffold`: the db combos run the add-a-column flow in both repo and release modes.
 - Every app's e2e suite passes (`bun run test:e2e`).
 - Rerun the user-test runbook, task 3d, from the docs alone.
 
 ## Migration
 
-- Remove `packages/db` (A) or `packages/core/src/db.ts` (B). Drop the dependency from
+- Remove `packages/db`. Drop the dependency from
   `@fast/auth` and `@fast/session` package.json files, and move `@fast/session`'s database
   adapter tests to the surviving layer.
 - `docs/data/database.mdx`, `docs/README.md` (Known gaps line), `docs/getting-started/*`, the
@@ -135,6 +135,6 @@ interface.
 
 ## Out of scope
 
-- Postgres or MySQL under A.
-- A query builder under A.
+- Postgres or MySQL: a later PRD, on demand.
+- A query builder.
 - Data migrations (moving rows), as opposed to schema migrations.
