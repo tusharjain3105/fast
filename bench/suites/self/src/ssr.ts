@@ -1,20 +1,21 @@
 import type { Scenario } from "../../../harness/src/runner";
+import type { Versioned } from "../../../harness/src/schema";
 import type { Core } from "./core";
 import { rowsPage } from "./hydrate";
-import type { Plan } from "./plan";
+import { TIMING_TOLERANCE } from "./timing";
 
 // A render of a small page is well under a millisecond; time a run and report one.
 const RENDERS_PER_SAMPLE = 20;
 
 /** renderToString of the hydration page: the work one SSR request does, minus the socket. */
-export function ssrScenario(core: Core, rows: number, plan: Plan): Scenario {
+export function ssrScenario(core: Core, rows: number, framework: Versioned): Scenario {
   const page = rowsPage(core, rows);
   return {
     name: `ssr/rows=${rows}`,
-    framework: plan.framework,
-    warmup: plan.warmup(10),
-    iterations: plan.iterations(30),
-    metrics: { render: { unit: "us", better: "lower" } },
+    framework,
+    warmup: 10,
+    iterations: 30,
+    metrics: { render: { unit: "us", better: "lower", tolerance: TIMING_TOLERANCE } },
     run: async () => {
       let html = "";
       const start = performance.now();

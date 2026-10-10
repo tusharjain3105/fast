@@ -4,7 +4,14 @@ import { compareRuns, findBaseline, saveResult } from "./compare";
 import type { Change } from "./compare";
 import { captureMachine } from "./machine";
 import { RESULT_SCHEMA_VERSION } from "./schema";
-import type { BenchResult, Direction, MetricResult, ScenarioResult, Versioned } from "./schema";
+import type {
+  BenchResult,
+  Direction,
+  MetricResult,
+  RunMode,
+  ScenarioResult,
+  Versioned,
+} from "./schema";
 import { summarize } from "./stats";
 
 export type RuntimeName = "node" | "bun";
@@ -12,6 +19,12 @@ export type RuntimeName = "node" | "bun";
 export interface MetricSpec {
   unit: string;
   better: Direction;
+  /**
+   * Fraction of the previous median a change must exceed as well as the spread.
+   * Timing drifts between processes by more than one run's spread shows; byte
+   * counts are exact and leave this at 0.
+   */
+  tolerance?: number;
 }
 
 export interface Scenario {
@@ -31,10 +44,18 @@ export interface SuiteContext {
   runtime: RuntimeName | null;
 }
 
+export interface RunConditions {
+  mode: RunMode;
+  overrides: Record<string, string>;
+  environment: Record<string, string>;
+}
+
 export interface Suite {
   name: string;
   /** Suites may skip work the filters exclude, e.g. not building a filtered-out framework. */
   scenarios: (context: SuiteContext) => Scenario[] | Promise<Scenario[]>;
+  /** Read after scenarios(), so a suite can report what it loaded. Defaults: standard, none, none. */
+  conditions?: () => Partial<RunConditions>;
 }
 
 export interface BenchArgs {
@@ -96,7 +117,12 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   }
   const metrics: Record<string, MetricResult> = {};
   for (const [name, spec] of Object.entries(scenario.metrics)) {
-    metrics[name] = { unit: spec.unit, better: spec.better, ...summarize(samples.get(name) ?? []) };
+    metrics[name] = {
+      unit: spec.unit,
+      better: spec.better,
+      tolerance: spec.tolerance ?? 0,
+      ...summarize(samples.get(name) ?? []),
+    };
   }
   return {
     scenario: scenario.name,
@@ -170,20 +196,36 @@ async function runSuite(
   const results: ScenarioResult[] = [];
   for (const scenario of scenarios) results.push(await runScenario(scenario));
 
+  const conditions = suite.conditions?.() ?? {};
+  const mode = conditions.mode ?? "standard";
+  const overrides = conditions.overrides ?? {};
   const result: BenchResult = {
     schemaVersion: RESULT_SCHEMA_VERSION,
     suite: suite.name,
     startedAt,
     commit: captureCommit(options.cwd),
+    mode,
+    overrides,
+    environment: conditions.environment ?? {},
     machine,
     scenarios: results,
   };
   // Read the baseline before saving, or this run would be its own baseline.
-  const baseline = findBaseline(options.resultsDir, suite.name, machine.key, log);
+  const baseline = findBaseline(
+    options.resultsDir,
+    { suite: suite.name, machineKey: machine.key, mode },
+    log,
+  );
   const changes = baseline === null ? [] : compareRuns(baseline, result);
   for (const scenario of results) formatScenario(scenario, changes, log);
 
   const path = saveResult(options.resultsDir, result);
+  const overridden = Object.entries(overrides).map(([name, value]) => `${name}=${value}`);
+  if (overridden.length > 0) {
+    log(`  overrides ${overridden.join(", ")}: this run is not a baseline for any later run`);
+  } else if (mode !== "standard") {
+    log(`  mode ${mode}: not a baseline for standard runs, only for other ${mode} runs`);
+  }
   if (baseline === null) {
     log(`  no previous run of ${suite.name} on this machine; this one is the baseline`);
   } else {

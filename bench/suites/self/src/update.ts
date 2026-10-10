@@ -1,9 +1,9 @@
 import type { State } from "@fast/core";
 
 import type { Scenario } from "../../../harness/src/runner";
+import type { Versioned } from "../../../harness/src/schema";
 import type { Core } from "./core";
-import type { Plan } from "./plan";
-import { elapsedMs } from "./timing";
+import { elapsedMs, TIMING_TOLERANCE } from "./timing";
 
 // One write takes a few microseconds, below what a single timer read resolves well,
 // so updateOne times a run of writes and reports the mean of one.
@@ -31,17 +31,17 @@ function buildFixture(core: Core, bindings: number): UpdateFixture {
 }
 
 /** N text bindings, one signal each: one write should cost the same at any N. */
-export function updateScenario(core: Core, bindings: number, plan: Plan): Scenario {
+export function updateScenario(core: Core, bindings: number, framework: Versioned): Scenario {
   let fixture: UpdateFixture | null = null;
   let tick = 0;
   return {
     name: `update/bindings=${bindings}`,
-    framework: plan.framework,
-    warmup: plan.warmup(5),
-    iterations: plan.iterations(20),
+    framework,
+    warmup: 5,
+    iterations: 20,
     metrics: {
-      updateOne: { unit: "us", better: "lower" },
-      updateAll: { unit: "ms", better: "lower" },
+      updateOne: { unit: "us", better: "lower", tolerance: TIMING_TOLERANCE },
+      updateAll: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
     },
     run: () => {
       fixture ??= buildFixture(core, bindings);

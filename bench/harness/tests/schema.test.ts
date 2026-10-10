@@ -9,6 +9,9 @@ function validResult(): BenchResult {
     suite: "self",
     startedAt: "2026-10-10T10:00:00.000Z",
     commit: { sha: "43132b9", dirty: false },
+    mode: "standard",
+    overrides: {},
+    environment: { "happy-dom": "20.14.6" },
     machine: {
       key: "abc123",
       cpuModel: "Apple M3 Pro",
@@ -32,6 +35,7 @@ function validResult(): BenchResult {
             spread: 0.3,
             min: 1.0,
             max: 2.1,
+            tolerance: 0.1,
           },
         },
       },
@@ -122,5 +126,47 @@ describe("schema — validateResult", () => {
   it("commit sha may be null outside a git checkout", () => {
     const outcome = validateResult({ ...validResult(), commit: { sha: null, dirty: false } });
     expect(outcome.ok).toBe(true);
+  });
+
+  it("mode other than standard or quick — rejected", () => {
+    const outcome = validateResult({ ...validResult(), mode: "fast" });
+    expect(outcome.ok).toBe(false);
+    expect(outcome.errors.join("\n")).toContain("mode");
+  });
+
+  it("overrides and environment must map names to non-empty strings", () => {
+    const outcome = validateResult({
+      ...validResult(),
+      overrides: { core: 1 },
+      environment: { "happy-dom": "" },
+    });
+    expect(outcome.ok).toBe(false);
+    const message = outcome.errors.join("\n");
+    expect(message).toContain("overrides.core");
+    expect(message).toContain("environment.happy-dom");
+  });
+
+  it("a result without mode, overrides or environment — each one named", () => {
+    const result = validResult() as unknown as Record<string, unknown>;
+    delete result.mode;
+    delete result.overrides;
+    delete result.environment;
+    const message = validateResult(result).errors.join("\n");
+    expect(message).toContain("mode");
+    expect(message).toContain("overrides");
+    expect(message).toContain("environment");
+  });
+
+  it("a negative or missing metric tolerance — rejected", () => {
+    const result = validResult();
+    const metric = result.scenarios[0]?.metrics.time as unknown as Record<string, unknown>;
+    metric.tolerance = -0.1;
+    expect(validateResult(result).errors.join("\n")).toContain(
+      "scenarios[0].metrics.time.tolerance",
+    );
+    delete metric.tolerance;
+    expect(validateResult(result).errors.join("\n")).toContain(
+      "scenarios[0].metrics.time.tolerance",
+    );
   });
 });

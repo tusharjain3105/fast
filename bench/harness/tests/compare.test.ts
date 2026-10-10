@@ -17,6 +17,7 @@ function metric(overrides: Partial<MetricResult> = {}): MetricResult {
     spread: 1,
     min: 9,
     max: 13,
+    tolerance: 0,
     ...overrides,
   };
 }
@@ -30,6 +31,9 @@ function run(
     suite: "self",
     startedAt: "2026-10-10T10:00:00.000Z",
     commit: { sha: "aaaaaaa", dirty: false },
+    mode: "standard",
+    overrides: {},
+    environment: {},
     machine: {
       key: "machine-a",
       cpuModel: "Apple M3 Pro",
@@ -89,6 +93,21 @@ describe("compare — compareRuns", () => {
     expect(change?.status).toBe("unchanged");
   });
 
+  it("a tolerance widens the threshold to that fraction of the previous median", () => {
+    const previous = run({ time: metric({ median: 10, spread: 0.2, tolerance: 0.1 }) });
+    const within = run({ time: metric({ median: 10.9, spread: 0.2, tolerance: 0.1 }) });
+    const beyond = run({ time: metric({ median: 11.5, spread: 0.2, tolerance: 0.1 }) });
+    expect(compareRuns(previous, within)[0]?.threshold).toBeCloseTo(1);
+    expect(compareRuns(previous, within)[0]?.status).toBe("unchanged");
+    expect(compareRuns(previous, beyond)[0]?.status).toBe("regression");
+  });
+
+  it("a spread wider than the tolerance still sets the threshold", () => {
+    const previous = run({ time: metric({ median: 10, spread: 3, tolerance: 0.1 }) });
+    const current = run({ time: metric({ median: 12, spread: 0.5, tolerance: 0.1 }) });
+    expect(compareRuns(previous, current)[0]?.threshold).toBe(3);
+  });
+
   it("zero spread on both sides (bundle bytes) — any worse value is a regression", () => {
     const previous = run({ bytes: metric({ unit: "B", median: 4096, spread: 0 }) });
     const current = run({ bytes: metric({ unit: "B", median: 4097, spread: 0 }) });
@@ -125,6 +144,8 @@ function withFramework(result: BenchResult, name: string): BenchResult {
   };
 }
 
+const selfOnA = { suite: "self", machineKey: "machine-a", mode: "standard" } as const;
+
 function medianOf(
   baseline: ReturnType<typeof findBaseline>,
   framework: string,
@@ -145,11 +166,11 @@ describe("compare — findBaseline", () => {
   });
 
   it("no saved runs — null", () => {
-    expect(findBaseline(dir, "self", "machine-a")).toBeNull();
+    expect(findBaseline(dir, selfOnA)).toBeNull();
   });
 
   it("missing directory — null", () => {
-    expect(findBaseline(join(dir, "absent"), "self", "machine-a")).toBeNull();
+    expect(findBaseline(join(dir, "absent"), selfOnA)).toBeNull();
   });
 
   it("takes the latest saved run of each scenario on the same machine", () => {
@@ -165,7 +186,7 @@ describe("compare — findBaseline", () => {
       dir,
       run({ time: metric({ median: 3 }) }, { startedAt: "2026-10-02T00:00:00.000Z" }),
     );
-    const baseline = findBaseline(dir, "self", "machine-a");
+    const baseline = findBaseline(dir, selfOnA);
     expect(baseline?.scenarios).toHaveLength(1);
     expect(medianOf(baseline, "fast")).toBe(2);
     expect(baseline?.from).toEqual(["2026-10-03T00:00:00.000Z"]);
@@ -183,7 +204,7 @@ describe("compare — findBaseline", () => {
         "next",
       ),
     );
-    const baseline = findBaseline(dir, "self", "machine-a");
+    const baseline = findBaseline(dir, selfOnA);
     expect(medianOf(baseline, "fast")).toBe(1);
     expect(medianOf(baseline, "next")).toBe(7);
     expect(baseline?.from).toEqual(["2026-10-01T00:00:00.000Z", "2026-10-02T00:00:00.000Z"]);
@@ -204,7 +225,7 @@ describe("compare — findBaseline", () => {
     const other = run({ time: metric({ median: 3 }) }, { startedAt: "2026-10-06T00:00:00.000Z" });
     other.machine = { ...other.machine, key: "machine-b" };
     saveResult(dir, other);
-    expect(medianOf(findBaseline(dir, "self", "machine-a"), "fast")).toBe(1);
+    expect(medianOf(findBaseline(dir, selfOnA), "fast")).toBe(1);
   });
 
   it("skips files that are not valid results instead of crashing", () => {
@@ -213,7 +234,7 @@ describe("compare — findBaseline", () => {
     saveResult(dir, run({ time: metric({ median: 4 }) }));
     expect(
       medianOf(
-        findBaseline(dir, "self", "machine-a", () => {}),
+        findBaseline(dir, selfOnA, () => {}),
         "fast",
       ),
     ).toBe(4);
@@ -224,7 +245,7 @@ describe("compare — findBaseline", () => {
     writeFileSync(join(dir, "wrong-shape.json"), JSON.stringify({ suite: "self" }));
     saveResult(dir, run({ time: metric({ median: 4 }) }));
     const warnings: string[] = [];
-    findBaseline(dir, "self", "machine-a", (line) => warnings.push(line));
+    findBaseline(dir, selfOnA, (line) => warnings.push(line));
     expect(warnings).toHaveLength(2);
     expect(warnings.find((line) => line.includes(join(dir, "broken.json")))).toMatch(/not JSON/);
     expect(warnings.find((line) => line.includes(join(dir, "wrong-shape.json")))).toMatch(
@@ -235,8 +256,39 @@ describe("compare — findBaseline", () => {
   it("a valid file from another suite or machine — no warning", () => {
     saveResult(dir, run({ time: metric() }, { suite: "server" }));
     const warnings: string[] = [];
-    findBaseline(dir, "self", "machine-a", (line) => warnings.push(line));
+    findBaseline(dir, selfOnA, (line) => warnings.push(line));
     expect(warnings).toEqual([]);
+  });
+
+  it("a run with overrides (a fixture core) — never a baseline", () => {
+    saveResult(
+      dir,
+      run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
+    );
+    saveResult(
+      dir,
+      run(
+        { time: metric({ median: 50 }) },
+        { startedAt: "2026-10-02T00:00:00.000Z", overrides: { core: "fixture.ts" } },
+      ),
+    );
+    expect(medianOf(findBaseline(dir, selfOnA), "fast")).toBe(1);
+  });
+
+  it("a quick run is compared only with quick runs, and never a standard one's baseline", () => {
+    saveResult(
+      dir,
+      run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
+    );
+    saveResult(
+      dir,
+      run(
+        { time: metric({ median: 2 }) },
+        { startedAt: "2026-10-02T00:00:00.000Z", mode: "quick" },
+      ),
+    );
+    expect(medianOf(findBaseline(dir, selfOnA), "fast")).toBe(1);
+    expect(medianOf(findBaseline(dir, { ...selfOnA, mode: "quick" }), "fast")).toBe(2);
   });
 
   it("saveResult with an invalid result — throws naming the field, writes nothing", () => {

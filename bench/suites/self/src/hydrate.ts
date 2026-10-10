@@ -1,9 +1,9 @@
 import type { State } from "@fast/core";
 
 import type { Scenario } from "../../../harness/src/runner";
+import type { Versioned } from "../../../harness/src/schema";
 import type { Core } from "./core";
-import type { Plan } from "./plan";
-import { elapsedMs } from "./timing";
+import { elapsedMs, TIMING_TOLERANCE } from "./timing";
 
 interface RowsPage {
   Page: () => Node;
@@ -30,15 +30,15 @@ export function rowsPage(core: Core, rows: number): RowsPage {
 }
 
 /** Server-rendered HTML in place, then hydrateApp timed alone: parsing is not Fast's cost. */
-export function hydrateScenario(core: Core, rows: number, plan: Plan): Scenario {
+export function hydrateScenario(core: Core, rows: number, framework: Versioned): Scenario {
   const page = rowsPage(core, rows);
   let html: string | null = null;
   return {
     name: `hydrate/rows=${rows}`,
-    framework: plan.framework,
-    warmup: plan.warmup(5),
-    iterations: plan.iterations(20),
-    metrics: { hydrate: { unit: "ms", better: "lower" } },
+    framework,
+    warmup: 5,
+    iterations: 20,
+    metrics: { hydrate: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE } },
     run: async () => {
       html ??= await core.renderToString(page.Page);
       document.body.innerHTML = `<div id="root">${html}</div>`;

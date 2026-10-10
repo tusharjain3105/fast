@@ -1,11 +1,12 @@
-// A deliberately regressed @fast/core: every state() write spins for 50 microseconds
-// before it notifies, the shape of an accidental O(n) walk on the write path.
+// A deliberately regressed @fast/core: every state() write spins before it notifies,
+// the shape of an accidental extra walk on the write path. The default is sized to
+// about 2x to 3x of a normal write; FAST_BENCH_FIXTURE_SPIN_NS sweeps other factors.
 import type { State } from "@fast/core";
 
 import { core as realCore } from "../../src/core";
 import type { Core } from "../../src/core";
 
-const SPIN_NANOSECONDS = 50_000;
+const SPIN_NANOSECONDS = Number(process.env.FAST_BENCH_FIXTURE_SPIN_NS ?? 3000);
 
 function spin(): void {
   const until = Bun.nanoseconds() + SPIN_NANOSECONDS;

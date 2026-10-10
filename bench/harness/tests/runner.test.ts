@@ -34,6 +34,22 @@ describe("runner — runScenario", () => {
     expect(result.metrics.time?.median).toBe(6);
   });
 
+  it("records each metric's tolerance, 0 when the scenario declares none", async () => {
+    const result = await runScenario({
+      name: "tolerances",
+      framework: { name: "fast", version: "1.0.1" },
+      warmup: 0,
+      iterations: 1,
+      metrics: {
+        time: { unit: "ms", better: "lower", tolerance: 0.1 },
+        bytes: { unit: "bytes", better: "lower" },
+      },
+      run: () => ({ time: 1, bytes: 10 }),
+    });
+    expect(result.metrics.time?.tolerance).toBe(0.1);
+    expect(result.metrics.bytes?.tolerance).toBe(0);
+  });
+
   it("a run that omits a declared metric — throws naming it", async () => {
     await expect(
       runScenario({
@@ -260,6 +276,49 @@ describe("runner — runBench", () => {
     const fastLine = lines.findIndex((line) => line.includes("work [fast"));
     expect(lines[fastLine + 1]).toContain("REGRESSION");
     expect(lines[fastLine + 3] ?? "").not.toContain("REGRESSION");
+  });
+
+  it("records the suite's mode, overrides and environment in the saved result", async () => {
+    const suite: Suite = {
+      ...fixtureSuite(() => 1),
+      conditions: () => ({
+        mode: "quick",
+        overrides: { core: "fixture.ts" },
+        environment: { "happy-dom": "20.14.6" },
+      }),
+    };
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0] ?? ""), "utf8")) as {
+      mode: string;
+      overrides: Record<string, string>;
+      environment: Record<string, string>;
+    };
+    expect(saved.mode).toBe("quick");
+    expect(saved.overrides).toEqual({ core: "fixture.ts" });
+    expect(saved.environment).toEqual({ "happy-dom": "20.14.6" });
+    expect(lines.join("\n")).toMatch(/not a baseline/);
+  });
+
+  it("a run with overrides is compared, but the next clean run compares with the clean one", async () => {
+    let sample = 10;
+    let overrides: Record<string, string> = {};
+    const suite: Suite = { ...fixtureSuite(() => sample), conditions: () => ({ overrides }) };
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+
+    lines = [];
+    sample = 50;
+    overrides = { core: "regressed.ts" };
+    await Bun.sleep(2);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    expect(lines.join("\n")).toContain(": 1 regression(s)");
+
+    lines = [];
+    sample = 10;
+    overrides = {};
+    await Bun.sleep(2);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    expect(lines.join("\n")).toContain(": 0 regression(s)");
+    expect(lines.join("\n")).not.toContain("improved");
   });
 
   it("an unknown suite name — lists the registered ones and exits 1", async () => {

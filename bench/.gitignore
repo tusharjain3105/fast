@@ -1,3 +1,7 @@
 # One JSON file per run; only runs promoted to results/published/ are committed.
 results/*
 !results/published/
+
+# fast build copies of the bundle fixture, one per run.
+suites/*/fixtures/.work-*/
+suites/*/fixtures/*/.fast/

@@ -1,13 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import type { Scenario, Suite } from "../../../harness/src/runner";
+import type { RunConditions, Scenario, Suite } from "../../../harness/src/runner";
 import { bundleScenario } from "./bundle";
 import { coldStartScenario } from "./cold-start";
 import type { Core } from "./core";
-import { ensureDom } from "./dom";
+import { ensureDom, happyDomVersion } from "./dom";
 import { hydrateScenario } from "./hydrate";
-import { createPlan } from "./plan";
 import { ssrScenario } from "./ssr";
 import { updateScenario } from "./update";
 
@@ -18,6 +17,7 @@ export const TREE_SIZES = [100, 1000];
 export const SSR_ROWS = [10, 100, 1000];
 
 export interface SelfSuiteOptions {
+  /** Drops the largest size of each sweep. Sample counts stay, so comparisons stay sound. */
   quick?: boolean;
   /** A module exporting `core: Core`, in place of this repo's packages/core. */
   corePath?: string;
@@ -31,31 +31,50 @@ function coreVersion(): string {
 }
 
 async function loadCore(corePath: string | undefined): Promise<Core> {
-  const module = (await import(corePath === undefined ? "./core" : resolve(corePath))) as {
-    core?: Core;
-  };
-  if (module.core === undefined) throw new Error(`${corePath} does not export core`);
+  if (corePath === undefined) return (await import("./core")).core;
+  const path = resolve(corePath);
+  let module: { core?: Core };
+  try {
+    module = (await import(path)) as { core?: Core };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`FAST_BENCH_SELF_CORE=${path}: could not load it (${reason})`);
+  }
+  if (module.core === undefined) {
+    throw new Error(`FAST_BENCH_SELF_CORE=${path}: the module does not export core`);
+  }
   return module.core;
 }
 
+function withoutLargest(sizes: number[], quick: boolean): number[] {
+  return quick ? sizes.slice(0, -1) : sizes;
+}
+
 export function createSelfSuite(options: SelfSuiteOptions = {}): Suite {
+  const quick = options.quick ?? false;
+  let environment: Record<string, string> = {};
   return {
     name: "self",
     scenarios: async (): Promise<Scenario[]> => {
       await ensureDom();
+      environment = { "happy-dom": happyDomVersion() };
       const core = await loadCore(options.corePath);
-      const quick = options.quick ?? false;
-      const plan = createPlan({ name: "fast", version: coreVersion() }, quick);
-      // Quick mode drops the largest size: the 10000-binding tree dominates a test run.
-      const bindings = quick ? BINDING_COUNTS.slice(0, 2) : BINDING_COUNTS;
+      const framework = { name: "fast", version: coreVersion() };
       return [
-        ...bindings.map((count) => updateScenario(core, count, plan)),
-        ...TREE_SIZES.map((rows) => hydrateScenario(core, rows, plan)),
-        coldStartScenario(plan, repoRoot),
-        bundleScenario(plan),
-        ...SSR_ROWS.map((rows) => ssrScenario(core, rows, plan)),
+        ...withoutLargest(BINDING_COUNTS, quick).map((count) =>
+          updateScenario(core, count, framework),
+        ),
+        ...withoutLargest(TREE_SIZES, quick).map((rows) => hydrateScenario(core, rows, framework)),
+        coldStartScenario(framework, repoRoot),
+        bundleScenario(framework, repoRoot),
+        ...withoutLargest(SSR_ROWS, quick).map((rows) => ssrScenario(core, rows, framework)),
       ];
     },
+    conditions: (): RunConditions => ({
+      mode: quick ? "quick" : "standard",
+      overrides: options.corePath === undefined ? {} : { core: options.corePath },
+      environment,
+    }),
   };
 }
 

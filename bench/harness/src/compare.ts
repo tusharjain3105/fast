@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 
 import { validateResult } from "./schema";
-import type { BenchResult, ScenarioResult } from "./schema";
+import type { BenchResult, RunMode, ScenarioResult } from "./schema";
 
 export type ChangeStatus = "regression" | "improvement" | "unchanged" | "new";
 
@@ -16,7 +16,7 @@ export interface Change {
   current: number;
   /** current - previous median, in the metric's unit. */
   delta: number;
-  /** A change must exceed this (the wider spread of the two runs) to count. */
+  /** A change must exceed this (the wider spread of the two runs, or the tolerance) to count. */
   threshold: number;
   status: ChangeStatus;
 }
@@ -47,7 +47,11 @@ export function compareRuns(previous: HasScenarios, current: HasScenarios): Chan
         continue;
       }
       const delta = metric.median - oldMetric.median;
-      const threshold = Math.max(metric.spread, oldMetric.spread);
+      const threshold = Math.max(
+        metric.spread,
+        oldMetric.spread,
+        metric.tolerance * Math.abs(oldMetric.median),
+      );
       const worse = metric.better === "lower" ? delta > 0 : delta < 0;
       let status: ChangeStatus = "unchanged";
       if (Math.abs(delta) > threshold) status = worse ? "regression" : "improvement";
@@ -79,10 +83,17 @@ export interface Baseline {
 
 // Per scenario, not per file: a run filtered with --only or --runtime holds only
 // some scenarios, and taking the latest whole file would drop the rest from comparison.
+export interface BaselineMatch {
+  suite: string;
+  machineKey: string;
+  mode: RunMode;
+}
+
+// A run with overrides measured something other than the code under test, so it
+// is compared against a baseline but never becomes one.
 export function findBaseline(
   resultsDir: string,
-  suite: string,
-  machineKey: string,
+  match: BaselineMatch,
   warn: (line: string) => void = (line) => console.warn(line),
 ): Baseline | null {
   if (!existsSync(resultsDir)) return null;
@@ -96,7 +107,8 @@ export function findBaseline(
       continue;
     }
     const { result } = outcome;
-    if (result.suite !== suite || result.machine.key !== machineKey) continue;
+    if (result.suite !== match.suite || result.machine.key !== match.machineKey) continue;
+    if (result.mode !== match.mode || Object.keys(result.overrides).length > 0) continue;
     for (const scenario of result.scenarios) {
       const key = scenarioKey(scenario);
       const seen = latest.get(key);

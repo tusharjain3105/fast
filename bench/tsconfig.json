@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "@fast/core",
+    "types": ["bun"],
+    "paths": {
+      "@fast/core": ["../packages/core/src/index.ts"],
+      "@fast/core/client": ["../packages/core/src/client.ts"],
+      "@fast/core/server": ["../packages/core/src/server.ts"],
+      "@fast/core/jsx-runtime": ["../packages/core/src/jsx-runtime.ts"],
+      "@fast/core/jsx-dev-runtime": ["../packages/core/src/jsx-dev-runtime.ts"]
+    }
+  },
+  "include": ["../packages/core/src/assets.d.ts", "harness/**/*.ts", "suites/**/*.ts", "suites/**/*.tsx"],
+  "exclude": ["**/node_modules", "**/.fast", "suites/*/fixtures/.work-*"]
+}

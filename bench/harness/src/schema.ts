@@ -1,12 +1,17 @@
 import type { Summary } from "./stats";
 
-export const RESULT_SCHEMA_VERSION = 1;
+export const RESULT_SCHEMA_VERSION = 2;
 
 export type Direction = "lower" | "higher";
+
+/** A quick run takes fewer sizes; it exists for a suite's own tests. */
+export type RunMode = "standard" | "quick";
 
 export interface MetricResult extends Summary {
   unit: string;
   better: Direction;
+  /** Fraction of the previous median a change must also exceed; 0 for exact metrics. */
+  tolerance: number;
 }
 
 export interface Versioned {
@@ -36,6 +41,12 @@ export interface BenchResult {
   suite: string;
   startedAt: string;
   commit: { sha: string | null; dirty: boolean };
+  /** Runs compare only with runs of the same mode. */
+  mode: RunMode;
+  /** What stood in for the code under test, e.g. a regressed fixture core. Never a baseline. */
+  overrides: Record<string, string>;
+  /** Versions besides framework and runtime that move the numbers, e.g. a simulated DOM. */
+  environment: Record<string, string>;
   machine: Machine;
   scenarios: ScenarioResult[];
 }
@@ -77,6 +88,16 @@ function createChecker(errors: string[]): {
     }
   }
   return { record, string, number, count };
+}
+
+function validateStringMap(
+  check: ReturnType<typeof createChecker>,
+  path: string,
+  value: unknown,
+): void {
+  const map = check.record(path, value);
+  if (map === null) return;
+  for (const [key, entry] of Object.entries(map)) check.string(`${path}.${key}`, entry);
 }
 
 function validateMachine(check: ReturnType<typeof createChecker>, value: unknown): void {
@@ -121,6 +142,10 @@ function validateMetric(
   for (const stat of ["median", "p95", "spread", "min", "max"] as const) {
     check.number(`${path}.${stat}`, metric[stat]);
   }
+  const tolerance = metric.tolerance;
+  if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0) {
+    errors.push(`${path}.tolerance: expected a non-negative number`);
+  }
 }
 
 function validateScenario(
@@ -163,6 +188,11 @@ export function validateResult(value: unknown): Validation {
     if (commit.sha !== null) check.string("commit.sha", commit.sha);
     if (typeof commit.dirty !== "boolean") errors.push("commit.dirty: expected a boolean");
   }
+  if (result.mode !== "standard" && result.mode !== "quick") {
+    errors.push(`mode: expected "standard" or "quick", got ${JSON.stringify(result.mode)}`);
+  }
+  validateStringMap(check, "overrides", result.overrides);
+  validateStringMap(check, "environment", result.environment);
   validateMachine(check, result.machine);
   if (Array.isArray(result.scenarios)) {
     result.scenarios.forEach((scenario: unknown, index) => {

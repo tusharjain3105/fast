@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
 import type { Scenario } from "../../../harness/src/runner";
-import type { Plan } from "./plan";
+import type { Versioned } from "../../../harness/src/schema";
+import { TIMING_TOLERANCE } from "./timing";
 
 const serverScript = join(import.meta.dir, "cold-start-server.ts");
 
@@ -17,15 +18,15 @@ async function readListeningPort(stream: ReadableStream<Uint8Array>): Promise<nu
 }
 
 /** A new Bun process importing Fast, from spawn to listening and to the first SSR response. */
-export function coldStartScenario(plan: Plan, cwd: string): Scenario {
+export function coldStartScenario(framework: Versioned, cwd: string): Scenario {
   return {
     name: "cold-start",
-    framework: plan.framework,
-    warmup: plan.warmup(2),
-    iterations: plan.iterations(10),
+    framework,
+    warmup: 2,
+    iterations: 20,
     metrics: {
-      listening: { unit: "ms", better: "lower" },
-      firstResponse: { unit: "ms", better: "lower" },
+      listening: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
+      firstResponse: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
     },
     run: async () => {
       const start = performance.now();
