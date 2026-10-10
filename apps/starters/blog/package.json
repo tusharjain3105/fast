@@ -1,0 +1,31 @@
+{
+  "name": "starter-blog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "fast dev",
+    "build": "fast build",
+    "start": "fast start",
+    "db:migrate": "fast db:migrate",
+    "db:seed": "fast db:seed",
+    "lint": "oxlint",
+    "format": "oxfmt --write ."
+  },
+  "dependencies": {
+    "@fast/cli": "workspace:*",
+    "@fast/compiler": "workspace:*",
+    "@fast/core": "workspace:*",
+    "@fast/session": "workspace:*"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.2.1",
+    "@types/bun": "latest",
+    "elysia": "^1.4.27",
+    "oxfmt": "0.65.0",
+    "oxlint": "1.80.0",
+    "postcss": "^8.5.8",
+    "tailwindcss": "^4.2.1",
+    "typescript": "latest"
+  }
+}

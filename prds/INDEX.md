@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**49 of 55 PRDs complete**, 273 of 291 tasks ticked.
+**50 of 55 PRDs complete**, 274 of 291 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (6)
+## Open (5)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,9 +29,8 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Fast Website — Documentation Page | Not started |
 | 43 | [examples](./prd-43-examples/) | Fast Website — Interactive Examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Fast Website — React Comparison Page | Not started |
-| 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | In progress (4/5) |
 
-## Complete (49)
+## Complete (50)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -83,6 +82,7 @@ its own commits and solution note saying the old number.
 | 48 | [middleware](./prd-48-middleware/) | Middleware | 5 | yes |
 | 59 | [reactive-binding](./prd-59-reactive-binding/) | Reactive reads and two-way input binding | 5 | yes |
 | 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | 5 | yes |
+| 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
 
 ## Planned, with no folder yet

@@ -36,6 +36,7 @@ interface Combo {
   tailwind: boolean;
   db: boolean;
   auth: boolean;
+  starter?: string;
 }
 
 const COMBOS: Combo[] = [
@@ -43,6 +44,7 @@ const COMBOS: Combo[] = [
   { name: "plain-full", tailwind: false, db: true, auth: true },
   { name: "tailwind", tailwind: true, db: false, auth: false },
   { name: "tailwind-full", tailwind: true, db: true, auth: true },
+  { name: "blog", tailwind: true, db: true, auth: false, starter: "blog" },
 ];
 
 const { values } = parseArgs({
@@ -174,6 +176,24 @@ async function browserFlow(app: string, label: string, base: string, combo: Comb
   const step = (name: string): string => `${label} ${name}`;
 
   try {
+    if (combo.starter === "blog") {
+      await page.goto(`${base}/`);
+      await page.waitForTimeout(800);
+      const links = page.getByTestId("article-link");
+      record(app, step("home lists seeded articles"), (await links.count()) > 0);
+      await links.first().click();
+      await page.waitForTimeout(800);
+      const title = (await page.getByTestId("article-title").textContent()) ?? "";
+      record(
+        app,
+        step("article opens"),
+        page.url().includes("/articles/") && title.trim() !== "",
+        page.url(),
+      );
+      record(app, step("no console errors"), errors.length === 0, errors[0] ?? "");
+      return;
+    }
+
     await page.goto(`${base}/`);
     await page.waitForTimeout(800);
     const counter = page.getByRole("button", { name: /Count/ });
@@ -293,13 +313,16 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
   const env = { FAST_HOME: home };
   rmSync(appDir, { recursive: true, force: true });
 
-  const flags = [
-    combo.tailwind ? "--tailwind" : "--no-tailwind",
-    combo.db ? "--db" : "--no-db",
-    combo.auth ? "--auth" : "--no-auth",
-    "--no-git",
-    "--no-install",
-  ];
+  const flags =
+    combo.starter !== undefined
+      ? ["--template", combo.starter, "--no-git", "--no-install"]
+      : [
+          combo.tailwind ? "--tailwind" : "--no-tailwind",
+          combo.db ? "--db" : "--no-db",
+          combo.auth ? "--auth" : "--no-auth",
+          "--no-git",
+          "--no-install",
+        ];
   try {
     if (!(await expectCommand(app, "scaffold", ["bun", CREATE_FAST, name, ...flags], parent, env)))
       return;

@@ -46,6 +46,6 @@
       "Step 2: Build apps/starters/blog from apps/blog with Tailwind, the shared _ui kit, seed data and a README",
       "Step 3: Extend verify:scaffold to starters with --only <name>, and run it for blog in both modes"
     ],
-    "passes": false
+    "passes": true
   }
 ]
