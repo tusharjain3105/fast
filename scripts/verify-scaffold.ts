@@ -337,7 +337,9 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     }
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
     if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
-      await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, env);
+      // `fast start` runs in production, where the blog template requires a real secret.
+      const startEnv = { ...env, SESSION_SECRET: "verify-scaffold-session-secret-0123456789abcdef" };
+      await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, startEnv);
     }
   } finally {
     if (!values.keep) {

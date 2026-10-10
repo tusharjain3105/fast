@@ -97,3 +97,9 @@
   failure was `release/tailwind-full dev no console errors: net::ERR_NETWORK_CHANGED`,
   a host network blip, and a rerun of `--mode release --only tailwind-full` passed
   `31/31`.
+
+## Follow-up: production by default
+
+- `fast start` now sets `NODE_ENV=production` unless it is already set, so the blog's secret check and the `Secure` session cookie apply to a plain `bun run start`.
+- `fast start` exits 1 when the built manifest fails to import. Before, it logged a warning and served 500s, so a missing production secret looked like a running app.
+- Verified: blog start without `SESSION_SECRET` exits 1 with the secret error; with one, home is 200 and the login cookie carries `Secure`. Riffline production e2e 13/13, `verify:scaffold --only blog` 30/30.

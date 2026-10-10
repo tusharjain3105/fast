@@ -13,7 +13,7 @@ bun run dev          # http://localhost:3000, Studio at /__studio
 
 The seed creates a demo author: sign in with `demo@fast.dev` / `password123`.
 
-Before deploying, set `SESSION_SECRET` to a random 32+ character value (`openssl rand -base64 48`); in production the app refuses to start without it.
+Before deploying, set `SESSION_SECRET` to a random 32+ character value (`openssl rand -base64 48`). `bun run start` runs in production mode (`NODE_ENV=production` unless you set it), and there the app refuses to run without it.
 
 ## What each part shows
 
