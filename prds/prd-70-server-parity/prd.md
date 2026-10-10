@@ -3,6 +3,7 @@
 **Type:** feature (plan for PRD-70 to PRD-73)
 **Services:** `@fast/core`, `@fast/cli`, `@fast/session`, `@fast/auth`, `@fast/cache`, docs
 **Approved:** pending
+**Updated:** 2026-10-10, from review comments (see Review log)
 
 ## Overview
 
@@ -13,6 +14,17 @@ Fast's code style, lists every gap, and splits the work into four PRDs.
 
 Inventory source: the code on `main` at 63ed145 (file refs below are to
 `packages/cli/src/index.ts` as `cli`, unless a path is given).
+
+## Review log
+
+Comments from review and what changed in this plan:
+
+| Comment | Decision | Where |
+|---|---|---|
+| Routes should be declared by named exports, not `route.ts` / `page.tsx` | A file under `pages/` is a route; its exports decide what it serves. `page` and `route` stop being special names | Principle 1, block 1, PRD-74 |
+| Keep a file-based option | The URL comes from the file path by default; `export const path` overrides it | Block 1, PRD-74 |
+| Only `_layout` is a reasonable special file; keep `_middleware.ts` | Special files are `_layout` and `_middleware` only. 404 and error pages are `_layout` exports, not new files | Principle 5, blocks 4 and 5 |
+| Routing change first | PRD-74 lands before the rest of 69, 68 and this series | Roadmap |
 
 ## Code style principles
 
@@ -26,11 +38,14 @@ Fast keeps what already makes it different and closes the rest:
    `Request` and return a `Response` or a plain value. No `res.send` mutation
    (Express) and no `set.status` side channel (Elysia).
 3. **One context object, typed from the path.** `params` types come from the
-   folder names; `body`, `query` types come from a schema when one is given.
+   file path or the `path` export; `body`, `query` types come from a schema
+   when one is given.
 4. **Throw to fail.** `throw error(404, "Not found")` anywhere in the request
    path, rendered by one error convention.
-5. **Middleware is a file.** `_middleware.ts` per directory stays the global
-   mechanism; per-route middleware is a `use` list on the route.
+5. **Two special files, no more.** `_layout` (UI shell, plus `NotFound` and
+   `ErrorPage` exports) and `_middleware` (per directory, applies below it).
+   Per-route middleware is a `use` list on the export. Any other `_` file or
+   folder is private to the app and never a route.
 6. **Batteries are functions, not plugins.** `cors()`, `rateLimit()`,
    `securityHeaders()` are middleware factories from `@fast/core/server`.
 7. **The server is a value too.** `createApp()` returns `{ fetch, listen,
@@ -41,26 +56,44 @@ Fast keeps what already makes it different and closes the rest:
 Each block shows the same feature in Express 5, Elysia 1.4, Fast today, and
 Fast proposed.
 
-### 1. Route with params and JSON
+### 1. Declaring a route
 
 ```ts
-// Express
+// Express: the path is a string in code, the app object collects routes
 app.get("/users/:id", async (req, res) => {
   res.json(await findUser(req.params.id));
 });
 
-// Elysia
+// Elysia: same idea, chained
 app.get("/users/:id", ({ params: { id } }) => findUser(id));
 
-// Fast today: pages/users/[id].tsx (works, kept)
+// Fast today: the file path is the URL, exports decide (PRD-38). Works, kept.
+// The older pages/users/[id]/route.ts and page.tsx names are aliases PRD-74 removes.
+// pages/users/[id].tsx
 export async function GET({ params }: RouteHandlerContext) {
   return findUser(params.id);
 }
 
-// Fast proposed: params typed from the path
-export async function GET({ params }: Ctx<"/users/[id]">): Promise<User> {
+// Fast proposed: one file serves every audience of one URL
+// pages/users/[id].tsx  ->  /users/:id
+export async function loader({ params }: LoaderArgs<"/users/[id]">) {   // page data, per request
+  return { user: await findUser(params.id) };
+}
+export default function UserPage({ data }: PageProps<typeof loader>) {  // HTML
+  return <h1>{data.user.name}</h1>;
+}
+export async function GET({ params }: Ctx<"/users/[id]">): Promise<User> {  // JSON
   return findUser(params.id); // params.id: string
 }
+export async function PUT({ params, body }: Ctx<"/users/[id]">) { ... }
+
+// pages/legacy-profile.tsx  ->  /u/:id   (override the file path)
+export const path = "/u/:id";
+export default function Profile() { ... }
+
+// pages/index.tsx -> /      pages/blog/index.tsx -> /blog
+// pages/files/[...rest].tsx -> /files/*  (params.rest: string[])
+// pages/_layout.tsx, pages/_middleware.ts, pages/_ui/*: not routes
 ```
 
 ### 2. Body, validation and types
@@ -122,14 +155,15 @@ app.use("/admin", requireAuth);
 app.derive(({ cookie }) => ({ user: readUser(cookie) }))
    .onBeforeHandle(({ user }) => { if (!user) return status(401); });
 
-// Fast today: pages/admin/_middleware.ts (works, kept)
+// Fast today: pages/admin/_middleware.ts, applies to everything under admin/ (kept)
 const middleware: Middleware = async (ctx, next) => {
   if (ctx.user === null) return redirectResponse("/login");
   return next();
 };
 export default middleware;
 
-// Fast proposed: the same file, plus per-route use and ctx.locals
+// Fast proposed: the same file, plus per-export use and ctx.locals
+// pages/posts/[id].tsx
 export const DELETE = route({ use: [requireRole("admin")] }, async ({ params, locals }) => {
   await deletePost(params.id, locals.user);
   return noContent();
@@ -253,7 +287,8 @@ export default { server: { openapi: { path: "/__fast/openapi.json" } } };
 
 | Capability | Express 5 | Elysia 1.4 | Fast today | Fast target | PRD |
 |---|---|---|---|---|---|
-| File-based routes | no | no | yes | yes | - |
+| How a route is declared | `app.get(path)` | `app.get(path)` | file path, exports decide; `page`/`route` aliases | file path or `export const path`, exports decide | 74 |
+| Per-request page data | n/a | n/a | module-level `query()`, stale per process | `loader` export | 74 |
 | Typed params from path | no | yes | declared type wrong for catch-all | yes | 70 |
 | Multi-value query | yes | yes | lost (`Object.fromEntries`) | `query` plus `url.searchParams` | 70 |
 | JSON / form / multipart / text body | via middleware | yes | JSON only, bad JSON is `undefined` | all four, bad input 400, size limit | 70 |
@@ -289,7 +324,7 @@ export default { server: { openapi: { path: "/__fast/openapi.json" } } };
 applied to the response), `locals`, `requestId` (from `x-request-id` or
 generated, echoed on the response) and `ip` to today's `request`, `params`,
 `query`, `body`. `params` is typed from the path; a catch-all is
-`string[]` under its folder's name.
+`string[]` under its own name (`[...rest].tsx` gives `params.rest`).
 
 **FR2 Body parsing.** By content type: JSON, `application/x-www-form-urlencoded`,
 `multipart/form-data` (files as `File`), text. Malformed input is a 400. A
@@ -303,7 +338,7 @@ default 1 MB limit (configurable) returns 413.
 `{ error, details? }` JSON. Production never sends a 500's message.
 
 **FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
-repeated). Catch-all params use the folder name.
+repeated). Catch-all params use their own name, not `slug`.
 
 ## Non-functional requirements
 
@@ -318,16 +353,18 @@ repeated). Catch-all params use the folder name.
 
 | PRD | Scope |
 |---|---|
-| 68 | Remove Elysia, benchmark and load test (already approved) |
-| 70 | This: context, body parsing, response helpers, errors, query and catch-all fixes |
-| 71 | `route()` with Standard Schema validation, per-route `use`, OpenAPI |
-| 72 | Production middleware and defaults, `public/`, logging, WebSocket upgrade and publish, graceful shutdown |
-| 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
+| Order | PRD | Scope |
+|---|---|---|
+| 1 | 74 | Routes from exports: `path` override, `socket`, `loader`, no `page`/`route` aliases |
+| 2 | 69 | Rest of it: browser loads only the visited route; `apps/blog` drafts private |
+| 3 | 68 | Remove Elysia, benchmark and load test |
+| 4 | 70 | This: context, body parsing, response helpers, errors, query and catch-all fixes |
+| 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
+| 6 | 72 | Production middleware and defaults, `public/`, logging, server-wide publish, graceful shutdown |
+| 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
 
-| 74 | Routes from exports: path override, `socket`, `loader`, no `page`/`route` aliases |
-
-Order: PRD-74, then the rest of 69, then 68, then 70 to 73. 68 comes before the parity work so the
-benchmark exists to catch slowdowns as features land.
+68 comes before the parity work so the benchmark exists to catch slowdowns as
+features land.
 
 ## Out of scope
 
