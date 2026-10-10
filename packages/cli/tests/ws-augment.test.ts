@@ -74,14 +74,14 @@ describe("augmentWs", () => {
 
   it("adds join, which subscribes to a room", () => {
     const { ws, raw } = make();
-    ws.join("riffline");
-    expect([...raw.subscribed]).toEqual(["riffline"]);
+    ws.join("lobby");
+    expect([...raw.subscribed]).toEqual(["lobby"]);
   });
 
   it("adds leave, which unsubscribes", () => {
     const { ws, raw } = make();
-    ws.join("riffline");
-    ws.leave("riffline");
+    ws.join("lobby");
+    ws.leave("lobby");
     expect([...raw.subscribed]).toEqual([]);
   });
 
@@ -89,8 +89,8 @@ describe("augmentWs", () => {
     // ws.publish() skips this socket; server.publish() does not. Getting these
     // the wrong way round makes a chat client render its own messages twice.
     const { ws, raw, publish } = make();
-    ws.broadcast("riffline", "payload");
-    expect(raw.published).toEqual([["riffline", "payload"]]);
+    ws.broadcast("lobby", "payload");
+    expect(raw.published).toEqual([["lobby", "payload"]]);
     expect(publish).not.toHaveBeenCalled();
   });
 
@@ -98,8 +98,8 @@ describe("augmentWs", () => {
     // For relaying an event that did not come from this socket, which is the
     // only way a route handler can reach connected clients today.
     const { ws, raw, publish } = make();
-    ws.broadcastAll("riffline", "payload");
-    expect(publish).toHaveBeenCalledWith("riffline", "payload");
+    ws.broadcastAll("lobby", "payload");
+    expect(publish).toHaveBeenCalledWith("lobby", "payload");
     expect(raw.published).toEqual([]);
   });
 

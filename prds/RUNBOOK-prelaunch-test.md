@@ -40,9 +40,9 @@ branch, then switched to a new one, while another session was mid-release in the
 
 ```bash
 bun install
-bun run test            # expect: 2121 pass, 15 skip, 0 fail
+bun run test            # expect: 1864 pass, 15 skip, 0 fail
 bun run check           # expect: exit 0. Lint warnings are known; errors are not
-bun run test:e2e        # five Playwright suites: root, blog, starter blog, riffline dev, riffline production
+bun run test:e2e        # three Playwright suites: root, starter blog, production (the e2e fixture, built and started)
 bun run verify:scaffold # expect last line: 214/214 checks passed
 ```
 
@@ -295,19 +295,6 @@ bun run --cwd apps/website dev
       console errors. The todo example toggles with `bind:checked`.
 
 ```bash
-bun run --cwd apps/riffline db:seed
-bun run --cwd apps/riffline dev
-```
-- [ ] Sign in as `ada` / `riffline-demo-password`, post a riff, reply to one, quote one.
-- [ ] Sign up a new account. The signup form's inputs bind and validate.
-- [ ] Sign in as `juno` in a second browser: `ada`'s new riff arrives without a refresh.
-
-```bash
-bun run --cwd apps/blog dev
-```
-- [ ] Write a draft, publish it, comment on it, like it.
-
-```bash
 bun run --cwd apps/starters/blog db:migrate
 bun run --cwd apps/starters/blog db:seed
 bun run --cwd apps/starters/blog dev
@@ -369,9 +356,6 @@ rm -rf ~/.fast/releases-v1-backup    # once you are happy with the 0.x releases
 - **Every route module's top-level `query()` runs on every page load.** The client imports all
   route modules on boot. The blog template works around it for drafts; the framework fix is
   PRD-69.
-- **`apps/blog` still leaks drafts**: anonymous SSR of `/drafts` and `GET /api/articles/<draft
-  slug>`. The blog template fixed both; `apps/blog` was left unchanged on purpose and needs its
-  own fix.
 - **The blog template lists `elysia` as a devDependency.** `@fast/session` imports its types but
   declares it only as a devDependency, so `tsc` fails outside the repo without it.
 - **TypeScript accepts `bind:value={upper}`** in part 4. Only the runtime rejects it. Recorded as a

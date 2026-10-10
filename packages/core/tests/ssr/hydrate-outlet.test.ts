@@ -136,7 +136,7 @@ describe("Outlet adoption — SPA navigation after hydration", () => {
 // The Layout fixture above is deliberately inert (a static <nav> link), so the
 // tests before this one never exercised interactivity declared in the layout
 // itself. Every real app puts something live up there — a nav toggle, a session
-// badge, a logout button — and apps/blog had to wire its nav imperatively in a
+// badge, a logout button — and apps/blog (since removed) had to wire its nav imperatively in a
 // `typeof window` block to work around this.
 // ---------------------------------------------------------------------------
 

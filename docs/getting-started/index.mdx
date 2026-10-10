@@ -16,7 +16,7 @@ cd ~/projects/agentic-playground/pulse-v1
 
 ```bash
 cd apps
-bunx create-fast playground --yes --tailwind --db --no-git --no-install
+bunx create-fast my-fast-app --yes --tailwind --db --no-git --no-install
 ```
 
 | Flag | Effect |
@@ -27,24 +27,28 @@ bunx create-fast playground --yes --tailwind --db --no-git --no-install
 | `--git` / `--no-git` | Initialise a repository |
 | `--install` / `--no-install` | Run the install for you |
 
-Omit a flag and it prompts. `--no-install` is right here because the install has to run from the repo root, not from the app.
+Omit a flag and it prompts. `--no-install` is right here because the install has to run from the repo root, not from the app. The name `my-fast-app` is in the repo's `.gitignore`, so this scratch app cannot be committed by accident.
 
 What you get:
 
 ```
-apps/playground/
+apps/my-fast-app/
   package.json
   tsconfig.json
+  README.md
   .env.example
   db/
     index.ts
     seed.ts
     migrations/0001_init.sql
     migrations/0001_init.down.sql
+  server/
+    todos.server.ts
   pages/
     _layout.tsx
     page.tsx
     about/page.tsx
+    todos/page.tsx
     global.css
     _ui/{button,card,input}.tsx
 ```
@@ -75,7 +79,7 @@ cd packages/cli && bun link      # then `fast` works anywhere
 Then create the table:
 
 ```bash
-cd apps/playground
+cd apps/my-fast-app
 bunx fast db:migrate
 # ✓ Applied: 0001_init.sql
 ```
@@ -167,7 +171,7 @@ bunx fast start
 
 ```bash
 cd ~/projects/agentic-playground/pulse-v1
-rm -r apps/playground
+rm -r apps/my-fast-app
 bun install
 ```
 

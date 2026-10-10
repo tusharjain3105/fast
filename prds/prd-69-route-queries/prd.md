@@ -1,28 +1,26 @@
 # PRD - PRD-69: Route queries run for the route being visited
 
 **Type:** bug
-**Services:** `@fast/core`, `@fast/cli`, `apps/blog`, `apps/starters/blog`
+**Services:** `@fast/core`, `@fast/cli`, `apps/starters/blog`
 **Approved:** 2026-10-10 (in chat)
 
 ## Overview
 
 The docs tell apps to declare a route's `query()` at module level and export
 it, so SSR awaits it and serializes the data for hydration. Two bugs follow
-from that pattern, and the blog shows both:
+from that pattern, and the blog starter shows both:
 
 - **Every route's queries run on every page load.** The client boot script
   imports every route module eagerly for SPA navigation, and a module-level
   `query()` runs at import. Loading the blog home fires the drafts query and
   the article query with an empty slug. This scales with the route count.
-  Pinned by `apps/blog/e2e/eager-route-queries.spec.ts` (`test.fail()`).
+  It was pinned by `apps/blog/e2e/eager-route-queries.spec.ts` (`test.fail()`),
+  removed with the demo apps; task 1 writes the failing spec again against
+  the blog starter or the e2e fixture.
 - **Param routes SSR "Loading".** A module is evaluated once per process, so a
   module-level query that reads `url` cannot see each request's params.
   Opening `/articles/:slug` directly returns HTML with "Loading" instead of the
   article: bad for SEO, and it is the first template people copy.
-
-Also in scope: `apps/blog` still shows every author's drafts to anonymous
-visitors, on `/drafts` and by slug. The blog template fixed this in PRD-62
-(`findVisibleArticle`); `apps/blog` was out of scope then.
 
 ## Functional requirements
 
@@ -42,11 +40,7 @@ that satisfies FR1 and FR2. If that needs a new API instead of module-level
 docs mark it as such. The design is presented for approval before it is
 built.
 
-**FR4 apps/blog drafts are private.** `/drafts`, `GET /api/articles/:slug`,
-and the like and comment routes return a draft only to its author, matching
-the template.
-
-**FR5 Templates use the pattern.** `apps/starters/blog` drops its PRD-62
+**FR4 Templates use the pattern.** `apps/starters/blog` drops its PRD-62
 workaround (the drafts query inside the component) for the FR3 pattern;
 `/sync-create-fast` carries it.
 
@@ -56,9 +50,14 @@ workaround (the drafts query inside the component) for the FR3 pattern;
 - e2e in `fast dev` and `fast start`: two direct loads of different
   `/articles/:slug` pages each contain their own article in the server HTML.
 - Unit tests in `@fast/core` for whatever FR3 introduces.
-- `apps/blog` e2e: an anonymous visitor gets no drafts by list or slug.
 - `verify:scaffold --only blog` in both modes.
 
 ## Out of scope
 
 - Data loading for non-route components.
+
+## Review log
+
+| Comment | Decision | Where |
+|---|---|---|
+| Remove all apps but the website (2026-10-10) | `apps/blog` is gone: its drafts fix (old FR4) is dropped, since the blog starter already keeps drafts private (PRD-62). The failing eager-route-queries spec it held is rewritten in task 1 against the blog starter or the e2e fixture. | Services, Overview, FR4 (was FR5), Testing, prd.json task 4 removed |

@@ -40,11 +40,11 @@ pulse-v1/
     cache/         @fast/cache: memory and Redis adapters
     create-fast/   the `bun create fast` scaffolder
   apps/
-    riffline/      the dogfood app that exercises everything at once
-    blog/          a smaller app, kept for its e2e specs
+    starters/      create-fast's starter apps (blog), each with its own e2e
     website/       the public site
   docs/            the reference, five sections per page
   tests/e2e/       framework-level Playwright specs and their fixture app
+  tests/e2e-prod/  the same fixture, built and started: what a built app serves
   prds/            one folder per feature, plus INDEX.md and two roadmaps
   PRODUCT.md       full framework design document
 ```

@@ -286,6 +286,7 @@ PRD-60 production preflight   (after 58 and 59; merge with 56)
 3. **Should a CSP violation in development be fatal?** Reporting it visibly is
    agreed. Halting the render on one would catch mistakes immediately and would
    also be intensely annoying.
-4. **Do the apps in `apps/` migrate as part of this, or after?** `blog`,
-   `riffline` and `website` are the only real evidence that the defaults do not
-   break working applications, which argues for during.
+4. **Do the apps in `apps/` migrate as part of this, or after?** `website` and
+   the blog starter (`apps/starters/blog`) are the only real evidence that the
+   defaults do not break working applications, which argues for during.
+   (`blog` and `riffline` were removed on 2026-10-10.)
