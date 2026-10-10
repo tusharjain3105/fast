@@ -2677,7 +2677,7 @@ if (root) {
       // filePath and load describe the page module specifically: the render
       // path needs one module and one identity, while dispatch needs every
       // contributing file. Both are project-relative.
-      const pageFile = route.hasPage ? route.files[0] : undefined;
+      const pageFile = route.hasPage ? (route.pageFile ?? route.files[0]) : undefined;
       const pageBits =
         pageFile === undefined
           ? ""
@@ -2841,6 +2841,10 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
     const buildResult = await Bun.build({
       entrypoints,
       outdir: pathResolve(outDir, "client"),
+      // Without a root, Bun lays outputs out relative to the working directory, so
+      // `fast build <path>` from above the app nested everything under that path
+      // and the page's /.fast/dist/client-entry.js was a 404 in production.
+      root: projectPath,
       target: "browser",
       format: "esm",
       splitting: true,

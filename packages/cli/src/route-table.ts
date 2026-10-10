@@ -62,6 +62,12 @@ export interface RouteManifestEntry {
   /** Project-relative. An absolute path here is a build-machine path. */
   files: string[];
   hasPage: boolean;
+  /**
+   * Which of `files` supplies the page. Absent from manifests built before it
+   * existed, which fall back to files[0]; that guessed wrong for a route.ts
+   * listed before its page.tsx.
+   */
+  pageFile?: string;
   methods: HttpMethod[];
 }
 
@@ -95,6 +101,7 @@ export function manifestFor(table: RouteTable, projectRoot: string): RouteManife
       path: route.path,
       files: route.files.map(rel),
       hasPage: route.page !== undefined,
+      ...(route.page === undefined ? {} : { pageFile: rel(route.file) }),
       methods: Object.keys(route.methods).sort() as HttpMethod[],
     })),
     sockets: table.sockets.map((socket) => ({ path: socket.path, file: rel(socket.file) })),

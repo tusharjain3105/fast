@@ -147,6 +147,25 @@ describe("manifestFor", () => {
     expect(classic?.files).toHaveLength(2);
   });
 
+  it("records which file is the page, whatever order the files came in", async () => {
+    // A built server renders the page from this file. It used to take files[0],
+    // and when route.ts came first the page had no default export: a 500.
+    const scanned = await fromScan(join(DIR, "pages"));
+    const classic = scanned.routes.find((r) => r.path === "/classic");
+    if (classic === undefined) throw new Error("no /classic route");
+    classic.files = [...classic.files].reverse();
+    const manifest = manifestFor(scanned, DIR);
+    for (const order of [manifest, manifestFor(await fromScan(join(DIR, "pages")), DIR)]) {
+      expect(order.routes.find((r) => r.path === "/classic")?.pageFile).toBe(
+        "pages/classic/page.tsx",
+      );
+    }
+    expect(manifest.routes.find((r) => r.path === "/api/riffs")?.pageFile).toBeUndefined();
+    expect(manifest.routes.find((r) => r.path === "/hashtags")?.pageFile).toBe(
+      "pages/hashtags.tsx",
+    );
+  });
+
   it("records which methods each route answers", async () => {
     const manifest = manifestFor(await fromScan(join(DIR, "pages")), DIR);
     const riffs = manifest.routes.find((r) => r.path === "/api/riffs");
