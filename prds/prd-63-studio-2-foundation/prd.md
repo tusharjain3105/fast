@@ -87,8 +87,11 @@ relative to the trace start.
 kind and status. Selecting one shows:
 - a waterfall of its spans on a shared time axis, nested by parent;
 - the route: file, layout, guard, render mode;
-- server context: whether a session was present and which cookie *names* were
-  sent (never values), how many middleware ran and whether one answered early;
+- server context: which cookie *names* were sent (never values), which
+  middleware ran and for how long, and whether one answered early. (Amended
+  during build: "whether a session was present" was dropped. A session is
+  whatever the app's middleware decides it is, so Studio cannot tell one apart
+  without guessing; the cookie names show what it would have guessed from.)
 - the response: status, HTML or JSON size, and the size of the serialized
   hydration state for pages;
 - errors with the failing file and line, source-mapped.

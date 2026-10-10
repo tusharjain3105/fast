@@ -1,105 +1,214 @@
-// PRD-28 — Fast Studio (Tier 1 MVP): shell, Route Explorer, Server Logs, API Playground.
-import { expect, test } from "@playwright/test";
+// PRD-63 — Fast Studio 2 in a real browser against the fixture dev server:
+// the shell, Requests, Speed, Playground, Signals and Database.
+import { expect, type Page, test } from "@playwright/test";
 
-test.describe("Fast Studio", () => {
-  test("boots the shell and lists routes in the Route Explorer", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+function collectErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    // Google Fonts may be unreachable offline; that is not a Studio error.
+    if (m.type() === "error" && !m.text().includes("fonts.g")) errors.push(m.text());
+  });
+  return errors;
+}
 
+test.describe("Studio 2 shell", () => {
+  test("boots with the five views and none of Studio 1's panels", async ({ page }) => {
+    const errors = collectErrors(page);
     await page.goto("/__studio");
-
-    await expect(page.locator(".brand")).toContainText("Fast Studio");
-    // Route Explorer is the default panel — its table should populate from /api/routes.
-    await expect(page.locator(".tbl tbody tr").first()).toBeVisible();
-    // The fixture app has a root route.
-    await expect(page.locator(".tbl")).toContainText("/");
-
+    const nav = page.getByRole("navigation", { name: "Studio views" });
+    for (const name of ["Requests", "Speed", "Playground", "Signals", "Database"]) {
+      await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    }
+    await expect(nav.getByRole("link", { name: "Requests" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText("Routes", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Logs", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("status")).toContainText("live", { timeout: 10_000 });
     expect(errors).toEqual([]);
   });
 
-  test("Server Logs records an app request", async ({ page }) => {
+  test("the view is in the URL, so reload and back keep it", async ({ page }) => {
     await page.goto("/__studio");
-    await page.getByRole("button", { name: "Logs", exact: true }).click();
-
-    // Generate traffic against the app (same origin) — it should be logged.
-    await page.request.get("/");
-
-    // The entry arrives via the live SSE stream (or the snapshot on panel open).
-    await expect(page.locator(".tbl tbody tr").first()).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("link", { name: "Speed", exact: true }).click();
+    await expect(page).toHaveURL(/#\/speed$/);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "How fast each page is, and why" })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("navigation", { name: "Studio views" }).getByRole("link", { name: "Requests" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
-  test("reactivity bridge streams the app's signal graph to the server", async ({ page }) => {
-    // Loading an app page installs the devtools collector and opens the bridge WS.
-    await page.goto("/");
-    // Allow the WS to connect and the first rAF-batched snapshot to flush.
-    await page.waitForTimeout(1000);
+  test("is light by default, and the theme toggle is remembered", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/__studio");
+    const bg = (): Promise<string> => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(await bg()).toBe("rgb(244, 244, 240)");
+    await page.getByRole("button", { name: "Switch to dark theme" }).click();
+    expect(await bg()).toBe("rgb(14, 15, 18)");
+    await page.reload();
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("dark");
+    expect(await bg()).toBe("rgb(14, 15, 18)");
+    await page.getByRole("button", { name: "Switch to light theme" }).click();
+  });
 
+  test("follows a dark OS until a theme is picked", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/__studio");
+    await page.evaluate(() => localStorage.removeItem("fast-studio-theme"));
+    await page.reload();
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe("rgb(14, 15, 18)");
+  });
+
+  for (const view of ["requests", "speed", "playground", "signals", "database"]) {
+    test(`${view} has no horizontal scroll at phone width`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`/__studio#/${view}`);
+      await page.waitForTimeout(400);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+  }
+});
+
+test.describe("Requests", () => {
+  test("an app request appears live, and opens to its waterfall and route", async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto("/__studio#/requests");
+    await expect(page.getByRole("status")).toContainText("live", { timeout: 10_000 });
+    const res = await page.request.get("/binding");
+    const id = res.headers()["x-fast-trace"];
+    expect(id).toBeTruthy();
+
+    const item = page.locator(".req-item", { hasText: "GET /binding" }).first();
+    await expect(item).toBeVisible({ timeout: 10_000 });
+    await item.click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("/binding");
+    await expect(page.locator(".wf-row", { hasText: "SSR render" })).toBeVisible();
+    await expect(page.locator(".wf-boundary")).toContainText("HTML");
+    const context = page.getByRole("complementary", { name: "Request context" });
+    await expect(context).toContainText("pages/binding/page.tsx");
+    await expect(context).toContainText("ssr (default)");
+    expect(errors).toEqual([]);
+  });
+
+  test("filters by kind", async ({ page }) => {
+    await page.request.get("/api/echo?x=1");
+    await page.goto("/__studio#/requests");
+    await page.getByRole("group", { name: "Filter requests" }).getByRole("button", { name: "API" }).click();
+    await expect(page.locator(".req-item").first()).toContainText("/api/echo");
+    for (const label of await page.locator(".req-item").allInnerTexts()) {
+      expect(label).toContain("/api/");
+    }
+  });
+});
+
+test.describe("Speed", () => {
+  test("shows each page's render mode, why, and an honest faster mode", async ({ page }) => {
+    await page.goto("/__studio#/speed");
+    const row = page.locator(".table-row", { hasText: "/binding/start" });
+    await expect(row).toContainText("could be static", { timeout: 10_000 });
+    await row.click();
+    const detail = page.getByRole("complementary", { name: "Page detail" });
+    await expect(detail).toContainText("No renderMode export, so it defaults to ssr.");
+    await expect(detail.locator("pre")).toHaveText('export const renderMode = "static";');
+    // /rpc calls the server, so no faster mode is offered for it.
+    await expect(page.locator(".table-row", { hasText: "/rpc" })).not.toContainText("could be");
+  });
+
+  test("Measure requests pages and fills in their timings", async ({ page }) => {
+    await page.goto("/__studio#/speed");
+    const measure = page.getByRole("button", { name: "Measure", exact: true });
+    await measure.click();
+    await expect(measure).toBeEnabled({ timeout: 30_000 });
+    await expect(page.locator(".table-row", { hasText: "/binding/start" })).not.toContainText("not measured");
+  });
+});
+
+test.describe("Playground", () => {
+  test("calls a server function through the real endpoint and opens its trace", async ({ page }) => {
+    const errors = collectErrors(page);
+    await page.goto("/__studio#/playground");
+    await page.locator(".ep-item", { hasText: "tracedLookup" }).click();
+    await page.getByRole("textbox", { name: /args/ }).fill('["ada@example.com"]');
+    await page.getByRole("button", { name: /^Send/ }).click();
+
+    const response = page.getByRole("region", { name: "Response" });
+    await expect(response).toContainText("200");
+    await expect(response.locator(".response-pre")).toContainText('"email": "ada@example.com"');
+
+    await page.getByRole("tab", { name: "Trace" }).click();
+    await expect(response).toContainText("SELECT ? AS email");
+    await page.getByRole("button", { name: "Open in Requests" }).click();
+    await expect(page).toHaveURL(/#\/requests$/);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("tracedLookup");
+    expect(errors).toEqual([]);
+  });
+
+  test("a call runs the app's own middleware, which shows in its headers and trace", async ({
+    page,
+  }) => {
+    await page.goto("/__studio#/playground");
+    await page.locator(".ep-item", { hasText: "/traced" }).click();
+    await page.getByRole("button", { name: /^Send/ }).click();
+    const response = page.getByRole("region", { name: "Response" });
+    await expect(response).toContainText('"through": "middleware"');
+    await page.getByRole("tab", { name: "Headers" }).click();
+    await expect(response).toContainText("x-fixture-middleware: 1");
+    await page.getByRole("tab", { name: "Trace" }).click();
+    await expect(response).toContainText("pages/traced/_middleware.ts");
+  });
+
+  test("sends a page as a nav partial, and lists the call in history", async ({ page }) => {
+    await page.goto("/__studio#/playground");
+    await page.locator(".ep-item", { hasText: "/server-nav" }).click();
+    await page.getByRole("button", { name: "Nav partial" }).click();
+    await page.getByRole("button", { name: /^Send/ }).click();
+    await expect(page.getByRole("region", { name: "Response" })).toContainText("200");
+    await expect(page.getByRole("region", { name: "History" })).toContainText("GET /server-nav");
+  });
+
+  test("a server function error shows the endpoint's message", async ({ page }) => {
+    await page.goto("/__studio#/playground");
+    await page.locator(".ep-item", { hasText: "boom" }).click();
+    await page.getByRole("button", { name: /^Send/ }).click();
+    const response = page.getByRole("region", { name: "Response" });
+    await expect(response).toContainText("500");
+    await expect(response).toContainText("the riff table is on fire");
+  });
+});
+
+test.describe("Signals and Database", () => {
+  test("reactivity bridge streams the app's signal graph to the server", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForTimeout(1000);
     const res = await page.request.get("/__studio/api/reactivity");
-    expect(res.status()).toBe(200);
     const graph = await res.json();
-    expect(Array.isArray(graph.nodes)).toBe(true);
     expect(graph.nodes.length).toBeGreaterThan(0);
     expect(graph.edges.length).toBeGreaterThan(0);
-    // Compiler-injected naming reached the bridge for at least one user signal.
     expect(graph.nodes.some((n: { name?: string }) => typeof n.name === "string")).toBe(true);
   });
 
-  test("Reactivity Graph panel renders the live graph from a connected app page", async ({
-    context,
-  }) => {
-    // App page streams its signal graph to the server hub.
+  test("Signals draws the graph of a connected app tab", async ({ context }) => {
     const app = await context.newPage();
     await app.goto("/");
     await app.waitForTimeout(800);
-
-    // Studio panel reads the hub and draws the graph on a canvas.
     const studio = await context.newPage();
-    await studio.goto("/__studio");
-    await studio.getByRole("button", { name: "Reactivity", exact: true }).click();
-
-    await expect(studio.locator(".rg-canvas-wrap canvas")).toBeVisible({ timeout: 15_000 });
-    await expect(studio.locator(".rg-legend")).toContainText("nodes");
-    // The node count came from the connected app's real graph (> 0).
-    await expect(studio.locator(".rg-legend")).not.toContainText("0 nodes");
+    await studio.goto("/__studio#/signals");
+    await expect(studio.locator(".graph-wrap canvas")).toBeVisible({ timeout: 15_000 });
+    await expect(studio.locator(".legend-chips")).not.toContainText(/^0 nodes/);
   });
 
-  test("Database panel renders the schema and runs a query", async ({ page }) => {
-    await page.goto("/__studio");
-    await page.getByRole("button", { name: "Database", exact: true }).click();
-
-    // Schema tables from the fixture db/index.ts render.
-    await expect(page.locator(".db-table")).toHaveCount(2, { timeout: 15_000 });
-    await expect(page.locator(".db-tables")).toContainText("users");
-    await expect(page.locator(".db-tables")).toContainText("posts");
-
-    // Migration history shows the fixture migration.
-    await expect(page.locator(".db-mig")).toContainText("001_init.sql");
-
-    // Query runner: the default SELECT runs and returns a row.
+  test("Database shows the schema and runs a query, refusing a write by default", async ({ page }) => {
+    await page.goto("/__studio#/database");
+    await expect(page.getByText("users", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("posts", { exact: true })).toBeVisible();
+    await expect(page.getByText("001_init.sql")).toBeVisible();
     await page.getByRole("button", { name: "Run", exact: true }).click();
-    await expect(page.locator(".db-result .pg-status")).toContainText("rows", { timeout: 15_000 });
-
-    // A write is rejected without the dangerous-write toggle.
-    await page.locator(".db-section textarea").fill("DELETE FROM users");
+    await expect(page.locator(".toast", { hasText: "rows" })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("textbox", { name: "SQL" }).fill("DELETE FROM users");
     await page.getByRole("button", { name: "Run", exact: true }).click();
-    await expect(page.locator(".db-result .snippet.error")).toBeVisible();
-  });
-
-  test("API Playground sends a request with the NAV toggle", async ({ page }) => {
-    await page.goto("/__studio");
-    await page.getByRole("button", { name: "Playground", exact: true }).click();
-
-    // Target a route and select the NAV request type (sets X-Fast-Nav: 1).
-    await page.locator(".pg-path").fill("/");
-    await page.getByRole("button", { name: "NAV", exact: true }).click();
-
-    // The composed curl snippet reflects the NAV header.
-    await expect(page.locator(".snippet").first()).toContainText("X-Fast-Nav: 1");
-
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-
-    // A response status line appears.
-    await expect(page.locator(".pg-status")).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator(".pg-status")).toContainText("200");
+    await expect(page.locator(".callout.err")).toBeVisible();
   });
 });

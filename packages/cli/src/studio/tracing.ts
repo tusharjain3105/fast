@@ -5,7 +5,17 @@
 // stream of module and asset requests a dev page makes would bury the requests
 // a developer is looking for.
 
-import { runTraced } from "../../../core/src/server/trace";
+import { annotateTrace, runTraced } from "../../../core/src/server/trace";
+
+/** "a=1; b=2" → "a, b". Values never leave this function. */
+function cookieNames(header: string | null): string {
+  if (header === null) return "";
+  return header
+    .split(";")
+    .map((pair) => pair.split("=", 1)[0]?.trim() ?? "")
+    .filter((name) => name !== "")
+    .join(", ");
+}
 
 // /@fast/... serves framework source, /.fast/ build output.
 const FRAMEWORK_PREFIXES = ["/@", "/.fast/"];
@@ -37,6 +47,8 @@ export function withTracing<T extends { fetch?: unknown }>(
     if (!isTracedRequest(req, skipPrefixes)) return inner(req, server);
     const { pathname } = new URL(req.url);
     return runTraced({ method: req.method, path: pathname }, async () => {
+      const cookies = cookieNames(req.headers.get("cookie"));
+      if (cookies !== "") annotateTrace({ attrs: { cookies } });
       // Upgrades are filtered above, so a traced request always gets a response.
       return (await inner(req, server)) ?? new Response(null, { status: 204 });
     });

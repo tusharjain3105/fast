@@ -20,17 +20,17 @@
       "Step 3: Restyle Signals and Database in the new shell; delete the old panels and their CSS",
       "Step 4: Write a Playwright spec that loads Studio at 1440 and 390 px wide in both themes and switches views"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "Requests view: live trace list with filters, and a selected trace's span waterfall, route, server context (session present, cookie names only), response and hydration-state sizes, and source-mapped errors",
+    "description": "Requests view: live trace list with filters, and a selected trace's span waterfall, route, server context (cookie names only, middleware that ran), response and hydration-state sizes, and source-mapped errors",
     "steps": [
       "Step 1: Write unit tests for the waterfall layout (span nesting, shared axis) and for redaction (no cookie or header values)",
       "Step 2: Implement the Requests view and its detail panel",
       "Step 3: Write a Playwright spec: load an app page, see its trace appear live, open it, see the render span and route details"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -41,17 +41,17 @@
       "Step 3: Implement the Speed API and view",
       "Step 4: Write a Playwright spec against a fixture with an ssr page that reads nothing per request: it shows 'could be static' with the line to add"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
     "description": "Playground: endpoint list from the route table and the RPC registry, calls through the real rpc endpoint and codec, request editor, response with a Trace tab, history mixing your calls with the app's, copy as curl",
     "steps": [
       "Step 1: Write tests for the endpoint catalog (rpc functions grouped by module, route methods, pages, websockets listed not callable)",
-      "Step 2: Write a test that a Playground rpc call runs the app's middleware and returns X-Fast-Trace",
+      "Step 2: Write tests that a Playground call goes through the app's real endpoints, runs the app's middleware, and returns X-Fast-Trace",
       "Step 3: Implement the catalog API and the Playground view",
       "Step 4: Write a Playwright spec: call a server function, open its trace from the response, load an app call from history"
     ],
-    "passes": false
+    "passes": true
   }
 ]

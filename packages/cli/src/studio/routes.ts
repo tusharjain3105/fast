@@ -12,6 +12,8 @@ export interface StudioRoute {
   filePath: string;
   // Pages only:
   renderMode?: RenderMode;
+  // False when the page has no renderMode export and falls back to ssr.
+  renderModeDeclared?: boolean;
   hasGuard?: boolean;
   serverNav?: boolean;
   // API routes only:
@@ -74,6 +76,7 @@ export function collectRoutes(input: RouteCollectionInput): StudioRoute[] {
       paramNames: paramNamesFromPath(page.path),
       filePath: page.filePath,
       renderMode: meta?.renderMode ?? "ssr",
+      renderModeDeclared: meta?.renderMode !== undefined,
       hasGuard: meta?.hasGuard ?? false,
       serverNav: meta?.navigation === "server",
     });

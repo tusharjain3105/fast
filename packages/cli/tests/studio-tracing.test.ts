@@ -71,6 +71,19 @@ describe("withTracing() — wraps Bun.serve options", () => {
     expect(buffer.entries().map((t) => t.path)).toEqual(["/todos"]);
   });
 
+  it("records the names of the cookies sent, never their values", async () => {
+    const buffer = createTraceBuffer();
+    enableTracing(buffer);
+    const options = withTracing<Opts>({ port: 1, fetch: async () => new Response("hi") }, SKIP);
+    await options.fetch(
+      req("/todos", { headers: { cookie: "fast.session=s3cret; theme=dark" } }),
+      {},
+    );
+    const trace = buffer.entries()[0];
+    expect(trace?.attrs.cookies).toBe("fast.session, theme");
+    expect(JSON.stringify(trace)).not.toContain("s3cret");
+  });
+
   it("passes an upgrade's undefined through", async () => {
     enableTracing(createTraceBuffer());
     const options = withTracing<Opts>({ port: 1, fetch: async () => undefined }, SKIP);

@@ -934,10 +934,18 @@ ${ERROR_OVERLAY_SCRIPT}`
     // relative-path remapping needed. Directory-confined to prevent traversal.
     const studioUiDir = join(pkgCliDir, "src", "studio", "ui");
     const serveStudioClientAsset = async (assetPath: string): Promise<Response | undefined> => {
-      const resolved = pathResolve(studioUiDir, assetPath);
-      if (!resolved.startsWith(studioUiDir)) return undefined;
+      const requested = pathResolve(studioUiDir, assetPath);
+      if (!requested.startsWith(studioUiDir)) return undefined;
+      // Studio UI modules import each other without extensions, as TypeScript expects.
+      let resolved = "";
+      for (const candidate of [requested, `${requested}.tsx`, `${requested}.ts`]) {
+        if (/\.tsx?$/.test(candidate) && (await Bun.file(candidate).exists())) {
+          resolved = candidate;
+          break;
+        }
+      }
+      if (resolved === "") return undefined;
       const file = Bun.file(resolved);
-      if (!(await file.exists())) return undefined;
       try {
         const { injectFastImports } = await import("./studio/compile");
         let source = await file.text();
@@ -1021,7 +1029,17 @@ ${ERROR_OVERLAY_SCRIPT}`
       },
     };
 
-    const studioHandler = createStudioHandler({
+    const studioContext: import("./studio").StudioContext = {
+      appName: (() => {
+        try {
+          const pkg = JSON.parse(readFileSync(join(projectPath, "package.json"), "utf8")) as {
+            name?: string;
+          };
+          return pkg.name ?? relative(dirname(projectPath), projectPath);
+        } catch {
+          return relative(dirname(projectPath), projectPath);
+        }
+      })(),
       enabled: studioCfg.enabled,
       mountPath: studioCfg.mountPath,
       traceBuffer: traceBuffer ?? undefined,
@@ -1077,7 +1095,58 @@ ${ERROR_OVERLAY_SCRIPT}`
             return collectRoutes({ pages, apiHandlers, wsRoutes, wsConnectionCounts, pageMeta });
           }
         : undefined,
-    });
+    };
+
+    // Speed and Playground read the same route list the Studio route API serves.
+    const studioRoutes = async (): Promise<import("./studio/routes").StudioRoute[]> =>
+      (await studioContext.getRoutes?.()) ?? [];
+
+    if (studioCfg.enabled && traceBuffer !== null) {
+      const traces = traceBuffer;
+      studioContext.getSpeed = async () => {
+        const { buildSpeedReport } = await import("./studio/speed");
+        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+        const layoutFile = Bun.file(resolve(pagesDir, "_layout.tsx"));
+        const layoutSource = (await layoutFile.exists()) ? await layoutFile.text() : undefined;
+        const pages = await Promise.all(
+          (await studioRoutes())
+            .filter((r) => r.kind === "page")
+            .map(async (r) => ({
+              path: r.path,
+              file: relative(projectPath, r.filePath),
+              renderMode: r.renderMode ?? "ssr",
+              declared: r.renderModeDeclared ?? false,
+              hasGuard: r.hasGuard ?? false,
+              source: await Bun.file(r.filePath)
+                .text()
+                .catch(() => ""),
+              layoutSource,
+            })),
+        );
+        return buildSpeedReport(pages, traces.entries(), stripServerExports);
+      };
+      studioContext.getCatalog = async () => {
+        const { buildCatalog } = await import("./studio/playground");
+        const { lookupRpc, registeredRpcIds } = await import("../../core/src/rpc/registry");
+        const rpcs = registeredRpcIds().flatMap((id) => {
+          const entry = lookupRpc(id);
+          return entry === undefined
+            ? []
+            : [{ id, describe: entry.describe, modulePath: entry.modulePath }];
+        });
+        return buildCatalog(await studioRoutes(), rpcs, projectPath);
+      };
+      studioContext.callRpc = async (id, args, cookie) => {
+        const { callRpc } = await import("./studio/playground");
+        const { decode, encode } = await import("../../core/src/rpc/codec");
+        return callRpc(
+          { origin: `http://localhost:${server.port}`, id, args, cookie },
+          { fetch: (url, init) => fetch(url, init), encode: (v) => encode(v), decode },
+        );
+      };
+    }
+
+    const studioHandler = createStudioHandler(studioContext);
 
     // Cache for static-mode pages. Keyed by route pathname.
     // Cleared on every HMR event so edits always produce fresh HTML.

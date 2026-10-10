@@ -4,9 +4,11 @@
 // over the live route registry, trace buffer, and ws-client set so every panel reads
 // real in-process state. Nothing here is reachable in a production build.
 
-import type { Trace, TraceBuffer } from "../../../core/src/server/trace";
-import { logEntryFromTrace } from "./logs";
+import type { TraceBuffer } from "../../../core/src/server/trace";
+import type { EndpointCatalog, PlaygroundResult } from "./playground";
 import type { StudioRoute } from "./routes";
+import { STUDIO_CSS } from "./shell-styles";
+import type { SpeedReport } from "./speed";
 
 const DEFAULT_MOUNT_PATH = "/__studio";
 
@@ -42,10 +44,17 @@ export interface StudioContext {
   enabled: boolean;
   // Mount path; defaults to /__studio.
   mountPath?: string;
+  // Shown in the top bar; the project's package.json name.
+  appName?: string;
   // Route Explorer data source (PRD-28 task 2).
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
   // Request traces — snapshot, by id, and live stream (PRD-63).
   traceBuffer?: TraceBuffer;
+  // Speed view: per-page render mode, timings and suggestions (PRD-63 task 4).
+  getSpeed?: () => Promise<SpeedReport>;
+  // Playground: the app's endpoints, and server function calls (PRD-63 task 5).
+  getCatalog?: () => Promise<EndpointCatalog>;
+  callRpc?: (id: string, args: unknown[], cookie: string | null) => Promise<PlaygroundResult>;
   // Compile + serve a Studio UI client module (PRD-28 task 4). `assetPath` is the path
   // after the `/_client/` segment (e.g. "app.tsx").
   serveClientAsset?: (assetPath: string) => Promise<Response | undefined>;
@@ -89,7 +98,7 @@ export function createStudioHandler(
 
     // Shell: GET on the mount root (with or without a trailing slash).
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
-      return new Response(renderShell(mountPath), {
+      return new Response(renderShell(mountPath, ctx.appName ?? "app"), {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     }
@@ -108,15 +117,23 @@ export function createStudioHandler(
         return trace === undefined ? notFound() : jsonResponse(trace);
       }
       if (pathname === `${mountPath}/trace-events`) return eventStream(traces.subscribe);
-      // The Logs panel's flat view, until PRD-63 task 2 replaces the panel.
-      if (pathname === `${mountPath}/api/logs`) {
-        return jsonResponse(traces.entries().map(logEntryFromTrace));
-      }
-      if (pathname === `${mountPath}/events`) {
-        return eventStream((send) =>
-          traces.subscribe((trace: Trace) => send(logEntryFromTrace(trace))),
-        );
-      }
+    }
+
+    if (req.method === "GET" && pathname === `${mountPath}/api/speed` && ctx.getSpeed) {
+      return jsonResponse(ctx.getSpeed());
+    }
+    if (req.method === "GET" && pathname === `${mountPath}/api/endpoints` && ctx.getCatalog) {
+      return jsonResponse(ctx.getCatalog());
+    }
+    if (req.method === "POST" && pathname === `${mountPath}/api/playground/rpc` && ctx.callRpc) {
+      const call = ctx.callRpc;
+      return jsonAction(req, (body) =>
+        call(
+          String(body.id ?? ""),
+          Array.isArray(body.args) ? body.args : [],
+          req.headers.get("cookie"),
+        ),
+      );
     }
 
     // Reactivity graph snapshot (PRD-29 task 4).
@@ -150,18 +167,18 @@ export function createStudioHandler(
         return jsonResponse(db.getMigrations());
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/query`) {
-        return dbAction(req, (body) =>
+        return jsonAction(req, (body) =>
           db.runQuery(String(body.sql ?? ""), Boolean(body.dangerousWrite)),
         );
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/migrate`) {
-        return dbAction(req, () => db.migrate());
+        return jsonAction(req, () => db.migrate());
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/rollback`) {
-        return dbAction(req, () => db.rollback());
+        return jsonAction(req, () => db.rollback());
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/seed`) {
-        return dbAction(req, (body) => db.seed(Boolean(body.reset)));
+        return jsonAction(req, (body) => db.seed(Boolean(body.reset)));
       }
     }
 
@@ -183,8 +200,8 @@ function notFound(): Response {
   return new Response("Not Found", { status: 404 });
 }
 
-/** Run a DB action that reads a JSON body, returning its result (or a JSON error). */
-async function dbAction(
+/** Run an action that reads a JSON body, returning its result (or a JSON error). */
+async function jsonAction(
   req: Request,
   // oxlint-disable-next-line typescript/no-explicit-any -- body shape is action-defined
   action: (body: any) => Promise<unknown>,
@@ -223,6 +240,9 @@ function eventStream<T>(subscribe: (listener: (value: T) => void) => () => void)
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      // A comment line flushes the headers now, so the browser's EventSource opens
+      // (and Studio shows "live") before the first event arrives.
+      controller.enqueue(encoder.encode(": connected\n\n"));
       unsubscribe = subscribe((value) => {
         try {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
@@ -268,80 +288,30 @@ const STUDIO_IMPORT_MAP = {
  * resolves `@fast/core*` to the dev server's source endpoints, and the entry module is
  * compiled on demand at `{mount}/_client/app.tsx`.
  */
-function renderShell(mountPath: string): string {
+function renderShell(mountPath: string, appName: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Fast Studio</title>
-  <style>
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; background: #0b0d12; color: #e6e8ec; }
-    .studio-loading { padding: 2rem; opacity: 0.6; }
-    .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-    .dim { color: #8b929e; }
-    .shell { display: flex; min-height: 100vh; }
-    .sidebar { width: 180px; flex: 0 0 180px; background: #11141b; border-right: 1px solid #1e2230; padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; }
-    .brand { font-weight: 600; padding: 8px 10px 14px; font-size: 14px; }
-    .nav-item { text-align: left; background: none; border: 0; color: #c2c8d2; padding: 8px 10px; border-radius: 6px; cursor: pointer; font: inherit; }
-    .nav-item:hover { background: #1a1f2b; }
-    .nav-item.active { background: #2563eb; color: #fff; }
-    .main { flex: 1; padding: 20px 24px; overflow: auto; }
-    .panel h1 { font-size: 16px; margin: 0 0 16px; display: flex; align-items: center; gap: 8px; }
-    .tbl { width: 100%; border-collapse: collapse; }
-    .tbl th { text-align: left; font-weight: 500; color: #8b929e; border-bottom: 1px solid #1e2230; padding: 6px 8px; }
-    .tbl td { padding: 6px 8px; border-bottom: 1px solid #161a24; }
-    .badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #1e2230; text-transform: uppercase; letter-spacing: .03em; }
-    .badge-page { background: #1e3a5f; color: #93c5fd; }
-    .badge-api { background: #14432f; color: #86efac; }
-    .badge-ws { background: #422006; color: #fcd34d; }
-    .badge-error { background: #4c1d24; color: #fca5a5; }
-    .btn { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; font: inherit; }
-    .btn-sm { background: #1e2230; color: #c2c8d2; border: 0; border-radius: 5px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12px; }
-    .btn-sm:hover { background: #2a3040; }
-    .empty { color: #8b929e; padding: 24px 0; }
-    .filters { display: flex; gap: 8px; margin-bottom: 12px; }
-    .filters select, .filters input, .pg-method, .pg-path, textarea { background: #11141b; border: 1px solid #1e2230; color: #e6e8ec; border-radius: 6px; padding: 6px 8px; font: inherit; }
-    textarea { width: 100%; resize: vertical; }
-    .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; animation: pulse 2s infinite; }
-    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
-    .log-warn td:nth-child(4) { color: #fcd34d; }
-    .log-error td:nth-child(4) { color: #fca5a5; }
-    .pg-row { display: flex; gap: 8px; margin-bottom: 10px; }
-    .pg-path { flex: 1; }
-    .pg-types { display: flex; gap: 6px; margin-bottom: 14px; }
-    .type-btn { background: #11141b; border: 1px solid #1e2230; color: #c2c8d2; border-radius: 6px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 12px; }
-    .type-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
-    .pg-label { display: block; color: #8b929e; font-size: 12px; margin: 12px 0 4px; }
-    .snippet { background: #11141b; border: 1px solid #1e2230; border-radius: 6px; padding: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 0; }
-    .snippet.error { color: #fca5a5; border-color: #4c1d24; }
-    .pg-status { font-weight: 600; margin: 14px 0 4px; }
-    .rg-legend { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; font-size: 12px; }
-    .rg-key { font-size: 12px; }
-    .rg-canvas-wrap { overflow: auto; border: 1px solid #1e2230; border-radius: 8px; background: #0b0d12; max-height: calc(100vh - 140px); }
-    .db-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
-    .db-section h2 { font-size: 13px; margin: 0 0 10px; color: #c2c8d2; }
-    .db-section h3 { font-size: 12px; margin: 12px 0 6px; color: #8b929e; }
-    .db-tables { display: flex; flex-direction: column; gap: 10px; }
-    .db-table { border: 1px solid #1e2230; border-radius: 8px; overflow: hidden; }
-    .db-table-head { display: flex; justify-content: space-between; padding: 6px 10px; background: #11141b; border-bottom: 1px solid #1e2230; }
-    .db-col { display: flex; gap: 8px; align-items: center; padding: 3px 10px; font-size: 12px; }
-    .db-mig { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
-    .db-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
-    .db-danger { display: flex; gap: 5px; align-items: center; color: #fca5a5; font-size: 12px; }
-    .db-result { margin-top: 10px; }
-    .db-fks { margin-top: 8px; }
-    @media (max-width: 820px) { .db-grid { grid-template-columns: 1fr; } }
-  </style>
+  <script>${THEME_BOOTSTRAP}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
+  <style>${STUDIO_CSS}</style>
   <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
 <body>
-  <div id="studio-root" data-mount-path="${mountPath}">
-    <div class="studio-loading">Fast Studio — loading…</div>
-  </div>
+  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}"></div>
   <script type="module" src="${mountPath}/_client/app.tsx"></script>
 </body>
 </html>`;
 }
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+// Runs before the stylesheet applies, so a chosen theme never flashes the other one.
+const THEME_BOOTSTRAP = `try{var t=localStorage.getItem("fast-studio-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;
