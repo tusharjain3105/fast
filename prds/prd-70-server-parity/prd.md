@@ -414,7 +414,7 @@ principle 3.
 | Server config file | code | code | studio only | `fast.config.ts` `server` | 73 |
 | SSE | manual | generator | `sse()` | kept | - |
 | Server functions | no | no | `rpc()` | kept | - |
-| gRPC / Connect services from `.proto` | grpc-js, separate server | community plugin | no | `defineService`, all three protocols | 76 |
+| gRPC / Connect services from `.proto` | grpc-js, separate server | no built-in | no | `defineService`, all three protocols | 76 |
 | Protobuf bodies | lib | lib | no | `proto(Type)` schema | 76 |
 | Mutual TLS, `ctx.peer` | `https` options | Bun TLS options | no | config plus `requirePeer()` | 76 |
 | Encrypted payloads (JWE) | lib | lib | no | opt-in per route or folder, key rotation | 76 |
