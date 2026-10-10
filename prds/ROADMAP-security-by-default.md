@@ -70,7 +70,7 @@ The cost is real and should be stated: the first time someone adds a third-party
 script they will hit a CSP violation. That is the feature working. The
 alternative is they hit it in production.
 
-### 3. Relaxations are additive, never replacement
+### 3. Relaxations are additive; switching off is explicit
 
 A `security` field in `fast.config.ts` where a directive extends the secure
 baseline rather than replacing it:
@@ -83,11 +83,15 @@ export default {
 };
 ```
 
-There is deliberately no way to express "replace the whole policy". The failure
-this prevents is specific and predictable: someone needs one CDN, pastes a
-policy from a blog post, and silently loses every other protection. Because
-relaxations are declared in one greppable place, the preflight in PRD-60 can
-read them and refuse the dangerous ones.
+Fast's "nothing forced" rule (PRD-70 principle 8) still applies: every default
+here (the headers, the CSP, the body-size cap, hidden production errors) has an
+off switch or a relaxation in the same `security` field. What there is no way
+to do is replace the policy by accident. Switching a protection off is its own
+named setting, never a side effect of supplying a policy. The failure this
+prevents is specific and predictable: someone needs one CDN, pastes a policy
+from a blog post, and silently loses every other protection. Because
+relaxations and off switches are declared in one greppable place, the
+preflight in PRD-60 can read them and refuse or warn on the dangerous ones.
 
 ### 4. Delivered as middleware, on top of PRD-48
 
@@ -137,6 +141,10 @@ kill the dev tools.
 **Depends on:** PRD-48.
 **Size:** Large.
 
+Owns security headers and CSP. PRD-70 and PRD-72 defer to it rather than
+shipping their own `securityHeaders()`. Each header and the CSP can be relaxed
+or switched off in `fast.config.ts`.
+
 Nonce and hash generation, threaded through SSR into every inline script and
 style Fast emits; the render-mode split above; the full header set; the additive
 `security` config.
@@ -180,6 +188,11 @@ five render modes before merge, not a happy-dom suite.
 **Depends on:** PRD-48. **Must land before PRD-49.**
 **Size:** Medium.
 
+Owns the body-size cap and hiding production error messages. PRD-70's body
+parsing (FR2) and error rendering (FR4) apply them rather than defining their
+own; PRD-70 keeps `HttpError`, `error()` and `onError`. Both have an off switch
+or relaxation in `fast.config.ts`.
+
 Four things that share one theme: what the boundary accepts, and what it refuses
 to say.
 
@@ -204,8 +217,9 @@ it is an `Error`; no stack, no file path, no cause chain — to
 In development the full error still reaches the overlay; in production the
 client gets a generic 500 and the server log gets everything.
 
-**Body-size limit.** A default cap on request bodies, configurable, applied to
-route handlers and the RPC endpoint.
+**Body-size limit.** A default cap on request bodies, configurable or switched
+off in `fast.config.ts`, applied to route handlers and the RPC endpoint. A body
+over it is a 413.
 
 **Acceptance sketch.**
 
@@ -265,9 +279,10 @@ PRD-60 production preflight   (after 77 and 78; merge with 56)
 
 ## Deliberately out of scope
 
-- **Rate limiting.** Real rate limiting needs shared state across processes,
-  which means a storage decision the framework should not make for you. A
-  documented middleware recipe is the honest answer.
+- **Rate limiting as a default.** Real rate limiting needs shared state across
+  processes, which means a storage decision the framework should not make for
+  you. It ships as `rateLimit()`, an opt-in middleware with a memory or Redis
+  store, in PRD-72 (see PRD-70's roadmap).
 - **Authentication and authorisation policy.** `@fast/auth` and PRD-48 middleware
   cover this. This phase is about the defaults underneath it.
 - **Dependency and secret scanning.** A CI concern, not a framework one.

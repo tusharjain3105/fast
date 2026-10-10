@@ -1,35 +1,52 @@
 [
   {
     "category": "functional",
-    "description": "Comparison page layout and rendering model section",
+    "description": "e2e coverage for the shipped compare page sections",
     "steps": [
-      "Step 1: Create pages/compare/page.tsx with section layout",
-      "Step 2: Write rendering model comparison (vDOM vs signals)",
-      "Step 3: Explain React Compiler auto-memoization and its limits",
-      "Step 4: Add visual diagram showing update flow differences"
+      "Step 1: Write apps/website/e2e/compare.spec.ts: every section heading renders, the matrix has 15 rows and three framework columns, Side-by-Side has its four rows, Where React Wins has four entries",
+      "Step 2: Fix whatever the spec finds in pages/compare/index.tsx",
+      "Step 3: Run the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Side-by-side code comparisons across 6 patterns",
+    "description": "Add the Forms code comparison: React Hook Form vs form()",
     "steps": [
-      "Step 1: Counter comparison (useState vs state)",
-      "Step 2: Derived state (useMemo/Compiler vs compute)",
-      "Step 3: Global state and Forms comparisons",
-      "Step 4: Data fetching and expensive-sibling comparisons",
-      "Step 5: Style code blocks with consistent two-column layout"
+      "Step 1: Write tests: e2e finds a fifth Side-by-Side row titled Forms, and apps/website/tests/compare-content.test.ts type-checks its Fast snippet against @fast/core",
+      "Step 2: Write the React Hook Form plus resolver snippet and the form({ fields, onSubmit }) snippet with the same rules",
+      "Step 3: Run the unit test and the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Feature matrix table and full-stack comparison",
+    "description": "Replace the rendering-model lists with an update-flow diagram",
     "steps": [
-      "Step 1: Build feature matrix table (React 18 vs React 19+Compiler vs Fast)",
-      "Step 2: Write full-stack comparison section (Next.js assembly vs Fast built-in)",
-      "Step 3: Add 'What React Compiler Does and Doesn't Do' section",
-      "Step 4: Add conclusion with fair acknowledgment of React's strengths"
+      "Step 1: Write an e2e test that each rendering-model card contains an svg and keeps its ordered list as text",
+      "Step 2: Draw an inline SVG per side (state, re-run, vDOM, diff, patch vs state, subscribed nodes) legible on the dark theme",
+      "Step 3: Run the website e2e suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Compare page has no horizontal scroll at 375px",
+    "steps": [
+      "Step 1: Write an e2e test that scrollWidth equals the viewport width on /compare at 375px",
+      "Step 2: Stack the two-column grids below md, keep code blocks scrolling in their box, wrap the matrix in a horizontal scroll container",
+      "Step 3: Run the website e2e suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Accuracy pass: real package names, no empty headings, revised expensive-sibling and compiler claims",
+    "steps": [
+      "Step 1: Write tests extending compare-content.test.ts (no fast/auth, fast/db or from \"fast\") and the e2e spec (no empty h3)",
+      "Step 2: Fix the package names in the Fast stack card and the empty ComparisonRow title",
+      "Step 3: Revise the expensive-sibling section and the compiler list per the answer to the open question",
+      "Step 4: Run the unit test and the website e2e suite"
     ],
     "passes": false
   }

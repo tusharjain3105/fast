@@ -1,7 +1,7 @@
 [
   {
     "category": "functional",
-    "description": "Context: url, writable cookies, locals, requestId, ip on Ctx; catch-all and multi-value query fixes (typed params come from PRD-74's route map)",
+    "description": "Context: extend PRD-74's minimal Ctx and LoaderArgs (params, query, url, request, locals) with writable cookies, requestId, ip and a request-bound session on PRD-68's get/set/destroy; catch-all and multi-value query fixes (typed params come from PRD-74's route map)",
     "steps": [
       "Step 1: Write tests for each context field, catch-all under its folder name as string[], repeated query keys",
       "Step 2: Build the context in the CLI request path and apply staged cookies and x-request-id to the response",
@@ -11,16 +11,16 @@
   },
   {
     "category": "functional",
-    "description": "Body parsing by content type (400 malformed, 413 over limit) and response helpers json, text, html, file, stream, redirect, created, noContent",
+    "description": "Body parsing by content type (400 malformed, 413 over PRD-78's size cap) and response helpers json, text, html, file, stream, redirect, created, noContent",
     "steps": [
-      "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, an oversized body, and each helper's status, headers and body including file MIME and Range",
-      "Step 2: Implement parsing, the limit and the helpers in @fast/core/server; replace app-local json() helpers in riffline and the blog template"
+      "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, a body over PRD-78's cap, and each helper's status, headers and body including file MIME and Range",
+      "Step 2: Implement parsing (applying PRD-78's cap) and the helpers in @fast/core/server; replace app-local json() helpers in riffline and the blog template"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Errors: error()/HttpError, optional NotFound/ErrorPage exports of _layout, optional onError in _middleware, 500 messages hidden in production, crash proof with no setup (FR6)",
+    "description": "Errors: extend PRD-74's error()/HttpError with details, optional NotFound/ErrorPage exports of _layout, optional onError in _middleware, rendered through PRD-78's hidden production messages, crash proof with no setup (FR6)",
     "steps": [
       "Step 1: Write tests for thrown HttpError, unknown throws, 404, browser vs fetch responses, dev vs production, and the six FR6 probes (sync, async, render, stream, un-awaited rejection, timer) asserting the server keeps serving",
       "Step 2: Implement error rendering, onError, and the framework's process-level handlers in fast dev and fast start"

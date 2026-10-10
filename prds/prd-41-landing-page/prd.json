@@ -1,34 +1,51 @@
 [
   {
     "category": "functional",
-    "description": "Hero section with tagline, CTAs, and animated code block",
+    "description": "Landing sections as shipped are covered by e2e: hero, cards, comparison, primitives, get started",
     "steps": [
-      "Step 1: Create pages/page.tsx with hero layout",
-      "Step 2: Add headline, subtitle, and two CTA buttons",
-      "Step 3: Add code snippet block showing a Fast component",
-      "Step 4: Style with gradient accents and proper typography"
+      "Step 1: Write apps/website/e2e/landing.spec.ts: each section heading renders, hero and footer CTA hrefs match the Decisions table, five primitive cards render",
+      "Step 2: Fix whatever the spec finds in pages/index.tsx",
+      "Step 3: Run the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Why Fast feature cards and live interactive demo",
+    "description": "Live demo proves components run once: count, Doubled and a render count that stays 1",
     "steps": [
-      "Step 1: Create feature card grid (4 cards with icons)",
-      "Step 2: Build live counter demo using state() and compute()",
-      "Step 3: Show that only the reactive text nodes update (not the whole component)",
-      "Step 4: Add render count proof showing component ran once"
+      "Step 1: Write e2e tests: three + clicks show 3 and Doubled 6, render count stays 1 after clicks and after a reload, and a MutationObserver sees only the count and Doubled text nodes change",
+      "Step 2: Fix the demo if any assertion fails",
+      "Step 3: Run the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Code comparison, primitives grid, and get-started section",
+    "description": "Fix the card icons that render as literal HTML entity text",
     "steps": [
-      "Step 1: Build React vs Fast side-by-side code comparison",
-      "Step 2: Create primitives overview grid (state/store/compute/query/form)",
-      "Step 3: Add terminal-style get-started command block",
-      "Step 4: Add footer CTA linking to docs"
+      "Step 1: Write an e2e test that the landing body contains no '&#' text and each Why Fast card shows a non-empty icon",
+      "Step 2: Replace the entity strings in FEATURES with real characters or inline SVG",
+      "Step 3: Run the website e2e suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Get-started block matches the CLI, and the primitive snippets type-check",
+    "steps": [
+      "Step 1: Write tests: the terminal block's Studio URL is the /__studio path fast dev prints, and the five primitive snippets compile against @fast/core under tsc",
+      "Step 2: Fix the Studio line and move the snippets to a _-prefixed module that the page displays and tsc checks",
+      "Step 3: Run bun run check and the website e2e suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Landing page has no horizontal scroll at 375px",
+    "steps": [
+      "Step 1: Write an e2e test that document scrollWidth equals the viewport width on / at 375px",
+      "Step 2: Stack the React vs Fast grid below md and let code blocks scroll inside their own box",
+      "Step 3: Run the website e2e suite"
     ],
     "passes": false
   }

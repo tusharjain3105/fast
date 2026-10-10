@@ -33,6 +33,11 @@ Comments from review and what changed in this plan:
 | Add request encryption to target gRPC users | All three meanings: mutual TLS, encrypted payloads, protobuf. gRPC users get `.proto` services over the Connect protocol (Connect, gRPC-Web, and native gRPC on an HTTP/2 listener). PRD-76, last in the series. Approved | Roadmap |
 | All these things should not be forced | Principle 8: every built-in can be switched off in `fast.config.ts`; every protocol and security extra is opt-in. Approved with all other decisions as proposed | Principle 8 |
 | Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Approved | Block 8 |
+| Which PRD lands `Ctx` and `error()` first (2026-10-10) | PRD-74 lands a minimal `Ctx` (`params`, `query`, `url`, `request`, `locals`) and `error()`/`HttpError`; FR1 and FR4 here extend them | FR1, FR4, PRD-74 |
+| Who owns security headers, CSP, the body cap and hidden errors (2026-10-10) | PRD-77 owns headers and CSP; PRD-78 owns the body-size cap and hiding production error messages. Each has an off switch or relaxation in `fast.config.ts`. `rateLimit()` stays opt-in in PRD-72. FR4 keeps `HttpError`, `error()` and `onError` | Principles 6 and 8, blocks 5 and 7, FR2, FR4, Feature matrix, Roadmap |
+| Where `ctx.session` comes from (2026-10-10) | FR1 adds `session`, bound to the request, built on PRD-68's `session.get(request)`, `session.set(response, data)` and `session.destroy(response, request)` | FR1, block 6, PRD-68 |
+| One `LoaderArgs` field list (2026-10-10) | PRD-74 FR5 holds the canonical list; FR1 and FR7 add `requestId`, `ip`, `startedAt`, `timeline`, `cookies` and `session` on top | FR1, FR7 |
+| PRD-50 retired (2026-10-10) | Delivered by PRD-74 (route map, typed params) and PRD-73 (typed `navigate()`, `<a href>` checking) | Type safety, Roadmap |
 
 ## Code style principles
 
@@ -56,13 +61,15 @@ Fast keeps what already makes it different and closes the rest:
    `ErrorPage` exports) and `_middleware` (per directory, applies below it).
    Per-route middleware is a `use` list on the export. Any other `_` file or
    folder is private to the app and never a route.
-6. **Batteries are functions, not plugins.** `cors()`, `rateLimit()`,
-   `securityHeaders()` are middleware factories from `@fast/core/server`.
+6. **Batteries are functions, not plugins.** `cors()` and `rateLimit()` are
+   middleware factories from `@fast/core/server`. Security headers and CSP are
+   a framework default (PRD-77), tuned in `fast.config.ts`, not a factory.
 7. **The server is a value too.** `createApp()` returns `{ fetch, listen,
    stop }` so tests and embedding need no CLI.
 8. **Nothing is forced.** Two kinds of feature:
    - *Defaults you can switch off* in `fast.config.ts`: request id, timeline,
-     log line, security headers, compression, ETag, crash protection's process
+     log line, security headers and CSP (PRD-77), the body-size cap and hidden
+     production errors (PRD-78), compression, ETag, crash protection's process
      handlers, the dev `Server-Timing` header.
    - *Opt-in, absent until you use them*: schemas and `route()`, `/__fast/metrics`
      in production, `Server-Timing` in production, CORS, rate limiting,
@@ -218,7 +225,7 @@ export function onError(err: unknown, ctx: Ctx) {
 // Optional: pages/_layout.tsx exports. Defaults exist when these are missing.
 export function NotFound() { ... }
 export function ErrorPage({ status, message }: ErrorProps) { ... }
-// Production hides 500 messages; dev shows the overlay as today.
+// Production hides 500 messages (PRD-78); dev shows the overlay as today.
 ```
 
 ### 6. Cookies and sessions
@@ -233,7 +240,8 @@ cookie.theme.value = "dark";
 // Fast today: cookies only readable; setting one from a handler means
 // writing Set-Cookie yourself. Session works on Request/Response.
 
-// Fast proposed: a staged jar on the context, applied to the response
+// Fast proposed: a staged jar on the context, applied to the response, and a
+// session bound to the request (built on PRD-68's session.get/set/destroy)
 export async function POST({ cookies, session }: Ctx<"/prefs">) {
   cookies.set("theme", "dark", { httpOnly: true });
   await session.set({ userId: 1 });
@@ -254,11 +262,12 @@ app.use(cors()).use(rateLimit()).use(staticPlugin());
 
 // Fast proposed: pages/_middleware.ts
 export default compose(
-  securityHeaders(),                            // on by default in fast start
   cors({ origin: ["https://app.example.com"] }),
-  rateLimit({ window: "1m", max: 100, store: cache }),
+  rateLimit({ window: "1m", max: 100, store: cache }),   // opt-in (PRD-72)
 );
-// Compression, ETag/304 and public/ are server defaults, configured in fast.config.ts
+// Security headers and strict CSP are on with no code (PRD-77); relax or switch
+// them off in fast.config.ts. Compression, ETag/304 and public/ are server
+// defaults, configured in fast.config.ts
 ```
 
 ### 8. WebSockets
@@ -381,7 +390,7 @@ principle 3.
 | `rpc()` server functions | typed end to end | kept | - |
 | `ctx.locals` from middleware | n/a | declared once with interface merging (`declare module "@fast/core/server" { interface Locals { user: User \| null } }`); `use` lists add their own types per export | 70, 71 |
 | WebSocket messages and `ws.data` | untyped strings | schemas both ways, `upgrade` return types `ws.data` | 74 |
-| `<a href>` and `navigate()` | strings | checked against the route map | 73 |
+| `<a href>` and `navigate()` | strings | checked against the route map (from retired PRD-50) | 73 |
 | Env vars (`process.env`) | strings | out of scope | - |
 
 ## Feature matrix
@@ -392,20 +401,20 @@ principle 3.
 | Per-request page data | n/a | n/a | module-level `query()`, stale per process | `loader` export | 74 |
 | Typed params from path | no | yes | declared type wrong for catch-all | yes: typed from the route map (74), catch-all runtime fixed (70) | 74, 70 |
 | Multi-value query | yes | yes | lost (`Object.fromEntries`) | `query` plus `url.searchParams` | 70 |
-| JSON / form / multipart / text body | via middleware | yes | JSON only, bad JSON is `undefined` | all four, bad input 400, size limit | 70 |
+| JSON / form / multipart / text body | via middleware | yes | JSON only, bad JSON is `undefined` | all four, bad input 400; size cap is PRD-78's | 70, 78 |
 | Response helpers | yes | yes | redirect only | json, text, html, file, stream, redirect, created, noContent | 70 |
 | Writable cookies in handlers | yes | yes | no | yes | 70 |
-| `ctx.locals`, `ctx.requestId`, `ctx.ip` | partial | yes | no | yes (`ip` honours `trustProxy`) | 70 |
-| HttpError / `error()` | via libs | yes | no | yes | 70 |
+| `ctx.locals`, `ctx.requestId`, `ctx.ip`, `ctx.session` | partial | yes | no | yes: `locals` in 74, the rest in 70 (`ip` honours `trustProxy`) | 74, 70 |
+| HttpError / `error()` | via libs | yes | no | yes: minimal in 74, `details` in 70 | 74, 70 |
 | Custom 404/500 | yes | yes | no | `NotFound`/`ErrorPage` exports of `_layout` | 70 |
-| 500 message hidden in prod | yes | yes | exposed | hidden | 70 |
+| 500 message hidden in prod | yes | yes | exposed | hidden, off switch in config | 78 |
 | Schema validation | no | TypeBox | no | Standard Schema | 71 |
 | Per-route middleware | yes | yes | no | `route({ use })` | 71 |
 | Typed client for routes | no | Eden | rpc() only | `rpc()` stays; route client deferred | 71 |
 | OpenAPI | by hand | plugin | no | generated, opt-in | 71 |
 | CORS | lib | plugin | no | `cors()` | 72 |
-| Security headers | helmet | plugin | no | `securityHeaders()`, on in production | 72 |
-| Rate limiting | lib | plugin | no | `rateLimit()`, memory or Redis store | 72 |
+| Security headers and CSP | helmet | plugin | no | on by default, relaxed or off in `fast.config.ts` | 77 |
+| Rate limiting | lib | plugin | no | `rateLimit()`, opt-in, memory or Redis store | 72 |
 | Compression | lib | plugin | no | default for text types | 72 |
 | ETag / 304 | yes | partial | hashed assets only | default for GET | 72 |
 | `public/` static dir, full MIME | yes | plugin | no, 4 MIME types | yes | 72 |
@@ -431,23 +440,32 @@ principle 3.
 
 ## Functional requirements (this PRD: request and response)
 
-**FR1 Context.** `Ctx<Path>` adds `url`, `cookies` (readable and writable,
-applied to the response), `locals`, `requestId` (from `x-request-id` only
+**FR1 Context.** PRD-74 lands the minimal `Ctx<Path>` (`params`, `query`,
+`url`, `request`, `locals`, plus today's `body`); this PRD extends it, and
+PRD-74 FR5's `LoaderArgs` list, with `cookies` (readable and writable,
+applied to the response), `requestId` (from `x-request-id` only
 when `trustProxy` is on, otherwise generated, as in FR7; echoed on the
-response) and `ip` to today's `request`, `params`, `query`, `body`. Typing `params` from the route map is PRD-74's; this PRD makes
+response), `ip`, and `session`: bound to the request, built on PRD-68's
+`session.get(request)`, `session.set(response, data)` and
+`session.destroy(response, request)`, with writes staged onto the response
+like `cookies`. Typing `params` from the route map is PRD-74's; this PRD makes
 the runtime match it: a catch-all is `string[]` under its own name
 (`[...rest].tsx` gives `params.rest`).
 
 **FR2 Body parsing.** By content type: JSON, `application/x-www-form-urlencoded`,
-`multipart/form-data` (files as `File`), text. Malformed input is a 400. A
-default 1 MB limit (configurable) returns 413.
+`multipart/form-data` (files as `File`), text. Malformed input is a 400. The
+body-size cap (default, configurable, off switch, 413) is PRD-78's; the
+parser applies it and does not define its own.
 
 **FR3 Response helpers.** `json`, `text`, `html`, `file`, `stream`, `redirect`,
 `created`, `noContent` from `@fast/core/server`, each returning a `Response`.
 
-**FR4 Errors.** `error(status, message?, details?)` throws an `HttpError`.
+**FR4 Errors.** Extends PRD-74's `error(status, message?)` and `HttpError`
+with `details`: `error(status, message?, details?)` throws an `HttpError`.
 `NotFound` and `ErrorPage` exported from the nearest `_layout` render 404 and 500 for browsers; fetch clients get
-`{ error, details? }` JSON. Production never sends a 500's message.
+`{ error, details? }` JSON. The optional `onError` hook is FR6's. Hiding a
+500's message in production is PRD-78's error-response discipline; this PRD
+renders through it.
 
 **FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
 repeated). Catch-all params use their own name, not `slug`.
@@ -490,8 +508,10 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
   per request. `/__fast/metrics` serves per-route request counts, error rate,
   p50/p95/p99 latency and in-flight requests in Prometheus text: open in dev,
   and in production only with `FAST_METRICS_TOKEN` set.
-- **Context fields.** `requestId`, `timeline`, `ip`, `locals` and `startedAt`
-  are always present on `Ctx`, middleware context and `LoaderArgs`.
+- **Context fields.** Extending PRD-74 FR5's canonical list (`params`,
+  `query`, `url`, `request`, `locals`), `requestId`, `ip`, `startedAt`,
+  `timeline`, `cookies` and `session` (FR1) are always present on `Ctx`,
+  middleware context and `LoaderArgs`.
 - **Cost.** With everything on, PRD-68's bench drops no more than 3%, a
   sub-budget inside NFR1's 5% per PRD.
 
@@ -511,10 +531,10 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
 | 1 | 74 | Routes from exports: `path` override, `socket`, `loader`, no `page`/`route` aliases |
 | 2 | 69 | Rest of it: browser loads only the visited route; `apps/blog` drafts private |
 | 3 | 68 | Remove Elysia, benchmark and load test. Runs PRD-79's `bench server`, so PRD-79 tasks 1 and 3 land first |
-| 4 | 70 | This: context, body parsing, response helpers, errors and crash safety, request id and timeline, query and catch-all fixes |
+| 4 | 70 | This: context (extending PRD-74's), body parsing, response helpers, errors (extending PRD-74's) and crash safety, request id and timeline, query and catch-all fixes. The body cap and hidden errors are PRD-78's |
 | 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
-| 6 | 72 | Production middleware and defaults, `public/`, graceful shutdown, worker supervision |
-| 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
+| 6 | 72 | Production middleware and defaults (opt-in `cors()` and `rateLimit()`, compression, ETag), `public/`, graceful shutdown, worker supervision. Security headers and CSP are PRD-77's |
+| 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide, typed `navigate()` and `<a href>` checking against the route map (from retired PRD-50) |
 | 8 | 75 | `fromExpress(mw)`: run Express and Connect middleware, with a tested compatibility list |
 | 9 | 76 | gRPC services over Connect (Connect, gRPC-Web, native gRPC on HTTP/2), protobuf, mutual TLS, encrypted payloads |
 

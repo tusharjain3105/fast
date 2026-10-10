@@ -1,37 +1,41 @@
 [
   {
-    "category": "functional",
-    "description": "Scaffold apps/website with package.json, tsconfig.json, server.ts, global.css",
+    "category": "non-functional",
+    "description": "e2e harness for apps/website and smoke tests for the shipped scaffold",
     "steps": [
-      "Step 1: Create apps/website/ directory structure",
-      "Step 2: Create package.json with @fast/core, tailwindcss v4, postcss deps",
-      "Step 3: Create tsconfig.json matching rendering-playground conventions",
-      "Step 4: Create server.ts with PostCSS Tailwind CSS build and /global.css route",
-      "Step 5: Create pages/global.css with @import tailwindcss and @source directive"
+      "Step 1: Write apps/website/e2e/smoke.spec.ts: every route (/, /docs, /examples, each example, /compare, /blog) returns 200 with its h1, and the served CSS contains the Tailwind md: utilities the layout uses",
+      "Step 2: Create apps/website/playwright.config.ts and apps/website/e2e/ in the apps/blog shape (fast dev on its own port, workers 1)",
+      "Step 3: Add the website config to the root test:e2e script and run it"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Root layout with dark theme, navigation, and responsive design",
+    "description": "Root layout behaviour is covered by e2e: active nav, mobile menu, theme toggle",
     "steps": [
-      "Step 1: Create _layout.tsx with dark background, nav bar, and footer",
-      "Step 2: Add nav links: Home, Docs, Examples, Compare with active states",
-      "Step 3: Add mobile hamburger menu toggle using state()",
-      "Step 4: Add Ctrl+K search button in nav",
-      "Step 5: Verify layout renders correctly with bun dev"
+      "Step 1: Write apps/website/e2e/layout.spec.ts: active link per route (/ exact, others by prefix), hamburger opens and closes at 375px and closes on link tap, theme toggle flips the layout background",
+      "Step 2: Fix whatever the specs find in pages/_layout.tsx",
+      "Step 3: Run the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Ctrl+K search modal shell with keyboard handling",
+    "description": "Responsive footer with no horizontal scroll at 375px",
     "steps": [
-      "Step 1: Create search modal component with overlay and input",
-      "Step 2: Wire Ctrl+K / Cmd+K keyboard shortcut to toggle modal",
-      "Step 3: Add Escape key to close modal",
-      "Step 4: Add placeholder results list UI",
-      "Step 5: Export search state for use by docs page (PRD-42)"
+      "Step 1: Write an e2e test that the footer stacks below sm and md and that the layout alone causes no horizontal scroll at 375px (a page with only the layout chrome, or the footer's own scrollWidth)",
+      "Step 2: Make the footer grid responsive and resolve the dead Community and More entries per the open question",
+      "Step 3: Run the website e2e suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Export search state from pages/_ui/search.ts for PRD-42",
+    "steps": [
+      "Step 1: Write apps/website/tests/search.test.ts for pages/_ui/search.ts: registerSearchItems adds entries, filtering matches title, section and keywords, repeated registration does not duplicate",
+      "Step 2: Move open, query, selected and the item list out of RootLayout into the module-level store; register the current page, primitive and example entries from it",
+      "Step 3: Point the layout at the store and run the website e2e suite"
     ],
     "passes": false
   }

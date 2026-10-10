@@ -30,6 +30,15 @@ request, which is part of PRD-69's root cause.
 | Route data | `export async function loader(...)`, per request (folded in from PRD-69) |
 | Migration | Big bang: no users, so no dual support |
 | 404 and error pages | `NotFound` and `ErrorPage` exports of `_layout`, not new special files (PRD-70 FR4 and Review log) |
+| Context and errors | This PRD lands a minimal `Ctx` (`params`, `query`, `url`, `request`, `locals`) and `error()`/`HttpError`, because `loader`, `upgrade` and handlers need them; PRD-70 FR1 and FR4 extend them (FR7) |
+
+## Review log
+
+| Comment | Decision | Where |
+|---|---|---|
+| Order of `Ctx` and `error()` between 74 and 70 (2026-10-10) | 74 lands the minimal `Ctx` and `error()`/`HttpError`; PRD-70 FR1 and FR4 extend them | Decisions, FR7 |
+| One `LoaderArgs` field list (2026-10-10) | FR5 holds the canonical list (`params`, `query`, `url`, `request`, `locals`); PRD-70 FR1 and FR7 add `requestId`, `ip`, `startedAt`, `timeline`, `cookies` and `session` on top | FR5 |
+| PRD-50 retired (2026-10-10) | Its route map and typed params are delivered here (FR6); typed `navigate()` and `<a href>` checking move to PRD-73 | FR6 |
 
 ## The shape
 
@@ -79,18 +88,29 @@ one-line hint the first time it sees one. Every app (riffline, blog, playground,
 website, starters), create-fast template, doc page, and PRODUCT.md moves to the
 new names.
 
-**FR5 `loader` export.** Called per request with `{ params, query, request,
-locals }`, awaited, serialized for hydration, and passed to the page as `data`.
+**FR5 `loader` export.** Called per request with `{ params, query, url,
+request, locals }`, awaited, serialized for hydration, and passed to the page as `data`.
 Navigating between two URLs of the same route remounts the page.
 A module-level exported `query()` keeps working for routes without params;
 the docs mark `loader` as the route data pattern (PRD-69 FR3). The starters
 drop their in-component data workaround for `loader` (PRD-69 FR5).
+These five fields are the canonical `LoaderArgs` list; PRD-70 FR1 and FR7
+extend it with `requestId`, `ip`, `startedAt`, `timeline`, `cookies` and
+`session`.
 
 **FR6 Route map types.** `fast dev` and `fast build` generate a route map from
 file paths and `path` exports. `Ctx<P>`, `LoaderArgs<P>` and `socket(P)` accept
 only paths in the map; params are typed from it, catch-alls as `string[]`.
 Plain `Ctx` (no path) stays valid when params are not needed (PRD-70 Review
-log).
+log). This delivers PRD-50's route map and typed params; typed `navigate()`
+and `<a href>` checking against the map are PRD-73's.
+
+**FR7 Minimal context and errors.** Method handlers get a `Ctx` with
+`params`, `query`, `url`, `request` and `locals` (plus today's `body`), and
+`error(status, message?)` returns a throwable `HttpError` that `upgrade`,
+`loader` and handlers use to answer with that status. PRD-70 FR1 extends the
+context and PRD-70 FR4 extends `error()` (`details`, `NotFound`/`ErrorPage`,
+`onError`); nothing here is replaced by them.
 
 ## Testing
 

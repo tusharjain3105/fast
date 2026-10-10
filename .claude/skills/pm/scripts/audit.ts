@@ -144,8 +144,10 @@ async function roadmapRefs(prds: Prd[]): Promise<Finding[]> {
   const files = (await readdir(PRDS)).filter((f) => /^ROADMAP-.*\.md$/.test(f));
   const specified = new Set(prds.map((p) => p.number));
   for (const file of await markdownFiles(PRDS)) {
-    for (const m of (await readFile(file, "utf8")).matchAll(/^#{2,4}\s+PRD-(\d+)\b/gm))
-      specified.add(Number(m[1]));
+    const text = await readFile(file, "utf8");
+    for (const m of text.matchAll(/^#{2,4}\s+PRD-(\d+)\b/gm)) specified.add(Number(m[1]));
+    // A series owner (PRD-70) plans later PRDs as "| order | NN | scope |" rows in its Roadmap table.
+    for (const m of text.matchAll(/^\|\s*\d+\s*\|\s*(\d+)\s*\|/gm)) specified.add(Number(m[1]));
   }
   const findings: Finding[] = [];
   for (const file of files) {

@@ -42,7 +42,10 @@ streams run in worktrees, then start.
 
 Each subagent prompt has exactly these parts, in order:
 
-1. **Where:** repo path, branch, worktree or in place.
+1. **Where:** repo path, branch, worktree or in place. For a worktree, the base:
+   `feature branch at <sha>`, plus "first, if HEAD does not contain <sha>, run
+   `git reset --hard <sha>` on the clean tree". `isolation: "worktree"` can
+   branch from `main`, which silently drops the feature branch's work.
 2. **What:** `Implement PRD-NN task K` with the paths to `prd.md` and `prd.json`.
    Point at the spec; do not paraphrase it.
 3. **Boundaries:** what not to touch (later tasks, other PRDs' files).

@@ -41,7 +41,9 @@ Phase 1 housekeeping                              (small, parallel with 0)
    |
 Phase 2 security by default                       (PRD-77 is the long pole)
    |                                    PRD-79 benchmarks run beside 2 and 3
-Phase 3 freeze the surface: PRD-54, PRD-56 + PRD-60
+Phase 3 freeze the surface:
+          PRD-74 -> 69 -> 79 tasks 1-3 -> 68 -> 70    (74 and 68 are breaking)
+          then PRD-54, PRD-56 + PRD-60
    |
 Phase 4 publish: PRD-57, a real install from the registry, in CI
    |
@@ -105,9 +107,16 @@ defaults do not break a real application.
 ## Phase 3: freeze the surface
 
 Publishing freezes the API. Everything that would be a breaking change afterwards happens here.
+PRD-74, 69, 79 (tasks 1 to 3), 68 and 70 land first, in that order, because 74 and 68 break the
+route and server surface that PRD-56's hygiene pass then freezes.
 
 | PRD | What | Size |
 |---|---|---|
+| PRD-74 | Routes are files, exports decide: `path` override, `socket`, `loader`, route map, minimal `Ctx` and `error()`, no `page`/`route` aliases | Large, breaking |
+| PRD-69 | The browser loads only the visited route; `apps/blog` drafts private | Medium |
+| PRD-79 tasks 1 to 3 | The `bench/` harness, the `self` suite (PRD-55), and the client and `server` suites, which PRD-68's gate reads | Medium |
+| PRD-68 | Fast's own server: Elysia removed from every package, proven faster | Medium, breaking |
+| PRD-70 | Server parity: context, body parsing, response helpers, errors, crash safety, request id and timeline | Large |
 | PRD-54 | One database layer, not two functions called `createDb` | Small, breaking |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |
 | PRD-79 | Benchmarks: one `bench/` harness with the PRD-55 `self` suite, js-framework-benchmark, a server suite (Elysia, Hono, Express) and a reference app across Next.js, SvelteKit, SolidStart, TanStack Start and Astro | Large, started in Phase 2 |
@@ -160,7 +169,8 @@ All of these are true before the announcement, each checked rather than remember
 The rest of the gap-closure roadmap, in its dependency order:
 
 - **PRD-49** form progressive enhancement, after PRD-78.
-- **PRD-50** typed routes, params and search.
+- **PRD-50** is retired: PRD-74 delivers the route map and typed params before the freeze, and
+  PRD-73 delivers typed `navigate()` and `<a href>` checking.
 - **PRD-51** stable hydration identity, then **PRD-52** streaming SSR and **PRD-58** hot replacement
   for hydrated components.
 - **PRD-53** ISR on-demand invalidation.

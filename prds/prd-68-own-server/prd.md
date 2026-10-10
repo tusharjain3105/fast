@@ -34,6 +34,7 @@ under sustained and spiking load.
 | Comment | Decision | Where |
 |---|---|---|
 | One benchmark harness, against existing players (2026-10-10) | The harness and the Elysia comparison move to PRD-79's `server` suite; this PRD keeps the "Fast wins" gate | Header, Decisions, FR4, prd.json |
+| Where `ctx.session` comes from (2026-10-10) | PRD-70 FR1 adds `session` to the context, bound to the request and built on this PRD's explicit `get`/`set`/`destroy` | FR3 |
 
 ## Functional requirements
 
@@ -49,6 +50,8 @@ on plugin mount today.
 **FR3 Session without derive.** `deriveSession` is deleted. Handlers use
 `session.get(request)`, `session.set(response, data)` and
 `session.destroy(response, request)` directly; the docs show the pattern.
+These three stay the primitive: PRD-70 FR1 builds `ctx.session` on them,
+bound to the request so a handler calls `session.get()` with no arguments.
 
 **FR4 Bench harness.** Moved to PRD-79 (2026-10-10): its `server` suite holds
 these five scenarios with Elysia, Hono and Express. `bun run bench server`
