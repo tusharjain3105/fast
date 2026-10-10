@@ -21,7 +21,7 @@ attach to the wrong elements after hydration.
 - On the website, the search modal's 8 result links consume e19 to e26 on the
   throwaway run, so the overlay and dialog ids the browser looks up point at
   result links, and the modal never opens (found while fixing PRD-40's search).
-- Suspected same cause: the "list rendered twice" bug seen with `For` over a
+- Separate cause, found by task 2 (FR4): the "list rendered twice" bug seen with `For` over a
   `query` in apps/blog (the author's `/drafts` page showed a draft twice while
   the server still rendered drafts).
 
@@ -44,6 +44,11 @@ list attaches to its own element.
 **FR3 No behaviour change elsewhere.** `peek()` still does not subscribe the
 caller; a compute evaluated during SSR still re-tracks its dependencies when
 subscribed on the client (the comment in `subscribe`).
+
+**FR4 For keeps no leftover rows.** When the client has fewer items at
+hydration than the server rendered, `For` removes or reuses the extra server rows
+between its markers, so a list that starts empty and then fetches is not shown
+twice. Task 2 found this is a separate cause from FR1 (added 2026-10-11).
 
 ## Testing
 

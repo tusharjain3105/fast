@@ -17,5 +17,15 @@
       "Step 2: Show whether task 1's fix removes it; if not, report the separate cause without fixing it"
     ],
     "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "For adopts every server-rendered row at hydration, so a list that starts with fewer client items is not shown twice",
+    "steps": [
+      "Step 1: Turn the for-query-hydration it.failing reproduction into a normal it() and watch it fail",
+      "Step 2: Fix For's adopted branch in control-flow.ts to remove or reuse leftover server rows between its markers",
+      "Step 3: Run the core and CLI suites and every e2e config"
+    ],
+    "passes": false
   }
 ]

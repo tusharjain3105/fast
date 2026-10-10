@@ -30,7 +30,11 @@ interface Prd {
 type Finding = { readonly where: string; readonly what: string };
 
 function run(cmd: string[]): { code: number; out: string } {
-  const proc = Bun.spawnSync(cmd, { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+  // A git hook exports GIT_DIR and friends; drop them so git reads ROOT, not the hook's repo.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+  const proc = Bun.spawnSync(cmd, { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
   return { code: proc.exitCode, out: `${proc.stdout.toString()}${proc.stderr.toString()}` };
 }
 

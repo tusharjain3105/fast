@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 61 PRDs complete**, 279 of 321 tasks ticked.
+**50 of 62 PRDs complete**, 279 of 323 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (11)
+## Open (12)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -35,6 +35,7 @@ its own commits and solution note saying the old number.
 | 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | In progress (4/5) |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | Not started |
+| 85 | [linear-hydration](./prd-85-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 
 ## Complete (50)
 

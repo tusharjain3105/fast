@@ -38,6 +38,7 @@ reference app built in each full-stack framework.
 | Publishing | A website `/benchmarks` page with method, machine, versions, raw data, and where Fast loses | Internal until launch |
 | Competitor code | Built from each framework's official starter, idiomatic, production build; that community is invited to correct it | We write all of them |
 | Harness details (2026-10-11) | Spread is the interquartile range; regressions print but never fail the run; the machine key ignores the OS release; the hostname is never recorded; a bare `bun run bench` runs Fast only; the baseline is the latest result per scenario, framework and runtime on the same machine | Standard deviation; failing on regression |
+| Simulated DOM (2026-10-11) | The `self` suite measures update and hydration in happy-dom, for Fast against itself only, with the happy-dom version recorded; those numbers are never published. Published comparisons use Chromium (task 4) | Chromium for `self` too |
 | Off switch | None needed: dev tooling, nothing ships to users. Bench dependencies live in `bench/` only | |
 
 ## The shape
