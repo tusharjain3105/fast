@@ -8,14 +8,14 @@ File conventions:
 
 | File | Becomes |
 |---|---|
-| `pages/page.tsx` | `/` |
-| `pages/about/page.tsx` | `/about` |
-| `pages/index.tsx` | Same as `page.tsx`. `index`, `page` and `route` all collapse to the parent path |
-| `pages/riff/[id]/page.tsx` | `/riff/:id` |
-| `pages/docs/[...slug]/page.tsx` | Catch-all. Must be the last segment |
+| `pages/index.tsx` | `/` |
+| `pages/about.tsx` | `/about` |
+| `pages/blog/index.tsx` | `/blog`, the same as `pages/blog.tsx`. Only `index` adds no URL segment |
+| `pages/riff/[id].tsx` | `/riff/:id` |
+| `pages/docs/[...slug].tsx` | Catch-all. Must be the last segment |
 | `pages/_layout.tsx` | Wraps every route in that directory and below |
-| `pages/api/riffs/route.ts` | API route at `/api/riffs` |
-| `pages/live/ws.ts` | WebSocket endpoint at `/live` |
+| `pages/api/riffs.ts` | API route at `/api/riffs` |
+| `pages/live.tsx` | A page at `/live`; a `socket` export also upgrades WebSocket connections there |
 | `pages/anything.tsx` | A route at `/anything`, classified by its exports |
 
 Export conventions, which are what actually decide the route's kind:
@@ -32,7 +32,7 @@ A file exporting both a default and a method handler serves both, and the reques
 Programmatic surface, from `@fast/core`:
 
 ```ts
-matchRoute, registerRoutes, scanPages, generateRouteConfig
+matchRoute, registerRoutes, generateRouteConfig
 type RouteConfig, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
 ```
 
@@ -42,9 +42,9 @@ type RouteConfig, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
 
 Two things are unusual here, and both were deliberate choices.
 
-**Filenames are free.** In most file-router frameworks the filename is a keyword: you must call it `page.tsx`, and the directory carries the URL. That produces a project where forty files share four names and your editor's tab bar is useless. Fast keeps `page.tsx` working, because the convention is familiar and directory nesting is genuinely how you express `/riff/[id]`, but it does not require it. `pages/explore.tsx` is a route at `/explore`, and the file is called what the feature is called.
+**Filenames are free.** In most file-router frameworks the filename is a keyword and the directory carries the URL. That produces a project where forty files share four names and your editor's tab bar is useless. Fast does not require it. Only `index` adds no URL segment. Any other filename, `page` and `route` included, is a segment; `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`. `pages/explore.tsx` is a route at `/explore`, and the file is called what the feature is called.
 
-**Exports classify, not filenames.** Once filenames are free, something else has to say what a file is, and the exports already do. A default export is a page. A `GET` is an API route. Both is both. That removes the `page.tsx` / `route.ts` pairing that otherwise forces two files to describe one URL.
+**Exports classify, not filenames.** Once filenames are free, something else has to say what a file is, and the exports already do. A default export is a page. A `GET` is an API route. Both is both. That removes the page-file and route-file pairing that otherwise forces two files to describe one URL. A `socket` export upgrades WebSocket connections on the same URL.
 
 The scanner enforces the rules that keep this unambiguous. Two files contributing the same export for the same path is a `RouteTableError` at build time rather than a last-writer-wins surprise. A `.server.ts` file under `pages/` is also an error, because a server-only module cannot be a route.
 
@@ -53,13 +53,13 @@ The scanner enforces the rules that keep this unambiguous. Two files contributin
 ```
 pages/
   _layout.tsx           wraps everything
-  page.tsx              /
+  index.tsx             /
   explore.tsx           /explore
   hashtags.tsx          /hashtags        (page and API in one file)
-  riff/[id]/page.tsx    /riff/:id
+  riff/[id].tsx         /riff/:id
   api/
-    riffs/route.ts      /api/riffs
-  live/ws.ts            /live            (WebSocket)
+    riffs.ts            /api/riffs
+  live.tsx              /live            (page and WebSocket)
 ```
 
 Read dynamic segments from the url store:
@@ -88,7 +88,7 @@ export async function GET({ params }: RouteHandlerContext) {
 | | Fast | Next.js (App Router) | Astro | TanStack Start |
 |---|---|---|---|---|
 | Route source | `pages/` directory | `app/` directory | `src/pages/` | `routes/` directory |
-| Filename | Free, or `page.tsx` | Fixed: `page.tsx`, `route.ts`, `layout.tsx` | Free: `about.astro` is `/about` | Free, encoded in the name: `posts.$postId.tsx` |
+| Filename | Free, only `index` adds no segment | Fixed: `page.tsx`, `route.ts`, `layout.tsx` | Free: `about.astro` is `/about` | Free, encoded in the name: `posts.$postId.tsx` |
 | Page vs API | Decided by exports | Decided by filename (`page` vs `route`) | Decided by file type (`.astro` vs `.ts`) | Decided by directory and exports |
 | Both from one file | Yes | No | No | No |
 | Dynamic segment | `[id]` | `[id]` | `[id]` | `$id` |
@@ -99,7 +99,7 @@ Astro's flat naming is the closest to Fast's: `src/pages/about.astro` serves `/a
 
 TanStack Start is the one to beat on type safety. Its routes carry typed params and typed search params, validated per route, so `params.postId` is a known type and a typo is a compile error. Fast's `url.params` is `Record<string, string>` and a typo is `undefined` at runtime. That is a genuine gap.
 
-Next's fixed filenames are the thing export-based routing was built to avoid, though they buy something real: you can tell what a file is without opening it, and `layout.tsx` next to `page.tsx` is unambiguous. Fast trades that for free filenames plus a build-time check.
+Next's fixed filenames are the thing export-based routing was built to avoid, though they buy something real: you can tell what a file is without opening it, and a `layout.tsx` next to a `page.tsx` is unambiguous. Fast trades that for free filenames plus a build-time check.
 
 ## Examples
 
@@ -124,15 +124,15 @@ A browser navigating to `/hashtags` gets the page. `fetch("/hashtags")` from tha
 Nested dynamic routes:
 
 ```
-pages/u/[handle]/page.tsx          /u/:handle
-pages/u/[handle]/riffs/page.tsx    /u/:handle/riffs
-pages/riff/[id]/page.tsx           /riff/:id
+pages/u/[handle].tsx          /u/:handle
+pages/u/[handle]/riffs.tsx    /u/:handle/riffs
+pages/riff/[id].tsx           /riff/:id
 ```
 
 A catch-all for docs:
 
 ```tsx
-// pages/docs/[...slug]/page.tsx
+// pages/docs/[...slug].tsx
 export default function DocsPage() {
   const path = url.params.slug;   // "getting-started/installation"
   ...

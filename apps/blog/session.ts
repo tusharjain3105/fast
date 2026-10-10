@@ -1,4 +1,4 @@
-// Cookie session for the blog. Used only by server-side route.ts handlers.
+// Cookie session for the blog. Used only by server-side route handlers.
 // The secret is a dev placeholder — set SESSION_SECRET in a real deployment.
 import { createSession } from "@fast/session";
 

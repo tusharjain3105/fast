@@ -71,7 +71,7 @@ The ambient path is the one that needs a guard, and it has one. Returning `null`
 ## How to use
 
 ```ts
-// pages/api/riffs/route.ts
+// pages/api/riffs.ts
 import { json, errorResponse } from "../../../lib/http";
 
 export async function GET({ query }: RouteHandlerContext) {
@@ -138,7 +138,7 @@ The place Fast's version is nicer is testing. A handler is a plain function of a
 Reading params, query and body in one route:
 
 ```ts
-// pages/riff/[id]/route.ts
+// pages/riff/[id].ts
 export async function PATCH({ params, body, request }: RouteHandlerContext) {
   const user = await requireUser(request);
   const riff = await findRiff(db, Number(params.id));

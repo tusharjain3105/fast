@@ -444,15 +444,13 @@ bun fast dev`}</Code>
         <Code>{`my-app/
   pages/
     _layout.tsx        # Root layout — wraps every page
-    page.tsx           # Home page (/)
+    index.tsx          # Home page (/)
     dashboard/
-      layout.tsx       # Nested layout
-      page.tsx         # /dashboard
+      _layout.tsx      # Nested layout
+      index.tsx        # /dashboard
+      users.tsx        # /dashboard/users, plus GET/POST exports for the API
       users/
-        page.tsx       # /dashboard/users
-        route.ts       # API: GET/POST /dashboard/users
-        [id]/
-          page.tsx     # /dashboard/users/:id
+        [id].tsx       # /dashboard/users/:id
   db/
     index.ts           # Database config
     schema.ts          # Table definitions
@@ -460,8 +458,10 @@ bun fast dev`}</Code>
   server.ts            # Server entry point`}</Code>
 
         <Callout type="info">
-          Fast uses file-based routing. Drop a <InlineCode>page.tsx</InlineCode> into any folder
-          inside <InlineCode>pages/</InlineCode> and a route is automatically registered.
+          Fast uses file-based routing. Drop a file with a default export into{" "}
+          <InlineCode>pages/</InlineCode>
+          and a route is automatically registered. Only <InlineCode>index</InlineCode> adds no URL
+          segment.
         </Callout>
 
         <p
@@ -1335,7 +1335,8 @@ const status = state<"loading" | "success" | "error">("loading");
           }}
         >
           Fast supports both file-based and config-based routing. File-based routing is the default
-          — drop a <InlineCode>page.tsx</InlineCode> into a folder and it becomes a route.
+          — drop a file with a default export into <InlineCode>pages/</InlineCode> and it becomes a
+          route.
         </p>
 
         <h3
@@ -1664,7 +1665,7 @@ feed.state     // "connecting" | "connected" | "reconnecting" | "disconnected"
 feed.on("update", (data) => { /* handle event */ });
 feed.close();
 
-// Server (route.ts)
+// Server (a GET export)
 export async function GET({ sse }) {
   return sse(async (emit, { lastEventId }) => {
     if (lastEventId) {
@@ -1696,15 +1697,15 @@ type ChatEvents = {
   presence: { users: string[] };
 };
 
-const ws = channel<ChatEvents>("/ws/chat/room-1", {
+const ws = channel<ChatEvents>("/chat/room-1", {
   queue: { enabled: true, maxSize: 100, strategy: "drop-old" },
 });
 
 ws.send("message", { text: "Hello", userId: "1" });
 ws.on("message", (msg) => messages.push(msg));
 
-// Server (ws.ts)
-export default {
+// Server (a socket export in pages/chat/[roomId].tsx)
+export const socket = defineSocket({
   open(ws) {
     ws.join(ws.params.roomId);
     ws.broadcast(ws.params.roomId, {
@@ -1718,7 +1719,7 @@ export default {
   close(ws) {
     ws.leave(ws.params.roomId);
   },
-};`}</Code>
+});`}</Code>
 
         <Callout type="tip">
           Use <InlineCode>live()</InlineCode> when only the server needs to push data (dashboards,

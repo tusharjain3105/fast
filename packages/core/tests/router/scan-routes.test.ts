@@ -7,10 +7,9 @@ import { scanRoutes } from "../../src/router/scanner";
 /**
  * PRD-38: a route is classified by what a module exports, not by its filename.
  *
- * `page.tsx` and `route.ts` stop being magic names and become the two
- * degenerate cases of one rule: a module with only a default export, and a
- * module with only method exports. A module with both serves one URL to both
- * audiences.
+ * A page file and a handler file are the two degenerate cases of one rule: a
+ * module with only a default export, and a module with only method exports. A
+ * module with both serves one URL to both audiences.
  *
  * These fixtures are real files because classification parses each module's
  * exports (PRD-74).
@@ -33,8 +32,8 @@ beforeAll(() => {
   // A page under a free filename.
   write("explore.tsx", PAGE);
   // The classic pair, still expressible.
-  write("classic/page.tsx", PAGE);
-  write("classic/route.ts", GET_ONLY);
+  write("classic/index.tsx", PAGE);
+  write("classic/index.ts", GET_ONLY);
   // One file serving both audiences.
   write(
     "unified.tsx",
@@ -89,7 +88,7 @@ describe("scanRoutes - classification by export", () => {
     expect(Object.keys(route?.methods ?? {}).sort()).toEqual(["GET", "POST"]);
   });
 
-  it("still supports the page.tsx and route.ts pair", async () => {
+  it("still supports a page and a handler file for one path", async () => {
     // The compatibility claim: existing projects move no files.
     const route = await routeFor("/classic");
     expect(route?.hasPage).toBe(true);
@@ -130,8 +129,8 @@ describe("scanRoutes - filename equivalence", () => {
     writeFileSync(full, body);
   };
 
-  it("treats explore.tsx, explore/index.tsx and explore/page.tsx alike", async () => {
-    for (const variant of ["explore.tsx", "explore/index.tsx", "explore/page.tsx"]) {
+  it("treats explore.tsx and explore/index.tsx alike", async () => {
+    for (const variant of ["explore.tsx", "explore/index.tsx"]) {
       rmSync(EQUIV, { recursive: true, force: true });
       w(variant, PAGE);
       const routes = await scanRoutes(EQUIV);
@@ -147,9 +146,9 @@ describe("scanRoutes - filename equivalence", () => {
     rmSync(EQUIV, { recursive: true, force: true });
   });
 
-  it("maps a root route.ts to /", async () => {
+  it("maps a root index.ts to /", async () => {
     rmSync(EQUIV, { recursive: true, force: true });
-    w("route.ts", GET_ONLY);
+    w("index.ts", GET_ONLY);
     expect((await scanRoutes(EQUIV)).map((r) => r.path)).toEqual(["/"]);
     rmSync(EQUIV, { recursive: true, force: true });
   });

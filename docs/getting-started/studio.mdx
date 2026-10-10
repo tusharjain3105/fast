@@ -17,7 +17,7 @@ Then open **[http://localhost:3000/__studio](http://localhost:3000/__studio)**.
 
 | Panel | What it shows |
 |---|---|
-| **Routes** | Every page, API (`route.ts`), and WebSocket route — with render mode, HTTP methods, guard status, the `navigation: "server"` flag, and live WS connection counts. "Try" deep-links a route into the Playground. |
+| **Routes** | Every page, API (a `GET`/`POST` export), and WebSocket route — with render mode, HTTP methods, guard status, the `navigation: "server"` flag, and live WS connection counts. "Try" deep-links a route into the Playground. |
 | **Logs** | A live, structured stream of every request (page SSR, API, and errors): time, method, path, status, and duration. Filter by level, status range, or path prefix. |
 | **Reactivity** | A live dependency graph of your `state` / `store` / `compute` / `query` signals — names, current values, dependency edges, and circular-dependency detection. Updates in real time as your app's signals change. |
 | **Database** | Schema (tables, columns, row counts, foreign keys), migration history with one-click apply/rollback, a SQL query runner (read-only by default), and a seed runner. Appears only when the project has a `db/index.ts`. |

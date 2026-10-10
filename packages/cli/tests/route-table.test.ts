@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { createRouteIndex } from "../../core/src/router/scanner";
 import {
   dynamicLoader,
   fromManifest,
@@ -9,6 +10,7 @@ import {
   loadExport,
   manifestFor,
   missingFromManifest,
+  noteLegacyAliases,
 } from "../src/route-table";
 
 // PRD-39 and PRD-74: dev and production build the same static table, and
@@ -28,8 +30,8 @@ beforeAll(() => {
   write("pages/explore.tsx", PAGE);
   write("pages/api/riffs.ts", `export const GET = () => 1;\nexport const POST = () => 2;`);
   write("pages/hashtags.tsx", `${PAGE}\nexport const GET = () => 1;`);
-  write("pages/classic/page.tsx", PAGE);
-  write("pages/classic/route.ts", `export const DELETE = () => 1;`);
+  write("pages/classic/index.tsx", PAGE);
+  write("pages/classic/index.ts", `export const DELETE = () => 1;`);
   write("pages/live.ts", "export const socket = {};");
   write("pages/side.tsx", `globalThis.__routeTableImported = true;\n${PAGE}`);
 });
@@ -63,8 +65,8 @@ describe("fromScan - static table", () => {
 
   it("records which file answers each method", async () => {
     const classic = (await fromScan(join(DIR, "pages"))).routes.find((r) => r.path === "/classic");
-    expect(classic?.methods.DELETE).toContain(join("classic", "route.ts"));
-    expect(classic?.file).toContain(join("classic", "page.tsx"));
+    expect(classic?.methods.DELETE).toContain(join("classic", "index.ts"));
+    expect(classic?.file).toContain(join("classic", "index.tsx"));
   });
 
   it("finds socket exports as routes", async () => {
@@ -220,5 +222,28 @@ describe("manifest completeness - build-time check", () => {
   it("finds nothing missing when the manifest matches the scan", async () => {
     const table = await fromScan(join(DIR, "pages"));
     expect(missingFromManifest(table, manifestFor(table, DIR))).toEqual([]);
+  });
+});
+
+describe("noteLegacyAliases() - hint once per file", () => {
+  it("prints each leftover page.tsx or route.ts once, and a new one when it appears", () => {
+    const pages = join(DIR, "alias-pages");
+    rmSync(pages, { recursive: true, force: true });
+    mkdirSync(join(pages, "blog"), { recursive: true });
+    writeFileSync(join(pages, "blog", "page.tsx"), PAGE);
+    const lines: string[] = [];
+    const seen = new Set<string>();
+    const index = createRouteIndex(pages);
+
+    noteLegacyAliases(index.files(), pages, seen, (line) => lines.push(line));
+    noteLegacyAliases(index.files(), pages, seen, (line) => lines.push(line));
+    expect(lines).toHaveLength(1);
+
+    mkdirSync(join(pages, "api"), { recursive: true });
+    writeFileSync(join(pages, "api", "route.ts"), `export const GET = () => 1;`);
+    index.update(join(pages, "api"));
+    noteLegacyAliases(index.files(), pages, seen, (line) => lines.push(line));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain("/api/route");
   });
 });

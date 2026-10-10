@@ -11,9 +11,9 @@ export function convertSegment(segment: string): string {
   if (segment.startsWith("[") && segment.endsWith("]")) {
     return `:${segment.slice(1, -1)}`;
   }
-  // `index`, `page` and `route` name a file rather than a path segment, so a
-  // directory holding any of them maps to the directory's own path.
-  if (segment === "index" || segment === "page" || segment === "route") {
+  // Only `index` names a file rather than a segment. `page` and `route` stopped
+  // being aliases in PRD-74, so a leftover page.tsx serves /.../page.
+  if (segment === "index") {
     return "";
   }
   return segment;

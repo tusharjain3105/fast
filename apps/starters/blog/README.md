@@ -19,12 +19,12 @@ Before deploying, set `SESSION_SECRET` to a random 32+ character value (`openssl
 
 | Where | Fast feature |
 |---|---|
-| `pages/page.tsx` | Server-rendered list, hydrated in the browser |
-| `pages/articles/[slug]/page.tsx` | Dynamic routes, `query()` refetched after a like or a comment |
-| `pages/new/page.tsx` | `bind:value` two-way binding, posting to an API route |
-| `pages/drafts/page.tsx` | Per-user data behind a session |
-| `pages/login/page.tsx` | Sign up and sign in against the auth API routes |
-| `pages/api/**/route.ts` | File-based API routes (GET, POST) |
+| `pages/index.tsx` | Server-rendered list, hydrated in the browser |
+| `pages/articles/[slug]/index.tsx` | Dynamic routes, a loader per request |
+| `pages/new/index.tsx` | `bind:value` two-way binding, posting to an API route |
+| `pages/drafts/index.tsx` | Per-user data, the loader reads the session |
+| `pages/login/index.tsx` | Sign up and sign in against the auth API routes |
+| `pages/api/**/index.ts` | File-based API routes (GET, POST) |
 | `session.ts` | Cookie sessions with `@fast/session` |
 | `db/` | SQLite schema, migrations and seed through `@fast/core/server` |
 | `pages/_ui/` | Tailwind v4 UI kit: Button, Card, Input |

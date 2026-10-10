@@ -51,7 +51,7 @@ function normaliseOutput(outputPath: string, clientDir: string): string {
 // Expected source-relative identity of a route, mirroring how Bun lays out the
 // output: the source path relative to the project root, ext stripped. Bun roots
 // `[dir]` at the common ancestor of all entrypoints (the project root), so e.g.
-// "<root>/pages/blog/page.tsx" emits as "pages/blog/page.js".
+// "<root>/pages/blog/index.tsx" emits as "pages/blog/index.js".
 function routeIdentity(filePath: string, projectRoot: string): string {
   const rel = path.relative(projectRoot, filePath).split(path.sep).join("/");
   const ext = path.extname(rel);
@@ -59,8 +59,8 @@ function routeIdentity(filePath: string, projectRoot: string): string {
 }
 
 // Bun roots output at the common ancestor of every entrypoint and resolved
-// module. Inside a monorepo that can sit above the project, so "pages/page"
-// emits as "apps/site/pages/page"; match on whole trailing path segments.
+// module. Inside a monorepo that can sit above the project, so "pages/index"
+// emits as "apps/site/pages/index"; match on whole trailing path segments.
 function sameSource(output: string, identity: string): boolean {
   return output === identity || output.endsWith(`/${identity}`);
 }
@@ -75,7 +75,7 @@ function layoutIdentities(identity: string): string[] {
 // generateAssetManifest — derive a source→assets map from Bun.build outputs.
 //
 // Matching is by full source-relative path (NOT basename) because file-based
-// routing names every page file `page.tsx`; only the directory disambiguates
+// routing can name many page files `index.tsx`; only the directory disambiguates
 // them. Shared chunks are recorded as `imports`. Routes with no matching
 // entry-point output are omitted.
 export function generateAssetManifest(

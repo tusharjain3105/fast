@@ -43,8 +43,8 @@ apps/playground/
     migrations/0001_init.down.sql
   pages/
     _layout.tsx
-    page.tsx
-    about/page.tsx
+    index.tsx
+    about.tsx
     global.css
     _ui/{button,card,input}.tsx
 ```
@@ -99,7 +99,7 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/__studio         # 200
 
 ## Things worth trying
 
-**Fine-grained updates.** Add a counter to `pages/page.tsx` and watch the component body log once, no matter how many times you click:
+**Fine-grained updates.** Add a counter to `pages/index.tsx` and watch the component body log once, no matter how many times you click:
 
 ```tsx
 import { state } from "@fast/core";
@@ -127,7 +127,7 @@ curl -H 'Accept: application/json' localhost:3999/   # {"ok":true}
 curl -X PUT -i localhost:3999/                       # 405, with an Allow header
 ```
 
-**A new route with no config.** Create `pages/explore.tsx` with a default export and it serves at `/explore`. The filename is the route; there is no `page.tsx` requirement.
+**A new route with no config.** Create `pages/explore.tsx` with a default export and it serves at `/explore`. The filename is the route. Only `index` adds no URL segment; any other filename, `page` and `route` included, is a segment, and `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`.
 
 **The server-only boundary.** Put a database import in a page and watch the build refuse it:
 
@@ -137,7 +137,7 @@ bunx fast build
 # ...audit failure naming the module   ← after you import db/index.ts from a page
 ```
 
-Move the import into `pages/api/todos/route.ts` and the audit passes again.
+Move the import into `pages/api/todos.ts` and the audit passes again.
 
 **Hydration and the query key.** Add a `query()` without a `key`, then with one, and compare:
 

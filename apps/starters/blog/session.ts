@@ -1,4 +1,4 @@
-// Cookie session for the blog. Used only by server-side route.ts handlers.
+// Cookie session for the blog. Used only by server-side route handlers.
 import { createSession } from "@fast/session";
 
 export interface SessionData {

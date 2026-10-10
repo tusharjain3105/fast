@@ -49,7 +49,7 @@ export const db = new Database(process.env.DB_PATH ?? "app.db");
 ```
 
 ```ts
-// pages/api/riffs/route.ts
+// pages/api/riffs.ts
 import { db } from "../../../lib/db.server";
 export async function GET() { ... }
 ```

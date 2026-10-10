@@ -5,9 +5,9 @@ import { expect, test } from "@playwright/test";
 //
 // The client boot script eagerly imports every route module so SPA navigation
 // works:
-//   import * as Route0 from "/pages/page.tsx";
-//   import * as Route1 from "/pages/drafts/page.tsx";
-//   import * as Route4 from "/pages/articles/[slug]/page.tsx";
+//   import * as Route0 from "/pages/index.tsx";
+//   import * as Route1 from "/pages/drafts/index.tsx";
+//   import * as Route4 from "/pages/articles/[slug]/index.tsx";
 //
 // Each of those modules declares a top-level query(), which the framework docs
 // encourage because the SSR pipeline awaits its _ssrPromise to serialize data

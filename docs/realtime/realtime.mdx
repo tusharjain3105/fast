@@ -162,7 +162,7 @@ live.last.subscribe((frame) => {
 An SSE endpoint with replay:
 
 ```ts
-// pages/events/route.ts
+// pages/events.ts
 export const GET = sse(async (emit, { lastEventId }) => {
   if (lastEventId) {
     for (const e of await eventsSince(lastEventId)) emit(e.type, e.data, { id: e.id });
@@ -186,7 +186,7 @@ Always return the cleanup function from an `sse` handler. It runs on disconnect,
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
 | WebSocket server | `socket` export on a route file, built in | Not supported on Vercel's default runtime. Separate server, or a hosted service | Not built in | Not built in |
-| WebSocket client | `channel()` with reconnect, queue, heartbeat | Bring your own | Bring your own | Bring your own |
+| WebSocket client | `socket()` typed from the route map, or `channel()`, both with reconnect, queue, heartbeat | Bring your own | Bring your own | Bring your own |
 | SSE server | `sse()` handler with heartbeat and replay | A route returning a `ReadableStream`, hand-rolled | An endpoint returning a stream | A route returning a stream |
 | SSE client | `live()` with reconnect | `EventSource` directly | `EventSource` | `EventSource` |
 | Reconnect and backoff | Built in, jittered | Yours | Yours | Yours |

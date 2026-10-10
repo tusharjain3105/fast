@@ -30,7 +30,7 @@ export function hashPassword(pw: string) {
 ```
 
 ```tsx
-// pages/riffs/page.tsx
+// pages/riffs.tsx
 import { listRiffs } from "../../server/riffs.server";
 
 export default function Page() {
@@ -94,8 +94,7 @@ Put the module outside `pages/`.
 server/
   riffs.server.ts     # server functions live here
 pages/
-  riffs/
-    page.tsx          # imports from ../../server/riffs.server
+  riffs.tsx           # imports from ../../server/riffs.server
 ```
 
 This is a constraint worth knowing about before you hit it: **a `.server.ts` file
@@ -165,7 +164,7 @@ export const listRiffs = rpc(async (limit: number) =>
 ```
 
 ```tsx
-// pages/page.tsx
+// pages/index.tsx
 const riffs = query(() => listRiffs(20), { key: "riffs" });
 
 <Show when={() => !riffs.loading.value} fallback={<Spinner />}>

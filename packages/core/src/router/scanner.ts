@@ -7,7 +7,7 @@ import { convertSegment } from "./segments";
 
 export { convertSegment } from "./segments";
 
-// HTTP method names a route.ts may export. Order is irrelevant to behaviour.
+// HTTP method names a route file may export. Order is irrelevant to behaviour.
 const HTTP_METHODS: readonly HttpMethod[] = [
   "GET",
   "POST",
@@ -413,4 +413,21 @@ export function createRouteIndex(dir: string): RouteIndex {
 /** The route table for `dir`, built by parsing. Async for its existing callers. */
 export async function scanRoutes(dir: string): Promise<ScannedRouteEntry[]> {
   return createRouteIndex(dir).entries();
+}
+
+const LEGACY_ALIASES = new Set(["page", "route"]);
+
+/** For a file still named page or route: the URL it now serves and the rename that restores the old one. */
+export function legacyAliasHint(info: RouteFileInfo, dir: string): string | null {
+  if (info.exports.names.includes("path")) return null;
+  const rel = relative(dir, info.filePath).split(sep).join("/");
+  const name = rel.slice(rel.lastIndexOf("/") + 1);
+  const stem = name.replace(/\.(tsx|ts|jsx|js)$/, "");
+  if (!LEGACY_ALIASES.has(stem)) return null;
+  const parent = info.routePath.slice(0, info.routePath.length - stem.length - 1) || "/";
+  const extension = name.slice(stem.length);
+  return (
+    `[routes] pages/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
+    `since PRD-74. Rename it to index${extension} to serve ${parent}.`
+  );
 }

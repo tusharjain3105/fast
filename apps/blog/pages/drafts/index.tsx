@@ -1,6 +1,6 @@
 import { compute, For, query, Show } from "@fast/core";
 
-import type { Article } from "../page";
+import type { Article } from "../index";
 
 // Drafts are per user, and a page renders on the server without the session, so
 // only the browser fetches them (the API route checks the session). The query

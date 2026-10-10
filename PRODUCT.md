@@ -321,18 +321,17 @@ Fast.url.href.value = '/users/2'  // triggers reactive updates everywhere
 ### File-based routing (auto-generates config)
 ```
 pages/
-  layout.tsx              →  RootLayout
-  page.tsx                →  /
+  _layout.tsx             →  RootLayout
+  index.tsx               →  /
   dashboard/
-    layout.tsx            →  DashboardLayout
-    page.tsx              →  /dashboard
+    _layout.tsx           →  DashboardLayout
+    index.tsx             →  /dashboard
+    users.tsx             →  /dashboard/users (page, plus GET/POST exports for the API)
     users/
-      page.tsx            →  /dashboard/users
-      route.ts            →  API handler
-      [id]/
-        page.tsx          →  /dashboard/users/:id
-        ws.ts             →  WebSocket handler
+      [id].tsx            →  /dashboard/users/:id (page, plus a socket export for WebSocket)
 ```
+
+Only `index` adds no URL segment. Any other filename, `page` and `route` included, is a segment; `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`. What a file exports decides what it serves: a default export renders, `GET`/`POST`/... answer, a `socket` export upgrades.
 
 ### Native `<a>` tag — enhanced by compiler
 ```tsx
@@ -412,14 +411,13 @@ The same URL serves both HTML and JSON based on request headers:
 
 ### File structure
 ```
-pages/users/
-  page.tsx   →  GET /users → HTML
-  route.ts   →  GET /users → JSON, POST /users → create
+pages/
+  users.tsx  →  GET /users → HTML (default export), JSON (GET export), POST /users → create (POST export)
 ```
 
 ### Route handler
 ```ts
-// route.ts
+// pages/users.tsx
 export async function GET({ user }) {
   return { data: await db.select().from(users) }
 }
@@ -609,7 +607,7 @@ feed.on('update', (data) => {})
 feed.close()
 feed.reconnect()
 
-// Server (route.ts)
+// Server (a GET export)
 export async function GET({ sse }) {
   return sse(async (emit, { lastEventId }) => {
     if (lastEventId) {
@@ -634,15 +632,15 @@ type ChatEvents = {
   typing:   { userId: string }
   presence: { users: string[] }
 }
-const ws = channel<ChatEvents>('/ws/chat/room-1', {
+const ws = channel<ChatEvents>('/chat/room-1', {
   queue: { enabled: true, maxSize: 100, strategy: 'drop-old' }
 })
 ws.send('message', { text: 'Hello', userId: '1' })
 ws.on('message', (msg) => messages.push(msg))
 ws.on('presence', (data) => onlineUsers.set(data.users))
 
-// Server (ws.ts)
-export default {
+// Server (a socket export in pages/chat/[roomId].tsx)
+export const socket = defineSocket({
   open(ws) {
     ws.join(ws.params.roomId)
     ws.broadcast(ws.params.roomId, { type: 'presence', users: getOnlineUsers() })
@@ -653,7 +651,7 @@ export default {
   close(ws) {
     ws.leave(ws.params.roomId)
   }
-}
+})
 ```
 
 **Reliability:** Message queue during disconnect, ping/pong heartbeat, exponential backoff reconnect.
@@ -699,18 +697,14 @@ bun fast dev
 ```
 fast-app/
   pages/
-    layout.tsx              → RootLayout
-    page.tsx                → Home page
+    _layout.tsx             → RootLayout
+    index.tsx               → Home page
     dashboard/
-      layout.tsx            → DashboardLayout
-      page.tsx              → Dashboard page
+      _layout.tsx           → DashboardLayout
+      index.tsx             → Dashboard page
+      users.tsx             → Users list, GET/POST /dashboard/users
       users/
-        page.tsx            → Users list
-        route.ts            → GET/POST /dashboard/users
-        [id]/
-          page.tsx          → User detail
-          route.ts          → GET/PUT/DELETE /dashboard/users/:id
-          ws.ts             → WebSocket (if needed)
+        [id].tsx            → User detail, GET/PUT/DELETE /dashboard/users/:id, socket export if needed
   db/
     index.ts                → createDb() config
     schema.ts               → table definitions

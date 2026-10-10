@@ -37,10 +37,10 @@ domain/     Pure logic and repositories. Every function takes a Database, so
   feed.ts       candidate loading, caching, hydration
   users.ts      sign-up, sign-in, roles, bans
 lib/        Server wiring: the database, the cache, sessions, the event bus.
-pages/      Routes. page.tsx renders, route.ts serves, ws.ts upgrades.
+pages/      Routes. A default export renders, GET/POST/... serve, a socket export upgrades.
   _ui/          components, shared by pages
   api/          the JSON API
-  live/ws.ts    presence and typing
+  live.ts       presence and typing
   api/stream    the SSE feed
 db/         Schema, migrations, seed.
 ```

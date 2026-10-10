@@ -1,7 +1,12 @@
 import { isAbsolute, join, relative } from "node:path";
 
 import type { HttpMethod } from "../../core/src/router/routes";
-import { type ScannedRouteEntry, scanRoutes } from "../../core/src/router/scanner";
+import {
+  legacyAliasHint,
+  type RouteFileInfo,
+  type ScannedRouteEntry,
+  scanRoutes,
+} from "../../core/src/router/scanner";
 
 /**
  * One route table, built two ways: from a parse of `pages/` in dev, and from the
@@ -199,4 +204,20 @@ export function missingFromManifest(table: RouteTable, manifest: RouteManifest):
     }
   }
   return missing;
+}
+
+/** Prints the leftover-alias hint once per file for the life of the dev server. */
+export function noteLegacyAliases(
+  files: RouteFileInfo[],
+  dir: string,
+  seen: Set<string>,
+  log: (line: string) => void,
+): void {
+  for (const file of files) {
+    if (seen.has(file.filePath)) continue;
+    const hint = legacyAliasHint(file, dir);
+    if (hint === null) continue;
+    seen.add(file.filePath);
+    log(hint);
+  }
 }

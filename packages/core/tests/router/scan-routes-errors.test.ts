@@ -47,28 +47,28 @@ describe("route collisions", () => {
   it("names both offending files, so the fix is obvious", async () => {
     fixture();
     write("explore.tsx", PAGE);
-    write("explore/page.tsx", PAGE);
+    write("explore/index.tsx", PAGE);
     const error = await scanRoutes(DIR).then(
       () => null,
       (e: unknown) => e as Error,
     );
     expect(error).not.toBeNull();
     expect(error!.message).toContain("explore.tsx");
-    expect(error!.message).toContain(join("explore", "page.tsx"));
+    expect(error!.message).toContain(join("explore", "index.tsx"));
   });
 
   it("rejects two files that both handle the same method", async () => {
     fixture();
     write("explore.tsx", `${PAGE}\nexport const GET = () => 1;`);
-    write("explore/route.ts", `export const GET = () => 2;`);
+    write("explore/index.ts", `export const GET = () => 2;`);
     await expect(scanRoutes(DIR)).rejects.toThrow(/GET/);
   });
 
   it("allows a page and a handler for one path from different files", async () => {
     fixture();
     // The classic pair. Disjoint capabilities are a merge, not a conflict.
-    write("classic/page.tsx", PAGE);
-    write("classic/route.ts", `export const GET = () => 1;`);
+    write("classic/index.tsx", PAGE);
+    write("classic/index.ts", `export const GET = () => 1;`);
     const routes = await scanRoutes(DIR);
     expect(routes).toHaveLength(1);
     expect(routes[0]?.hasPage).toBe(true);
@@ -77,8 +77,8 @@ describe("route collisions", () => {
 
   it("allows two files splitting different methods across one path", async () => {
     fixture();
-    write("split/page.tsx", `${PAGE}\nexport const GET = () => 1;`);
-    write("split/route.ts", `export const POST = () => 2;`);
+    write("split/index.tsx", `${PAGE}\nexport const GET = () => 1;`);
+    write("split/index.ts", `export const POST = () => 2;`);
     const routes = await scanRoutes(DIR);
     expect(Object.keys(routes[0]?.methods ?? {}).sort()).toEqual(["GET", "POST"]);
   });

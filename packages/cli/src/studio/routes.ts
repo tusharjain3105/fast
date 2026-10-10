@@ -1,5 +1,5 @@
 // Route Explorer data collection. Normalizes the dev server's existing scanner
-// output (pages, route.ts handlers, socket exports) into a flat, UI-friendly list.
+// output (pages, route handlers, socket exports) into a flat, UI-friendly list.
 
 import type { HttpMethod, RenderMode } from "../../../core/src/router/routes";
 

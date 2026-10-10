@@ -6,7 +6,7 @@
  * interface is the documented seam for future `fast/hono` and `fast/express`
  * adapters — they wrap their framework's request/response types and delegate to
  * the same core handler logic (`invokeRouteHandler`, `getRequestType`), so a
- * `route.ts` handler behaves identically regardless of the host server.
+ * route handler behaves identically regardless of the host server.
  */
 export interface FastAdapter {
   handleRequest(request: Request): Promise<Response>;

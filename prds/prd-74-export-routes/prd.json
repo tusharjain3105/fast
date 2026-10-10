@@ -47,6 +47,6 @@
       "Step 2: Rename files in riffline, blog, playground, website, starters and create-fast templates; update docs and PRODUCT.md",
       "Step 3: Run every e2e suite and verify:scaffold full matrix"
     ],
-    "passes": false
+    "passes": true
   }
 ]

@@ -131,8 +131,8 @@ describe("create-fast — base project", () => {
       "package.json",
       "tsconfig.json",
       "pages/_layout.tsx",
-      "pages/page.tsx",
-      "pages/about/page.tsx",
+      "pages/index.tsx",
+      "pages/about/index.tsx",
       "README.md",
       ".env.example",
     ]) {
@@ -156,7 +156,7 @@ describe("create-fast — base project", () => {
   });
 
   it("home page demonstrates state() and links to the second page", () => {
-    const page = readFileSync(join(appDir, "pages/page.tsx"), "utf8");
+    const page = readFileSync(join(appDir, "pages/index.tsx"), "utf8");
     expect(page).toContain("state(");
     expect(page).toContain('href="/about"');
   });
@@ -251,7 +251,7 @@ describe("create-fast — home page binds an input two way", () => {
         "--no-install",
         "--no-auth",
       ]);
-      const page = readFileSync(join(tmpDir, "app", "pages/page.tsx"), "utf8");
+      const page = readFileSync(join(tmpDir, "app", "pages/index.tsx"), "utf8");
       expect(page).toContain("bind:value={name}");
       expect(page).not.toMatch(/[^:]value=\{name/);
       expect(page).not.toContain("onInput");
@@ -259,7 +259,7 @@ describe("create-fast — home page binds an input two way", () => {
 
     it(`${styling} - the todos draft binds with bind:value`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
-      const page = readFileSync(join(tmpDir, "app", "pages/todos/page.tsx"), "utf8");
+      const page = readFileSync(join(tmpDir, "app", "pages/todos/index.tsx"), "utf8");
       expect(page).toContain("bind:value={draft}");
       expect(page).not.toMatch(/[^:]value=\{draft\}/);
     });
@@ -285,7 +285,7 @@ describe("create-fast — --db wires a todos page to the database", () => {
       for (const fn of ["listTodos", "addTodo", "toggleTodo"]) {
         expect(server).toContain(`export const ${fn} = rpc(`);
       }
-      const page = readFileSync(join(appDir, "pages/todos/page.tsx"), "utf8");
+      const page = readFileSync(join(appDir, "pages/todos/index.tsx"), "utf8");
       expect(page).toContain('from "../../server/todos.server"');
       expect(page).toContain("query(");
       const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
@@ -321,7 +321,7 @@ describe("create-fast — --auth adds a protected admin area", () => {
       const appDir = join(tmpDir, "app");
       const middleware = readFileSync(join(appDir, "pages/admin/_middleware.ts"), "utf8");
       expect(middleware).toContain("redirectResponse(");
-      expect(existsSync(join(appDir, "pages/admin/page.tsx"))).toBe(true);
+      expect(existsSync(join(appDir, "pages/admin/index.tsx"))).toBe(true);
       const login = readFileSync(join(appDir, "pages/login.tsx"), "utf8");
       expect(login).toContain("export default");
       expect(login).toContain("export function POST");
@@ -478,7 +478,7 @@ describe("create-fast — the generated manifest is installable", () => {
 describe("create-fast — the scaffold type-checks", () => {
   // The tailwind UI kit typed its components as `children?: Node`, which rejects
   // `<Button>Save</Button>` even though that is exactly how the generated
-  // page.tsx calls it. Nothing caught it: no test ran tsc over a scaffold, so a
+  // pages/index.tsx calls it. Nothing caught it: no test ran tsc over a scaffold, so a
   // fresh project failed `bun run check` on its first commit.
   let dir: string;
   beforeEach(() => {
@@ -972,7 +972,7 @@ describe("create-fast - starters", () => {
     ]);
     expect(code).toBe(0);
     const app = join(tmpDir, "app");
-    expect(existsSync(join(app, "pages/page.tsx"))).toBe(true);
+    expect(existsSync(join(app, "pages/index.tsx"))).toBe(true);
     for (const gone of ["starter.json", ".env", "db/app.db", "e2e", "playwright.config.ts"]) {
       expect(existsSync(join(app, gone))).toBe(false);
     }
@@ -1038,7 +1038,7 @@ describe("create-fast - starters", () => {
   it("prompt - Enter on the first choice starts the tutorial", async () => {
     const { code } = await runWithStarters(tmpDir, starters, ["app", ...GIT_INSTALL], ["\n"]);
     expect(code).toBe(0);
-    expect(existsSync(join(tmpDir, "app", "pages/page.tsx"))).toBe(true);
+    expect(existsSync(join(tmpDir, "app", "pages/index.tsx"))).toBe(true);
   }, 60_000);
 
   it("prompt - template then the second template scaffolds that template", async () => {
@@ -1073,7 +1073,7 @@ describe("create-fast - starters", () => {
     ]);
     expect(code).toBe(0);
     expect(output).not.toContain("How do you want to start?");
-    expect(existsSync(join(tmpDir, "app", "pages/todos/page.tsx"))).toBe(true);
+    expect(existsSync(join(tmpDir, "app", "pages/todos/index.tsx"))).toBe(true);
   }, 60_000);
 
   it("--yes alone - blank app with defaults", async () => {
@@ -1123,8 +1123,8 @@ describe("create-fast - blank file lists are unchanged", () => {
     "README.md",
     "package.json",
     "pages/_layout.tsx",
-    "pages/about/page.tsx",
-    "pages/page.tsx",
+    "pages/about/index.tsx",
+    "pages/index.tsx",
     "tsconfig.json",
   ];
   const FULL = [
@@ -1137,11 +1137,11 @@ describe("create-fast - blank file lists are unchanged", () => {
     "pages/_ui/card.tsx",
     "pages/_ui/input.tsx",
     "pages/admin/_middleware.ts",
-    "pages/admin/page.tsx",
+    "pages/admin/index.tsx",
     "pages/global.css",
     "pages/login.tsx",
     "pages/logout.ts",
-    "pages/todos/page.tsx",
+    "pages/todos/index.tsx",
     "server/todos.server.ts",
   ];
 

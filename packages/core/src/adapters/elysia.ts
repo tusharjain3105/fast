@@ -32,11 +32,11 @@ interface ElysiaContext {
 
 /**
  * An Elysia plugin that registers Fast page routes (RouteConfig) and file-based
- * API route handlers (RouteHandler from `route.ts`).
+ * API route handlers (RouteHandler from a GET/POST/... export).
  *
- * When a path has both a page and a `route.ts` GET, the merged GET route serves
+ * When a path has both a page and a GET export, the merged GET route serves
  * three audiences via getRequestType(): full SSR HTML (browser), a JSON partial
- * (Fast navigation), or the route.ts handler's JSON (programmatic).
+ * (Fast navigation), or the route handler's JSON (programmatic).
  *
  * Page rendering remains the PRD-11 stub; this PRD wires the request-type
  * branching and handler registration around it.
@@ -68,7 +68,7 @@ export function fastElysiaPlugin(
         const params = paramsFor(route.path, ctx);
         if (params === null) return notFound();
 
-        // Dual-response: branch only when a co-located route.ts GET exists.
+        // Dual-response: branch only when a co-located GET export exists.
         if (apiGetHandler) {
           const type = getRequestType(ctx.request);
           if (type === "api") {

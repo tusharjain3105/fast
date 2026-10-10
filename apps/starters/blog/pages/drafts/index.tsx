@@ -1,7 +1,7 @@
 import { compute, For, type LoaderArgs, type PageProps, Show, state } from "@fast/core";
 
 import { draftsForRequest } from "../../lib/articles.server";
-import type { Article } from "../page";
+import type { Article } from "../index";
 
 // Drafts are per user: the loader reads the session from this request, so the
 // server renders the right list and the browser fetches nothing on load.

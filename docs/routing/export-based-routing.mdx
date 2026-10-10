@@ -42,7 +42,7 @@ A method with no matching export returns `405` with an `Allow` header listing wh
 
 ## Why
 
-The starting point was a complaint about ceremony. A URL that is both a page and an endpoint needed `page.tsx` and `route.ts` side by side, two files describing one thing, and the split was bookkeeping rather than meaning.
+The starting point was a complaint about ceremony. A URL that is both a page and an endpoint needed a page file and a route file side by side, two files describing one thing, and the split was bookkeeping rather than meaning. PRD-74 finished the job: `page` and `route` are no longer aliases, the URL comes from the file path or `export const path`, and a WebSocket is a `socket` export rather than a `ws.ts` file.
 
 Once the filename stops being the classifier, something has to be, and the exports are already there and already unambiguous. A default export is a page. A `GET` is an endpoint. Both is both, and the only remaining question is which one a given request wants.
 
@@ -98,12 +98,12 @@ export async function GET({ params }: Ctx<"/u/:id">) {
 
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
-| Page and API at one URL | Yes, one file | No. `page.tsx` and `route.ts` cannot coexist in a segment | No. `.astro` or `.ts`, not both | No |
+| Page and API at one URL | Yes, one file | No. A page and a route file cannot coexist in a segment | No. `.astro` or `.ts`, not both | No |
 | Classifier | Exports | Filename | File extension | Directory plus exports |
 | Content negotiation | Built in, `Sec-Fetch-Dest` first | Manual, inside a handler | Manual | Manual |
 | Wrong method | 405 with `Allow` | 405 | 404 or 405 depending on setup | 405 |
 
-Next explicitly forbids `page.tsx` and `route.ts` in the same segment, and that is the constraint export-based routing removes. The Next answer is to put the API at a different path, which is fine and is what most applications do anyway. Fast's answer is useful when the page and the endpoint genuinely are the same resource, and it is the difference between `/hashtags` plus `/api/hashtags` and just `/hashtags`.
+Next explicitly forbids a page file and a route file in the same segment, and that is the constraint export-based routing removes. The Next answer is to put the API at a different path, which is fine and is what most applications do anyway. Fast's answer is useful when the page and the endpoint genuinely are the same resource, and it is the difference between `/hashtags` plus `/api/hashtags` and just `/hashtags`.
 
 Astro's endpoints are `.ts` files exporting `GET`, `POST` and so on, which is exactly Fast's export convention. The difference is only that Astro cannot pair them with a page in the same file.
 
@@ -114,7 +114,7 @@ The risk in this design is worth naming: one file now has two audiences, and it 
 A resource that is browsed and consumed:
 
 ```tsx
-// pages/riff/[id]/page.tsx
+// pages/riff/[id].tsx
 export default function RiffPage() { ... }
 
 export async function GET({ params }: RouteHandlerContext) {
@@ -131,7 +131,7 @@ export async function DELETE({ params, request }: RouteHandlerContext) {
 An API-only route, which is just a file with no default export:
 
 ```ts
-// pages/api/auth/login/route.ts
+// pages/api/auth/login.ts
 export async function POST({ body }: RouteHandlerContext) {
   const user = await signIn(db, body);
   const response = json({ user });

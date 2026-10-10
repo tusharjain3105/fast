@@ -44,7 +44,7 @@ export interface RouteConfig<P extends string = string> {
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
 
 /**
- * Context passed to a file-based `route.ts` handler. Mirrors the subset of the
+ * Context passed to a file-based route handler. Mirrors the subset of the
  * Elysia handler context that route handlers depend on; kept loose so handlers
  * can destructure `params`, `query`, `body`, and reach the raw `request`.
  */
@@ -60,8 +60,8 @@ export interface RouteHandlerContext {
 }
 
 /**
- * A single file-based route handler: one exported HTTP method from a `route.ts`.
- * A `route.ts` exporting GET + POST yields two RouteHandler entries.
+ * A single file-based route handler: one exported HTTP method from a file.
+ * A file exporting GET + POST yields two RouteHandler entries.
  */
 export interface RouteHandler {
   path: string;

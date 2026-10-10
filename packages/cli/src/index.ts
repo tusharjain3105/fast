@@ -293,7 +293,7 @@ function ensureSsrPlugin(
         // expression bindings (and event prop handling) must be identical
         // on both sides or the reactive-text marker IDs diverge and
         // hydration silently fails to re-subscribe.
-        // Filter allows the dev cache-buster query (page.tsx?update=…);
+        // Filter allows the dev cache-buster query (index.tsx?update=…);
         // strip it before reading the file from disk.
         build.onLoad({ filter: /\.tsx(\?.*)?$/ }, async (args) => {
           if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] onLoad", args.path);
@@ -448,9 +448,9 @@ switch (command) {
       )}\n`,
     );
 
-    // pages/page.tsx — demo page
+    // pages/index.tsx: demo page
     writeFileSync(
-      join(projectDir, "pages", "page.tsx"),
+      join(projectDir, "pages", "index.tsx"),
       `import { state, store, compute } from "@fast/core";
 
 export default function Page() {
@@ -620,7 +620,7 @@ export default function Page() {
 
     console.log(kleur.green("  ✓ Created package.json"));
     console.log(kleur.green("  ✓ Created tsconfig.json"));
-    console.log(kleur.green("  ✓ Created pages/page.tsx"));
+    console.log(kleur.green("  ✓ Created pages/index.tsx"));
     console.log();
     console.log(kleur.cyan("Next steps:"));
     console.log(kleur.dim(`  cd ${projectName}`));
@@ -684,6 +684,8 @@ export default function Page() {
       | FastManifest
       | undefined;
     const { writeRouteMap } = await import("./route-map");
+    const { noteLegacyAliases } = await import("./route-table");
+    const aliasHintsSeen = new Set<string>();
     // Dev parses pages/ once and then re-reads one changed file at a time. A
     // conflict or a parse error at boot stops the server naming the files.
     const routeIndex = isDev ? createRouteIndex(pagesDir) : null;
@@ -695,6 +697,9 @@ export default function Page() {
         process.exit(1);
       }
       writeRouteMap(projectPath, routeIndex.files());
+      noteLegacyAliases(routeIndex.files(), pagesDir, aliasHintsSeen, (line) =>
+        console.log(kleur.yellow(line)),
+      );
     }
     let devGeneration = 0;
 
@@ -1302,8 +1307,8 @@ ${ERROR_OVERLAY_SCRIPT}`
           }
         }
 
-        // --- File-based API routes (route.ts) ---
-        // Dispatch a matching route.ts handler. For GET, defer to the page when one
+        // --- File-based API routes (GET/POST/... exports) ---
+        // Dispatch a matching route handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
         {
           const tRouteStart = performance.now();
@@ -1962,7 +1967,7 @@ export default undefined;
                   : pathResolve(
                       projectPath,
                       ".fast/dist/client/pages",
-                      // Manifest paths are project-relative ("pages/x/page.tsx"),
+                      // Manifest paths are project-relative ("pages/x/index.tsx"),
                       // so strip the leading segment rather than an absolute
                       // build-machine prefix that will not match at runtime.
                       route.filePath.replace(/^pages[/\\]/, "").replace(/\.tsx?$/, ".js"),
@@ -2604,7 +2609,12 @@ ${prodCssLinks}    <style>
           if (message.kind !== "css") {
             devGeneration += 1;
             routeIndex?.update(join(pagesDir, filename));
-            if (routeIndex !== null) writeRouteMap(projectPath, routeIndex.files());
+            if (routeIndex !== null) {
+              writeRouteMap(projectPath, routeIndex.files());
+              noteLegacyAliases(routeIndex.files(), pagesDir, aliasHintsSeen, (line) =>
+                console.log(kleur.yellow(line)),
+              );
+            }
             try {
               routes = pageRoutesFrom(routeIndex?.entries() ?? []);
             } catch (e) {

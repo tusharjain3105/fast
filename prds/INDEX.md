@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 62 PRDs complete**, 279 of 323 tasks ticked.
+**51 of 62 PRDs complete**, 280 of 323 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (12)
+## Open (11)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -32,12 +32,11 @@ its own commits and solution note saying the old number.
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | In progress (1/2) |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
-| 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | In progress (4/5) |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | Not started |
 | 85 | [linear-hydration](./prd-85-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 
-## Complete (50)
+## Complete (51)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -91,6 +90,7 @@ its own commits and solution note saying the old number.
 | 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | 5 | yes |
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
+| 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | 5 | yes |
 
 ## Planned, with no folder yet
 
