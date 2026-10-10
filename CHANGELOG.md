@@ -1,6 +1,8 @@
 # Changelog
 
-## v1.1.1 (2026-10-09)
+Releases before 0.2.2 were first tagged 1.0.0 to 1.1.1 and renumbered while Fast is unreleased.
+
+## v0.2.1 (2026-10-09)
 
 - Merge branch 'fix/release-message'
 - fix(release): say when the template sync was carried forward, instead of asking for one
@@ -11,19 +13,19 @@
 - Merge branch 'sync-create-fast-v1.1.0'
 - feat(create-fast): sync templates with v1.1.0
 
-## v1.1.0 (2026-10-09)
+## v0.2.0 (2026-10-09)
 
 - Merge branch 'feat/bind-directive'
 - docs(prd): a launch roadmap for the public beta
 - feat: bind:value and bind:checked are the one way to bind two way
 - feat(create-fast): sync templates with v1.0.1
 
-## v1.0.1 (2026-09-27)
+## v0.1.1 (2026-09-27)
 
 - fix(create-fast): every command it tells you to run actually runs
 - feat(create-fast): sync templates with v1.0.0
 
-## v1.0.0 (2026-09-26)
+## v0.1.0 (2026-09-26)
 
 - docs(prd): PRD-61 passes, and what running it found
 - fix(cli): release git calls ignore a GIT_INDEX_FILE inherited from a hook
