@@ -29,10 +29,10 @@
   },
   {
     "category": "functional",
-    "description": "Errors: error()/HttpError, pages/_error.tsx for browsers, JSON for fetch, 500 messages hidden in production",
+    "description": "Errors: error()/HttpError, optional NotFound/ErrorPage exports of _layout, optional onError in _middleware, 500 messages hidden in production, crash proof with no setup (FR6)",
     "steps": [
-      "Step 1: Write unit and e2e tests for thrown HttpError, unknown throws, 404, browser vs fetch responses, dev vs production",
-      "Step 2: Implement error rendering in the CLI request path"
+      "Step 1: Write tests for thrown HttpError, unknown throws, 404, browser vs fetch responses, dev vs production, and the six FR6 probes (sync, async, render, stream, un-awaited rejection, timer) asserting the server keeps serving",
+      "Step 2: Implement error rendering, onError, and the framework's process-level handlers in fast dev and fast start"
     ],
     "passes": false
   },

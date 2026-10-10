@@ -27,6 +27,7 @@ Comments from review and what changed in this plan:
 | Routing change first | PRD-74 lands before the rest of 69, 68 and this series | Roadmap |
 | Why always `Ctx<path>`? | TypeScript cannot see a file's path, so the string carries it. Proposed: a generated route map makes the string a checked key (a typo or a stale path after a rename is a type error), and plain `Ctx` works when params are not needed. Pending approval | Principle 3, Type safety |
 | Is everything type safe? | No. Proposed table of what is typed today and the target, below. Pending approval | Type safety |
+| Is it crash proof? Error handlers and process hooks must be optional, a feature like Express's | No: a stray rejection or a throw in a timer kills the server (probe below). Proposed FR6: the server survives every app error with no setup; `onError` and `ErrorPage` stay optional. Pending approval | Block 5, FR6 |
 | Explain ws; why better than Elysia? | Today it is not better. Proposed: typed messages, typed `ws.data` from `upgrade`, server-wide `publish`, and a typed reactive client. Pending approval | Block 8 |
 
 ## Code style principles
@@ -184,12 +185,24 @@ app.use((err, req, res, next) => res.status(err.status ?? 500).json({ error: err
 // Elysia
 app.onError(({ code, error }) => (code === "NOT_FOUND" ? "Not here" : error));
 
-// Fast today: throws become 500 with the message exposed in production; plain-text 404
+// Express and Elysia: a throw or rejection inside a handler is caught. A stray
+// rejection or a throw in a timer kills the process in both; the usual fix is
+// process.on("unhandledRejection") plus a supervisor such as PM2.
 
-// Fast proposed
+// Fast today: a throw in a handler, middleware or page is a 500 and the server
+// lives, but the 500 shows the error message in production and the 404 is plain
+// text. A stray rejection or a throw in a timer kills the server.
+
+// Fast proposed: nothing to write. Every app error is caught, logged with its
+// request id, and answered; the server keeps serving.
 throw error(404, "Post not found");          // anywhere in the request path
 
-// pages/_layout.tsx exports: HTML for browsers, JSON for fetch clients
+// Optional, like Express's error middleware: pages/_middleware.ts
+export function onError(err: unknown, ctx: Ctx) {
+  reportToSentry(err, { requestId: ctx.requestId });   // observe; the response is already handled
+}
+
+// Optional: pages/_layout.tsx exports. Defaults exist when these are missing.
 export function NotFound() { ... }
 export function ErrorPage({ status, message }: ErrorProps) { ... }
 // Production hides 500 messages; dev shows the overlay as today.
@@ -355,6 +368,9 @@ principle 3.
 | WebSocket auth on upgrade | lib | yes | no | `socket.upgrade` (PRD-74) | 74 |
 | Server-wide publish | lib | yes | no | `publish()` | 72 |
 | Graceful shutdown | manual | yes | no | SIGTERM drains, closes sockets | 72 |
+| Survives stray errors (timers, un-awaited promises) | no, process.on plus PM2 | no | no, the server dies | yes, no setup | 70 |
+| Restart after out-of-memory or a native crash | PM2 | no | no | `fast start` supervises its worker | 72 |
+| Optional error hook | `app.use((err, ...))` | `onError` | no | `onError` export of `_middleware` | 70 |
 | Programmatic app | yes | yes | no | `createApp()` | 73 |
 | Test without a server | supertest | `app.handle` | handler only | `app.fetch` | 73 |
 | Server config file | code | code | studio only | `fast.config.ts` `server` | 73 |
@@ -380,6 +396,27 @@ default 1 MB limit (configurable) returns 413.
 `NotFound` and `ErrorPage` exported from the nearest `_layout` render 404 and 500 for browsers; fetch clients get
 `{ error, details? }` JSON. Production never sends a 500's message.
 
+**FR6 Crash proof with no setup.** No app code (handler, middleware, page,
+`loader`, stream body, socket callback, `rpc`, timer, un-awaited promise)
+can stop `fast dev` or `fast start`. The app writes no error handler and no
+`process.on` hook for this:
+- In the request path: the client gets a 500 (the `ErrorPage` or a default
+  page for browsers, `{ error }` JSON for fetch), and the error is logged with
+  its request id.
+- A stream that throws mid-body ends that response; others are unaffected.
+- Outside the request path (a timer, a stray rejection): the framework's own
+  `unhandledRejection` and `uncaughtException` handlers log it, with the
+  request id when it started inside a request, and the server keeps serving.
+- `onError(err, ctx)` exported from a `_middleware.ts` is optional and only
+  observes (logging, reporting). It cannot crash the server either.
+- What a process cannot survive (out of memory, a native crash) is PRD-72's:
+  `fast start` restarts its worker automatically.
+
+Probe on 2026-10-10 (`fast dev` and `fast start`, Bun 1.4.2): sync throw 500
+and server up; async throw 500 and up; page render throw 500 and up; stream
+throw drops that response and server up; un-awaited rejection kills the
+server; throw in a `setTimeout` kills the server. These six become the tests.
+
 **FR5 Fixes.** Repeated query keys are kept (`query.tag` is `string[]` when
 repeated). Catch-all params use their own name, not `slug`.
 
@@ -403,7 +440,7 @@ repeated). Catch-all params use their own name, not `slug`.
 | 3 | 68 | Remove Elysia, benchmark and load test |
 | 4 | 70 | This: context, body parsing, response helpers, errors, query and catch-all fixes |
 | 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
-| 6 | 72 | Production middleware and defaults, `public/`, logging, server-wide publish, graceful shutdown |
+| 6 | 72 | Production middleware and defaults, `public/`, logging, graceful shutdown, worker supervision |
 | 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide |
 
 68 comes before the parity work so the benchmark exists to catch slowdowns as
