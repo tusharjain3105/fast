@@ -6,6 +6,8 @@
 // detectRenderMode() on the page source with route handlers stripped (PRD-38),
 // and are only made when nothing on the page could need a per-request render.
 
+import { dirname, resolve as resolvePath } from "node:path";
+
 import type { RenderMode } from "../../../core/src/router/routes";
 import type { SpanKind, Trace } from "../../../core/src/server/trace";
 import { detectRenderMode } from "../../../core/src/ssr/auto-detect";
@@ -23,6 +25,8 @@ export interface SpeedPage {
   source: string;
   /** pages/_layout.tsx, which renders around every page in the same pass. */
   layoutSource?: string;
+  /** Every local module the page imports, transitively (see localImportSources). */
+  dependencySources?: string[];
 }
 
 export interface RenderModeSuggestion {
@@ -86,11 +90,57 @@ export function suggestRenderMode(
     const layout = strip("pages/_layout.tsx", page.layoutSource).code;
     if (LOADS_DATA.test(layout) || /\burl\.(params|query)\b/.test(layout)) return null;
   }
+  // A helper the page imports can load data where the page shows only a call
+  // to it (riffline's api() wrapped fetch). Any local module that loads data
+  // blocks a suggestion, even one that only does it on a click: never wrong
+  // beats sometimes useful.
+  if ((page.dependencySources ?? []).some((source) => LOADS_DATA.test(source))) return null;
   const detected = detectRenderMode(code);
   if (MODE_ORDER.indexOf(detected) >= MODE_ORDER.indexOf(page.renderMode)) return null;
   const why = WHY[detected];
   if (why === undefined) return null;
   return { mode: detected, why, line: `export const renderMode = "${detected}";` };
+}
+
+// A relative value import (`import x from "./y"`, `export ... from "./y"`,
+// `import("./y")`). Type-only imports carry no code and are skipped.
+const LOCAL_IMPORT =
+  /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^"';]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']|\bimport\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)|(?:^|\n)\s*import\s*["'](\.{1,2}\/[^"']+)["']/g;
+
+const EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
+
+/**
+ * The source of every local module `entryFile` imports, transitively, each once,
+ * up to `maxDepth` levels. `read` returns a file's text, or null when there is none.
+ */
+export function localImportSources(
+  entryFile: string,
+  entrySource: string,
+  read: (absolutePath: string) => string | null,
+  maxDepth = 4,
+): string[] {
+  const seen = new Set<string>([entryFile]);
+  const out: string[] = [];
+  const visit = (file: string, source: string, depth: number): void => {
+    if (depth >= maxDepth) return;
+    for (const match of source.matchAll(LOCAL_IMPORT)) {
+      const specifier = match[1] ?? match[2] ?? match[3];
+      if (specifier === undefined) continue;
+      const base = resolvePath(dirname(file), specifier);
+      for (const ext of EXTENSIONS) {
+        const candidate = base + ext;
+        if (seen.has(candidate)) break;
+        const text = read(candidate);
+        if (text === null) continue;
+        seen.add(candidate);
+        out.push(text);
+        visit(candidate, text, depth + 1);
+        break;
+      }
+    }
+  };
+  visit(entryFile, entrySource, 0);
+  return out;
 }
 
 function matchesPattern(pattern: string, pathname: string): boolean {

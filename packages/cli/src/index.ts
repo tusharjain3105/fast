@@ -1162,24 +1162,35 @@ ${ERROR_OVERLAY_SCRIPT}`
     if (studioCfg.enabled && traceBuffer !== null) {
       const traces = traceBuffer;
       studioContext.getSpeed = async () => {
-        const { buildSpeedReport } = await import("./studio/speed");
+        const { buildSpeedReport, localImportSources } = await import("./studio/speed");
         const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
         const layoutFile = Bun.file(resolve(pagesDir, "_layout.tsx"));
         const layoutSource = (await layoutFile.exists()) ? await layoutFile.text() : undefined;
+        const readIfFile = (path: string): string | null => {
+          try {
+            return readFileSync(path, "utf8");
+          } catch {
+            return null;
+          }
+        };
         const pages = await Promise.all(
           (await studioRoutes())
             .filter((r) => r.kind === "page")
-            .map(async (r) => ({
-              path: r.path,
-              file: relative(projectPath, r.filePath),
-              renderMode: r.renderMode ?? "ssr",
-              declared: r.renderModeDeclared ?? false,
-              hasGuard: r.hasGuard ?? false,
-              source: await Bun.file(r.filePath)
+            .map(async (r) => {
+              const source = await Bun.file(r.filePath)
                 .text()
-                .catch(() => ""),
-              layoutSource,
-            })),
+                .catch(() => "");
+              return {
+                path: r.path,
+                file: relative(projectPath, r.filePath),
+                renderMode: r.renderMode ?? "ssr",
+                declared: r.renderModeDeclared ?? false,
+                hasGuard: r.hasGuard ?? false,
+                source,
+                layoutSource,
+                dependencySources: localImportSources(r.filePath, source, readIfFile),
+              };
+            }),
         );
         return buildSpeedReport(pages, traces.entries(), stripServerExports);
       };

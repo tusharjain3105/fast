@@ -4,6 +4,7 @@ import { stripServerExports } from "../../compiler/src/index";
 import type { Trace, TraceSpan } from "../../core/src/server/trace";
 import {
   buildSpeedReport,
+  localImportSources,
   percentile,
   suggestRenderMode,
   type SpeedPage,
@@ -105,6 +106,59 @@ describe("suggestRenderMode() — conservative", () => {
   it("reads the page, not a handler in the same file", () => {
     const unified = `export const GET = () => ({ user: Fast.server.session });\n${STATIC_PAGE}`;
     expect(suggestRenderMode(page({ source: unified }), strip)?.mode).toBe("static");
+  });
+
+  it("never suggests when a module the page imports loads data", () => {
+    // riffline's pages called a local api() helper that wrapped fetch; reading
+    // only the page, Speed called them static-safe.
+    const viaHelper = `import { api } from "../../_ui/api";
+export default function Thread() { void api("/api/riffs/1"); return <p>thread</p>; }`;
+    const helper = `export function api(path) { return fetch(path).then((r) => r.json()); }`;
+    expect(
+      suggestRenderMode(page({ source: viaHelper, dependencySources: [helper] }), strip),
+    ).toBeNull();
+    const quiet = `export function Button({ children }) { return <button>{children}</button>; }`;
+    expect(suggestRenderMode(page({ dependencySources: [quiet] }), strip)?.mode).toBe("static");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Following a page's local imports
+// ---------------------------------------------------------------------------
+describe("localImportSources() — what a page pulls in", () => {
+  const files: Record<string, string> = {
+    "/app/pages/riff/page.tsx": `import { api } from "../_ui/api";
+import type { RiffView } from "../_ui/types";
+import { Card } from "../_ui/card";
+import { state } from "@fast/core";`,
+    "/app/pages/_ui/api.ts": `import { base } from "./config";\nexport const api = (p) => fetch(base + p);`,
+    "/app/pages/_ui/config.ts": `export const base = "";`,
+    "/app/pages/_ui/card.tsx": `import { api } from "./api";\nexport const Card = () => null;`,
+    "/app/pages/_ui/types.ts": `export interface RiffView { id: number }`,
+  };
+  const read = (path: string): string | null => files[path] ?? null;
+
+  it("follows relative imports transitively, once each, skipping types and packages", () => {
+    const sources = localImportSources(
+      "/app/pages/riff/page.tsx",
+      files["/app/pages/riff/page.tsx"] ?? "",
+      read,
+    );
+    expect(sources.sort()).toEqual(
+      [
+        files["/app/pages/_ui/api.ts"],
+        files["/app/pages/_ui/card.tsx"],
+        files["/app/pages/_ui/config.ts"],
+      ].sort(),
+    );
+  });
+
+  it("stops at the depth limit and ignores files it cannot read", () => {
+    expect(localImportSources("/app/x.tsx", `import a from "./missing";`, read)).toEqual([]);
+    const chain: Record<string, string> = {};
+    for (let i = 0; i < 10; i++) chain[`/c/${i}.ts`] = `import x from "./${i + 1}";`;
+    const deep = localImportSources("/c/0.ts", chain["/c/0.ts"] ?? "", (p) => chain[p] ?? null, 3);
+    expect(deep).toHaveLength(3);
   });
 });
 
