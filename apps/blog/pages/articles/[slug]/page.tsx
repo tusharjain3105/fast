@@ -24,7 +24,8 @@ function loadArticle(
 ): Promise<{ article: ArticleRow | null; comments: CommentRow[] }> {
   if (typeof window === "undefined") {
     return import("../../../lib/articles.server").then((m) => {
-      const found = m.findArticleWithComments(slug);
+      // No session on the server: published only. The browser refetches with the cookie.
+      const found = m.findArticleWithComments(slug, null);
       return {
         article: (found.article as ArticleRow | null) ?? null,
         comments: found.comments as CommentRow[],

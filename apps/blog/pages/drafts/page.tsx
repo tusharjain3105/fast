@@ -1,10 +1,18 @@
 import { compute, For, query, Show } from "@fast/core";
 
-import { type Article, loadArticles } from "../page";
+import type { Article } from "../page";
 
-export const draftsQuery = query(() => loadArticles("draft"));
+// Drafts are per user, and a page renders on the server without the session, so
+// only the browser fetches them (the API route checks the session). The query
+// lives in the component, not at module level: the client imports every route
+// module on boot, and a module-level query would fire on every page.
+function loadDrafts(): Promise<{ articles: Article[] }> {
+  if (typeof window === "undefined") return Promise.resolve({ articles: [] });
+  return fetch("/api/articles?status=draft").then((r) => r.json());
+}
 
 export default function Drafts() {
+  const draftsQuery = query(() => loadDrafts());
   const drafts = compute<Article[]>(() => draftsQuery.data.value?.articles ?? []);
 
   return (
