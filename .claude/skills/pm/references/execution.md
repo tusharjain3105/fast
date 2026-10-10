@@ -71,6 +71,8 @@ to review (never the implementer, never you instead). Its prompt has these parts
    answers not yet in `prd.md`, and `CLAUDE.md` for conventions. Not the
    implementer's report: the reviewer judges the diff, not the account of it.
 3. **Read-only:** it edits nothing and commits nothing; it may run tests.
+   `prds/` bookkeeping (`passes`, solution note, index) is yours, not the
+   implementer's, so the reviewer leaves it out of the verdict.
 4. **Report:** for each FR and step the task covers, *met*, *partly met* or
    *not met* with file:line; tests that are missing or do not test the FR;
    changes outside the task's scope; convention breaks. Then a verdict:

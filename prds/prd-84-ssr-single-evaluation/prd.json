@@ -1,0 +1,21 @@
+[
+  {
+    "category": "functional",
+    "description": "Server rendering runs each reactive child's getter once, so server and hydration event ids match",
+    "steps": [
+      "Step 1: Write core tests for getter run count in SSR string and DOM mode, contiguous event ids, and a hydrated reactive list whose items each run their own handler",
+      "Step 2: Fix it in core (cache in peek(), or read once in flattenReactive and the SSR child path) without changing peek()'s no-subscribe rule or subscribe's re-tracking",
+      "Step 3: Run the core and CLI suites and every e2e config"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Find whether the apps/blog For-over-query duplicated list has the same cause, and prove it fixed or split it out",
+    "steps": [
+      "Step 1: Write an e2e or core test reproducing a list rendered twice after hydration",
+      "Step 2: Show whether task 1's fix removes it; if not, report the separate cause without fixing it"
+    ],
+    "passes": false
+  }
+]

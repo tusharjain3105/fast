@@ -37,6 +37,7 @@ reference app built in each full-stack framework.
 | PRD-55 and PRD-68 | One `bench/` owned here. PRD-55 is the `self` suite; PRD-68's Elysia scenarios are part of the `server` suite, and PRD-68 keeps its "Fast wins" gate | Separate harnesses (two `bun run bench` scripts) |
 | Publishing | A website `/benchmarks` page with method, machine, versions, raw data, and where Fast loses | Internal until launch |
 | Competitor code | Built from each framework's official starter, idiomatic, production build; that community is invited to correct it | We write all of them |
+| Harness details (2026-10-11) | Spread is the interquartile range; regressions print but never fail the run; the machine key ignores the OS release; the hostname is never recorded; a bare `bun run bench` runs Fast only; the baseline is the latest result per scenario, framework and runtime on the same machine | Standard deviation; failing on regression |
 | Off switch | None needed: dev tooling, nothing ships to users. Bench dependencies live in `bench/` only | |
 
 ## The shape

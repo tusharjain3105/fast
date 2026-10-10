@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**50 of 60 PRDs complete**, 278 of 319 tasks ticked.
+**50 of 61 PRDs complete**, 279 of 321 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (10)
+## Open (11)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -30,10 +30,11 @@ its own commits and solution note saying the old number.
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
-| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
+| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | In progress (1/2) |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | In progress (4/5) |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
+| 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | Not started |
 
 ## Complete (50)
 

@@ -87,6 +87,16 @@ registered from there. PRD-42 adds the docs index through the same function.
 - Ctrl+K open, Escape close and arrow navigation are asserted by the modal
   bug fix; this PRD adds them to the suite only once that fix lands.
 
+## Search modal status (2026-10-11)
+
+The Ctrl+K modal fix is blocked by two framework bugs: the PRD-74 dev server 404s
+`/@fast/compiler/route-exports.ts`, so the site never hydrates, and PRD-84 (a
+reactive child evaluated twice during SSR, so event ids are shifted). Once both
+land, the app-side fix is `onActivate` to `onClick`. Approved test hooks:
+`data-testid="search-overlay"`, `role="dialog"`, and `aria-selected` on results.
+The spec is written: `apps/website/e2e/search.spec.ts` in worktree branch
+`worktree-agent-aba868c5ea7b31c35` (uncommitted).
+
 ## Open questions
 
 - Theme: make every page honour `themeStore` (a light mode for landing,

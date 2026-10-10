@@ -16,6 +16,6 @@
       "Step 1: Write e2e tests that an anonymous visitor and another author get no drafts by list or slug",
       "Step 2: Port findVisibleArticle and the route checks from apps/starters/blog"
     ],
-    "passes": false
+    "passes": true
   }
 ]
