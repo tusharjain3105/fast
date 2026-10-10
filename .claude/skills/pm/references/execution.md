@@ -57,11 +57,28 @@ Each subagent prompt has exactly these parts, in order:
 `CLAUDE.md` asks for demos in `packages/example/src/demos/`. That package does not
 exist: tell the implementer to skip it and say so, not create it.
 
-## 4. Verify each report yourself
+## 4. Review, then verify
 
-Read the diff, rerun the commands, and check each FR against the code. If it does
-not hold, send the subagent back with the specific failure. Only then set
-`"passes": true` for that task.
+**4a. Reviewer.** When an implementer reports done, dispatch a **new** subagent
+to review (never the implementer, never you instead). Its prompt has these parts:
+
+1. **Where:** repo path, branch or worktree, and the commit range
+   (`git diff <base>..<head>`).
+2. **Against:** the paths to `prd.md` and `prd.json`, the task number, approved
+   answers not yet in `prd.md`, and `CLAUDE.md` for conventions. Not the
+   implementer's report: the reviewer judges the diff, not the account of it.
+3. **Read-only:** it edits nothing and commits nothing; it may run tests.
+4. **Report:** for each FR and step the task covers, *met*, *partly met* or
+   *not met* with file:line; tests that are missing or do not test the FR;
+   changes outside the task's scope; convention breaks. Then a verdict:
+   *PASS* or *CHANGES NEEDED*.
+
+**4b. You.** Rerun the task's commands and spot-check one reviewer claim.
+
+**4c. Loop.** On *CHANGES NEEDED*, send the findings to the implementer (resume
+it with `SendMessage`, or dispatch a new one with the findings), then run a fresh
+review on the new range. Set `"passes": true` only when the latest review says
+*PASS* and your rerun passes.
 
 ## 5. Close out
 
