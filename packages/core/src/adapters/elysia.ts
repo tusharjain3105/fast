@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 
 import type { Elysia } from "elysia";
 
+import { matchPath, type RouteParams } from "../router/match-path";
 import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
 import type { WebSocketRoute } from "../router/scanner";
 import { getRequestType } from "../server/request-type";
@@ -53,24 +54,26 @@ export function fastElysiaPlugin(
     for (const route of routes) {
       const apiGetHandler = handlersByPath.get(route.path)?.get("GET");
 
-      app.get(route.path, async (context) => {
+      app.get(toElysiaPath(route.path), async (context) => {
         const ctx = context as unknown as ElysiaContext;
+        const params = paramsFor(route.path, ctx);
+        if (params === null) return notFound();
 
         // Dual-response: branch only when a co-located route.ts GET exists.
         if (apiGetHandler) {
           const type = getRequestType(ctx.request);
           if (type === "api") {
-            return invokeRouteHandler(apiGetHandler, toHandlerContext(ctx));
+            return invokeRouteHandler(apiGetHandler, toHandlerContext(ctx, params));
           }
           if (type === "nav") {
-            const redirect = await runGuard(route, ctx);
+            const redirect = await runGuard(route, ctx, params);
             if (redirect) return redirect;
             return Response.json(renderPagePartial(route));
           }
           // type === "html" falls through to full SSR render below.
         }
 
-        const redirect = await runGuard(route, ctx);
+        const redirect = await runGuard(route, ctx, params);
         if (redirect) return redirect;
         return renderPageHtml(route);
       });
@@ -84,9 +87,11 @@ export function fastElysiaPlugin(
 
         const verb = method.toLowerCase() as Lowercase<HttpMethod>;
         // oxlint-disable-next-line typescript/no-explicit-any -- dynamic Elysia verb dispatch
-        (app as any)[verb](path, (context: ElysiaContext) =>
-          invokeRouteHandler(handler, toHandlerContext(context)),
-        );
+        (app as any)[verb](toElysiaPath(path), (context: ElysiaContext) => {
+          const params = paramsFor(path, context);
+          if (params === null) return notFound();
+          return invokeRouteHandler(handler, toHandlerContext(context, params));
+        });
       }
     }
 
@@ -98,7 +103,7 @@ export function fastElysiaPlugin(
     for (const wsRoute of wsRoutes) {
       // We lazily import the handler to avoid loading all handlers at once
       // and to support dynamic registration if needed.
-      app.ws(wsRoute.path, {
+      app.ws(toElysiaPath(wsRoute.path), {
         async open(ws) {
           const handler = await import(wsRoute.filePath);
 
@@ -169,15 +174,32 @@ export function fastElysiaPlugin(
   };
 }
 
+/** Elysia's wildcard is a bare trailing `*`; Fast names it (`*slug`) so params carry the name. */
+function toElysiaPath(path: string): string {
+  return path.replace(/\/\*[^/]*$/, "/*");
+}
+
+/**
+ * Params come from matchPath, not Elysia, so a catch-all is a decoded string[]
+ * under its name and every param decodes exactly as the Fast server and client do.
+ */
+function paramsFor(pattern: string, context: ElysiaContext): RouteParams | null {
+  return matchPath(pattern, new URL(context.request.url).pathname);
+}
+
+function notFound(): Response {
+  return new Response("Not Found", { status: 404 });
+}
+
 /**
  * Normalises an Elysia context into the loose RouteHandlerContext that
  * file-based handlers destructure (params/query/body + raw request).
  */
-function toHandlerContext(context: ElysiaContext): RouteHandlerContext {
+function toHandlerContext(context: ElysiaContext, params: RouteParams): RouteHandlerContext {
   return {
     ...context,
     request: context.request,
-    params: (context.params ?? {}) as Record<string, string>,
+    params,
     query: (context.query ?? {}) as Record<string, string>,
     body: context.body,
   };
@@ -187,12 +209,16 @@ function toHandlerContext(context: ElysiaContext): RouteHandlerContext {
  * Runs a route guard if present and returns a redirect Response, or null when
  * the request may proceed.
  */
-async function runGuard(route: RouteConfig, context: ElysiaContext): Promise<Response | null> {
+async function runGuard(
+  route: RouteConfig,
+  context: ElysiaContext,
+  params: RouteParams,
+): Promise<Response | null> {
   if (!route.guard) return null;
   const guardCtx = {
     pathname: context.request.url ? new URL(context.request.url).pathname : route.path,
     query: context.query as Record<string, string>,
-    params: context.params as Record<string, string>,
+    params,
     request: context.request,
   };
   // oxlint-disable-next-line typescript/no-explicit-any -- guard generic over route params

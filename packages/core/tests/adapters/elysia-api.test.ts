@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { Elysia } from "elysia";
 
 import { fastElysiaPlugin } from "../../src/adapters/elysia";
+import { matchPath } from "../../src/router/match-path";
 import type { RouteHandler } from "../../src/router/routes";
 
 // oxlint-disable-next-line typescript/no-explicit-any -- test stub page component
@@ -109,5 +110,40 @@ describe("fastElysiaPlugin — non-co-located pages unaffected", () => {
     // No co-located handler => Accept: json is irrelevant; still SSR HTML.
     expect(res.headers.get("Content-Type")).toInclude("text/html");
     expect(await res.text()).toInclude("SSR Output for /about");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-74 Task 2: catch-all and decoded params agree with matchPath
+// ---------------------------------------------------------------------------
+describe("fastElysiaPlugin() - params from matchPath", () => {
+  const echo: RouteHandler["handler"] = async ({ params }) => params;
+  const handlers: RouteHandler[] = [
+    { path: "/posts/*slug", method: "GET", handler: echo, filePath: "" },
+    { path: "/u/:name", method: "GET", handler: echo, filePath: "" },
+  ];
+
+  function app(): Elysia {
+    return new Elysia().use(fastElysiaPlugin([], [], handlers));
+  }
+
+  it("answers a named catch-all with params.slug as a string array", async () => {
+    const res = await app().handle(new Request("http://localhost/posts/a/b"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ slug: ["a", "b"] });
+  });
+
+  it("decodes a named param the way matchPath does", async () => {
+    const res = await app().handle(new Request("http://localhost/u/caf%C3%A9"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(matchPath("/u/:name", "/u/caf%C3%A9"));
+  });
+
+  it("serves a catch-all page route", async () => {
+    const res = await new Elysia()
+      .use(fastElysiaPlugin([{ path: "/docs/*rest", page }]))
+      .handle(new Request("http://localhost/docs/intro", { headers: { Accept: "text/html" } }));
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("/docs/*rest");
   });
 });
