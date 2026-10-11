@@ -101,7 +101,7 @@ its own commits and solution note saying the old number.
 | 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
 | 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
-| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
+| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 |  |
 
 ## Planned, with no folder yet
 
