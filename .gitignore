@@ -11,3 +11,4 @@ test-results
 .fast
 *.db
 /packages/create-fast/starters
+.tsconfig.check.*.json
