@@ -329,6 +329,32 @@ describe("For() — hydration adoption", () => {
     expect(Object.is(document.querySelector('[data-testid="draft-item"]'), before[1])).toBe(true);
   });
 
+  for (const kind of ROW_KINDS.filter((k) => k.keyed)) {
+    it(`${kind.name} — a server row keyed differently from the client item is rebuilt`, async () => {
+      const { clicks } = await hydratePage(kind, drafts("a", "b"), drafts("b"));
+      expect(titles()).toEqual(expected(kind, drafts("b")));
+      clickEveryItem();
+      expect(clicks).toEqual(expected(kind, drafts("b")));
+      if (kind.name.includes("fragment")) {
+        expect(texts("detail")).toEqual(["B detail"]);
+      }
+    });
+  }
+
+  it("markup without boundaries — an update before the rebuild keeps whole fragment rows", async () => {
+    const kind = ROW_KINDS.find((k) => k.name === "keyed fragment rows") as RowKind;
+    _setSSR(true);
+    const html = await renderToString(() => Page(state(drafts("a", "b")), kind, []));
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${html.replace(/<!--r:[^>]*-->/g, "")}</div>`;
+    const items = state(drafts("a", "b"));
+    hydrateApp(() => Page(items, kind, []));
+    items.value = drafts("a", "b", "c");
+    await flush();
+    expect(titles()).toEqual(["A", "B", "C"]);
+    expect(texts("detail")).toEqual(["A detail", "B detail", "C detail"]);
+  });
+
   it("a region detached before the microtask gets no client-only rows", async () => {
     const kind = ROW_KINDS[0] as RowKind;
     _setSSR(true);
@@ -573,7 +599,7 @@ describe("For() — hydration and what follows the list", () => {
 
   it("markup without row boundaries — rows rebuild and ids after the list still match", async () => {
     // Cached HTML from before boundaries existed.
-    const html = (await serverHtml(DeepPage, rows("a", "b", "c"))).replace(/<!--r:[\d.]+-->/g, "");
+    const html = (await serverHtml(DeepPage, rows("a", "b", "c"))).replace(/<!--r:[^>]*-->/g, "");
     const { log } = await hydrateRows(DeepPage, html, rows("a", "b", "c"));
     expect(texts("row")).toEqual(["a", "b", "c"]);
     click("last");

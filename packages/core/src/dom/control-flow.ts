@@ -266,7 +266,7 @@ export interface ForProps<T> {
 
 // Normalise an item key to a string so server-adopted keys compare equal to
 // client-derived ones. The compiler wraps reactive keys (key={item.id}) in
-// compute(), so a raw key may be a reactive value — unwrap it before
+// compute(), so a raw key may be a reactive value: unwrap it before
 // stringifying.
 function nodeKeyString(raw: unknown, fallbackIndex: number): string {
   const resolved = isReactive(raw) ? (raw as Reactive<unknown>).value : raw;
@@ -278,23 +278,36 @@ function nodeKeyString(raw: unknown, fallbackIndex: number): string {
 //
 // SSR writes <!--r:E.S.C--> before each row and once more after the last, where
 // E, S and C are the event, reactive-text and control-flow id counters at that
-// point. Hydration needs both halves: the boundaries say where each row starts
-// (a row may be several nodes, a fragment, a <Show>, a nested <For>), and the
-// counters let it skip a server row the client has no item for without
-// shifting the ids of everything rendered after the list.
+// point; a keyed row adds its key, <!--r:E.S.C:key-->. Hydration needs all
+// three: the boundaries say where each row starts (a row may be several nodes,
+// a fragment, a <Show>, a nested <For>), the counters let it skip a server row
+// the client has no item for without shifting the ids of everything rendered
+// after the list, and the key tells it whether a row shows the client's item.
 // ---------------------------------------------------------------------------
 
 const ROW_PREFIX = "r:";
 
-function rowBoundaryHtml(): string {
-  return `<!--${ROW_PREFIX}${_getIdCounters().join(".")}-->`;
+function rowBoundaryHtml(counters: IdCounters, key: string | null): string {
+  // encodeURIComponent leaves "-" alone, and "--" may not appear in a comment.
+  const encoded = key === null ? "" : `:${encodeURIComponent(key).replace(/-/g, "%2D")}`;
+  return `<!--${ROW_PREFIX}${counters.join(".")}${encoded}-->`;
 }
 
-function parseRowBoundary(value: string): IdCounters | null {
+function parseRowBoundary(value: string): Omit<ServerRow, "boundary"> | null {
   if (!value.startsWith(ROW_PREFIX)) return null;
-  const parts = value.slice(ROW_PREFIX.length).split(".").map(Number);
+  const body = value.slice(ROW_PREFIX.length);
+  const keyAt = body.indexOf(":");
+  const parts = (keyAt === -1 ? body : body.slice(0, keyAt)).split(".").map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n))) return null;
-  return parts as unknown as IdCounters;
+  let key: string | null = null;
+  if (keyAt !== -1) {
+    try {
+      key = decodeURIComponent(body.slice(keyAt + 1));
+    } catch {
+      return null;
+    }
+  }
+  return { counters: parts as unknown as IdCounters, key };
 }
 
 const CF_OPEN = /^[a-z]+:cf\d+$/;
@@ -303,6 +316,7 @@ const CF_CLOSE = /^\/[a-z]+:cf\d+$/;
 interface ServerRow {
   boundary: Comment;
   counters: IdCounters;
+  key: string | null;
 }
 
 // This <For>'s own boundaries, between its markers. A row whose root is a
@@ -317,8 +331,8 @@ function readServerRows(start: Comment, end: Comment): ServerRow[] {
     if (CF_OPEN.test(value)) depth++;
     else if (CF_CLOSE.test(value)) depth--;
     else if (depth === 0) {
-      const counters = parseRowBoundary(value);
-      if (counters) rows.push({ boundary: node, counters });
+      const row = parseRowBoundary(value);
+      if (row) rows.push({ boundary: node, ...row });
     }
   }
   return rows;
@@ -345,10 +359,13 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     const items = (readValue(each) ?? []) as T[];
     let html = "";
     for (let i = 0; i < items.length; i++) {
-      html += rowBoundaryHtml();
-      html += serializeChild(renderFn(items[i], i));
+      const counters = _getIdCounters();
+      const rendered = renderFn(items[i], i);
+      const rawKey = _getNodeKey(rendered);
+      const key = rawKey === null || rawKey === undefined ? null : nodeKeyString(rawKey, i);
+      html += rowBoundaryHtml(counters, key) + serializeChild(rendered);
     }
-    html += rowBoundaryHtml();
+    html += rowBoundaryHtml(_getIdCounters(), null);
     return wrapCfMarkers("for", id, html) as unknown as Node;
   }
 
@@ -449,7 +466,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   // placeholder carrying the key). Server rows past the client's items are
   // removed, and the counters are set past them so ids after the list match.
   //
-  // A server row whose data-fast-key differs from the client item's key shows
+  // A server row whose boundary key differs from the client item's key shows
   // another item, so it is rebuilt after hydration instead of reused. Matching
   // it to the right server row instead would need the key before renderFn
   // runs, and renderFn is what allocates the row's ids.
@@ -465,7 +482,12 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       // the server did, so ids after the list match; the rows are rebuilt once
       // hydration has bound to the old ones.
       for (let i = 0; i < items.length; i++) renderFn(items[i], i);
-      afterHydration(() => clearBetween(start, end));
+      afterHydration(() => {
+        // An update may have landed first and tracked rows this clears.
+        clearBetween(start, end);
+        rowStarts.clear();
+        startNodes.clear();
+      });
       return;
     }
 
@@ -477,11 +499,9 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
 
     for (let i = 0; i < adoptedCount; i++) {
       // oxlint-disable-next-line typescript/no-non-null-assertion -- i < adoptedCount
-      const { boundary, counters } = serverRows[i]!;
+      const { boundary, counters, key: serverKey } = serverRows[i]!;
       _setIdCounters(counters);
       const key = nodeKeyString(_getNodeKey(renderFn(items[i], i)), i);
-      const root = boundary.nextSibling;
-      const serverKey = root instanceof Element ? root.getAttribute("data-fast-key") : null;
       if (serverKey !== null && serverKey !== key) stale.push(boundary);
       else rowStarts.set(key, boundary);
     }
