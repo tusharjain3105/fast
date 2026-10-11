@@ -16,6 +16,8 @@ export interface GraphNode {
   id: string;
   type: NodeType;
   name?: string;
+  // The id of the component that declared it ("pages/page.tsx#Counter"), when known.
+  component?: string;
   value: unknown;
 }
 
@@ -47,6 +49,7 @@ export interface ReactivityGraph extends DevtoolsHooks {
 interface InternalNode {
   type: NodeType;
   name?: string;
+  component?: string;
   ref: WeakRef<{ peek: () => unknown }>;
 }
 
@@ -116,19 +119,31 @@ export function createReactivityGraph(options: GraphOptions = {}): ReactivityGra
     for (const listener of listeners) listener(diffs);
   }
 
+  // Leaves `component` off entirely when unknown, so a snapshot of an unowned
+  // node serializes exactly as it did before component ids existed.
+  function graphNode(id: string, node: InternalNode, value: unknown): GraphNode {
+    const out: GraphNode = { id, type: node.type, name: node.name, value };
+    if (node.component !== undefined) out.component = node.component;
+    return out;
+  }
+
   function register(node: {
     id: string;
     type: NodeType;
     name?: string;
+    component?: string;
     peek: () => unknown;
   }): void {
     const target = { peek: node.peek };
-    nodes.set(node.id, { type: node.type, name: node.name, ref: new WeakRef(target) });
+    const internal: InternalNode = {
+      type: node.type,
+      name: node.name,
+      component: node.component,
+      ref: new WeakRef(target),
+    };
+    nodes.set(node.id, internal);
     finalizers?.register(target, node.id);
-    pending.push({
-      kind: "add",
-      node: { id: node.id, type: node.type, name: node.name, value: node.peek() },
-    });
+    pending.push({ kind: "add", node: graphNode(node.id, internal, node.peek()) });
     requestFlush();
   }
 
@@ -176,14 +191,14 @@ export function createReactivityGraph(options: GraphOptions = {}): ReactivityGra
     if (!node) return;
     node.name = name;
     // Re-emit as an upsert so live consumers pick up the name.
-    pending.push({ kind: "add", node: { id, type: node.type, name, value: readValue(id) } });
+    pending.push({ kind: "add", node: graphNode(id, node, readValue(id)) });
     requestFlush();
   }
 
   function snapshot(): GraphSnapshot {
     const snapNodes: GraphNode[] = [];
     for (const [id, node] of nodes) {
-      snapNodes.push({ id, type: node.type, name: node.name, value: readValue(id) });
+      snapNodes.push(graphNode(id, node, readValue(id)));
     }
     const snapEdges: GraphEdge[] = [];
     for (const [consumerId, producers] of edges) {

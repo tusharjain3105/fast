@@ -1,3 +1,5 @@
+import { isAbsolute, relative, sep } from "node:path";
+
 import type {
   BinaryExpression,
   BindingIdentifier,
@@ -801,6 +803,9 @@ export interface TransformOptions {
   // component, so the dev client can find mounted instances and decide whether
   // a hot swap is safe. Never enabled for production builds.
   hmr?: boolean;
+  // The app's root directory. Component ids and dev source tags name files
+  // relative to it ("pages/page.tsx#Page"); a file outside it gets no tags.
+  root?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -885,19 +890,49 @@ function topLevelSignalSites(body: any): SignalSite[] {
  * sits inside a branch, a loop or a nested function, so its creation order is
  * input-dependent and position carries no meaning.
  */
-function emitHmrMetadata(program: Program, filename: string, s: MagicString): void {
+function emitHmrMetadata(
+  components: ComponentDeclaration[],
+  moduleId: string,
+  s: MagicString,
+): void {
   const lines: string[] = [];
   const names: string[] = [];
 
-  // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
-  const consider = (name: string | undefined, fn: any): void => {
-    if (name === undefined || !isComponentName(name) || fn?.body === undefined) return;
+  for (const { name, fn } of components) {
     names.push(name);
     const top = topLevelSignalSites(fn.body);
     const all = countAllSignalCalls(fn.body);
     const signature = all === top.length ? top.map((x) => `${x.kind}:${x.name}`).join(",") : null;
-    lines.push(`${name}.__fastId = ${JSON.stringify(`${filename}#${name}`)};`);
+    lines.push(`${name}.__fastId = ${JSON.stringify(`${moduleId}#${name}`)};`);
     lines.push(`${name}.__fastSig = ${signature === null ? "null" : JSON.stringify(signature)};`);
+  }
+
+  if (lines.length === 0) return;
+  // The browser re-imports this module and can only reach what it exports. A
+  // helper component declared beside the page is exactly the one a developer
+  // edits, and without this it is invisible to the swap no matter how it is
+  // tagged. Dev only: the flag is off for a production build.
+  lines.push(`export const __fastComponents = { ${names.join(", ")} };`);
+  s.append(`\n${lines.join("\n")}\n`);
+}
+
+interface ComponentDeclaration {
+  name: string;
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+  fn: any;
+}
+
+// Every top-level declaration, exported or not. A page's helper components
+// are usually module-local, they are what h() actually calls, and they are
+// what a developer edits most; tagging only the exports left the registry
+// empty for exactly those and every edit fell back to a reload.
+function topLevelComponents(program: Program): ComponentDeclaration[] {
+  const found: ComponentDeclaration[] = [];
+
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+  const consider = (name: string | undefined, fn: any): void => {
+    if (name === undefined || !isComponentName(name) || fn?.body === undefined) return;
+    found.push({ name, fn });
   };
 
   // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
@@ -915,10 +950,6 @@ function emitHmrMetadata(program: Program, filename: string, s: MagicString): vo
     }
   };
 
-  // Every top-level declaration, exported or not. A page's helper components
-  // are usually module-local, they are what h() actually calls, and they are
-  // what a developer edits most; tagging only the exports left the registry
-  // empty for exactly those and every edit fell back to a reload.
   for (const node of program.body as unknown as Record<string, unknown>[]) {
     if (node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration") {
       considerDeclaration(node.declaration);
@@ -926,14 +957,124 @@ function emitHmrMetadata(program: Program, filename: string, s: MagicString): vo
       considerDeclaration(node);
     }
   }
+  return found;
+}
 
-  if (lines.length === 0) return;
-  // The browser re-imports this module and can only reach what it exports. A
-  // helper component declared beside the page is exactly the one a developer
-  // edits, and without this it is invisible to the swap no matter how it is
-  // tagged. Dev only: the flag is off for a production build.
-  lines.push(`export const __fastComponents = { ${names.join(", ")} };`);
-  s.append(`\n${lines.join("\n")}\n`);
+// ---------------------------------------------------------------------------
+// PRD-85: dev source tags (dev only)
+// ---------------------------------------------------------------------------
+
+interface ModuleIdentity {
+  moduleId: string;
+  inApp: boolean;
+}
+
+// A file outside the root (a framework or package file) keeps its own name
+// and gets no tags: nothing in the app maps a node back to it.
+function resolveModuleId(filename: string, root: string | undefined): ModuleIdentity {
+  if (root === undefined) return { moduleId: filename, inApp: true };
+  const rel = relative(root, filename);
+  if (rel.startsWith("..") || isAbsolute(rel)) return { moduleId: filename, inApp: false };
+  return { moduleId: rel.split(sep).join("/"), inApp: true };
+}
+
+function lineLocator(source: string): (offset: number) => number {
+  const starts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  return (offset: number): number => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if ((starts[mid] as number) <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return low + 1;
+  };
+}
+
+const FUNCTION_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
+function isHostElement(node: Record<string, unknown>): boolean {
+  const name = (node.openingElement as { name?: { type?: string; name?: string } } | undefined)
+    ?.name;
+  return name?.type === "JSXIdentifier" && /^[a-z]/.test(name.name ?? "");
+}
+
+/**
+ * Adds `data-fast-src="<file>:<line>"` to every host element and
+ * `data-fast-c="<id>"` to each component's root host element.
+ *
+ * A root is a host element the component function itself returns: not nested
+ * in other JSX and not inside a nested function such as a <For> row renderer.
+ * A fragment has no element of its own, so its first host child stands for the
+ * instance. A root that is another component gets no id here, since that
+ * component's own root carries one.
+ */
+function emitSourceTags(
+  program: Program,
+  source: string,
+  moduleId: string,
+  components: ComponentDeclaration[],
+  s: MagicString,
+): void {
+  const lineOf = lineLocator(source);
+  const componentIds = new Map<unknown, string>();
+  for (const { name, fn } of components) componentIds.set(fn, `${moduleId}#${name}`);
+
+  function tag(element: Record<string, unknown>, componentId: string | null): void {
+    const name = (element.openingElement as { name: { end: number } }).name;
+    let attrs = ` data-fast-src="${moduleId}:${lineOf(element.start as number)}"`;
+    if (componentId !== null) attrs += ` data-fast-c="${componentId}"`;
+    s.appendLeft(name.end, attrs);
+  }
+
+  function visitElement(element: Record<string, unknown>, owner: string | null): void {
+    if (isHostElement(element)) tag(element, owner);
+    walk(element.openingElement, null);
+    walk(element.children, null);
+  }
+
+  // `owner` is the component id while walking that component's own body
+  // outside any JSX, and null inside JSX or a nested function.
+  function walk(node: unknown, owner: string | null): void {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, owner);
+      return;
+    }
+    const rec = node as Record<string, unknown>;
+    if (FUNCTION_TYPES.has(rec.type as string)) {
+      walk(rec.params, null);
+      walk(rec.body, componentIds.get(rec) ?? null);
+      return;
+    }
+    if (rec.type === "JSXElement") {
+      visitElement(rec, owner);
+      return;
+    }
+    if (rec.type === "JSXFragment") {
+      const children = (rec.children ?? []) as Record<string, unknown>[];
+      const first = children.find((child) => child.type === "JSXElement");
+      for (const child of children) {
+        if (child === first) visitElement(child, owner);
+        else walk(child, null);
+      }
+      return;
+    }
+    for (const key of Object.keys(rec)) {
+      if (key === "type" || key === "start" || key === "end") continue;
+      walk(rec[key], owner);
+    }
+  }
+
+  walk(program.body, null);
 }
 
 export function transform(
@@ -978,6 +1119,13 @@ export function transform(
   // query(...)` init so the variable name is recorded immediately before the creator
   // runs: `const X = (__fastDevName("X"), creator(...))`. The comma operator guarantees
   // the name is set BEFORE the creator registers its node. Never emitted in production.
+  const { moduleId, inApp } = resolveModuleId(filename, options.root);
+  const components = options.devtools || options.hmr ? topLevelComponents(program) : [];
+  const ownerOf = (offset: number): string | undefined => {
+    const owner = components.find(({ fn }) => fn.start <= offset && offset < fn.end);
+    return owner === undefined ? undefined : `${moduleId}#${owner.name}`;
+  };
+
   if (options.devtools) {
     const REACTIVE_CREATORS = new Set(["state", "store", "compute", "query"]);
     const namingVisitor = new Visitor({
@@ -991,13 +1139,20 @@ export function transform(
           if (!REACTIVE_CREATORS.has(calleeName)) return;
           const varName = (node.id as BindingIdentifier).name;
           const init = node.init as CallExpression;
-          s.prependLeft(init.start as number, `(__fastDevName(${JSON.stringify(varName)}), `);
+          // The owning component's id rides along, so a graph node can say
+          // which component it belongs to.
+          const owner = ownerOf(init.start as number);
+          const args = [varName, ...(owner === undefined ? [] : [owner])]
+            .map((arg) => JSON.stringify(arg))
+            .join(", ");
+          s.prependLeft(init.start as number, `(__fastDevName(${args}), `);
           s.appendRight(init.end as number, ")");
           hasDevNames = true;
         }
       },
     });
     namingVisitor.visit(program);
+    if (inApp) emitSourceTags(program, source, moduleId, components, s);
   }
 
   // Pass 2 — event prop routing (Task 5)
@@ -1203,7 +1358,7 @@ export function transform(
 
   // Dev-only (PRD-46): append component ids and state signatures. Additive by
   // construction, so the emitted code is byte-identical when the flag is off.
-  if (options.hmr) emitHmrMetadata(program, filename, s);
+  if (options.hmr) emitHmrMetadata(components, moduleId, s);
 
   return { code: s.toString(), hasComputeWraps, hasEventRouting };
 }

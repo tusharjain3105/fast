@@ -1,7 +1,7 @@
 import { type RecordedSignal, recordSignal } from "../hmr/registry";
 import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
-import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
+import { getDevtoolsHooks, nextDevId, takePendingDevName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { forEachSnapshot } from "./snapshot";
 
@@ -34,7 +34,7 @@ export function state<T>(initial: T): State<T> {
   getDevtoolsHooks()?.register({
     id: __devId,
     type: "state",
-    name: takePendingName(),
+    ...takePendingDevName(),
     peek: () => _value,
   });
 

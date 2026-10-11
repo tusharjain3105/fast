@@ -11,8 +11,15 @@ export type NodeType = "state" | "store" | "compute" | "query";
 
 export interface DevtoolsHooks {
   // Register a reactive node. `peek` reads the current value without tracking.
-  // `name` is the compiler-injected variable name when available.
-  register(node: { id: string; type: NodeType; name?: string; peek: () => unknown }): void;
+  // `name` is the compiler-injected variable name when available, and
+  // `component` the id of the component that declared it.
+  register(node: {
+    id: string;
+    type: NodeType;
+    name?: string;
+    component?: string;
+    peek: () => unknown;
+  }): void;
   // Record a dependency edge: `consumerId` (a compute/query) depends on `producerId`.
   recordEdge(producerId: string, consumerId: string): void;
   // Drop a consumer's recorded edges before it re-evaluates (deps may change).
@@ -28,23 +35,35 @@ let idCounter = 0;
 // Suppression depth — lets a primitive (e.g. query) create internal signals without
 // registering them as their own graph nodes.
 let suppressDepth = 0;
-// The compiler emits `(__fastDevName("x"), state(0))` in dev so the variable name is
-// set immediately before the creator runs; the creator consumes it during register.
+// The compiler emits `(__fastDevName("x", "<file>#<Component>"), state(0))` in dev so
+// the name is set immediately before the creator runs; the creator consumes it during
+// register.
 let pendingName: string | null = null;
+let pendingComponent: string | null = null;
+
+export interface PendingDevName {
+  name?: string;
+  component?: string;
+}
 
 /**
  * Compiler-injected (dev-only) — record the name of the next reactive node to be
- * created. Public-ish (double-underscore) because the compiler emits calls to it.
+ * created, and the component that declares it. Public-ish (double-underscore)
+ * because the compiler emits calls to it.
  */
-export function __fastDevName(name: string): void {
+export function __fastDevName(name: string, component?: string): void {
   pendingName = name;
+  pendingComponent = component ?? null;
 }
 
-/** Consume the pending compiler-injected name, if any. */
-export function takePendingName(): string | undefined {
-  const name = pendingName ?? undefined;
+/** Consume the pending compiler-injected name and component id, if any. */
+export function takePendingDevName(): PendingDevName {
+  const taken: PendingDevName = {};
+  if (pendingName !== null) taken.name = pendingName;
+  if (pendingComponent !== null) taken.component = pendingComponent;
   pendingName = null;
-  return name;
+  pendingComponent = null;
+  return taken;
 }
 
 /** Install (or, with null, uninstall) the devtools hooks. Called once at dev bootstrap. */
@@ -78,4 +97,5 @@ export function _resetDevtools(): void {
   idCounter = 0;
   suppressDepth = 0;
   pendingName = null;
+  pendingComponent = null;
 }

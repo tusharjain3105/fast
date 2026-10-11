@@ -18,6 +18,7 @@ interface RegisteredNode {
   id: string;
   type: NodeType;
   name?: string;
+  component?: string;
   peek: () => unknown;
 }
 function makeRecorder() {
@@ -211,5 +212,56 @@ describe("reactivity devtools hooks — stability", () => {
     a.value = 10;
     expect(b.value).toBe(11);
     expect(seen).toEqual([11]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-85 Task 1: a named node carries its owning component id
+// ---------------------------------------------------------------------------
+describe("reactivity devtools hooks - component ids", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => {
+    _resetDevtools();
+    _setSSR(true);
+  });
+
+  it("passes the compiler's component id through register()", () => {
+    const r = makeRecorder();
+    _installDevtools(r.hooks);
+
+    __fastDevName("count", "pages/page.tsx#Counter");
+    state(0);
+    __fastDevName("doubled", "pages/page.tsx#Counter");
+    compute(() => 1).value;
+    __fastDevName("theme");
+    state("light");
+
+    expect(r.nodes.find((n) => n.name === "count")?.component).toBe("pages/page.tsx#Counter");
+    expect(r.nodes.find((n) => n.name === "doubled")?.component).toBe("pages/page.tsx#Counter");
+    expect(r.nodes.find((n) => n.name === "theme")?.component).toBeUndefined();
+  });
+
+  it("gives every path node of a store the store's component id", () => {
+    const r = makeRecorder();
+    _installDevtools(r.hooks);
+
+    __fastDevName("user", "pages/page.tsx#Profile");
+    const user = store({ name: "ada", age: 3 });
+    compute(() => `${user.name}${user.age}`).value;
+
+    const paths = r.nodes.filter((n) => n.type === "store");
+    expect(paths.length).toBeGreaterThan(1);
+    for (const node of paths) expect(node.component).toBe("pages/page.tsx#Profile");
+  });
+
+  it("does not leak a component id onto the next unnamed node", () => {
+    const r = makeRecorder();
+    _installDevtools(r.hooks);
+
+    __fastDevName("count", "pages/page.tsx#Counter");
+    state(0);
+    state(1);
+
+    expect(r.nodes.filter((n) => n.component !== undefined)).toHaveLength(1);
   });
 });

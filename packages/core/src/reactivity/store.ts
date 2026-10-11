@@ -1,6 +1,6 @@
 import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
-import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
+import { getDevtoolsHooks, nextDevId, takePendingDevName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { forEachSnapshot } from "./snapshot";
 
@@ -45,7 +45,8 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
   // "store#2:address.city"), matching the store's property-level reactivity.
   const __storeId = getDevtoolsHooks() ? nextDevId("store") : "";
   // Compiler-injected variable name (e.g. "user"); path nodes display as "user.address".
-  const __storeName = getDevtoolsHooks() ? takePendingName() : undefined;
+  const __storeDevName = getDevtoolsHooks() ? takePendingDevName() : {};
+  const __storeName = __storeDevName.name;
   const __registeredPaths = new Set<string>();
   function devNodeId(path: string): string {
     return `${__storeId}:${path}`;
@@ -58,6 +59,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
       id: devNodeId(path),
       type: "store",
       name: __storeName ? `${__storeName}.${path}` : undefined,
+      component: __storeDevName.component,
       peek: () => resolvePath(initial, path),
     });
   }

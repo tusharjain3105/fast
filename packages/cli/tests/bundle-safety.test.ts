@@ -148,6 +148,34 @@ describe("the stubbing mechanism actually ran", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-85: dev source tags never reach a build, client or server. The server
+// bundle is what `fast start` renders with, so its HTML would carry them too.
+// ---------------------------------------------------------------------------
+describe("no dev source tags in build output", () => {
+  const serverSource = walk(join(DIST, "server"), (f) => f.endsWith(".js")).map((f) => ({
+    file: f,
+    code: readFileSync(f, "utf8"),
+  }));
+  // An attribute with a value, as markup (`data-fast-src="x"`) or as a props key
+  // (`"data-fast-src": "x"`). The server bundle carries the compiler's source,
+  // whose template `data-fast-src="${...}` is the code that emits tags, not a tag.
+  const devOnly: { what: string; pattern: RegExp }[] = [
+    { what: "data-fast-src", pattern: /data-fast-src["']?\s*[:=]\s*["'`][^"'`$]/ },
+    { what: "data-fast-c", pattern: /data-fast-c["']?\s*[:=]\s*["'`][^"'`$]/ },
+    { what: "component id strings", pattern: /\.tsx#[A-Za-z_$]/ },
+  ];
+
+  for (const { what, pattern } of devOnly) {
+    it(`contains no ${what}`, () => {
+      const hits = [...clientSource, ...serverSource]
+        .filter(({ code }) => pattern.test(code))
+        .map(({ file }) => file.slice(DIST.length + 1));
+      expect(hits).toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // fast build <path> lays out its output the same wherever it is run from.
 // In this file because every build here writes the same .fast/ directory, and
 // test files run in parallel.

@@ -1,6 +1,6 @@
 import { queueNotification, scheduleSubscriberFlush } from "./batch";
 import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
-import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
+import { getDevtoolsHooks, nextDevId, takePendingDevName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { forEachSnapshot } from "./snapshot";
 
@@ -50,7 +50,7 @@ export function compute<T>(getter: () => T): Computed<T> {
   getDevtoolsHooks()?.register({
     id: __devId,
     type: "compute",
-    name: takePendingName(),
+    ...takePendingDevName(),
     peek: () => _cache,
   });
 

@@ -100,3 +100,39 @@ describe("createReactivityGraph() — cycle detection", () => {
     expect(cycles[0]).toEqual(expect.arrayContaining(["a", "b"]));
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-85 Task 1: graph nodes say which component owns them
+// ---------------------------------------------------------------------------
+describe("createReactivityGraph() - component ids", () => {
+  it("keeps a node's component id in the snapshot and the add diff", () => {
+    const g = syncGraph();
+    const diffs: GraphDiff[] = [];
+    g.subscribe((d) => diffs.push(...d));
+    g.register({
+      id: "state#1",
+      type: "state",
+      name: "count",
+      component: "pages/page.tsx#Counter",
+      peek: () => 0,
+    });
+    g._flush();
+
+    expect(g.snapshot().nodes[0]).toMatchObject({ component: "pages/page.tsx#Counter" });
+    const added = diffs.find((d) => d.kind === "add");
+    expect(added?.kind === "add" ? added.node.component : undefined).toBe("pages/page.tsx#Counter");
+  });
+
+  it("keeps the component id when a node is renamed", () => {
+    const g = syncGraph();
+    g.register({ id: "a", type: "state", component: "m.tsx#A", peek: () => 1 });
+    g.setName("a", "renamed");
+    expect(g.snapshot().nodes[0]).toMatchObject({ name: "renamed", component: "m.tsx#A" });
+  });
+
+  it("omits the field for a node no component owns", () => {
+    const g = syncGraph();
+    g.register({ id: "a", type: "state", peek: () => 1 });
+    expect(g.snapshot().nodes[0]?.component).toBeUndefined();
+  });
+});

@@ -3,7 +3,7 @@ import { withTracking } from "./context";
 import {
   getDevtoolsHooks,
   nextDevId,
-  takePendingName,
+  takePendingDevName,
   withDevtoolsSuppressed,
 } from "./devtools-hooks";
 import { _readBootState, isSSR } from "./env";
@@ -65,7 +65,7 @@ export function query<T>(
   getDevtoolsHooks()?.register({
     id: __devId,
     type: "query",
-    name: takePendingName(),
+    ...takePendingDevName(),
     peek: () => _data.peek(),
   });
 

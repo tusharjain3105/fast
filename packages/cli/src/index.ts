@@ -284,6 +284,7 @@ function ensureSsrPlugin(
   pkgCoreDir: string,
   pkgCompilerDir: string,
   devtoolsEnabled: boolean,
+  projectRoot: string,
 ): Promise<void> {
   _ssrPluginReady ??= (async () => {
     if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] registering");
@@ -319,8 +320,11 @@ function ensureSsrPlugin(
             // side only means the server and the browser compile the
             // same file two different ways, the divergence this
             // onLoad hook exists to prevent.
+            // root too: the dev source tags name files relative to it, and
+            // hydration adopts the server's markup only if both sides agree.
             const { code } = transform(filePathOnly, source, {
               devtools: devtoolsEnabled,
+              root: projectRoot,
             });
             return { contents: code, loader: "tsx" };
           } catch (error) {
@@ -1630,7 +1634,7 @@ ${ERROR_OVERLAY_SCRIPT}`
             // compiler plugin in place first, that cached copy is untransformed
             // and the later render silently reuses it, which diverges the
             // control-flow marker ids and breaks hydration.
-            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled, projectPath);
             const { fromScan } = await import("./route-table");
             return (await fromScan(pagesDir)).routes;
           }
@@ -1999,6 +2003,7 @@ export default undefined;
                       // the build strips the registry, so these would be dead
                       // weight in a production bundle.
                       hmr: true,
+                      root: projectPath,
                     });
                     source = code;
                   } catch {
@@ -2070,6 +2075,7 @@ export default undefined;
                       const { code } = compilerTransform(filePath, source, {
                         devtools: studioCfg.enabled,
                         hmr: true,
+                        root: projectPath,
                       });
                       source = code;
                     } catch {
@@ -2117,7 +2123,7 @@ export default undefined;
               const hasLayout = manifest ? !!manifest.layout : await Bun.file(layoutPath).exists();
 
               if (isDev) {
-                await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+                await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled, projectPath);
               }
 
               // Metadata import (cached)
