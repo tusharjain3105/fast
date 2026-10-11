@@ -7,6 +7,6 @@
       "Step 2: Stop intercepting same-page hash links and scroll to the hash after a page navigation renders",
       "Step 3: Run the core and CLI suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   }
 ]

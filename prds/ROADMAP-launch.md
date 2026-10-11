@@ -31,7 +31,6 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 
 ### Next, in order
 
-0. Right after the benchmark window: PRD-93 (hash links scroll) and PRD-42 task 1 (docs sidebar), from the user's report on `/docs#store`.
 1. Hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
@@ -75,6 +74,14 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 - Runbook findings to log; release tool writes CHANGELOG preamble lines below each entry; stale
   website docs page and `docs/getting-started/index.mdx`.
 - PRDs that still name the removed `apps/blog` and `apps/riffline`.
+- Production browser builds print dev-only warnings: `_isDev()` reads `process.env.NODE_ENV`, which
+  is undefined in the browser and nothing defines it in `fast build` (found in PRD-95's review).
+- `<Show>`/`<Match>` with a single `{() => ...}` child are double-wrapped, and a `<Show>` fallback
+  built with JSX at module level is escaped as text in SSR (found in PRD-95).
+- A flaky test in the root `bun run test`: `hash scroll on a client route > waits for a target that
+  renders after the page mounts` (timer race under load); a fix is in flight.
+- The `_` escape hatch: a route whose URL starts with `_` uses `export const path = "/_x"` from a
+  normal file name; document it in the routing docs with PRD-97.
 - Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide): ISR
   (`handleISRRequest(cacheKey, revalidateSeconds, renderFn)`, apps use `renderMode = "isr"` plus
   `revalidate`), static (`buildStaticPages(routes, { outputDir })`), debounced events receive the
