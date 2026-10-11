@@ -385,3 +385,87 @@ describe("onRender / onBeforeRender — guarded DOM patch", () => {
     expect(called).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-96 Task 1: handlers know their element
+// ---------------------------------------------------------------------------
+describe("registerEvent() — this, the element argument and currentTarget", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("delegated handler — this and the last argument are the element", () => {
+    const btn = document.createElement("button");
+    const seen: { self?: unknown; el?: unknown; event?: unknown } = {};
+    registerEvent(btn, "click", function (this: Element, event: Event, el: Element) {
+      seen.self = this;
+      seen.el = el;
+      seen.event = event;
+    });
+    const container = mount(btn);
+    btn.click();
+    expect(seen.self).toBe(btn);
+    expect(seen.el).toBe(btn);
+    expect(seen.event).toBeInstanceOf(Event);
+    cleanup(container);
+  });
+
+  it("delegated handler — event.currentTarget reads as the element during the call", () => {
+    const outer = document.createElement("div");
+    const inner = document.createElement("span");
+    outer.appendChild(inner);
+    let current: unknown = null;
+    registerEvent(outer, "click", (event: Event) => {
+      current = event.currentTarget;
+    });
+    const container = mount(outer);
+    inner.click();
+    expect(current).toBe(outer);
+    cleanup(container);
+  });
+
+  it("delegated handler — currentTarget is restored for later document listeners", () => {
+    const btn = document.createElement("button");
+    registerEvent(btn, "click", () => {});
+    let later: unknown = null;
+    const listener = (event: Event): void => {
+      later = event.currentTarget;
+    };
+    document.addEventListener("click", listener);
+    const container = mount(btn);
+    btn.click();
+    expect(later).toBe(document);
+    document.removeEventListener("click", listener);
+    cleanup(container);
+  });
+
+  it("non-bubbling direct handler — this and the last argument are the element", () => {
+    const input = document.createElement("input");
+    const seen: { self?: unknown; el?: unknown; current?: unknown } = {};
+    registerEvent(input, "focus", function (this: Element, event: Event, el: Element) {
+      seen.self = this;
+      seen.el = el;
+      seen.current = event.currentTarget;
+    });
+    const container = mount(input);
+    input.dispatchEvent(new FocusEvent("focus"));
+    expect(seen.self).toBe(input);
+    expect(seen.el).toBe(input);
+    expect(seen.current).toBe(input);
+    cleanup(container);
+  });
+
+  it("h() onClick — this and the last argument are the element", () => {
+    const seen: { self?: unknown; el?: unknown } = {};
+    const btn = h("button", {
+      onClick(this: Element, _event: Event, el: Element) {
+        seen.self = this;
+        seen.el = el;
+      },
+    }) as HTMLButtonElement;
+    const container = mount(btn);
+    btn.click();
+    expect(seen.self).toBe(btn);
+    expect(seen.el).toBe(btn);
+    cleanup(container);
+  });
+});

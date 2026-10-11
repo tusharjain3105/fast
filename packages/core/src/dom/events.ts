@@ -47,14 +47,31 @@ export function normalizeEventName(prop: string): string {
 // Task 1: root-level event delegation
 // ---------------------------------------------------------------------------
 
+// A handler is called as a native listener would be: `this` is the element it
+// is declared on. The element is also the last argument, for arrow functions.
+export type ElementEventHandler = (this: Element, event: Event, el: Element) => void;
+
 // Map<eventType, WeakMap<Element, handler>> — the delegation registry.
 // Using a WeakMap per type means element GC happens naturally without
 // requiring explicit cleanup of removed elements.
-const _delegationRegistry = new Map<string, WeakMap<Element, EventListener>>();
+const _delegationRegistry = new Map<string, WeakMap<Element, ElementEventHandler>>();
 
 // The single document listener shared for all delegated events.
 // We register one closure per event type so we can target the right map.
 const _documentListeners = new Map<string, EventListener>();
+
+// The browser reports `document` as currentTarget for a delegated event; for the
+// length of one handler call it reads as the element the handler is on.
+function callDelegated(handler: ElementEventHandler, el: Element, event: Event): void {
+  const own = Object.getOwnPropertyDescriptor(event, "currentTarget");
+  Object.defineProperty(event, "currentTarget", { configurable: true, get: () => el });
+  try {
+    handler.call(el, event, el);
+  } finally {
+    if (own) Object.defineProperty(event, "currentTarget", own);
+    else Reflect.deleteProperty(event, "currentTarget");
+  }
+}
 
 function makeDelegationListener(eventType: string): EventListener {
   return (event: Event) => {
@@ -65,7 +82,7 @@ function makeDelegationListener(eventType: string): EventListener {
       if (target instanceof Element) {
         const handler = map.get(target);
         if (handler) {
-          handler(event);
+          callDelegated(handler, target, event);
           break;
         }
       }
@@ -73,12 +90,12 @@ function makeDelegationListener(eventType: string): EventListener {
   };
 }
 
-export function registerEvent(el: Element, eventType: string, handler: EventListener): void {
+export function registerEvent(el: Element, eventType: string, handler: ElementEventHandler): void {
   if (typeof document === "undefined") return; // SSR — no document
 
   if (NON_BUBBLING_EVENTS.has(eventType)) {
     // Non-bubbling: must attach directly, cannot delegate.
-    el.addEventListener(eventType, handler);
+    el.addEventListener(eventType, (event: Event) => handler.call(el, event, el));
     return;
   }
 

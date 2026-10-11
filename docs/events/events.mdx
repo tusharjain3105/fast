@@ -8,8 +8,21 @@ Ordinary DOM events are written as JSX props and need no import:
 
 ```tsx
 <button onClick={handler}>Save</button>
-<input onInput={(e) => (draft.value = (e.target as HTMLInputElement).value)} />
+<input onInput={(e, el) => (draft.value = el.value)} />
 ```
+
+Every handler, ordinary, synthetic or non-bubbling, knows the element it is written on, in two forms:
+
+```tsx
+<input onInput={(event, el) => (draft.value = el.value)} />
+<input onInput={function (event) { draft.value = this.value; }} />
+```
+
+- `this` is the element, as it is for a native listener. It only works in a `function`, since an arrow function has no `this` of its own.
+- The element is also the last argument, so arrow functions get it too: `(event, el)`, `(value, el)` for `onValueChange` and `onDebouncedChange`, `(entry, el)` for `onVisible`, `onHidden` and `onResize`.
+- `event.currentTarget` is the element while a delegated handler runs, not `document`.
+
+Both are typed per tag: `el` is an `HTMLInputElement` on `<input>`, an `HTMLDivElement` on `<div>`. A handler that takes only the event keeps working unchanged.
 
 Keeping an input and a signal in step needs no handler at all. Write `bind:value` or `bind:checked`; plain `value=` and `checked=` are always one way:
 
@@ -82,7 +95,11 @@ normalizeEventName, LIFECYCLE_EVENTS, NON_BUBBLING_EVENTS, SYNTHETIC_EVENTS
 ```
 
 ```tsx
-<input onDebouncedChange={(e) => (term.value = e.target.value)} />
+<input onDebouncedChange={(value) => (term.value = value)} />
+```
+
+```tsx
+<div className="menu" onClickOutside={(event, el) => (el.hidden = true)}>…</div>
 ```
 
 Two things to know. Handlers are not reactive: the function captured at mount is the one that runs, which is fine because it closes over signals that are themselves reactive. And event handler bodies should use `peek()` rather than `.value` when they read a signal they do not want to depend on, though in a handler this rarely matters since handlers are not tracked scopes.
