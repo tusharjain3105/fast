@@ -35,7 +35,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
-2. PRD-97 `routes/` replaces `pages/`, alone once PRD-93, 95 task 1 and 96 merge; then PRD-88 route types.
+2. PRD-88 route types (PRD-97 `routes/` is done, merged `17e338c`).
 3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
 4. PRD-89 design, for user approval.
 4b. PRD-98 create-fast's auth option uses @fast/auth (after PRD-97).
@@ -81,8 +81,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   built with JSX at module level is escaped as text in SSR (found in PRD-95).
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
   hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
-- The `_` escape hatch: a route whose URL starts with `_` uses `export const path = "/_x"` from a
-  normal file name; document it in the routing docs with PRD-97.
+
 - Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide): ISR
   (`handleISRRequest(cacheKey, revalidateSeconds, renderFn)`, apps use `renderMode = "isr"` plus
   `revalidate`), static (`buildStaticPages(routes, { outputDir })`), debounced events receive the
