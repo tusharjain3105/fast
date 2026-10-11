@@ -56,6 +56,8 @@ export interface StudioContext {
   mountPath?: string;
   // Shown in the top bar; the project's package.json name.
   appName?: string;
+  /** The app-relative routes directory, for labels in the UI. Defaults to "routes". */
+  routesDir?: string;
   // Route Explorer data source (PRD-28 task 2).
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
   // Request traces — snapshot, by id, and live stream (PRD-81).
@@ -129,7 +131,7 @@ export function createStudioHandler(
 
     // Shell: GET on the mount root (with or without a trailing slash).
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
-      return new Response(renderShell(mountPath, ctx.appName ?? "app"), {
+      return new Response(renderShell(mountPath, ctx.appName ?? "app", ctx.routesDir ?? "routes"), {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     }
@@ -382,7 +384,7 @@ const STUDIO_IMPORT_MAP = {
  * resolves `@fast/core*` to the dev server's source endpoints, and the entry module is
  * compiled on demand at `{mount}/_client/app.tsx`.
  */
-function renderShell(mountPath: string, appName: string): string {
+function renderShell(mountPath: string, appName: string, routesDir: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -397,7 +399,7 @@ function renderShell(mountPath: string, appName: string): string {
   <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
 <body>
-  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}"></div>
+  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}" data-routes-dir="${escapeAttr(routesDir)}"></div>
   <script type="module" src="${mountPath}/_client/app.tsx"></script>
 </body>
 </html>`;

@@ -256,7 +256,11 @@ function shapeOf(routePath: string): string {
  * Parses every route file under `dir` once, then keeps the result current one
  * changed path at a time. Nothing here imports a route module.
  */
-export function createRouteIndex(dir: string): RouteIndex {
+/**
+ * `label` is how messages name the directory: the app-relative routesDir
+ * ("src/routes"), defaulting to the directory's own name.
+ */
+export function createRouteIndex(dir: string, label: string = basename(dir)): RouteIndex {
   const byFile = new Map<string, RouteFileInfo>();
   // Kept per file so fixing the file clears its error, and one broken file
   // fails the whole table rather than silently dropping its route.
@@ -269,8 +273,8 @@ export function createRouteIndex(dir: string): RouteIndex {
       broken.set(
         filePath,
         new RouteTableError(
-          `${filePath} is under ${basename(dir)}/, so it is a route, but its .server. suffix marks it as ` +
-            `a server-only module that the client build stubs. Move it out of ${basename(dir)}/, or drop the suffix.`,
+          `${filePath} is under ${label}/, so it is a route, but its .server. suffix marks it as ` +
+            `a server-only module that the client build stubs. Move it out of ${label}/, or drop the suffix.`,
         ),
       );
       return;
@@ -423,14 +427,18 @@ export function createRouteIndex(dir: string): RouteIndex {
 }
 
 /** The route table for `dir`, built by parsing. Async for its existing callers. */
-export async function scanRoutes(dir: string): Promise<ScannedRouteEntry[]> {
-  return createRouteIndex(dir).entries();
+export async function scanRoutes(dir: string, label?: string): Promise<ScannedRouteEntry[]> {
+  return createRouteIndex(dir, label).entries();
 }
 
 const LEGACY_ALIASES = new Set(["page", "route"]);
 
 /** For a file still named page or route: the URL it now serves and the rename that restores the old one. */
-export function legacyAliasHint(info: RouteFileInfo, dir: string): string | null {
+export function legacyAliasHint(
+  info: RouteFileInfo,
+  dir: string,
+  label: string = basename(dir),
+): string | null {
   if (info.exports.names.includes("path")) return null;
   const rel = relative(dir, info.filePath).split(sep).join("/");
   const name = rel.slice(rel.lastIndexOf("/") + 1);
@@ -439,7 +447,7 @@ export function legacyAliasHint(info: RouteFileInfo, dir: string): string | null
   const parent = info.routePath.slice(0, info.routePath.length - stem.length - 1) || "/";
   const extension = name.slice(stem.length);
   return (
-    `[routes] ${basename(dir)}/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
+    `[routes] ${label}/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
     `since PRD-74. Rename it to index${extension} to serve ${parent}.`
   );
 }

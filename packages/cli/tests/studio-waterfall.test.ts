@@ -86,6 +86,13 @@ describe("waterfall() — layout", () => {
       "compile _layout.tsx",
     );
     expect(spanName(span({ id: 1, kind: "load", name: "module queries" }))).toBe("module queries");
+    // A configured routesDir is the prefix stripped, not a literal routes/.
+    expect(spanName(span({ id: 1, kind: "compile", name: "src/app/_layout.tsx" }), "src/app")).toBe(
+      "compile _layout.tsx",
+    );
+    expect(spanName(span({ id: 1, kind: "compile", name: "routes/_layout.tsx" }), "src/app")).toBe(
+      "compile routes/_layout.tsx",
+    );
   });
 
   it("marks five ticks across the trace", () => {

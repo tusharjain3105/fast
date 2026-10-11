@@ -676,7 +676,7 @@ export default function Page() {
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
-    const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
+    const { loadFastConfig, pagesIgnoredHint, resolveRoutesDir } = await import("./routes-dir");
     let fastConfig: Record<string, unknown> | undefined;
     try {
       fastConfig = await loadFastConfig(projectPath);
@@ -697,6 +697,8 @@ export default function Page() {
     const coreSrcDir = join(pkgCoreDir, "src");
 
     if (isDev) {
+      const hint = pagesIgnoredHint(projectPath, fastConfig?.routesDir);
+      if (hint !== null) console.log(kleur.yellow(hint));
       console.log(kleur.green(`🚀 Starting Fast development server in ${routesDir}...`));
     } else {
       console.log(kleur.green(`🚀 Starting Fast production server in ${projectPath}...`));
@@ -734,7 +736,7 @@ export default function Page() {
     const aliasHintsSeen = new Set<string>();
     // Dev parses the routes directory once and then re-reads one changed file at a time. A
     // conflict or a parse error at boot stops the server naming the files.
-    const routeIndex = isDev ? createRouteIndex(routesDir) : null;
+    const routeIndex = isDev ? createRouteIndex(routesDir, routesName) : null;
     if (routeIndex !== null) {
       try {
         routeIndex.entries();
@@ -743,8 +745,12 @@ export default function Page() {
         process.exit(1);
       }
       writeRouteMap(projectPath, routeIndex.files());
-      noteLegacyAliases(routeIndex.files(), routesDir, aliasHintsSeen, (line) =>
-        console.log(kleur.yellow(line)),
+      noteLegacyAliases(
+        routeIndex.files(),
+        routesDir,
+        aliasHintsSeen,
+        (line) => console.log(kleur.yellow(line)),
+        routesName,
       );
     }
     let devGeneration = 0;
@@ -1042,6 +1048,7 @@ ${ERROR_OVERLAY_SCRIPT}`
       })(),
       enabled: studioCfg.enabled,
       mountPath: studioCfg.mountPath,
+      routesDir: routesName,
       traceBuffer: traceBuffer ?? undefined,
       dbProvider: studioCfg.enabled ? studioDbProvider : undefined,
       serveClientAsset: studioCfg.enabled ? serveStudioClientAsset : undefined,
@@ -2838,8 +2845,12 @@ ${prodCssLinks}    <style>
             routeIndex?.update(join(routesDir, filename));
             if (routeIndex !== null) {
               writeRouteMap(projectPath, routeIndex.files());
-              noteLegacyAliases(routeIndex.files(), routesDir, aliasHintsSeen, (line) =>
-                console.log(kleur.yellow(line)),
+              noteLegacyAliases(
+                routeIndex.files(),
+                routesDir,
+                aliasHintsSeen,
+                (line) => console.log(kleur.yellow(line)),
+                routesName,
               );
             }
             try {
@@ -2876,9 +2887,18 @@ ${prodCssLinks}    <style>
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
-    let routesDir: string;
+    // As in dev: a fast.config.ts that fails to load is a warning and the
+    // defaults apply. Only an invalid routesDir stops the build.
+    let fastConfig: Record<string, unknown> | undefined;
     try {
-      routesDir = resolveRoutesDir(projectPath, (await loadFastConfig(projectPath))?.routesDir).dir;
+      fastConfig = await loadFastConfig(projectPath);
+    } catch (e) {
+      console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
+    }
+    let routesDir: string;
+    let routesName: string;
+    try {
+      ({ dir: routesDir, name: routesName } = resolveRoutesDir(projectPath, fastConfig?.routesDir));
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -2889,10 +2909,10 @@ ${prodCssLinks}    <style>
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
 
     // Discover routes
-    const scannedRoutes = await scanRoutes(routesDir);
+    const scannedRoutes = await scanRoutes(routesDir, routesName);
     const { createRouteIndex } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
-    writeRouteMap(projectPath, createRouteIndex(routesDir).files());
+    writeRouteMap(projectPath, createRouteIndex(routesDir, routesName).files());
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({ path: entry.path, filePath: entry.filePath, loader: entry.hasLoader }));
@@ -2948,7 +2968,7 @@ if (root) {
     // is why API routes have never appeared in a manifest, and why they 404 in
     // production.
     const { fromScan, manifestFor, missingFromManifest } = await import("./route-table");
-    const routeTable = await fromScan(routesDir);
+    const routeTable = await fromScan(routesDir, routesName);
     const routeManifest = manifestFor(routeTable, projectPath);
 
     // A manifest that quietly drops routes produces a server which 404s them

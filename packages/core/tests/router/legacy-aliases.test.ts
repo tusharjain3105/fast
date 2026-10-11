@@ -47,6 +47,13 @@ describe("legacyAliasHint() - the one-line dev hint", () => {
     expect(hint).toContain("serve /blog");
   });
 
+  it("names the configured routes directory relative to the app", () => {
+    rmSync(DIR, { recursive: true, force: true });
+    write("blog/page.tsx", PAGE);
+    const [file] = createRouteIndex(DIR).files();
+    expect(legacyAliasHint(file, DIR, "src/app")).toContain("src/app/blog/page.tsx");
+  });
+
   it("says nothing for index, any other name, or a file with a path override", () => {
     rmSync(DIR, { recursive: true, force: true });
     write("index.tsx", PAGE);

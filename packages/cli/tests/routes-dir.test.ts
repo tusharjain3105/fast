@@ -11,7 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { PAGES_ONLY_MESSAGE, resolveRoutesDir } from "../src/routes-dir";
+import {
+  PAGES_IGNORED_HINT,
+  PAGES_ONLY_MESSAGE,
+  pagesIgnoredHint,
+  resolveRoutesDir,
+} from "../src/routes-dir";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
 const CLI = join(REPO, "packages", "cli", "src", "index.ts");
@@ -94,6 +99,16 @@ describe("resolveRoutesDir() - which directory holds the routes", () => {
     expect(resolveRoutesDir(path, undefined).name).toBe("routes");
   });
 
+  it("pages/ beside routes/ - hints that pages/ is ignored, only for the default", () => {
+    const both = project("hint-both", ["pages", "routes"]);
+    expect(pagesIgnoredHint(both, undefined)).toBe(PAGES_IGNORED_HINT);
+    expect(PAGES_IGNORED_HINT).toBe(
+      "pages/ is ignored; Fast reads routes/ (set routesDir to change it)",
+    );
+    expect(pagesIgnoredHint(both, "routes")).toBeNull();
+    expect(pagesIgnoredHint(project("hint-routes", ["routes"]), undefined)).toBeNull();
+  });
+
   it("refuses a routesDir that is not a directory inside the app", () => {
     const path = project("bad", []);
     expect(() => resolveRoutesDir(path, "")).toThrow("non-empty string");
@@ -138,6 +153,57 @@ describe("fast dev, build and start - the route directory", () => {
     expect(result.code, result.output).toBe(0);
     expect(existsSync(join(app, ".fast", "dist", "client", "pages", "index.js"))).toBe(true);
   }, 90_000);
+
+  it("build with a fast.config.ts that throws - warns and builds from routes/", () => {
+    const app = makeApp(root, "broken-config-app", {
+      "routes/index.tsx": PAGE,
+      "fast.config.ts": 'throw new Error("config exploded");\nexport default {};\n',
+    });
+    const result = runCli(["build"], app);
+    expect(result.code, result.output).toBe(0);
+    expect(result.output).toContain("Failed to load fast.config.ts");
+    expect(result.output).toContain("config exploded");
+    expect(existsSync(join(app, ".fast", "dist", "client", "routes", "index.js"))).toBe(true);
+  }, 90_000);
+
+  it("build with an invalid routesDir - stops before building", () => {
+    const app = makeApp(root, "bad-routes-dir-app", {
+      "routes/index.tsx": PAGE,
+      "fast.config.ts": 'export default { routesDir: "../outside" };\n',
+    });
+    const result = runCli(["build"], app);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("inside the app");
+    expect(existsSync(join(app, ".fast"))).toBe(false);
+  }, 90_000);
+
+  it("dev with pages/ beside routes/ - prints the ignored hint once at startup", async () => {
+    const app = makeApp(root, "both-dirs-app", {
+      "routes/index.tsx": PAGE,
+      "pages/index.tsx": PAGE,
+    });
+    const child = Bun.spawn(["bun", CLI, "dev", "--port", "39798"], {
+      cwd: app,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let output = "";
+    try {
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      const deadline = Date.now() + 30_000;
+      while (!output.includes("Starting Fast") && Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        output += decoder.decode(value);
+      }
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+    expect(output).toContain("Starting Fast");
+    expect(output.split(PAGES_IGNORED_HINT).length - 1).toBe(1);
+  }, 60_000);
 
   for (const command of ["dev", "build", "start"]) {
     it(`${command} on a pages/-only app - stops with the fix before serving or building`, () => {

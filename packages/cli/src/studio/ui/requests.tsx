@@ -16,6 +16,7 @@ import {
   type Trace,
   traceLabel,
   traces,
+  routesDir,
   view,
   viewHref,
 } from "./shared";
@@ -162,7 +163,7 @@ function subtitleFor(trace: Trace): string {
 }
 
 function Waterfall({ trace }: { trace: Trace }): Node {
-  const rows = waterfall(trace);
+  const rows = waterfall(trace, routesDir);
   const boundary =
     trace.kind === "page" && typeof trace.attrs.htmlBytes === "number"
       ? `HTML, ${bytes(trace.attrs.htmlBytes)}, and ${bytes(Number(trace.attrs.hydrationStateBytes ?? 0))} of hydration state sent to the browser.`

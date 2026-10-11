@@ -137,6 +137,17 @@ describe("ambiguous filenames", () => {
     expect(error!.message).toContain("explore.server.ts");
   });
 
+  it("names the configured routes directory relative to the app", async () => {
+    fixture();
+    write("explore.server.ts", `export const GET = () => 1;`);
+    const error = await scanRoutes(DIR, "src/routes").then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(error?.message).toContain("is under src/routes/");
+    expect(error?.message).toContain("Move it out of src/routes/");
+  });
+
   it("rejects .server.tsx as well", async () => {
     fixture();
     write("explore.server.tsx", PAGE);

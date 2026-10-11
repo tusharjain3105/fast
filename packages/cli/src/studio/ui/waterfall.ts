@@ -27,11 +27,13 @@ const FILL: Record<TraceSpan["kind"], string> = {
   error: "fill-err",
 };
 
-export function spanName(span: TraceSpan): string {
+/** `routesDir` is the app-relative routes directory, as the Studio shell reports it. */
+export function spanName(span: TraceSpan, routesDir = "routes"): string {
   if (span.kind === "sql" && typeof span.attrs.sql === "string") return span.attrs.sql;
   if (span.kind === "render") return "SSR render";
-  // Every page file is under routes/ (unless routesDir moves it), so the prefix only costs width.
-  const file = span.name.replace(/^routes\//, "");
+  // Every page file is under the routes directory, so the prefix only costs width.
+  const prefix = `${routesDir}/`;
+  const file = span.name.startsWith(prefix) ? span.name.slice(prefix.length) : span.name;
   if (span.kind === "load" && span.name !== "module queries") return `load ${file}`;
   if (span.kind === "compile") return `compile ${file}`;
   return span.name;
@@ -49,7 +51,7 @@ function spanNote(span: TraceSpan): string {
   return parts.join(" · ");
 }
 
-export function waterfall(trace: Trace): WaterfallRow[] {
+export function waterfall(trace: Trace, routesDir = "routes"): WaterfallRow[] {
   const total = Math.max(trace.durationMs, 0.001);
   const children = new Map<number | null, TraceSpan[]>();
   for (const s of trace.spans) {
@@ -65,7 +67,7 @@ export function waterfall(trace: Trace): WaterfallRow[] {
       const width = Math.max(0.4, Math.min(100 - left, (s.durationMs / total) * 100));
       rows.push({
         key: String(s.id),
-        name: spanName(s),
+        name: spanName(s, routesDir),
         depth,
         indent: `${depth * 14}px`,
         barStyle: `left: ${left}%; width: ${width}%`,

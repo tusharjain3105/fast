@@ -24,7 +24,13 @@
 - A configured `routesDir` must be a non-empty string naming a directory inside the app; anything
   else stops the command. A configured directory that does not exist is not an error, as an app
   with no `routes/` was not before.
-- `pages/` beside `routes/` is not an error: `routes/` is read and `pages/` ignored.
+- `pages/` beside `routes/` is not an error: `routes/` is read and `pages/` ignored. On the
+  default, `fast dev` prints one yellow line at startup: "pages/ is ignored; Fast reads routes/
+  (set routesDir to change it)".
+- A `fast.config.ts` that fails to load is a warning in dev, start and build, and the defaults
+  apply; only an invalid `routesDir` exits 1.
+- Scanner errors, the legacy-alias hint and Studio's waterfall name the configured `routesDir`
+  relative to the app (`src/routes/`), not the directory's basename.
 - The `/__` reservation is documented, not enforced by the scanner.
 - Task 1's commit also moved the fixtures and templates the CLI now refuses (e2e fixture, rpc-app
   fixture, create-fast templates), so the pre-commit suite stayed green; task 2 moved the rest.
