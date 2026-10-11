@@ -46,4 +46,40 @@ describe("transform() — <ErrorBoundary> thunking", () => {
     const { code } = transform("test.tsx", src);
     expect(code).toContain("{() => <><span>{compute(() => count.value)}</span></>}");
   });
+
+  it("wraps a fragment fallback in a thunk", () => {
+    const src = `function P() { return <ErrorBoundary fallback={<><p>a</p><p>b</p></>}><Risky /></ErrorBoundary>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("fallback={() => (<><p>a</p><p>b</p></>)}");
+  });
+
+  it("leaves an identifier fallback as is, since it may already be (err) => Node", () => {
+    const src = `function P() { return <ErrorBoundary fallback={renderErr}><Risky /></ErrorBoundary>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("fallback={renderErr}");
+  });
+
+  it("leaves a call fallback as is, since it may return (err) => Node", () => {
+    const src = `function P() { return <ErrorBoundary fallback={mk("x")}><Risky /></ErrorBoundary>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain('fallback={mk("x")}');
+  });
+
+  it("does not double-wrap a function child", () => {
+    const src = `function P() { return <ErrorBoundary fallback={<p>f</p>}>{() => <A />}</ErrorBoundary>; }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).toContain("fallback={() => (<p>f</p>)}>{() => <A />}</ErrorBoundary>");
+  });
+
+  it("does not double-wrap a function child set on its own lines", () => {
+    const src = `function P() {
+      return (
+        <ErrorBoundary fallback={<p>f</p>}>
+          {function () { return <A />; }}
+        </ErrorBoundary>
+      );
+    }`;
+    const { code } = transform("test.tsx", src);
+    expect(code).not.toContain("{() => <>");
+  });
 });

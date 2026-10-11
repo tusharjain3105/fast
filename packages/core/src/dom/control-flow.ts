@@ -1,6 +1,7 @@
 import {
   _getHydrationRoot,
   _getIdCounters,
+  _isDev,
   _nextControlFlowId,
   _setIdCounters,
   _ssrStringMode,
@@ -320,8 +321,9 @@ function parseRowBoundary(value: string): Omit<ServerRow, "boundary"> | null {
   return { counters: parts as unknown as IdCounters, key };
 }
 
-const CF_OPEN = /^[a-z]+:cf\d+$/;
-const CF_CLOSE = /^\/[a-z]+:cf\d+$/;
+// An <ErrorBoundary> marker carries a suffix (its outcome and id counters).
+const CF_OPEN = /^[a-z]+:cf\d+(?::[a-z0-9.:]*)?$/;
+const CF_CLOSE = /^\/[a-z]+:cf\d+(?::[a-z0-9.:]*)?$/;
 
 interface ServerRow {
   boundary: Comment;
@@ -699,11 +701,18 @@ export function Switch({ children }: SwitchProps): Node {
 
 // ---------------------------------------------------------------------------
 // Task 4 — <ErrorBoundary fallback={(err) => <El/>}>
+//
+// SSR writes <!--eb:cfN-->…<!--/eb:cfN:E.S.C--> around the boundary, where
+// E.S.C are the id counters after it. A boundary that fell back on the server
+// opens with <!--eb:cfN:err:E.S.C-->, the counters before its fallback ran.
+// Hydration follows the server's result rather than re-deciding it: the client
+// may throw where the server did not, or the reverse, and either way the ids
+// after the boundary must still be numbered as the server numbered them.
 // ---------------------------------------------------------------------------
 
 export interface ErrorBoundaryProps {
-  // The compiler wraps an element fallback in a thunk and leaves (err) => ...
-  // as written; an eager Node is for direct callers.
+  // The compiler wraps an element fallback in a thunk and leaves (err) => ...,
+  // identifiers and calls as written; an eager Node is for direct callers.
   fallback: Node | ((err: Error) => Node);
   // The compiler wraps JSX children in a thunk so ErrorBoundary can catch
   // synchronous render errors inside a try/catch. Eager children have already
@@ -711,22 +720,128 @@ export interface ErrorBoundaryProps {
   children?: Node | (() => Node);
 }
 
+const BOUNDARY_TYPE = "eb";
+
+interface BoundaryMarkers extends CfAnchors {
+  // Counters before the server's fallback ran, or null when it rendered children.
+  fallbackCounters: IdCounters | null;
+  endCounters: IdCounters;
+}
+
 function renderFallback(fallback: ErrorBoundaryProps["fallback"], err: unknown): Node {
   if (typeof fallback !== "function") return fallback;
   return fallback(err instanceof Error ? err : new Error(String(err)));
 }
 
-export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node {
-  if (_ssrStringMode) {
-    try {
-      const res = typeof children === "function" ? children() : children;
-      if (res instanceof SafeHtml) return res as unknown as Node;
-      return new SafeHtml(String(res ?? "")) as unknown as Node;
-    } catch (err) {
-      const res = renderFallback(fallback, err);
-      if (res instanceof SafeHtml) return res as unknown as Node;
-      return new SafeHtml(String(res ?? "")) as unknown as Node;
+function buildChildren(children: ErrorBoundaryProps["children"]): Node {
+  if (typeof children === "function") return children();
+  return children ?? document.createDocumentFragment();
+}
+
+function serializeBoundaryContent(res: unknown): string {
+  return res instanceof SafeHtml ? res.html : String(res ?? "");
+}
+
+function parseCounters(text: string): IdCounters | null {
+  const parts = text.split(".").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n))) return null;
+  return parts as unknown as IdCounters;
+}
+
+function findBoundaryMarkers(id: string): BoundaryMarkers | null {
+  if (typeof document === "undefined") return null;
+  const root = _getHydrationRoot() ?? document.getElementById("root") ?? document.body;
+  if (!root) return null;
+
+  const open = `${BOUNDARY_TYPE}:${id}`;
+  const failedOpen = `${open}:err:`;
+  const close = `/${BOUNDARY_TYPE}:${id}:`;
+  const walker = (root.ownerDocument ?? document).createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+
+  let start: Comment | null = null;
+  let fallbackCounters: IdCounters | null = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.nodeValue ?? "";
+    if (!start && (value === open || value.startsWith(failedOpen))) {
+      start = node as Comment;
+      if (value !== open) fallbackCounters = parseCounters(value.slice(failedOpen.length));
+    } else if (start && value.startsWith(close)) {
+      const endCounters = parseCounters(value.slice(close.length));
+      if (!endCounters) return null;
+      return { start, end: node as Comment, fallbackCounters, endCounters };
     }
+  }
+  return null;
+}
+
+// Hydrate over the server's result. Nodes built here are discarded: running a
+// branch only collects its ids, which bind to the server's DOM.
+function hydrateBoundary(
+  markers: BoundaryMarkers,
+  fallback: ErrorBoundaryProps["fallback"],
+  children: ErrorBoundaryProps["children"],
+): void {
+  const { start, end, fallbackCounters, endCounters } = markers;
+
+  if (fallbackCounters) {
+    _setIdCounters(fallbackCounters);
+    // The server's error never reaches the client, only what its fallback rendered.
+    renderFallback(fallback, new Error("ErrorBoundary: the server rendered the fallback"));
+    _setIdCounters(endCounters);
+    return;
+  }
+
+  let threw = false;
+  let clientError: unknown = null;
+  try {
+    buildChildren(children);
+  } catch (err) {
+    threw = true;
+    clientError = err;
+  }
+  _setIdCounters(endCounters);
+  if (!threw) return;
+
+  if (_isDev()) {
+    console.warn(
+      "[fast] hydration mismatch: ErrorBoundary children threw on the client but not on the server; showing the fallback",
+      clientError,
+    );
+  }
+  // h() builds no real DOM while hydrating, so the swap waits until it ends.
+  queueMicrotask(() => {
+    if (!start.isConnected) return;
+    for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
+      fireUnmount(node);
+    }
+    clearBetween(start, end);
+    const content = renderFallback(fallback, clientError);
+    const roots = content instanceof DocumentFragment ? Array.from(content.childNodes) : [content];
+    insertBefore(end, content);
+    for (const node of roots) fireMount(node);
+  });
+}
+
+export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node {
+  const id = _nextControlFlowId();
+
+  if (_ssrStringMode) {
+    let open = `${BOUNDARY_TYPE}:${id}`;
+    let html: string;
+    try {
+      html = serializeBoundaryContent(typeof children === "function" ? children() : children);
+    } catch (err) {
+      open += `:err:${_getIdCounters().join(".")}`;
+      html = serializeBoundaryContent(renderFallback(fallback, err));
+    }
+    const close = `/${BOUNDARY_TYPE}:${id}:${_getIdCounters().join(".")}`;
+    return new SafeHtml(`<!--${open}-->${html}<!--${close}-->`) as unknown as Node;
+  }
+
+  const markers = isHydrating ? findBoundaryMarkers(id) : null;
+  if (markers) {
+    hydrateBoundary(markers, fallback, children);
+    return document.createDocumentFragment();
   }
 
   const anchor = document.createComment("error-boundary");
@@ -735,8 +850,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
 
   let content: Node;
   try {
-    content =
-      typeof children === "function" ? children() : (children ?? document.createDocumentFragment());
+    content = buildChildren(children);
   } catch (err) {
     content = renderFallback(fallback, err);
   }

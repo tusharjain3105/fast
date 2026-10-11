@@ -32,6 +32,7 @@ import {
 import {
   _getEventHandlerMap,
   _getHydrationRegistry,
+  _isDev as isDev,
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
@@ -50,18 +51,6 @@ function stringify(val: unknown): string {
 // Used to remove individual style properties via CSSStyleDeclaration.setProperty().
 function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
-}
-
-// Hydration-mismatch warnings are development-only. Defaults to dev (warn) when
-// the environment can't be determined — safe in the browser where `process` is
-// usually absent.
-function isDev(): boolean {
-  try {
-    // oxlint-disable-next-line typescript/no-explicit-any -- optional process global in the browser
-    return (globalThis as any).process?.env?.NODE_ENV !== "production";
-  } catch {
-    return true;
-  }
 }
 
 // Returns the concatenated text currently between two marker comment nodes.
