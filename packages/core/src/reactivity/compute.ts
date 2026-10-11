@@ -41,8 +41,12 @@ export function compute<T>(getter: () => T): Computed<T> {
   // so their caches are also marked stale.
   const effects = new Set<() => void>();
 
-  // External subscriptions registered via .subscribe().
-  const subscribers = new Set<(value: T) => void>();
+  // External subscriptions registered via .subscribe(), each mapped to the last
+  // value it was given. The comparison is per subscriber, not against the last
+  // computed value: another subscriber can read this compute during a flush and
+  // re-evaluate it before our own flush runs, and comparing against that fresh
+  // cache would see "no change" and drop the update for everyone else (PRD-86).
+  const subscribers = new Map<(value: T) => void, T>();
 
   // Devtools: register this compute node. peek returns the last cached value
   // (best-effort, side-effect-free — does not force a re-evaluation).
@@ -117,13 +121,18 @@ export function compute<T>(getter: () => T): Computed<T> {
   }
 
   function flushSubscribers(): void {
-    const prev = _cache;
-    evaluate();
-    if (!Object.is(_cache, prev)) {
-      forEachSnapshot(subscribers, (s) => {
-        s(_cache);
-      });
-    }
+    // An early reader in this flush may already have re-evaluated; reuse its run.
+    if (_stale) evaluate();
+    forEachSnapshot(subscribers.keys(), (cb) => {
+      // Read per subscriber: one earlier in the loop may have written a dep, and
+      // the rest must get that newer value, not the one this flush started with.
+      if (_stale) evaluate();
+      const value = _cache;
+      // Skip one removed earlier in this flush: re-adding it would resurrect it.
+      if (!subscribers.has(cb) || Object.is(subscribers.get(cb), value)) return;
+      subscribers.set(cb, value);
+      cb(value);
+    });
   }
 
   return {
@@ -165,7 +174,7 @@ export function compute<T>(getter: () => T): Computed<T> {
       // will ever fire.
       evaluate();
 
-      subscribers.add(cb);
+      subscribers.set(cb, _cache);
       return () => subscribers.delete(cb);
     },
   };

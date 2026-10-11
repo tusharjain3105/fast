@@ -19,13 +19,14 @@
 const pool: unknown[][] = [];
 let depth = 0;
 
-export function forEachSnapshot<T>(set: Set<T>, fn: (item: T) => void): void {
-  if (set.size === 0) return;
+export function forEachSnapshot<T>(set: Set<T> | Iterator<T>, fn: (item: T) => void): void {
+  // A Map's keys() iterator has no size; it still gets the same snapshot guarantee.
+  if (set instanceof Set && set.size === 0) return;
 
   const buf = (pool[depth] ??= []) as T[];
   depth++;
   try {
-    for (const item of set) buf.push(item);
+    for (const item of set as Iterable<T>) buf.push(item);
     // Read the length once: callbacks may add to the Set, but the snapshot they
     // see must not grow underneath them.
     const n = buf.length;
