@@ -136,6 +136,10 @@ export function registerLifecycle(
   }
 }
 
+// Elements whose onMount has run and not been unmounted since. Hydration and
+// layout navigation walk subtrees that hold elements already mounted.
+const _mounted = new WeakSet<Element>();
+
 // Scan the subtree rooted at `root` for elements with registered onMount
 // handlers and fire them in bottom-up order (children before parents).
 // This ensures a child's onMount fires before its parent's, matching the
@@ -149,12 +153,18 @@ export function fireMountLifecycles(root: Element): void {
     for (const child of Array.from(el.children)) {
       collect(child);
     }
-    if (_mountHandlers.has(el)) queue.push(el);
+    if (_mountHandlers.has(el) && !_mounted.has(el)) queue.push(el);
   }
 
   collect(root);
   for (const el of queue) {
-    _mountHandlers.get(el)?.(el);
+    _mounted.add(el);
+    try {
+      _mountHandlers.get(el)?.(el);
+    } catch (error) {
+      // One component's failure must not leave its siblings and ancestors unmounted.
+      console.error("[fast] onMount handler threw:", error);
+    }
   }
 }
 
@@ -168,6 +178,8 @@ export function fireUnmountLifecycles(root: Element): void {
     for (const child of Array.from(el.children)) {
       collect(child);
     }
+    // Leaving the document: a later reinsertion of the same node mounts again.
+    _mounted.delete(el);
     if (_unmountHandlers.has(el)) queue.push(el);
   }
 
