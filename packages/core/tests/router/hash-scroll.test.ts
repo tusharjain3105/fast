@@ -84,13 +84,20 @@ const NewPage = pageWith("page-new", "shared");
 function LatePage(): Node {
   const el = document.createElement("div");
   el.className = "page-late";
-  // Stands in for content that arrives after the page mounts.
-  setTimeout(() => {
-    const heading = document.createElement("h2");
-    heading.id = "late";
-    el.appendChild(heading);
-  }, 50);
   return el;
+}
+
+// Stands in for content a page renders after it mounts. Added by hand, not on a
+// timer, so a slow run cannot reorder it against the test's own steps. Outlets
+// left by earlier tests render detached copies, so the one in the document is used.
+async function addLateTarget(
+  parent: Element | null = document.querySelector(".page-late"),
+): Promise<void> {
+  const heading = document.createElement("h2");
+  heading.id = "late";
+  parent?.appendChild(heading);
+  await flush();
+  heading.remove();
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +256,7 @@ describe("navigate() — hash scroll on a client route", () => {
     navigate("/late#late");
     await flush();
     expect(scroll.intoView).toEqual([]);
-    await wait(120);
+    await addLateTarget();
     expect(scroll.intoView).toEqual(["page-late#late"]);
   });
 
@@ -272,7 +279,7 @@ describe("navigate() — hash scroll on a client route", () => {
       navigate("/late#late");
       await flush();
       fire();
-      await wait(120);
+      await addLateTarget();
       expect(scroll.intoView).toEqual([]);
     });
   }
@@ -281,7 +288,9 @@ describe("navigate() — hash scroll on a client route", () => {
     navigate("/late#late");
     await flush();
     navigate("/docs");
-    await wait(120);
+    await flush();
+    // On the live page, so only the dropped wait keeps it from being scrolled to.
+    await addLateTarget(document.body);
     expect(scroll.intoView).toEqual([]);
   });
 });
@@ -358,5 +367,38 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(container.querySelector(".page-new")).not.toBeNull();
     expect(scroll.intoView).toEqual(["page-new#shared"]);
     expect(scroll.toTop).toBe(0);
+  });
+
+  // A user who starts scrolling while the page loads has taken over.
+  for (const [route, type] of [
+    ["/loaded", "wheel"],
+    ["/loaded", "touchmove"],
+    ["/loaded", "keydown"],
+    ["/loaded", "pointerdown"],
+    ["/server", "wheel"],
+  ] as const) {
+    it(`a ${type} while ${route} is in flight — no scroll when the page arrives`, async () => {
+      navigate(`${route}#shared`);
+      await flush();
+      window.dispatchEvent(new Event(type));
+      respond(
+        route === "/loaded"
+          ? { data: {} }
+          : { html: '<div class="page-new"><h2 id="shared"></h2></div>', state: {} },
+      );
+      await wait(30);
+      expect(container.querySelector(".page-new")).not.toBeNull();
+      expect(scroll.intoView).toEqual([]);
+      expect(scroll.toTop).toBe(0);
+    });
+  }
+
+  it("input before a navigation starts — does not cancel its scroll", async () => {
+    window.dispatchEvent(new Event("wheel"));
+    navigate("/loaded#shared");
+    await flush();
+    respond({ data: {} });
+    await wait(30);
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
   });
 });

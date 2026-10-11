@@ -55,12 +55,32 @@ function scrollToId(id: string): boolean {
 
 /**
  * Drops any scroll still owed to an earlier navigation. The url store calls it on
- * popstate, and navigate() at the start of every navigation.
+ * popstate, navigate() at the start of every navigation, and user input at any
+ * point from the navigation to the end of the wait.
  */
 export function _cancelHashScroll(): void {
   pendingId = null;
   navigatedHref = null;
   stopWaiting?.();
+  stopWaiting = null;
+  stopWatchingInput();
+}
+
+const INPUT_OPTIONS: AddEventListenerOptions = { capture: true, passive: true };
+
+function onUserInput(): void {
+  _cancelHashScroll();
+}
+
+function watchInput(): void {
+  for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, onUserInput, INPUT_OPTIONS);
+}
+
+function stopWatchingInput(): void {
+  if (typeof window === "undefined") return;
+  for (const type of USER_SCROLL_EVENTS) {
+    window.removeEventListener(type, onUserInput, INPUT_OPTIONS);
+  }
 }
 
 /**
@@ -75,6 +95,7 @@ export function _hashChanged(): void {
 /**
  * Called by navigate() just before it writes the new href. The scroll runs when
  * the Outlet reports the page settled, or straight away in an app with no Outlet.
+ * From here on, a user who scrolls has taken over, even while the page still loads.
  */
 export function _queueHashScroll(href: string): void {
   _cancelHashScroll();
@@ -86,6 +107,7 @@ export function _queueHashScroll(href: string): void {
   } catch {
     navigatedHref = null;
   }
+  watchInput();
 }
 
 /** navigate() calls this after the href write, for apps that render without an Outlet. */
@@ -99,25 +121,26 @@ export function _pageSettled(): void {
   const id = pendingId;
   if (id === null || typeof document === "undefined") return;
   pendingId = null;
-  if (scrollToId(id)) return;
+  if (scrollToId(id)) {
+    stopWatchingInput();
+    return;
+  }
   window.scrollTo(0, 0);
   waitForTarget(id);
 }
 
 function waitForTarget(id: string): void {
-  if (typeof MutationObserver === "undefined") return;
+  if (typeof MutationObserver === "undefined") {
+    stopWatchingInput();
+    return;
+  }
   const observer = new MutationObserver(() => {
-    if (scrollToId(id)) stop();
+    if (scrollToId(id)) _cancelHashScroll();
   });
-  const timer = setTimeout(stop, LATE_TARGET_WAIT_MS);
-  const options: AddEventListenerOptions = { capture: true, passive: true };
-  function stop(): void {
+  const timer = setTimeout(_cancelHashScroll, LATE_TARGET_WAIT_MS);
+  stopWaiting = () => {
     observer.disconnect();
     clearTimeout(timer);
-    for (const type of USER_SCROLL_EVENTS) window.removeEventListener(type, stop, options);
-    if (stopWaiting === stop) stopWaiting = null;
-  }
-  stopWaiting = stop;
-  for (const type of USER_SCROLL_EVENTS) window.addEventListener(type, stop, options);
+  };
   observer.observe(document.body, { childList: true, subtree: true });
 }

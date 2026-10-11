@@ -85,6 +85,29 @@ test.describe("hash links", () => {
     });
   }
 
+  test("scrolling while a page loads keeps the user's position when it arrives", async ({ page }) => {
+    await openHydrated(page, "/hash");
+
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/hash/server", async (route) => {
+      if (route.request().headers()["x-fast-nav"] === "1") await released;
+      await route.continue();
+    });
+
+    await page.getByTestId("hash-link-server").click();
+    await expect(page).toHaveURL(/\/hash\/server#second$/);
+    await page.mouse.move(200, 200);
+    await page.mouse.wheel(0, 700);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+    const userY = await page.evaluate(() => window.scrollY);
+
+    release();
+    await expect(page.getByTestId("hash-server-page")).toBeVisible();
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.scrollY)).toBe(userY);
+  });
+
   test("a link to another page's hash scrolls there after render", async ({ page }) => {
     await openHydrated(page, "/hash");
 
