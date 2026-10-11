@@ -17,6 +17,6 @@
       "Step 2: Give boundaries an owner scope that computes and effects record, and route their errors to it; a fallback that throws (including one swapped in after a client-only throw during hydration, control-flow.ts:818) goes to the next outer boundary",
       "Step 3: Update docs/components/error-boundary.mdx and the website docs, add the user's widget as an e2e, run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

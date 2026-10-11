@@ -24,4 +24,25 @@ test.describe("ErrorBoundary", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("a compute that throws after a click swaps in the fallback, and reset rebuilds it", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+
+    await page.goto("/error-boundary/widget?start=50&next=10");
+    await expect(page.getByTestId("widget-age")).toHaveText("Age 50");
+
+    await page.getByTestId("widget-change").click();
+    await expect(page.getByTestId("widget-fallback")).toHaveText("Caught: Too young: 10");
+    await expect(page.getByTestId("widget-age")).toHaveCount(0);
+
+    await page.getByTestId("widget-reset").click();
+    await expect(page.getByTestId("widget-age")).toHaveText("Age 50");
+    await expect(page.getByTestId("widget-fallback")).toHaveCount(0);
+
+    // The error went to the boundary, not to the click.
+    expect(errors).toEqual([]);
+  });
 });

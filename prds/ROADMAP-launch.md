@@ -82,6 +82,18 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   built with JSX at module level is escaped as text in SSR (found in PRD-95).
 - Flaky e2e under load: two `tests/e2e/studio.spec.ts` tests failed once with
   `net::ERR_INCOMPLETE_CHUNKED_ENCODING` while the machine was busy (2026-10-11), passed on rerun.
+- A long-lived `compute()` leaves one stale scoped effect in its dep's effect set per evaluation,
+  so the set grows with every write and a write gets slower over time (found in PRD-95 task 2:
+  100k writes to one state -> compute pair did not finish in two minutes). Owned by PRD-91.
+- `{cond.value && <X/>}` remounts X on every write to X's own dependencies, resetting X's local state
+  (the outer compute tracks X's inner compute; found in PRD-95's final review). Needs its own PRD.
+- Unkeyed `<For>` after hydration: replacing `["x","y"]` with `["p","q","r"]` renders "xyr" (PRD-94).
+- The built server bundle `.fast/dist/server/index.js` crashes on boot (ENOENT `.fast/dist/package.json`);
+  `fast start` does not use it (PRD-92).
+- `ctx.cookies.set()` stores the value but nothing writes a `Set-Cookie` header, although
+  `docs/server/context-and-api-routes.mdx` says writes are staged onto the response (found 2026-10-11).
+- A 500 response carries the error message in production too (`routeFailed`, `invokeRouteHandler`),
+  although the docs say it is not exposed (PRD-78 owns hiding it).
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
   hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
 
