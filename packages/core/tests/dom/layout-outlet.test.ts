@@ -625,6 +625,39 @@ describe("Outlet - middleware-covered paths", () => {
     cleanup(container);
   });
 
+  it("refetches a server-nav page when only the query changes", async () => {
+    // The server may filter by the query, so the partial it sent is stale.
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/search", page: AboutPage, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/search?q=a");
+    await settle();
+    navigate("http://localhost/search?q=b");
+    await settle();
+
+    expect(fetched.map((f) => f.href)).toEqual(["/search?q=a", "/search?q=b"]);
+    cleanup(container);
+  });
+
+  it("refetches a middleware-covered page when only the query changes", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/admin", page: AdminPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/admin?tab=1");
+    await settle();
+    navigate("http://localhost/admin?tab=2");
+    await settle();
+
+    expect(fetched.map((f) => f.href)).toEqual(["/admin?tab=1", "/admin?tab=2"]);
+    cleanup(container);
+  });
+
   it("keeps an uncovered route on the zero-round-trip client render", async () => {
     registerRoutes([
       { path: "/", page: ContactPage },

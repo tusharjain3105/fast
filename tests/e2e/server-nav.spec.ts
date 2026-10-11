@@ -61,4 +61,19 @@ test.describe("server-driven navigation (nav-fetch)", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("a query-only change refetches the partial, layout state intact", async ({ page }) => {
+    await page.goto("/server-nav?q=a");
+    await expect(page.getByTestId("server-nav-filter")).toHaveText("filter: a");
+    await page.getByTestId("layout-counter").click();
+
+    const navResponse = page.waitForResponse(
+      (r) => r.url().endsWith("/server-nav?q=b") && r.request().headers()["x-fast-nav"] === "1",
+    );
+    await page.getByTestId("server-nav-filter-b").click();
+    await navResponse;
+
+    await expect(page.getByTestId("server-nav-filter")).toHaveText("filter: b");
+    await expect(page.getByTestId("layout-count")).toHaveText("1");
+  });
 });

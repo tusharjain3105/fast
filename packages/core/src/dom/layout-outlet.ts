@@ -317,8 +317,12 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   function update(): void {
     const match = matchRoute(url.pathname);
     const href = currentHrefKey();
-    // Only a loader reads the query on the client's behalf; any other page keeps its instance.
-    const key = match?.route.loader === true ? href : url.pathname;
+    // Server-driven navigation, forced for middleware-covered paths (PRD-48).
+    const serverNav =
+      match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
+    // A loader or a server render may read the query on the page's behalf; any
+    // other page keeps its instance across a query-only change.
+    const key = match?.route.loader === true || serverNav ? href : url.pathname;
 
     let nextComponent: AnyComponent | undefined;
     let isLayout = false;
@@ -333,9 +337,6 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       nextComponent = match?.route.page as AnyComponent | undefined;
     }
 
-    // Server-driven navigation (PRD-33.4), forced for middleware-covered paths (PRD-48).
-    const serverNav =
-      match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
     if (!isLayout && serverNav && match !== null && !isSSR && !isHydrating) {
       if (nextComponent === currentComponent && key === currentKey) return;
       currentComponent = nextComponent;

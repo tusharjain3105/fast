@@ -269,14 +269,14 @@ export async function GET({ params }: Ctx<"/orders/[id]">) {
 - **Medium:** pages with `navigation = "server"` no longer refetch their server-rendered part when only the query string changes. Content the server filtered by the query goes stale.
 - **Low:** in riffline, the quote button on a thread's own page no longer enters quote mode, because it reads `url.query` once.
 - Options:
-  - **A1.** I fix both now with tests, then merge. **Chosen.** Riffline was removed on `main`, so only the server-nav fix remains.
+  - **A1.** I fix both now with tests, then merge. **Chosen and done:** a server-nav or middleware-covered page now refetches on a query-only change (2 unit tests, 1 e2e that fails on the old code). Riffline was removed on `main`, so its fix is moot.
   - **A2.** Merge as is and track both.
 
 **B. `main` has moved, and the merge will conflict:**
 - Studio 2 changed the dev server file, `packages/cli/src/index.ts`, which this branch also changes heavily.
 - `main` deleted the blog, playground and riffline apps, while this branch edited files inside them.
 - Options:
-  - **B1.** Merge `main` into this branch, resolve the conflicts, rerun everything, then merge locally. **Chosen.**
+  - **B1.** Merge `main` into this branch, resolve the conflicts, rerun everything, then merge locally. **Chosen and done:** Studio 2 tracing ported into the new request path; `main`'s new fixtures moved to `index` files and a `socket` export.
   - **B2.** Push and open a PR after resolving.
   - **B3.** Keep the branch as is.
 

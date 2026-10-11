@@ -34,6 +34,8 @@
 - The website smoke (`/`, `/docs`, `/blog`, `/compare`, `/examples`, `/examples/counter`, `/examples/todo`, `/sse`, `/ws`) returns 200 on all and the dev server printed no `now serves` hint.
 - `scanRouteHandlers` is exported from `@fast/core/elysia`, not `@fast/core/server`; the routing intro already said so and was left as is.
 - The final review found `url.params` disagreeing with the `params` prop, a file under a catch-all folder matching every URL below it, query changes remounting every page, uncached-but-cacheable JSON replies, `Date` typed where a string arrives, and sockets refused behind a wrapping middleware. All fixed in one wave with tests.
+- The re-review then found that wave's query fix stopped `navigation = "server"` and middleware-covered pages refetching on a query-only change. Fixed after review (A1): those pages key on the full href, with two unit tests and an e2e that fails on the old code.
+- Merging `main` (Studio 2) brought fixtures named `page.tsx`, `route.ts` and `ws.ts`; they moved to `index` files and a `socket` export, and Studio's request tracing now wraps the PRD-74 handler and page paths.
 
 ## Follow-ups
 
@@ -41,4 +43,6 @@
 - Dev edits re-run socket module state (riffline `live.ts` double-subscribes in dev).
 - `url` outside page requests falls back to the last SSR request's value (pre-existing).
 - `readRouteExports` misses `export type *`, `export default interface` and no-substitution template literals.
-- `fast build <dir>` from another cwd lays the client bundle out relative to that cwd; the compiler's `__fastDevName` misreads a multi-line import with a trailing comma.
+- The compiler's `__fastDevName` misreads a multi-line import with a trailing comma.
+- Studio's Apply e2e (from `main`) once left `pages/apply-me/index.tsx` with `renderMode = "static"` after a green run: a late write after the spec's restore.
+- Review comments moved to PRD-88 (`./$types`, typed topics, body parsed only if read, `[id]` in `path`) and PRD-89 (prerendered and query loaders).
