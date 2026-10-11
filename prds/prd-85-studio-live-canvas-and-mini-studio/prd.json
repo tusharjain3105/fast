@@ -7,7 +7,7 @@
       "Step 2: Write a bundle-safety test that build output has no data-fast-src, data-fast-c or component id strings",
       "Step 3: Implement the tags in the transform and in dev SSR, and link graph nodes to component ids"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -21,11 +21,11 @@
   },
   {
     "category": "functional",
-    "description": "Mini studio: replaces the launcher in a shadow root with the idle, after-interaction, HMR, server error and hydration mismatch states, and a panel with Last action, Inspect (X-ray) and Speed; draggable, follows the page color scheme, ⌥F and ⌥X, studio.mini: false turns it off",
+    "description": "Mini studio: replaces the launcher in a shadow root with the idle, after-interaction, HMR, server error and hydration mismatch states, and a panel with Last action, Inspect (X-ray) and Speed; draggable, follows the page color scheme, \u2325F and \u2325X, studio.mini: false turns it off",
     "steps": [
       "Step 1: Write CLI tests: the overlay is injected by default, not with studio: { mini: false } or studio: false, never inside the Live iframe, and the launcher is gone",
       "Step 2: Implement the overlay and its states to match artboards 5 and 6, and POST /__studio/api/open with the path check",
-      "Step 3: Write a Playwright spec on the fixture app: pill, a click and its chain with rpc and sql, X-ray label with file:line, server error card, HMR state after an edit, ⌥F, 390 px and dark"
+      "Step 3: Write a Playwright spec on the fixture app: pill, a click and its chain with rpc and sql, X-ray label with file:line, server error card, HMR state after an edit, \u2325F, 390 px and dark"
     ],
     "passes": false
   },
