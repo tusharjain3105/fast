@@ -3,7 +3,7 @@
 **Type:** feature
 **Services:** `@fast/compiler` (dev tags), `@fast/core` (devtools bridge), `@fast/cli` (Studio, dev server)
 **Depends on:** PRD-81 (traces, Studio 2 shell), PRD-83 (request details)
-**Status:** Draft, decisions pending approval
+**Approved:** 2026-10-11
 
 ## Overview
 
@@ -47,10 +47,10 @@ This PRD builds that bridge, the dev-only compiler tags it needs, the mini studi
 | How a DOM node maps to source | The compiler adds `data-fast-src="<file>:<line>"` and `data-fast-c="<componentId>"` in dev only; builds never have them (user, 2026-10-11) | Runtime WeakMap from node to instance (no source line); source maps at runtime |
 | Mini studio default | On, collapsed to the pill. Replaces the launcher. ⌥F hides it, ⌥X toggles X-ray (user, 2026-10-11) | Off by default; keep the launcher |
 | Off switch | `studio: false` turns Studio, the bridge, the tags and the mini studio off. `studio: { mini: false }` keeps Studio and drops only the overlay. ⌥F hides it in one browser, remembered | One switch for everything |
-| Rewind | *Proposed:* not in this PRD. The Rewind button and the draggable playhead are left out; the 10 second strip is read-only and a click on an event opens its trace | Build rewind now (snapshot and restore every signal) |
-| Live canvas modes | *Proposed:* X-ray, Boundaries and Off. Heat is left out | All four, with Heat counting patches per node |
-| Error and mismatch states | *Proposed:* both built. The rpc or route error card replaces the error overlay for server errors; compile errors keep the overlay | Defer both |
-| Open in editor | *Proposed:* the dev server runs `$FAST_EDITOR`, else `$EDITOR`, with `file:line`; with neither set the button copies `file:line` | Always copy; `vscode://` links |
+| Rewind | Not in this PRD (user, 2026-10-11). The Rewind button and the draggable playhead are left out; the 10 second strip is read-only and a click on an event opens its trace | Build rewind now (snapshot and restore every signal) |
+| Live canvas modes | X-ray, Boundaries and Off (user, 2026-10-11). Heat is left out | All four, with Heat counting patches per node |
+| Error and mismatch states | Both built (user, 2026-10-11). "Explain and fix" is dropped with Ask. The rpc or route error card replaces the error overlay for server errors; compile errors keep the overlay | Defer both |
+| Open in editor | The dev server runs `$FAST_EDITOR`, else `$EDITOR`, with `file:line`; with neither set the button copies `file:line` (user, 2026-10-11) | Always copy; `vscode://` links |
 
 ## The shape
 
@@ -181,6 +181,6 @@ in the developer's editor (see Decisions). Only paths inside the app are accepte
 ## Out of scope
 
 - Ask and the agent, and the MCP bridge to Claude Code.
-- Rewind and replay (pending the decision above), and the full Causality timeline view.
-- Heat mode (pending the decision above).
+- Rewind and replay, and the full Causality timeline view.
+- Heat mode.
 - Production measurement and browser timings from built apps.
