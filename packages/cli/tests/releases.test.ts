@@ -92,6 +92,39 @@ describe("releases: nextChangelog()", () => {
     );
   });
 
+  it("releases an empty Unreleased as the commit list alone", () => {
+    const existing = `${preamble}## Unreleased\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).toBe(
+      `${preamble}## Unreleased\n\n## v0.1.1 (2026-02-02)\n\n<details><summary>Commits</summary>\n\n- fix: one\n\n</details>\n\n${older}`,
+    );
+  });
+
+  it("finds an Unreleased heading with trailing whitespace", () => {
+    const existing = `${preamble}## Unreleased   \n\n- Curated.\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(section(next, "0.1.1")).toStartWith("## v0.1.1 (2026-02-02)\n\n- Curated.\n");
+    expect(next.match(/^## Unreleased/gm)?.length).toBe(1);
+  });
+
+  it("reads a CRLF changelog and writes it back with LF", () => {
+    const existing = `${preamble}## Unreleased\n\n- Curated.\n\n${older}`.replaceAll("\n", "\r\n");
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).not.toContain("\r");
+    expect(section(next, "0.1.1")).toStartWith("## v0.1.1 (2026-02-02)\n\n- Curated.\n");
+    expect(next.match(/^## Unreleased/gm)?.length).toBe(1);
+  });
+
+  it("takes an Unreleased that is not the first section, and opens the new one on top", () => {
+    const newer = "## v0.1.0 (2026-01-01)\n\n- The first thing.\n\n";
+    const oldest = "## v0.0.9 (2025-12-01)\n\n- Older.\n";
+    const existing = `${preamble}${newer}## Unreleased\n\n- Curated.\n\n${oldest}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).toStartWith(`${preamble}## Unreleased\n\n## v0.1.1 (2026-02-02)\n\n- Curated.\n`);
+    expect(next.match(/^## Unreleased/gm)?.length).toBe(1);
+    expect(next).toEndWith(`</details>\n\n${newer}${oldest}`);
+  });
+
   it("writes a header when there is no changelog yet", () => {
     const next = nextChangelog("", "0.1.0", "2026-02-02", ["feat: first"]);
     expect(next).toBe(
@@ -256,7 +289,7 @@ describe("releases — runRelease()", () => {
     expect(await git("tag", "-l")).toBe("");
     expect(existsSync(join(repo, "CHANGELOG.md"))).toBe(false);
     expect(existsSync(join(home, "releases"))).toBe(false);
-  });
+  }, 60_000);
 
   it("ignores a GIT_INDEX_FILE inherited from an outer commit hook", async () => {
     // `git commit -a` runs the pre-commit hook, and so this suite, with

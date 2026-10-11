@@ -31,9 +31,30 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
   `ws.broadcastAll` take values. Optional Standard Schemas (`receive`, `send`) validate frames, and
   `upgrade(ctx)` can refuse with `throw error(401)` and returns `ws.data`. The upgrade runs inside
   the `_middleware.ts` chain for its URL.
-  - How to upgrade: move each `ws.ts` file's `open`, `message` and `close` into a
-    `defineSocket({...})` call exported as `socket` from the route file at that URL, and drop the
-    `JSON.parse` and `JSON.stringify` around messages.
+  - The callbacks' signatures change: a `ws.ts` handler took a context object, `open({ ws })` and
+    `message({ ws, data })` with `data` a string; a socket callback takes the socket first,
+    `open(ws)` and `message(ws, message)` with `message` already parsed.
+  - A leftover `ws.ts` that exports only `open`, `message` or `close` is silently not a route:
+    nothing serves it. `fast dev` prints a one-time hint for it naming the socket export.
+  - How to upgrade: move each `ws.ts` file's callbacks into a `defineSocket({...})` call exported
+    as `socket` from the route file for the same URL (`routes/chat/ws.ts` becomes the `socket`
+    export of `routes/chat/index.ts`), change their signatures, and drop the `JSON.parse` and
+    `JSON.stringify` around messages:
+
+    ```ts
+    // before: routes/chat/ws.ts
+    export const message = ({ ws, data }) => {
+      const event = JSON.parse(data ?? "");
+      ws.broadcast("chat-room", JSON.stringify(event));
+    };
+
+    // after: routes/chat/index.ts
+    export const socket = defineSocket({
+      message(ws, message) {
+        ws.broadcast("chat-room", message);
+      },
+    });
+    ```
 - **`loader` is a reserved route export, and page props carry `data` (PRD-74).** A `loader` export
   makes a file a route and runs per request. It needs a default export beside it, and cannot be
   combined with `renderMode` `"static"`, `"isr"` or `"ppr"`: the scan refuses the file and names it.

@@ -271,18 +271,21 @@ export function nextChangelog(
   date: string,
   commits: string[],
 ): string {
+  const text = existing.replaceAll("\r\n", "\n");
   // The preamble is everything above the first section, so it stays on top however many
   // lines it has, instead of only the "# Changelog" header being recognised.
-  const firstSection = existing.search(/^## /m);
-  const preamble = firstSection === -1 ? existing : existing.slice(0, firstSection);
-  let sections = firstSection === -1 ? "" : existing.slice(firstSection);
+  const firstSection = text.search(/^## /m);
+  const preamble = firstSection === -1 ? text : text.slice(0, firstSection);
+  let sections = firstSection === -1 ? "" : text.slice(firstSection);
 
   let curated = "";
-  if (sections.startsWith(`${UNRELEASED}\n`) || sections === UNRELEASED) {
-    const next = sections.slice(UNRELEASED.length).search(/^## /m);
-    const end = next === -1 ? sections.length : UNRELEASED.length + next;
-    curated = sections.slice(UNRELEASED.length, end).trim();
-    sections = sections.slice(end);
+  const heading = /^## Unreleased[^\S\n]*$/m.exec(sections);
+  if (heading !== null) {
+    const bodyStart = heading.index + heading[0].length;
+    const next = sections.slice(bodyStart).search(/^## /m);
+    const end = next === -1 ? sections.length : bodyStart + next;
+    curated = sections.slice(bodyStart, end).trim();
+    sections = sections.slice(0, heading.index) + sections.slice(end);
   }
 
   const parts = [`## v${version} (${date})`];
