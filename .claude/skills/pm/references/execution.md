@@ -93,6 +93,11 @@ it with `SendMessage`, or dispatch a new one with the findings), then run a fres
 review on the new range. Set `"passes": true` only when the latest review says
 *PASS* and your rerun passes.
 
+Before dispatching from a base, make sure the base itself passes `bun run check`, including a
+fresh `bun run prds:index`: a stale index in the base blocks every implementer's commit.
+`git commit -- <paths>` commits only files git already tracks: `git add` every new file (a new
+solution note, a new PRD folder) first, or the committed index claims files the commit lacks.
+
 ## 5. Close out
 
 - Write `solution-note.md` from the reports: what shipped, what was decided, what
