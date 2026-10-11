@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**51 of 62 PRDs complete**, 280 of 323 tasks ticked.
+**51 of 63 PRDs complete**, 282 of 324 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (11)
+## Open (12)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -33,8 +33,9 @@ its own commits and solution note saying the old number.
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | In progress (1/2) |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
-| 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | Not started |
+| 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | In progress (2/3) |
 | 85 | [linear-hydration](./prd-85-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
+| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | Not started |
 
 ## Complete (51)
 

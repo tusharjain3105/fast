@@ -30,6 +30,8 @@ attach to the wrong elements after hydration.
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | Where to fix | In core. The implementer proposes one of: `peek()` caches the value it computes, or `flattenReactive` and the SSR child path read the value once; the reviewer judges against the tests | A website workaround with `For` (leaves every other app broken) |
+| peek() caching (2026-10-11) | Shipped: a stale compute's `peek()` evaluates and caches. Trade-off accepted: a compute that is only ever peeked stays subscribed to its dependencies, the same rule `.value` has | Cache only during SSR (the client would run getters twice through `flattenReactive`) |
+| For row boundaries (2026-10-11) | The server writes a boundary comment at each row's start inside `For`, carrying the next event id and other hydration counters; the client hydrates by row and advances its counters past rows it does not render | Remove leftovers only for single-element rows; clear and re-render |
 | Off switch | None: a bug fix | |
 
 ## Functional requirements
@@ -47,8 +49,13 @@ subscribed on the client (the comment in `subscribe`).
 
 **FR4 For keeps no leftover rows.** When the client has fewer items at
 hydration than the server rendered, `For` removes or reuses the extra server rows
-between its markers, so a list that starts empty and then fetches is not shown
+(whole rows, including fragment and `Show`-root rows) between its markers, so a list that starts empty and then fetches is not shown
 twice. Task 2 found this is a separate cause from FR1 (added 2026-10-11).
+
+**FR5 Ids after a For.** When the client renders fewer rows than the server,
+event ids and control-flow ids for everything after the `For` still match the
+server's, so later handlers and `Show`s keep working (found by the task 3
+review; also broken before PRD-84).
 
 ## Testing
 

@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "A compute read early by another subscriber during a flush still delivers its new value to its own subscribers",
+    "steps": [
+      "Step 1: Write core tests for the Show plus sibling repro, peek() and subscribe() as the early reader, a chain of three computes, inside batch(), and a notification count per subscriber",
+      "Step 2: Fix the compute notification path so a pending notification is not swallowed by an early re-evaluation",
+      "Step 3: Run the core and CLI suites and every e2e config"
+    ],
+    "passes": false
+  }
+]
