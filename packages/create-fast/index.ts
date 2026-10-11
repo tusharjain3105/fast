@@ -269,7 +269,7 @@ async function scaffoldBlank(): Promise<void> {
   for (const overlay of overlays) {
     await cp(join(templates, overlay), targetDir, { recursive: true });
   }
-  await writeNavLinks(join(targetDir, "pages", "_layout.tsx"), navLinks({ useDb, useAuth }), {
+  await writeNavLinks(join(targetDir, "routes", "_layout.tsx"), navLinks({ useDb, useAuth }), {
     useTailwind,
   });
 
@@ -447,12 +447,12 @@ function readme(
   }
   if (o.useAuth) {
     sections.push(
-      "## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
+      "## Protected area\n\n`routes/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
     );
   }
   if (o.useTailwind) {
     sections.push(
-      "## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.",
+      "## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.",
     );
   }
   if (o.fromRelease) {

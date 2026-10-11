@@ -6,7 +6,8 @@ import { createRouteIndex, legacyAliasHint, scanRoutes } from "../../src/router/
 
 // PRD-74 FR4: index is the only filename that adds no segment.
 
-const DIR = join(process.cwd(), "temp-pages-legacy-aliases");
+const ROOT = join(process.cwd(), "temp-legacy-aliases");
+const DIR = join(ROOT, "routes");
 const PAGE = `export default function Page() { return null; }`;
 
 function write(relPath: string, content: string): void {
@@ -15,7 +16,7 @@ function write(relPath: string, content: string): void {
   writeFileSync(full, content);
 }
 
-afterAll(() => rmSync(DIR, { recursive: true, force: true }));
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }));
 
 describe("page and route - ordinary names", () => {
   it("serves page.tsx and route.ts under their own segment", async () => {
@@ -40,7 +41,7 @@ describe("legacyAliasHint() - the one-line dev hint", () => {
     write("blog/page.tsx", PAGE);
     const [file] = createRouteIndex(DIR).files();
     const hint = legacyAliasHint(file, DIR);
-    expect(hint).toContain("pages/blog/page.tsx");
+    expect(hint).toContain("routes/blog/page.tsx");
     expect(hint).toContain("/blog/page");
     expect(hint).toContain("index.tsx");
     expect(hint).toContain("serve /blog");

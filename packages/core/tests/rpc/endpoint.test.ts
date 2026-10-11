@@ -300,7 +300,7 @@ describe("handleRpcRequest() - middleware", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
-      { withContext: withRequestContext, middleware: { entries, pagesDir: PAGES } },
+      { withContext: withRequestContext, middleware: { entries, routesDir: PAGES } },
     );
   }
 
@@ -430,7 +430,7 @@ describe("handleRpcRequest() - tracing", () => {
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ id: rpcId("/app/pages/todos.server.ts", "add"), args: [] }),
         }),
-        { withContext: withRequestContext, middleware: { entries, pagesDir: "/app/pages" } },
+        { withContext: withRequestContext, middleware: { entries, routesDir: "/app/pages" } },
       ),
     );
     const trace = buffer.get(res.headers.get(TRACE_HEADER) ?? "");

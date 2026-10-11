@@ -35,15 +35,15 @@ export interface RpcHandlerOptions {
   /** Called when a function throws, so a server can log what a client cannot see. */
   onError?: (describe: string, error: unknown) => void;
   /**
-   * The middleware to apply, and the pages directory chains are keyed against.
+   * The middleware to apply, and the routes directory chains are keyed against.
    *
    * The chain is chosen from the registry's record of where the function was
-   * defined, so a caller cannot choose its own (PRD-48). `pagesDir` must be in
+   * defined, so a caller cannot choose its own (PRD-48). `routesDir` must be in
    * the same form as the registered module paths, absolute or project-relative.
    */
   middleware?: {
     entries: readonly MiddlewareEntry[];
-    pagesDir: string;
+    routesDir: string;
   };
 }
 
@@ -125,7 +125,7 @@ export async function handleRpcRequest(
       ? []
       : resolveChain(
           options.middleware.entries,
-          pathnameForModule(entry.modulePath, options.middleware.pagesDir),
+          pathnameForModule(entry.modulePath, options.middleware.routesDir),
         );
 
   if (chain.length === 0) {

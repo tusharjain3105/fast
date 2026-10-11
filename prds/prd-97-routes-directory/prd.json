@@ -7,7 +7,7 @@
       "Step 2: Thread routesDir through dev, build, start, Studio, the route map and the testing helper",
       "Step 3: Run the CLI and core suites"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",

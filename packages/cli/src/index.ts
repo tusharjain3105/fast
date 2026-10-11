@@ -155,17 +155,17 @@ function isGeneratedFromSource(css: string): boolean {
 }
 
 /**
- * The generated stylesheets under `pagesDir`, as paths relative to it.
+ * The generated stylesheets under `routesDir`, as paths relative to it.
  *
- * Relative to the pages directory because that is what the watcher reports and
+ * Relative to the routes directory because that is what the watcher reports and
  * what a css message already carries, so the client resolves both the same way.
  */
-async function findGeneratedStylesheets(pagesDir: string): Promise<string[]> {
+async function findGeneratedStylesheets(routesDir: string): Promise<string[]> {
   const found: string[] = [];
   try {
     const glob = new Bun.Glob("**/*.css");
-    for await (const file of glob.scan({ cwd: pagesDir })) {
-      if (isGeneratedFromSource(await Bun.file(join(pagesDir, file)).text())) found.push(file);
+    for await (const file of glob.scan({ cwd: routesDir })) {
+      if (isGeneratedFromSource(await Bun.file(join(routesDir, file)).text())) found.push(file);
     }
   } catch {
     // A project with no stylesheet has nothing to refresh, which is the empty
@@ -424,7 +424,7 @@ switch (command) {
     console.log(kleur.blue(`\n⚡ Creating Fast project: ${kleur.bold(projectName)}\n`));
 
     // Create directory structure
-    mkdirSync(join(projectDir, "pages"), { recursive: true });
+    mkdirSync(join(projectDir, "routes"), { recursive: true });
 
     // package.json
     writeFileSync(
@@ -467,16 +467,16 @@ switch (command) {
               "@fast/compiler/*": ["../../packages/compiler/src/*"],
             },
           },
-          include: ["pages/**/*.tsx", "pages/**/*.ts", ".fast/routes.d.ts"],
+          include: ["routes/**/*.tsx", "routes/**/*.ts", ".fast/routes.d.ts"],
         },
         null,
         2,
       )}\n`,
     );
 
-    // pages/index.tsx: demo page
+    // routes/index.tsx: demo page
     writeFileSync(
-      join(projectDir, "pages", "index.tsx"),
+      join(projectDir, "routes", "index.tsx"),
       `import { state, store, compute } from "@fast/core";
 
 export default function Page() {
@@ -646,7 +646,7 @@ export default function Page() {
 
     console.log(kleur.green("  ✓ Created package.json"));
     console.log(kleur.green("  ✓ Created tsconfig.json"));
-    console.log(kleur.green("  ✓ Created pages/index.tsx"));
+    console.log(kleur.green("  ✓ Created routes/index.tsx"));
     console.log();
     console.log(kleur.cyan("Next steps:"));
     console.log(kleur.dim(`  cd ${projectName}`));
@@ -676,11 +676,28 @@ export default function Page() {
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
-    const pagesDir = pathResolve(projectPath, "pages");
+    const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
+    let fastConfig: Record<string, unknown> | undefined;
+    try {
+      fastConfig = await loadFastConfig(projectPath);
+    } catch (e) {
+      console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
+    }
+    let routesDirInfo: import("./routes-dir").RoutesDir;
+    try {
+      routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    const routesDir = routesDirInfo.dir;
+    // The URL segment the browser imports route modules under, in dev and in a
+    // build, where the client output mirrors the project layout.
+    const routesName = routesDirInfo.name;
     const coreSrcDir = join(pkgCoreDir, "src");
 
     if (isDev) {
-      console.log(kleur.green(`🚀 Starting Fast development server in ${pagesDir}...`));
+      console.log(kleur.green(`🚀 Starting Fast development server in ${routesDir}...`));
     } else {
       console.log(kleur.green(`🚀 Starting Fast production server in ${projectPath}...`));
     }
@@ -715,9 +732,9 @@ export default function Page() {
     const { writeRouteMap } = await import("./route-map");
     const { noteLegacyAliases } = await import("./route-table");
     const aliasHintsSeen = new Set<string>();
-    // Dev parses pages/ once and then re-reads one changed file at a time. A
+    // Dev parses the routes directory once and then re-reads one changed file at a time. A
     // conflict or a parse error at boot stops the server naming the files.
-    const routeIndex = isDev ? createRouteIndex(pagesDir) : null;
+    const routeIndex = isDev ? createRouteIndex(routesDir) : null;
     if (routeIndex !== null) {
       try {
         routeIndex.entries();
@@ -726,7 +743,7 @@ export default function Page() {
         process.exit(1);
       }
       writeRouteMap(projectPath, routeIndex.files());
-      noteLegacyAliases(routeIndex.files(), pagesDir, aliasHintsSeen, (line) =>
+      noteLegacyAliases(routeIndex.files(), routesDir, aliasHintsSeen, (line) =>
         console.log(kleur.yellow(line)),
       );
     }
@@ -818,17 +835,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     // --- Fast Studio (dev-only dashboard, mounted same-origin) ---
     const { createStudioHandler, resolveStudioConfig } = await import("./studio");
-    // Best-effort load of fast.config.ts to read its `studio` field; absence is fine.
-    let studioConfigInput: unknown;
-    const fastConfigPath = pathResolve(projectPath, "fast.config.ts");
-    if (existsSync(fastConfigPath)) {
-      try {
-        const cfgMod = await import(`${fastConfigPath}?update=${Date.now()}`);
-        studioConfigInput = (cfgMod.default as Record<string, unknown> | undefined)?.studio;
-      } catch (e) {
-        console.warn(kleur.yellow(`[studio] Failed to load fast.config.ts: ${e}`));
-      }
-    }
+    const studioConfigInput = fastConfig?.studio;
     const studioCfg = resolveStudioConfig(
       studioConfigInput as boolean | { path?: string } | undefined,
       isDev,
@@ -1145,7 +1152,7 @@ ${ERROR_OVERLAY_SCRIPT}`
       studioContext.getSpeed = async () => {
         const { buildSpeedReport, localImportSources } = await import("./studio/speed");
         const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-        const layoutFile = Bun.file(resolve(pagesDir, "_layout.tsx"));
+        const layoutFile = Bun.file(resolve(routesDir, "_layout.tsx"));
         const layoutSource = (await layoutFile.exists()) ? await layoutFile.text() : undefined;
         const readIfFile = (path: string): string | null => {
           try {
@@ -1219,7 +1226,9 @@ ${ERROR_OVERLAY_SCRIPT}`
       };
       studioContext.saveTest = async (call, write) => {
         const { previewTest, writeTest } = await import("./studio/test-file");
-        return write ? writeTest(projectPath, call) : previewTest(projectPath, call);
+        return write
+          ? writeTest(projectPath, call, routesName)
+          : previewTest(projectPath, call, routesName);
       };
       studioContext.applyRenderMode = async (path, write) => {
         // The mode is the one Speed suggests now, never one the browser names.
@@ -1231,6 +1240,7 @@ ${ERROR_OVERLAY_SCRIPT}`
           projectPath,
           row.file,
           row.suggestion.mode,
+          routesName,
         );
         return { ...edit, file: row.file };
       };
@@ -1246,12 +1256,12 @@ ${ERROR_OVERLAY_SCRIPT}`
     // a shared helper can name the components that render through it.
     const importGraph = new ImportGraph();
 
-    // Middleware is loaded once at start and again when pages/ changes in dev.
+    // Middleware is loaded once at start and again when routes change in dev.
     // Not per request: re-importing every _middleware.ts on every request would
     // reset module state a middleware legitimately holds, such as a counter.
     //
     // A built server reads the manifest, like its routes, so a compiled binary
-    // with no pages/ on disk still has its middleware. Finding none there would
+    // with no routes directory on disk still has its middleware. Finding none there would
     // serve every protected path unguarded.
     async function loadMiddleware(): Promise<MiddlewareEntry[]> {
       const fromManifest = (
@@ -1267,7 +1277,7 @@ ${ERROR_OVERLAY_SCRIPT}`
         }));
         return loadMiddlewareEntries(sources);
       }
-      return scanMiddleware(pagesDir, { bustCache: isDev });
+      return scanMiddleware(routesDir, { bustCache: isDev });
     }
 
     let middlewareEntries: MiddlewareEntry[] = [];
@@ -1440,7 +1450,7 @@ ${ERROR_OVERLAY_SCRIPT}`
             // directory is too, or every function would map to the root chain.
             middleware: {
               entries: middlewareEntries,
-              pagesDir: relative(projectPath, pagesDir),
+              routesDir: relative(projectPath, routesDir),
             },
             onError: (describe, error) => {
               // The client is told the message and nothing else, so the server
@@ -1462,13 +1472,13 @@ ${ERROR_OVERLAY_SCRIPT}`
         // --- API Middleware Hook ---
         // Runs ahead of the middleware chain, as it always ran ahead of
         // everything, which is one reason it is on its way out.
-        const apiPath = pathResolve(projectPath, "pages/api.ts");
+        const apiPath = pathResolve(routesDir, "api.ts");
         if (existsSync(apiPath)) {
           if (!warnedApiHook) {
             warnedApiHook = true;
             console.warn(
               kleur.yellow(
-                "[api] pages/api.ts is deprecated. Move it to pages/_middleware.ts; " +
+                `[api] ${routesName}/api.ts is deprecated. Move it to ${routesName}/_middleware.ts; ` +
                   "this hook is removed in PRD-56.",
               ),
             );
@@ -1476,14 +1486,16 @@ ${ERROR_OVERLAY_SCRIPT}`
           try {
             const apiMod = await import(`${apiPath}?update=${Date.now()}`);
             if (apiMod.default && typeof apiMod.default === "function") {
-              const res = await span("pages/api.ts", "handler", () => apiMod.default(req, server));
+              const res = await span(`${routesName}/api.ts`, "handler", () =>
+                apiMod.default(req, server),
+              );
               if (res instanceof Response) {
                 annotateTrace({ kind: "api" });
                 return res;
               }
             }
           } catch (e) {
-            console.error(kleur.red(`[api] Error in pages/api.ts: ${e}`));
+            console.error(kleur.red(`[api] Error in ${routesName}/api.ts: ${e}`));
             annotateTrace({
               kind: "api",
               attrs: { error: e instanceof Error ? e.message : String(e) },
@@ -1625,11 +1637,11 @@ ${ERROR_OVERLAY_SCRIPT}`
          *   - a `*.server.*` module is replaced wholesale by stand-ins carrying
          *     its export names, so the importer still links and every export
          *     throws on first use;
-         *   - a route module under pages/ loses its GET/POST/... exports, since
+         *   - a route module under the routes directory loses its GET/POST/... exports, since
          *     co-locating a handler with a page would otherwise drag the
          *     handler's imports into the client build.
          *
-         * The strip is scoped to pages/: elsewhere an uppercase `GET` export is
+         * The strip is scoped to the routes directory: elsewhere an uppercase `GET` export is
          * just a name, and removing it would be wrong.
          */
         async function toClientSource(filePath: string, raw: string): Promise<string> {
@@ -1639,7 +1651,7 @@ ${ERROR_OVERLAY_SCRIPT}`
               : filePath;
             return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
           }
-          if (!filePath.startsWith(pagesDir)) return raw;
+          if (!filePath.startsWith(routesDir)) return raw;
           if (process.env.FAST_NO_STRIP === "1") return raw;
           try {
             const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
@@ -1654,7 +1666,7 @@ ${ERROR_OVERLAY_SCRIPT}`
         /**
          * The route table, sourced per environment.
          *
-         * Dev walks pages/ and imports each module, cache-busted so an edit
+         * Dev walks the routes directory and imports each module, cache-busted so an edit
          * takes effect without a restart. Production reads the manifest the
          * build emitted, whose modules are statically imported so a bundled
          * server has them with no source tree.
@@ -1977,9 +1989,9 @@ export default undefined;
           }
 
           // Serve page components for client-side hydration
-          if (url.pathname.startsWith("/pages/")) {
-            const subPath = url.pathname.replace("/pages/", "");
-            const basePath = resolve(pagesDir, subPath);
+          if (url.pathname.startsWith(`/${routesName}/`)) {
+            const subPath = url.pathname.slice(routesName.length + 2);
+            const basePath = resolve(routesDir, subPath);
 
             // Try exact path first, then .ts/.tsx extensions for extensionless imports
             const candidates = [basePath, `${basePath}.ts`, `${basePath}.tsx`];
@@ -2129,7 +2141,7 @@ export default undefined;
                 let tCompile = 0;
 
                 // SSR: render the Layout wrapping the matched Page
-                const layoutPath = resolve(pagesDir, "_layout.tsx");
+                const layoutPath = resolve(routesDir, "_layout.tsx");
                 const hasLayout = manifest
                   ? !!manifest.layout
                   : await Bun.file(layoutPath).exists();
@@ -2143,11 +2155,11 @@ export default undefined;
                   ? route.filePath
                   : pathResolve(
                       projectPath,
-                      ".fast/dist/client/pages",
-                      // Manifest paths are project-relative ("pages/x/index.tsx"),
-                      // so strip the leading segment rather than an absolute
-                      // build-machine prefix that will not match at runtime.
-                      route.filePath.replace(/^pages[/\\]/, "").replace(/\.tsx?$/, ".js"),
+                      ".fast/dist/client",
+                      // Manifest paths are project-relative ("routes/x/index.tsx")
+                      // and the client output mirrors the project, so no
+                      // build-machine prefix has to match at runtime.
+                      route.filePath.replace(/\.tsx?$/, ".js"),
                     );
 
                 // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
@@ -2332,13 +2344,16 @@ export default undefined;
                   if (hasLayout) {
                     const finalLayoutPath = isDev
                       ? layoutPath
-                      : pathResolve(projectPath, ".fast/dist/client/pages/_layout.js");
-                    const layoutModule = await span("pages/_layout.tsx", "compile", async () =>
-                      manifest?.layout
-                        ? await manifest.layout.load()
-                        : await import(
-                            isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
-                          ),
+                      : pathResolve(projectPath, ".fast/dist/client", routesName, "_layout.js");
+                    const layoutModule = await span(
+                      `${routesName}/_layout.tsx`,
+                      "compile",
+                      async () =>
+                        manifest?.layout
+                          ? await manifest.layout.load()
+                          : await import(
+                              isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
+                            ),
                     );
                     Layout = layoutModule.default;
                   }
@@ -2382,7 +2397,7 @@ export default undefined;
                 const routeEntries: string[] = [];
                 for (let i = 0; i < routes.length; i++) {
                   const r = routes[i];
-                  let relPath = `pages${r.filePath.replace(pagesDir, "")}`;
+                  let relPath = `${routesName}${r.filePath.replace(routesDir, "")}`;
                   if (!isDev) {
                     relPath = relPath.replace(/\.tsx?$/, ".js");
                   }
@@ -2394,7 +2409,7 @@ export default undefined;
                 }
 
                 const layoutImport = hasLayout
-                  ? `import Layout from "/pages/_layout.${isDev ? "tsx" : "js"}";`
+                  ? `import Layout from "/${routesName}/_layout.${isDev ? "tsx" : "js"}";`
                   : "";
 
                 // --- Generate Native Import Map ---
@@ -2771,16 +2786,22 @@ ${prodCssLinks}    <style>
       // Which stylesheets a component edit can have rebuilt. Scanned once here
       // rather than per change, because it only moves when a stylesheet is added
       // or starts importing Tailwind, which is itself a stylesheet change.
-      let generatedStyles = await findGeneratedStylesheets(pagesDir);
+      let generatedStyles = await findGeneratedStylesheets(routesDir);
 
-      watch(pagesDir, { recursive: true }, (event, filename) => {
+      watch(routesDir, { recursive: true }, (event, filename) => {
         // An editor's temp or backup file is not a source edit, and letting one
         // through means its non-stylesheet name queues a reload that supersedes
         // the real .css change arriving right behind it.
         if (filename && !shouldIgnoreChange(filename)) {
           // The version is what makes the re-import miss the browser's module
           // cache, and it has to be the same for every module in one update.
-          const message = planChange(filename, importGraph, String(Date.now()), generatedStyles);
+          const message = planChange(
+            filename,
+            importGraph,
+            String(Date.now()),
+            generatedStyles,
+            routesName,
+          );
           const note =
             message.kind === "css"
               ? " (style swap, no reload)"
@@ -2804,7 +2825,7 @@ ${prodCssLinks}    <style>
           // import added or removed, any of which changes what a later component
           // edit has to refresh.
           if (message.kind === "css") {
-            void findGeneratedStylesheets(pagesDir).then((styles) => {
+            void findGeneratedStylesheets(routesDir).then((styles) => {
               generatedStyles = styles;
             });
           }
@@ -2814,10 +2835,10 @@ ${prodCssLinks}    <style>
           // the next full load has to serve the new code.
           if (message.kind !== "css") {
             devGeneration += 1;
-            routeIndex?.update(join(pagesDir, filename));
+            routeIndex?.update(join(routesDir, filename));
             if (routeIndex !== null) {
               writeRouteMap(projectPath, routeIndex.files());
-              noteLegacyAliases(routeIndex.files(), pagesDir, aliasHintsSeen, (line) =>
+              noteLegacyAliases(routeIndex.files(), routesDir, aliasHintsSeen, (line) =>
                 console.log(kleur.yellow(line)),
               );
             }
@@ -2854,17 +2875,24 @@ ${prodCssLinks}    <style>
     const { scanRoutes } = await import("../../core/src/router/scanner");
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
-    const pagesDir = pathResolve(projectPath, "pages");
+    const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
+    let routesDir: string;
+    try {
+      routesDir = resolveRoutesDir(projectPath, (await loadFastConfig(projectPath))?.routesDir).dir;
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
     const outDir = pathResolve(projectPath, ".fast", "dist");
 
     // Clear old build
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
 
     // Discover routes
-    const scannedRoutes = await scanRoutes(pagesDir);
+    const scannedRoutes = await scanRoutes(routesDir);
     const { createRouteIndex } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
-    writeRouteMap(projectPath, createRouteIndex(pagesDir).files());
+    writeRouteMap(projectPath, createRouteIndex(routesDir).files());
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({ path: entry.path, filePath: entry.filePath, loader: entry.hasLoader }));
@@ -2872,7 +2900,7 @@ ${prodCssLinks}    <style>
     const entrypoints = routes.map((r) => r.filePath);
 
     // Add layout if exists
-    const layoutPath = pathResolve(pagesDir, "_layout.tsx");
+    const layoutPath = pathResolve(routesDir, "_layout.tsx");
     if (await Bun.file(layoutPath).exists()) {
       entrypoints.push(layoutPath);
     }
@@ -2911,16 +2939,16 @@ if (root) {
     entrypoints.push(clientEntryPath);
 
     // Generate manifest.ts: the route table a built server reads instead of
-    // walking pages/. Emitted as a module with static imports so the bundler
+    // walking the routes directory. Emitted as a module with static imports so the bundler
     // includes every page and handler, which is also what makes the standalone
     // binary work; a data-only manifest would need a source tree at runtime.
     //
     // Built from the route table rather than scanPages, because scanPages
-    // matches .tsx and every handler-only module under pages/api is .ts. That
+    // matches .tsx and every handler-only module under routes/api is .ts. That
     // is why API routes have never appeared in a manifest, and why they 404 in
     // production.
     const { fromScan, manifestFor, missingFromManifest } = await import("./route-table");
-    const routeTable = await fromScan(pagesDir);
+    const routeTable = await fromScan(routesDir);
     const routeManifest = manifestFor(routeTable, projectPath);
 
     // A manifest that quietly drops routes produces a server which 404s them
@@ -2978,7 +3006,7 @@ if (root) {
     // server without a source tree would otherwise find none and serve every
     // protected path unguarded.
     const { findMiddlewareFiles } = await import("../../core/src/middleware/scan");
-    const manifestMiddlewareEntries = findMiddlewareFiles(pagesDir).map((location) => {
+    const manifestMiddlewareEntries = findMiddlewareFiles(routesDir).map((location) => {
       const file = relative(projectPath, location.filePath);
       return (
         `{ prefix: ${JSON.stringify(location.prefix)}, file: ${JSON.stringify(file)}, ` +
@@ -3085,9 +3113,9 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
           try {
             const { stripServerExports, transform } = await import("../../compiler/src/index");
             // Route modules lose their GET/POST/... exports on the way to the
-            // browser. Scoped to pages/: elsewhere an uppercase GET export is
+            // browser. Scoped to the routes directory: elsewhere an uppercase GET export is
             // just a name.
-            const source = args.path.startsWith(pagesDir)
+            const source = args.path.startsWith(routesDir)
               ? stripServerExports(args.path, raw).code
               : raw;
             const { code } = transform(args.path, source);

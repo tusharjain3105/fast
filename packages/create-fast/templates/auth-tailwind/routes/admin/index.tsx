@@ -1,7 +1,7 @@
 import { Button } from "../_ui/button";
 import { Card, CardBody, CardTitle } from "../_ui/card";
 
-// Only reachable through pages/admin/_middleware.ts. The session it sets is for
+// Only reachable through routes/admin/_middleware.ts. The session it sets is for
 // server code (route handlers, rpc functions): a page hydrates in the browser,
 // where server state does not exist, so it should not render from it.
 export default function Admin() {

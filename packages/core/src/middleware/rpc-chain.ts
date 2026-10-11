@@ -19,24 +19,24 @@ function segmentsOf(path: string): string[] {
 /**
  * The router-form pathname for the directory `modulePath` sits in.
  *
- * A module outside `pagesDir` maps to `/`, so it runs the root chain and
+ * A module outside `routesDir` maps to `/`, so it runs the root chain and
  * nothing deeper. That is the conservative answer: a helper in `lib/` has no
  * directory a route corresponds to, and inventing one would mean guessing.
  */
-export function pathnameForModule(modulePath: string, pagesDir: string): string {
+export function pathnameForModule(modulePath: string, routesDir: string): string {
   // One absolute and one relative share no root to compare from.
-  if (!Object.is(modulePath.startsWith("/"), pagesDir.startsWith("/"))) return "/";
+  if (!Object.is(modulePath.startsWith("/"), routesDir.startsWith("/"))) return "/";
 
   const moduleSegments = segmentsOf(modulePath);
-  const pagesSegments = segmentsOf(pagesDir);
-  // Compared by whole segment, so pages-archive/ is not mistaken for pages/.
+  const routesSegments = segmentsOf(routesDir);
+  // Compared by whole segment, so routes-archive/ is not mistaken for routes/.
   const inside =
-    moduleSegments.length > pagesSegments.length &&
-    pagesSegments.every((segment, index) => Object.is(segment, moduleSegments[index]));
+    moduleSegments.length > routesSegments.length &&
+    routesSegments.every((segment, index) => Object.is(segment, moduleSegments[index]));
   if (!inside) return "/";
 
   // The last segment is the filename, which names no path segment.
-  const directories = moduleSegments.slice(pagesSegments.length, -1);
+  const directories = moduleSegments.slice(routesSegments.length, -1);
   const converted = directories.map(convertSegment).filter((segment) => segment.length > 0);
   if (converted.length === 0) return "/";
 

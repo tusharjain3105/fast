@@ -251,7 +251,7 @@ function Detail({ trace }: { trace: Trace }): Node {
           {typeof trace.attrs.layout === "boolean"
             ? ([
                 (<span>layout</span>) as Node,
-                (<span>{trace.attrs.layout ? "pages/_layout.tsx" : "none"}</span>) as Node,
+                (<span>{trace.attrs.layout ? "_layout.tsx" : "none"}</span>) as Node,
               ] as Node[])
             : null}
           {typeof trace.attrs.renderMode === "string"

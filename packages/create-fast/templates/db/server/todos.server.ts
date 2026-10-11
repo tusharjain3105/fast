@@ -2,7 +2,7 @@
 // behind it, out of the browser bundle; rpc() is what makes an export callable
 // from a component. An unwrapped export stays unreachable.
 //
-// This lives outside pages/ because a `.server.ts` file under pages/ is refused.
+// This lives outside routes/ because a `.server.ts` file under routes/ is refused.
 import { rpc } from "@fast/core/server";
 
 import db from "../db";

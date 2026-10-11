@@ -36,7 +36,7 @@ export function writeStarter(root: string, name: string, meta: Partial<StarterMe
       devDependencies: { typescript: "latest" },
     }),
     "README.md": `# starter-${name}\n\nWhat this starter shows.\n`,
-    "pages/index.tsx": "export default function Home() { return <h1>Home</h1>; }\n",
+    "routes/index.tsx": "export default function Home() { return <h1>Home</h1>; }\n",
     ".gitignore": "node_modules\n.env\n*.db\n",
     ".env.example": "SESSION_SECRET=\n",
     ".env": "SESSION_SECRET=local-secret\n",

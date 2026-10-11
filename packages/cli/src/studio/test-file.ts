@@ -49,7 +49,15 @@ function valueAssertion(value: unknown): string | null {
   return `expect(res.value).toEqual(${literal(value)});`;
 }
 
-export function generateTest(call: SavedCall): { title: string; header: string; block: string } {
+/** `routesName` is the app's routes directory; the tester is told when it is not the default. */
+export function generateTest(
+  call: SavedCall,
+  routesName = "routes",
+): { title: string; header: string; block: string } {
+  const testerOptions =
+    routesName === "routes"
+      ? 'root: join(import.meta.dir, "..")'
+      : `root: join(import.meta.dir, ".."), routesDir: ${literal(routesName)}`;
   const title = `${call.name} as ${call.profile}: answers ${call.status}`;
   const options: string[] = [];
   if (call.cookie !== null) options.push(`cookie: ${literal(call.cookie)}`);
@@ -73,7 +81,7 @@ export function generateTest(call: SavedCall): { title: string; header: string; 
     ...(call.rollback ? ['import db from "../db/index";'] : []),
     "",
     "// Through the same endpoint the browser calls, so middleware and context apply.",
-    'const app = createRpcTester({ root: join(import.meta.dir, "..") });',
+    `const app = createRpcTester({ ${testerOptions} });`,
     "",
   ].join("\n");
 
@@ -97,22 +105,24 @@ function assertInside(projectPath: string, module: string): void {
 export function previewTest(
   projectPath: string,
   call: SavedCall,
+  routesName = "routes",
 ): { file: string; exists: boolean; source: string } {
   assertInside(projectPath, call.module);
   const file = testFileFor(call.module);
   const exists = existsSync(join(projectPath, file));
-  const { header, block } = generateTest(call);
+  const { header, block } = generateTest(call, routesName);
   return { file, exists, source: exists ? block : `${header}\n${block}` };
 }
 
 export function writeTest(
   projectPath: string,
   call: SavedCall,
+  routesName = "routes",
 ): { file: string; created: boolean } {
   assertInside(projectPath, call.module);
   const file = testFileFor(call.module);
   const path = join(projectPath, file);
-  const { title, header, block } = generateTest(call);
+  const { title, header, block } = generateTest(call, routesName);
 
   if (!existsSync(path)) {
     mkdirSync(join(projectPath, "tests"), { recursive: true });

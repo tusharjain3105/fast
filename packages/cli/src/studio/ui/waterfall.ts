@@ -30,8 +30,8 @@ const FILL: Record<TraceSpan["kind"], string> = {
 export function spanName(span: TraceSpan): string {
   if (span.kind === "sql" && typeof span.attrs.sql === "string") return span.attrs.sql;
   if (span.kind === "render") return "SSR render";
-  // Every page file is under pages/, so the prefix only costs width.
-  const file = span.name.replace(/^pages\//, "");
+  // Every page file is under routes/ (unless routesDir moves it), so the prefix only costs width.
+  const file = span.name.replace(/^routes\//, "");
   if (span.kind === "load" && span.name !== "module queries") return `load ${file}`;
   if (span.kind === "compile") return `compile ${file}`;
   return span.name;

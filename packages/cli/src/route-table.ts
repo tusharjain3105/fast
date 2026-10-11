@@ -9,7 +9,7 @@ import {
 } from "../../core/src/router/scanner";
 
 /**
- * One route table, built two ways: from a parse of `pages/` in dev, and from the
+ * One route table, built two ways: from a parse of the routes directory in dev, and from the
  * manifest a build emitted in production. Both produce this shape so the
  * dispatch cannot behave differently in one environment than the other.
  *
@@ -78,9 +78,9 @@ export function tableFromEntries(entries: ScannedRouteEntry[]): RouteTable {
   };
 }
 
-/** Parses a `pages/` directory. Used by `fast build` and tests. */
-export async function fromScan(pagesDir: string): Promise<RouteTable> {
-  return tableFromEntries(await scanRoutes(pagesDir));
+/** Parses a routes directory. Used by `fast build` and tests. */
+export async function fromScan(routesDir: string): Promise<RouteTable> {
+  return tableFromEntries(await scanRoutes(routesDir));
 }
 
 export function manifestFor(table: RouteTable, projectRoot: string): RouteManifest {

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 
 import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
@@ -55,7 +55,7 @@ function isRouteFile(file: string): boolean {
 
 /**
  * `*.server.ts` marks a module the client build replaces with a stub. Under
- * `pages/` a file is a route, so a file that claims to be both has no coherent
+ * the routes directory a file is a route, so a file that claims to be both has no coherent
  * meaning: it would be served as a URL and stubbed in the bundle at once.
  */
 function isServerModuleName(file: string): boolean {
@@ -70,7 +70,7 @@ export class RouteTableError extends Error {
   }
 }
 
-/** Exports that make a file under pages/ a route. A file with none of them is a helper. */
+/** Exports that make a file under the routes directory a route. A file with none of them is a helper. */
 const ROUTE_EXPORT_NAMES = new Set<string>(["default", "loader", "socket", ...HTTP_METHODS]);
 
 export interface RouteFileInfo {
@@ -269,8 +269,8 @@ export function createRouteIndex(dir: string): RouteIndex {
       broken.set(
         filePath,
         new RouteTableError(
-          `${filePath} is under pages/, so it is a route, but its .server. suffix marks it as ` +
-            `a server-only module that the client build stubs. Move it out of pages/, or drop the suffix.`,
+          `${filePath} is under ${basename(dir)}/, so it is a route, but its .server. suffix marks it as ` +
+            `a server-only module that the client build stubs. Move it out of ${basename(dir)}/, or drop the suffix.`,
         ),
       );
       return;
@@ -439,7 +439,7 @@ export function legacyAliasHint(info: RouteFileInfo, dir: string): string | null
   const parent = info.routePath.slice(0, info.routePath.length - stem.length - 1) || "/";
   const extension = name.slice(stem.length);
   return (
-    `[routes] pages/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
+    `[routes] ${basename(dir)}/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
     `since PRD-74. Rename it to index${extension} to serve ${parent}.`
   );
 }

@@ -1,4 +1,4 @@
-// Finding every _middleware.ts under pages/ (PRD-48).
+// Finding every _middleware.ts under the routes directory (PRD-48).
 //
 // The whole module is written around one rule: a middleware that cannot be
 // loaded makes its paths refuse to serve. The natural shape here is a
@@ -55,7 +55,7 @@ export function findMiddlewareFiles(dir: string): MiddlewareLocation[] {
     try {
       files = fs.readdirSync(currentDir) as string[];
     } catch {
-      // An unreadable directory is not a middleware failure. A missing pages/
+      // An unreadable directory is not a middleware failure. A missing routes
       // tree is the ordinary case for a project that has not made one yet.
       return;
     }
