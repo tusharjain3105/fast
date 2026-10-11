@@ -1,4 +1,4 @@
-import { state } from "@fast/core";
+import { compute, state } from "@fast/core";
 
 import { themeStore } from "../theme";
 
@@ -27,6 +27,29 @@ const SECTIONS = [
   { id: "database", label: "Database" },
   { id: "auth", label: "Authentication" },
 ];
+
+// ---------------------------------------------------------------------------
+// Active-section tracking
+// ---------------------------------------------------------------------------
+
+// Clears the 4rem sticky navbar with a little air, so an anchored heading is not hidden under it.
+const HEADING_SCROLL_MARGIN = "5rem";
+// A heading counts as the current section once its top passes this line, just below the margin.
+const ACTIVE_LINE_PX = 96;
+
+function sectionFromHash(): string | undefined {
+  const id = decodeURIComponent(window.location.hash.slice(1));
+  return SECTIONS.some((s) => Object.is(s.id, id)) ? id : undefined;
+}
+
+function sectionAtTop(headings: HTMLElement[]): string {
+  let current = SECTIONS[0].id;
+  for (const heading of headings) {
+    if (heading.getBoundingClientRect().top > ACTIVE_LINE_PX) break;
+    current = heading.id;
+  }
+  return current;
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -78,11 +101,12 @@ function SectionHeading({ id, children }: { id: string; children: string | strin
       style={{
         fontSize: "1.5rem",
         fontWeight: 700,
-        color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff",
+        color: themeStore.dark ? "#f1f5f9" : "#0f172a",
         marginTop: "3rem",
         marginBottom: "1rem",
         paddingTop: "1rem",
-        borderTop: "1px solid #1e293b",
+        borderTop: themeStore.dark ? "1px solid #1e293b" : "1px solid #e2e8f0",
+        scrollMarginTop: HEADING_SCROLL_MARGIN,
         letterSpacing: "-0.025em",
       }}
     >
@@ -129,7 +153,7 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
         margin: "1rem 0",
         borderRadius: "0.5rem",
         border: "1px solid #1e293b",
-        overflow: "hidden",
+        overflowX: "auto",
       }}
     >
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
@@ -222,34 +246,89 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
 
 export default function DocsPage() {
   const activeSection = state("overview");
+  const sectionsOpen = state(false);
+  let observer: IntersectionObserver | undefined;
+
+  function trackSections(): void {
+    const fromHash = sectionFromHash();
+    if (fromHash) activeSection.value = fromHash;
+    window.addEventListener("hashchange", onHashChange);
+
+    const headings = SECTIONS.map((s) => document.getElementById(s.id)).filter(
+      (el): el is HTMLElement => el !== null,
+    );
+    // The observer's first callback reports the load position; a deep link (/docs#auth) may
+    // name a section the page cannot scroll to the top, so the hash wins until the user scrolls.
+    let initialReport = true;
+    observer = new IntersectionObserver(
+      () => {
+        const skip = initialReport && fromHash !== undefined;
+        initialReport = false;
+        if (skip) return;
+        activeSection.value = sectionAtTop(headings);
+      },
+      { rootMargin: `-${ACTIVE_LINE_PX}px 0px 0px 0px`, threshold: [0, 1] },
+    );
+    for (const heading of headings) observer.observe(heading);
+  }
+
+  function untrackSections(): void {
+    observer?.disconnect();
+    observer = undefined;
+    window.removeEventListener("hashchange", onHashChange);
+  }
+
+  function onHashChange(): void {
+    const fromHash = sectionFromHash();
+    if (fromHash) activeSection.value = fromHash;
+  }
+
+  const activeLabel = compute(
+    () => SECTIONS.find((s) => Object.is(s.id, activeSection.value))?.label ?? "",
+  );
 
   return (
     <div
+      class="flex flex-col gap-4 px-4 py-8 md:flex-row md:gap-8 md:px-6"
       style={{
         maxWidth: "80rem",
         margin: "0 auto",
-        display: "flex",
-        gap: "2rem",
-        padding: "2rem 1.5rem",
         minHeight: "calc(100vh - 4rem)",
       }}
+      onMount={trackSections}
+      onUnmount={untrackSections}
     >
-      {/* ---- Sidebar ---- */}
+      {/* ---- Sidebar: a sticky column from md up, a collapsible bar below ---- */}
       <aside
+        class="shrink-0 md:sticky md:top-20 md:h-[calc(100vh-7rem)] md:w-56 md:overflow-y-auto md:border-r md:pr-4"
         style={{
-          width: "14rem",
-          flexShrink: 0,
-          position: "sticky",
-          top: "5rem",
-          height: "calc(100vh - 7rem)",
-          overflowY: "auto",
-          paddingRight: "1rem",
-          borderRight: themeStore.dark
-            ? "1px solid rgba(30,41,59,0.5)"
-            : "1px solid rgba(226,232,240,0.8)",
+          borderColor: themeStore.dark ? "rgba(30,41,59,0.5)" : "rgba(226,232,240,0.8)",
         }}
       >
-        <div style={{ marginBottom: "1.5rem" }}>
+        <button
+          type="button"
+          class="flex w-full items-center justify-between md:hidden"
+          aria-expanded={sectionsOpen.value ? "true" : "false"}
+          aria-controls="docs-sections"
+          onClick={() => {
+            sectionsOpen.value = !sectionsOpen.value;
+          }}
+          style={{
+            padding: "0.625rem 0.875rem",
+            borderRadius: "0.5rem",
+            border: themeStore.dark ? "1px solid #1e293b" : "1px solid #e2e8f0",
+            background: themeStore.dark ? "#0f172a" : "#ffffff",
+            color: themeStore.dark ? "#e2e8f0" : "#0f172a",
+            fontSize: "0.875rem",
+            cursor: "pointer",
+          }}
+        >
+          <span>On this page</span>
+          <span style={{ color: themeStore.dark ? "#7dd3fc" : "#0284c7" }}>
+            {activeLabel.value}
+          </span>
+        </button>
+        <div class="hidden md:block" style={{ marginBottom: "1.5rem" }}>
           <span
             style={{
               fontSize: "0.6875rem",
@@ -262,12 +341,19 @@ export default function DocsPage() {
             Documentation
           </span>
         </div>
-        <nav style={{ display: "flex", flexDirection: "column", gap: "0.125rem" }}>
+        <nav
+          id="docs-sections"
+          aria-label="Documentation sections"
+          data-open={sectionsOpen.value ? "true" : "false"}
+          class="flex flex-col gap-0.5 max-md:mt-2 max-md:data-[open=false]:hidden"
+        >
           {SECTIONS.map((s) => (
             <a
               href={`#${s.id}`}
+              aria-current={activeSection.value === s.id ? "true" : "false"}
               onClick={() => {
                 activeSection.value = s.id;
+                sectionsOpen.value = false;
               }}
               style={{
                 display: "block",
@@ -299,16 +385,17 @@ export default function DocsPage() {
       </aside>
 
       {/* ---- Content ---- */}
-      <div style={{ flex: 1, maxWidth: "52rem", paddingBottom: "4rem" }}>
+      <div style={{ flex: 1, minWidth: 0, maxWidth: "52rem", paddingBottom: "4rem" }}>
         {/* Header */}
         <div style={{ marginBottom: "2rem" }}>
           <h1
             style={{
               fontSize: "2.25rem",
               fontWeight: 700,
-              color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff",
+              color: themeStore.dark ? "#f1f5f9" : "#0f172a",
               letterSpacing: "-0.025em",
               margin: "0 0 0.75rem",
+              scrollMarginTop: HEADING_SCROLL_MARGIN,
             }}
           >
             Documentation
@@ -332,9 +419,7 @@ export default function DocsPage() {
           }}
         >
           Fast is a complete web framework built on Bun. Its core idea is{" "}
-          <strong
-            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
-          >
+          <strong style={{ color: themeStore.dark ? "#f1f5f9" : "#0f172a" }}>
             fine-grained reactivity
           </strong>{" "}
           — your components execute once, and only the specific DOM nodes that depend on changed
@@ -473,12 +558,7 @@ bun fast dev`}</Code>
         >
           Every component is a regular function that returns JSX. The key difference from React:
           your function body runs{" "}
-          <strong
-            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
-          >
-            exactly once
-          </strong>
-          .
+          <strong style={{ color: themeStore.dark ? "#f1f5f9" : "#0f172a" }}>exactly once</strong>.
         </p>
 
         <Code>{`import { state } from "fast";
@@ -685,19 +765,10 @@ console.log(fullName.value); // "Jane Doe" — recomputed automatically`}</Code>
           }}
         >
           Computed values are{" "}
-          <strong
-            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
-          >
-            lazy
-          </strong>{" "}
-          — the getter does not run until <InlineCode>.value</InlineCode> is first read. They are
-          also{" "}
-          <strong
-            style={{ color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff" }}
-          >
-            memoized
-          </strong>{" "}
-          — reading the value multiple times without a dependency change returns the cached result.
+          <strong style={{ color: themeStore.dark ? "#f1f5f9" : "#0f172a" }}>lazy</strong> — the
+          getter does not run until <InlineCode>.value</InlineCode> is first read. They are also{" "}
+          <strong style={{ color: themeStore.dark ? "#f1f5f9" : "#0f172a" }}>memoized</strong> —
+          reading the value multiple times without a dependency change returns the cached result.
         </p>
 
         <Code>{`const count = state(0);
@@ -1244,7 +1315,7 @@ const status = state<"loading" | "success" | "error">("loading");
             margin: "1rem 0",
             borderRadius: "0.5rem",
             border: "1px solid #1e293b",
-            overflow: "hidden",
+            overflowX: "auto",
           }}
         >
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
@@ -1489,7 +1560,7 @@ guard: async ({ cookies }) => {
             margin: "1rem 0",
             borderRadius: "0.5rem",
             border: "1px solid #1e293b",
-            overflow: "hidden",
+            overflowX: "auto",
           }}
         >
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
@@ -1793,7 +1864,7 @@ bun fast db:studio     # Open Drizzle Studio`}</Code>
             margin: "1rem 0",
             borderRadius: "0.5rem",
             border: "1px solid #1e293b",
-            overflow: "hidden",
+            overflowX: "auto",
           }}
         >
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
@@ -2030,7 +2101,7 @@ auth.loading    // state() — true during initial check
             style={{
               fontSize: "1.25rem",
               fontWeight: 700,
-              color: themeStore.dark ? "#f1f5f9" : themeStore.dark ? "#0f172a" : "#ffffff",
+              color: themeStore.dark ? "#f1f5f9" : "#0f172a",
               margin: "0 0 0.5rem",
             }}
           >
