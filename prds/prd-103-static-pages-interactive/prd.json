@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Static, ISR and PPR pages hydrate in dev and start without replacing their HTML, PPR holes hydrate once patched, and export const hydrate = false keeps a page JS-free",
+    "steps": [
+      "Step 1: Flip the PPR e2e click test from fixme, add click tests for static and ISR pages in the root and production configs, and a test that hydrate = false sends no module script",
+      "Step 2: Boot hydration for these modes, hydrate patched PPR holes in place, add the hydrate opt-out",
+      "Step 3: Update the render-mode docs and run every suite"
+    ],
+    "passes": false
+  }
+]
