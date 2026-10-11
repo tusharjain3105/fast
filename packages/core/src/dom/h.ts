@@ -235,8 +235,8 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     const flat = (children as unknown[]).flat(Infinity) as Child[];
     const childProp = flat.length === 1 ? flat[0] : flat;
     const result = tag({ ...(props ?? {}), children: childProp });
-    // A key on the call site has to reach the markup, or <For> cannot match a
-    // row to its server node during hydration and re-inserts it. Only the
+    // A key on the call site has to reach the markup, or <For> cannot check a
+    // server row against the client's item during hydration. Only the
     // component path needed this: the intrinsic path emits data-fast-key in the
     // attribute loop below, which a component return never reaches.
     if (props?.key !== undefined) {
@@ -275,8 +275,8 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         continue;
       }
       if (key === "key") {
-        // Emit the key as data-fast-key so <For> can rebuild its key→node map
-        // from the server DOM during hydration. (`key` itself is not a real
+        // Emit the key as data-fast-key so <For> can tell, during hydration,
+        // whether a server row shows the client's item. (`key` itself is not a real
         // HTML attribute and is never serialized as-is.) The compiler wraps
         // reactive keys (e.g. key={item.id}) in compute(), so unwrap to the
         // current value before serializing.

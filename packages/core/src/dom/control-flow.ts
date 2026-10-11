@@ -1,4 +1,5 @@
 import {
+  _getHydrationRoot,
   _getIdCounters,
   _nextControlFlowId,
   _setIdCounters,
@@ -72,12 +73,13 @@ interface CfAnchors {
 // Locate the server-rendered <!--type:id-->/<!--/type:id--> comment pair.
 function findCfMarkers(type: string, id: string): CfAnchors | null {
   if (typeof document === "undefined") return null;
-  const root = document.getElementById("root") ?? document.body;
+  const root = _getHydrationRoot() ?? document.getElementById("root") ?? document.body;
   if (!root) return null;
 
   const open = `${type}:${id}`;
   const close = `/${type}:${id}`;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+  // A partial's template content belongs to the template's own document.
+  const walker = (root.ownerDocument ?? document).createTreeWalker(root, NodeFilter.SHOW_COMMENT);
 
   let start: Comment | null = null;
   let node = walker.nextNode();
@@ -446,45 +448,71 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   // the server's ids (h() builds no DOM while hydrating; the result is only a
   // placeholder carrying the key). Server rows past the client's items are
   // removed, and the counters are set past them so ids after the list match.
+  //
+  // A server row whose data-fast-key differs from the client item's key shows
+  // another item, so it is rebuilt after hydration instead of reused. Matching
+  // it to the right server row instead would need the key before renderFn
+  // runs, and renderFn is what allocates the row's ids.
   function adoptServerRows(): void {
     const items = readValue(each) as T[];
     const serverRows = readServerRows(start, end);
     // The last boundary closes the list rather than opening a row.
     const terminal = serverRows.pop();
-    const adoptedCount = Math.min(items.length, serverRows.length);
-    // Every boundary bounds the row before it, the closing one included.
-    if (terminal) startNodes.add(terminal.boundary);
 
-    for (let i = 0; i < serverRows.length; i++) {
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- i < length
+    if (!terminal) {
+      // Markup without boundaries (cached from before they existed) cannot be
+      // split into rows. Rendering every item still advances the counters as
+      // the server did, so ids after the list match; the rows are rebuilt once
+      // hydration has bound to the old ones.
+      for (let i = 0; i < items.length; i++) renderFn(items[i], i);
+      afterHydration(() => clearBetween(start, end));
+      return;
+    }
+
+    const adoptedCount = Math.min(items.length, serverRows.length);
+    const stale: Node[] = [];
+    // Every boundary bounds the row before it, the closing one included.
+    for (const { boundary } of serverRows) startNodes.add(boundary);
+    startNodes.add(terminal.boundary);
+
+    for (let i = 0; i < adoptedCount; i++) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- i < adoptedCount
       const { boundary, counters } = serverRows[i]!;
-      startNodes.add(boundary);
-      if (i >= adoptedCount) continue;
       _setIdCounters(counters);
       const key = nodeKeyString(_getNodeKey(renderFn(items[i], i)), i);
-      rowStarts.set(key, boundary);
+      const root = boundary.nextSibling;
+      const serverKey = root instanceof Element ? root.getAttribute("data-fast-key") : null;
+      if (serverKey !== null && serverKey !== key) stale.push(boundary);
+      else rowStarts.set(key, boundary);
     }
 
-    for (const { boundary } of serverRows.slice(adoptedCount)) {
-      for (const node of rowExtent(boundary)) node.parentNode?.removeChild(node);
-      startNodes.delete(boundary);
-    }
-    if (terminal) {
-      startNodes.delete(terminal.boundary);
-      terminal.boundary.parentNode?.removeChild(terminal.boundary);
-      _setIdCounters(terminal.counters);
-    } else {
-      // Markup without boundaries cannot be split into rows; rebuild it.
-      clearBetween(start, end);
-    }
+    for (const { boundary } of serverRows.slice(adoptedCount)) removeRow(boundary);
+    startNodes.delete(terminal.boundary);
+    terminal.boundary.parentNode?.removeChild(terminal.boundary);
+    _setIdCounters(terminal.counters);
 
-    // Client-only items need real DOM, which h() does not build while
-    // hydrating; hydrateApp() is synchronous, so a microtask runs after it.
-    if (items.length > adoptedCount || !terminal) {
-      queueMicrotask(() => {
-        if (start.isConnected) update(readValue(each) as T[]);
+    // Client-only and rebuilt items need real DOM, which h() does not build
+    // while hydrating.
+    if (items.length > adoptedCount || stale.length > 0) {
+      afterHydration(() => {
+        for (const boundary of stale) removeRow(boundary);
       });
     }
+  }
+
+  function removeRow(first: Node): void {
+    for (const node of rowExtent(first)) node.parentNode?.removeChild(node);
+    startNodes.delete(first);
+  }
+
+  // hydrateApp() and _hydrateInto() are synchronous, so a microtask runs once
+  // the handlers are bound and a partial has been inserted into the page.
+  function afterHydration(prepare: () => void): void {
+    queueMicrotask(() => {
+      if (!start.isConnected) return;
+      prepare();
+      update(readValue(each) as T[]);
+    });
   }
 
   if (!isSSR && isReactive(each)) {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { compute, For, Fragment, h, query, Show, state, type State } from "@fast/core";
 
 import { _setSSR } from "../../src/reactivity/env";
-import { hydrateApp } from "../../src/ssr/hydrate";
+import { _hydrateInto, hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
 // PRD-84 tasks 2 and 3: apps/blog's /drafts page showed a draft twice after
@@ -341,5 +341,317 @@ describe("For() — hydration adoption", () => {
     root.remove();
     await flush();
     expect(root.querySelectorAll('[data-testid="draft-item"]').length).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: what sits around the list, partial hydration and stale markup
+// ---------------------------------------------------------------------------
+
+interface Row {
+  k: string;
+}
+
+function rows(...keys: string[]): Row[] {
+  return keys.map((k) => ({ k }));
+}
+
+function texts(testId: string): string[] {
+  return Array.from(document.querySelectorAll(`[data-testid="${testId}"]`)).map(
+    (el) => el.textContent ?? "",
+  );
+}
+
+function click(testId: string): void {
+  (document.querySelector(`[data-testid="${testId}"]`) as HTMLElement).click();
+}
+
+function listRow(r: Row, log: string[]): Node {
+  return h(
+    "li",
+    {
+      key: r.k,
+      "data-testid": "row",
+      onClick: () => {
+        log.push(r.k);
+      },
+    },
+    r.k,
+  ) as Node;
+}
+
+// Reactive text, events and a Show after the list, at several depths.
+function DeepPage(items: State<Row[]>, log: string[]): Node {
+  const count = state(0);
+  const open = state(false);
+  return h(
+    "main",
+    null,
+    h(
+      "div",
+      null,
+      h(
+        "section",
+        null,
+        For({ each: items, children: (r: Row) => listRow(r, log) }) as Node,
+        h(
+          "button",
+          {
+            "data-testid": "count",
+            onClick: () => {
+              count.value++;
+            },
+          },
+          "count",
+        ) as Node,
+        h(
+          "span",
+          { "data-testid": "text" },
+          compute(() => `n=${count.value}`),
+        ) as Node,
+      ) as Node,
+      h(
+        "button",
+        {
+          "data-testid": "toggle",
+          onClick: () => {
+            open.value = !open.value;
+          },
+        },
+        "toggle",
+      ) as Node,
+    ) as Node,
+    Show({
+      when: open,
+      children: () => h("p", { "data-testid": "shown" }, "shown") as Node,
+    }) as Node,
+    h(
+      "button",
+      {
+        "data-testid": "last",
+        onClick: () => {
+          log.push("last");
+        },
+      },
+      "last",
+    ) as Node,
+  ) as Node;
+}
+
+// A list inside a Show, with buttons after the Show.
+function ShownListPage(items: State<Row[]>, log: string[]): Node {
+  const open = state(true);
+  return h(
+    "div",
+    null,
+    Show({
+      when: open,
+      children: () =>
+        h("ul", null, For({ each: items, children: (r: Row) => listRow(r, log) }) as Node) as Node,
+    }) as Node,
+    h(
+      "button",
+      {
+        "data-testid": "last",
+        onClick: () => {
+          log.push("last");
+        },
+      },
+      "last",
+    ) as Node,
+    h(
+      "button",
+      {
+        "data-testid": "toggle",
+        onClick: () => {
+          open.value = !open.value;
+        },
+      },
+      "toggle",
+    ) as Node,
+  ) as Node;
+}
+
+type RowPage = (items: State<Row[]>, log: string[]) => Node;
+
+async function serverHtml(page: RowPage, server: Row[]): Promise<string> {
+  _setSSR(true);
+  const html = await renderToString(() => page(state(server), []));
+  _setSSR(false);
+  return html;
+}
+
+async function hydrateRows(
+  page: RowPage,
+  html: string,
+  client: Row[],
+): Promise<{ items: State<Row[]>; log: string[] }> {
+  document.body.innerHTML = `<div id="root">${html}</div>`;
+  const items = state(client);
+  const log: string[] = [];
+  hydrateApp(() => page(items, log));
+  await flush();
+  return { items, log };
+}
+
+describe("For() — hydration and what follows the list", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  const cases: { name: string; server: Row[]; client: Row[] }[] = [
+    { name: "fewer client items", server: rows("a", "b", "c"), client: rows("a") },
+    { name: "no client items", server: rows("a", "b"), client: [] },
+    { name: "more client items", server: rows("a"), client: rows("a", "b", "c") },
+    { name: "an empty server list", server: [], client: rows("a", "b") },
+  ];
+
+  for (const c of cases) {
+    it(`${c.name} — reactive text, events and Show after the list all bind`, async () => {
+      const { log } = await hydrateRows(DeepPage, await serverHtml(DeepPage, c.server), c.client);
+      const keys = c.client.map((r) => r.k);
+      expect(texts("row")).toEqual(keys);
+      click("count");
+      expect(texts("text")).toEqual(["n=1"]);
+      click("toggle");
+      await flush();
+      expect(texts("shown")).toEqual(["shown"]);
+      click("last");
+      for (const el of Array.from(document.querySelectorAll('[data-testid="row"]'))) {
+        (el as HTMLElement).click();
+      }
+      expect(log).toEqual(["last", ...keys]);
+    });
+  }
+
+  it("a list inside a Show — later events bind and the Show still toggles", async () => {
+    const html = await serverHtml(ShownListPage, rows("a", "b", "c"));
+    const { items, log } = await hydrateRows(ShownListPage, html, rows("a"));
+    expect(texts("row")).toEqual(["a"]);
+    click("last");
+    click("row");
+    expect(log).toEqual(["last", "a"]);
+    click("toggle");
+    await flush();
+    expect(texts("row")).toEqual([]);
+    click("toggle");
+    await flush();
+    items.value = rows("x", "a");
+    await flush();
+    expect(texts("row")).toEqual(["x", "a"]);
+  });
+
+  it("a client item keyed differently from its server row — the server row is not reused", async () => {
+    const html = await serverHtml(ShownListPage, rows("a", "b", "c"));
+    const { items, log } = await hydrateRows(ShownListPage, html, rows("b"));
+    expect(texts("row")).toEqual(["b"]);
+    click("last");
+    click("row");
+    expect(log).toEqual(["last", "b"]);
+    items.value = rows("x", "b");
+    await flush();
+    expect(texts("row")).toEqual(["x", "b"]);
+  });
+
+  it("clear and replace all after hydration", async () => {
+    const html = await serverHtml(DeepPage, rows("a", "b", "c"));
+    const { items } = await hydrateRows(DeepPage, html, rows("a", "b"));
+    items.value = [];
+    await flush();
+    expect(texts("row")).toEqual([]);
+    items.value = rows("x", "y");
+    await flush();
+    expect(texts("row")).toEqual(["x", "y"]);
+    items.value = rows("p", "q");
+    await flush();
+    expect(texts("row")).toEqual(["p", "q"]);
+    click("count");
+    expect(texts("text")).toEqual(["n=1"]);
+  });
+
+  it("markup without row boundaries — rows rebuild and ids after the list still match", async () => {
+    // Cached HTML from before boundaries existed.
+    const html = (await serverHtml(DeepPage, rows("a", "b", "c"))).replace(/<!--r:[\d.]+-->/g, "");
+    const { log } = await hydrateRows(DeepPage, html, rows("a", "b", "c"));
+    expect(texts("row")).toEqual(["a", "b", "c"]);
+    click("last");
+    click("count");
+    expect(texts("text")).toEqual(["n=1"]);
+    expect(log).toEqual(["last"]);
+  });
+});
+
+describe("_hydrateInto() — a page list beside a live layout list", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  function Layout(items: State<Row[]>): Node {
+    return h(
+      "nav",
+      null,
+      For({
+        each: items,
+        children: (r: Row) => h("a", { key: r.k, "data-testid": "nav" }, r.k) as Node,
+      }) as Node,
+      h("div", { id: "outlet" }) as Node,
+    ) as Node;
+  }
+
+  function PartialPage(items: State<Row[]>, log: string[]): Node {
+    return h(
+      "ul",
+      null,
+      For({ each: items, children: (r: Row) => listRow(r, log) }) as Node,
+      h(
+        "button",
+        {
+          "data-testid": "last",
+          onClick: () => {
+            log.push("last");
+          },
+        },
+        "last",
+      ) as Node,
+    ) as Node;
+  }
+
+  it("the page list, at the same control-flow id, leaves the layout list alone", async () => {
+    const layoutItems = state(rows("L1", "L2", "L3"));
+    _setSSR(true);
+    const layoutHtml = await renderToString(() => Layout(state(rows("L1", "L2", "L3"))));
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${layoutHtml}</div>`;
+    hydrateApp(() => Layout(layoutItems));
+    await flush();
+
+    // A nav partial renders on its own, so its ids restart at cf0 too.
+    const pageHtml = (await serverHtml(PartialPage, rows("p1", "p2"))).replace(
+      /<script id="fast-state"[\s\S]*?<\/script>/,
+      "",
+    );
+    const template = document.createElement("template");
+    template.innerHTML = pageHtml;
+    const pageItems = state(rows("p1"));
+    const log: string[] = [];
+    _hydrateInto(template.content, () => void PartialPage(pageItems, log), {});
+    document.getElementById("outlet")?.appendChild(template.content);
+    await flush();
+
+    expect(texts("nav")).toEqual(["L1", "L2", "L3"]);
+    expect(texts("row")).toEqual(["p1"]);
+    click("last");
+    click("row");
+    expect(log).toEqual(["last", "p1"]);
+
+    layoutItems.value = rows("L3", "L1", "L4");
+    pageItems.value = rows("p1", "p9");
+    await flush();
+    expect(texts("nav")).toEqual(["L3", "L1", "L4"]);
+    expect(texts("row")).toEqual(["p1", "p9"]);
   });
 });
