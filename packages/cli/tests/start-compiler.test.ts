@@ -42,10 +42,15 @@ afterAll(() => {
   rmSync(app, { recursive: true, force: true });
 });
 
-// Reads the server's stdout until `done` says it has seen enough, then stops it.
-async function startOutput(done: (out: string) => boolean): Promise<string> {
-  const port = 41000 + Math.floor(Math.random() * 2000);
-  const proc = Bun.spawn(["bun", CLI, "start", "--port", String(port)], {
+interface StartedServer {
+  origin: string;
+  output: () => string;
+  stop: () => Promise<void>;
+}
+
+// `--port 0` lets the OS pick a free port; the server prints the one it got.
+async function startServer(): Promise<StartedServer> {
+  const proc = Bun.spawn(["bun", CLI, "start", "--port", "0"], {
     cwd: app,
     env: { ...process.env, FAST_TRACE_PLUGIN: "1" },
     stdout: "pipe",
@@ -53,29 +58,51 @@ async function startOutput(done: (out: string) => boolean): Promise<string> {
   });
   let out = "";
   const decoder = new TextDecoder();
-  const deadline = setTimeout(() => proc.kill(), 15_000);
-  try {
-    for await (const chunk of proc.stdout) {
-      out += decoder.decode(chunk);
-      if (done(out)) break;
-    }
-  } finally {
-    clearTimeout(deadline);
+  const reading = (async (): Promise<void> => {
+    for await (const chunk of proc.stdout) out += decoder.decode(chunk);
+  })();
+  const stop = async (): Promise<void> => {
     proc.kill();
     await proc.exited;
+    await reading;
+  };
+  const deadline = Date.now() + 15_000;
+  let origin: string | undefined;
+  while (origin === undefined && Date.now() < deadline) {
+    origin = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+    if (origin === undefined) await Bun.sleep(25);
   }
-  return out;
+  if (origin === undefined) {
+    await stop();
+    throw new Error(`fast start did not come up:\n${out}`);
+  }
+  return { origin, output: () => out, stop };
 }
 
 describe("fast start — the Fast compiler runs on the server (PRD-104)", () => {
+  const routeFile = (): string => join(app, "routes", "index.tsx");
+
   it("registers the SSR compiler plugin before the first route import", async () => {
-    const routeFile = join(app, "routes", "index.tsx");
-    const out = await startOutput((text) => text.includes("Server active at"));
+    const server = await startServer();
+    await server.stop();
+    const out = server.output();
     const registered = out.indexOf("[ssr-plugin] registering");
-    const firstRouteLoad = out.indexOf(`[ssr-plugin] onLoad ${routeFile}`);
+    const firstRouteLoad = out.indexOf(`[ssr-plugin] onLoad ${routeFile()}`);
     expect(registered).toBeGreaterThanOrEqual(0);
     // Bun caches a module on first import, so an onLoad for the route at all
     // means the plugin was in place before the manifest imported it.
     expect(firstRouteLoad).toBeGreaterThan(registered);
+  }, 30_000);
+
+  // Whatever loads modules from source without a manifest (middleware, and any
+  // .tsx they import) gets the same compiler as the manifest path.
+  it("registers the plugin before serving even without a manifest", async () => {
+    rmSync(join(app, ".fast", "dist", "manifest.ts"));
+    const server = await startServer();
+    await server.stop();
+    const out = server.output();
+    const registered = out.indexOf("[ssr-plugin] registering");
+    expect(registered).toBeGreaterThanOrEqual(0);
+    expect(out.indexOf("Server active at")).toBeGreaterThan(registered);
   }, 30_000);
 });

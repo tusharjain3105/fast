@@ -711,10 +711,11 @@ export default function Page() {
     // The server bundle (.fast/dist/server/index.js) embeds an already compiled
     // manifest; importing the source one over it would undo that.
     const manifestPreset = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ !== undefined;
+    // manifest.ts imports every route source, and without one routes load from
+    // source, so the compiler plugin has to be in place first or Bun caches them
+    // under its plain JSX transform.
+    if (!isDev && !manifestPreset) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
     if (!isDev && !manifestPreset && existsSync(manifestPath)) {
-      // manifest.ts imports every route source, so the compiler plugin has to
-      // be in place first or Bun caches them under its plain JSX transform.
-      await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
       try {
         const manifestMod = await import(manifestPath);
         (globalThis as Record<string, unknown>).__FAST_MANIFEST__ = manifestMod;
@@ -2905,6 +2906,10 @@ ${prodCssLinks}    <style>
       process.exit(1);
     }
     const outDir = pathResolve(projectPath, ".fast", "dist");
+
+    // The static pre-render imports route modules into this process, and must
+    // render them the way `fast start` and `fast dev` do (PRD-104).
+    await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
 
     // Clear old build
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
