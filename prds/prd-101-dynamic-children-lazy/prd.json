@@ -5,8 +5,8 @@
     "steps": [
       "Step 1: Write a compiler test for the thunk and a core test that a child's body does not run in shell mode",
       "Step 2: Extend the control-flow thunking pass to Dynamic and build children only outside shell mode",
-      "Step 3: Run the compiler, core and CLI suites and the PPR e2e"
+      "Step 3: Run the compiler, core and CLI suites (there is no browser PPR e2e yet; one is added as a follow-up)"
     ],
-    "passes": false
+    "passes": true
   }
 ]

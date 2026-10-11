@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**60 of 83 PRDs complete**, 308 of 372 tasks ticked.
+**61 of 83 PRDs complete**, 309 of 372 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (23)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,10 +45,9 @@ its own commits and solution note saying the old number.
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | In progress (1/2) |
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
-| 101 | [dynamic-children-lazy](./prd-101-dynamic-children-lazy/) | Dynamic builds its children only for the per-request render | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
 
-## Complete (60)
+## Complete (61)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -112,6 +111,7 @@ its own commits and solution note saying the old number.
 | 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | 2 | yes |
 | 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | 2 | yes |
 | 99 | [type-only-imports](./prd-99-type-only-imports/) | Imports used only as types never reach the browser | 1 | yes |
+| 101 | [dynamic-children-lazy](./prd-101-dynamic-children-lazy/) | Dynamic builds its children only for the per-request render | 1 | yes |
 
 ## Planned, with no folder yet
 

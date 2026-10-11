@@ -28,4 +28,4 @@ SSR and client render they are.
 ## Testing
 
 - Compiler test for the thunk; core test that a child component's body does not run in shell mode;
-  the PPR e2e still passes.
+  the PPR unit suites in packages/cli/tests/render-modes.test.ts still pass; a browser PPR e2e is added as a follow-up.
