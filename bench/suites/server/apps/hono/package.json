@@ -1,0 +1,9 @@
+{
+  "name": "bench-server-hono",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite: the five routes in Hono on Bun, SSR through hono/jsx.",
+  "dependencies": {
+    "hono": "4.13.13"
+  }
+}

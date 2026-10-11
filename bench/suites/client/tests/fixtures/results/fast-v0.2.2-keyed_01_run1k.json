@@ -1,0 +1,1 @@
+{"framework":"fast-v0.2.2-keyed","keyed":true,"benchmark":"01_run1k","type":"cpu","values":{"total":{"min":40,"max":44,"median":42,"mean":42,"stddev":2,"values":[44,40,42]},"script":{"min":14,"max":16,"median":15,"mean":15,"stddev":1,"values":[14,16,15]},"paint":{"min":26,"max":28,"median":27,"mean":27,"stddev":1,"values":[28,26,27]}}}

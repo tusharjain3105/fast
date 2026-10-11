@@ -1,0 +1,1 @@
+{"framework":"vue-v3.5.39-keyed","keyed":true,"benchmark":"43_first-paint","type":"size","values":{"DEFAULT":{"min":90,"max":90,"median":90,"mean":90,"stddev":null,"values":[90]}}}
