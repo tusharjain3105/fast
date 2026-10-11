@@ -708,7 +708,13 @@ export default function Page() {
     }
 
     const manifestPath = pathResolve(projectPath, ".fast/dist/manifest.ts");
-    if (!isDev && existsSync(manifestPath)) {
+    // The server bundle (.fast/dist/server/index.js) embeds an already compiled
+    // manifest; importing the source one over it would undo that.
+    const manifestPreset = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ !== undefined;
+    if (!isDev && !manifestPreset && existsSync(manifestPath)) {
+      // manifest.ts imports every route source, so the compiler plugin has to
+      // be in place first or Bun caches them under its plain JSX transform.
+      await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
       try {
         const manifestMod = await import(manifestPath);
         (globalThis as Record<string, unknown>).__FAST_MANIFEST__ = manifestMod;
