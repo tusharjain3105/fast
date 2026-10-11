@@ -34,6 +34,7 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
+  _setHydrationRoot,
   _setHydrationData,
   _setSSRStringMode,
 } from "../reactivity/env";
@@ -339,11 +340,13 @@ export function hydrateApp(Page: FastComponent): void {
   _resetEventRegistry();
   _setSSRStringMode(false);
   _setHydrating(true);
+  _setHydrationRoot(root);
 
   try {
     Page({});
   } finally {
     _setHydrating(false);
+    _setHydrationRoot(null);
   }
 
   attachCollectedBindings(root);
@@ -373,10 +376,14 @@ export function _hydrateInto(
   _resetEventRegistry();
   _setSSRStringMode(false);
   _setHydrating(true);
+  // Control-flow markers are looked up inside `container` only: the partial's
+  // ids restart at zero and would otherwise match the live layout's.
+  _setHydrationRoot(container);
   try {
     factory();
   } finally {
     _setHydrating(false);
+    _setHydrationRoot(null);
   }
 
   attachCollectedBindings(container);

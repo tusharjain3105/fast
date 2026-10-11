@@ -227,6 +227,13 @@ function markSelectedOptions(html: string, values: string[]): string {
   });
 }
 
+// <For> writes a server row's key into its boundary comment, which covers rows
+// that cannot carry data-fast-key (fragments, a <Show> or <For> at the root).
+function withSSRKey(html: SafeHtml, key: unknown): string {
+  _nodeKeyMap.set(html as unknown as Node, key);
+  return html as unknown as string;
+}
+
 // Build an HTML string from tag + props + children in SSR string mode.
 // Returns a string cast as Node to satisfy TypeScript call sites.
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
@@ -235,22 +242,24 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     const flat = (children as unknown[]).flat(Infinity) as Child[];
     const childProp = flat.length === 1 ? flat[0] : flat;
     const result = tag({ ...(props ?? {}), children: childProp });
-    // A key on the call site has to reach the markup, or <For> cannot match a
-    // row to its server node during hydration and re-inserts it. Only the
-    // component path needed this: the intrinsic path emits data-fast-key in the
-    // attribute loop below, which a component return never reaches.
+    // A key on the call site reaches the markup as data-fast-key (documented
+    // markup; <For> itself reads the key from its row boundary, see
+    // withSSRKey). Only the component path needed this: the intrinsic path
+    // emits data-fast-key in the attribute loop below, which a component
+    // return never reaches.
     if (props?.key !== undefined) {
       // The compiler wraps every non-literal JSX attribute in compute(), so a
       // key arrives as a signal; String() on that is "[object Object]" and
       // every row would share one key.
       const rawKey = isReactive(props.key) ? deepResolveReactive(props.key).value : props.key;
       const keyed = withFastKey(String(result), rawKey);
-      if (keyed !== null) return new SafeHtml(keyed) as unknown as string;
+      if (keyed !== null) return withSSRKey(new SafeHtml(keyed), rawKey);
+      // Preserve the SafeHtml instance when a component already returns one.
+      // Re-wrapping in a fresh SafeHtml would break identity-based registries
+      // (e.g. <Match> sentinels keyed in a WeakMap that <Switch> looks up).
+      // SafeHtml is immutable, so sharing the instance is safe.
+      return withSSRKey(result instanceof SafeHtml ? result : new SafeHtml(String(result)), rawKey);
     }
-    // Preserve the SafeHtml instance when a component already returns one.
-    // Re-wrapping in a fresh SafeHtml would break identity-based registries
-    // (e.g. <Match> sentinels keyed in a WeakMap that <Switch> looks up).
-    // SafeHtml is immutable, so sharing the instance is safe.
     if (result instanceof SafeHtml) return result as unknown as string;
     return new SafeHtml(String(result)) as unknown as string;
   }
@@ -275,8 +284,8 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         continue;
       }
       if (key === "key") {
-        // Emit the key as data-fast-key so <For> can rebuild its key→node map
-        // from the server DOM during hydration. (`key` itself is not a real
+        // Emit the key as data-fast-key, the documented marker for a keyed row
+        // (<For> reads its row boundary instead). (`key` itself is not a real
         // HTML attribute and is never serialized as-is.) The compiler wraps
         // reactive keys (e.g. key={item.id}) in compute(), so unwrap to the
         // current value before serializing.
@@ -375,8 +384,11 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     attrStr += ' data-fast-hydratable="true"';
   }
 
-  if (VOID_TAGS.has(tag)) return new SafeHtml(`<${tag}${attrStr}>`) as unknown as string;
-  return new SafeHtml(`<${tag}${attrStr}>${childHtml}</${tag}>`) as unknown as string;
+  const html = VOID_TAGS.has(tag)
+    ? new SafeHtml(`<${tag}${attrStr}>`)
+    : new SafeHtml(`<${tag}${attrStr}>${childHtml}</${tag}>`);
+  if (props?.key === undefined) return html as unknown as string;
+  return withSSRKey(html, isReactive(props.key) ? deepResolveReactive(props.key).value : props.key);
 }
 
 type Props = Record<string, unknown> | null;
@@ -441,7 +453,11 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (typeof tag === "function") {
       const flat = (children as unknown[]).flat(Infinity) as Child[];
       const childProp = flat.length === 1 ? flat[0] : flat;
-      return tag({ ...(props ?? {}), children: childProp });
+      const result = tag({ ...(props ?? {}), children: childProp });
+      // <For> keys adopted server rows by what the client renders, so the key
+      // has to reach hydration's placeholder nodes too.
+      if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
+      return result;
     }
 
     // Collect event handlers and reactive props for this element.
@@ -483,7 +499,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     }
 
     // Return a dummy fragment — we don't touch the real DOM during this phase.
-    return document.createDocumentFragment();
+    const placeholder = document.createDocumentFragment();
+    if (props?.key !== undefined) _nodeKeyMap.set(placeholder, props.key);
+    return placeholder;
   }
 
   if (typeof tag === "function") {

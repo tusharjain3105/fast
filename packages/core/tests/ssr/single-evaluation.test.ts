@@ -10,6 +10,7 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setSSRStringMode,
+  _ssrStringMode,
 } from "../../src/reactivity/env";
 import { hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
@@ -81,23 +82,28 @@ describe("renderToString() — single evaluation of reactive children", () => {
   });
 
   it("DOM mode — a reactive child's getter runs once", () => {
+    const previousStringMode = _ssrStringMode;
     _setSSR(true);
     _setSSRStringMode(false);
-    _resetSSRRegistry();
-    _resetEventRegistry();
-    const items = state(["a", "b"]);
-    let runs = 0;
-    const el = h(
-      "ul",
-      null,
-      compute(() => {
-        runs++;
-        return items.value.map((x) => h("li", null, x));
-      }),
-    ) as HTMLElement;
-    _setSSR(false);
-    expect(runs).toBe(1);
-    expect(el.querySelectorAll("li").length).toBe(2);
+    try {
+      _resetSSRRegistry();
+      _resetEventRegistry();
+      const items = state(["a", "b"]);
+      let runs = 0;
+      const el = h(
+        "ul",
+        null,
+        compute(() => {
+          runs++;
+          return items.value.map((x) => h("li", null, x));
+        }),
+      ) as HTMLElement;
+      expect(runs).toBe(1);
+      expect(el.querySelectorAll("li").length).toBe(2);
+    } finally {
+      _setSSR(false);
+      _setSSRStringMode(previousStringMode);
+    }
   });
 });
 

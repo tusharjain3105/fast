@@ -12,7 +12,7 @@ export interface Computed<T> {
 
 // compute<T>(getter) — lazy, memoized derived value.
 //
-// The getter is not called until .value is first read. The result is cached
+// The getter is not called until .value or peek() is first read. The result is cached
 // and only re-computed when a tracked dependency (state() or store()) changes.
 //
 // Dependency tracking uses the same active-effect stack as state() and store().

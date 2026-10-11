@@ -44,9 +44,9 @@ This is the sharpest operational edge in the framework, and it is worth understa
 
 - A `query()` without a `key` starts at `null` on the client, so the client renders a loading branch where the server rendered data. Different node counts, shifted ids, broken handlers, and the breakage appears in whatever renders last, which is the layout.
 - A component whose output depends on `typeof window`, `Date.now()`, or `Math.random()` produces the same class of drift.
-- A `key` dropped from a component's SSR root does the same thing, which is why `h()` explicitly injects `data-fast-key` on the root element.
+- A `<For>` whose client list differs from the server's would do the same thing, which is why the server writes a boundary comment before each row carrying the id counters and the row's `key`. Hydration skips a server row the client has no item for without shifting later ids, and rebuilds a row whose key does not match the client's item.
 
-The framework's answer to all three is the same: make the client's first render identical to the server's, then let reactivity take over. `query({ key })` transfers the data so the first render matches. `bootstrap` reads `#fast-state` synchronously at construction, not a tick later, because a tick later is already after the hydrating render.
+The framework's answer to the first two is the same: make the client's first render identical to the server's, then let reactivity take over. `query({ key })` transfers the data so the first render matches. `bootstrap` reads `#fast-state` synchronously at construction, not a tick later, because a tick later is already after the hydrating render.
 
 ## How to use
 
