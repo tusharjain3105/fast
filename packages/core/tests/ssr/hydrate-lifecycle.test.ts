@@ -4,7 +4,7 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
-import { compute, h, state } from "@fast/core";
+import { compute, For, h, Show, state } from "@fast/core";
 
 import { fireMountLifecycles } from "../../src/dom/events";
 import { _renderOutletSSR, Outlet } from "../../src/dom/layout-outlet";
@@ -201,5 +201,84 @@ describe("onMount — no double firing", () => {
     await flush();
     expect(document.body.textContent).toContain("about");
     expect(calls).toEqual(["home", "layout", "about"]);
+  });
+});
+
+describe("hydrateApp() — onMount on first load inside control flow and components", () => {
+  it("fires for a For row, a Show branch and a component, once each", async () => {
+    function Card(): Node {
+      return h("article", { onMount: () => calls.push("component") }, "card") as Node;
+    }
+    function Page(): Node {
+      return h(
+        "div",
+        null,
+        h(
+          "ul",
+          null,
+          For({
+            each: state([{ id: 1 }, { id: 2 }]),
+            children: (item: { id: number }) =>
+              h(
+                "li",
+                { key: item.id, onMount: () => calls.push(`row:${item.id}`) },
+                String(item.id),
+              ) as Node,
+          }) as Node,
+        ) as Node,
+        Show({
+          when: state(true),
+          children: () => h("p", { onMount: () => calls.push("show") }, "shown") as Node,
+        }) as Node,
+        h(Card, null),
+      ) as Node;
+    }
+    document.body.innerHTML = `<div id="root">${await ssr(Page)}</div>`;
+
+    hydrateApp(Page);
+
+    expect(calls.toSorted()).toEqual(["component", "row:1", "row:2", "show"]);
+  });
+});
+
+describe("Outlet — server-nav fetch failure fallback", () => {
+  const originalFetch = globalThis.fetch;
+  beforeEach(() => {
+    globalThis.location.href = "http://localhost/";
+    _routes.length = 0;
+    _reinitUrlStore();
+    globalThis.fetch = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    _routes.length = 0;
+  });
+
+  it("renders the page on the client and fires its onMount once", async () => {
+    function Layout({ children }: { children?: Node }): Node {
+      return h("div", null, h("main", null, children as Node) as Node) as Node;
+    }
+    function Home(): Node {
+      return h("section", null, "home") as Node;
+    }
+    function Remote(): Node {
+      return h("section", { onMount: () => calls.push("remote") }, "remote") as Node;
+    }
+    registerRoutes([
+      { path: "/", page: Home, layouts: [Layout] },
+      { path: "/remote", page: Remote, layouts: [Layout], serverNav: true },
+    ]);
+    const html = await ssr(() => _renderOutletSSR({ layouts: [Layout], page: Home, params: {} }));
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    hydrateApp(Outlet);
+
+    navigate("/remote");
+    await flush();
+    await flush();
+
+    expect(document.body.textContent).toContain("remote");
+    expect(calls).toEqual(["remote"]);
   });
 });

@@ -262,7 +262,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       }
       // Fallback: render the page client-side so navigation never dead-ends.
       clearContent();
-      start.parentNode?.insertBefore(page(pageProps(params, undefined)), end);
+      mount(page, pageProps(params, undefined), true);
     }
   }
 
