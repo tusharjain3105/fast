@@ -31,6 +31,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 
 ### Next, in order
 
+0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
 1. PRD-103 static, ISR and PPR pages are interactive (today they ship no client JS, so every handler on them is dead). Then the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear

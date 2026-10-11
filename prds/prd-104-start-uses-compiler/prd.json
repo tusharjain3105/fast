@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "fast start compiles every route module with the Fast compiler for SSR, so production server HTML matches dev",
+    "steps": [
+      "Step 1: Write e2e-prod tests for compute markers, a hidden Show branch whose body never runs and the PPR shell item, plus a CLI test that the plugin is registered before the first route import",
+      "Step 2: Register the SSR compiler plugin in production before the manifest import",
+      "Step 3: Run every e2e config and verify:scaffold"
+    ],
+    "passes": false
+  }
+]
