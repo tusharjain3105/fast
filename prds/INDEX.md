@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**58 of 79 PRDs complete**, 305 of 367 tasks ticked.
+**58 of 80 PRDs complete**, 305 of 368 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,6 +45,7 @@ its own commits and solution note saying the old number.
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | In progress (1/2) |
 | 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | Not started |
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
+| 99 | [type-only-imports](./prd-99-type-only-imports/) | Imports used only as types never reach the browser | Not started |
 
 ## Complete (58)
 
