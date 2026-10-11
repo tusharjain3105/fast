@@ -24,10 +24,10 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 | Work | Where | State | Finishes with |
 |---|---|---|---|
 | PRD-79 tasks 1 to 3: bench harness, `self`, `client`, `server` suites | worktree `agent-a6c621ae` | Tasks 1-2 reviewed; task 3 committed (`ac81d88`) with a load guard, no clean numbers yet | Clean run in a quiet window, review, merge |
-| PRD-86: a compute shown in two places updates in both | worktree `agent-a5630937` | Code review PASS | Perf check in a quiet window, then merge |
+| PRD-86: a compute shown in two places updates in both | merged `59054dc` | Done: unit 2222, e2e 102 + 15 + 18 + 21 + 8 | |
 | PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Done: unit 2210, e2e 102 + 15 + 18 + 21 | Task 2 queued |
-| PRD-40 search modal fix | worktree `agent-aba868c5` | App change done | Spec rerun, review, merge |
-| PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 in review fixes; tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
+| PRD-40 search modal fix | merged `c449e14` | Done: 8 of 8 | Follow-ups in PRD-40 task 4 |
+| PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 done (`e13a6fb`); tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
 
 ### Next, in order
 

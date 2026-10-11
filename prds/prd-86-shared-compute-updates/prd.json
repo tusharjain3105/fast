@@ -7,6 +7,6 @@
       "Step 2: Fix the compute notification path so a pending notification is not swallowed by an early re-evaluation",
       "Step 3: Run the core and CLI suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   }
 ]

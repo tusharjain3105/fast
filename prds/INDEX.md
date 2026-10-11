@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**55 of 73 PRDs complete**, 296 of 358 tasks ticked.
+**56 of 73 PRDs complete**, 297 of 358 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (18)
+## Open (17)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -35,7 +35,6 @@ its own commits and solution note saying the old number.
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
-| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | Not started |
 | 87 | [lifecycle-after-hydration](./prd-87-lifecycle-after-hydration/) | Lifecycle hooks fire for server-rendered content and For rows | In progress (1/2) |
 | 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | Not started |
 | 89 | [prerender-loaders](./prd-89-prerender-loaders/) | Prerendered loader pages, and loaders that return a query | Not started |
@@ -43,7 +42,7 @@ its own commits and solution note saying the old number.
 | 91 | [effects-do-not-pile-up](./prd-91-effects-do-not-pile-up/) | Effects that re-run do not pile up | Not started |
 | 92 | [production-server-no-dev-code](./prd-92-production-server-no-dev-code/) | A production server ships no dev code | Not started |
 
-## Complete (55)
+## Complete (56)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -102,6 +101,7 @@ its own commits and solution note saying the old number.
 | 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
 | 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
+| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 
 ## Planned, with no folder yet
 

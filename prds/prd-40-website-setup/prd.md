@@ -89,13 +89,17 @@ registered from there. PRD-42 adds the docs index through the same function.
 
 ## Search modal status (2026-10-11)
 
-The Ctrl+K modal fix is blocked by two framework bugs: the PRD-74 dev server 404s
-`/@fast/compiler/route-exports.ts`, so the site never hydrates, and PRD-84 (a
-reactive child evaluated twice during SSR, so event ids are shifted). Once both
-land, the app-side fix is `onActivate` to `onClick`. Approved test hooks:
-`data-testid="search-overlay"`, `role="dialog"`, and `aria-selected` on results.
-The spec is written: `apps/website/e2e/search.spec.ts` in worktree branch
-`worktree-agent-aba868c5ea7b31c35` (uncommitted).
+Fixed and merged (`c449e14`): Ctrl/Cmd+K and the Search button open the modal with the input
+focused; Escape, an overlay click and choosing a result close it; arrows and Enter navigate. The
+cause was app-side (`onActivate` is not a Fast event) on top of three framework bugs fixed in
+PRD-84, PRD-87 and PRD-74. `apps/website/e2e/search.spec.ts` covers it (8 tests).
+
+Follow-ups for task 4 (search state for PRD-42), from the review:
+- The document keydown listener is never removed; add cleanup so a remount cannot stack it.
+- Add a focus trap and return focus to the Search button on close (`aria-modal` is set).
+- `aria-selected` on links is invalid: use `role="listbox"` and `role="option"` (or a combobox).
+- Enter does a full page load; switch to client navigation.
+- The website e2e config uses `retries: 1` and `reuseExistingServer`; CI should run with 0 retries.
 
 ## Open questions
 
