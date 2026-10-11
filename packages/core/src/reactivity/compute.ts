@@ -50,6 +50,9 @@ export function compute<T>(getter: () => T): Computed<T> {
   // cache would see "no change" and drop the update for everyone else (PRD-86).
   // Records rather than a Map so the flush loop does no keyed lookups.
   const subscribers = new Set<SubscriberRecord<T>>();
+  // Looked up only in subscribe and unsubscribe: one record per callback, so the
+  // same cb subscribed twice is called once and either unsubscribe removes it.
+  const recordByCallback = new Map<(value: T) => void, SubscriberRecord<T>>();
 
   // Devtools: register this compute node. peek returns the last cached value
   // (best-effort, side-effect-free — does not force a re-evaluation).
@@ -175,11 +178,17 @@ export function compute<T>(getter: () => T): Computed<T> {
       // will ever fire.
       evaluate();
 
-      const record: SubscriberRecord<T> = { cb, last: _cache, active: true };
-      subscribers.add(record);
+      if (!recordByCallback.has(cb)) {
+        const record: SubscriberRecord<T> = { cb, last: _cache, active: true };
+        subscribers.add(record);
+        recordByCallback.set(cb, record);
+      }
       return () => {
+        const record = recordByCallback.get(cb);
+        if (record === undefined) return;
         record.active = false;
         subscribers.delete(record);
+        recordByCallback.delete(cb);
       };
     },
   };

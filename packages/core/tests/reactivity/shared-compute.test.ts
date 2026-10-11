@@ -153,6 +153,24 @@ describe("compute() — notification count per subscriber", () => {
     expect([first, second]).toEqual([2, 2]);
   });
 
+  it("same callback subscribed twice — called once per change, one unsubscribe removes it", () => {
+    const s = state(1);
+    const label = compute(() => "n=" + s.value);
+    const seen: string[] = [];
+    const cb = (v: string): void => {
+      seen.push(v);
+    };
+    const unsubscribeFirst = label.subscribe(cb);
+    label.subscribe(cb);
+
+    s.value = 2;
+    expect(seen).toEqual(["n=2"]);
+
+    unsubscribeFirst();
+    s.value = 3;
+    expect(seen).toEqual(["n=2"]);
+  });
+
   it("does not notify when the value is unchanged by Object.is — even after an early read", () => {
     const s = state(2);
     const trigger = compute(() => s.value);
