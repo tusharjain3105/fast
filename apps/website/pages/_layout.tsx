@@ -365,10 +365,10 @@ export default function RootLayout({ children }: { children?: Node }) {
                 gap: "0.5rem",
                 padding: "0.375rem 0.75rem",
                 borderRadius: "0.5rem",
-                border: "1px solid rgba(51,65,85,0.5)",
-                background: "rgba(15,23,42,0.6)",
+                border: themeStore.dark ? "1px solid rgba(51,65,85,0.5)" : "1px solid #cbd5e1",
+                background: themeStore.dark ? "rgba(15,23,42,0.6)" : "#ffffff",
                 fontSize: "0.875rem",
-                color: "#64748b",
+                color: themeStore.dark ? "#94a3b8" : "#475569",
                 cursor: "pointer",
                 transition: "border-color 0.15s",
               }}
@@ -391,11 +391,11 @@ export default function RootLayout({ children }: { children?: Node }) {
                 style={{
                   padding: "0.125rem 0.375rem",
                   borderRadius: "0.25rem",
-                  border: "1px solid #334155",
-                  background: "#1e293b",
+                  border: themeStore.dark ? "1px solid #334155" : "1px solid #e2e8f0",
+                  background: themeStore.dark ? "#1e293b" : "#f1f5f9",
                   fontFamily: "monospace",
                   fontSize: "10px",
-                  color: "#64748b",
+                  color: themeStore.dark ? "#94a3b8" : "#475569",
                 }}
               >
                 &#8984;K
@@ -559,7 +559,13 @@ export default function RootLayout({ children }: { children?: Node }) {
       {/* ---- Footer ---- */}
       <footer style={{ borderTop: "1px solid rgba(30,41,59,0.5)", background: "#020617" }}>
         <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8" style={{ padding: "4rem 1rem" }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "2rem" }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(8rem, 1fr))",
+              gap: "2rem",
+            }}
+          >
             <div>
               <div
                 style={{
