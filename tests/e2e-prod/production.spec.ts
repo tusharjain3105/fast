@@ -31,6 +31,18 @@ test.describe("routes", () => {
     await expect(page.getByTestId("layout-count")).toHaveText("1");
     expect(errors).toEqual([]);
   });
+
+  test("a page importing a type without `type` hydrates (PRD-99)", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto("/type-import");
+    await page.getByTestId("type-import-click").click();
+    await expect(page.getByTestId("type-import-clicks")).toHaveText("1");
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("API routes", () => {

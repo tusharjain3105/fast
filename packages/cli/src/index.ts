@@ -22,6 +22,7 @@ import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
 import {
   auditClientBundle,
   collectAuditInput,
@@ -695,6 +696,8 @@ export default function Page() {
     // build, where the client output mirrors the project layout.
     const routesName = routesDirInfo.name;
     const coreSrcDir = join(pkgCoreDir, "src");
+    // Read at startup: changing verbatimModuleSyntax takes a dev server restart.
+    const appTranspile = { verbatimModuleSyntax: readVerbatimModuleSyntax(projectPath) };
 
     if (isDev) {
       const hint = pagesIgnoredHint(projectPath, fastConfig?.routesDir);
@@ -960,7 +963,7 @@ ${ERROR_OVERLAY_SCRIPT}`
           source = compilerTransform(resolved, source).code;
         }
         const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
-        const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(source);
+        const js = await transpileForBrowser(source, loader);
         return new Response(injectFastImports(js), {
           headers: { "Content-Type": "application/javascript" },
         });
@@ -1870,10 +1873,7 @@ ${ERROR_OVERLAY_SCRIPT}`
                 if (await file.exists()) {
                   const contents = await file.text();
                   const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
-                  const js = await new Bun.Transpiler({
-                    loader,
-                    target: "browser",
-                  }).transform(contents);
+                  const js = await transpileForBrowser(contents, loader);
                   return new Response(remapImports(js, filePath), {
                     headers: { "Content-Type": "application/javascript" },
                   });
@@ -2040,9 +2040,7 @@ export default undefined;
                   }
                 }
                 const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
-                const js = await new Bun.Transpiler({ loader, target: "browser" }).transform(
-                  source,
-                );
+                const js = await transpileForBrowser(source, loader, appTranspile);
                 let out = remapImports(js, resolved);
                 const moduleId = url.pathname.slice(1);
                 importGraph.record(moduleId, projectImports(out));
@@ -2110,10 +2108,7 @@ export default undefined;
                       // Fall through to raw transpilation
                     }
                   }
-                  const js = await new Bun.Transpiler({
-                    loader,
-                    target: "browser",
-                  }).transform(source);
+                  const js = await transpileForBrowser(source, loader, appTranspile);
                   let out = remapImports(js, filePath);
                   importGraph.record(url.pathname.slice(1), projectImports(out));
                   const version = url.searchParams.get("v");
