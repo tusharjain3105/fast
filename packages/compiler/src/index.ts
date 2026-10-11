@@ -1085,13 +1085,14 @@ export function transform(
 
   eventVisitor.visit(program);
 
-  // Pass 2.5 — control-flow children thunking (<Show>, <Match>, <ErrorBoundary>).
-  // These components' children (and the <Show>/<ErrorBoundary> fallback) are
+  // Pass 2.5 — control-flow children thunking (<Show>, <Match>, <ErrorBoundary>,
+  // <Dynamic>). Their children (and the Show/ErrorBoundary/Dynamic fallback) are
   // wrapped in thunks so they are built lazily as real DOM. This lets the
   // components ADOPT their server-rendered DOM during hydration and rebuild
   // branches on demand afterwards (PRD-32.5), and lets <ErrorBoundary> build
   // its children inside its try/catch at all (PRD-95): an unwrapped child runs
-  // as an argument, before the boundary exists. <For> already takes a
+  // as an argument, before the boundary exists. <Dynamic> must not build its
+  // children for the PPR shell at all (PRD-101). <For> already takes a
   // render-function child, and {cond && <El/>} / ternaries go through
   // compute(), so neither needs this.
   //
@@ -1106,9 +1107,12 @@ export function transform(
       const nameNode = node.openingElement?.name;
       if (nameNode?.type !== "JSXIdentifier") return;
       const tag = nameNode.name as string;
-      if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary") return;
+      if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary" && tag !== "Dynamic") {
+        return;
+      }
 
-      const isBoundary = tag === "ErrorBoundary";
+      // Dynamic takes its children and fallback exactly as ErrorBoundary does.
+      const isBoundary = tag === "ErrorBoundary" || tag === "Dynamic";
       // A boundary whose only child is already {() => ...} is lazy as written;
       // wrapping it again would render the function instead of calling it.
       if (node.closingElement && !(isBoundary && isSingleFunctionChild(node.children))) {

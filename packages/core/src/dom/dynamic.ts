@@ -36,34 +36,47 @@ export function _resetDynamicIds(): void {
 // ---------------------------------------------------------------------------
 // Dynamic component
 // ---------------------------------------------------------------------------
+// The compiler wraps JSX children (and a markup fallback) in a thunk so the PPR
+// shell never builds the children (PRD-101). A Node still works for h() calls.
+type DynamicContent = Node | (() => Node);
+
 export interface DynamicProps {
-  children?: Node;
-  fallback?: Node;
+  children?: DynamicContent;
+  fallback?: DynamicContent;
+}
+
+function resolveContent(content: DynamicContent | undefined): Node | undefined {
+  return typeof content === "function" ? content() : content;
+}
+
+function contentToHtml(content: DynamicContent | undefined): string {
+  const node = resolveContent(content);
+  return node != null ? String(node) : "";
 }
 
 export function Dynamic({ children, fallback }: DynamicProps): Node {
   if (_pprShellMode && _ssrStringMode) {
     // Static shell: render fallback with a data-dynamic-id marker so the
-    // client knows where to patch dynamic content.
+    // client knows where to patch dynamic content. Children are never called.
     const id = `d${_dynamicIdCounter++}`;
-    const fallbackHtml = fallback != null ? String(fallback) : "";
-    return `<div data-dynamic-id="${id}">${fallbackHtml}</div>` as unknown as Node;
+    return `<div data-dynamic-id="${id}">${contentToHtml(fallback)}</div>` as unknown as Node;
   }
 
   if (_pprHolesCaptureMode && _ssrStringMode) {
     // Holes capture: wrap children with comment markers so renderPPRHoles()
     // can extract each hole's HTML from the full render output.
     const id = `d${_dynamicIdCounter++}`;
-    const childrenHtml = children != null ? String(children) : "";
+    const childrenHtml = contentToHtml(children);
     return `<!--dynamic-hole:${id}-->${childrenHtml}<!--/dynamic-hole:${id}-->` as unknown as Node;
   }
 
   if (_ssrStringMode) {
     // Normal SSR request — Dynamic is a no-op; render children directly.
-    return (children != null ? String(children) : "") as unknown as Node;
+    return contentToHtml(children) as unknown as Node;
   }
 
   // DOM mode — return children or an empty fragment.
-  if (children instanceof Node) return children;
+  const node = resolveContent(children);
+  if (node instanceof Node) return node;
   return document.createDocumentFragment() as Node;
 }

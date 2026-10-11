@@ -239,6 +239,66 @@ describe("Dynamic component", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-101: Dynamic builds its children only for the per-request render
+// ---------------------------------------------------------------------------
+describe("Dynamic() — lazy children", () => {
+  let bodyRuns = 0;
+
+  function Reviews(): Node {
+    bodyRuns++;
+    return h("section", null, "Reviews") as Node;
+  }
+
+  // The shape the compiler emits: children and an element fallback as thunks.
+  function page(): Node {
+    return h(
+      "main",
+      null,
+      h(
+        Dynamic,
+        { fallback: () => h("span", null, "Spinner") as Node },
+        // h()'s Child type has no thunk; compiled JSX passes one all the same.
+        (() => h(Reviews, null)) as unknown as Node,
+      ) as Node,
+    ) as Node;
+  }
+
+  beforeEach(() => {
+    _setSSR(false);
+    _resetDynamicIds();
+    bodyRuns = 0;
+  });
+  afterEach(() => _setSSR(true));
+
+  it("PPR shell — the child's body never runs and the fallback thunk renders", async () => {
+    const shell = await renderPPRShell(page);
+    expect(bodyRuns).toBe(0);
+    expect(shell).toContain('<div data-dynamic-id="d0"><span>Spinner</span></div>');
+    expect(shell).not.toContain("=>");
+  });
+
+  it("PPR holes — the child's body runs", async () => {
+    const holes = await renderPPRHoles(page);
+    expect(bodyRuns).toBe(1);
+    expect([...holes.values()][0]).toContain("Reviews");
+  });
+
+  it("normal SSR — the child's body runs", async () => {
+    const { renderToString } = await import("../../src/ssr/render");
+    const html = await renderToString(page);
+    expect(bodyRuns).toBe(1);
+    expect(html).toContain("Reviews");
+    expect(html).not.toContain("Spinner");
+  });
+
+  it("client render — the child's body runs", () => {
+    const root = page() as HTMLElement;
+    expect(bodyRuns).toBe(1);
+    expect(root.textContent).toBe("Reviews");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Task 4: PPR mode
 // ---------------------------------------------------------------------------
 describe("PPR mode", () => {
