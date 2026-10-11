@@ -7,6 +7,6 @@
       "Step 2: Pass trimUnusedImports to every browser transpile (respecting verbatimModuleSyntax) and confirm fast build output",
       "Step 3: Run the CLI and core suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   }
 ]

@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**59 of 80 PRDs complete**, 307 of 368 tasks ticked.
+**60 of 80 PRDs complete**, 308 of 368 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (20)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -44,9 +44,8 @@ its own commits and solution note saying the old number.
 | 94 | [for-touches-only-changes](./prd-94-for-touches-only-changes/) | For updates touch only what changed | Not started |
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | In progress (1/2) |
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
-| 99 | [type-only-imports](./prd-99-type-only-imports/) | Imports used only as types never reach the browser | Not started |
 
-## Complete (59)
+## Complete (60)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -109,6 +108,7 @@ its own commits and solution note saying the old number.
 | 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | 1 | yes |
 | 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | 2 | yes |
 | 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | 2 | yes |
+| 99 | [type-only-imports](./prd-99-type-only-imports/) | Imports used only as types never reach the browser | 1 | yes |
 
 ## Planned, with no folder yet
 
