@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**56 of 75 PRDs complete**, 300 of 360 tasks ticked.
+**56 of 76 PRDs complete**, 300 of 362 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (19)
+## Open (20)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -43,6 +43,7 @@ its own commits and solution note saying the old number.
 | 92 | [production-server-no-dev-code](./prd-92-production-server-no-dev-code/) | A production server ships no dev code | Not started |
 | 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | Not started |
 | 94 | [for-touches-only-changes](./prd-94-for-touches-only-changes/) | For updates touch only what changed | Not started |
+| 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | Not started |
 
 ## Complete (56)
 
