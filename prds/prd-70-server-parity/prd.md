@@ -38,6 +38,11 @@ Comments from review and what changed in this plan:
 | Where `ctx.session` comes from (2026-10-10) | FR1 adds `session`, bound to the request, built on PRD-68's `session.get(request)`, `session.set(response, data)` and `session.destroy(response, request)` | FR1, block 6, PRD-68 |
 | One `LoaderArgs` field list (2026-10-10) | PRD-74 FR5 holds the canonical list; FR1 and FR7 add `requestId`, `ip`, `startedAt`, `timeline`, `cookies` and `session` on top | FR1, FR7 |
 | PRD-50 retired (2026-10-10) | Delivered by PRD-74 (route map, typed params) and PRD-73 (typed `navigate()`, `<a href>` checking) | Type safety, Roadmap |
+| Drop `Ctx<"...">`; the path should be self-derived (2026-10-11) | Generated `./$types` per route; `Ctx<"/path">` stays for shared helpers | Principle 3, all snippets, PRD-88 FR2 |
+| Is `publish("chat")` typed? (2026-10-11) | Not yet. Topic names and message types generated from each socket's `ws.join` literals and `send` schema; dynamic names stay untyped | Block 8, PRD-88 FR3 |
+| `getQuery`/`getBody` to make it faster? (2026-10-11) | Same API, parsed only if the handler reads `body` (found by the route scan), by Content-Type; `query` lazy | FR2, PRD-88 FR4 |
+| `path` should use `[id]` like file names (2026-10-11) | `path` takes `[id]` and `[...rest]`; `:id` refused | PRD-88 FR1 |
+| How will prerendering work? Loader should return a query (2026-10-11) | `entries()` plus build-time loaders under static, ISR and PPR; a loader may return a `query()` | PRD-89 |
 
 ## Code style principles
 
@@ -51,8 +56,10 @@ Fast keeps what already makes it different and closes the rest:
    `Request` and return a `Response` or a plain value. No `res.send` mutation
    (Express) and no `set.status` side channel (Elysia).
 3. **One context object, typed from the path.** `fast dev` and `fast build`
-   generate a route map from the file paths and `path` exports. `Ctx<"/users/[id]">`
-   only accepts a path in that map, so a typo or a renamed file is a type error.
+   generate a `./$types` module per route from its file path or `path` export,
+   so `import type { Ctx } from "./$types"` types `params` with no path written
+   (PRD-88). `Ctx<"/users/[id]">` stays for shared helpers and only accepts a
+   path in the route map.
    `body` and `query` types come from a schema when one is given, and are
    `unknown` (never `any`) when not.
 4. **Throw to fail.** `throw error(404, "Not found")` anywhere in the request
@@ -102,16 +109,17 @@ export async function GET({ params }: RouteHandlerContext) {
 
 // Fast proposed: one file serves every audience of one URL
 // pages/users/[id].tsx  ->  /users/:id
-export async function loader({ params }: LoaderArgs<"/users/[id]">) {   // page data, per request
+import type { Ctx, LoaderArgs } from "./$types";   // generated, typed from this file's path
+export async function loader({ params }: LoaderArgs) {   // page data, per request
   return { user: await findUser(params.id) };
 }
 export default function UserPage({ data }: PageProps<typeof loader>) {  // HTML
   return <h1>{data.user.name}</h1>;
 }
-export async function GET({ params }: Ctx<"/users/[id]">): Promise<User> {  // JSON
+export async function GET({ params }: Ctx): Promise<User> {  // JSON
   return findUser(params.id); // params.id: string
 }
-export async function PUT({ params, body }: Ctx<"/users/[id]">) { ... }
+export async function PUT({ params, body }: Ctx) { ... }
 
 // pages/legacy-profile.tsx  ->  /u/:id   (override the file path)
 export const path = "/u/:id";
@@ -242,7 +250,7 @@ cookie.theme.value = "dark";
 
 // Fast proposed: a staged jar on the context, applied to the response, and a
 // session bound to the request (built on PRD-68's session.get/set/destroy)
-export async function POST({ cookies, session }: Ctx<"/prefs">) {
+export async function POST({ cookies, session }: Ctx) {
   cookies.set("theme", "dark", { httpOnly: true });
   await session.set({ userId: 1 });
   return noContent();
@@ -304,7 +312,7 @@ export const socket = defineSocket({
 });
 
 // Any handler, loader or rpc can publish (no socket in hand needed):
-publish("lobby", { from: "system", text: "Deploy finished" });
+publish("lobby", { from: "system", text: "Deploy finished" }); // "lobby" and the message checked (PRD-88)
 
 // Browser: typed by the route map, reactive, reconnects with backoff
 const chat = socket("/chat");          // types come from pages/chat.tsx's socket export
@@ -359,7 +367,7 @@ app.use(serverTiming()).use(opentelemetry({ ... }));
 // request id, no phases, nothing in production.
 
 // Fast proposed: nothing to install or write. Every request already has:
-export async function GET({ requestId, timeline, ip }: Ctx<"/orders/[id]">) {
+export async function GET({ requestId, timeline, ip }: Ctx) {
   // requestId: from x-request-id (or traceparent) when trusted, otherwise generated
   // The timeline already holds routing, each _middleware, loader, this handler,
   // every @fast/db query, @fast/cache hit or miss, and rpc call, with durations.
@@ -604,7 +612,7 @@ export default {
 };
 
 // handlers see who called
-export async function POST({ peer }: Ctx<"/orders">) {
+export async function POST({ peer }: Ctx) {
   if (peer.subject !== "CN=billing") throw error(403);
 }
 // or for a folder: _middleware.ts -> requirePeer("CN=billing")

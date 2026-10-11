@@ -1,0 +1,40 @@
+[
+  {
+    "category": "functional",
+    "description": "export const path uses [id] and [...rest]; :id and *rest refused with the bracket hint",
+    "steps": [
+      "Step 1: Scanner unit tests for bracket paths, conflicts with file paths, and the refusal message",
+      "Step 2: Implement in the path override parser; update docs, fixtures and review snippets"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Generated ./$types per route: Ctx, LoaderArgs, PageProps with params from the file path or path export",
+    "steps": [
+      "Step 1: tsc type tests over a fixture for params per file and per path override",
+      "Step 2: Generate .fast/types in fast dev and fast build; add rootDirs to the fixture, template and create-fast tsconfigs",
+      "Step 3: Move docs, the blog starter and create-fast to ./$types; run verify:scaffold"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "publish() topic names and message types generated from sockets",
+    "steps": [
+      "Step 1: Scanner tests collecting join/broadcast literals and send schema types",
+      "Step 2: Emit TopicMap in .fast/routes.d.ts and overload publish(); tsc type tests for literal, typo and dynamic names"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Handlers parse body only when they read it, by Content-Type; query is a lazy getter",
+    "steps": [
+      "Step 1: Scanner tests detecting body use per handler",
+      "Step 2: CLI tests: unread body keeps request.formData() working; JSON, form and text parsed",
+      "Step 3: Implement in dev and start; e2e form POST in the fixture app"
+    ],
+    "passes": false
+  }
+]

@@ -113,6 +113,8 @@ route and server surface that PRD-56's hygiene pass then freezes.
 | PRD | What | Size |
 |---|---|---|
 | PRD-74 | Routes are files, exports decide: `path` override, `socket`, `loader`, route map, minimal `Ctx` and `error()`, no `page`/`route` aliases | Large, breaking |
+| PRD-88 | Route types from `./$types` (no path written), typed `publish` topics, body parsed only if read, `[id]` in `path` | Medium |
+| PRD-89 | Prerendered loader pages (`entries()`), and loaders that return a `query()` | Medium, design first |
 | PRD-69 | The browser loads only the visited route; `apps/blog` drafts private | Medium |
 | PRD-79 tasks 1 to 3 | The `bench/` harness, the `self` suite (PRD-55), and the client and `server` suites, which PRD-68's gate reads | Medium |
 | PRD-68 | Fast's own server: Elysia removed from every package, proven faster | Medium, breaking |

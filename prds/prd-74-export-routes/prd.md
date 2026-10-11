@@ -39,6 +39,7 @@ request, which is part of PRD-69's root cause.
 | Order of `Ctx` and `error()` between 74 and 70 (2026-10-10) | 74 lands the minimal `Ctx` and `error()`/`HttpError`; PRD-70 FR1 and FR4 extend them | Decisions, FR7 |
 | One `LoaderArgs` field list (2026-10-10) | FR5 holds the canonical list (`params`, `query`, `url`, `request`, `locals`); PRD-70 FR1 and FR7 add `requestId`, `ip`, `startedAt`, `timeline`, `cookies` and `session` on top | FR5 |
 | PRD-50 retired (2026-10-10) | Its route map and typed params are delivered here (FR6); typed `navigate()` and `<a href>` checking move to PRD-73 | FR6 |
+| Review doc comments (2026-10-11): self-derived types, typed `publish`, lazy body, `[id]` in `path`, prerendering | Follow-ups, not in this PRD: PRD-88 (types, topics, body, `path` syntax) and PRD-89 (prerendered and query loaders). A1 (server-nav query fix) and B1 (merge `main`, then merge locally) chosen | `review.md`, PRD-88, PRD-89 |
 
 ## The shape
 
