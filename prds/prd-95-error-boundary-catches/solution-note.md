@@ -35,6 +35,21 @@ Both tasks are done. Task 1 merged as `39b7d17` (commits `f3ed933`, `5cffa9e`).
 - e2e: `/error-boundary/widget` in the fixture app is the user's widget, with `?start=` and `?next=`
   pinning the rolls.
 
+## Review follow-up (task 2)
+
+- Retired content: `<Show>`, `<Switch>`, `<For>` and `conditional()` capture the owner at creation
+  and build each branch, case or row under a child scope that forwards to it; clearing it marks the
+  scope gone, and a gone scope drops its errors. An owned compute gives each getter run a child
+  scope retired by the next run, because the compiler turns `{cond && <Widget />}` into a compute,
+  not `conditional()`. A boundary's fallback is its own scope, retired by `reset()`.
+- No leak: `state` and `store` notify, and an unowned compute flush, run with no current owner
+  when one is set (one read in the common case), and control flow builds under the owner it
+  captured. A Show outside every boundary, built by a write from inside one, is unowned.
+- A callback subscribed twice inside a boundary still runs once per write.
+- With no boundary, control flow creates no scopes, so a retired branch's throw still reaches the
+  write as before.
+- Benchmark after the follow-up: 87 and 430 ns per write, unchanged.
+
 ## What running it found
 
 - Fast has no `effect()` primitive: the effects a boundary must catch are `.subscribe()` callbacks,

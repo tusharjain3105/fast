@@ -3,7 +3,7 @@ import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
-import { getErrorOwner, guardWithOwner } from "./owner";
+import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
 import { forEachSnapshot } from "./snapshot";
 
 export interface State<T> {
@@ -28,6 +28,15 @@ export function state<T>(initial: T): State<T> {
 
   // External subscribers registered via .subscribe() — receive the new value.
   const subscribers = new Set<(value: T) => void>();
+  // Created on the first subscribe inside an <ErrorBoundary>; null otherwise.
+  let guardedByCallback: Map<(value: T) => void, (value: T) => void> | null = null;
+
+  function guardOnce(owner: ErrorOwner, cb: (value: T) => void): (value: T) => void {
+    const guarded = guardWithOwner(owner, cb);
+    guardedByCallback ??= new Map();
+    guardedByCallback.set(cb, guarded);
+    return guarded;
+  }
 
   // Devtools: register this node so the reactivity graph can enumerate it. Id is
   // allocated only when devtools is enabled (one null check; zero cost otherwise).
@@ -47,6 +56,12 @@ export function state<T>(initial: T): State<T> {
   // been marked stale (preventing diamond-graph glitches). External subscribers
   // are called after the propagation scope returns.
   function notify(): void {
+    // Written from inside an owned callback: notify with no owner, so unowned
+    // subscribers do not build into the writer's boundary (PRD-95).
+    if (getErrorOwner() !== null) {
+      runUnowned(notify);
+      return;
+    }
     runPropagation(() => {
       forEachSnapshot(effects, (e) => {
         e();
@@ -93,15 +108,17 @@ export function state<T>(initial: T): State<T> {
       // In SSR, subscriptions are no-ops — return a safe cleanup function.
       if (isSSR) return () => {};
 
-      // PRD-95: a callback subscribed inside an <ErrorBoundary> reports its throw there.
+      // PRD-95: a callback subscribed inside an <ErrorBoundary> reports its throw
+      // there. The wrapper is remembered per callback to keep subscribe-once.
       const owner = getErrorOwner();
-      if (owner === null) {
-        subscribers.add(cb);
-        return () => subscribers.delete(cb);
-      }
-      const guarded = guardWithOwner(owner, cb);
-      subscribers.add(guarded);
-      return () => subscribers.delete(guarded);
+      const entry =
+        guardedByCallback?.get(cb) ??
+        (owner === null || subscribers.has(cb) ? cb : guardOnce(owner, cb));
+      subscribers.add(entry);
+      return () => {
+        subscribers.delete(entry);
+        if (entry !== cb) guardedByCallback?.delete(cb);
+      };
     },
   };
 

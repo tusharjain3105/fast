@@ -2,6 +2,7 @@ import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { getErrorOwner, runUnowned } from "./owner";
 import { forEachSnapshot } from "./snapshot";
 
 // Resolve a dot-separated path against a raw object for devtools peek().
@@ -77,7 +78,12 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
       // Wrap the effect loop in runPropagation() so that downstream compute()
       // subscriber flushes are deferred until the full invalidation cascade
       // completes (matches the behaviour of state.notify()).
-      fn = () => {
+      const notifier = (): void => {
+        // Written from inside an owned callback: see state.notify (PRD-95).
+        if (getErrorOwner() !== null) {
+          runUnowned(notifier);
+          return;
+        }
         const subs = subscribers.get(path);
         if (subs?.size) {
           runPropagation(() => {
@@ -87,6 +93,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
           });
         }
       };
+      fn = notifier;
       notifiers.set(path, fn);
     }
     return fn;

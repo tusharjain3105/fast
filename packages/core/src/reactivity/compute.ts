@@ -2,7 +2,15 @@ import { queueNotification, scheduleSubscriberFlush } from "./batch";
 import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
-import { getErrorOwner, guardWithOwner } from "./owner";
+import {
+  buildInScope,
+  childScope,
+  getErrorOwner,
+  guardWithOwner,
+  type OwnerScope,
+  retireScope,
+  runUnowned,
+} from "./owner";
 import { forEachSnapshot } from "./snapshot";
 
 export interface Computed<T> {
@@ -69,7 +77,28 @@ export function compute<T>(getter: () => T): Computed<T> {
   // flush to the boundary. Chosen once here, so the flush stays one stable
   // reference (batch dedup keys on it) and an unowned compute runs no try.
   const owner = getErrorOwner();
-  const flush = owner === null ? flushSubscribers : guardWithOwner<void>(owner, flushSubscribers);
+  const flush = owner === null ? unownedFlush : guardWithOwner<void>(owner, flushSubscribers);
+
+  // A flush that runs inside an owned callback (a batch ending there) must not
+  // build its subscribers' DOM into that callback's boundary.
+  function unownedFlush(): void {
+    if (getErrorOwner() === null) flushSubscribers();
+    else runUnowned(flushSubscribers);
+  }
+
+  function runGetter(): void {
+    _cache = getter();
+  }
+
+  // An owned compute that builds DOM ({cond && <Widget />}) creates the widget's
+  // computes in its getter. Each run is its own region, retired by the next run,
+  // so a throw from a widget the compute has since replaced is dropped.
+  let runScope: OwnerScope | null = null;
+  function runOwnedGetter(): void {
+    retireScope(runScope);
+    runScope = childScope(owner);
+    _cache = buildInScope(runScope, getter);
+  }
 
   function evaluate(): void {
     const currentId = ++_evalId;
@@ -88,13 +117,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     // Any state()/store() read inside getter calls getActiveEffect() and
     // registers scopedEffect as a subscriber for that signal/path. The ownerId
     // (devtools-only) lets those reads attribute their edge to this compute.
-    withTracking(
-      scopedEffect,
-      () => {
-        _cache = getter();
-      },
-      __devId,
-    );
+    withTracking(scopedEffect, owner === null ? runGetter : runOwnedGetter, __devId);
 
     _stale = false;
   }

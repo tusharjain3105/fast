@@ -1161,10 +1161,15 @@ const status = state<"loading" | "success" | "error">("loading");
         >
           <InlineCode>{"<ErrorBoundary>"}</InlineCode> catches errors from its subtree: a throw
           while the children build, and a throw later from a <InlineCode>compute()</InlineCode> or a{" "}
-          <InlineCode>.subscribe()</InlineCode> callback created inside it. The subtree is swapped
+          <InlineCode>.subscribe()</InlineCode> callback created inside it, including{" "}
+          <InlineCode>onBeforeRender</InlineCode> and <InlineCode>onRender</InlineCode> hooks and{" "}
+          <InlineCode>form()</InlineCode> validators run on change or blur. The subtree is swapped
           for the fallback once, and the error does not reach whatever wrote the signal. Nested
           boundaries catch innermost first, and a fallback that throws goes to the next boundary
-          out. Event handlers, timers and promises are not caught, as in React: for async work read{" "}
+          out. A boundary owns what it built: a compute created in boundary A and shown in B is
+          caught by A. A hidden branch, a removed row or a fallback thrown away by{" "}
+          <InlineCode>reset()</InlineCode> is retired, and a later throw from it is dropped. Event
+          handlers, timers and promises are not caught, as in React: for async work read{" "}
           <InlineCode>query().error</InlineCode>.
         </p>
 

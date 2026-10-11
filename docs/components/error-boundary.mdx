@@ -25,9 +25,15 @@ What a boundary catches:
 | A throw while the children build, on the client, during hydration and in SSR | Yes |
 | A `compute()` created inside the subtree that throws when it re-runs | Yes |
 | A `.subscribe()` callback (an effect) registered inside the subtree that throws | Yes |
-| An event handler, a `setTimeout`, a rejected promise | No |
+| An `onBeforeRender` or `onRender` hook on an element inside the subtree that throws | Yes |
+| A `form()` validator that throws on change or blur, for a form created inside the subtree | Yes |
+| An event handler, a `setTimeout`, a rejected promise, a validator run by `submit()` | No |
 
 A caught error swaps the whole subtree for the fallback once, and it is not rethrown to whatever wrote the signal. Nested boundaries catch innermost first. A fallback that throws, when it is built or later from a `compute()` inside it, goes to the next boundary out; with no boundary out, it reaches the trigger.
+
+A boundary owns what was created while it built, not what it displays. A `compute()` created inside boundary A and shown inside boundary B is caught by A, and A swaps to its fallback while B keeps its content.
+
+Content the subtree no longer shows is retired: a hidden `<Show>` branch, an inactive `<Match>`, a removed `<For>` row, a `{cond && <Widget />}` branch that turned false, and a fallback thrown away by `reset()`. A compute left behind in retired content may still re-run, but its throw is dropped; it swaps nothing and does not reach the write. Control flow builds each branch or row under the boundary it was created in, so a branch built by a write from inside another boundary does not join that boundary.
 
 Works in SSR string mode too: a throw during the server render is caught and the fallback is serialised in place, so a broken component degrades to a fallback rather than a 500.
 
@@ -45,7 +51,7 @@ That covers `window.onerror` and unhandled promise rejections.
 
 The thunk is the first half of the mechanism. `children` arrives as a function rather than as an already-built subtree, so `ErrorBoundary` can call it inside a `try`. If children were built eagerly by the caller, the throw would happen before the boundary ever ran and there would be nothing to catch.
 
-The second half is an owner scope. Fast components run once, so "during render" is a single moment at mount, and an error from a `compute()` re-running after a click would otherwise surface from the click, with the broken UI left on screen. While a boundary builds its children it is the current owner, and every `compute()` and `.subscribe()` callback created in that build records it. When one of them throws later, the error goes to its owner, which swaps in the fallback. The owner is read once when the compute or callback is created: code with no boundary around it runs exactly as before, with no `try` on any write.
+The second half is an owner scope. Fast components run once, so "during render" is a single moment at mount, and an error from a `compute()` re-running after a click would otherwise surface from the click, with the broken UI left on screen. While a boundary builds its children it is the current owner, and every `compute()` and `.subscribe()` callback created in that build records it. When one of them throws later, the error goes to its owner, which swaps in the fallback. `<Show>`, `<Switch>`, `<For>` and a compute that builds DOM give each branch, row or run its own scope under that owner, and clearing the branch retires the scope. The owner is read once when the compute or callback is created: code with no boundary around it runs exactly as before, with no `try` on any write.
 
 Event handlers, timers and promises stay out of scope, as in React. A handler's throw is the handler's to deal with, and it is reported like any uncaught error; a write it makes before throwing still reaches computes in the subtree, and those are caught.
 

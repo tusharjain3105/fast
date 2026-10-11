@@ -9,7 +9,14 @@ import {
   isHydrating,
   isSSR,
 } from "../reactivity/env";
-import { type ErrorOwner, getErrorOwner, runWithErrorOwner } from "../reactivity/owner";
+import {
+  buildInScope,
+  childScope,
+  createOwnerScope,
+  getErrorOwner,
+  type OwnerScope,
+  retireScope,
+} from "../reactivity/owner";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
 
@@ -191,8 +198,17 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
   type State = "children" | "fallback" | "none";
   let showing: State = "none";
 
+  // Each branch build is a region of the subtree this Show sits in; retired when
+  // the branch is cleared, so a throw left behind in a hidden branch is dropped.
+  const owner = getErrorOwner();
+  let branchScope: OwnerScope | null = null;
+  function buildBranch<B>(build: () => B): B {
+    branchScope = childScope(owner);
+    return buildInScope(branchScope, build);
+  }
+
   function showChildren(): void {
-    const nodes = toNodeArray(childThunk());
+    const nodes = toNodeArray(buildBranch(childThunk));
     const rootEl = nodes.find((n) => n instanceof Element) ?? null;
     for (const n of nodes) insertBefore(end, n);
     showing = "children";
@@ -204,13 +220,15 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
       showing = "none";
       return;
     }
-    insertBefore(end, fallbackThunk());
+    insertBefore(end, buildBranch(fallbackThunk));
     showing = "fallback";
   }
 
   // Remove whatever is currently between the anchors, firing unmount for the
   // displayed children subtree first.
   function clear(): void {
+    retireScope(branchScope);
+    branchScope = null;
     if (showing === "children") {
       let node = start.nextSibling;
       while (node && node !== end) {
@@ -239,8 +257,8 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
     // Re-run the shown branch so nested h() collects event/text ids (bound to
     // the existing server DOM); discard the produced nodes and adopt the
     // server-rendered region in place.
-    if (initialVal) childThunk();
-    else if (fallbackThunk) fallbackThunk();
+    if (initialVal) buildBranch(childThunk);
+    else if (fallbackThunk) buildBranch(fallbackThunk);
     showing = initialVal ? "children" : fallbackThunk ? "fallback" : "none";
   } else if (!adopted) {
     // CSR initial render into the fragment.
@@ -405,6 +423,20 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   const rowStarts = new Map<string, Node>();
   const startNodes = new Set<Node>();
 
+  // Each row is a region of the subtree this For sits in, retired when the row is
+  // removed. update() renders every item to learn its key, so a render whose key
+  // is already shown is retired at once: its nodes are thrown away.
+  const owner = getErrorOwner();
+  const rowScopes = new Map<string, OwnerScope | null>();
+  function renderRow(item: T, index: number): { rendered: Node; scope: OwnerScope | null } {
+    const scope = childScope(owner);
+    return { rendered: buildInScope(scope, () => renderFn(item, index)), scope };
+  }
+  function retireRow(key: string): void {
+    retireScope(rowScopes.get(key) ?? null);
+    rowScopes.delete(key);
+  }
+
   function rowExtent(first: Node): Node[] {
     const nodes = [first];
     let node = first.nextSibling;
@@ -422,11 +454,17 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     // Render each item to learn its key; a key already shown keeps its nodes.
     const newKeys: string[] = [];
     const fresh = new Map<string, Node[]>();
+    const freshScopes = new Map<string, OwnerScope | null>();
     for (let i = 0; i < items.length; i++) {
-      const rendered = renderFn(items[i], i);
+      const { rendered, scope } = renderRow(items[i] as T, i);
       const key = nodeKeyString(_getNodeKey(rendered), i);
       newKeys.push(key);
-      if (!rowStarts.has(key) && !fresh.has(key)) fresh.set(key, rowNodesOf(rendered));
+      if (!rowStarts.has(key) && !fresh.has(key)) {
+        fresh.set(key, rowNodesOf(rendered));
+        freshScopes.set(key, scope);
+      } else {
+        retireScope(scope);
+      }
     }
 
     // Measure every current row before moving anything: extents are read from
@@ -441,6 +479,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       rowStarts.delete(key);
       startNodes.delete(first);
       extents.delete(key);
+      retireRow(key);
     }
 
     for (const [key, nodes] of fresh) {
@@ -449,6 +488,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       rowStarts.set(key, first);
       startNodes.add(first);
       extents.set(key, nodes);
+      rowScopes.set(key, freshScopes.get(key) ?? null);
     }
 
     // Walk the desired order backwards, inserting each row before the previous
@@ -494,10 +534,11 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       // split into rows. Rendering every item still advances the counters as
       // the server did, so ids after the list match; the rows are rebuilt once
       // hydration has bound to the old ones.
-      for (let i = 0; i < items.length; i++) renderFn(items[i], i);
+      for (let i = 0; i < items.length; i++) retireScope(renderRow(items[i] as T, i).scope);
       afterHydration(() => {
         // An update may have landed first and tracked rows this clears.
         clearBetween(start, end);
+        for (const key of Array.from(rowScopes.keys())) retireRow(key);
         rowStarts.clear();
         startNodes.clear();
       });
@@ -514,9 +555,15 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       // oxlint-disable-next-line typescript/no-non-null-assertion -- i < adoptedCount
       const { boundary, counters, key: serverKey } = serverRows[i]!;
       _setIdCounters(counters);
-      const key = nodeKeyString(_getNodeKey(renderFn(items[i], i)), i);
-      if (serverKey !== null && serverKey !== key) stale.push(boundary);
-      else rowStarts.set(key, boundary);
+      const { rendered, scope } = renderRow(items[i] as T, i);
+      const key = nodeKeyString(_getNodeKey(rendered), i);
+      if (serverKey !== null && serverKey !== key) {
+        stale.push(boundary);
+        retireScope(scope);
+      } else {
+        rowStarts.set(key, boundary);
+        rowScopes.set(key, scope);
+      }
     }
 
     for (const { boundary } of serverRows.slice(adoptedCount)) removeRow(boundary);
@@ -668,13 +715,23 @@ export function Switch({ children }: SwitchProps): Node {
   // fresh subtree via its thunk.
   let activeMatch: MatchDescriptor | null = null;
 
+  // The active case's region; retired when another case replaces it.
+  const owner = getErrorOwner();
+  let caseScope: OwnerScope | null = null;
+  function buildCase(match: MatchDescriptor): Node {
+    caseScope = childScope(owner);
+    return buildInScope(caseScope, match.childrenThunk);
+  }
+
   function evaluate(): void {
     if (!start.parentNode) return;
     const matched = firstTruthyMatch(matches);
     if (matched === activeMatch) return;
 
     clearBetween(start, end);
-    if (matched) insertBefore(end, matched.childrenThunk());
+    retireScope(caseScope);
+    caseScope = null;
+    if (matched) insertBefore(end, buildCase(matched));
     activeMatch = matched;
   }
 
@@ -682,7 +739,7 @@ export function Switch({ children }: SwitchProps): Node {
     // Re-run the active case so nested h() collects event/text ids (bound to
     // the existing server DOM); adopt the server-rendered region in place.
     const matched = firstTruthyMatch(matches);
-    if (matched) matched.childrenThunk();
+    if (matched) buildCase(matched);
     activeMatch = matched;
   } else if (!adopted) {
     evaluate();
@@ -779,27 +836,6 @@ function findBoundaryMarkers(id: string): BoundaryMarkers | null {
   return null;
 }
 
-// One build of a boundary's children. Computes and callbacks created during the
-// build record it as their owner, and a later throw from them swaps in the
-// fallback. Each build (the first, and each reset) gets a fresh scope, so a throw
-// from a subtree that is already gone is dropped rather than swapping twice.
-type BoundaryScope = ErrorOwner & { building: boolean; gone: boolean };
-
-function createBoundaryScope(onError: (err: unknown) => void): BoundaryScope {
-  const scope: BoundaryScope = {
-    building: true,
-    gone: false,
-    handle(err: unknown): void {
-      // Still building: the boundary's own try/catch takes it.
-      if (scope.building) throw err;
-      if (scope.gone) return;
-      scope.gone = true;
-      onError(err);
-    },
-  };
-  return scope;
-}
-
 export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node {
   const id = _nextControlFlowId();
   // The boundary around this one: where a throwing fallback goes.
@@ -822,27 +858,32 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
   const start = markers?.start ?? document.createComment("error-boundary");
   const end = markers?.end ?? document.createComment("/error-boundary");
 
-  function buildInScope(): Node {
-    const scope = createBoundaryScope(showFallback);
-    try {
-      return runWithErrorOwner(scope, () => buildChildren(children));
-    } catch (err) {
-      scope.gone = true;
-      throw err;
-    } finally {
-      scope.building = false;
-    }
+  // The scope of whatever is between the anchors now: the children, or the
+  // fallback. Each build gets a fresh one, retired when it is replaced.
+  let contentScope: OwnerScope | null = null;
+
+  function buildChildrenScoped(): Node {
+    const scope = createOwnerScope(showFallback);
+    contentScope = scope;
+    return buildInScope(scope, () => buildChildren(children));
   }
 
-  // Built under the outer boundary, so a throw from the fallback, now or from a
-  // compute inside it later, is the outer boundary's to catch.
+  // A throw from the fallback, now or from a compute inside it later, goes to
+  // the boundary around this one, or to the trigger when there is none.
   function buildFallback(err: unknown): Node {
-    return runWithErrorOwner(parent, () => renderFallback(fallback, err, reset));
+    const scope = createOwnerScope(escalate);
+    contentScope = scope;
+    return buildInScope(scope, () => renderFallback(fallback, err, reset));
+  }
+
+  function escalate(err: unknown): void {
+    if (parent === null) throw err;
+    parent.handle(err);
   }
 
   function buildChildrenOrFallback(): Node {
     try {
-      return buildInScope();
+      return buildChildrenScoped();
     } catch (err) {
       return buildFallback(err);
     }
@@ -850,6 +891,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
 
   function replaceContent(build: () => Node): void {
     if (!start.parentNode) return;
+    retireScope(contentScope);
     for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
       fireUnmount(node);
     }
@@ -858,8 +900,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
     try {
       content = build();
     } catch (err) {
-      if (parent === null) throw err;
-      parent.handle(err);
+      escalate(err);
       return;
     }
     const roots = content instanceof DocumentFragment ? Array.from(content.childNodes) : [content];
@@ -868,6 +909,8 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
   }
 
   function showFallback(err: unknown): void {
+    // Retired now, not at the swap: a second throw before a deferred swap is dropped.
+    retireScope(contentScope);
     // h() builds no real DOM while hydrating, so the swap waits until it ends.
     if (isHydrating) queueMicrotask(() => replaceContent(() => buildFallback(err)));
     else replaceContent(() => buildFallback(err));
@@ -890,7 +933,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
 
     let clientError: { err: unknown } | null = null;
     try {
-      buildInScope();
+      buildChildrenScoped();
     } catch (err) {
       clientError = { err };
     }
@@ -962,12 +1005,24 @@ export function conditional(
 
   let current: Node | null = null;
 
+  // The shown branch's region; retired when the branch is cleared.
+  const owner = getErrorOwner();
+  let branchScope: OwnerScope | null = null;
+  function buildBranch(val: unknown): Node | null {
+    const render = val ? renderThen : renderElse;
+    if (!render) return null;
+    branchScope = childScope(owner);
+    return buildInScope(branchScope, render);
+  }
+
   // Rebuild the active branch as real DOM between the anchors (post-hydration /
   // CSR reactive update).
   function update(val: unknown): void {
     if (!start.parentNode) return;
     clearBetween(start, end);
-    current = val ? renderThen() : renderElse ? renderElse() : null;
+    retireScope(branchScope);
+    branchScope = null;
+    current = buildBranch(val);
     if (current) insertBefore(end, current);
   }
 
@@ -975,10 +1030,9 @@ export function conditional(
   if (isHydrating) {
     // Re-run the active branch so nested h() collects event/text ids (bound to
     // the existing server DOM by hydrateApp); the produced node is discarded.
-    if (initialVal) renderThen();
-    else if (renderElse) renderElse();
+    buildBranch(initialVal);
   } else if (!adopted) {
-    current = initialVal ? renderThen() : renderElse ? renderElse() : null;
+    current = buildBranch(initialVal);
     if (current) insertBefore(end, current);
   }
 
