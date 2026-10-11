@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**63 of 85 PRDs complete**, 311 of 374 tasks ticked.
+**63 of 86 PRDs complete**, 311 of 379 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (22)
+## Open (23)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -46,6 +46,7 @@ its own commits and solution note saying the old number.
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
 | 103 | [static-pages-interactive](./prd-103-static-pages-interactive/) | Static, ISR and PPR pages are interactive | Not started |
+| 105 | [cache-correctness](./prd-105-cache-correctness/) | Cached pages are correct | Not started |
 
 ## Complete (63)
 

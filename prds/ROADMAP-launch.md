@@ -55,6 +55,44 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 5. Local `main` is fast-forwarded to `feat/export-routes` after each verified milestone; nothing
    is pushed.
 
+### Rendering and caching direction (2026-10-12)
+
+Report: https://claude.ai/artifact/Vd8utkGvyuQjC3PaGzB7yT. PRDs are to be written from it.
+
+Decided by the user:
+- Pages and components are static by default. A part becomes dynamic only where its code needs
+  the request.
+- Value-level escape hatches are `ssr(expr)` and `csr(expr, placeholder?)`, which replace
+  `dynamic()`. The compiler rewrites `expr` into a thunk. `ssr()` computes the value on the server
+  for every request, and only the DOM nodes that read it become holes. `csr()` compiles to
+  `state(placeholder)` plus `onMount(() => set(value))`; without a placeholder its type is
+  `T | undefined`, and `csr(() => import("lib"))` covers browser-only libraries. There is no
+  `clientOnly` and no `{ client: true }`. `<Dynamic>` keeps its name (option A). The docs say
+  that `ssr()` means "every request", not "server-rendered".
+- Compiler sugar is acceptable when it compiles down to a plain function that users can also
+  call by hand.
+
+PM defaults, open to change:
+- Static or dynamic is detected from tracked request reads (cookies, headers, query, session,
+  params). `renderMode` overrides it. The cache key is what the render read.
+- A bare `Date` or `random` on a static page is frozen, with a dev warning; strict mode turns it
+  into a build error. The dev warning suggests `ssr()` (per request) or `csr()` (local time,
+  browser only).
+- Data cache: the `"use cache"` directive (with `ttl` and `tags`) is sugar for
+  `cache(fn, { ttl, tags })`, and both are public.
+- Revalidation is `export const revalidate` on a timer, plus `revalidate.tag()`,
+  `revalidate.path()` and `{ now: true }` on demand. Pages inherit the tags of the data they used.
+- Static components ship no JS. The compiler detects them, with no annotation (option A).
+
+PRD order:
+1. Cache bug fixes: the loader runs before the cache check, `revalidate = 0` becomes 60, the
+   query string is missing from the key, ISR headers are dropped, the docs are out of sync.
+2. PRD-103.
+3. Request reads as tracked reads.
+4. Data cache and revalidation.
+5. Dynamic values, `ssr()` and `csr()`.
+6. Static components.
+
 ### Releases
 
 - v0.2.3 is approved in principle; the open choices are what to release (`main` as is after every
