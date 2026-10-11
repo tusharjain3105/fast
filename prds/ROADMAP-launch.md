@@ -36,7 +36,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
-2. PRD-88 route types.
+2. PRD-97 `routes/` replaces `pages/`, alone once PRD-93, 95 task 1 and 96 merge; then PRD-88 route types.
 3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
 4. PRD-89 design, for user approval.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).

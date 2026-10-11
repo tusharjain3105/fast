@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**56 of 77 PRDs complete**, 300 of 364 tasks ticked.
+**56 of 78 PRDs complete**, 300 of 366 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,6 +45,7 @@ its own commits and solution note saying the old number.
 | 94 | [for-touches-only-changes](./prd-94-for-touches-only-changes/) | For updates touch only what changed | Not started |
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | Not started |
 | 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | Not started |
+| 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | Not started |
 
 ## Complete (56)
 
