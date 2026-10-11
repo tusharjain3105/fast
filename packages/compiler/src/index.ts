@@ -936,6 +936,25 @@ function emitHmrMetadata(program: Program, filename: string, s: MagicString): vo
   s.append(`\n${lines.join("\n")}\n`);
 }
 
+// True when the only meaningful JSX child is {() => ...} or {function () {...}}.
+// Whitespace-only text that spans a line break is dropped by JSX, so it does
+// not count.
+// oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+function isSingleFunctionChild(children: any[] | undefined): boolean {
+  const meaningful = (children ?? []).filter((c) => {
+    if (c.type !== "JSXText") return true;
+    const text = c.value as string;
+    return text.trim() !== "" || !text.includes("\n");
+  });
+  if (meaningful.length !== 1) return false;
+  const only = meaningful[0];
+  return (
+    only.type === "JSXExpressionContainer" &&
+    (only.expression?.type === "ArrowFunctionExpression" ||
+      only.expression?.type === "FunctionExpression")
+  );
+}
+
 export function transform(
   filename: string,
   source: string,
@@ -1066,17 +1085,20 @@ export function transform(
 
   eventVisitor.visit(program);
 
-  // Pass 2.5 — control-flow children thunking (<Show>, <Match>).
-  // These components' children (and <Show fallback>) are wrapped in thunks so
-  // they are built lazily as real DOM. This lets the components ADOPT their
-  // server-rendered DOM during hydration and rebuild branches on demand
-  // afterwards (PRD-32.5). <For> already takes a render-function child, and
-  // {cond && <El/>} / ternaries go through compute(), so neither needs this.
+  // Pass 2.5 — control-flow children thunking (<Show>, <Match>, <ErrorBoundary>).
+  // These components' children (and the <Show>/<ErrorBoundary> fallback) are
+  // wrapped in thunks so they are built lazily as real DOM. This lets the
+  // components ADOPT their server-rendered DOM during hydration and rebuild
+  // branches on demand afterwards (PRD-32.5), and lets <ErrorBoundary> build
+  // its children inside its try/catch at all (PRD-95): an unwrapped child runs
+  // as an argument, before the boundary exists. <For> already takes a
+  // render-function child, and {cond && <El/>} / ternaries go through
+  // compute(), so neither needs this.
   //
   // Children become a fragment thunk: BODY → {() => <>BODY</>}. The fragment's
   // own JSXExpressionContainers are still visited by Pass 3 (reactive text
-  // inside a branch stays reactive). The <Show fallback> expression is recorded
-  // so Pass 3 does NOT compute-wrap it — it must stay a renderable Node thunk.
+  // inside a branch stays reactive). Fallback expressions are recorded so Pass 3
+  // does NOT compute-wrap them: they must stay renderable Node factories.
   const thunkWrappedExprStarts = new Set<number>();
   const controlFlowVisitor = new Visitor({
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
@@ -1084,29 +1106,34 @@ export function transform(
       const nameNode = node.openingElement?.name;
       if (nameNode?.type !== "JSXIdentifier") return;
       const tag = nameNode.name as string;
-      if (tag !== "Show" && tag !== "Match") return;
+      if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary") return;
 
-      // Wrap the children region in a fragment thunk.
-      if (node.closingElement) {
+      const isBoundary = tag === "ErrorBoundary";
+      // A boundary whose only child is already {() => ...} is lazy as written;
+      // wrapping it again would render the function instead of calling it.
+      if (node.closingElement && !(isBoundary && isSingleFunctionChild(node.children))) {
         s.prependLeft(node.openingElement.end as number, "{() => <>");
         s.appendRight(node.closingElement.start as number, "</>}");
       }
 
-      // <Show fallback={EXPR}> → fallback={() => (EXPR)}
-      if (tag === "Show") {
-        for (const attr of node.openingElement.attributes ?? []) {
-          if (
-            attr.type === "JSXAttribute" &&
-            attr.name?.type === "JSXIdentifier" &&
-            attr.name.name === "fallback" &&
-            attr.value?.type === "JSXExpressionContainer" &&
-            attr.value.expression?.type !== "JSXEmptyExpression"
-          ) {
-            const expr = attr.value.expression;
-            s.prependLeft(expr.start as number, "() => (");
-            s.appendRight(expr.end as number, ")");
-            thunkWrappedExprStarts.add(expr.start as number);
-          }
+      if (tag !== "Show" && !isBoundary) return;
+      for (const attr of node.openingElement.attributes ?? []) {
+        if (
+          attr.type === "JSXAttribute" &&
+          attr.name?.type === "JSXIdentifier" &&
+          attr.name.name === "fallback" &&
+          attr.value?.type === "JSXExpressionContainer" &&
+          attr.value.expression?.type !== "JSXEmptyExpression"
+        ) {
+          const expr = attr.value.expression;
+          thunkWrappedExprStarts.add(expr.start as number);
+          // A boundary fallback may be (err) => Node, or an identifier or call
+          // that yields one; only markup is known to be a bare Node.
+          const isMarkup = expr.type === "JSXElement" || expr.type === "JSXFragment";
+          if (isBoundary && !isMarkup) continue;
+          // fallback={EXPR} → fallback={() => (EXPR)}
+          s.prependLeft(expr.start as number, "() => (");
+          s.appendRight(expr.end as number, ")");
         }
       }
     },
@@ -1123,7 +1150,7 @@ export function transform(
       // be compute-wrapped — they are plain functions handled by h(), and their
       // bodies legitimately contain .value reads.
       if (eventHandlerExprStarts.has(expr.start as number)) return;
-      // <Show fallback> thunks must stay renderable Node factories, not compute().
+      // Control-flow fallbacks must stay renderable Node factories, not compute().
       if (thunkWrappedExprStarts.has(expr.start as number)) return;
       if (bindDirectiveStarts.has(expr.start as number)) return;
       if (isComputeCall(expr as Expression)) return;
