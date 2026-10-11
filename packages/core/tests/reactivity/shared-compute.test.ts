@@ -188,14 +188,18 @@ describe("compute() — re-entrant write inside a subscriber", () => {
   it("later subscribers end on the newest value, not the one the flush started with", () => {
     const s = state(1);
     const label = compute(() => s.value);
+    const writer: number[] = [];
     const seen: number[] = [];
     label.subscribe((v) => {
+      writer.push(v);
       if (v === 2) s.value = 3;
     });
     label.subscribe((v) => seen.push(v));
 
     s.value = 2;
     expect(label.value).toBe(3);
-    expect(seen.at(-1)).toBe(3);
+    expect(writer).toEqual([2, 3]);
+    // Exactly once: the nested flush already gave it 3, so the outer one must not repeat it.
+    expect(seen).toEqual([3]);
   });
 });

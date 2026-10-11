@@ -25,6 +25,8 @@ export interface Computed<T> {
 // check the ID before firing — if it no longer matches, they are no-ops.
 // This correctly handles dynamic deps (e.g. conditional reads) without
 // requiring explicit unsubscription from the underlying state/store internals.
+type SubscriberRecord<T> = { cb: (value: T) => void; last: T; active: boolean };
+
 export function compute<T>(getter: () => T): Computed<T> {
   let _stale = true;
 
@@ -41,12 +43,13 @@ export function compute<T>(getter: () => T): Computed<T> {
   // so their caches are also marked stale.
   const effects = new Set<() => void>();
 
-  // External subscriptions registered via .subscribe(), each mapped to the last
+  // External subscriptions registered via .subscribe(), each holding the last
   // value it was given. The comparison is per subscriber, not against the last
   // computed value: another subscriber can read this compute during a flush and
   // re-evaluate it before our own flush runs, and comparing against that fresh
   // cache would see "no change" and drop the update for everyone else (PRD-86).
-  const subscribers = new Map<(value: T) => void, T>();
+  // Records rather than a Map so the flush loop does no keyed lookups.
+  const subscribers = new Set<SubscriberRecord<T>>();
 
   // Devtools: register this compute node. peek returns the last cached value
   // (best-effort, side-effect-free — does not force a re-evaluation).
@@ -121,17 +124,15 @@ export function compute<T>(getter: () => T): Computed<T> {
   }
 
   function flushSubscribers(): void {
-    // An early reader in this flush may already have re-evaluated; reuse its run.
-    if (_stale) evaluate();
-    forEachSnapshot(subscribers.keys(), (cb) => {
-      // Read per subscriber: one earlier in the loop may have written a dep, and
-      // the rest must get that newer value, not the one this flush started with.
+    forEachSnapshot(subscribers, (record) => {
+      // Checked per subscriber, not once up front: an early reader in this flush
+      // may already have re-evaluated (reuse its run), and a subscriber earlier in
+      // the loop may have written a dep, so the rest must get that newer value.
       if (_stale) evaluate();
-      const value = _cache;
-      // Skip one removed earlier in this flush: re-adding it would resurrect it.
-      if (!subscribers.has(cb) || Object.is(subscribers.get(cb), value)) return;
-      subscribers.set(cb, value);
-      cb(value);
+      // An unsubscribe earlier in this flush leaves the record in the snapshot.
+      if (!record.active || Object.is(record.last, _cache)) return;
+      record.last = _cache;
+      record.cb(_cache);
     });
   }
 
@@ -174,8 +175,12 @@ export function compute<T>(getter: () => T): Computed<T> {
       // will ever fire.
       evaluate();
 
-      subscribers.set(cb, _cache);
-      return () => subscribers.delete(cb);
+      const record: SubscriberRecord<T> = { cb, last: _cache, active: true };
+      subscribers.add(record);
+      return () => {
+        record.active = false;
+        subscribers.delete(record);
+      };
     },
   };
 }
