@@ -79,8 +79,8 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   is undefined in the browser and nothing defines it in `fast build` (found in PRD-95's review).
 - `<Show>`/`<Match>` with a single `{() => ...}` child are double-wrapped, and a `<Show>` fallback
   built with JSX at module level is escaped as text in SSR (found in PRD-95).
-- A flaky test in the root `bun run test`: `hash scroll on a client route > waits for a target that
-  renders after the page mounts` (timer race under load); a fix is in flight.
+- Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
+  hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
 - The `_` escape hatch: a route whose URL starts with `_` uses `export const path = "/_x"` from a
   normal file name; document it in the routing docs with PRD-97.
 - Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide): ISR

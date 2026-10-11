@@ -7,7 +7,7 @@
       "Step 2: Call handlers with the element bound and appended, set currentTarget during delegated dispatch, and update the JSX handler types",
       "Step 3: Update docs/events/events.mdx and run the core and CLI suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,6 +17,6 @@
       "Step 2: Replace first-match dispatch with a bubbling walk that honours stopPropagation and stopImmediatePropagation",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

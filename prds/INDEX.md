@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**57 of 79 PRDs complete**, 303 of 367 tasks ticked.
+**58 of 79 PRDs complete**, 305 of 367 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (22)
+## Open (21)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -43,11 +43,10 @@ its own commits and solution note saying the old number.
 | 92 | [production-server-no-dev-code](./prd-92-production-server-no-dev-code/) | A production server ships no dev code | Not started |
 | 94 | [for-touches-only-changes](./prd-94-for-touches-only-changes/) | For updates touch only what changed | Not started |
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | In progress (1/2) |
-| 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | Not started |
 | 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | Not started |
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 
-## Complete (57)
+## Complete (58)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -108,6 +107,7 @@ its own commits and solution note saying the old number.
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
 | 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 | 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | 1 | yes |
+| 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | 2 | yes |
 
 ## Planned, with no folder yet
 
