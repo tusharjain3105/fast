@@ -95,17 +95,42 @@ describe("compare — compareRuns", () => {
 
   it("a tolerance widens the threshold to that fraction of the previous median", () => {
     const previous = run({ time: metric({ median: 10, spread: 0.2, tolerance: 0.1 }) });
-    const within = run({ time: metric({ median: 10.9, spread: 0.2, tolerance: 0.1 }) });
     const beyond = run({ time: metric({ median: 11.5, spread: 0.2, tolerance: 0.1 }) });
-    expect(compareRuns(previous, within)[0]?.threshold).toBeCloseTo(1);
-    expect(compareRuns(previous, within)[0]?.status).toBe("unchanged");
-    expect(compareRuns(previous, beyond)[0]?.status).toBe("regression");
+    const [change] = compareRuns(previous, beyond);
+    expect(change?.threshold).toBeCloseTo(1);
+    expect(change?.thresholdSource).toBe("tolerance");
+    expect(change?.status).toBe("regression");
+  });
+
+  it("beyond the spread but within the tolerance — drift, not unchanged", () => {
+    const previous = run({ time: metric({ median: 10, spread: 0.2, tolerance: 0.1 }) });
+    const slower = run({ time: metric({ median: 10.9, spread: 0.2, tolerance: 0.1 }) });
+    const faster = run({ time: metric({ median: 9.3, spread: 0.2, tolerance: 0.1 }) });
+    expect(compareRuns(previous, slower)[0]?.status).toBe("drift");
+    expect(compareRuns(previous, faster)[0]?.status).toBe("drift");
+    expect(compareRuns(previous, slower)[0]?.spreadThreshold).toBeCloseTo(0.2);
+  });
+
+  it("within the spread — unchanged, even with a tolerance", () => {
+    const previous = run({ time: metric({ median: 10, spread: 0.5, tolerance: 0.1 }) });
+    const current = run({ time: metric({ median: 10.4, spread: 0.5, tolerance: 0.1 }) });
+    expect(compareRuns(previous, current)[0]?.status).toBe("unchanged");
+  });
+
+  it("uses the larger of the two runs' tolerances", () => {
+    const previous = run({ time: metric({ median: 10, spread: 0.2, tolerance: 0.2 }) });
+    const current = run({ time: metric({ median: 11.5, spread: 0.2, tolerance: 0 }) });
+    const [change] = compareRuns(previous, current);
+    expect(change?.threshold).toBeCloseTo(2);
+    expect(change?.status).toBe("drift");
   });
 
   it("a spread wider than the tolerance still sets the threshold", () => {
     const previous = run({ time: metric({ median: 10, spread: 3, tolerance: 0.1 }) });
     const current = run({ time: metric({ median: 12, spread: 0.5, tolerance: 0.1 }) });
-    expect(compareRuns(previous, current)[0]?.threshold).toBe(3);
+    const [change] = compareRuns(previous, current);
+    expect(change?.threshold).toBe(3);
+    expect(change?.thresholdSource).toBe("spread");
   });
 
   it("zero spread on both sides (bundle bytes) — any worse value is a regression", () => {

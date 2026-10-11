@@ -12,7 +12,7 @@ lockfile and never enter the workspace `bun.lock`.
 cd bench && bun install && bun run check
 ```
 
-`bun run check` checks formatting and runs `tsc` with `bench/tsconfig.json`.
+`bun run check` runs oxlint, checks formatting and runs `tsc` with `bench/tsconfig.json`.
 `bun run test` runs the harness and suite tests. The root `bun test` and
 `bun run check` cover `bench/harness/` only, so they pass without
 `bench/node_modules`.
@@ -27,9 +27,14 @@ bun run bench self          # Fast against its own previous runs
 ```
 
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
-earlier run of the same suite, machine and mode. A change is a regression when
-it is worse than the wider spread (IQR) of the two runs and, for timing
-metrics, also worse than a 20% tolerance.
+earlier run of the same suite, machine and mode. The threshold is the larger of
+the wider spread (IQR) of the two runs and, for timing metrics, 20% of the
+previous median; byte counts have no tolerance. Each line says which one set it.
+
+- Worse than the threshold: `REGRESSION`. Better: `improved`.
+- Beyond the spread but within the tolerance: `drift (within 20%)`, worth a look.
+- A scenario whose baseline ran in another environment (a different happy-dom
+  version) gets a warning naming both versions; its comparison is still printed.
 
 ## The self suite
 

@@ -10,9 +10,7 @@ const SPIN_NANOSECONDS = Number(process.env.FAST_BENCH_FIXTURE_SPIN_NS ?? 3000);
 
 function spin(): void {
   const until = Bun.nanoseconds() + SPIN_NANOSECONDS;
-  while (Bun.nanoseconds() < until) {
-    // busy wait
-  }
+  while (Bun.nanoseconds() < until) {}
 }
 
 function slowState<T>(initial: T): State<T> {
@@ -25,7 +23,7 @@ function slowState<T>(initial: T): State<T> {
     configurable: true,
     enumerable: true,
     get,
-    set(next: T) {
+    set(next: T): void {
       spin();
       set.call(signal, next);
     },

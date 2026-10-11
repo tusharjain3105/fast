@@ -65,7 +65,10 @@ export async function ensureDom(): Promise<void> {
   }
 }
 
-/** Recorded in every result, so a happy-dom bump is not read as a Fast regression. */
+/**
+ * Recorded in every result's environment. The runner warns on each scenario whose
+ * baseline ran on another version, so a happy-dom bump is not read as a Fast change.
+ */
 export function happyDomVersion(): string {
   const manifest = Bun.resolveSync("happy-dom/package.json", import.meta.dir);
   return (JSON.parse(readFileSync(manifest, "utf8")) as { version: string }).version;

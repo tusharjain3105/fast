@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
-import { compareRuns, findBaseline, saveResult } from "./compare";
-import type { Change } from "./compare";
+import { compareRuns, findBaseline, saveResult, scenarioKey } from "./compare";
+import type { Baseline, Change } from "./compare";
 import { captureMachine } from "./machine";
 import { RESULT_SCHEMA_VERSION } from "./schema";
 import type {
@@ -149,13 +149,46 @@ function formatNumber(value: number): string {
   return Math.abs(value) >= 100 ? value.toFixed(0) : value.toFixed(2);
 }
 
+function formatThreshold(change: Change): string {
+  const source =
+    change.thresholdSource === "tolerance"
+      ? `tolerance ${Math.round(change.tolerance * 100)}%`
+      : "spread";
+  return `threshold ${formatNumber(change.threshold)}, ${source}`;
+}
+
+const STATUS_LABEL: Partial<Record<Change["status"], (change: Change) => string>> = {
+  regression: () => "  REGRESSION",
+  improvement: () => "  improved",
+  drift: (change) => `  drift (within ${Math.round(change.tolerance * 100)}%)`,
+};
+
+// One line per key that differs, "none" where a side lacks it.
+export function environmentDifferences(
+  baseline: Record<string, string>,
+  current: Record<string, string>,
+): string[] {
+  const keys = [...new Set([...Object.keys(baseline), ...Object.keys(current)])].sort();
+  return keys
+    .filter((key) => baseline[key] !== current[key])
+    .map(
+      (key) => `${key} ${baseline[key] ?? "none"} in the baseline, ${current[key] ?? "none"} now`,
+    );
+}
+
 function formatScenario(
   scenario: ScenarioResult,
   changes: Change[],
+  environmentNotes: string[],
   log: (line: string) => void,
 ): void {
   const label = `${scenario.scenario} [${scenario.framework.name} ${scenario.framework.version} / ${scenario.runtime.name} ${scenario.runtime.version}]`;
   log(`  ${label}`);
+  if (environmentNotes.length > 0) {
+    log(
+      `    warning: environment differs from the baseline (${environmentNotes.join("; ")}), so a change here may not be Fast's`,
+    );
+  }
   for (const [name, metric] of Object.entries(scenario.metrics)) {
     const stats = `median ${formatNumber(metric.median)} ${metric.unit}, p95 ${formatNumber(metric.p95)}, spread ${formatNumber(metric.spread)}, n=${metric.samples}`;
     const change = changes.find(
@@ -168,12 +201,20 @@ function formatScenario(
     let suffix = "";
     if (change !== undefined && change.status !== "new") {
       const sign = change.delta > 0 ? "+" : "";
-      suffix = `  ${sign}${formatNumber(change.delta)} vs last (threshold ${formatNumber(change.threshold)})`;
-      if (change.status === "regression") suffix += "  REGRESSION";
-      if (change.status === "improvement") suffix += "  improved";
+      suffix = `  ${sign}${formatNumber(change.delta)} vs last (${formatThreshold(change)})`;
+      suffix += STATUS_LABEL[change.status]?.(change) ?? "";
     }
     log(`    ${name}: ${stats}${suffix}`);
   }
+}
+
+function environmentNotesFor(
+  baseline: Baseline | null,
+  scenario: ScenarioResult,
+  environment: Record<string, string>,
+): string[] {
+  const before = baseline?.environments.get(scenarioKey(scenario));
+  return before === undefined ? [] : environmentDifferences(before, environment);
 }
 
 async function runSuite(
@@ -217,7 +258,10 @@ async function runSuite(
     log,
   );
   const changes = baseline === null ? [] : compareRuns(baseline, result);
-  for (const scenario of results) formatScenario(scenario, changes, log);
+  for (const scenario of results) {
+    const notes = environmentNotesFor(baseline, scenario, result.environment);
+    formatScenario(scenario, changes, notes, log);
+  }
 
   const path = saveResult(options.resultsDir, result);
   const overridden = Object.entries(overrides).map(([name, value]) => `${name}=${value}`);

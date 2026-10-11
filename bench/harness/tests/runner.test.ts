@@ -321,6 +321,92 @@ describe("runner — runBench", () => {
     expect(lines.join("\n")).not.toContain("improved");
   });
 
+  function toleratedSuite(sampleFor: () => number): Suite {
+    return {
+      name: "tolerated",
+      scenarios: () => [
+        {
+          name: "work",
+          framework: { name: "fast", version: "1.0.1" },
+          warmup: 0,
+          iterations: 3,
+          metrics: { time: { unit: "ms", better: "lower", tolerance: 0.2 } },
+          run: () => ({ time: sampleFor() }),
+        },
+      ],
+    };
+  }
+
+  it("beyond the spread but within the tolerance — printed as drift, naming the tolerance", async () => {
+    let sample = 10;
+    const suite = toleratedSuite(() => sample);
+    await runBench({ argv: ["tolerated"], suites: [suite], resultsDir: dir, log });
+
+    lines = [];
+    sample = 11;
+    await Bun.sleep(2);
+    await runBench({ argv: ["tolerated"], suites: [suite], resultsDir: dir, log });
+    const drift = lines.find((line) => line.trim().startsWith("time:")) ?? "";
+    expect(drift).toContain("(threshold 2.00, tolerance 20%)");
+    expect(drift).toContain("drift (within 20%)");
+    expect(drift).not.toContain("REGRESSION");
+    expect(lines.join("\n")).toContain(": 0 regression(s)");
+
+    lines = [];
+    sample = 14;
+    await Bun.sleep(2);
+    await runBench({ argv: ["tolerated"], suites: [suite], resultsDir: dir, log });
+    const regression = lines.find((line) => line.trim().startsWith("time:")) ?? "";
+    expect(regression).toContain("tolerance 20%");
+    expect(regression).toContain("REGRESSION");
+  });
+
+  it("a threshold set by the spread says so", async () => {
+    let sample = 10;
+    const suite = fixtureSuite(() => sample);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    lines = [];
+    sample = 11;
+    await Bun.sleep(2);
+    await runBench({ argv: ["fixture"], suites: [suite], resultsDir: dir, log });
+    expect(lines.find((line) => line.trim().startsWith("time:"))).toContain(
+      "(threshold 0.00, spread)",
+    );
+  });
+
+  it("a baseline from another environment — warns on every affected scenario, naming both", async () => {
+    let version = "20.8.9";
+    const suite: Suite = {
+      name: "envs",
+      scenarios: () =>
+        ["first", "second"].map((name) => ({
+          name,
+          framework: { name: "fast", version: "1.0.1" },
+          warmup: 0,
+          iterations: 1,
+          metrics: { time: { unit: "ms", better: "lower" as const } },
+          run: () => ({ time: 1 }),
+        })),
+      conditions: () => ({ environment: { "happy-dom": version } }),
+    };
+    await runBench({ argv: ["envs"], suites: [suite], resultsDir: dir, log });
+
+    lines = [];
+    await Bun.sleep(2);
+    await runBench({ argv: ["envs"], suites: [suite], resultsDir: dir, log });
+    expect(lines.join("\n")).not.toMatch(/environment differs/);
+
+    lines = [];
+    version = "20.14.6";
+    await Bun.sleep(2);
+    await runBench({ argv: ["envs"], suites: [suite], resultsDir: dir, log });
+    const warnings = lines.filter((line) => line.includes("environment differs"));
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings) {
+      expect(warning).toContain("happy-dom 20.8.9 in the baseline, 20.14.6 now");
+    }
+  });
+
   it("an unknown suite name — lists the registered ones and exits 1", async () => {
     const code = await runBench({
       argv: ["nope"],

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { validateResult } from "./schema";
 import type { BenchResult, RunMode, ScenarioResult } from "./schema";
 
-export type ChangeStatus = "regression" | "improvement" | "unchanged" | "new";
+/** drift: beyond the spread but within the tolerance, worth a look, not a regression. */
+export type ChangeStatus = "regression" | "improvement" | "drift" | "unchanged" | "new";
 
 export interface Change {
   scenario: string;
@@ -16,12 +17,17 @@ export interface Change {
   current: number;
   /** current - previous median, in the metric's unit. */
   delta: number;
-  /** A change must exceed this (the wider spread of the two runs, or the tolerance) to count. */
+  /** A change must exceed this to count: the larger of spreadThreshold and the tolerance. */
   threshold: number;
+  /** The wider spread of the two runs. */
+  spreadThreshold: number;
+  /** The larger of the two runs' tolerances, as a fraction of the previous median. */
+  tolerance: number;
+  thresholdSource: "spread" | "tolerance";
   status: ChangeStatus;
 }
 
-function scenarioKey(scenario: ScenarioResult): string {
+export function scenarioKey(scenario: ScenarioResult): string {
   return [scenario.scenario, scenario.framework.name, scenario.runtime.name].join("\u0000");
 }
 
@@ -43,19 +49,38 @@ export function compareRuns(previous: HasScenarios, current: HasScenarios): Chan
       };
       const oldMetric = old?.metrics[name];
       if (oldMetric === undefined) {
-        changes.push({ ...base, previous: null, delta: 0, threshold: 0, status: "new" });
+        changes.push({
+          ...base,
+          previous: null,
+          delta: 0,
+          threshold: 0,
+          spreadThreshold: 0,
+          tolerance: metric.tolerance,
+          thresholdSource: "spread",
+          status: "new",
+        });
         continue;
       }
       const delta = metric.median - oldMetric.median;
-      const threshold = Math.max(
-        metric.spread,
-        oldMetric.spread,
-        metric.tolerance * Math.abs(oldMetric.median),
-      );
+      const spreadThreshold = Math.max(metric.spread, oldMetric.spread);
+      const tolerance = Math.max(metric.tolerance, oldMetric.tolerance);
+      const toleranceThreshold = tolerance * Math.abs(oldMetric.median);
+      const thresholdSource = toleranceThreshold > spreadThreshold ? "tolerance" : "spread";
+      const threshold = Math.max(spreadThreshold, toleranceThreshold);
       const worse = metric.better === "lower" ? delta > 0 : delta < 0;
       let status: ChangeStatus = "unchanged";
       if (Math.abs(delta) > threshold) status = worse ? "regression" : "improvement";
-      changes.push({ ...base, previous: oldMetric.median, delta, threshold, status });
+      else if (Math.abs(delta) > spreadThreshold) status = "drift";
+      changes.push({
+        ...base,
+        previous: oldMetric.median,
+        delta,
+        threshold,
+        spreadThreshold,
+        tolerance,
+        thresholdSource,
+        status,
+      });
     }
   }
   return changes;
@@ -77,6 +102,8 @@ function readResult(path: string): ReadOutcome {
 
 export interface Baseline {
   scenarios: ScenarioResult[];
+  /** The environment of the run each baseline scenario came from, by scenarioKey. */
+  environments: Map<string, Record<string, string>>;
   /** startedAt of every saved run that contributed a scenario, oldest first. */
   from: string[];
 }
@@ -97,7 +124,10 @@ export function findBaseline(
   warn: (line: string) => void = (line) => console.warn(line),
 ): Baseline | null {
   if (!existsSync(resultsDir)) return null;
-  const latest = new Map<string, { scenario: ScenarioResult; startedAt: string }>();
+  const latest = new Map<
+    string,
+    { scenario: ScenarioResult; startedAt: string; environment: Record<string, string> }
+  >();
   for (const file of readdirSync(resultsDir)) {
     if (!file.endsWith(".json")) continue;
     const path = join(resultsDir, file);
@@ -113,7 +143,7 @@ export function findBaseline(
       const key = scenarioKey(scenario);
       const seen = latest.get(key);
       if (seen === undefined || Date.parse(result.startedAt) > Date.parse(seen.startedAt)) {
-        latest.set(key, { scenario, startedAt: result.startedAt });
+        latest.set(key, { scenario, startedAt: result.startedAt, environment: result.environment });
       }
     }
   }
@@ -122,7 +152,10 @@ export function findBaseline(
   const from = [...new Set(entries.map((entry) => entry.startedAt))].sort(
     (a, b) => Date.parse(a) - Date.parse(b),
   );
-  return { scenarios: entries.map((entry) => entry.scenario), from };
+  const environments = new Map(
+    entries.map((entry) => [scenarioKey(entry.scenario), entry.environment] as const),
+  );
+  return { scenarios: entries.map((entry) => entry.scenario), environments, from };
 }
 
 // Validated on the way out: a file findBaseline would later skip must fail the run that wrote it.

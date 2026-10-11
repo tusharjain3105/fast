@@ -74,6 +74,10 @@ describe("self suite — scenarios", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Task 2: the bundle scenario measures the real fast build output
+// ---------------------------------------------------------------------------
+
 describe("self suite — bundle through fast build", () => {
   let dir = "";
 
@@ -139,6 +143,18 @@ describe("bun run bench self — deliberate regression", () => {
     return { code: proc.exitCode ?? -1, out: proc.stdout.toString() + proc.stderr.toString() };
   }
 
+  /** Names of the scenarios whose printed block has a line containing the marker. */
+  function scenariosWith(out: string, marker: string): string[] {
+    const names = new Set<string>();
+    let scenario = "";
+    for (const line of out.split("\n")) {
+      const header = /^ {2}(\S+) \[/.exec(line);
+      if (header?.[1] !== undefined) scenario = header[1];
+      else if (line.startsWith("    ") && line.includes(marker)) names.add(scenario);
+    }
+    return [...names];
+  }
+
   /** The metric lines of one scenario's block in the printed output. */
   function metricLines(out: string, scenario: string): string[] {
     const lines = out.split("\n");
@@ -163,6 +179,10 @@ describe("bun run bench self — deliberate regression", () => {
     expect(clean.code).toBe(0);
     expect(clean.out).toContain(": 0 regression(s)");
     expect(clean.out).not.toContain("REGRESSION");
+    // Not passing on the tolerance alone: a clean rerun stays inside the spread on
+    // almost every scenario. Ten measured clean reruns drifted on at most one
+    // (cold start, about 6%), so one is allowed and two fail.
+    expect(scenariosWith(clean.out, "drift (").length).toBeLessThanOrEqual(1);
 
     const regressed = bench({ FAST_BENCH_SELF_CORE: regressedCore });
     expect(regressed.code).toBe(0);
