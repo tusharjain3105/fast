@@ -2,7 +2,7 @@
 
 **Type:** feature
 **Services:** `create-fast`, docs
-**Depends on:** PRD-97 (templates move to `routes/`)
+**Depends on:** PRD-97 (done), PRD-68, PRD-88 and PRD-100 (`@fast/auth` does not yet run on Fast's own server; found while building this PRD)
 **Approved:** 2026-10-11 (PM, on the user's delegation; raised by the user)
 
 ## Overview
