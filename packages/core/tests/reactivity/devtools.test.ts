@@ -254,6 +254,20 @@ describe("reactivity devtools hooks - component ids", () => {
     for (const node of paths) expect(node.component).toBe("pages/page.tsx#Profile");
   });
 
+  it("passes the component id through to a query() node", async () => {
+    const r = makeRecorder();
+    _installDevtools(r.hooks);
+
+    __fastDevName("posts", "pages/page.tsx#Feed");
+    const q = query<number>(() => Promise.resolve(7));
+    await Promise.resolve();
+    await q._ssrPromise;
+
+    const node = r.nodes.find((n) => n.type === "query");
+    expect(node?.name).toBe("posts");
+    expect(node?.component).toBe("pages/page.tsx#Feed");
+  });
+
   it("does not leak a component id onto the next unnamed node", () => {
     const r = makeRecorder();
     _installDevtools(r.hooks);

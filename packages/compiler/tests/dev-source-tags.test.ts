@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { transform } from "../src/index";
+import { stripServerExports, transform } from "../src/index";
 
 // PRD-85 FR1: dev source tags. A DOM node says which file and line made it and,
 // at an instance root, which component. Dev only: a build never carries them.
@@ -194,5 +194,43 @@ describe("transform() - devtools names carry the component id", () => {
     const src = `export function A() { const n = state(0); return <p/>; }`;
     const { code } = transform("/app/pages/a.tsx", src, { devtools: true, root: "/app" });
     expect(code).toContain(`__fastDevName("n", "pages/a.tsx#A")`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1: the browser and SSR agree on lines when handlers are stripped
+// ---------------------------------------------------------------------------
+describe("transform() - lines survive stripServerExports", () => {
+  // The browser compiles the page after its GET/POST exports are stripped; dev
+  // SSR compiles the raw file. Both must name the line in the original file.
+  const page = [
+    `export function GET() {`, // 1
+    `  return Response.json({ ok: true });`, // 2
+    `}`, // 3
+    `export const POST = async (req) => {`, // 4
+    `  return new Response(await req.text());`, // 5
+    `};`, // 6
+    `export const title = "x", PUT = () => null;`, // 7
+    `export default function Page(props) {`, // 8
+    `  return (`, // 9
+    `    <ul>`, // 10
+    `      <For each={props.items}>{(i) => <li>{i}</li>}</For>`, // 11
+    `    </ul>`, // 12
+    `  );`, // 13
+    `}`, // 14
+  ].join("\n");
+
+  it("keeps the stripped source's line count", () => {
+    const { code, stripped } = stripServerExports("pages/page.tsx", page);
+    expect(stripped).toEqual(["GET", "POST", "PUT"]);
+    expect(code.split("\n").length).toBe(page.split("\n").length);
+  });
+
+  it("gives the SSR and the browser compile identical data-fast-src values", () => {
+    const ssr = transform("pages/page.tsx", page, DEV).code;
+    const stripped = stripServerExports("pages/page.tsx", page).code;
+    const client = transform("pages/page.tsx", stripped, DEV).code;
+    expect(srcTags(client)).toEqual(srcTags(ssr));
+    expect(srcTags(ssr)).toEqual(["pages/page.tsx:10", "pages/page.tsx:11"]);
   });
 });

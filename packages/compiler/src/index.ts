@@ -916,11 +916,11 @@ function emitHmrMetadata(
   s.append(`\n${lines.join("\n")}\n`);
 }
 
-interface ComponentDeclaration {
+type ComponentDeclaration = {
   name: string;
   // oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
   fn: any;
-}
+};
 
 // Every top-level declaration, exported or not. A page's helper components
 // are usually module-local, they are what h() actually calls, and they are
@@ -964,10 +964,10 @@ function topLevelComponents(program: Program): ComponentDeclaration[] {
 // PRD-85: dev source tags (dev only)
 // ---------------------------------------------------------------------------
 
-interface ModuleIdentity {
+type ModuleIdentity = {
   moduleId: string;
   inApp: boolean;
-}
+};
 
 // A file outside the root (a framework or package file) keeps its own name
 // and gets no tags: nothing in the app maps a node back to it.
@@ -1372,10 +1372,13 @@ export function transform(
 //
 // It is deliberately a span deletion rather than a rewrite: everything that is
 // not a method export comes through byte-identical, so the page the browser
-// runs is the page that was written. Stripping alone is not the safety
-// boundary, though. The import statements a handler needed may still be
-// present, which is why `*.server.ts` is separately stubbed: a missed strip
-// then costs a stubbed module rather than a leaked driver.
+// runs is the page that was written. A removed span leaves its newlines behind,
+// so every line keeps its number: dev SSR compiles the unstripped file, and a
+// dev source tag (PRD-85) must name the same line on both sides. Stripping
+// alone is not the safety boundary, though. The import statements a handler
+// needed may still be present, which is why `*.server.ts` is separately
+// stubbed: a missed strip then costs a stubbed module rather than a leaked
+// driver.
 // ---------------------------------------------------------------------------
 
 /** The seven method names a route module may export. Uppercase by convention. */
@@ -1392,6 +1395,14 @@ interface SpanNode {
   start: number;
   end: number;
   type: string;
+}
+
+// Newlines are whitespace wherever an export sits, so leaving them changes
+// nothing a parser sees beyond the line numbers it reports.
+function removeKeepingLines(s: MagicString, source: string, from: number, to: number): void {
+  const newlines = source.slice(from, to).replace(/[^\n]/g, "");
+  if (newlines === "") s.remove(from, to);
+  else s.overwrite(from, to, newlines);
 }
 
 /**
@@ -1434,7 +1445,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     if (declaration != null && declaration.type === "FunctionDeclaration") {
       const name = declaration.id?.name;
       if (name !== undefined && SERVER_EXPORT_NAMES.has(name)) {
-        s.remove(node.start, node.end);
+        removeKeepingLines(s, source, node.start, node.end);
         stripped.push(name);
         changed = true;
       }
@@ -1452,7 +1463,7 @@ export function stripServerExports(filename: string, source: string): StripServe
 
       if (serverOnes.length === declarators.length) {
         // Every name on this statement is a handler, so the statement goes.
-        s.remove(node.start, node.end);
+        removeKeepingLines(s, source, node.start, node.end);
       } else {
         // Mixed statement: drop only the handler declarators, along with the
         // comma that joined them, so `export const GET = ..., title = ...`
@@ -1463,7 +1474,7 @@ export function stripServerExports(filename: string, source: string): StripServe
           const from = previous === undefined ? d.start : (previous.end as number);
           const to =
             previous === undefined ? nextDeclaratorStart(source, d, declarators, index) : d.end;
-          s.remove(from, to);
+          removeKeepingLines(s, source, from, to);
         }
       }
       // oxlint-disable-next-line typescript/no-explicit-any -- declarator
@@ -1483,7 +1494,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     if (serverSpecs.length === 0) continue;
 
     if (serverSpecs.length === specifiers.length) {
-      s.remove(node.start, node.end);
+      removeKeepingLines(s, source, node.start, node.end);
     } else {
       for (const spec of serverSpecs) {
         const index = specifiers.indexOf(spec);
@@ -1491,7 +1502,7 @@ export function stripServerExports(filename: string, source: string): StripServe
         const from = previous === undefined ? spec.start : (previous.end as number);
         const to =
           previous === undefined ? nextSpecifierStart(source, spec, specifiers, index) : spec.end;
-        s.remove(from, to);
+        removeKeepingLines(s, source, from, to);
       }
     }
     for (const spec of serverSpecs) {

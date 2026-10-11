@@ -41,10 +41,10 @@ let suppressDepth = 0;
 let pendingName: string | null = null;
 let pendingComponent: string | null = null;
 
-export interface PendingDevName {
+export type PendingDevName = {
   name?: string;
   component?: string;
-}
+};
 
 /**
  * Compiler-injected (dev-only) — record the name of the next reactive node to be
