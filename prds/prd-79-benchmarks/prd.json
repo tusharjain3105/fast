@@ -7,7 +7,7 @@
       "Step 2: Implement bench/harness and the bun run bench entry point, with competitor dependencies kept inside bench/",
       "Step 3: Run the tests and bun run check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,7 +17,7 @@
       "Step 2: Implement the five self scenarios",
       "Step 3: Save a baseline run and record it in solution-note.md"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -27,12 +27,13 @@
       "Step 2: Implement the Fast js-framework-benchmark entry and the runner that imports its results",
       "Step 3: Implement the four server apps and the k6 scripts at 50, 200 and 1000 connections, Express on Node and Bun"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
     "description": "app suite: one reference app in Fast, Next.js, SvelteKit, SolidStart, TanStack Start and Astro, proven equal by one conformance spec",
     "steps": [
+      "Step 0: Harden the runner first (task 3 review): stop a guarded run at the first load violation, keep finished results when one scenario errors, run the guard's end check when setup fails, add a second id to the params conformance check, unify the k6 path fallback, and record Fast's per-request log line in the environment",
       "Step 1: Write suites/app/SPEC.md and the Playwright conformance.spec.ts, and make the Fast implementation pass it",
       "Step 2: Build each competitor from its official starter until it passes conformance",
       "Step 3: Implement the FR5 measurements on each framework's recommended runtime and on Bun where supported"

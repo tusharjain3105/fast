@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**56 of 75 PRDs complete**, 297 of 360 tasks ticked.
+**56 of 75 PRDs complete**, 300 of 360 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -33,7 +33,7 @@ its own commits and solution note saying the old number.
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
-| 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
+| 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
 | 87 | [lifecycle-after-hydration](./prd-87-lifecycle-after-hydration/) | Lifecycle hooks fire for server-rendered content and For rows | In progress (1/2) |
 | 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | Not started |

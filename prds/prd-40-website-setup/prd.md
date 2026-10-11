@@ -99,6 +99,7 @@ Follow-ups for task 4 (search state for PRD-42), from the review:
 - Add a focus trap and return focus to the Search button on close (`aria-modal` is set).
 - `aria-selected` on links is invalid: use `role="listbox"` and `role="option"` (or a combobox).
 - Enter does a full page load; switch to client navigation.
+- The header Search button has dark-only colors and is nearly invisible in light mode (being fixed with PRD-42 task 1).
 - The website e2e config uses `retries: 1` and `reuseExistingServer`; CI should run with 0 retries.
 
 ## Open questions
