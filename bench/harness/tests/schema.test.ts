@@ -59,6 +59,19 @@ describe("schema — validateResult", () => {
     expect(outcome.ok).toBe(true);
   });
 
+  it("an optional load record — accepted when well formed, each bad field named", () => {
+    const good = {
+      ...validResult(),
+      load: { threshold: 5, records: [{ label: "fast", before: 2, after: 3 }] },
+    };
+    expect(validateResult(good).ok).toBe(true);
+    const bad = { ...validResult(), load: { threshold: "5", records: [{ label: "", before: 2 }] } };
+    const message = validateResult(bad).errors.join("\n");
+    expect(message).toContain("load.threshold");
+    expect(message).toContain("load.records[0].label");
+    expect(message).toContain("load.records[0].after");
+  });
+
   it("not an object — rejected", () => {
     expect(validateResult(null).ok).toBe(false);
     expect(validateResult("result").ok).toBe(false);

@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { MeasuredScenario, Scenario, SuiteContext } from "../../../harness/src/runner";
 import { validateResult } from "../../../harness/src/schema";
 import { BUNDLE_FIXTURE, clientOutputSizes } from "../src/bundle";
 import { createSelfSuite } from "../src/index";
@@ -11,6 +12,12 @@ const benchRoot = join(import.meta.dir, "..", "..", "..");
 const repoRoot = join(benchRoot, "..");
 const repoResults = join(benchRoot, "results");
 const regressedCore = join(import.meta.dir, "fixtures", "regressed-core.ts");
+const context: SuiteContext = { only: [], runtime: null, log: () => {} };
+
+function measured(scenario: Scenario): MeasuredScenario {
+  if (!("run" in scenario)) throw new Error(`${scenario.name} is not a measured scenario`);
+  return scenario;
+}
 
 function installedVersion(name: string): string {
   const manifest = JSON.parse(
@@ -25,7 +32,7 @@ function installedVersion(name: string): string {
 
 describe("self suite — scenarios", () => {
   it("covers update, hydration, cold start, bundle and SSR, all for fast with warmups", async () => {
-    const scenarios = await createSelfSuite({ quick: true }).scenarios({ only: [], runtime: null });
+    const scenarios = await createSelfSuite({ quick: true }).scenarios(context);
     const names = scenarios.map((scenario) => scenario.name);
     for (const prefix of ["update/", "hydrate/", "cold-start", "bundle/", "ssr/"]) {
       expect(names.some((name) => name.startsWith(prefix))).toBe(true);
@@ -38,9 +45,9 @@ describe("self suite — scenarios", () => {
   });
 
   it("every scenario reports a finite, positive sample for each declared metric", async () => {
-    const scenarios = await createSelfSuite({ quick: true }).scenarios({ only: [], runtime: null });
+    const scenarios = await createSelfSuite({ quick: true }).scenarios(context);
     for (const scenario of scenarios) {
-      const sample = await scenario.run();
+      const sample = await measured(scenario).run();
       for (const name of Object.keys(scenario.metrics)) {
         const value = sample[name];
         expect(Number.isFinite(value)).toBe(true);
@@ -51,7 +58,7 @@ describe("self suite — scenarios", () => {
 
   it("records quick mode, the core override and the happy-dom version", async () => {
     const plain = createSelfSuite({});
-    await plain.scenarios({ only: [], runtime: null });
+    await plain.scenarios(context);
     expect(plain.conditions?.()).toEqual({
       mode: "standard",
       overrides: {},
@@ -59,7 +66,7 @@ describe("self suite — scenarios", () => {
     });
 
     const fixture = createSelfSuite({ quick: true, corePath: regressedCore });
-    await fixture.scenarios({ only: [], runtime: null });
+    await fixture.scenarios(context);
     expect(fixture.conditions?.()).toMatchObject({
       mode: "quick",
       overrides: { core: regressedCore },
@@ -68,9 +75,9 @@ describe("self suite — scenarios", () => {
 
   it("a core override that does not exist — the error names its path", async () => {
     const missing = join(import.meta.dir, "fixtures", "no-such-core.ts");
-    await expect(
-      createSelfSuite({ corePath: missing }).scenarios({ only: [], runtime: null }),
-    ).rejects.toThrow(missing);
+    await expect(createSelfSuite({ corePath: missing }).scenarios(context)).rejects.toThrow(
+      missing,
+    );
   });
 });
 
@@ -105,10 +112,10 @@ describe("self suite — bundle through fast build", () => {
       0,
     );
 
-    const scenarios = await createSelfSuite({ quick: true }).scenarios({ only: [], runtime: null });
+    const scenarios = await createSelfSuite({ quick: true }).scenarios(context);
     const bundle = scenarios.find((scenario) => scenario.name === "bundle/counter-app");
     if (bundle === undefined) throw new Error("no bundle/counter-app scenario");
-    const sample = await bundle.run();
+    const sample = await measured(bundle).run();
     expect(sample.minifiedBytes).toBe(rawTotal);
     expect(clientOutputSizes(clientDir).minifiedBytes).toBe(rawTotal);
     expect(sample.gzipBytes).toBeLessThan(rawTotal);
@@ -180,9 +187,9 @@ describe("bun run bench self — deliberate regression", () => {
     expect(clean.out).toContain(": 0 regression(s)");
     expect(clean.out).not.toContain("REGRESSION");
     // Not passing on the tolerance alone: a clean rerun stays inside the spread on
-    // almost every scenario. Ten measured clean reruns drifted on at most one
-    // (cold start, about 6%), so one is allowed and two fail.
-    expect(scenariosWith(clean.out, "drift (").length).toBeLessThanOrEqual(1);
+    // almost every scenario. Ten measured clean reruns drifted on at most one, always
+    // cold start (about 6%), so that one may drift and no other.
+    expect(scenariosWith(clean.out, "drift (").filter((name) => name !== "cold-start")).toEqual([]);
 
     const regressed = bench({ FAST_BENCH_SELF_CORE: regressedCore });
     expect(regressed.code).toBe(0);

@@ -5,3 +5,10 @@ results/*
 # fast build copies of the bundle fixture, one per run.
 suites/*/fixtures/.work-*/
 suites/*/fixtures/*/.fast/
+
+# js-framework-benchmark, cloned at the pinned commit by the client suite.
+vendor/
+
+# The server suite's apps: competitor installs and the Fast app's build.
+suites/server/apps/*/node_modules/
+suites/server/apps/*/.fast/

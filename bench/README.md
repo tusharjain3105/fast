@@ -24,6 +24,9 @@ From the repository root:
 ```bash
 bun run bench               # every suite, Fast only
 bun run bench self          # Fast against its own previous runs
+bun run bench client        # js-framework-benchmark: Fast, Solid, Svelte, React, Vue
+bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), k6
+bun run bench server --only fast,elysia --runtime bun
 ```
 
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
@@ -49,10 +52,65 @@ previous median; byte counts have no tolerance. Each line says which one set it.
 Update and hydration run on happy-dom, not a real browser, so they include
 happy-dom's own cost. Its version is recorded in each result's `environment`.
 
+## The load guard
+
+`client` and `server` read the 1-minute load average before and after each
+framework's run (each server scenario, each framework's jfb driver run). Each reading
+waits up to 90 seconds for the load to fall to the threshold, half the core count
+(PRD-68's rule), so the suite's own load generator has drained. A reading still above
+it means something else is using the machine: the run prints every such reading with
+the threshold, is not saved, and `bun run bench` exits 1. Saved runs carry the readings
+in `load`.
+
+## The client suite
+
+[js-framework-benchmark](https://github.com/krausest/js-framework-benchmark) (jfb),
+run locally. The first run clones it at the commit pinned in
+`suites/client/src/jfb.ts` into `bench/vendor/` (gitignored), installs its server
+and driver with `npm ci`, and builds the Solid, Svelte, React (`react-hooks`) and
+Vue keyed entries from their own lockfiles at that commit. Later runs reuse them.
+
+- `suites/client/fast-entry/` is Fast's keyed entry, written to jfb's rules. `@fast/core`
+  is not on npm, so the runner copies it into the checkout and bundles it from this
+  repository's packages the way `fast build` does (compiler, builtin stubs, minified).
+- The driver runs headless with the Playwright runner, on the repository's Playwright
+  Chromium, for every standard benchmark (CPU 01 to 09, memory 21, 22, 25, sizes 41 to 43).
+- Its result files are imported as `jfb/<benchmark>` scenarios with jfb's own samples and
+  warmup counts. The driver log path is printed; a framework with no results is named
+  and left out.
+
+## The server suite
+
+Five apps under `suites/server/apps/` serve PRD-68's five routes: `GET /plaintext`,
+`GET /json`, `GET /users/:id`, `POST /echo` and `GET /ssr`. Before any load,
+each one must return exactly the bodies in `apps/shared/page.ts`; one that does not
+is excluded with the routes it got wrong.
+
+| Target | Runs | SSR |
+|---|---|---|
+| `fast` | `fast build`, then `fast start`, on Bun | a page route |
+| `elysia` | Bun | `@elysiajs/html` |
+| `hono` | Bun | `hono/jsx` |
+| `express-node`, `express-bun` | one app, on Node and on Bun | a template literal |
+
+`fast start` wraps every page in its document shell, so the other apps write the same
+shell around the list they render; the bodies match byte for byte. Competitors install
+from their own `bun.lock`, inside bench/ only.
+
+Each scenario is one route at 50, 200 or 1000 connections (k6 virtual users, keep-alive)
+for one server: it starts the server alone, prints the machine load, does one warmup
+and 3 measured 5-second runs, and stops it. Frameworks take turns per route and level.
+Requests per second and p50/p99 count successful responses only; the error rate counts
+the rest. On macOS the kernel's listen backlog (`kern.ipc.somaxconn`, 128 by default)
+resets connections beyond it while 1000 open at once; the run warns when it is below
+the largest level and records it.
+
 ## Environment variables
 
 | Variable | Effect |
 |---|---|
 | `FAST_BENCH_RESULTS_DIR` | Save and compare runs here instead of `bench/results/` |
 | `FAST_BENCH_SELF_QUICK=1` | Drop the largest size of each sweep. Recorded as `mode: "quick"`, compared only with other quick runs |
+| `FAST_BENCH_CLIENT_COUNT` | jfb's `--count`: that many samples per benchmark. Recorded as `mode: "quick"` |
+| `FAST_BENCH_SERVER_QUICK=1` | 50 connections only, 1-second runs. Recorded as `mode: "quick"` |
 | `FAST_BENCH_SELF_CORE` | A module exporting `core` to measure in place of `packages/core`. Recorded in `overrides`; such a run is compared but never becomes a baseline |

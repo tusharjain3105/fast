@@ -7,6 +7,7 @@ import { RESULT_SCHEMA_VERSION } from "./schema";
 import type {
   BenchResult,
   Direction,
+  LoadGuardResult,
   MetricResult,
   RunMode,
   ScenarioResult,
@@ -27,27 +28,47 @@ export interface MetricSpec {
   tolerance?: number;
 }
 
-export interface Scenario {
+interface ScenarioBase {
   name: string;
   framework: Versioned;
   /** Defaults to the process running the harness. */
   runtime?: Versioned;
   warmup: number;
-  iterations: number;
   metrics: Record<string, MetricSpec>;
+}
+
+export interface MeasuredScenario extends ScenarioBase {
+  iterations: number;
+  /** Before the warmup, e.g. starting the server under test. */
+  setup?: () => void | Promise<void>;
+  /** After the last run, also when a run throws. */
+  teardown?: () => void | Promise<void>;
   /** One iteration: returns one sample per declared metric. */
   run: () => Record<string, number> | Promise<Record<string, number>>;
 }
 
+/** Samples an outside tool took (js-framework-benchmark); `warmup` records the runs it did first. */
+export interface ImportedScenario extends ScenarioBase {
+  samples: Record<string, number[]>;
+}
+
+export type Scenario = MeasuredScenario | ImportedScenario;
+
 export interface SuiteContext {
   only: string[];
   runtime: RuntimeName | null;
+  /** The run's output, for progress and conditions a suite reports as it goes. */
+  log: (line: string) => void;
 }
 
 export interface RunConditions {
   mode: RunMode;
   overrides: Record<string, string>;
   environment: Record<string, string>;
+  /** What a load guard read; saved with the run. */
+  load?: LoadGuardResult;
+  /** Why the run cannot be trusted, e.g. a busy machine. Such a run is printed, never saved. */
+  invalid?: string[];
 }
 
 export interface Suite {
@@ -95,7 +116,19 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
   return { suites: positionals, only, runtime };
 }
 
-export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
+function importedSamples(scenario: ImportedScenario): Map<string, number[]> {
+  const samples = new Map<string, number[]>();
+  for (const name of Object.keys(scenario.metrics)) {
+    const list = scenario.samples[name];
+    if (list === undefined || list.length === 0) {
+      throw new Error(`scenario "${scenario.name}" has no imported samples for metric "${name}"`);
+    }
+    samples.set(name, list);
+  }
+  return samples;
+}
+
+async function measuredSamples(scenario: MeasuredScenario): Promise<Map<string, number[]>> {
   const samples = new Map<string, number[]>(
     Object.keys(scenario.metrics).map((name) => [name, []]),
   );
@@ -104,17 +137,28 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       `scenario "${scenario.name}": iterations must be at least 1, got ${scenario.iterations}`,
     );
   }
-  for (let index = 0; index < scenario.warmup; index++) await scenario.run();
-  for (let index = 0; index < scenario.iterations; index++) {
-    const measured = await scenario.run();
-    for (const [name, list] of samples) {
-      const value = measured[name];
-      if (value === undefined) {
-        throw new Error(`scenario "${scenario.name}" did not report declared metric "${name}"`);
+  await scenario.setup?.();
+  try {
+    for (let index = 0; index < scenario.warmup; index++) await scenario.run();
+    for (let index = 0; index < scenario.iterations; index++) {
+      const measured = await scenario.run();
+      for (const [name, list] of samples) {
+        const value = measured[name];
+        if (value === undefined) {
+          throw new Error(`scenario "${scenario.name}" did not report declared metric "${name}"`);
+        }
+        list.push(value);
       }
-      list.push(value);
     }
+  } finally {
+    await scenario.teardown?.();
   }
+  return samples;
+}
+
+export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
+  const samples =
+    "samples" in scenario ? importedSamples(scenario) : await measuredSamples(scenario);
   const metrics: Record<string, MetricResult> = {};
   for (const [name, spec] of Object.entries(scenario.metrics)) {
     metrics[name] = {
@@ -217,11 +261,12 @@ function environmentNotesFor(
   return before === undefined ? [] : environmentDifferences(before, environment);
 }
 
+/** Returns false when the run was not saved. */
 async function runSuite(
   suite: Suite,
   context: SuiteContext,
   options: RunBenchOptions,
-): Promise<void> {
+): Promise<boolean> {
   const { log } = options;
   const startedAt = new Date().toISOString();
   const machine = captureMachine();
@@ -250,6 +295,7 @@ async function runSuite(
     environment: conditions.environment ?? {},
     machine,
     scenarios: results,
+    ...(conditions.load === undefined ? {} : { load: conditions.load }),
   };
   // Read the baseline before saving, or this run would be its own baseline.
   const baseline = findBaseline(
@@ -263,6 +309,14 @@ async function runSuite(
     formatScenario(scenario, changes, notes, log);
   }
 
+  const invalid = conditions.invalid ?? [];
+  if (invalid.length > 0) {
+    for (const reason of invalid) log(`  ${reason}`);
+    const threshold = conditions.load?.threshold;
+    const limit = threshold === undefined ? "" : ` (load guard threshold ${threshold.toFixed(2)})`;
+    log(`  not saved: the machine was busy${limit}. Rerun with nothing else running.`);
+    return false;
+  }
   const path = saveResult(options.resultsDir, result);
   const overridden = Object.entries(overrides).map(([name, value]) => `${name}=${value}`);
   if (overridden.length > 0) {
@@ -277,6 +331,7 @@ async function runSuite(
     log(`  compared with runs from ${baseline.from.join(", ")}: ${regressions} regression(s)`);
   }
   log(`  saved ${path}`);
+  return true;
 }
 
 /** Returns the process exit code. Regressions are printed, not failed: there is no CI gate. */
@@ -310,6 +365,10 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
       : options.suites.filter((suite) => args.suites.includes(suite.name));
   // A bare `bun run bench` is the quick self-check: Fast only. Naming a suite runs every framework in it.
   const only = args.only.length === 0 && args.suites.length === 0 ? ["fast"] : args.only;
-  for (const suite of chosen) await runSuite(suite, { only, runtime: args.runtime }, options);
-  return 0;
+  let allSaved = true;
+  for (const suite of chosen) {
+    const saved = await runSuite(suite, { only, runtime: args.runtime, log }, options);
+    allSaved &&= saved;
+  }
+  return allSaved ? 0 : 1;
 }

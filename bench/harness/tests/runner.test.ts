@@ -89,6 +89,82 @@ describe("runner — runScenario", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Task 3: imported samples, and setup/teardown around a scenario
+// ---------------------------------------------------------------------------
+
+describe("runner — imported and hosted scenarios", () => {
+  it("an imported scenario keeps its samples and records the warmup the outside tool did", async () => {
+    const result = await runScenario({
+      name: "jfb/01_run1k",
+      framework: { name: "solid", version: "1.9.3" },
+      runtime: { name: "chromium", version: "149" },
+      warmup: 5,
+      metrics: { total: { unit: "ms", better: "lower", tolerance: 0.2 } },
+      samples: { total: [30, 10, 20] },
+    });
+    expect(result.warmup).toBe(5);
+    expect(result.runtime).toEqual({ name: "chromium", version: "149" });
+    expect(result.metrics.total?.samples).toBe(3);
+    expect(result.metrics.total?.median).toBe(20);
+    expect(result.metrics.total?.tolerance).toBe(0.2);
+  });
+
+  it("an imported scenario missing a declared metric — throws naming it", async () => {
+    await expect(
+      runScenario({
+        name: "imported",
+        framework: { name: "fast", version: "1" },
+        warmup: 0,
+        metrics: { total: { unit: "ms", better: "lower" } },
+        samples: {},
+      }),
+    ).rejects.toThrow(/scenario "imported".*total/);
+  });
+
+  it("setup runs before the warmup and teardown after the last run", async () => {
+    const events: string[] = [];
+    await runScenario({
+      name: "hosted",
+      framework: { name: "hono", version: "4" },
+      warmup: 1,
+      iterations: 2,
+      metrics: { time: { unit: "ms", better: "lower" } },
+      setup: () => {
+        events.push("setup");
+      },
+      teardown: () => {
+        events.push("teardown");
+      },
+      run: () => {
+        events.push("run");
+        return { time: 1 };
+      },
+    });
+    expect(events).toEqual(["setup", "run", "run", "run", "teardown"]);
+  });
+
+  it("a run that throws — teardown still runs, so no server is left behind", async () => {
+    let tornDown = false;
+    await expect(
+      runScenario({
+        name: "failing",
+        framework: { name: "hono", version: "4" },
+        warmup: 0,
+        iterations: 1,
+        metrics: { time: { unit: "ms", better: "lower" } },
+        teardown: () => {
+          tornDown = true;
+        },
+        run: () => {
+          throw new Error("boom");
+        },
+      }),
+    ).rejects.toThrow("boom");
+    expect(tornDown).toBe(true);
+  });
+});
+
 describe("runner — captureCommit", () => {
   let repo = "";
 
@@ -483,6 +559,62 @@ describe("runner — runBench", () => {
     expect(frameworksOfLatest()).toEqual(["fast", "next"]);
   });
 
+  it("a run the load guard flagged — printed with the threshold, not saved, exit 1", async () => {
+    const suite: Suite = {
+      name: "noisy",
+      scenarios: () => [
+        {
+          name: "work",
+          framework: { name: "fast", version: "1.0.1" },
+          warmup: 0,
+          iterations: 1,
+          metrics: { time: { unit: "ms", better: "lower" } },
+          run: () => ({ time: 1 }),
+        },
+      ],
+      conditions: () => ({
+        load: { threshold: 5, records: [{ label: "fast work", before: 9, after: 9 }] },
+        invalid: ["fast work: load 9.00 before the run, above 5.00"],
+      }),
+    };
+    const code = await runBench({ argv: ["noisy"], suites: [suite], resultsDir: dir, log });
+    expect(code).toBe(1);
+    expect(readdirSync(dir)).toEqual([]);
+    const out = lines.join("\n");
+    expect(out).toContain("fast work: load 9.00 before the run, above 5.00");
+    expect(out).toMatch(/not saved: the machine was busy \(load guard threshold 5\.00\)/);
+  });
+
+  it("a guarded run that stayed quiet — saved with its load records", async () => {
+    const suite: Suite = {
+      name: "quiet",
+      scenarios: () => [],
+      conditions: () => ({
+        load: { threshold: 5, records: [{ label: "fast work", before: 2, after: 3 }] },
+        invalid: [],
+      }),
+    };
+    expect(await runBench({ argv: ["quiet"], suites: [suite], resultsDir: dir, log })).toBe(0);
+    const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0] ?? ""), "utf8"));
+    expect(validateResult(saved).ok).toBe(true);
+    expect(saved.load).toEqual({
+      threshold: 5,
+      records: [{ label: "fast work", before: 2, after: 3 }],
+    });
+  });
+
+  it("hands the suite the run's log, so a suite can print as it goes", async () => {
+    const suite: Suite = {
+      name: "talking",
+      scenarios: (context) => {
+        context.log("machine load 1.00");
+        return [];
+      },
+    };
+    await runBench({ argv: ["talking"], suites: [suite], resultsDir: dir, log });
+    expect(lines).toContain("machine load 1.00");
+  });
+
   it("--runtime keeps only scenarios on that runtime", async () => {
     const suite: Suite = {
       name: "runtimes",
@@ -529,7 +661,7 @@ describe("bun run bench — entry point", () => {
 
   // Never a real run from `bun test`: an unknown suite exits before any scenario,
   // and FAST_BENCH_RESULTS_DIR keeps even that away from bench/results/.
-  it("an unknown suite — lists the registered suites (self among them), exits 1, writes nothing", () => {
+  it("an unknown suite — lists the registered suites (self, client, server), exits 1, writes nothing", () => {
     const before = repoResultFiles();
     const proc = Bun.spawnSync(["bun", "run", "bench", "no-such-suite"], {
       cwd: repoRoot,
@@ -537,7 +669,7 @@ describe("bun run bench — entry point", () => {
     });
     expect(proc.exitCode).toBe(1);
     expect(proc.stdout.toString()).toMatch(
-      /Unknown suite\(s\): no-such-suite\. Registered: .*self/,
+      /Unknown suite\(s\): no-such-suite\. Registered: self, client, server\./,
     );
     expect(readdirSync(dir)).toEqual([]);
     expect(repoResultFiles()).toEqual(before);

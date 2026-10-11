@@ -36,6 +36,18 @@ export interface ScenarioResult {
   metrics: Record<string, MetricResult>;
 }
 
+export interface LoadRecord {
+  label: string;
+  /** 1-minute load average before and after one framework's run. */
+  before: number;
+  after: number;
+}
+
+export interface LoadGuardResult {
+  threshold: number;
+  records: LoadRecord[];
+}
+
 export interface BenchResult {
   schemaVersion: typeof RESULT_SCHEMA_VERSION;
   suite: string;
@@ -49,6 +61,8 @@ export interface BenchResult {
   environment: Record<string, string>;
   machine: Machine;
   scenarios: ScenarioResult[];
+  /** Suites that guard against a busy machine record what they read. */
+  load?: LoadGuardResult;
 }
 
 export type Validation =
@@ -148,6 +162,27 @@ function validateMetric(
   }
 }
 
+function validateLoad(
+  check: ReturnType<typeof createChecker>,
+  errors: string[],
+  value: unknown,
+): void {
+  const load = check.record("load", value);
+  if (load === null) return;
+  check.number("load.threshold", load.threshold);
+  if (!Array.isArray(load.records)) {
+    errors.push("load.records: expected an array");
+    return;
+  }
+  load.records.forEach((entry: unknown, index) => {
+    const record = check.record(`load.records[${index}]`, entry);
+    if (record === null) return;
+    check.string(`load.records[${index}].label`, record.label);
+    check.number(`load.records[${index}].before`, record.before);
+    check.number(`load.records[${index}].after`, record.after);
+  });
+}
+
 function validateScenario(
   check: ReturnType<typeof createChecker>,
   errors: string[],
@@ -194,6 +229,7 @@ export function validateResult(value: unknown): Validation {
   validateStringMap(check, "overrides", result.overrides);
   validateStringMap(check, "environment", result.environment);
   validateMachine(check, result.machine);
+  if (result.load !== undefined) validateLoad(check, errors, result.load);
   if (Array.isArray(result.scenarios)) {
     result.scenarios.forEach((scenario: unknown, index) => {
       validateScenario(check, errors, `scenarios[${index}]`, scenario);

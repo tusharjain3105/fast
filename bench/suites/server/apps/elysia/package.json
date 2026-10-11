@@ -1,0 +1,11 @@
+{
+  "name": "bench-server-elysia",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite: the five routes in Elysia, SSR through @elysiajs/html (PRD-68's Elysia side).",
+  "dependencies": {
+    "@elysiajs/html": "1.4.2",
+    "@kitajs/html": "4.2.13",
+    "elysia": "1.4.30"
+  }
+}

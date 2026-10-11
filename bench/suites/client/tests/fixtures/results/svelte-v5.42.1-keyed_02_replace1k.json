@@ -1,0 +1,1 @@
+{"framework":"svelte-v5.42.1-keyed","keyed":true,"benchmark":"02_replace1k","type":"cpu","values":{"total":{"min":36,"max":38,"median":37,"mean":37,"stddev":1,"values":[36,38]},"script":{"min":8,"max":9,"median":8.5,"mean":8.5,"stddev":0.7,"values":[8,9]},"paint":{"min":27,"max":28,"median":27.5,"mean":27.5,"stddev":0.7,"values":[27,28]}}}

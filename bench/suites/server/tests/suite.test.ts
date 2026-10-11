@@ -1,0 +1,140 @@
+import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+
+import { createLoadGuard } from "../../../harness/src/load";
+import type { MeasuredScenario, Scenario } from "../../../harness/src/runner";
+import { createServerSuite, CONNECTIONS } from "../src/index";
+import type { ServerTarget } from "../src/servers";
+
+const fixtures = join(import.meta.dir, "fixtures");
+
+function fixtureTarget(id: string, script: string): ServerTarget {
+  return {
+    id,
+    framework: { name: id, version: "1.0.0" },
+    runtime: { name: "bun", version: Bun.version },
+    cwd: fixtures,
+    command: () => [process.execPath, script],
+  };
+}
+
+// A fixed reading, so the suite's own tests neither wait on nor depend on the machine.
+function quietGuard(load = 1): (log: (line: string) => void) => ReturnType<typeof createLoadGuard> {
+  return (log) =>
+    createLoadGuard({ log, threshold: 5, cores: 10, cooldownMs: 0, readLoad: () => load });
+}
+
+function measured(scenario: Scenario | undefined): MeasuredScenario {
+  if (scenario === undefined || !("run" in scenario)) throw new Error("not a measured scenario");
+  return scenario;
+}
+
+// ---------------------------------------------------------------------------
+// Task 3: the server suite's scenarios, exclusion and machine load
+// ---------------------------------------------------------------------------
+
+describe("server suite — scenarios", () => {
+  it("drives 50, 200 and 1000 connections", () => {
+    expect(CONNECTIONS).toEqual([50, 200, 1000]);
+  });
+
+  it("a broken implementation fails conformance and is excluded with a message", async () => {
+    const lines: string[] = [];
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [
+        fixtureTarget("good", "good-server.ts"),
+        fixtureTarget("broken", "broken-server.ts"),
+      ],
+    });
+    const scenarios = await suite.scenarios({
+      only: [],
+      runtime: null,
+      log: (line) => lines.push(line),
+    });
+    expect(new Set(scenarios.map((scenario) => scenario.framework.name))).toEqual(
+      new Set(["good"]),
+    );
+    expect(lines.join("\n")).toMatch(
+      /broken: fails conformance, excluded[^\n]*\n\s+json: body differs/,
+    );
+  }, 60_000);
+
+  it("interleaves frameworks per route and level, so drift during the run hits all of them", async () => {
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [fixtureTarget("one", "good-server.ts"), fixtureTarget("two", "good-server.ts")],
+    });
+    const scenarios = await suite.scenarios({ only: [], runtime: null, log: () => {} });
+    expect(
+      scenarios.slice(0, 4).map((scenario) => `${scenario.name} ${scenario.framework.name}`),
+    ).toEqual(["plaintext/c=50 one", "plaintext/c=50 two", "json/c=50 one", "json/c=50 two"]);
+    expect(scenarios).toHaveLength(10);
+    const first = measured(scenarios[0]);
+    expect(Object.keys(first.metrics)).toEqual(["rps", "p50", "p99", "errorRate"]);
+    expect(first.metrics.rps?.better).toBe("higher");
+    expect(first.iterations).toBe(3);
+    expect(suite.conditions?.()).toMatchObject({ mode: "quick" });
+  }, 60_000);
+
+  it("--only skips the frameworks it does not name, before starting them", async () => {
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [fixtureTarget("one", "good-server.ts"), fixtureTarget("two", "no-such-server.ts")],
+    });
+    const scenarios = await suite.scenarios({ only: ["one"], runtime: null, log: () => {} });
+    expect(new Set(scenarios.map((scenario) => scenario.framework.name))).toEqual(new Set(["one"]));
+  }, 60_000);
+
+  it("each scenario starts its server alone between two load readings, and stops it after", async () => {
+    const lines: string[] = [];
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [fixtureTarget("one", "good-server.ts")],
+    });
+    const scenarios = await suite.scenarios({
+      only: [],
+      runtime: null,
+      log: (line) => lines.push(line),
+    });
+    expect(lines.join("\n")).toMatch(/load guard: .*at most 5\.00/);
+    const scenario = measured(scenarios.find((candidate) => candidate.name === "post-json/c=50"));
+    lines.length = 0;
+    await scenario.setup?.();
+    try {
+      const sample = await scenario.run();
+      expect(sample.rps).toBeGreaterThan(0);
+      expect(sample.errorRate).toBe(0);
+    } finally {
+      await scenario.teardown?.();
+    }
+    expect(lines).toEqual([
+      "  one post-json/c=50: load 1.00 before",
+      "  one post-json/c=50: load 1.00 after",
+    ]);
+    expect(suite.conditions?.()).toMatchObject({
+      load: { threshold: 5, records: [{ label: "one post-json/c=50", before: 1, after: 1 }] },
+      invalid: [],
+    });
+  }, 60_000);
+
+  it("a busy machine — the run is marked invalid, naming the framework's run", async () => {
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(8),
+      targets: [fixtureTarget("one", "good-server.ts")],
+    });
+    const scenarios = await suite.scenarios({ only: [], runtime: null, log: () => {} });
+    const scenario = measured(scenarios[0]);
+    await scenario.setup?.();
+    await scenario.teardown?.();
+    expect(suite.conditions?.().invalid).toEqual([
+      "one plaintext/c=50: load 8.00 before the run, above 5.00",
+      "one plaintext/c=50: load 8.00 after the run, above 5.00",
+    ]);
+  }, 60_000);
+});

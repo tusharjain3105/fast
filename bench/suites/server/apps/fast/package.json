@@ -1,0 +1,6 @@
+{
+  "name": "bench-server-fast",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite: the five routes as a Fast app, built with fast build and served by fast start from this repository's packages."
+}

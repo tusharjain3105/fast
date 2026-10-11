@@ -1,0 +1,26 @@
+{
+  "metrics": {
+    "http_reqs": {
+      "count": 79584,
+      "rate": 79569.04102028818
+    },
+    "http_req_duration": {
+      "med": 0.09,
+      "p(99)": 0.5
+    },
+    "http_req_failed": {
+      "passes": 12,
+      "fails": 79572,
+      "value": 0.00015078407720144752
+    },
+    "vus": {
+      "value": 10,
+      "min": 10,
+      "max": 10
+    },
+    "http_req_duration{expected_response:true}": {
+      "med": 0.093,
+      "p(99)": 0.314
+    }
+  }
+}

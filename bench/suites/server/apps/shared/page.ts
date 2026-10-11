@@ -1,0 +1,62 @@
+// What every server app serves, so the conformance test and the apps read one source.
+// Imported with its .ts extension: Express also runs on Node, which strips types but
+// does not rewrite specifiers.
+
+export const PLAINTEXT = "Hello, World!";
+export const JSON_BODY = { message: "Hello, World!" };
+
+export function userBody(id: string): { id: string; name: string } {
+  return { id, name: `User ${id}` };
+}
+
+/** POST /echo sends this and expects it back, parsed and re-serialized. */
+export const ECHO_BODY = { id: 42, name: "Ada", tags: ["a", "b"], active: true };
+
+export interface Item {
+  id: number;
+  name: string;
+}
+
+// `&` and `<` make every framework escape; no quotes, which some escape and Fast does not.
+export const SSR_ITEMS: Item[] = Array.from({ length: 100 }, (_, index) => ({
+  id: index,
+  name: `Item ${index} & <more>`,
+}));
+
+// The document `fast start` wraps a page in (packages/cli, the production shell),
+// byte for byte. The other apps write the same document so every body is identical;
+// each renders the list itself with its own HTML renderer.
+export const SHELL_HEAD = `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fast App</title>
+    
+    <style>
+      a.active { color: #fbbf24 !important; }
+    </style>
+    
+    
+</head>
+<body style="margin:0">
+    <div id="root"><!--outlet-0-start-->`;
+
+export const SHELL_TAIL = `<!--outlet-0-end--><script id="fast-state" type="application/json">{}</script></div>
+    <script type="module" src="/.fast/dist/client-entry.js"></script>
+    
+    
+</body>
+</html>`;
+
+function escapeText(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+/** The /ssr body every app must return; the conformance test compares against it. */
+export function expectedSsrBody(): string {
+  const items = SSR_ITEMS.map(
+    (item) => `<li data-id="${item.id}">${escapeText(item.name)}</li>`,
+  ).join("");
+  return `${SHELL_HEAD}<main><h1>Items</h1><ul>${items}</ul></main>${SHELL_TAIL}`;
+}
