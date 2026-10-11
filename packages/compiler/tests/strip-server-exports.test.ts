@@ -189,3 +189,52 @@ describe("stripServerExports - multi-declarator statements", () => {
     expect(out).not.toContain("POST");
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-85: removal keeps line numbers and never joins two statements
+// ---------------------------------------------------------------------------
+describe("stripServerExports - line count and statement boundaries", () => {
+  const lines = (code: string): number => code.split("\n").length;
+
+  it("does not join the statements either side of a removed export (ASI)", () => {
+    // Without a separator this strips to `const a = 1\n\n(x)`, which parses as
+    // the call `1(x)`.
+    const source = `const a = 1\nexport function GET() { return a }\n(x)\n${PAGE}`;
+    const out = strip(source);
+    expect(out).toMatch(/1\s*;\s*\(x\)/);
+    expect(lines(out)).toBe(lines(source));
+    expect(() => stripServerExports("recheck.tsx", out)).not.toThrow();
+  });
+
+  it("separates statements after a removed export const", () => {
+    // The export's own semicolon is what kept `2` and `[b]` apart.
+    const source = `let b = 2\nexport const POST = function () {\n  return b\n};\n[b].map(String)\n${PAGE}`;
+    const out = strip(source);
+    expect(out).toMatch(/2\s*;\s*\[b\]/);
+    expect(lines(out)).toBe(lines(source));
+  });
+
+  it("strips export { GET } and export { h as POST } and keeps the line count", () => {
+    const source = [
+      `const GET = () => 1`,
+      `const h = () => 2`,
+      `const title = "x"`,
+      `export { GET }`,
+      `(h)`,
+      `export {`,
+      `  h as POST,`,
+      `  title,`,
+      `}`,
+      `export { h as PUT }`,
+      PAGE,
+    ].join("\n");
+    const result = stripServerExports("page.tsx", source);
+    expect(result.stripped).toEqual(["GET", "POST", "PUT"]);
+    expect(result.code).not.toMatch(/export\s*\{\s*GET/);
+    expect(result.code).not.toMatch(/as\s+(POST|PUT)/);
+    expect(result.code).toMatch(/export \{\s*title,\s*\}/);
+    expect(result.code).toMatch(/"x"\s*;\s*\(h\)/);
+    expect(lines(result.code)).toBe(lines(source));
+    expect(() => stripServerExports("recheck.tsx", result.code)).not.toThrow();
+  });
+});

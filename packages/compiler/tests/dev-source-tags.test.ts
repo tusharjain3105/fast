@@ -159,6 +159,80 @@ describe("transform() - data-fast-c", () => {
     expect(componentTags(code)).toEqual(["m.tsx#L"]);
   });
 
+  it("reaches through a <Show> root to its first host child and its fallback", () => {
+    const src = `export function S(p) { return <Show when={p.on} fallback={<em>off</em>}><div>on</div></Show>; }`;
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<div data-fast-src="m.tsx:1" data-fast-c="m.tsx#S">`);
+    expect(code).toContain(`<em data-fast-src="m.tsx:1" data-fast-c="m.tsx#S">`);
+    expect(componentTags(code)).toEqual(["m.tsx#S", "m.tsx#S"]);
+  });
+
+  it("reaches through a <For> root to the host root of its row callback", () => {
+    const src = `export function F(p) { return <For each={p.items}>{(i) => <li><b>{i}</b></li>}</For>; }`;
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<li data-fast-src="m.tsx:1" data-fast-c="m.tsx#F">`);
+    expect(componentTags(code)).toEqual(["m.tsx#F"]);
+  });
+
+  it("reaches through nested wrapper components", () => {
+    const src = `export function W() { return <Card><Suspense><section><p/></section></Suspense></Card>; }`;
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<section data-fast-src="m.tsx:1" data-fast-c="m.tsx#W">`);
+    expect(componentTags(code)).toEqual(["m.tsx#W"]);
+  });
+
+  it("reaches through a fragment whose first element is a wrapper", () => {
+    const src = `export function G() { return <><Show when={1}><h2>a</h2></Show><p>b</p></>; }`;
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<h2 data-fast-src="m.tsx:1" data-fast-c="m.tsx#G">`);
+    expect(componentTags(code)).toEqual(["m.tsx#G"]);
+  });
+
+  it("reaches every <Match> of a <Switch> root, and a Show render callback", () => {
+    const src = [
+      `export function M(p) {`,
+      `  return (`,
+      `    <Switch fallback={<p>none</p>}>`,
+      `      <Match when={p.a}><h1>a</h1></Match>`,
+      `      <Match when={p.b}>{(v) => <h2>{v}</h2>}</Match>`,
+      `    </Switch>`,
+      `  );`,
+      `}`,
+    ].join("\n");
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<p data-fast-src="m.tsx:3" data-fast-c="m.tsx#M">`);
+    expect(code).toContain(`<h1 data-fast-src="m.tsx:4" data-fast-c="m.tsx#M">`);
+    expect(code).toContain(`<h2 data-fast-src="m.tsx:5" data-fast-c="m.tsx#M">`);
+    expect(componentTags(code)).toEqual(["m.tsx#M", "m.tsx#M", "m.tsx#M"]);
+  });
+
+  it("reaches through && and an arrow component's expression body", () => {
+    const src = `export const A = (p) => <Show when={1}>{p.on && <b>on</b>}</Show>;`;
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<b data-fast-src="m.tsx:1" data-fast-c="m.tsx#A">`);
+  });
+
+  it("does not tag a JSX constant in the body, only what reaches the return", () => {
+    const src = `export function C() { const icon = <svg/>; return <button>{icon}</button>; }`;
+    const { code } = transform("m.tsx", src, DEV);
+    expect(code).toContain(`<svg data-fast-src="m.tsx:1"/>`);
+    expect(code).toContain(`<button data-fast-src="m.tsx:1" data-fast-c="m.tsx#C">`);
+    expect(componentTags(code)).toEqual(["m.tsx#C"]);
+  });
+
+  it("tags nothing when no host element is reachable in this file", () => {
+    const a = transform("m.tsx", `export function A() { return <Inner/>; }`, DEV).code;
+    const b = transform(
+      "m.tsx",
+      `export function B() { return <Show when={1}><Inner/></Show>; }`,
+      DEV,
+    ).code;
+    const c = transform("m.tsx", `export function C() { const x = <i/>; return x; }`, DEV).code;
+    expect(a).not.toContain("data-fast-c");
+    expect(b).not.toContain("data-fast-c");
+    expect(c).not.toContain("data-fast-c");
+  });
+
   it("does not tag JSX outside a component", () => {
     const src = `const icon = <svg/>;\nfunction helper() { return <div/>; }`;
     const { code } = transform("m.tsx", src, DEV);

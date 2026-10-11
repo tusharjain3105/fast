@@ -1001,21 +1001,124 @@ const FUNCTION_TYPES = new Set([
   "ArrowFunctionExpression",
 ]);
 
-function isHostElement(node: Record<string, unknown>): boolean {
+type AstNode = Record<string, unknown>;
+
+// Wrappers that change nothing about which element a value is.
+const TRANSPARENT_TYPES = new Set([
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+]);
+
+function isHostElement(node: AstNode): boolean {
   const name = (node.openingElement as { name?: { type?: string; name?: string } } | undefined)
     ?.name;
   return name?.type === "JSXIdentifier" && /^[a-z]/.test(name.name ?? "");
 }
 
+function elementName(node: AstNode): string | undefined {
+  const name = (node.openingElement as { name?: { type?: string; name?: string } } | undefined)
+    ?.name;
+  return name?.type === "JSXIdentifier" ? name.name : undefined;
+}
+
+// What a function hands back: its expression body, or each `return` argument
+// outside nested functions.
+function returnedExpressions(fn: AstNode): AstNode[] {
+  const body = fn.body as AstNode | undefined;
+  if (body == null) return [];
+  if (body.type !== "BlockStatement") return [body];
+  const found: AstNode[] = [];
+  function visit(node: unknown): void {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    const rec = node as AstNode;
+    if (FUNCTION_TYPES.has(rec.type as string)) return;
+    if (rec.type === "ReturnStatement") {
+      if (rec.argument != null) found.push(rec.argument as AstNode);
+      return;
+    }
+    for (const key of Object.keys(rec)) {
+      if (key === "type" || key === "start" || key === "end") continue;
+      visit(rec[key]);
+    }
+  }
+  visit(body.body);
+  return found;
+}
+
+// Adds the host elements an expression renders as its outermost DOM. A
+// component element (<Show>, <For>, a wrapper) has no DOM of its own, so its
+// children stand for it: the first child that reaches a host element, every
+// <Match> of a <Switch>, and a `fallback` prop. A component defined in another
+// file is opaque here; its own root carries its own id.
+function collectRoots(node: unknown, roots: Set<AstNode>): void {
+  if (node === null || typeof node !== "object") return;
+  const rec = node as AstNode;
+  const type = rec.type as string;
+  if (TRANSPARENT_TYPES.has(type) || type === "JSXExpressionContainer") {
+    collectRoots(rec.expression, roots);
+    return;
+  }
+  if (type === "ConditionalExpression") {
+    collectRoots(rec.consequent, roots);
+    collectRoots(rec.alternate, roots);
+    return;
+  }
+  if (type === "LogicalExpression") {
+    collectRoots(rec.left, roots);
+    collectRoots(rec.right, roots);
+    return;
+  }
+  if (FUNCTION_TYPES.has(type)) {
+    for (const value of returnedExpressions(rec)) collectRoots(value, roots);
+    return;
+  }
+  if (type === "JSXFragment") {
+    collectFirstRoots(rec.children, roots);
+    return;
+  }
+  if (type !== "JSXElement") return;
+  if (isHostElement(rec)) {
+    roots.add(rec);
+    return;
+  }
+
+  const attributes = ((rec.openingElement as AstNode).attributes ?? []) as AstNode[];
+  for (const attribute of attributes) {
+    if ((attribute.name as { name?: string } | undefined)?.name === "fallback") {
+      collectRoots(attribute.value, roots);
+    }
+  }
+  const children = (rec.children ?? []) as AstNode[];
+  if (elementName(rec) === "Switch") {
+    for (const child of children) collectRoots(child, roots);
+  } else {
+    collectFirstRoots(children, roots);
+  }
+}
+
+function collectFirstRoots(children: unknown, roots: Set<AstNode>): void {
+  for (const child of (children ?? []) as AstNode[]) {
+    const found = new Set<AstNode>();
+    collectRoots(child, found);
+    if (found.size === 0) continue;
+    for (const root of found) roots.add(root);
+    return;
+  }
+}
+
 /**
  * Adds `data-fast-src="<file>:<line>"` to every host element and
- * `data-fast-c="<id>"` to each component's root host element.
+ * `data-fast-c="<id>"` to each component's instance roots.
  *
- * A root is a host element the component function itself returns: not nested
- * in other JSX and not inside a nested function such as a <For> row renderer.
- * A fragment has no element of its own, so its first host child stands for the
- * instance. A root that is another component gets no id here, since that
- * component's own root carries one.
+ * Roots are found from what the component returns, not from where JSX sits, so
+ * a `const icon = <svg/>` in the body is not one, while the host elements under
+ * a returned <Show>, <For> row or wrapper component are.
  */
 function emitSourceTags(
   program: Program,
@@ -1025,56 +1128,34 @@ function emitSourceTags(
   s: MagicString,
 ): void {
   const lineOf = lineLocator(source);
-  const componentIds = new Map<unknown, string>();
-  for (const { name, fn } of components) componentIds.set(fn, `${moduleId}#${name}`);
-
-  function tag(element: Record<string, unknown>, componentId: string | null): void {
-    const name = (element.openingElement as { name: { end: number } }).name;
-    let attrs = ` data-fast-src="${moduleId}:${lineOf(element.start as number)}"`;
-    if (componentId !== null) attrs += ` data-fast-c="${componentId}"`;
-    s.appendLeft(name.end, attrs);
+  const rootOwners = new Map<AstNode, string>();
+  for (const { name, fn } of components) {
+    const roots = new Set<AstNode>();
+    for (const value of returnedExpressions(fn)) collectRoots(value, roots);
+    for (const root of roots) rootOwners.set(root, `${moduleId}#${name}`);
   }
 
-  function visitElement(element: Record<string, unknown>, owner: string | null): void {
-    if (isHostElement(element)) tag(element, owner);
-    walk(element.openingElement, null);
-    walk(element.children, null);
-  }
-
-  // `owner` is the component id while walking that component's own body
-  // outside any JSX, and null inside JSX or a nested function.
-  function walk(node: unknown, owner: string | null): void {
+  function walk(node: unknown): void {
     if (node === null || typeof node !== "object") return;
     if (Array.isArray(node)) {
-      for (const item of node) walk(item, owner);
+      for (const item of node) walk(item);
       return;
     }
-    const rec = node as Record<string, unknown>;
-    if (FUNCTION_TYPES.has(rec.type as string)) {
-      walk(rec.params, null);
-      walk(rec.body, componentIds.get(rec) ?? null);
-      return;
-    }
-    if (rec.type === "JSXElement") {
-      visitElement(rec, owner);
-      return;
-    }
-    if (rec.type === "JSXFragment") {
-      const children = (rec.children ?? []) as Record<string, unknown>[];
-      const first = children.find((child) => child.type === "JSXElement");
-      for (const child of children) {
-        if (child === first) visitElement(child, owner);
-        else walk(child, null);
-      }
-      return;
+    const rec = node as AstNode;
+    if (rec.type === "JSXElement" && isHostElement(rec)) {
+      const name = (rec.openingElement as { name: { end: number } }).name;
+      let attrs = ` data-fast-src="${moduleId}:${lineOf(rec.start as number)}"`;
+      const owner = rootOwners.get(rec);
+      if (owner !== undefined) attrs += ` data-fast-c="${owner}"`;
+      s.appendLeft(name.end, attrs);
     }
     for (const key of Object.keys(rec)) {
       if (key === "type" || key === "start" || key === "end") continue;
-      walk(rec[key], owner);
+      walk(rec[key]);
     }
   }
 
-  walk(program.body, null);
+  walk(program.body);
 }
 
 export function transform(
@@ -1405,6 +1486,18 @@ function removeKeepingLines(s: MagicString, source: string, from: number, to: nu
   else s.overwrite(from, to, newlines);
 }
 
+// A whole statement leaves an empty statement behind. Without it, the lines
+// either side can join: `const a = 1` then a removed export then `(x)` reads
+// as the call `1(x)`.
+function removeStatementKeepingLines(
+  s: MagicString,
+  source: string,
+  from: number,
+  to: number,
+): void {
+  s.overwrite(from, to, `;${source.slice(from, to).replace(/[^\n]/g, "")}`);
+}
+
 /**
  * Removes `GET`/`POST`/... exports from a module, leaving all other code as-is.
  *
@@ -1445,7 +1538,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     if (declaration != null && declaration.type === "FunctionDeclaration") {
       const name = declaration.id?.name;
       if (name !== undefined && SERVER_EXPORT_NAMES.has(name)) {
-        removeKeepingLines(s, source, node.start, node.end);
+        removeStatementKeepingLines(s, source, node.start, node.end);
         stripped.push(name);
         changed = true;
       }
@@ -1463,7 +1556,7 @@ export function stripServerExports(filename: string, source: string): StripServe
 
       if (serverOnes.length === declarators.length) {
         // Every name on this statement is a handler, so the statement goes.
-        removeKeepingLines(s, source, node.start, node.end);
+        removeStatementKeepingLines(s, source, node.start, node.end);
       } else {
         // Mixed statement: drop only the handler declarators, along with the
         // comma that joined them, so `export const GET = ..., title = ...`
@@ -1494,7 +1587,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     if (serverSpecs.length === 0) continue;
 
     if (serverSpecs.length === specifiers.length) {
-      removeKeepingLines(s, source, node.start, node.end);
+      removeStatementKeepingLines(s, source, node.start, node.end);
     } else {
       for (const spec of serverSpecs) {
         const index = specifiers.indexOf(spec);
