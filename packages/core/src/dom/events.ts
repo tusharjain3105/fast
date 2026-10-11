@@ -73,19 +73,47 @@ function callDelegated(handler: ElementEventHandler, el: Element, event: Event):
   }
 }
 
+// The event has already reached `document`, so stopPropagation() cannot be
+// read back from the browser in time (cancelBubble misses
+// stopImmediatePropagation in some DOMs). Wrap both for one dispatch instead.
+function trackStopped(event: Event): { stopped: () => boolean; release: () => void } {
+  let stopped = false;
+  const methods = ["stopPropagation", "stopImmediatePropagation"] as const;
+  for (const name of methods) {
+    const native = Reflect.get(event, name, event) as () => void;
+    Object.defineProperty(event, name, {
+      configurable: true,
+      writable: true,
+      value: () => {
+        stopped = true;
+        native.call(event);
+      },
+    });
+  }
+  return {
+    stopped: () => stopped,
+    release: () => {
+      for (const name of methods) Reflect.deleteProperty(event, name);
+    },
+  };
+}
+
 function makeDelegationListener(eventType: string): EventListener {
   return (event: Event) => {
     const map = _delegationRegistry.get(eventType);
     if (!map) return;
-    // Walk from innermost to outermost — first match wins.
-    for (const target of event.composedPath()) {
-      if (target instanceof Element) {
+    const tracker = trackStopped(event);
+    try {
+      // Bubble from innermost to outermost, as the DOM would.
+      for (const target of event.composedPath()) {
+        if (!(target instanceof Element)) continue;
         const handler = map.get(target);
-        if (handler) {
-          callDelegated(handler, target, event);
-          break;
-        }
+        if (!handler) continue;
+        callDelegated(handler, target, event);
+        if (tracker.stopped()) break;
       }
+    } finally {
+      tracker.release();
     }
   };
 }

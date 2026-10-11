@@ -16,4 +16,16 @@ test.describe("handlers know their element", () => {
     await page.getByTestId("self").click();
     await expect(page.getByTestId("self")).toHaveAttribute("data-same", "true");
   });
+
+  test("nested onClick handlers both fire, innermost first", async ({ page }) => {
+    await page.goto("/handlers");
+    await page.getByTestId("nested").click();
+    await expect(page.getByTestId("log")).toHaveText("button,card");
+  });
+
+  test("stopPropagation keeps the outer onClick from firing", async ({ page }) => {
+    await page.goto("/handlers");
+    await page.getByTestId("stopped").click();
+    await expect(page.getByTestId("log")).toHaveText("stopped");
+  });
 });

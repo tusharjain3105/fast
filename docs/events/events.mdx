@@ -24,6 +24,14 @@ Every handler, ordinary, synthetic or non-bubbling, knows the element it is writ
 
 Both are typed per tag: `el` is an `HTMLInputElement` on `<input>`, an `HTMLDivElement` on `<div>`. A handler that takes only the event keeps working unchanged.
 
+Delegated events bubble as they do in the DOM. When nested elements both have `onClick`, the inner handler runs first, then the outer one, each with its own `el`. Call `event.stopPropagation()` or `event.stopImmediatePropagation()` to keep the outer ones from running:
+
+```tsx
+<div className="card" onClick={() => openCard()}>
+  <button onClick={(event) => { event.stopPropagation(); remove(); }}>Delete</button>
+</div>
+```
+
 Keeping an input and a signal in step needs no handler at all. Write `bind:value` or `bind:checked`; plain `value=` and `checked=` are always one way:
 
 | Written | Behaviour |

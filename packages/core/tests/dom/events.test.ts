@@ -88,9 +88,9 @@ describe("event delegation — single document listener dispatches to multiple e
 
     const container = mount(outer);
 
-    // Click the inner span — delegation should find inner's handler first
+    // Click the inner span — inner's handler runs first, then it bubbles to outer
     inner.click();
-    expect(log).toEqual(["inner"]);
+    expect(log).toEqual(["inner", "outer"]);
     cleanup(container);
   });
 });
@@ -466,6 +466,111 @@ describe("registerEvent() — this, the element argument and currentTarget", () 
     btn.click();
     expect(seen.self).toBe(btn);
     expect(seen.el).toBe(btn);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-96 Task 2: delegated events bubble through every matching handler
+// ---------------------------------------------------------------------------
+describe("registerEvent() — delegated bubbling", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  function nest(): { outer: HTMLElement; middle: HTMLElement; inner: HTMLElement } {
+    const outer = document.createElement("section");
+    const middle = document.createElement("div");
+    const inner = document.createElement("button");
+    outer.appendChild(middle);
+    middle.appendChild(inner);
+    return { outer, middle, inner };
+  }
+
+  it("every nested handler runs, innermost first, each with its own element", () => {
+    const { outer, middle, inner } = nest();
+    const log: Array<[string, unknown, unknown]> = [];
+    const record = (name: string) =>
+      function (this: Element, event: Event, el: Element): void {
+        log.push([name, el, event.currentTarget]);
+        expect(this).toBe(el);
+      };
+    registerEvent(outer, "click", record("outer"));
+    registerEvent(middle, "click", record("middle"));
+    registerEvent(inner, "click", record("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual([
+      ["inner", inner, inner],
+      ["middle", middle, middle],
+      ["outer", outer, outer],
+    ]);
+    cleanup(container);
+  });
+
+  it("elements without a handler in between are skipped", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "outer"]);
+    cleanup(container);
+  });
+
+  it("stopPropagation() — stops the outer handlers", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", (event: Event) => {
+      log.push("middle");
+      event.stopPropagation();
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "middle"]);
+    cleanup(container);
+  });
+
+  it("stopImmediatePropagation() — stops the outer handlers", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", (event: Event) => {
+      log.push("inner");
+      event.stopImmediatePropagation();
+    });
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner"]);
+    cleanup(container);
+  });
+
+  it("stopping one event does not stop the next one", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    let stop = true;
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", (event: Event) => {
+      log.push("inner");
+      if (stop) event.stopPropagation();
+    });
+    const container = mount(outer);
+    inner.click();
+    stop = false;
+    inner.click();
+    expect(log).toEqual(["inner", "inner", "outer"]);
+    cleanup(container);
+  });
+
+  it("h() nested onClick — both fire", () => {
+    const log: string[] = [];
+    const btn = h("button", { onClick: () => log.push("button") });
+    const card = h("div", { onClick: () => log.push("card") }, btn) as HTMLElement;
+    const container = mount(card);
+    (btn as HTMLButtonElement).click();
+    expect(log).toEqual(["button", "card"]);
     cleanup(container);
   });
 });
