@@ -288,6 +288,14 @@ export default function DocsPage() {
     toggleButton?.focus();
   }
 
+  function closeSectionsAfterPick(): void {
+    sectionsOpen.value = false;
+    // The link's default hash navigation runs after its click handlers and blurs to <body>,
+    // since a heading is not focusable. Focus the toggle once that navigation is done, without
+    // scrolling back up to it and undoing the jump to the section.
+    requestAnimationFrame(() => toggleButton?.focus({ preventScroll: true }));
+  }
+
   function onSidebarKeyDown(event: KeyboardEvent): void {
     if (event.key !== "Escape" || !sectionsOpen.value) return;
     closeSections();
@@ -378,7 +386,7 @@ export default function DocsPage() {
               aria-current={activeSection.value === s.id ? "true" : "false"}
               onClick={() => {
                 activeSection.value = s.id;
-                if (sectionsOpen.value) closeSections();
+                if (sectionsOpen.value) closeSectionsAfterPick();
               }}
               style={{
                 display: "block",
