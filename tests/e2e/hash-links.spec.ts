@@ -55,6 +55,36 @@ test.describe("hash links", () => {
     await expect(page.getByTestId("layout-count")).toHaveText("1");
   });
 
+  // The old page has its own #second. A scroll before the new page is in the DOM
+  // would land on it, or jump the old page to the top while the fetch is in flight.
+  for (const kind of ["server", "loaded"] as const) {
+    test(`a ${kind} page's shared-id target scrolls only once it arrives`, async ({ page }) => {
+      await openHydrated(page, "/hash");
+      await page.evaluate(() => window.scrollTo(0, 400));
+
+      let release: () => void = () => {};
+      const released = new Promise<void>((resolve) => (release = resolve));
+      await page.route(`**/hash/${kind}`, async (route) => {
+        if (route.request().headers()["x-fast-nav"] === "1") await released;
+        await route.continue();
+      });
+
+      // Dispatched, not clicked: a real click would first scroll the link into view.
+      await page.getByTestId(`hash-link-${kind}`).dispatchEvent("click");
+      await expect(page).toHaveURL(new RegExp(`/hash/${kind}#second$`));
+      // In flight: the old page stays where the user left it.
+      await page.waitForTimeout(300);
+      await expect(page.getByTestId("hash-page")).toBeVisible();
+      expect(await page.evaluate(() => window.scrollY)).toBe(400);
+
+      release();
+      const target = page.getByTestId(`hash-${kind}-target`);
+      await expect(target).toBeVisible();
+      await expectInViewport(page, target);
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(2000);
+    });
+  }
+
   test("a link to another page's hash scrolls there after render", async ({ page }) => {
     await openHydrated(page, "/hash");
 

@@ -3,6 +3,13 @@ import { isSSR } from "../reactivity/env";
 import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
+import {
+  _cancelHashScroll,
+  _hashChanged,
+  _pageSettled,
+  _queueHashScroll,
+  _settleWithoutOutlet,
+} from "./hash-scroll";
 import { matchPath, type RouteParams } from "./match-path";
 import { matchRoute } from "./routes";
 
@@ -92,11 +99,15 @@ export function createUrlStore(
   // Attach popstate listener for browser back/forward buttons
   // Only attach to the singleton to prevent memory leaks in tests
   if (isSingleton && !isSSR && typeof window !== "undefined") {
+    // The browser scrolls for history moves and same-page hash links, so a hash
+    // scroll still owed to an earlier navigation must not run after them.
     window.addEventListener("popstate", () => {
+      _cancelHashScroll();
       stateStore.href = window.location.href; // Sync from browser back/prev
     });
     // A same-page hash link is left to the browser, which reports it here.
     window.addEventListener("hashchange", () => {
+      _hashChanged();
       if (stateStore.href !== window.location.href) stateStore.href = window.location.href;
     });
   }
@@ -216,6 +227,7 @@ export function navigate(targetHref: string): void {
   }
 
   const currentId = ++_navigationId;
+  _cancelHashScroll();
   const s = _singletonState;
   s.from = s.href;
   s.to = targetHref;
@@ -261,61 +273,17 @@ export function navigate(targetHref: string): void {
     if (_navigationId !== currentId) return;
 
     window.history.pushState({}, "", targetHref);
+    // Queued before the href write: a client page renders inside it and settles at once.
+    _queueHashScroll(targetHref);
+    // An unchanged href notifies no Outlet, so nothing else would settle the page.
+    const hrefChanged = !Object.is(s.href, targetHref);
     s.href = targetHref;
     s.from = null;
     s.to = null;
     s.pending = false;
-    // The href write renders a client page synchronously, so the target may already exist.
-    scrollToHash(targetHref, currentId);
+    if (hrefChanged) _settleWithoutOutlet();
+    else _pageSettled();
   });
-}
-
-// Long enough for a loader or server-nav page's fetch; a target that never shows is dropped.
-const HASH_WAIT_MS = 5000;
-
-function hashTargetId(href: string): string {
-  let hash = "";
-  try {
-    hash = new URL(href, "http://localhost").hash;
-  } catch {
-    return "";
-  }
-  if (hash.length < 2) return "";
-  try {
-    return decodeURIComponent(hash.slice(1));
-  } catch {
-    return hash.slice(1);
-  }
-}
-
-function scrollToId(id: string): boolean {
-  const target = document.getElementById(id);
-  if (target === null) return false;
-  target.scrollIntoView();
-  return true;
-}
-
-/**
- * After a navigation, scrolls to the element its hash names, as a page load would.
- * A page that renders after a fetch gets its target once it appears; until then,
- * and if it never does, the new page starts at the top.
- */
-function scrollToHash(href: string, navigationId: number): void {
-  const id = hashTargetId(href);
-  if (id === "") return;
-  if (scrollToId(id)) return;
-  window.scrollTo(0, 0);
-  if (typeof MutationObserver === "undefined") return;
-
-  const observer = new MutationObserver(() => {
-    if (_navigationId !== navigationId || scrollToId(id)) stop();
-  });
-  const timer = setTimeout(stop, HASH_WAIT_MS);
-  function stop(): void {
-    observer.disconnect();
-    clearTimeout(timer);
-  }
-  observer.observe(document.body, { childList: true, subtree: true });
 }
 
 // The same matcher that fills the page's params prop, so the two never disagree.

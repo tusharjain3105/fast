@@ -20,6 +20,7 @@ import { MIDDLEWARE_PREFIXES_KEY } from "../middleware/prefixes";
 import { isCoveredPath } from "../middleware/resolve";
 import { compute } from "../reactivity/compute";
 import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
+import { _pageSettled, _registerOutletAnchor } from "../router/hash-scroll";
 import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
 import type { RouteParams } from "../router/match-path";
 import { matchRoute } from "../router/routes";
@@ -151,6 +152,19 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     frag.appendChild(end);
   }
 
+  if (!isSSR) _registerOutletAnchor(start);
+
+  // Tells the router the current href's page is in the DOM, so a hash scroll can
+  // find its target. A detached Outlet (a layout still being built, or one just
+  // swapped out) holds nothing on screen.
+  function reportSettled(): void {
+    if (start.isConnected && !pageInFlight) _pageSettled();
+  }
+
+  // True while a server-nav partial or loader data is on its way. The old page is
+  // still on screen then, and an update for the same href must not report it.
+  let pageInFlight = false;
+
   // Track the currently rendered component to detect layout / page changes.
   let currentComponent: AnyComponent | undefined;
 
@@ -223,6 +237,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         redirect?: string;
       };
       if (token !== renderToken) return;
+      pageInFlight = false;
 
       // A full load rather than a client navigate(): the destination may sit
       // behind different middleware, and only the server can answer for it.
@@ -252,9 +267,11 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
           start.parentNode?.insertBefore(frag, end);
         },
       );
+      reportSettled();
     } catch {
       // A newer navigation owns the screen; this one's failure must not move it.
       if (token !== renderToken) return;
+      pageInFlight = false;
       // A loader route has no data to render with on the client, so only the server can answer.
       if (covered || hasLoader) {
         _hardNavigate(href);
@@ -313,6 +330,8 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     // Depth-1 skips its first render: the outer Outlet's pass covers it.
     if (node instanceof Element && (depth === 0 || !isFirstRender)) fireMountLifecycles(node);
     isFirstRender = false;
+    // A layout settles too: its inner Outlet built the page while still detached.
+    reportSettled();
   }
 
   function update(): void {
@@ -339,11 +358,15 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     }
 
     if (!isLayout && serverNav && match !== null && !isSSR && !isHydrating) {
-      if (nextComponent === currentComponent && key === currentKey) return;
+      if (nextComponent === currentComponent && key === currentKey) {
+        reportSettled();
+        return;
+      }
       currentComponent = nextComponent;
       currentKey = key;
       const token = ++renderToken;
       setActivePattern(match.route.path);
+      pageInFlight = true;
       void applyServerNav(
         href,
         nextComponent as AnyComponent,
@@ -357,16 +380,20 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     // Layouts persist across navigations; a page remounts whenever its URL changes.
     if (nextComponent === currentComponent && (isLayout || key === currentKey)) {
       if (match) setActivePattern(match.route.path);
+      // A kept layout leaves the page to its inner Outlet, which reports for itself.
+      if (!isLayout) reportSettled();
       return;
     }
 
     currentComponent = nextComponent;
     currentKey = key;
     const token = ++renderToken;
+    pageInFlight = false;
     if (match) setActivePattern(match.route.path);
 
     if (!nextComponent) {
       if (!isHydrating) clearContent();
+      reportSettled();
       return;
     }
     if (isLayout) {
@@ -390,8 +417,10 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const guardedHardNavigate = (target: string): void => {
         if (token === renderToken) _hardNavigate(target);
       };
+      pageInFlight = true;
       void fetchLoaderData(href, guardedHardNavigate).then((outcome) => {
         if (!outcome.ok || token !== renderToken) return;
+        pageInFlight = false;
         clearContent();
         mount(page, pageProps(params, outcome.data), true);
       });

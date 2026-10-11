@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import {
   _reinitUrlStore,
+  compute,
   navigate,
   Outlet,
   registerRoutes,
@@ -14,7 +15,10 @@ import {
 } from "@fast/core";
 
 import { initRouter } from "../../src/client";
-import { _setSSR } from "../../src/reactivity/env";
+import { _setHardNavigate } from "../../src/dom/layout-outlet";
+import { _resetBootState, _setSSR } from "../../src/reactivity/env";
+import { _cancelHashScroll } from "../../src/router/hash-scroll";
+import { _resetBootLoaderData } from "../../src/router/loader";
 import { _routes } from "../../src/router/routes";
 
 function setLocation(href: string): void {
@@ -30,37 +34,62 @@ function resetRouter(href: string): void {
 }
 
 async function flush(): Promise<void> {
-  for (let i = 0; i < 5; i++) await Promise.resolve();
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function DocsPage(): Node {
-  const el = document.createElement("div");
-  el.className = "page-docs";
-  const heading = document.createElement("h2");
-  heading.id = "store";
-  heading.textContent = "store()";
-  el.appendChild(heading);
-  return el;
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function OtherPage(): Node {
-  const el = document.createElement("div");
-  el.className = "page-other";
-  const heading = document.createElement("h2");
-  heading.id = "target";
-  el.appendChild(heading);
-  return el;
+interface ScrollLog {
+  /** The page class of each element scrolled into view, e.g. "page-new#shared". */
+  intoView: string[];
+  toTop: number;
+  restore: () => void;
 }
+
+function watchScroll(): ScrollLog {
+  const log: ScrollLog = { intoView: [], toTop: 0, restore: () => {} };
+  const intoView = spyOn(Element.prototype, "scrollIntoView").mockImplementation(
+    function (this: Element) {
+      const page = this.closest("[class^='page-']")?.className ?? "?";
+      log.intoView.push(`${page}#${this.id}`);
+    },
+  );
+  const toTop = spyOn(window, "scrollTo").mockImplementation(() => {
+    log.toTop += 1;
+  });
+  log.restore = () => {
+    intoView.mockRestore();
+    toTop.mockRestore();
+  };
+  return log;
+}
+
+function pageWith(className: string, id: string): () => Node {
+  return () => {
+    const el = document.createElement("div");
+    el.className = className;
+    const heading = document.createElement("h2");
+    heading.id = id;
+    el.appendChild(heading);
+    return el;
+  };
+}
+
+const DocsPage = pageWith("page-docs", "store");
+const OldPage = pageWith("page-old", "shared");
+const NewPage = pageWith("page-new", "shared");
 
 function LatePage(): Node {
   const el = document.createElement("div");
   el.className = "page-late";
-  // Stands in for a page whose content arrives after a fetch.
+  // Stands in for content that arrives after the page mounts.
   setTimeout(() => {
     const heading = document.createElement("h2");
     heading.id = "late";
     el.appendChild(heading);
-  }, 20);
+  }, 50);
   return el;
 }
 
@@ -125,7 +154,7 @@ describe("url — hashchange", () => {
     expect(url.pathname).toBe("/docs");
   });
 
-  it("a hash-only history change keeps the page mounted", () => {
+  it("a hashchange alone notifies url.hash readers and keeps the page mounted", () => {
     registerRoutes([{ path: "/docs", page: DocsPage }]);
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -133,116 +162,201 @@ describe("url — hashchange", () => {
     const page = container.querySelector(".page-docs");
     expect(page).not.toBeNull();
 
+    const seen: string[] = [];
+    const hash = compute(() => url.hash);
+    hash.subscribe((value) => seen.push(value));
+
     setLocation("http://localhost/docs#store");
     window.dispatchEvent(new Event("hashchange"));
-    setLocation("http://localhost/docs");
-    window.dispatchEvent(new Event("popstate"));
 
+    expect(seen).toEqual(["#store"]);
     expect(container.querySelector(".page-docs")).toBe(page);
     container.remove();
   });
 });
 
 // ---------------------------------------------------------------------------
-// FR2: navigating to another page's hash scrolls to it after render
+// FR2: a navigation with a hash scrolls once the new page is in the DOM
 // ---------------------------------------------------------------------------
-describe("navigate() — scroll to hash after render", () => {
+describe("navigate() — hash scroll on a client route", () => {
   let container: HTMLDivElement;
+  let scroll: ScrollLog;
 
   beforeEach(() => {
     _setSSR(false);
     resetRouter("http://localhost/");
     registerRoutes([
-      { path: "/other", page: OtherPage },
+      { path: "/", page: OldPage },
+      { path: "/new", page: NewPage },
       { path: "/late", page: LatePage },
       { path: "/docs", page: DocsPage },
     ]);
     container = document.createElement("div");
     document.body.appendChild(container);
     container.appendChild(Outlet({}));
+    scroll = watchScroll();
   });
   afterEach(() => {
+    scroll.restore();
+    _cancelHashScroll();
     container.remove();
     _setSSR(true);
   });
 
-  it("scrolls the target into view once the new page renders", async () => {
-    const scrolled: Element[] = [];
-    const spy = spyOn(Element.prototype, "scrollIntoView").mockImplementation(
-      function (this: Element) {
-        scrolled.push(this);
-      },
-    );
-    try {
-      navigate("/other#target");
-      await flush();
-      expect(container.querySelector(".page-other")).not.toBeNull();
-      expect(scrolled.map((el) => el.id)).toEqual(["target"]);
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it("waits for a target that renders late", async () => {
-    const scrolled: string[] = [];
-    const spy = spyOn(Element.prototype, "scrollIntoView").mockImplementation(
-      function (this: Element) {
-        scrolled.push(this.id);
-      },
-    );
-    try {
-      navigate("/late#late");
-      await flush();
-      expect(scrolled).toEqual([]);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(scrolled).toEqual(["late"]);
-    } finally {
-      spy.mockRestore();
-    }
+  it("scrolls to the new page's target, not the old page's", async () => {
+    expect(container.querySelector(".page-old")).not.toBeNull();
+    navigate("/new#shared");
+    await flush();
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
+    expect(scroll.toTop).toBe(0);
   });
 
   it("decodes the hash before looking up the id", async () => {
-    const scrolled: string[] = [];
-    const spy = spyOn(Element.prototype, "scrollIntoView").mockImplementation(
-      function (this: Element) {
-        scrolled.push(this.id);
-      },
-    );
-    try {
-      const heading = document.createElement("h2");
-      heading.id = "größe";
-      document.body.appendChild(heading);
-      navigate("/docs#gr%C3%B6%C3%9Fe");
-      await flush();
-      expect(scrolled).toEqual(["größe"]);
-      heading.remove();
-    } finally {
-      spy.mockRestore();
-    }
+    const heading = document.createElement("h2");
+    heading.id = "größe";
+    document.body.appendChild(heading);
+    navigate("/docs#gr%C3%B6%C3%9Fe");
+    await flush();
+    expect(scroll.intoView).toEqual(["?#größe"]);
+    heading.remove();
   });
 
-  it("a hash with no matching element — scrolls to the top", async () => {
-    const spy = spyOn(window, "scrollTo").mockImplementation(() => {});
-    try {
-      navigate("/other#missing");
-      await flush();
-      expect(spy).toHaveBeenCalledWith(0, 0);
-    } finally {
-      spy.mockRestore();
-    }
+  it("a hash with no matching element — scrolls to the top once the page mounts", async () => {
+    navigate("/new#missing");
+    await flush();
+    expect(scroll.toTop).toBe(1);
+    expect(scroll.intoView).toEqual([]);
   });
 
   it("a navigation without a hash — does not scroll", async () => {
-    const intoView = spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
-    const toTop = spyOn(window, "scrollTo").mockImplementation(() => {});
-    try {
-      navigate("/other");
+    navigate("/new");
+    await flush();
+    expect(scroll.intoView).toEqual([]);
+    expect(scroll.toTop).toBe(0);
+  });
+
+  it("a hash-only navigate() on the same page — scrolls without a remount", async () => {
+    navigate("/docs");
+    await flush();
+    const page = container.querySelector(".page-docs");
+    navigate("/docs#store");
+    await flush();
+    expect(container.querySelector(".page-docs")).toBe(page);
+    expect(scroll.intoView).toEqual(["page-docs#store"]);
+  });
+
+  it("waits for a target that renders after the page mounts", async () => {
+    navigate("/late#late");
+    await flush();
+    expect(scroll.intoView).toEqual([]);
+    await wait(120);
+    expect(scroll.intoView).toEqual(["page-late#late"]);
+  });
+
+  for (const [name, fire] of [
+    ["wheel", () => window.dispatchEvent(new Event("wheel"))],
+    ["touchmove", () => window.dispatchEvent(new Event("touchmove"))],
+    ["keydown", () => window.dispatchEvent(new Event("keydown"))],
+    ["pointerdown", () => window.dispatchEvent(new Event("pointerdown"))],
+    ["popstate", () => window.dispatchEvent(new Event("popstate"))],
+    [
+      "hashchange",
+      () => {
+        // A same-page hash click moves the URL before the browser reports it.
+        setLocation("http://localhost/late#elsewhere");
+        window.dispatchEvent(new Event("hashchange"));
+      },
+    ],
+  ] as const) {
+    it(`a ${name} during the wait — drops the late scroll`, async () => {
+      navigate("/late#late");
       await flush();
-      expect(intoView).not.toHaveBeenCalled();
-      expect(toTop).not.toHaveBeenCalled();
-    } finally {
-      intoView.mockRestore();
-      toTop.mockRestore();
-    }
+      fire();
+      await wait(120);
+      expect(scroll.intoView).toEqual([]);
+    });
+  }
+
+  it("a later navigation during the wait — drops the late scroll", async () => {
+    navigate("/late#late");
+    await flush();
+    navigate("/docs");
+    await wait(120);
+    expect(scroll.intoView).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// FR2: server-rendered and loader pages arrive after a fetch
+// ---------------------------------------------------------------------------
+describe("navigate() — hash scroll on fetched pages", () => {
+  const originalFetch = globalThis.fetch;
+  // Outlets left by earlier tests stay subscribed, so every pending fetch is answered.
+  let responders: ((body: unknown) => void)[] = [];
+  function respond(body: unknown): void {
+    for (const answer of responders) answer(body);
+    responders = [];
+  }
+  let container: HTMLDivElement;
+  let scroll: ScrollLog;
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter("http://localhost/");
+    _resetBootState();
+    _resetBootLoaderData();
+    _setHardNavigate(() => {});
+    responders = [];
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        responders.push((body) => resolve(Response.json(body)));
+      })) as unknown as typeof fetch;
+    registerRoutes([
+      { path: "/", page: OldPage },
+      { path: "/server", page: NewPage, serverNav: true },
+      { path: "/loaded", page: NewPage, loader: true },
+    ]);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    container.appendChild(Outlet({}));
+    scroll = watchScroll();
+  });
+  afterEach(() => {
+    scroll.restore();
+    _cancelHashScroll();
+    container.remove();
+    globalThis.fetch = originalFetch;
+    _setHardNavigate(null);
+    _resetBootState();
+    _resetBootLoaderData();
+    _setSSR(true);
+  });
+
+  it("a server-nav page — no scroll while the partial is in flight, then its own target", async () => {
+    navigate("/server#shared");
+    await flush();
+    expect(container.querySelector(".page-old")).not.toBeNull();
+    expect(scroll.intoView).toEqual([]);
+    expect(scroll.toTop).toBe(0);
+
+    respond({ html: '<div class="page-new"><h2 id="shared"></h2></div>', state: {} });
+    await wait(30);
+    expect(container.querySelector(".page-new")).not.toBeNull();
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
+    expect(scroll.toTop).toBe(0);
+  });
+
+  it("a loader page — no scroll while the data is in flight, then its own target", async () => {
+    navigate("/loaded#shared");
+    await flush();
+    expect(container.querySelector(".page-old")).not.toBeNull();
+    expect(scroll.intoView).toEqual([]);
+    expect(scroll.toTop).toBe(0);
+
+    respond({ data: {} });
+    await wait(30);
+    expect(container.querySelector(".page-new")).not.toBeNull();
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
+    expect(scroll.toTop).toBe(0);
   });
 });

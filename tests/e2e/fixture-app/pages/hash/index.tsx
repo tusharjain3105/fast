@@ -10,6 +10,12 @@ export default function HashPage() {
       </a>{" "}
       <a href="/hash/other#deep" data-testid="hash-link-other">
         Other page, deep
+      </a>{" "}
+      <a href="/hash/server#second" data-testid="hash-link-server">
+        Server page, second
+      </a>{" "}
+      <a href="/hash/loaded#second" data-testid="hash-link-loaded">
+        Loader page, second
       </a>
       <section style={{ height: "2000px" }} />
       <h2 id="first" data-testid="hash-first">
