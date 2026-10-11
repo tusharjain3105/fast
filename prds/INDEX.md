@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**56 of 73 PRDs complete**, 297 of 358 tasks ticked.
+**56 of 75 PRDs complete**, 297 of 360 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (17)
+## Open (19)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -41,6 +41,8 @@ its own commits and solution note saying the old number.
 | 90 | [linear-hydration](./prd-90-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 | 91 | [effects-do-not-pile-up](./prd-91-effects-do-not-pile-up/) | Effects that re-run do not pile up | Not started |
 | 92 | [production-server-no-dev-code](./prd-92-production-server-no-dev-code/) | A production server ships no dev code | Not started |
+| 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | Not started |
+| 94 | [for-touches-only-changes](./prd-94-for-touches-only-changes/) | For updates touch only what changed | Not started |
 
 ## Complete (56)
 
@@ -101,7 +103,7 @@ its own commits and solution note saying the old number.
 | 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
 | 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
-| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 |  |
+| 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 
 ## Planned, with no folder yet
 

@@ -54,7 +54,8 @@ Each subagent prompt has exactly these parts, in order:
 4. **Approved answers** that are not yet in `prd.md`, verbatim.
 5. **Done means:** tests written first and failing, then passing; the exact
    commands to run (`bun test <pkg>`, `bun run check`, the e2e config); one
-   conventional commit; do not push; do not edit `prds/`.
+   conventional commit; never `--no-verify` (if the hook fails on something outside the task,
+   stop and report it); do not push; do not edit `prds/`.
 6. **Report:** files changed, commands run with pass counts, decisions the PRD did
    not cover (stop and report rather than guess on anything user-visible), and
    what running it found, for the solution note.

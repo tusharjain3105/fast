@@ -1,0 +1,12 @@
+[
+  {
+    "category": "non-functional",
+    "description": "For updates render only new keys, remove only gone keys and move rows by LIS, within 1.2x of Solid on PRD-79's client suite",
+    "steps": [
+      "Step 1: Write core tests counting renderFn calls and DOM moves for swap, remove, insert, reverse and replace",
+      "Step 2: Implement keyed reconciliation in For's update without changing hydration by row or unkeyed matching",
+      "Step 3: Run the core and CLI suites, every e2e config, and bun run bench client before and after"
+    ],
+    "passes": false
+  }
+]

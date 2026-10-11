@@ -5,7 +5,8 @@
     "steps": [
       "Step 1: Write apps/website/e2e/docs.spec.ts: every SECTIONS id has a heading, scrolling #routing into view marks Routing active, loading /docs#auth marks Authentication, a click still marks its link at once",
       "Step 2: Track the section headings with an IntersectionObserver that sets activeSection",
-      "Step 3: Run the website e2e suite"
+      "Step 3: Run the website e2e suite",
+      "Step 4 (user report 2026-10-11, /docs#store): the active section starts from location.hash, follows scroll, section headings get scroll-margin-top below the sticky header, and the heading and title colors are visible in light mode (they resolve to #ffffff); needs PRD-93 for click scrolling"
     ],
     "passes": false
   },
