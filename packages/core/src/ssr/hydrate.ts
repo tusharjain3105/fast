@@ -22,6 +22,8 @@ import {
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
+  registerDebouncedClick,
+  type DebouncedClickValue,
   registerFocusWithin,
   registerHidden,
   registerResize,
@@ -167,6 +169,9 @@ function attachEvent(el: Element, eventType: string, handler: EventListener): vo
         break;
       case "debouncedchange":
         registerDebouncedChange(el as HTMLElement, handler as unknown as (v: string) => void, 300);
+        break;
+      case "debouncedclick":
+        registerDebouncedClick(el as HTMLElement, handler as unknown as DebouncedClickValue);
         break;
       case "clickoutside":
         registerClickOutside(el as HTMLElement, handler as (e: Event) => void);

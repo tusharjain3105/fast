@@ -83,6 +83,29 @@ describe("hydrateApp — event + reactive-text hydration", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-96: onDebouncedClick survives SSR then hydration
+// ---------------------------------------------------------------------------
+describe("hydrateApp — onDebouncedClick", () => {
+  it("fires once after rapid clicks on a server-rendered button", async () => {
+    const clicks: unknown[] = [];
+    function Debounced(): Node {
+      return h(
+        "button",
+        { onDebouncedClick: (_event: MouseEvent, el: Element) => clicks.push(el) },
+        "go",
+      ) as Node;
+    }
+    await renderAndMount(Debounced);
+    hydrateApp(Debounced);
+    const button = document.body.querySelector("button");
+    button?.click();
+    button?.click();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(clicks).toEqual([button]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Task 3: low-level hydrate() reactive text reattachment
 // ---------------------------------------------------------------------------
 describe("hydrate() — reactive text reattachment", () => {

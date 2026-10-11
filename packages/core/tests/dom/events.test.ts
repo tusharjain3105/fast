@@ -88,9 +88,9 @@ describe("event delegation — single document listener dispatches to multiple e
 
     const container = mount(outer);
 
-    // Click the inner span — delegation should find inner's handler first
+    // Click the inner span — inner's handler runs first, then it bubbles to outer
     inner.click();
-    expect(log).toEqual(["inner"]);
+    expect(log).toEqual(["inner", "outer"]);
     cleanup(container);
   });
 });
@@ -383,5 +383,261 @@ describe("onRender / onBeforeRender — guarded DOM patch", () => {
     });
     update();
     expect(called).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-96 Task 1: handlers know their element
+// ---------------------------------------------------------------------------
+describe("registerEvent() — this, the element argument and currentTarget", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("delegated handler — this and the last argument are the element", () => {
+    const btn = document.createElement("button");
+    const seen: { self?: unknown; el?: unknown; event?: unknown } = {};
+    registerEvent(btn, "click", function (this: Element, event: Event, el: Element) {
+      seen.self = this;
+      seen.el = el;
+      seen.event = event;
+    });
+    const container = mount(btn);
+    btn.click();
+    expect(seen.self).toBe(btn);
+    expect(seen.el).toBe(btn);
+    expect(seen.event).toBeInstanceOf(Event);
+    cleanup(container);
+  });
+
+  it("delegated handler — event.currentTarget reads as the element during the call", () => {
+    const outer = document.createElement("div");
+    const inner = document.createElement("span");
+    outer.appendChild(inner);
+    let current: unknown = null;
+    registerEvent(outer, "click", (event: Event) => {
+      current = event.currentTarget;
+    });
+    const container = mount(outer);
+    inner.click();
+    expect(current).toBe(outer);
+    cleanup(container);
+  });
+
+  it("delegated handler — currentTarget is restored for later document listeners", () => {
+    const btn = document.createElement("button");
+    registerEvent(btn, "click", () => {});
+    let later: unknown = null;
+    const listener = (event: Event): void => {
+      later = event.currentTarget;
+    };
+    document.addEventListener("click", listener);
+    const container = mount(btn);
+    btn.click();
+    expect(later).toBe(document);
+    document.removeEventListener("click", listener);
+    cleanup(container);
+  });
+
+  it("non-bubbling direct handler — this and the last argument are the element", () => {
+    const input = document.createElement("input");
+    const seen: { self?: unknown; el?: unknown; current?: unknown } = {};
+    registerEvent(input, "focus", function (this: Element, event: Event, el: Element) {
+      seen.self = this;
+      seen.el = el;
+      seen.current = event.currentTarget;
+    });
+    const container = mount(input);
+    input.dispatchEvent(new FocusEvent("focus"));
+    expect(seen.self).toBe(input);
+    expect(seen.el).toBe(input);
+    expect(seen.current).toBe(input);
+    cleanup(container);
+  });
+
+  it("h() onClick — this and the last argument are the element", () => {
+    const seen: { self?: unknown; el?: unknown } = {};
+    const btn = h("button", {
+      onClick(this: Element, _event: Event, el: Element) {
+        seen.self = this;
+        seen.el = el;
+      },
+    }) as HTMLButtonElement;
+    const container = mount(btn);
+    btn.click();
+    expect(seen.self).toBe(btn);
+    expect(seen.el).toBe(btn);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-96 Task 2: delegated events bubble through every matching handler
+// ---------------------------------------------------------------------------
+describe("registerEvent() — delegated bubbling", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  function nest(): { outer: HTMLElement; middle: HTMLElement; inner: HTMLElement } {
+    const outer = document.createElement("section");
+    const middle = document.createElement("div");
+    const inner = document.createElement("button");
+    outer.appendChild(middle);
+    middle.appendChild(inner);
+    return { outer, middle, inner };
+  }
+
+  it("every nested handler runs, innermost first, each with its own element", () => {
+    const { outer, middle, inner } = nest();
+    const log: Array<[string, unknown, unknown]> = [];
+    const record = (name: string) =>
+      function (this: Element, event: Event, el: Element): void {
+        log.push([name, el, event.currentTarget]);
+        expect(this).toBe(el);
+      };
+    registerEvent(outer, "click", record("outer"));
+    registerEvent(middle, "click", record("middle"));
+    registerEvent(inner, "click", record("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual([
+      ["inner", inner, inner],
+      ["middle", middle, middle],
+      ["outer", outer, outer],
+    ]);
+    cleanup(container);
+  });
+
+  it("elements without a handler in between are skipped", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "outer"]);
+    cleanup(container);
+  });
+
+  it("stopPropagation() — stops the outer handlers", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", (event: Event) => {
+      log.push("middle");
+      event.stopPropagation();
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "middle"]);
+    cleanup(container);
+  });
+
+  it("stopImmediatePropagation() — stops the outer handlers", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", (event: Event) => {
+      log.push("middle");
+      event.stopImmediatePropagation();
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "middle"]);
+    cleanup(container);
+  });
+
+  it("cancelBubble = true — stops the outer handlers", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", (event: Event) => {
+      log.push("middle");
+      // A browser sets the stop flag without calling stopPropagation(); happy-dom
+      // has no cancelBubble setter, so stand the flag up directly.
+      Object.defineProperty(event, "cancelBubble", { configurable: true, value: true });
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "middle"]);
+    cleanup(container);
+  });
+
+  it("a throwing handler is reported and the outer handlers still run", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    const reported: unknown[] = [];
+    const boom = new Error("boom");
+    const original = globalThis.reportError;
+    globalThis.reportError = (error: unknown) => reported.push(error);
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", () => {
+      log.push("middle");
+      throw boom;
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    try {
+      inner.click();
+    } finally {
+      globalThis.reportError = original;
+    }
+    expect(log).toEqual(["inner", "middle", "outer"]);
+    expect(reported).toEqual([boom]);
+    cleanup(container);
+  });
+
+  it("a throwing handler falls back to console.error where reportError is missing", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    const logged: unknown[] = [];
+    const boom = new Error("boom");
+    const originalReport = globalThis.reportError;
+    const originalError = console.error;
+    Reflect.deleteProperty(globalThis, "reportError");
+    console.error = (...args: unknown[]) => logged.push(...args);
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", () => {
+      throw boom;
+    });
+    const container = mount(outer);
+    try {
+      inner.click();
+    } finally {
+      globalThis.reportError = originalReport;
+      console.error = originalError;
+    }
+    expect(log).toEqual(["outer"]);
+    expect(logged).toContain(boom);
+    cleanup(container);
+  });
+
+  it("stopping one event does not stop the next one", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    let stop = true;
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", (event: Event) => {
+      log.push("inner");
+      if (stop) event.stopPropagation();
+    });
+    const container = mount(outer);
+    inner.click();
+    stop = false;
+    inner.click();
+    expect(log).toEqual(["inner", "inner", "outer"]);
+    cleanup(container);
+  });
+
+  it("h() nested onClick — both fire", () => {
+    const log: string[] = [];
+    const btn = h("button", { onClick: () => log.push("button") });
+    const card = h("div", { onClick: () => log.push("card") }, btn) as HTMLElement;
+    const container = mount(card);
+    (btn as HTMLButtonElement).click();
+    expect(log).toEqual(["button", "card"]);
+    cleanup(container);
   });
 });

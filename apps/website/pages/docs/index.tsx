@@ -1295,6 +1295,39 @@ const status = state<"loading" | "success" | "error">("loading");
         <Code>{`<button onClick={handler} />     // camelCase
 <button onclick={handler} />     // native casing — both work`}</Code>
 
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
+          Every handler, DOM or synthetic, knows its element. In a <code>function</code>,{" "}
+          <code>this</code> is the element, as for a native listener. The element is also the last
+          argument, so arrow functions get it as <code>(event, el)</code>. During a delegated
+          handler <code>event.currentTarget</code> is the element too. Both are typed per tag.
+        </p>
+
+        <Code>{`<input onInput={(event, el) => (draft.value = el.value)} />
+<input onInput={function (event) { draft.value = this.value; }} />
+<div onClickOutside={(event, el) => (el.hidden = true)} />`}</Code>
+
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
+          Delegated events bubble as in the DOM: nested handlers for the same event all run,
+          innermost first, until one calls <code>event.stopPropagation()</code> or{" "}
+          <code>event.stopImmediatePropagation()</code>.
+        </p>
+
+        <Code>{`<div onClick={() => openCard()}>
+  <button onClick={(event) => { event.stopPropagation(); remove(); }}>Delete</button>
+</div>`}</Code>
+
         <h3
           style={{
             fontSize: "1.125rem",
