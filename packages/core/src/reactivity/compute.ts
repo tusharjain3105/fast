@@ -127,16 +127,21 @@ export function compute<T>(getter: () => T): Computed<T> {
   }
 
   function flushSubscribers(): void {
-    forEachSnapshot(subscribers, (record) => {
-      // Checked per subscriber, not once up front: an early reader in this flush
-      // may already have re-evaluated (reuse its run), and a subscriber earlier in
-      // the loop may have written a dep, so the rest must get that newer value.
-      if (_stale) evaluate();
-      // An unsubscribe earlier in this flush leaves the record in the snapshot.
-      if (!record.active || Object.is(record.last, _cache)) return;
-      record.last = _cache;
-      record.cb(_cache);
-    });
+    // An early reader in this flush may already have re-evaluated: reuse its run.
+    // Checked once, not per subscriber: a subscriber that writes a dep runs this
+    // compute's nested flush before its write returns, so the compute is fresh
+    // again when the loop moves on, and deliver() reads _cache live.
+    if (_stale) evaluate();
+    forEachSnapshot(subscribers, deliver);
+  }
+
+  // Stable reference so a flush allocates no closure: this runs once per
+  // subscriber per write, the hottest loop a wide compute has.
+  function deliver(record: SubscriberRecord<T>): void {
+    // An unsubscribe earlier in this flush leaves the record in the snapshot.
+    if (!record.active || Object.is(record.last, _cache)) return;
+    record.last = _cache;
+    record.cb(_cache);
   }
 
   return {
@@ -179,6 +184,8 @@ export function compute<T>(getter: () => T): Computed<T> {
       evaluate();
 
       if (!recordByCallback.has(cb)) {
+        // Subscribing means "I already have the current value", so a callback
+        // re-added mid-flush is not re-notified for that flush.
         const record: SubscriberRecord<T> = { cb, last: _cache, active: true };
         subscribers.add(record);
         recordByCallback.set(cb, record);

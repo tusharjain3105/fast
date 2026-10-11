@@ -220,4 +220,23 @@ describe("compute() — re-entrant write inside a subscriber", () => {
     // Exactly once: the nested flush already gave it 3, so the outer one must not repeat it.
     expect(seen).toEqual([3]);
   });
+
+  it("write inside batch() in a subscriber — later subscribers get the newest value once", () => {
+    const s = state(1);
+    const other = state(0);
+    const label = compute(() => s.value + other.value);
+    const seen: number[] = [];
+    label.subscribe((v) => {
+      if (v !== 2) return;
+      batch(() => {
+        s.value = 3;
+        other.value = 1;
+      });
+    });
+    label.subscribe((v) => seen.push(v));
+
+    s.value = 2;
+    expect(label.value).toBe(4);
+    expect(seen).toEqual([4]);
+  });
 });
