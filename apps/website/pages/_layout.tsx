@@ -225,6 +225,14 @@ export default function RootLayout({ children }: { children?: Node }) {
     searchOpen.value = true;
     searchQuery.value = "";
     selectedIdx.value = 0;
+    // Focus after the next frame: the overlay is display:none until the style update lands.
+    requestAnimationFrame(() => {
+      const el = document.querySelector("[data-search-input]") as HTMLInputElement | null;
+      if (el) {
+        el.value = "";
+        el.focus();
+      }
+    });
   }
 
   function toggleMenu() {
@@ -256,18 +264,8 @@ export default function RootLayout({ children }: { children?: Node }) {
     document.addEventListener("keydown", (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        searchOpen.value = !searchOpen.value;
-        if (searchOpen.value) {
-          searchQuery.value = "";
-          selectedIdx.value = 0;
-          requestAnimationFrame(() => {
-            const el = document.querySelector("[data-search-input]") as HTMLInputElement | null;
-            if (el) {
-              el.value = "";
-              el.focus();
-            }
-          });
-        }
+        if (searchOpen.value) closeSearch();
+        else openSearch();
         return;
       }
       if (!searchOpen.value) return;
@@ -454,8 +452,11 @@ export default function RootLayout({ children }: { children?: Node }) {
       </nav>
 
       {/* ---- Search Modal (style-toggled) ---- */}
-      <div style={searchOverlayStyle.value} onActivate={closeSearch}>
+      <div data-testid="search-overlay" style={searchOverlayStyle.value} onClick={closeSearch}>
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Search"
           style={{
             height: "fit-content",
             width: "100%",
@@ -466,7 +467,7 @@ export default function RootLayout({ children }: { children?: Node }) {
             background: "#0f172a",
             boxShadow: "0 25px 50px -12px rgba(0,0,0,0.5)",
           }}
-          onActivate={stopProp}
+          onClick={stopProp}
         >
           {/* Search input */}
           <div
@@ -527,6 +528,7 @@ export default function RootLayout({ children }: { children?: Node }) {
             {filteredResults.value.map((item, i: number) => (
               <a
                 href={item.href}
+                aria-selected={i === selectedIdx.value ? "true" : "false"}
                 onClick={handleSearchResultClick}
                 style={{
                   display: "flex",
