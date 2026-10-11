@@ -87,6 +87,36 @@ function LatePage(): Node {
   return el;
 }
 
+// happy-dom holds an observer's callback only through a WeakRef, so a GC between
+// observe() and the mutation silently drops it: the late-target tests then fail
+// at random under load. Pins each callback for the test's length, so the real
+// MutationObserver still delivers the mutations.
+function pinMutationObservers(): () => void {
+  const RealObserver = globalThis.MutationObserver;
+  const RealWeakRef = globalThis.WeakRef;
+  const pinned: object[] = [];
+  class PinningObserver extends RealObserver {
+    override observe(target: Node, options?: MutationObserverInit): void {
+      globalThis.WeakRef = class extends RealWeakRef<object> {
+        constructor(value: object) {
+          super(value);
+          pinned.push(value);
+        }
+      } as unknown as WeakRefConstructor;
+      try {
+        super.observe(target, options);
+      } finally {
+        globalThis.WeakRef = RealWeakRef;
+      }
+    }
+  }
+  globalThis.MutationObserver = PinningObserver;
+  return () => {
+    globalThis.MutationObserver = RealObserver;
+    pinned.length = 0;
+  };
+}
+
 // Stands in for content a page renders after it mounts. Added by hand, not on a
 // timer, so a slow run cannot reorder it against the test's own steps. Outlets
 // left by earlier tests render detached copies, so the one in the document is used.
@@ -188,9 +218,11 @@ describe("url — hashchange", () => {
 describe("navigate() — hash scroll on a client route", () => {
   let container: HTMLDivElement;
   let scroll: ScrollLog;
+  let unpin: () => void;
 
   beforeEach(() => {
     _setSSR(false);
+    unpin = pinMutationObservers();
     resetRouter("http://localhost/");
     registerRoutes([
       { path: "/", page: OldPage },
@@ -207,6 +239,7 @@ describe("navigate() — hash scroll on a client route", () => {
     scroll.restore();
     _cancelHashScroll();
     container.remove();
+    unpin();
     _setSSR(true);
   });
 
