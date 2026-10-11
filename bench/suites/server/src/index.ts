@@ -14,7 +14,18 @@ import { runK6 } from "./k6";
 import { prepareTarget, SERVER_TARGETS, startServer } from "./servers";
 import type { RunningServer, ServerTarget } from "./servers";
 
-export const CONNECTIONS = [50, 200, 1000];
+// 1000 is opt-in: macOS caps a listen backlog at kern.ipc.somaxconn (128 by default),
+// so 1000 connections opening at once are reset by the kernel, not the framework.
+// Raising it needs sudo; FAST_BENCH_SERVER_1000=1 adds the level on a machine that has.
+const DEFAULT_CONNECTIONS = [50, 200];
+const RAISED_BACKLOG_CONNECTIONS = 1000;
+
+export function connectionLevels(options: { quick?: boolean; with1000?: boolean }): number[] {
+  if (options.quick === true) return DEFAULT_CONNECTIONS.slice(0, 1);
+  return options.with1000 === true
+    ? [...DEFAULT_CONNECTIONS, RAISED_BACKLOG_CONNECTIONS]
+    : DEFAULT_CONNECTIONS;
+}
 /** Seconds of load per measured run. PRD-68's gate takes the median of the 3 runs. */
 const DURATION_SECONDS = 5;
 const ITERATIONS = 3;
@@ -22,6 +33,8 @@ const ITERATIONS = 3;
 export interface ServerSuiteOptions {
   /** 50 connections only, 1-second runs: for the suite's own tests. Recorded as quick mode. */
   quick?: boolean;
+  /** Adds 1000 connections; only meaningful where the kernel backlog was raised. */
+  with1000?: boolean;
   targets?: ServerTarget[];
   /** Defaults to the harness guard: half the cores, read before and after each run. */
   loadGuard?: (log: (line: string) => void) => LoadGuard;
@@ -113,7 +126,7 @@ async function conformingTargets(
 
 export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
   const quick = options.quick ?? false;
-  const levels = quick ? CONNECTIONS.slice(0, 1) : CONNECTIONS;
+  const levels = connectionLevels({ quick, with1000: options.with1000 });
   const duration = `${quick ? 1 : DURATION_SECONDS}s`;
   let environment: Record<string, string> = {};
   let guard: LoadGuard | null = null;
@@ -141,6 +154,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       environment = {
         k6: k6.split(" ")[1] ?? k6,
         "load-duration": duration,
+        connections: levels.join(","),
         ...(backlog === null ? {} : { somaxconn: String(backlog) }),
       };
       const scenarios: Scenario[] = [];
@@ -170,4 +184,5 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
 
 export const serverSuite: Suite = createServerSuite({
   quick: process.env.FAST_BENCH_SERVER_QUICK === "1",
+  with1000: process.env.FAST_BENCH_SERVER_1000 === "1",
 });

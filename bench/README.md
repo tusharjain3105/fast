@@ -25,7 +25,7 @@ From the repository root:
 bun run bench               # every suite, Fast only
 bun run bench self          # Fast against its own previous runs
 bun run bench client        # js-framework-benchmark: Fast, Solid, Svelte, React, Vue
-bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), k6
+bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), k6 at 50 and 200 connections
 bun run bench server --only fast,elysia --runtime bun
 ```
 
@@ -97,13 +97,17 @@ is excluded with the routes it got wrong.
 shell around the list they render; the bodies match byte for byte. Competitors install
 from their own `bun.lock`, inside bench/ only.
 
-Each scenario is one route at 50, 200 or 1000 connections (k6 virtual users, keep-alive)
-for one server: it starts the server alone, prints the machine load, does one warmup
-and 3 measured 5-second runs, and stops it. Frameworks take turns per route and level.
-Requests per second and p50/p99 count successful responses only; the error rate counts
-the rest. On macOS the kernel's listen backlog (`kern.ipc.somaxconn`, 128 by default)
-resets connections beyond it while 1000 open at once; the run warns when it is below
-the largest level and records it.
+Each scenario is one route at 50 or 200 connections (k6 virtual users, keep-alive)
+for one server: it starts the server alone, does one warmup and 3 measured 5-second
+runs, and stops it. Frameworks take turns per route and level. Requests per second
+and p50/p99 count successful responses only; the error rate counts the rest. The
+levels driven are recorded in the result's `environment.connections`.
+
+1000 connections are off by default (PM decision, 2026-10-11). macOS caps a listen
+backlog at `kern.ipc.somaxconn`, 128 unless raised with sudo, and resets the
+connections beyond it while k6 opens them, so a local 1000 measures the kernel. On a
+machine with a raised backlog, `FAST_BENCH_SERVER_1000=1` adds the level. The run
+warns whenever the backlog is below the largest level and records it.
 
 ## Environment variables
 
@@ -113,4 +117,5 @@ the largest level and records it.
 | `FAST_BENCH_SELF_QUICK=1` | Drop the largest size of each sweep. Recorded as `mode: "quick"`, compared only with other quick runs |
 | `FAST_BENCH_CLIENT_COUNT` | jfb's `--count`: that many samples per benchmark. Recorded as `mode: "quick"` |
 | `FAST_BENCH_SERVER_QUICK=1` | 50 connections only, 1-second runs. Recorded as `mode: "quick"` |
+| `FAST_BENCH_SERVER_1000=1` | Also drive 1000 connections. Only meaningful where `kern.ipc.somaxconn` (or Linux `net.core.somaxconn`) was raised above 1000 |
 | `FAST_BENCH_SELF_CORE` | A module exporting `core` to measure in place of `packages/core`. Recorded in `overrides`; such a run is compared but never becomes a baseline |

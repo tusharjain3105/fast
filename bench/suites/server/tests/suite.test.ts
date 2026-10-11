@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { createLoadGuard } from "../../../harness/src/load";
 import type { MeasuredScenario, Scenario } from "../../../harness/src/runner";
-import { createServerSuite, CONNECTIONS } from "../src/index";
+import { connectionLevels, createServerSuite } from "../src/index";
 import type { ServerTarget } from "../src/servers";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -34,8 +34,16 @@ function measured(scenario: Scenario | undefined): MeasuredScenario {
 // ---------------------------------------------------------------------------
 
 describe("server suite — scenarios", () => {
-  it("drives 50, 200 and 1000 connections", () => {
-    expect(CONNECTIONS).toEqual([50, 200, 1000]);
+  it("drives 50 and 200 connections; 1000 only when asked, on a machine with a raised backlog", () => {
+    expect(connectionLevels({})).toEqual([50, 200]);
+    expect(connectionLevels({ with1000: true })).toEqual([50, 200, 1000]);
+    expect(connectionLevels({ quick: true, with1000: true })).toEqual([50]);
+  });
+
+  it("records the levels it drove in the result", async () => {
+    const suite = createServerSuite({ loadGuard: quietGuard(), targets: [] });
+    await suite.scenarios({ only: [], runtime: null, log: () => {} });
+    expect(suite.conditions?.().environment).toMatchObject({ connections: "50,200" });
   });
 
   it("a broken implementation fails conformance and is excluded with a message", async () => {
