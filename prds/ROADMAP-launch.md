@@ -38,6 +38,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 2. PRD-97 `routes/` replaces `pages/`, alone once PRD-93, 95 task 1 and 96 merge; then PRD-88 route types.
 3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
 4. PRD-89 design, for user approval.
+4b. PRD-98 create-fast's auth option uses @fast/auth (after PRD-97).
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
 

@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "create-fast's auth option scaffolds email and password auth on @fast/auth with a guarded /admin, verified by verify:scaffold",
+    "steps": [
+      "Step 1: Extend verify:scaffold with a browser test of sign-up, sign-in, the /admin guard and sign-out for the auth combination",
+      "Step 2: Replace the cookie demo overlay with @fast/auth, turning on SQLite when auth is chosen",
+      "Step 3: Update the docs and the field guide with which packages each template includes"
+    ],
+    "passes": false
+  }
+]
