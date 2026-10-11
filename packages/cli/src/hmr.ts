@@ -80,7 +80,8 @@ export interface ModuleGraph {
 const MODULE_EXTENSION = /\.[jt]sx?$/;
 
 /**
- * What a change to `filename` (relative to the pages directory) requires.
+ * What a change to `filename` (relative to the routes directory, whose
+ * project-relative name is `routesName`) requires.
  *
  * Anything the update path cannot answer for falls back to a reload, which is
  * what every change did before, so the worst case is today's behaviour.
@@ -90,6 +91,7 @@ export function planChange(
   graph: ModuleGraph,
   version: string,
   generatedStyles: readonly string[] = [],
+  routesName = "routes",
 ): HmrMessage {
   // Match the extension, not a substring: "styles.css.ts" is a TypeScript
   // module, and swapping it as a stylesheet would leave the page running the
@@ -97,7 +99,7 @@ export function planChange(
   if (/\.css$/i.test(filename)) return { kind: "css", href: filename };
   if (!MODULE_EXTENSION.test(filename)) return { kind: "reload" };
 
-  const moduleId = `pages/${filename}`;
+  const moduleId = `${routesName}/${filename}`;
   const modules = graph.affectedBy(moduleId);
   // A .server module never reaches the browser, so there is nothing mounted to
   // replace, and its importers need the server's new behaviour rather than a
@@ -179,7 +181,7 @@ export function clientScript(hmrPath: string): string {
 
   function findStyle(href){
     // Dev serves an imported stylesheet as a JS module that creates
-    // <style id="/pages/global.css">, so the id is the request path.
+    // <style id="/routes/global.css">, so the id is the request path.
     var byId = document.getElementById('/' + href);
     if (byId !== null && byId.tagName === 'STYLE') return { el: byId, path: '/' + href };
     var all = document.querySelectorAll('style[id], style[data-ssr-style][data-href]');

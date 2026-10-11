@@ -127,6 +127,13 @@ describe("createStudioHandler() — Studio 2 shell", () => {
     expect(await shell('my "app"')).toContain('data-app-name="my &quot;app&quot;"');
   });
 
+  it("tells the UI the routes directory, routes/ unless routesDir moves it", async () => {
+    expect(await shell()).toContain('data-routes-dir="routes"');
+    const handler = createStudioHandler({ enabled: true, routesDir: "src/app" });
+    const res = (await handler(new Request("http://localhost/__studio"))) as Response;
+    expect(await res.text()).toContain('data-routes-dir="src/app"');
+  });
+
   it("has none of Studio 1's panels", async () => {
     const html = await shell();
     for (const old of ["sidebar", "nav-item", "pg-row", "Route Explorer", "#0b0d12"]) {

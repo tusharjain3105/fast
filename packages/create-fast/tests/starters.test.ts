@@ -106,7 +106,7 @@ describe("starters - copy", () => {
     ]) {
       expect(isExcluded(path)).toBe(true);
     }
-    for (const path of ["db/seed.ts", ".env.example", "pages/index.tsx", "db/index.ts"]) {
+    for (const path of ["db/seed.ts", ".env.example", "routes/index.tsx", "db/index.ts"]) {
       expect(isExcluded(path)).toBe(false);
     }
   });
@@ -115,7 +115,7 @@ describe("starters - copy", () => {
     const source = writeStarter(root, "demo");
     const target = join(root, "out");
     await copyStarter(source, target);
-    expect(existsSync(join(target, "pages/index.tsx"))).toBe(true);
+    expect(existsSync(join(target, "routes/index.tsx"))).toBe(true);
     expect(existsSync(join(target, "db/seed.ts"))).toBe(true);
     expect(existsSync(join(target, ".env.example"))).toBe(true);
     for (const gone of [
@@ -186,7 +186,7 @@ describe("starters - bundle", () => {
     const list = Bun.spawnSync(["tar", "-tzf", join(root, "x-1.0.0.tgz")]).stdout.toString();
     expect(list).toContain("package/starters/blog/starter.json");
     expect(list).toContain("package/starters/blog/_gitignore");
-    expect(list).toContain("package/starters/blog/pages/index.tsx");
+    expect(list).toContain("package/starters/blog/routes/index.tsx");
     expect(list).not.toContain(".env\n");
     expect(list).not.toContain("app.db");
   });

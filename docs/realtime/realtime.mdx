@@ -92,7 +92,7 @@ socket(path, { params?, query?, reconnect? }) // browser: status and last are st
 A WebSocket endpoint:
 
 ```ts
-// pages/live.ts
+// routes/live.ts
 // WebSocket at /live - the two-way half of realtime.
 //
 // SSE (/api/stream) carries server-to-client events. This carries what only a
@@ -145,10 +145,10 @@ export const socket = defineSocket({
 The client:
 
 ```tsx
-// pages/_layout.tsx
+// routes/_layout.tsx
 import { socket } from "@fast/core";
 
-// Presence, over the socket exported by pages/live.ts. Everything
+// Presence, over the socket exported by routes/live.ts. Everything
 // server-to-client that is not per-connection goes over SSE.
 const live = socket("/live");
 live.last.subscribe((frame) => {
@@ -162,7 +162,7 @@ live.last.subscribe((frame) => {
 An SSE endpoint with replay:
 
 ```ts
-// pages/events.ts
+// routes/events.ts
 export const GET = sse(async (emit, { lastEventId }) => {
   if (lastEventId) {
     for (const e of await eventsSince(lastEventId)) emit(e.type, e.data, { id: e.id });

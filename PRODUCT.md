@@ -320,7 +320,7 @@ Fast.url.href.value = '/users/2'  // triggers reactive updates everywhere
 
 ### File-based routing (auto-generates config)
 ```
-pages/
+routes/
   _layout.tsx             →  RootLayout
   index.tsx               →  /
   dashboard/
@@ -332,6 +332,8 @@ pages/
 ```
 
 Only `index` adds no URL segment. Any other filename, `page` and `route` included, is a segment; `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`. What a file exports decides what it serves: a default export renders, `GET`/`POST`/... answer, a `socket` export upgrades.
+
+`routes/` is the default; `fast.config.ts` `routesDir` names another directory (`routesDir: "pages"` keeps an older app as it was). A `_`-prefixed file or folder is not a route; a URL starting with `_` is served by `export const path = "/_health"` in a normally named file. Paths starting with `/__` are reserved for Fast's dev tools.
 
 ### Native `<a>` tag — enhanced by compiler
 ```tsx
@@ -411,13 +413,13 @@ The same URL serves both HTML and JSON based on request headers:
 
 ### File structure
 ```
-pages/
+routes/
   users.tsx  →  GET /users → HTML (default export), JSON (GET export), POST /users → create (POST export)
 ```
 
 ### Route handler
 ```ts
-// pages/users.tsx
+// routes/users.tsx
 export async function GET({ user }) {
   return { data: await db.select().from(users) }
 }
@@ -639,7 +641,7 @@ ws.send('message', { text: 'Hello', userId: '1' })
 ws.on('message', (msg) => messages.push(msg))
 ws.on('presence', (data) => onlineUsers.set(data.users))
 
-// Server (a socket export in pages/chat/[roomId].tsx)
+// Server (a socket export in routes/chat/[roomId].tsx)
 export const socket = defineSocket({
   open(ws) {
     ws.join(ws.params.roomId)
@@ -696,7 +698,7 @@ bun fast dev
 
 ```
 fast-app/
-  pages/
+  routes/
     _layout.tsx             → RootLayout
     index.tsx               → Home page
     dashboard/

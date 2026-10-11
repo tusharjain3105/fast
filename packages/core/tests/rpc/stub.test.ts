@@ -20,7 +20,7 @@ const SOURCE = `
 
 describe("a module with one wrapped export", () => {
   const stub = generateServerModuleStub(
-    "pages/riffs.server.ts",
+    "routes/riffs.server.ts",
     ["listRiffs", "hashPassword", "SALT_ROUNDS"],
     undefined,
     SOURCE,
@@ -33,15 +33,15 @@ describe("a module with one wrapped export", () => {
   it("embeds the id the server derives for it", () => {
     // Both sides compute this from the module path and the export name, so a
     // mismatch here is a call that can never be answered.
-    expect(stub).toContain(JSON.stringify(rpcId("pages/riffs.server.ts", "listRiffs")));
+    expect(stub).toContain(JSON.stringify(rpcId("routes/riffs.server.ts", "listRiffs")));
   });
 
   it("leaves every other export throwing, exactly as before", () => {
     expect(stub).toContain(
-      'export const hashPassword = serverOnly("pages/riffs.server.ts", "hashPassword")',
+      'export const hashPassword = serverOnly("routes/riffs.server.ts", "hashPassword")',
     );
     expect(stub).toContain(
-      'export const SALT_ROUNDS = serverOnly("pages/riffs.server.ts", "SALT_ROUNDS")',
+      'export const SALT_ROUNDS = serverOnly("routes/riffs.server.ts", "SALT_ROUNDS")',
     );
   });
 

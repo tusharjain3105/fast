@@ -42,25 +42,27 @@ describe("rpc()", () => {
 
 describe("rpcId()", () => {
   it("is stable for the same module and export", () => {
-    expect(rpcId("pages/riffs.server.ts", "listRiffs")).toBe(
-      rpcId("pages/riffs.server.ts", "listRiffs"),
+    expect(rpcId("routes/riffs.server.ts", "listRiffs")).toBe(
+      rpcId("routes/riffs.server.ts", "listRiffs"),
     );
   });
 
   it("differs for another export in the same module", () => {
-    expect(rpcId("pages/riffs.server.ts", "listRiffs")).not.toBe(
-      rpcId("pages/riffs.server.ts", "createRiff"),
+    expect(rpcId("routes/riffs.server.ts", "listRiffs")).not.toBe(
+      rpcId("routes/riffs.server.ts", "createRiff"),
     );
   });
 
   it("differs for the same export name in another module", () => {
-    expect(rpcId("pages/riffs.server.ts", "list")).not.toBe(rpcId("pages/users.server.ts", "list"));
+    expect(rpcId("routes/riffs.server.ts", "list")).not.toBe(
+      rpcId("routes/users.server.ts", "list"),
+    );
   });
 
   it("does not carry the module path in readable form", () => {
     // The payload travels to the browser. A readable path is a map of the
     // filesystem, and the caller gains nothing from being able to read it.
-    const id = rpcId("apps/shop/pages/admin/secrets.server.ts", "rotateKeys");
+    const id = rpcId("apps/shop/routes/admin/secrets.server.ts", "rotateKeys");
     expect(id).not.toContain("secrets");
     expect(id).not.toContain("admin");
     expect(id).not.toContain("rotateKeys");

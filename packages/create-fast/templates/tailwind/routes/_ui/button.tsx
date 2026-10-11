@@ -1,5 +1,5 @@
 // A shadcn-inspired Button — a Fast component (runs once; reactive children update
-// in place). Styled with the Tailwind theme tokens defined in pages/global.css.
+// in place). Styled with the Tailwind theme tokens defined in routes/global.css.
 type Variant = "default" | "outline" | "ghost";
 
 const VARIANTS: Record<Variant, string> = {

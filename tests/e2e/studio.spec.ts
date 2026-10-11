@@ -88,7 +88,7 @@ test.describe("Requests", () => {
     await expect(page.locator(".wf-row", { hasText: "SSR render" })).toBeVisible();
     await expect(page.locator(".wf-boundary")).toContainText("HTML");
     const context = page.getByRole("complementary", { name: "Request context" });
-    await expect(context).toContainText("pages/binding/index.tsx");
+    await expect(context).toContainText("routes/binding/index.tsx");
     await expect(context).toContainText("ssr (default)");
     expect(errors).toEqual([]);
   });
@@ -204,7 +204,7 @@ test.describe("Playground", () => {
     await page.getByRole("tab", { name: "Headers" }).click();
     await expect(response).toContainText("x-fixture-middleware: 1");
     await page.getByRole("tab", { name: "Trace" }).click();
-    await expect(response).toContainText("pages/traced/_middleware.ts");
+    await expect(response).toContainText("routes/traced/_middleware.ts");
   });
 
   test("sends a page as a nav partial, and lists the call in history", async ({ page }) => {

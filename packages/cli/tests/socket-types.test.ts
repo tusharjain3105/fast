@@ -13,7 +13,7 @@ afterAll(() => rmSync(DIR, { recursive: true, force: true }));
 describe("socket types - schemas, ws.data and the browser client", () => {
   it("types messages both ways from the route map and rejects paths without a socket", () => {
     writeFixture(DIR, {
-      "pages/chat.ts": `import { defineSocket, error, type StandardSchemaV1 } from "@fast/core";
+      "routes/chat.ts": `import { defineSocket, error, type StandardSchemaV1 } from "@fast/core";
 const incoming: StandardSchemaV1<{ text: string }> = {
   "~standard": { version: 1, vendor: "fixture", validate: (value) => ({ value: value as { text: string } }) },
 };
@@ -36,7 +36,7 @@ export const socket = defineSocket({
   },
 });
 `,
-      "pages/plain.ts": `export function GET(): number {
+      "routes/plain.ts": `export function GET(): number {
   return 1;
 }
 `,
@@ -52,7 +52,7 @@ socket("/nowhere");
 socket("/plain");
 `,
     });
-    writeRouteMap(DIR, createRouteIndex(join(DIR, "pages")).files());
+    writeRouteMap(DIR, createRouteIndex(join(DIR, "routes")).files());
     const result = typecheck(DIR);
     expect(result.output).toBe("");
     expect(result.exitCode).toBe(0);

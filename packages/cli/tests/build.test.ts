@@ -46,109 +46,109 @@ describe("generateAssetManifest() — source → hashed output mapping", () => {
   it("maps each route's source path to its content-hashed entry file", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [
-      { path: "/", filePath: "/app/pages/index.tsx" },
-      { path: "/about", filePath: "/app/pages/about.tsx" },
+      { path: "/", filePath: "/app/routes/index.tsx" },
+      { path: "/about", filePath: "/app/routes/about.tsx" },
     ];
     const outputs = [
-      artifact(clientDir, "pages/index-a1b2c3.js", "entry-point"),
-      artifact(clientDir, "pages/about-d4e5f6.js", "entry-point"),
+      artifact(clientDir, "routes/index-a1b2c3.js", "entry-point"),
+      artifact(clientDir, "routes/about-d4e5f6.js", "entry-point"),
       artifact(clientDir, "chunk-99zz.js", "chunk"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/index.tsx"].file).toBe("pages/index-a1b2c3.js");
-    expect(manifest["/app/pages/about.tsx"].file).toBe("pages/about-d4e5f6.js");
+    expect(manifest["/app/routes/index.tsx"].file).toBe("routes/index-a1b2c3.js");
+    expect(manifest["/app/routes/about.tsx"].file).toBe("routes/about-d4e5f6.js");
   });
 
   it("disambiguates same-named page.tsx files by their directory path", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [
-      { path: "/blog", filePath: "/app/pages/blog/page.tsx" },
-      { path: "/shop", filePath: "/app/pages/shop/page.tsx" },
+      { path: "/blog", filePath: "/app/routes/blog/page.tsx" },
+      { path: "/shop", filePath: "/app/routes/shop/page.tsx" },
     ];
     const outputs = [
-      artifact(clientDir, "pages/blog/page-aaaa.js", "entry-point"),
-      artifact(clientDir, "pages/shop/page-bbbb.js", "entry-point"),
+      artifact(clientDir, "routes/blog/page-aaaa.js", "entry-point"),
+      artifact(clientDir, "routes/shop/page-bbbb.js", "entry-point"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/blog/page.tsx"].file).toBe("pages/blog/page-aaaa.js");
-    expect(manifest["/app/pages/shop/page.tsx"].file).toBe("pages/shop/page-bbbb.js");
+    expect(manifest["/app/routes/blog/page.tsx"].file).toBe("routes/blog/page-aaaa.js");
+    expect(manifest["/app/routes/shop/page.tsx"].file).toBe("routes/shop/page-bbbb.js");
   });
 
   it("records shared chunk imports and co-located css assets for each entry", () => {
     const clientDir = join(tmpDir, "client");
-    const routes = [{ path: "/about", filePath: "/app/pages/about.tsx" }];
+    const routes = [{ path: "/about", filePath: "/app/routes/about.tsx" }];
     const outputs = [
-      artifact(clientDir, "pages/about-d4e5f6.js", "entry-point"),
-      artifact(clientDir, "pages/about-1a2b.css", "asset"),
+      artifact(clientDir, "routes/about-d4e5f6.js", "entry-point"),
+      artifact(clientDir, "routes/about-1a2b.css", "asset"),
       artifact(clientDir, "chunk-99zz.js", "chunk"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/about.tsx"].css).toContain("pages/about-1a2b.css");
-    expect(manifest["/app/pages/about.tsx"].imports).toContain("chunk-99zz.js");
+    expect(manifest["/app/routes/about.tsx"].css).toContain("routes/about-1a2b.css");
+    expect(manifest["/app/routes/about.tsx"].imports).toContain("chunk-99zz.js");
   });
 
   it("gives each page its ancestor layouts' css, outermost first, then its own", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [
-      { path: "/blog/post", filePath: "/app/pages/blog/post/page.tsx" },
-      { path: "/shop", filePath: "/app/pages/shop/page.tsx" },
+      { path: "/blog/post", filePath: "/app/routes/blog/post/page.tsx" },
+      { path: "/shop", filePath: "/app/routes/shop/page.tsx" },
     ];
     const outputs = [
-      artifact(clientDir, "pages/blog/post/page-aaaa.js", "entry-point"),
-      artifact(clientDir, "pages/shop/page-bbbb.js", "entry-point"),
-      artifact(clientDir, "pages/_layout.css", "asset"),
-      artifact(clientDir, "pages/blog/_layout-cccc.css", "asset"),
-      artifact(clientDir, "pages/blog/post/page-dddd.css", "asset"),
-      artifact(clientDir, "pages/shop/_layout-eeee.css", "asset"),
+      artifact(clientDir, "routes/blog/post/page-aaaa.js", "entry-point"),
+      artifact(clientDir, "routes/shop/page-bbbb.js", "entry-point"),
+      artifact(clientDir, "routes/_layout.css", "asset"),
+      artifact(clientDir, "routes/blog/_layout-cccc.css", "asset"),
+      artifact(clientDir, "routes/blog/post/page-dddd.css", "asset"),
+      artifact(clientDir, "routes/shop/_layout-eeee.css", "asset"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/blog/post/page.tsx"].css).toEqual([
-      "pages/_layout.css",
-      "pages/blog/_layout-cccc.css",
-      "pages/blog/post/page-dddd.css",
+    expect(manifest["/app/routes/blog/post/page.tsx"].css).toEqual([
+      "routes/_layout.css",
+      "routes/blog/_layout-cccc.css",
+      "routes/blog/post/page-dddd.css",
     ]);
-    expect(manifest["/app/pages/shop/page.tsx"].css).toEqual([
-      "pages/_layout.css",
-      "pages/shop/_layout-eeee.css",
+    expect(manifest["/app/routes/shop/page.tsx"].css).toEqual([
+      "routes/_layout.css",
+      "routes/shop/_layout-eeee.css",
     ]);
   });
 
   it("matches output Bun rooted above the project, as it does inside a monorepo", () => {
     const clientDir = join(tmpDir, "client");
-    const routes = [{ path: "/docs", filePath: "/app/pages/docs/page.tsx" }];
+    const routes = [{ path: "/docs", filePath: "/app/routes/docs/page.tsx" }];
     const outputs = [
-      artifact(clientDir, "apps/site/pages/docs/page.js", "entry-point"),
-      artifact(clientDir, "apps/site/pages/_layout.css", "asset"),
-      artifact(clientDir, "apps/site/otherpages/_layout.css", "asset"),
+      artifact(clientDir, "apps/site/routes/docs/page.js", "entry-point"),
+      artifact(clientDir, "apps/site/routes/_layout.css", "asset"),
+      artifact(clientDir, "apps/site/otherroutes/_layout.css", "asset"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/docs/page.tsx"].file).toBe("apps/site/pages/docs/page.js");
-    expect(manifest["/app/pages/docs/page.tsx"].css).toEqual(["apps/site/pages/_layout.css"]);
+    expect(manifest["/app/routes/docs/page.tsx"].file).toBe("apps/site/routes/docs/page.js");
+    expect(manifest["/app/routes/docs/page.tsx"].css).toEqual(["apps/site/routes/_layout.css"]);
   });
 
   it("omits routes that have no matching build output", () => {
     const clientDir = join(tmpDir, "client");
-    const routes = [{ path: "/ghost", filePath: "/app/pages/ghost.tsx" }];
-    const outputs = [artifact(clientDir, "pages/index-a1b2c3.js", "entry-point")];
+    const routes = [{ path: "/ghost", filePath: "/app/routes/ghost.tsx" }];
+    const outputs = [artifact(clientDir, "routes/index-a1b2c3.js", "entry-point")];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/ghost.tsx"]).toBeUndefined();
+    expect(manifest["/app/routes/ghost.tsx"]).toBeUndefined();
   });
 
   it("writeAssetManifest writes valid JSON that round-trips", () => {
     const manifest: AssetManifest = {
-      "/app/pages/index.tsx": { file: "index-a1b2c3.js", css: [], imports: [] },
+      "/app/routes/index.tsx": { file: "index-a1b2c3.js", css: [], imports: [] },
     };
     const file = writeAssetManifest(manifest, tmpDir);
 

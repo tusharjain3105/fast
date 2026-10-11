@@ -23,7 +23,7 @@ afterEach(() => {
   _routes.length = 0;
 });
 
-// apps/website/pages/_layout.tsx puts the theme's background/color on the
+// apps/website/routes/_layout.tsx puts the theme's background/color on the
 // layout's OUTERMOST element: <div style={rootStyle.value}>. Clicking the
 // theme toggle updates the nav and the links but never that div, so the page
 // keeps the old background. Reproduced here through the real boot path:

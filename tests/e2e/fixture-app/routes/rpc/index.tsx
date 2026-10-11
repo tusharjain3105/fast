@@ -5,8 +5,8 @@ import { greet, roundTrip } from "../../server/riffs.server";
 // PRD-47 — exercises a server function from the browser. The import above is a
 // .server module, so what actually reaches the client is an id and a caller.
 //
-// It sits outside pages/ because the framework refuses to serve a .server file
-// from inside it: everything under pages/ is a route, and the two conventions
+// It sits outside routes/ because the framework refuses to serve a .server file
+// from inside it: everything under routes/ is a route, and the two conventions
 // collide. Colocating a server function beside the page that uses it is the
 // obvious thing to reach for, so this is recorded in the solution note.
 export default function RpcPage() {

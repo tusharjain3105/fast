@@ -26,7 +26,7 @@ Data that depends on the request (the URL's params, the visitor's session) canno
 ## How to use
 
 ```tsx
-// pages/articles/[slug].tsx
+// routes/articles/[slug].tsx
 export async function loader({ params, request }: LoaderArgs<"/articles/[slug]">) {
   return articleForRequest(params.slug, request);
 }
@@ -48,4 +48,4 @@ On a client navigation the router fetches the next page's data (`X-Fast-Loader: 
 
 ## Examples
 
-`apps/starters/blog/pages/articles/[slug]/index.tsx` and `pages/drafts/index.tsx` (session-aware loaders); `tests/e2e/fixture-app/pages/loader/[id].tsx` (params, query, a `Date`, remount on navigation).
+`apps/starters/blog/routes/articles/[slug]/index.tsx` and `routes/drafts/index.tsx` (session-aware loaders); `tests/e2e/fixture-app/routes/loader/[id].tsx` (params, query, a `Date`, remount on navigation).

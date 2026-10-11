@@ -560,7 +560,7 @@ bun fast dev`}</Code>
         </p>
 
         <Code>{`my-app/
-  pages/
+  routes/
     _layout.tsx        # Root layout — wraps every page
     index.tsx          # Home page (/)
     dashboard/
@@ -577,7 +577,7 @@ bun fast dev`}</Code>
 
         <Callout type="info">
           Fast uses file-based routing. Drop a file with a default export into{" "}
-          <InlineCode>pages/</InlineCode>
+          <InlineCode>routes/</InlineCode>
           and a route is automatically registered. Only <InlineCode>index</InlineCode> adds no URL
           segment.
         </Callout>
@@ -1472,7 +1472,7 @@ const status = state<"loading" | "success" | "error">("loading");
           }}
         >
           Fast supports both file-based and config-based routing. File-based routing is the default
-          — drop a file with a default export into <InlineCode>pages/</InlineCode> and it becomes a
+          — drop a file with a default export into <InlineCode>routes/</InlineCode> and it becomes a
           route.
         </p>
 
@@ -1561,7 +1561,7 @@ Fast.url.href.value = "/users/2";`}</Code>
           unmounts. Nested layouts mount per route group.
         </p>
 
-        <Code>{`// pages/_layout.tsx — root layout
+        <Code>{`// routes/_layout.tsx — root layout
 export default function RootLayout({ children }) {
   return (
     <html>
@@ -1574,7 +1574,7 @@ export default function RootLayout({ children }) {
   );
 }
 
-// pages/dashboard/layout.tsx — nested layout
+// routes/dashboard/layout.tsx — nested layout
 export default function DashboardLayout({ children }) {
   return (
     <div class="dashboard">
@@ -1841,7 +1841,7 @@ const ws = channel<ChatEvents>("/chat/room-1", {
 ws.send("message", { text: "Hello", userId: "1" });
 ws.on("message", (msg) => messages.push(msg));
 
-// Server (a socket export in pages/chat/[roomId].tsx)
+// Server (a socket export in routes/chat/[roomId].tsx)
 export const socket = defineSocket({
   open(ws) {
     ws.join(ws.params.roomId);

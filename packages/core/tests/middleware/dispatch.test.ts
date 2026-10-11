@@ -20,7 +20,7 @@ import { renderToString } from "../../src/ssr/render";
 const RESERVED = ["/__studio", "/__fast_hmr", "/__fast/rpc", "/.fast/"];
 
 function entry(prefix: string, middleware: Middleware): MiddlewareEntry {
-  return { prefix, filePath: `pages${prefix}/_middleware.ts`, middleware };
+  return { prefix, filePath: `routes${prefix}/_middleware.ts`, middleware };
 }
 
 /** A miniature of the CLI dispatcher: reserved paths first, then the app. */

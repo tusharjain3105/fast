@@ -25,7 +25,7 @@ function contextFor(href = "http://localhost/admin/users"): MiddlewareContext {
 }
 
 function entry(prefix: string, middleware: Middleware): MiddlewareEntry {
-  return { prefix, filePath: `pages${prefix}/_middleware.ts`, middleware };
+  return { prefix, filePath: `routes${prefix}/_middleware.ts`, middleware };
 }
 
 const handlerOk = async (): Promise<Response> => new Response("handler", { status: 200 });
@@ -119,7 +119,7 @@ describe("runChain() — misuse is loud", () => {
     const response = await runChain(chain, contextFor(), handlerOk);
     const body = await response.text();
     expect(body).not.toContain("_middleware.ts");
-    expect(body).not.toContain("pages/");
+    expect(body).not.toContain("routes/");
   });
 
   it("names the file when a middleware drops the request", async () => {
@@ -130,7 +130,7 @@ describe("runChain() — misuse is loud", () => {
         described = describe;
       },
     });
-    expect(described).toContain("pages/admin/_middleware.ts");
+    expect(described).toContain("routes/admin/_middleware.ts");
   });
 
   it("refuses a second next() call and runs the handler exactly once", async () => {

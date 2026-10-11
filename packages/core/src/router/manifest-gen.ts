@@ -6,7 +6,7 @@
 // filesystem overhead in production.
 //
 // API:
-//   buildManifestFromChunks(routes, chunkFiles, pagesDir) → RouteManifest
+//   buildManifestFromChunks(routes, chunkFiles, routesDir) → RouteManifest
 //   buildManifestSource(manifest)  → TypeScript source string
 //   parseManifestSource(src)       → RouteManifest (for round-trip tests)
 
@@ -26,13 +26,13 @@ export type RouteManifest = Record<string, string>;
 export function buildManifestFromChunks(
   routes: Pick<ScannedRoute, "path" | "filePath">[],
   chunkFiles: string[],
-  _pagesDir: string,
+  _routesDir: string,
 ): RouteManifest {
   const manifest: RouteManifest = {};
 
   for (const route of routes) {
     // Derive the expected chunk base name from the page file.
-    // e.g. /app/pages/about.tsx → "about"
+    // e.g. /app/routes/about.tsx → "about"
     const pageBase = path.basename(route.filePath, path.extname(route.filePath));
 
     // Find the first chunk whose name starts with the page base name.

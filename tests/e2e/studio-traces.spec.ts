@@ -30,7 +30,7 @@ test.describe("dev server traces", () => {
     const trace = await traceFor(request, res.headers()[TRACE_HEADER]);
     expect(trace).toMatchObject({ kind: "page", status: 200, path: "/" });
     expect(trace.attrs.renderMode).toBe("ssr");
-    expect(String(trace.attrs.file)).toContain("pages/index.tsx");
+    expect(String(trace.attrs.file)).toContain("routes/index.tsx");
     expect(Number(trace.attrs.htmlBytes)).toBeGreaterThan(0);
     const kinds = trace.spans.map((s) => s.kind);
     expect(kinds).toContain("load");
@@ -41,7 +41,7 @@ test.describe("dev server traces", () => {
     const res = await request.get("/api/echo?x=1");
     const trace = await traceFor(request, res.headers()[TRACE_HEADER]);
     expect(trace.kind).toBe("api");
-    expect(trace.spans.find((s) => s.kind === "handler")?.name).toBe("GET pages/api/echo/index.ts");
+    expect(trace.spans.find((s) => s.kind === "handler")?.name).toBe("GET routes/api/echo/index.ts");
   });
 
   test("an rpc call records the function, and its SQL without the parameter", async ({

@@ -5,7 +5,7 @@
 ## API
 
 ```tsx
-// pages/_layout.tsx
+// routes/_layout.tsx
 import { Outlet, ProgressBar } from "@fast/core";
 
 export default function RootLayout() {
@@ -25,7 +25,7 @@ export default function RootLayout() {
 | `<ProgressBar />` | A navigation progress indicator driven by `url.pending` |
 | `_renderOutletSSR` | Internal. The server-side counterpart, called by the render pipeline |
 
-Layouts nest by directory. `pages/_layout.tsx` wraps everything; `pages/admin/_layout.tsx` wraps `/admin/*` inside the root layout.
+Layouts nest by directory. `routes/_layout.tsx` wraps everything; `routes/admin/_layout.tsx` wraps `/admin/*` inside the root layout.
 
 ## Why
 
@@ -36,7 +36,7 @@ The ordering detail that matters: layouts render last in the SSR pass, after the
 ## How to use
 
 ```tsx
-// pages/_layout.tsx
+// routes/_layout.tsx
 export default function RootLayout() {
   const theme = state<"light" | "dark">("light");
   return (
@@ -55,7 +55,7 @@ export default function RootLayout() {
 ```
 
 ```tsx
-// pages/admin/_layout.tsx  — nested inside the root layout
+// routes/admin/_layout.tsx  — nested inside the root layout
 export default function AdminLayout() {
   return (
     <div className="admin">

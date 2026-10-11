@@ -23,7 +23,7 @@ describe("renderErrorPage", () => {
 
   it("linkifies file:line:col references in the stack as vscode:// links", () => {
     const err = new Error("with stack");
-    err.stack = "Error: with stack\n    at fn (/Users/x/app/pages/page.tsx:12:5)";
+    err.stack = "Error: with stack\n    at fn (/Users/x/app/routes/page.tsx:12:5)";
     const html = renderErrorPage(err);
     expect(html).toContain('href="vscode://file/');
     expect(html).toContain("page.tsx:12:5");

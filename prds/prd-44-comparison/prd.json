@@ -4,7 +4,7 @@
     "description": "e2e coverage for the shipped compare page sections",
     "steps": [
       "Step 1: Write apps/website/e2e/compare.spec.ts: every section heading renders, the matrix has 15 rows and three framework columns, Side-by-Side has its four rows, Where React Wins has four entries",
-      "Step 2: Fix whatever the spec finds in pages/compare/index.tsx",
+      "Step 2: Fix whatever the spec finds in routes/compare/index.tsx",
       "Step 3: Run the website e2e suite"
     ],
     "passes": false

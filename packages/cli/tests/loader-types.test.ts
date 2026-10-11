@@ -13,7 +13,7 @@ afterAll(() => rmSync(DIR, { recursive: true, force: true }));
 describe("PageProps<typeof loader> - loader data into the page", () => {
   it("types data from the loader and drops a Response branch", () => {
     writeFixture(DIR, {
-      "pages/items/[id].ts": `import type { LoaderArgs, PageProps } from "@fast/core";
+      "routes/items/[id].ts": `import type { LoaderArgs, PageProps } from "@fast/core";
 export async function loader({ params }: LoaderArgs<"/items/[id]">): Promise<{ name: string; count: number } | Response> {
   if (params.id === "old") return Response.redirect("/items/new", 302);
   return { name: params.id, count: 1 };
@@ -25,7 +25,7 @@ export default function Item({ data }: PageProps<typeof loader>): string {
   return name + wrong;
 }
 `,
-      "pages/ctx-url.ts": `import { type Ctx, defineSocket, type LoaderArgs } from "@fast/core";
+      "routes/ctx-url.ts": `import { type Ctx, defineSocket, type LoaderArgs } from "@fast/core";
 export async function loader({ url }: LoaderArgs): Promise<{ path: string }> {
   return { path: url.pathname };
 }
@@ -42,14 +42,14 @@ export default function CtxUrl(): string {
   return "";
 }
 `,
-      "pages/static.ts": `import type { PageProps } from "@fast/core";
+      "routes/static.ts": `import type { PageProps } from "@fast/core";
 export default function Static({ data }: PageProps): string {
   const nothing: undefined = data;
   return String(nothing);
 }
 `,
     });
-    writeRouteMap(DIR, createRouteIndex(join(DIR, "pages")).files());
+    writeRouteMap(DIR, createRouteIndex(join(DIR, "routes")).files());
     const result = typecheck(DIR);
     expect(result.output).toBe("");
     expect(result.exitCode).toBe(0);
@@ -59,7 +59,7 @@ export default function Static({ data }: PageProps): string {
 describe("PageProps<typeof loader> - data is what JSON delivers", () => {
   it("types a Date as a string, drops functions and undefined, and maps nested values", () => {
     writeFixture(DIR, {
-      "pages/wire.ts": `import type { PageProps } from "@fast/core";
+      "routes/wire.ts": `import type { PageProps } from "@fast/core";
 export async function loader(): Promise<{
   when: Date;
   nested: { at: Date; list: Array<Date | undefined> };
@@ -83,7 +83,7 @@ export default function Wire({ data }: PageProps<typeof loader>): string {
   return when + at + String(first) + String(gone) + String(maybe);
 }
 `,
-      "pages/nothing.ts": `import type { PageProps } from "@fast/core";
+      "routes/nothing.ts": `import type { PageProps } from "@fast/core";
 export async function loader(): Promise<{ n: number } | undefined> {
   return undefined;
 }
@@ -95,7 +95,7 @@ export default function Nothing({ data }: PageProps<typeof loader>): string {
 }
 `,
     });
-    writeRouteMap(DIR, createRouteIndex(join(DIR, "pages")).files());
+    writeRouteMap(DIR, createRouteIndex(join(DIR, "routes")).files());
     const result = typecheck(DIR);
     expect(result.output).toBe("");
     expect(result.exitCode).toBe(0);

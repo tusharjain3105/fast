@@ -9,7 +9,7 @@ import {
 } from "../../core/src/router/scanner";
 
 /**
- * One route table, built two ways: from a parse of `pages/` in dev, and from the
+ * One route table, built two ways: from a parse of the routes directory in dev, and from the
  * manifest a build emitted in production. Both produce this shape so the
  * dispatch cannot behave differently in one environment than the other.
  *
@@ -78,9 +78,9 @@ export function tableFromEntries(entries: ScannedRouteEntry[]): RouteTable {
   };
 }
 
-/** Parses a `pages/` directory. Used by `fast build` and tests. */
-export async function fromScan(pagesDir: string): Promise<RouteTable> {
-  return tableFromEntries(await scanRoutes(pagesDir));
+/** Parses a routes directory; `label` is how errors name it. Used by `fast build` and tests. */
+export async function fromScan(routesDir: string, label?: string): Promise<RouteTable> {
+  return tableFromEntries(await scanRoutes(routesDir, label));
 }
 
 export function manifestFor(table: RouteTable, projectRoot: string): RouteManifest {
@@ -212,10 +212,11 @@ export function noteLegacyAliases(
   dir: string,
   seen: Set<string>,
   log: (line: string) => void,
+  label?: string,
 ): void {
   for (const file of files) {
     if (seen.has(file.filePath)) continue;
-    const hint = legacyAliasHint(file, dir);
+    const hint = legacyAliasHint(file, dir, label);
     if (hint === null) continue;
     seen.add(file.filePath);
     log(hint);

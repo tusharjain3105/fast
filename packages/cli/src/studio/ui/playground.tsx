@@ -24,6 +24,7 @@ import {
   ms,
   openTrace,
   postJson,
+  routesDir,
   statusPillTone,
   statusTone,
   type Trace,
@@ -1126,7 +1127,7 @@ function TraceTab(): Node {
         const trace = resultTrace.value;
         if (trace === null) return (<p className="prose">Waiting for the trace…</p>) as Node;
         return [
-          ...waterfall(trace).map(
+          ...waterfall(trace, routesDir).map(
             (r) =>
               (
                 <div className="mini-wf">

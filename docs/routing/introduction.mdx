@@ -1,6 +1,6 @@
 # Routing
 
-Files under `pages/` become routes. What a file exports decides whether it is a page, an API route, or both.
+Files under `routes/` become routes. What a file exports decides whether it is a page, an API route, or both.
 
 ## API
 
@@ -8,15 +8,35 @@ File conventions:
 
 | File | Becomes |
 |---|---|
-| `pages/index.tsx` | `/` |
-| `pages/about.tsx` | `/about` |
-| `pages/blog/index.tsx` | `/blog`, the same as `pages/blog.tsx`. Only `index` adds no URL segment |
-| `pages/riff/[id].tsx` | `/riff/:id` |
-| `pages/docs/[...slug].tsx` | Catch-all. Must be the last segment |
-| `pages/_layout.tsx` | Wraps every route in that directory and below |
-| `pages/api/riffs.ts` | API route at `/api/riffs` |
-| `pages/live.tsx` | A page at `/live`; a `socket` export also upgrades WebSocket connections there |
-| `pages/anything.tsx` | A route at `/anything`, classified by its exports |
+| `routes/index.tsx` | `/` |
+| `routes/about.tsx` | `/about` |
+| `routes/blog/index.tsx` | `/blog`, the same as `routes/blog.tsx`. Only `index` adds no URL segment |
+| `routes/riff/[id].tsx` | `/riff/:id` |
+| `routes/docs/[...slug].tsx` | Catch-all. Must be the last segment |
+| `routes/_layout.tsx` | Wraps every route in that directory and below |
+| `routes/api/riffs.ts` | API route at `/api/riffs` |
+| `routes/live.tsx` | A page at `/live`; a `socket` export also upgrades WebSocket connections there |
+| `routes/anything.tsx` | A route at `/anything`, classified by its exports |
+| `routes/_ui/button.tsx`, `routes/_draft.tsx` | Not a route: a `_` prefix on a file or folder opts it out |
+
+The directory is `routes/` at the app root. To keep routes somewhere else, set `routesDir` in `fast.config.ts`; `fast dev`, `fast build`, `fast start`, Studio and the route map all follow it:
+
+```ts
+// fast.config.ts
+export default { routesDir: "pages" };
+```
+
+An app with `pages/` and no `routes/` (and no `routesDir`) does not start or build. Each command stops with one line naming the fix: `git mv pages routes`, or `routesDir: "pages"`.
+
+Any file or folder whose name starts with `_` is not a route. `_layout.tsx` and `_middleware.ts` have their own meaning; everything else with the prefix is a helper you can keep next to the routes that use it. A URL that starts with `_` still works: give a normally named file a path override.
+
+```ts
+// routes/health.ts serves /_health
+export const path = "/_health";
+export const GET = () => new Response("ok");
+```
+
+Paths starting with `/__` are reserved for Fast's dev tools (`/__studio`, `/__fast_hmr`). Do not route there.
 
 Export conventions, which are what actually decide the route's kind:
 
@@ -42,16 +62,16 @@ type RouteConfig, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
 
 Two things are unusual here, and both were deliberate choices.
 
-**Filenames are free.** In most file-router frameworks the filename is a keyword and the directory carries the URL. That produces a project where forty files share four names and your editor's tab bar is useless. Fast does not require it. Only `index` adds no URL segment. Any other filename, `page` and `route` included, is a segment; `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`. `pages/explore.tsx` is a route at `/explore`, and the file is called what the feature is called.
+**Filenames are free.** In most file-router frameworks the filename is a keyword and the directory carries the URL. That produces a project where forty files share four names and your editor's tab bar is useless. Fast does not require it. Only `index` adds no URL segment. Any other filename, `page` and `route` included, is a segment; `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`. `routes/explore.tsx` is a route at `/explore`, and the file is called what the feature is called.
 
 **Exports classify, not filenames.** Once filenames are free, something else has to say what a file is, and the exports already do. A default export is a page. A `GET` is an API route. Both is both. That removes the page-file and route-file pairing that otherwise forces two files to describe one URL. A `socket` export upgrades WebSocket connections on the same URL.
 
-The scanner enforces the rules that keep this unambiguous. Two files contributing the same export for the same path is a `RouteTableError` at build time rather than a last-writer-wins surprise. A `.server.ts` file under `pages/` is also an error, because a server-only module cannot be a route.
+The scanner enforces the rules that keep this unambiguous. Two files contributing the same export for the same path is a `RouteTableError` at build time rather than a last-writer-wins surprise. A `.server.ts` file under `routes/` is also an error, because a server-only module cannot be a route.
 
 ## How to use
 
 ```
-pages/
+routes/
   _layout.tsx           wraps everything
   index.tsx             /
   explore.tsx           /explore
@@ -87,7 +107,7 @@ export async function GET({ params }: RouteHandlerContext) {
 
 | | Fast | Next.js (App Router) | Astro | TanStack Start |
 |---|---|---|---|---|
-| Route source | `pages/` directory | `app/` directory | `src/pages/` | `routes/` directory |
+| Route source | `routes/` directory | `app/` directory | `src/pages/` | `routes/` directory |
 | Filename | Free, only `index` adds no segment | Fixed: `page.tsx`, `route.ts`, `layout.tsx` | Free: `about.astro` is `/about` | Free, encoded in the name: `posts.$postId.tsx` |
 | Page vs API | Decided by exports | Decided by filename (`page` vs `route`) | Decided by file type (`.astro` vs `.ts`) | Decided by directory and exports |
 | Both from one file | Yes | No | No | No |
@@ -106,7 +126,7 @@ Next's fixed filenames are the thing export-based routing was built to avoid, th
 A page and its API in one file, which is the case the design exists for:
 
 ```tsx
-// pages/hashtags.tsx
+// routes/hashtags.tsx
 export const title = "Hashtags";
 
 export default function HashtagsPage() {
@@ -124,15 +144,15 @@ A browser navigating to `/hashtags` gets the page. `fetch("/hashtags")` from tha
 Nested dynamic routes:
 
 ```
-pages/u/[handle].tsx          /u/:handle
-pages/u/[handle]/riffs.tsx    /u/:handle/riffs
-pages/riff/[id].tsx           /riff/:id
+routes/u/[handle].tsx          /u/:handle
+routes/u/[handle]/riffs.tsx    /u/:handle/riffs
+routes/riff/[id].tsx           /riff/:id
 ```
 
 A catch-all for docs:
 
 ```tsx
-// pages/docs/[...slug].tsx
+// routes/docs/[...slug].tsx
 export default function DocsPage() {
   const path = url.params.slug;   // "getting-started/installation"
   ...

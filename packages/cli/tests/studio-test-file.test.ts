@@ -53,6 +53,15 @@ describe("generateTest() — the source", () => {
     expect(block).toContain('{ cookie: "user=ada", rollback: db }');
   });
 
+  it("points the tester at the routes directory only when routesDir moves it", () => {
+    expect(generateTest(call()).header).toContain(
+      'createRpcTester({ root: join(import.meta.dir, "..") });',
+    );
+    expect(generateTest(call(), "pages").header).toContain(
+      'createRpcTester({ root: join(import.meta.dir, ".."), routesDir: "pages" });',
+    );
+  });
+
   it("matches a primitive value exactly", () => {
     expect(generateTest(call({ value: 3 })).block).toContain("expect(res.value).toEqual(3);");
   });

@@ -14,7 +14,7 @@
     "description": "Root layout behaviour is covered by e2e: active nav, mobile menu, theme toggle",
     "steps": [
       "Step 1: Write apps/website/e2e/layout.spec.ts: active link per route (/ exact, others by prefix), hamburger opens and closes at 375px and closes on link tap, theme toggle flips the layout background",
-      "Step 2: Fix whatever the specs find in pages/_layout.tsx",
+      "Step 2: Fix whatever the specs find in routes/_layout.tsx",
       "Step 3: Run the website e2e suite"
     ],
     "passes": false
@@ -31,9 +31,9 @@
   },
   {
     "category": "functional",
-    "description": "Export search state from pages/_ui/search.ts for PRD-42",
+    "description": "Export search state from routes/_ui/search.ts for PRD-42",
     "steps": [
-      "Step 1: Write apps/website/tests/search.test.ts for pages/_ui/search.ts: registerSearchItems adds entries, filtering matches title, section and keywords, repeated registration does not duplicate",
+      "Step 1: Write apps/website/tests/search.test.ts for routes/_ui/search.ts: registerSearchItems adds entries, filtering matches title, section and keywords, repeated registration does not duplicate",
       "Step 2: Move open, query, selected and the item list out of RootLayout into the module-level store; register the current page, primitive and example entries from it",
       "Step 3: Point the layout at the store and run the website e2e suite"
     ],

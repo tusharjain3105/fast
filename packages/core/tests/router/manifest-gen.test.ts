@@ -79,8 +79,8 @@ describe("buildManifestFromChunks() — chunk discovery", () => {
     // Import here so we don't shadow the other describes
     const { buildManifestFromChunks } = await import("../../src/router/manifest-gen");
     const scannedRoutes = [
-      { path: "/", filePath: "/app/pages/index.tsx" },
-      { path: "/about", filePath: "/app/pages/about.tsx" },
+      { path: "/", filePath: "/app/routes/index.tsx" },
+      { path: "/about", filePath: "/app/routes/about.tsx" },
     ];
     // Simulate chunk files produced by Bun's --splitting
     const chunkFiles = ["index.js", "about.js", "chunk-runtime.js"];
@@ -88,7 +88,7 @@ describe("buildManifestFromChunks() — chunk discovery", () => {
     const manifest = buildManifestFromChunks(
       scannedRoutes as Parameters<typeof buildManifestFromChunks>[0],
       chunkFiles,
-      "/app/pages",
+      "/app/routes",
     );
 
     expect(manifest["/"]).toBe("index.js");
@@ -99,7 +99,7 @@ describe("buildManifestFromChunks() — chunk discovery", () => {
 
   it("returns an empty manifest when no routes match any chunk", async () => {
     const { buildManifestFromChunks } = await import("../../src/router/manifest-gen");
-    const manifest = buildManifestFromChunks([], ["runtime.js"], "/app/pages");
+    const manifest = buildManifestFromChunks([], ["runtime.js"], "/app/routes");
     expect(Object.keys(manifest)).toHaveLength(0);
   });
 });

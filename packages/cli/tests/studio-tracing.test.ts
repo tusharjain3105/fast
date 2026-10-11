@@ -37,7 +37,7 @@ describe("isTracedRequest() — app requests only", () => {
   });
 
   it("skips files with an extension, which are modules and assets", () => {
-    for (const path of ["/pages/page.tsx", "/favicon.ico", "/styles/app.css"]) {
+    for (const path of ["/routes/page.tsx", "/favicon.ico", "/styles/app.css"]) {
       expect(isTracedRequest(req(path), SKIP)).toBe(false);
     }
   });

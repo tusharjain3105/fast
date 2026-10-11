@@ -174,7 +174,7 @@ describe("fast build — output layout", () => {
     // and a built app served no client code.
     buildFrom(REPO);
     expect(existsSync(ENTRY)).toBe(true);
-    expect(existsSync(join(DIST, "client", "pages", "index.js"))).toBe(true);
+    expect(existsSync(join(DIST, "client", "routes", "index.js"))).toBe(true);
   }, 120_000);
 
   it("builds from a directory outside the app, with the app's own tsconfig", () => {

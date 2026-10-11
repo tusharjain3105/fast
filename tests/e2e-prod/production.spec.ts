@@ -13,7 +13,7 @@ import { expect, test } from "@playwright/test";
  * on a demo app.
  */
 
-test.describe("pages", () => {
+test.describe("routes", () => {
   test("renders server-side", async ({ request }) => {
     const res = await request.get("/user/7");
     expect(res.status()).toBe(200);
@@ -132,7 +132,7 @@ test.describe("websockets", () => {
 test.describe("the manifest", () => {
   test("carries the API routes, not just pages", async ({ request }) => {
     // The root cause of every 404 above: the manifest was built from scanPages,
-    // which matches .tsx, and every handler under pages/api is .ts.
+    // which matches .tsx, and every handler under routes/api is .ts.
     for (const path of ["/api/echo", "/tags"]) {
       const res = await request.get(path, { headers: { Accept: "application/json" } });
       expect(res.status(), `${path} should be served`).toBe(200);

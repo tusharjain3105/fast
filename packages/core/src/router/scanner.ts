@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 
 import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
@@ -55,7 +55,7 @@ function isRouteFile(file: string): boolean {
 
 /**
  * `*.server.ts` marks a module the client build replaces with a stub. Under
- * `pages/` a file is a route, so a file that claims to be both has no coherent
+ * the routes directory a file is a route, so a file that claims to be both has no coherent
  * meaning: it would be served as a URL and stubbed in the bundle at once.
  */
 function isServerModuleName(file: string): boolean {
@@ -70,7 +70,7 @@ export class RouteTableError extends Error {
   }
 }
 
-/** Exports that make a file under pages/ a route. A file with none of them is a helper. */
+/** Exports that make a file under the routes directory a route. A file with none of them is a helper. */
 const ROUTE_EXPORT_NAMES = new Set<string>(["default", "loader", "socket", ...HTTP_METHODS]);
 
 export interface RouteFileInfo {
@@ -256,7 +256,11 @@ function shapeOf(routePath: string): string {
  * Parses every route file under `dir` once, then keeps the result current one
  * changed path at a time. Nothing here imports a route module.
  */
-export function createRouteIndex(dir: string): RouteIndex {
+/**
+ * `label` is how messages name the directory: the app-relative routesDir
+ * ("src/routes"), defaulting to the directory's own name.
+ */
+export function createRouteIndex(dir: string, label: string = basename(dir)): RouteIndex {
   const byFile = new Map<string, RouteFileInfo>();
   // Kept per file so fixing the file clears its error, and one broken file
   // fails the whole table rather than silently dropping its route.
@@ -269,8 +273,8 @@ export function createRouteIndex(dir: string): RouteIndex {
       broken.set(
         filePath,
         new RouteTableError(
-          `${filePath} is under pages/, so it is a route, but its .server. suffix marks it as ` +
-            `a server-only module that the client build stubs. Move it out of pages/, or drop the suffix.`,
+          `${filePath} is under ${label}/, so it is a route, but its .server. suffix marks it as ` +
+            `a server-only module that the client build stubs. Move it out of ${label}/, or drop the suffix.`,
         ),
       );
       return;
@@ -423,14 +427,18 @@ export function createRouteIndex(dir: string): RouteIndex {
 }
 
 /** The route table for `dir`, built by parsing. Async for its existing callers. */
-export async function scanRoutes(dir: string): Promise<ScannedRouteEntry[]> {
-  return createRouteIndex(dir).entries();
+export async function scanRoutes(dir: string, label?: string): Promise<ScannedRouteEntry[]> {
+  return createRouteIndex(dir, label).entries();
 }
 
 const LEGACY_ALIASES = new Set(["page", "route"]);
 
 /** For a file still named page or route: the URL it now serves and the rename that restores the old one. */
-export function legacyAliasHint(info: RouteFileInfo, dir: string): string | null {
+export function legacyAliasHint(
+  info: RouteFileInfo,
+  dir: string,
+  label: string = basename(dir),
+): string | null {
   if (info.exports.names.includes("path")) return null;
   const rel = relative(dir, info.filePath).split(sep).join("/");
   const name = rel.slice(rel.lastIndexOf("/") + 1);
@@ -439,7 +447,7 @@ export function legacyAliasHint(info: RouteFileInfo, dir: string): string | null
   const parent = info.routePath.slice(0, info.routePath.length - stem.length - 1) || "/";
   const extension = name.slice(stem.length);
   return (
-    `[routes] pages/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
+    `[routes] ${label}/${rel} now serves ${info.routePath}: page and route are ordinary names ` +
     `since PRD-74. Rename it to index${extension} to serve ${parent}.`
   );
 }

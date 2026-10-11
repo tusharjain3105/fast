@@ -2,8 +2,8 @@
 // dynamic imports so Bun's bundler can split each route into a separate chunk.
 //
 // Usage at build time:
-//   const routes = scanPages("./pages");
-//   const src = generateRouteConfig(routes, "./pages");
+//   const routes = scanPages("./routes");
+//   const src = generateRouteConfig(routes, "./routes");
 //   await Bun.write("./src/routes.generated.ts", src);
 //
 // The generated file uses lazy() for each route page, enabling Bun's
@@ -17,7 +17,7 @@ import type { ScannedRoute } from "./scanner";
 // TypeScript source string where each page is a dynamic import wrapped in
 // lazy(). The `outputRelativeTo` parameter controls how relative import
 // paths are computed (pass the directory that will contain the generated
-// file so paths like "./pages/about.tsx" are correct from that location).
+// file so paths like "./routes/about.tsx" are correct from that location).
 export function generateRouteConfig(routes: ScannedRoute[], outputRelativeTo: string): string {
   if (routes.length === 0) {
     return [`import { registerRoutes } from "@fast/core";`, ``, `registerRoutes([]);`, ``].join(

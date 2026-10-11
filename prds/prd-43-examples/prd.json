@@ -15,7 +15,7 @@
     "description": "Shared CodeBlock with SSR syntax highlighting, used by every example",
     "steps": [
       "Step 1: Write apps/website/tests/code-block.test.ts: SSR output wraps keywords, strings and comments in token elements, and an e2e check that an example's source panel has highlighted tokens in the server HTML",
-      "Step 2: Build pages/_ui/CodeBlock.tsx with the highlighter chosen in the open question",
+      "Step 2: Build routes/_ui/CodeBlock.tsx with the highlighter chosen in the open question",
       "Step 3: Replace the inline <pre> panels in all eight examples with CodeBlock",
       "Step 4: Run the website unit tests and e2e suite"
     ],

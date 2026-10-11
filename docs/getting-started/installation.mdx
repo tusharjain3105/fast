@@ -42,11 +42,11 @@ This generates a minimal, ready-to-run project:
 my-app/
   package.json
   tsconfig.json
-  pages/
+  routes/
     index.tsx       → your home route ("/")
 ```
 
-Fast is **file-based**: every file under `pages/` with a default export becomes a route. Only `index` adds no URL segment. The generated
+Fast is **file-based**: every file under `routes/` with a default export becomes a route. Only `index` adds no URL segment. The generated
 `tsconfig.json` is already wired to Fast's JSX runtime:
 
 ```json

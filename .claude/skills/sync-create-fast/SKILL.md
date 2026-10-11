@@ -80,6 +80,6 @@ before working around it again.
 - A page hydrates in the browser, so it must not render from `Fast.server`
   (session, cookies): the value flips to the client fallback. Keep server state
   in route handlers, middleware and `rpc()` functions.
-- A `.server.ts` file cannot live under `pages/`; server functions go in `server/`.
+- A `.server.ts` file cannot live under `routes/`; server functions go in `server/`.
 - TypeScript 6+ defaults `types` to `[]`, so the template tsconfig names `bun`
   explicitly.

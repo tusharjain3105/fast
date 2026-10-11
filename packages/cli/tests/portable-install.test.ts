@@ -54,7 +54,7 @@ describe("portable install — tarballs outside the monorepo", () => {
         recursive: true,
       });
     }
-    const layout = join(appDir, "pages", "_layout.tsx");
+    const layout = join(appDir, "routes", "_layout.tsx");
     writeFileSync(layout, readFileSync(layout, "utf8").replace(/^ *\{\/\* fast:nav \*\/\}\n/m, ""));
     const manifest = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;

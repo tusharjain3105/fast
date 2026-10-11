@@ -1,5 +1,5 @@
 // One file, one URL: a browser visit renders the page, and the form posts back
-// to the same URL, where POST sets the cookie pages/admin/_middleware.ts checks.
+// to the same URL, where POST sets the cookie routes/admin/_middleware.ts checks.
 export function POST(): Response {
   return new Response(null, {
     status: 303,

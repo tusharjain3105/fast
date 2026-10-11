@@ -125,7 +125,7 @@ async function submit() {
 Reading dynamic params in a page:
 
 ```tsx
-// pages/riff/[id].tsx
+// routes/riff/[id].tsx
 const riff = query(() => fetch(`/api/riffs/${url.params.id}`).then((r) => r.json()), {
   key: "riff",
 });

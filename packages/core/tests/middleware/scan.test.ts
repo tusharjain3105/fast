@@ -91,7 +91,7 @@ describe("scanMiddleware() — failing closed", () => {
 });
 
 // ---------------------------------------------------------------------------
-// A built server has no pages/ to walk
+// A built server has no routes/ to walk
 // ---------------------------------------------------------------------------
 
 describe("findMiddlewareFiles() - locating without importing", () => {
@@ -105,7 +105,7 @@ describe("loadMiddlewareEntries() - the manifest refuses what the scan refuses",
   it("raises a MiddlewareError naming the file when a load throws", async () => {
     const sources = [
       {
-        filePath: "pages/admin/_middleware.ts",
+        filePath: "routes/admin/_middleware.ts",
         prefix: "/admin",
         load: () => {
           throw new Error("boom");
@@ -114,18 +114,18 @@ describe("loadMiddlewareEntries() - the manifest refuses what the scan refuses",
     ];
     const error = await loadMiddlewareEntries(sources).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(MiddlewareError);
-    expect((error as Error).message).toContain("pages/admin/_middleware.ts");
+    expect((error as Error).message).toContain("routes/admin/_middleware.ts");
   });
 
   it("raises for a module whose default export is not a function", async () => {
-    const sources = [{ filePath: "pages/_middleware.ts", prefix: "", load: () => ({ x: 1 }) }];
+    const sources = [{ filePath: "routes/_middleware.ts", prefix: "", load: () => ({ x: 1 }) }];
     await expect(loadMiddlewareEntries(sources)).rejects.toBeInstanceOf(MiddlewareError);
   });
 
   it("accepts a module object handed over by a static import", async () => {
     const middleware = (): Response => new Response("ok");
     const sources = [
-      { filePath: "pages/_middleware.ts", prefix: "", load: () => ({ default: middleware }) },
+      { filePath: "routes/_middleware.ts", prefix: "", load: () => ({ default: middleware }) },
     ];
     const entries = await loadMiddlewareEntries(sources);
     expect(entries[0]?.middleware).toBe(middleware);

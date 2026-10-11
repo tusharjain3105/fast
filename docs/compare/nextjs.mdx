@@ -36,7 +36,7 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 | Component executions | Once per mount | Once per state change |
 | Server/client split | `.server.ts` filename | `"use client"` / `"use server"` directives |
 | Server functions | `rpc()` in a `.server.ts`, one endpoint, allowlisted | Server Actions, stable |
-| Routing | `pages/`, filename free, exports classify | `app/`, fixed filenames |
+| Routing | `routes/`, filename free, exports classify | `app/`, fixed filenames |
 | Page and API at one URL | Yes | No |
 | Layouts | `_layout.tsx` with `<Outlet />` | `layout.tsx` with `{children}` |
 | Middleware | `_middleware.ts`, by directory, covering pages, handlers and `rpc()` | `middleware.ts` |

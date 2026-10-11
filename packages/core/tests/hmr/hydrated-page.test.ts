@@ -39,7 +39,7 @@ function tag(fn: (props: Record<string, unknown>) => Node, id: string, sig: stri
   return c;
 }
 
-const PAGE_ID = "pages/page.tsx#Page";
+const PAGE_ID = "routes/page.tsx#Page";
 
 /** A page with one state(), the shape the scaffolder generates. */
 function page(label: string): Comp {

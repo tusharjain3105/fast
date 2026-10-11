@@ -39,6 +39,7 @@ export const VIEWS: { id: View; label: string }[] = [
 
 const root = typeof document !== "undefined" ? document.getElementById("studio-root") : null;
 export const mountPath = root?.getAttribute("data-mount-path") ?? "/__studio";
+export const routesDir = root?.getAttribute("data-routes-dir") ?? "routes";
 
 // ---------------------------------------------------------------------------
 // View routing: the hash, so a reload and the back button keep the view.
