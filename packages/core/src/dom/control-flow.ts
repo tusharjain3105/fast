@@ -288,9 +288,19 @@ function nodeKeyString(raw: unknown, fallbackIndex: number): string {
 const ROW_PREFIX = "r:";
 
 function rowBoundaryHtml(counters: IdCounters, key: string | null): string {
-  // encodeURIComponent leaves "-" alone, and "--" may not appear in a comment.
-  const encoded = key === null ? "" : `:${encodeURIComponent(key).replace(/-/g, "%2D")}`;
-  return `<!--${ROW_PREFIX}${counters.join(".")}${encoded}-->`;
+  return `<!--${ROW_PREFIX}${counters.join(".")}${encodeRowKey(key)}-->`;
+}
+
+function encodeRowKey(key: string | null): string {
+  if (key === null) return "";
+  try {
+    // encodeURIComponent leaves "-" alone, and "--" may not appear in a comment.
+    return `:${encodeURIComponent(key).replace(/-/g, "%2D")}`;
+  } catch {
+    // A lone surrogate (a title cut mid-emoji) cannot be encoded. Without a key
+    // the row is adopted by position, which beats failing the whole render.
+    return "";
+  }
 }
 
 function parseRowBoundary(value: string): Omit<ServerRow, "boundary"> | null {

@@ -355,6 +355,17 @@ describe("For() — hydration adoption", () => {
     expect(texts("detail")).toEqual(["A detail", "B detail", "C detail"]);
   });
 
+  it("a key with a lone surrogate — the row renders, its boundary carries no key", async () => {
+    const kind = ROW_KINDS[0] as RowKind;
+    const broken = { slug: "cut\uD800", title: "CUT" };
+    _setSSR(true);
+    const html = await renderToString(() => Page(state([broken, draft("b")]), kind, []));
+    _setSSR(false);
+    expect(html).toContain("CUT");
+    expect(html).toMatch(/<!--r:\d+\.\d+\.\d+-->/);
+    expect(html).toContain(":b-->");
+  });
+
   it("a region detached before the microtask gets no client-only rows", async () => {
     const kind = ROW_KINDS[0] as RowKind;
     _setSSR(true);
