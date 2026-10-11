@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import {
+  fireMountLifecycles,
   LIFECYCLE_EVENTS,
   type LifecycleType,
   registerEvent,
@@ -354,6 +355,9 @@ export function hydrateApp(Page: FastComponent): void {
   // Cleanup registries.
   _resetSSRRegistry();
   _resetEventRegistry();
+
+  // Last, so every handler sees its subtree's events and reactive props attached.
+  fireMountLifecycles(root);
 }
 
 /**
@@ -364,11 +368,15 @@ export function hydrateApp(Page: FastComponent): void {
  * mode with registries reset, and binds events/reactive text to `container`.
  * `container` is scoped so the partial's deterministic ids do not collide with
  * the rest of the already-hydrated document.
+ *
+ * `insert` puts a detached `container` into the document; onMount handlers fire
+ * after it returns, so they see a connected, fully bound tree.
  */
 export function _hydrateInto(
   container: ParentNode,
   factory: () => void,
   state: Record<string, unknown>,
+  insert?: () => void,
 ): void {
   _setHydrationData(state);
 
@@ -390,4 +398,9 @@ export function _hydrateInto(
 
   _resetSSRRegistry();
   _resetEventRegistry();
+
+  // Captured before `insert` runs: inserting a DocumentFragment empties it.
+  const mountRoots = container instanceof Element ? [container] : Array.from(container.children);
+  insert?.();
+  for (const el of mountRoots) fireMountLifecycles(el);
 }
