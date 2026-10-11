@@ -7,6 +7,6 @@
       "Step 2: Register the SSR compiler plugin in production before the manifest import",
       "Step 3: Run every e2e config and verify:scaffold"
     ],
-    "passes": false
+    "passes": true
   }
 ]
