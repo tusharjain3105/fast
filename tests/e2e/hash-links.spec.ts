@@ -85,7 +85,39 @@ test.describe("hash links", () => {
     });
   }
 
-  test("scrolling while a page loads keeps the user's position when it arrives", async ({ page }) => {
+  // Mid-fetch the address bar already shows /hash/server#second over the old page,
+  // which has its own #second. The second click must not be left to the browser.
+  test("double-clicking a hash link to a loading page scrolls only the new page", async ({
+    page,
+  }) => {
+    await openHydrated(page, "/hash");
+    await page.evaluate(() => window.scrollTo(0, 400));
+
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/hash/server", async (route) => {
+      if (route.request().headers()["x-fast-nav"] === "1") await released;
+      await route.continue();
+    });
+
+    const link = page.getByTestId("hash-link-server");
+    await link.dispatchEvent("click");
+    await expect(page).toHaveURL(/\/hash\/server#second$/);
+    await link.dispatchEvent("click");
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("hash-page")).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(400);
+
+    release();
+    const target = page.getByTestId("hash-server-target");
+    await expect(target).toBeVisible();
+    await expectInViewport(page, target);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(2000);
+  });
+
+  test("scrolling while a page loads keeps the user's position when it arrives", async ({
+    page,
+  }) => {
     await openHydrated(page, "/hash");
 
     let release: () => void = () => {};

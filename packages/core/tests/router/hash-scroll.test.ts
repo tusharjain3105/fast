@@ -300,12 +300,26 @@ describe("navigate() — hash scroll on a client route", () => {
 // ---------------------------------------------------------------------------
 describe("navigate() — hash scroll on fetched pages", () => {
   const originalFetch = globalThis.fetch;
-  // Outlets left by earlier tests stay subscribed, so every pending fetch is answered.
-  let responders: ((body: unknown) => void)[] = [];
-  function respond(body: unknown): void {
-    for (const answer of responders) answer(body);
-    responders = [];
+  // Outlets left by earlier tests stay subscribed, so every pending fetch for a
+  // path is answered, not just the latest.
+  interface Pending {
+    path: string;
+    resolve: (response: Response) => void;
+    reject: (error: Error) => void;
   }
+  let pending: Pending[] = [];
+  function settle(path: string | null, answer: (entry: Pending) => void): void {
+    for (const entry of pending) if (path === null || entry.path === path) answer(entry);
+    pending = pending.filter((entry) => path !== null && entry.path !== path);
+  }
+  function respond(body: unknown, path: string | null = null): void {
+    settle(path, (entry) => entry.resolve(Response.json(body)));
+  }
+  function fail(path: string | null = null): void {
+    settle(path, (entry) => entry.reject(new Error("offline")));
+  }
+  const PARTIAL = { html: '<div class="page-new"><h2 id="shared"></h2></div>', state: {} };
+  let releaseGuard: () => void = () => {};
   let container: HTMLDivElement;
   let scroll: ScrollLog;
 
@@ -315,15 +329,28 @@ describe("navigate() — hash scroll on fetched pages", () => {
     _resetBootState();
     _resetBootLoaderData();
     _setHardNavigate(() => {});
-    responders = [];
-    globalThis.fetch = (() =>
-      new Promise<Response>((resolve) => {
-        responders.push((body) => resolve(Response.json(body)));
+    pending = [];
+    globalThis.fetch = ((input: string | URL | Request) =>
+      new Promise<Response>((resolve, reject) => {
+        pending.push({
+          path: new URL(String(input), "http://localhost").pathname,
+          resolve,
+          reject,
+        });
       })) as unknown as typeof fetch;
     registerRoutes([
       { path: "/", page: OldPage },
       { path: "/server", page: NewPage, serverNav: true },
       { path: "/loaded", page: NewPage, loader: true },
+      { path: "/client", page: pageWith("page-client", "other") },
+      {
+        path: "/guarded",
+        page: NewPage,
+        guard: () =>
+          new Promise<undefined>((resolve) => {
+            releaseGuard = () => resolve(undefined);
+          }),
+      },
     ]);
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -348,7 +375,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(scroll.intoView).toEqual([]);
     expect(scroll.toTop).toBe(0);
 
-    respond({ html: '<div class="page-new"><h2 id="shared"></h2></div>', state: {} });
+    respond(PARTIAL);
     await wait(30);
     expect(container.querySelector(".page-new")).not.toBeNull();
     expect(scroll.intoView).toEqual(["page-new#shared"]);
@@ -381,11 +408,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
       navigate(`${route}#shared`);
       await flush();
       window.dispatchEvent(new Event(type));
-      respond(
-        route === "/loaded"
-          ? { data: {} }
-          : { html: '<div class="page-new"><h2 id="shared"></h2></div>', state: {} },
-      );
+      respond(route === "/loaded" ? { data: {} } : PARTIAL);
       await wait(30);
       expect(container.querySelector(".page-new")).not.toBeNull();
       expect(scroll.intoView).toEqual([]);
@@ -400,5 +423,152 @@ describe("navigate() — hash scroll on fetched pages", () => {
     respond({ data: {} });
     await wait(30);
     expect(scroll.intoView).toEqual(["page-new#shared"]);
+  });
+
+  it("input while an async route guard runs — cancels the scroll", async () => {
+    navigate("/guarded#shared");
+    await flush();
+    window.dispatchEvent(new Event("wheel"));
+    releaseGuard();
+    await flush();
+    expect(container.querySelector(".page-new")).not.toBeNull();
+    expect(scroll.intoView).toEqual([]);
+  });
+
+  it("a failed server-nav fetch — the client fallback page gets the scroll", async () => {
+    navigate("/server#shared");
+    await flush();
+    fail();
+    await wait(30);
+    expect(container.querySelector(".page-new")).not.toBeNull();
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
+  });
+
+  it("a fetched page overtaken by a client page — only the client page scrolls", async () => {
+    navigate("/loaded#shared");
+    await flush();
+    navigate("/client#other");
+    await flush();
+    expect(scroll.intoView).toEqual(["page-client#other"]);
+    respond({ data: {} }, "/loaded");
+    await wait(30);
+    expect(container.querySelector(".page-client")).not.toBeNull();
+    expect(scroll.intoView).toEqual(["page-client#other"]);
+  });
+
+  it("two overlapping fetched pages — the stale answer neither renders nor scrolls", async () => {
+    navigate("/loaded#shared");
+    await flush();
+    navigate("/server#shared");
+    await flush();
+    respond({ data: {} }, "/loaded");
+    await wait(30);
+    expect(container.querySelector(".page-old")).not.toBeNull();
+    expect(scroll.intoView).toEqual([]);
+    respond(PARTIAL, "/server");
+    await wait(30);
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
+  });
+
+  // Mid-fetch the address bar already shows the new URL over the old page, so a
+  // second click on the same link must not be left to the browser.
+  it("a click on the loading page's own hash link mid-fetch — intercepted", async () => {
+    navigate("/loaded#shared");
+    await flush();
+    const anchor = document.createElement("a");
+    anchor.setAttribute("href", "/loaded#shared");
+    document.body.appendChild(anchor);
+    initRouter();
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    anchor.dispatchEvent(event);
+    anchor.remove();
+    expect(event.defaultPrevented).toBe(true);
+
+    await flush();
+    expect(scroll.intoView).toEqual([]);
+    respond({ data: {} });
+    await wait(30);
+    expect(scroll.intoView).toEqual(["page-new#shared"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// FR2: nested layouts, and apps that render without an Outlet
+// ---------------------------------------------------------------------------
+describe("navigate() — hash scroll under a nested layout", () => {
+  let container: HTMLDivElement;
+  let scroll: ScrollLog;
+
+  function Shell({ children }: { children?: Node }): Node {
+    const el = document.createElement("div");
+    el.className = "shell";
+    if (children) el.appendChild(children);
+    return el;
+  }
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter("http://localhost/");
+    registerRoutes([
+      { path: "/", page: OldPage },
+      { path: "/a", layouts: [Shell], page: pageWith("page-a", "shared") },
+      { path: "/b", layouts: [Shell], page: pageWith("page-b", "shared") },
+    ]);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    container.appendChild(Outlet({}));
+    scroll = watchScroll();
+  });
+  afterEach(() => {
+    scroll.restore();
+    _cancelHashScroll();
+    container.remove();
+    _setSSR(true);
+  });
+
+  it("into a layout from outside it — scrolls to the page inside the new layout", async () => {
+    navigate("/a#shared");
+    await flush();
+    expect(container.querySelector(".shell .page-a")).not.toBeNull();
+    expect(scroll.intoView).toEqual(["page-a#shared"]);
+  });
+
+  it("between pages of one layout — scrolls to the new page's target", async () => {
+    navigate("/a");
+    await flush();
+    navigate("/b#shared");
+    await flush();
+    expect(container.querySelector(".shell .page-b")).not.toBeNull();
+    expect(scroll.intoView).toEqual(["page-b#shared"]);
+  });
+});
+
+describe("navigate() — hash scroll without an Outlet", () => {
+  let scroll: ScrollLog;
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter("http://localhost/");
+    scroll = watchScroll();
+  });
+  afterEach(() => {
+    scroll.restore();
+    _cancelHashScroll();
+    document.body.innerHTML = "";
+    _setSSR(true);
+  });
+
+  it("scrolls to the target once the href is written", async () => {
+    const page = pageWith("page-solo", "solo")();
+    document.body.appendChild(page);
+    navigate("/anywhere#solo");
+    await flush();
+    expect(scroll.intoView).toEqual(["page-solo#solo"]);
+  });
+
+  it("a missing target — scrolls to the top", async () => {
+    navigate("/anywhere#missing");
+    await flush();
+    expect(scroll.toTop).toBe(1);
   });
 });

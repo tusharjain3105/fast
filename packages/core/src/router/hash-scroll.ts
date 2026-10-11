@@ -10,25 +10,48 @@ const LATE_TARGET_WAIT_MS = 5000;
 const USER_SCROLL_EVENTS = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
 
 let pendingId: string | null = null;
+// Set once the navigation writes its href. Before that, a page that settles is
+// still an earlier navigation's, so it must not take this scroll.
+let armed = false;
 // The absolute URL the navigation pushed, so its own hashchange is not taken for the user's.
 let navigatedHref: string | null = null;
 let stopWaiting: (() => void) | null = null;
 
-// Start anchors of every Outlet. Only the router's own navigate() asks, to know
-// whether a page will report in at all.
+// Start anchors of every Outlet, and of those whose page is still on its way
+// (a server-nav partial or loader data in flight).
 const outletAnchors = new Set<Node>();
+const loadingAnchors = new Set<Node>();
 
 export function _registerOutletAnchor(anchor: Node): void {
   outletAnchors.add(anchor);
 }
 
-function hasLiveOutlet(): boolean {
-  for (const anchor of outletAnchors) {
-    if (anchor.isConnected) return true;
+export function _setPageLoading(anchor: Node, loading: boolean): void {
+  if (loading) loadingAnchors.add(anchor);
+  else loadingAnchors.delete(anchor);
+}
+
+/** Whether any anchor in `anchors` is on the page; prunes the ones that have left it. */
+function anyConnected(anchors: Set<Node>): boolean {
+  let connected = false;
+  for (const anchor of anchors) {
+    if (anchor.isConnected) connected = true;
     // A fragment root is an Outlet built but not inserted yet; anything else has left the page.
-    if (!(anchor.getRootNode() instanceof DocumentFragment)) outletAnchors.delete(anchor);
+    else if (!(anchor.getRootNode() instanceof DocumentFragment)) anchors.delete(anchor);
   }
-  return false;
+  return connected;
+}
+
+function hasLiveOutlet(): boolean {
+  return anyConnected(outletAnchors);
+}
+
+/**
+ * True while a page is loading. The address bar then shows the new URL over the
+ * old page, so the click handler must not treat its hash links as same-page ones.
+ */
+export function _isPageLoading(): boolean {
+  return anyConnected(loadingAnchors);
 }
 
 function hashTargetId(href: string): string {
@@ -60,6 +83,7 @@ function scrollToId(id: string): boolean {
  */
 export function _cancelHashScroll(): void {
   pendingId = null;
+  armed = false;
   navigatedHref = null;
   stopWaiting?.();
   stopWaiting = null;
@@ -93,9 +117,9 @@ export function _hashChanged(): void {
 }
 
 /**
- * Called by navigate() just before it writes the new href. The scroll runs when
+ * Called at the start of navigate(), before any route guard runs: from here on, a
+ * user who scrolls has taken over. The scroll runs once the navigation arms it and
  * the Outlet reports the page settled, or straight away in an app with no Outlet.
- * From here on, a user who scrolls has taken over, even while the page still loads.
  */
 export function _queueHashScroll(href: string): void {
   _cancelHashScroll();
@@ -110,17 +134,28 @@ export function _queueHashScroll(href: string): void {
   watchInput();
 }
 
-/** navigate() calls this after the href write, for apps that render without an Outlet. */
-export function _settleWithoutOutlet(): void {
-  if (pendingId === null || hasLiveOutlet()) return;
+/** navigate() calls this just before it writes the new href. */
+export function _armHashScroll(): void {
+  if (pendingId !== null) armed = true;
+}
+
+/**
+ * navigate() calls this after the href write. An unchanged href notifies no Outlet,
+ * and an app without one has nothing to report, so either settles here, unless a
+ * page is still loading and will report when it lands.
+ */
+export function _settleAfterWrite(hrefChanged: boolean): void {
+  if (pendingId === null) return;
+  if (hrefChanged ? hasLiveOutlet() : _isPageLoading()) return;
   _pageSettled();
 }
 
 /** The Outlet calls this once the page for the current href is in the DOM. */
 export function _pageSettled(): void {
   const id = pendingId;
-  if (id === null || typeof document === "undefined") return;
+  if (id === null || !armed || typeof document === "undefined") return;
   pendingId = null;
+  armed = false;
   if (scrollToId(id)) {
     stopWatchingInput();
     return;

@@ -4,11 +4,11 @@ import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
 import {
+  _armHashScroll,
   _cancelHashScroll,
   _hashChanged,
-  _pageSettled,
   _queueHashScroll,
-  _settleWithoutOutlet,
+  _settleAfterWrite,
 } from "./hash-scroll";
 import { matchPath, type RouteParams } from "./match-path";
 import { matchRoute } from "./routes";
@@ -227,7 +227,8 @@ export function navigate(targetHref: string): void {
   }
 
   const currentId = ++_navigationId;
-  _cancelHashScroll();
+  // Queued before any route guard runs, so input during a slow guard counts too.
+  _queueHashScroll(targetHref);
   const s = _singletonState;
   s.from = s.href;
   s.to = targetHref;
@@ -273,16 +274,14 @@ export function navigate(targetHref: string): void {
     if (_navigationId !== currentId) return;
 
     window.history.pushState({}, "", targetHref);
-    // Queued before the href write: a client page renders inside it and settles at once.
-    _queueHashScroll(targetHref);
-    // An unchanged href notifies no Outlet, so nothing else would settle the page.
+    // Armed before the href write: a client page renders inside it and settles at once.
+    _armHashScroll();
     const hrefChanged = !Object.is(s.href, targetHref);
     s.href = targetHref;
     s.from = null;
     s.to = null;
     s.pending = false;
-    if (hrefChanged) _settleWithoutOutlet();
-    else _pageSettled();
+    _settleAfterWrite(hrefChanged);
   });
 }
 
