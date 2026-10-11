@@ -94,10 +94,21 @@ export function initRouter(): void {
       return;
     }
     if (resolved.origin !== window.location.origin) return;
+    // A hash on this same page is the browser's job: it scrolls, adds a history
+    // entry and fires hashchange, which the url store follows.
+    if (isSamePageHash(resolved, href)) return;
 
     event.preventDefault();
     navigate(resolved.pathname + resolved.search + resolved.hash);
   });
+}
+
+function isSamePageHash(resolved: URL, href: string): boolean {
+  // `new URL("#", base).hash` is "", so the raw href is what says a fragment is there.
+  if (!href.includes("#")) return false;
+  return (
+    resolved.pathname === window.location.pathname && resolved.search === window.location.search
+  );
 }
 
 /**

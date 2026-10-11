@@ -95,6 +95,10 @@ export function createUrlStore(
     window.addEventListener("popstate", () => {
       stateStore.href = window.location.href; // Sync from browser back/prev
     });
+    // A same-page hash link is left to the browser, which reports it here.
+    window.addEventListener("hashchange", () => {
+      if (stateStore.href !== window.location.href) stateStore.href = window.location.href;
+    });
   }
 
   // Define the public facade mixing state and readonly computeds
@@ -261,7 +265,57 @@ export function navigate(targetHref: string): void {
     s.from = null;
     s.to = null;
     s.pending = false;
+    // The href write renders a client page synchronously, so the target may already exist.
+    scrollToHash(targetHref, currentId);
   });
+}
+
+// Long enough for a loader or server-nav page's fetch; a target that never shows is dropped.
+const HASH_WAIT_MS = 5000;
+
+function hashTargetId(href: string): string {
+  let hash = "";
+  try {
+    hash = new URL(href, "http://localhost").hash;
+  } catch {
+    return "";
+  }
+  if (hash.length < 2) return "";
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return hash.slice(1);
+  }
+}
+
+function scrollToId(id: string): boolean {
+  const target = document.getElementById(id);
+  if (target === null) return false;
+  target.scrollIntoView();
+  return true;
+}
+
+/**
+ * After a navigation, scrolls to the element its hash names, as a page load would.
+ * A page that renders after a fetch gets its target once it appears; until then,
+ * and if it never does, the new page starts at the top.
+ */
+function scrollToHash(href: string, navigationId: number): void {
+  const id = hashTargetId(href);
+  if (id === "") return;
+  if (scrollToId(id)) return;
+  window.scrollTo(0, 0);
+  if (typeof MutationObserver === "undefined") return;
+
+  const observer = new MutationObserver(() => {
+    if (_navigationId !== navigationId || scrollToId(id)) stop();
+  });
+  const timer = setTimeout(stop, HASH_WAIT_MS);
+  function stop(): void {
+    observer.disconnect();
+    clearTimeout(timer);
+  }
+  observer.observe(document.body, { childList: true, subtree: true });
 }
 
 // The same matcher that fills the page's params prop, so the two never disagree.
