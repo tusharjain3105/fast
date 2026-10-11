@@ -3,10 +3,9 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("PPR", () => {
-  // `fast start` loads route modules through the manifest without the Fast
-  // compiler, so Dynamic's children are not thunked and run for the shell.
-  // PRD-104 (fast start renders with the Fast compiler) turns this on.
-  test.fixme("the shell holds the fallback, and the hole's body did not run for it", async ({
+  // Dynamic's children are a compiler thunk, so this fails if `fast start`
+  // loads route modules without the Fast compiler (PRD-104).
+  test("the shell holds the fallback, and the hole's body did not run for it", async ({
     request,
   }) => {
     const html = await (await request.get("/ppr?who=shell")).text();
