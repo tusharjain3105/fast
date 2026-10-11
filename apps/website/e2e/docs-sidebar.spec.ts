@@ -151,9 +151,6 @@ test("at 375px the sidebar collapses and nothing scrolls sideways", async ({ pag
   await expect(sectionLink(page, "store()")).toBeHidden();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toBeFocused();
-
-  // The click itself does not scroll until PRD-93, so drive the label by scrolling.
-  await page.locator("#store").evaluate((el) => el.scrollIntoView({ block: "start" }));
   await expect(toggle).toContainText("store()");
 });
 
@@ -206,14 +203,31 @@ test("scrolling to the bottom marks the last section, though it never reaches th
   await expect(sectionLink(page, "Routing")).toHaveAttribute("aria-current", "true");
 });
 
-// Blocked on PRD-93: the client router handles same-page hash links without scrolling to the
-// anchor. Remove fixme once PRD-93 lands.
-test.fixme("clicking a sidebar link scrolls its section below the header", async ({ page }) => {
-  await gotoHydrated(page, "/docs");
-  await sectionLink(page, "Routing").click();
-  await expect(sectionLink(page, "Routing")).toHaveAttribute("aria-current", "true");
-  await expect(page).toHaveURL(/\/docs#routing$/);
-  const top = await page.locator("#routing").evaluate((el) => el.getBoundingClientRect().top);
-  expect(top).toBeGreaterThanOrEqual(64);
-  expect(top).toBeLessThan(160);
-});
+for (const { name, width, height } of [
+  { name: "desktop", width: 1280, height: 800 },
+  { name: "mobile", width: 375, height: 800 },
+]) {
+  test(`on ${name} clicking a sidebar link scrolls its section just below the header`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await gotoHydrated(page, "/docs");
+    if (name === "mobile") await page.getByRole("button", { name: /On this page/ }).click();
+    await sectionLink(page, "Routing").click();
+    await expect(page).toHaveURL(/\/docs#routing$/);
+    if (name === "mobile") {
+      await expect(page.getByRole("button", { name: /On this page/ })).toContainText("Routing");
+    } else {
+      await expect(sectionLink(page, "Routing")).toHaveAttribute("aria-current", "true");
+    }
+    const headerBottom = await page
+      .locator("nav.sticky")
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().bottom);
+    await expect
+      .poll(() => page.locator("#routing").evaluate((el) => el.getBoundingClientRect().top))
+      .toBeGreaterThanOrEqual(headerBottom);
+    const top = await page.locator("#routing").evaluate((el) => el.getBoundingClientRect().top);
+    expect(top).toBeLessThan(headerBottom + 64);
+  });
+}
