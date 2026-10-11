@@ -1084,16 +1084,18 @@ export function transform(
       const nameNode = node.openingElement?.name;
       if (nameNode?.type !== "JSXIdentifier") return;
       const tag = nameNode.name as string;
-      if (tag !== "Show" && tag !== "Match") return;
+      if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary") return;
 
-      // Wrap the children region in a fragment thunk.
+      // Wrap the children region in a fragment thunk. For <ErrorBoundary> this
+      // is what lets it catch at all: an unwrapped child runs as an argument,
+      // before the boundary exists.
       if (node.closingElement) {
         s.prependLeft(node.openingElement.end as number, "{() => <>");
         s.appendRight(node.closingElement.start as number, "</>}");
       }
 
-      // <Show fallback={EXPR}> → fallback={() => (EXPR)}
-      if (tag === "Show") {
+      // fallback={EXPR} → fallback={() => (EXPR)}
+      if (tag === "Show" || tag === "ErrorBoundary") {
         for (const attr of node.openingElement.attributes ?? []) {
           if (
             attr.type === "JSXAttribute" &&
@@ -1103,9 +1105,14 @@ export function transform(
             attr.value.expression?.type !== "JSXEmptyExpression"
           ) {
             const expr = attr.value.expression;
+            thunkWrappedExprStarts.add(expr.start as number);
+            // An ErrorBoundary fallback written as (err) => ... is already
+            // lazy, and wrapping it would hide the error from it.
+            const isFunction =
+              expr.type === "ArrowFunctionExpression" || expr.type === "FunctionExpression";
+            if (tag === "ErrorBoundary" && isFunction) continue;
             s.prependLeft(expr.start as number, "() => (");
             s.appendRight(expr.end as number, ")");
-            thunkWrappedExprStarts.add(expr.start as number);
           }
         }
       }

@@ -702,10 +702,18 @@ export function Switch({ children }: SwitchProps): Node {
 // ---------------------------------------------------------------------------
 
 export interface ErrorBoundaryProps {
-  fallback: (err: Error) => Node;
+  // The compiler wraps an element fallback in a thunk and leaves (err) => ...
+  // as written; an eager Node is for direct callers.
+  fallback: Node | ((err: Error) => Node);
   // The compiler wraps JSX children in a thunk so ErrorBoundary can catch
-  // synchronous render errors inside a try/catch.
+  // synchronous render errors inside a try/catch. Eager children have already
+  // run, so a throw from them cannot be caught here.
   children?: Node | (() => Node);
+}
+
+function renderFallback(fallback: ErrorBoundaryProps["fallback"], err: unknown): Node {
+  if (typeof fallback !== "function") return fallback;
+  return fallback(err instanceof Error ? err : new Error(String(err)));
 }
 
 export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node {
@@ -715,7 +723,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
       if (res instanceof SafeHtml) return res as unknown as Node;
       return new SafeHtml(String(res ?? "")) as unknown as Node;
     } catch (err) {
-      const res = fallback(err instanceof Error ? err : new Error(String(err)));
+      const res = renderFallback(fallback, err);
       if (res instanceof SafeHtml) return res as unknown as Node;
       return new SafeHtml(String(res ?? "")) as unknown as Node;
     }
@@ -730,7 +738,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
     content =
       typeof children === "function" ? children() : (children ?? document.createDocumentFragment());
   } catch (err) {
-    content = fallback(err instanceof Error ? err : new Error(String(err)));
+    content = renderFallback(fallback, err);
   }
 
   frag.appendChild(content);
