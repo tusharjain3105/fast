@@ -17,6 +17,11 @@ Total removal: roughly 7,000 lines across 5 root files, 2 apps and 1 log, plus a
 1. **`riffline`, `website` and `blog` survive.** `blog` stays on the strength of its three e2e specs
    (authorisation on drafts, and the eager-route-query bug), which nothing else covers. Its value is
    the tests, not the demo.
+   **Reversed on 2026-10-10:** `blog`, `riffline` and `playground` were removed; only `website` and
+   `apps/starters` remain. What they covered for the framework moved to the e2e fixture:
+   `tests/e2e-prod/` (riffline's production suite) and `packages/cli/tests/bundle-safety.test.ts`
+   (riffline's client bundle scan). The eager-route-query spec is rewritten under PRD-69, and the
+   drafts check is covered by the blog starter.
 2. **`docs/` is the single source of truth.** `DOCS.md` and its local viewer go.
 3. **Shipped PRDs are not rewritten.** The forty `SPEC.md` files stay as they are. What gets fixed is
    the index, the duplicates and the folders carrying two specs for one feature.

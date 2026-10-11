@@ -1,0 +1,202 @@
+import { describe, expect, it } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { linkFixturePackages } from "../../../tests/e2e/link-fixture-packages";
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const APP = join(REPO, "tests", "e2e", "fixture-app");
+const CLI = join(REPO, "packages", "cli", "src", "index.ts");
+const DIST = join(APP, ".fast", "dist");
+
+/**
+ * What reaches the browser in a production build, checked on the e2e fixture.
+ * Moved here from apps/riffline when the demo apps were removed.
+ *
+ * Every other bundle assertion in this repo runs against the dev server. That
+ * gap once hid a total breakage: `fast build` failed for every app with
+ * `EISDIR`, so the production path had never been exercised, and when it was
+ * fixed the client bundle turned out to contain the entire SQL layer.
+ *
+ * Two checks, and the order matters. The first is an invariant rather than a
+ * list: no string distinctive to a `*.server.ts` module may appear in client
+ * output, derived from the source at test time so a new server module is covered
+ * the moment it exists. The second is a short list of things that must never
+ * appear whichever module they came from.
+ */
+
+function walk(dir: string, match: (f: string) => boolean): string[] {
+  const found: string[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return found;
+  }
+  for (const entry of entries) {
+    if (entry === "node_modules") continue;
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) found.push(...walk(full, match));
+    else if (match(entry)) found.push(full);
+  }
+  return found;
+}
+
+linkFixturePackages(REPO);
+// One build for the whole file; it is the slow part.
+const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: APP });
+if (built.exitCode !== 0) {
+  throw new Error(`fast build failed (${built.exitCode}):\n${built.stderr.toString()}`);
+}
+
+const clientFiles = walk(join(DIST, "client"), (f) => f.endsWith(".js"));
+const clientSource = clientFiles.map((f) => ({ file: f, code: readFileSync(f, "utf8") }));
+const serverModules = walk(APP, (f) => /\.server\.(ts|tsx)$/.test(f)).filter(
+  (f) => !f.includes(".fast"),
+);
+
+describe("production build", () => {
+  it("produces client output at all", () => {
+    // If this fails, every assertion below is vacuously true.
+    expect(clientFiles.length).toBeGreaterThan(0);
+  });
+
+  it("emits a server bundle", () => {
+    expect(walk(join(DIST, "server"), (f) => f.endsWith(".js")).length).toBeGreaterThan(0);
+  });
+
+  it("finds at least one .server module to check", () => {
+    // Guards the invariant below against silently testing nothing.
+    expect(serverModules.length).toBeGreaterThan(0);
+  });
+});
+
+describe("no server module reaches the client bundle", () => {
+  /**
+   * Checked on content, not on names. The stand-ins declare the same export
+   * names so the importing module links; what must be absent is the
+   * implementation, and a module's own string literals are a good proxy for it.
+   */
+  function literalsIn(source: string): string[] {
+    const literals = source.match(/(["'`])((?:\\.|(?!\1)[^\\])*?)\1/g) ?? [];
+    return (
+      literals
+        .map((l) => l.slice(1, -1))
+        .filter((l) => l.length >= 12)
+        // Import specifiers are shared with the stand-in by design.
+        .filter((l) => !l.startsWith(".") && !l.startsWith("@"))
+    );
+  }
+
+  // Literals client-side source has too say nothing about a leak.
+  const clientSideLiterals = new Set(
+    walk(APP, (f) => /\.(ts|tsx)$/.test(f))
+      .filter((f) => !f.includes(".fast") && !/\.server\.(ts|tsx)$/.test(f))
+      .flatMap((f) => literalsIn(readFileSync(f, "utf8"))),
+  );
+
+  for (const module of serverModules) {
+    const short = module.slice(APP.length + 1);
+    const strings = literalsIn(readFileSync(module, "utf8")).filter(
+      (l) => !clientSideLiterals.has(l),
+    );
+
+    it(`keeps the body of ${short} out of client output`, () => {
+      expect(strings.length).toBeGreaterThan(0);
+      const leaks: string[] = [];
+      for (const literal of strings) {
+        for (const { file, code } of clientSource) {
+          if (code.includes(literal)) {
+            leaks.push(`${JSON.stringify(literal.slice(0, 50))} in ${file.slice(DIST.length + 1)}`);
+          }
+        }
+      }
+      expect(leaks).toEqual([]);
+    });
+  }
+});
+
+describe("nothing server-shaped reaches the client bundle", () => {
+  const forbidden: { what: string; pattern: RegExp }[] = [
+    { what: "SQL", pattern: /\bSELECT\s+[\w*?]/i },
+    { what: "INSERT statements", pattern: /\bINSERT\s+(OR\s+\w+\s+)?INTO\b/i },
+    { what: "the sqlite driver", pattern: /bun:sqlite/ },
+    { what: "an unwrapped server helper", pattern: /SECRET_HELPER_MARKER_MUST_NOT_SHIP/ },
+  ];
+
+  for (const { what, pattern } of forbidden) {
+    it(`contains no ${what}`, () => {
+      const hits = clientSource
+        .filter(({ code }) => pattern.test(code))
+        .map(({ file }) => file.slice(DIST.length + 1));
+      expect(hits).toEqual([]);
+    });
+  }
+});
+
+describe("the stubbing mechanism actually ran", () => {
+  it("emits the server-only stand-in into the client build", () => {
+    // Absence of server code could equally mean the page never imported it.
+    expect(clientSource.some(({ code }) => code.includes("server-only"))).toBe(true);
+  });
+
+  it("keeps the pages themselves in the bundle", () => {
+    // A build that emitted nothing would pass every check above.
+    expect(clientSource.some(({ code }) => code.includes("rpc-call"))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// fast build <path> lays out its output the same wherever it is run from.
+// In this file because every build here writes the same .fast/ directory, and
+// test files run in parallel.
+// ---------------------------------------------------------------------------
+describe("fast build — output layout", () => {
+  // Where the page's boot script asks for it: /.fast/dist/client-entry.js,
+  // served from the client output directory.
+  const ENTRY = join(DIST, "client", ".fast", "dist", "client-entry.js");
+
+  function buildFrom(cwd: string): void {
+    rmSync(join(APP, ".fast"), { recursive: true, force: true });
+    const result = Bun.spawnSync(["bun", CLI, "build", APP], { cwd });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+  }
+
+  it("puts the boot script where the page loads it, run from the app", () => {
+    buildFrom(APP);
+    expect(existsSync(ENTRY)).toBe(true);
+  }, 120_000);
+
+  it("puts it in the same place when run from a directory above the app", () => {
+    // Bun lays outputs out relative to the working directory, so a build run
+    // from the repo root used to nest every file under tests/e2e/fixture-app/,
+    // and a built app served no client code.
+    buildFrom(REPO);
+    expect(existsSync(ENTRY)).toBe(true);
+    expect(existsSync(join(DIST, "client", "pages", "index.js"))).toBe(true);
+  }, 120_000);
+
+  it("builds from a directory outside the app, with the app's own tsconfig", () => {
+    // Bun applies a file's tsconfig only when the file sits under the directory
+    // the process started in. From anywhere else every page compiled with
+    // React's JSX runtime and the build failed with "Cannot find package 'react'".
+    const elsewhere = mkdtempSync(join(tmpdir(), "fast-build-elsewhere-"));
+    try {
+      buildFrom(elsewhere);
+      expect(existsSync(ENTRY)).toBe(true);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("resolves a relative app path against where it was run from", () => {
+    // The re-run starts in the app, so a relative path must be resolved first.
+    rmSync(join(APP, ".fast"), { recursive: true, force: true });
+    const result = Bun.spawnSync(["bun", CLI, "build", "e2e/fixture-app"], {
+      cwd: join(REPO, "tests"),
+    });
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    expect(existsSync(ENTRY)).toBe(true);
+  }, 120_000);
+});

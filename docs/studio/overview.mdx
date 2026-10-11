@@ -1,15 +1,15 @@
 # Fast Studio
 
-Fast Studio is a built-in development dashboard that gives you deep insight into your
-application's routes, requests, reactivity, and database.
+Fast Studio is the built-in development dashboard: one live model of your running app,
+built from the requests it answers.
 
 ## Getting started
 
-Studio starts automatically with the dev server — **same-origin**, on the same port as
+Studio starts automatically with the dev server, **same-origin**, on the same port as
 your app. There is no second process to launch.
 
 ```bash
-bun fast dev
+bun run dev
 ```
 
 Open **http://localhost:3000/__studio**.
@@ -17,20 +17,19 @@ Open **http://localhost:3000/__studio**.
 See [Open Fast Studio](../getting-started/studio.mdx) in the Get Started section for a
 full walkthrough.
 
-## Panels
+## Views
 
-| Panel | Purpose |
+| View | Purpose |
 |---|---|
-| **Routes** | All registered page / API / WebSocket routes with render mode, methods, guards, nav flag, and live WS counts. |
-| **Logs** | Live, structured request log (page SSR, API, errors) with level / status / path filters. |
-| **Reactivity** | Live dependency graph of your `state` / `store` / `compute` / `query` signals, with values, edges, and cycle detection. |
-| **Database** | Schema with row counts and foreign keys, migration apply/rollback, SQL query runner, and seed runner. |
-| **Playground** | Request workbench with an HTML / NAV / API toggle and `curl`/`fetch` snippet export. |
+| **Requests** | Live list of every request the app answered, each with its server waterfall (middleware, load, compile, render, SQL), route, context and response sizes. |
+| **Speed** | Per page render mode and why, dev server time without compile, HTML size, and a faster mode with the line to add when one is provably safe. |
+| **Playground** | Endpoints read from your routes and `rpc()` exports, called through the real endpoints, every response linked to its trace. |
+| **Signals** | Live dependency graph of your `state` / `store` / `compute` / `query` signals, with values, edges and cycle detection. |
+| **Database** | Schema, migrations, seed runner and a SQL runner that refuses writes by default. |
 
 ## Why it's awesome
 
-Fast Studio is a visual representation of the Fast philosophy. The Reactivity panel lets
-you watch fine-grained subscriptions in action — trace how a single `state()` change
-propagates through the graph, spot accidental dependencies, and catch cycles. All of the
-instrumentation behind it is tree-shaken from production builds, so it costs nothing when
-you ship.
+Every request becomes a trace, so Studio answers "what just happened, and why was it
+slow" instead of showing lists. A Playground call and the app's own calls land in the same
+waterfall. Tracing is switched on only by the dev server, so a built app records nothing
+and costs nothing.

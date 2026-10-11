@@ -393,6 +393,41 @@ export type Tag = string | FastComponent;
 //   returns whatever DOM node the component produces. Components are
 //   deliberately non-reactive at the component level; reactivity lives
 //   inside signal subscriptions within the produced DOM.
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// h() builds children before their parent, so a shape cannot inherit the SVG
+// namespace from an enclosing <svg>: it is chosen by tag name. Tags that also
+// exist in HTML (a, title, style, script) stay HTML.
+const SVG_TAGS = new Set([
+  "svg",
+  "path",
+  "circle",
+  "ellipse",
+  "line",
+  "polyline",
+  "polygon",
+  "rect",
+  "g",
+  "defs",
+  "use",
+  "symbol",
+  "clipPath",
+  "mask",
+  "pattern",
+  "linearGradient",
+  "radialGradient",
+  "stop",
+  "text",
+  "tspan",
+  "foreignObject",
+]);
+
+// An SVG element's className is a read-only SVGAnimatedString.
+function setClassName(el: Element, isSvg: boolean, value: string): void {
+  if (isSvg) el.setAttribute("class", value);
+  else (el as HTMLElement).className = value;
+}
+
 export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   // In SSR string mode, delegate to the string builder instead of DOM APIs.
   if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
@@ -475,7 +510,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     return result;
   }
 
-  const el = document.createElement(tag);
+  const isSvg = SVG_TAGS.has(tag);
+  const el: HTMLElement = isSvg
+    ? (document.createElementNS(SVG_NS, tag) as unknown as HTMLElement)
+    : document.createElement(tag);
 
   // Track <a>-specific props for SPA link interception and prefetch.
   let _anchorHref: string | null = null;
@@ -559,7 +597,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
         function applyReactiveProp(v: unknown): void {
           if (key === "className") {
-            el.className = String(v ?? "");
+            setClassName(el, isSvg, String(v ?? ""));
           } else if (key === "style") {
             if (typeof v === "string") {
               el.setAttribute("style", v);
@@ -598,7 +636,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         applyReactiveProp(reactiveVal.value);
         reactiveVal.subscribe(applyReactiveProp);
       } else if (key === "className") {
-        el.className = String(value);
+        setClassName(el, isSvg, String(value));
       } else if (key === "style" && typeof value === "object" && value !== null) {
         Object.assign(el.style, value);
       } else if (key === "style" && typeof value === "string") {

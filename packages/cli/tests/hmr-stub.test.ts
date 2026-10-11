@@ -2,7 +2,7 @@
 //
 // h.ts and state.ts import it unconditionally and its gate is a runtime flag,
 // which no bundler can fold away, so without this the whole module reached every
-// production client chunk. Confirmed by grepping a real riffline build: __fastId
+// production client chunk. Confirmed by grepping a real app's build (riffline, since removed): __fastId
 // and __fastSig were both present, minified.
 
 import { describe, expect, it } from "bun:test";

@@ -19,6 +19,7 @@ import { matchPath, type RouteParams } from "../../core/src/router/match-path";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
+import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
@@ -54,6 +55,7 @@ import {
   runUpgrade as runSocketUpgrade,
   type UserSocketData,
 } from "./socket-runtime";
+import { withTracing } from "./studio/tracing";
 import { runUpgrade } from "./upgrade";
 
 // Imported by name from the entrypoint that `fast build --compile` generates, as
@@ -83,6 +85,29 @@ const { positionals, values: globalValues } = parseArgs({
 });
 
 const command = positionals[0];
+
+// dev, build and start run from the app's directory, or Bun ignores its tsconfig.
+{
+  const { RERUN_ENV, rerunInApp } = await import("./run-in-app");
+  const rerun = rerunInApp({
+    args: process.argv.slice(2),
+    positionals,
+    cwd: process.cwd(),
+    env: process.env,
+  });
+  if (rerun !== null) {
+    const child = Bun.spawn([process.execPath, process.argv[1] as string, ...rerun.args], {
+      cwd: rerun.cwd,
+      env: { ...process.env, [RERUN_ENV]: "1" },
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => child.kill(signal));
+    }
+    process.exit(await child.exited);
+  }
+}
+
 const cliVersion = (
   JSON.parse(readFileSync(join(pkgCliDir, "package.json"), "utf8")) as { version: string }
 ).version;
@@ -668,7 +693,10 @@ export default function Page() {
       } catch (e) {
         // The app's server modules failed at import (e.g. a missing production secret).
         // Serving 500s on every request would hide that, so refuse to start.
-        console.error(kleur.red(`[server] Failed to load manifest from ${manifestPath}: ${e}`));
+        const reason = e instanceof Error ? e.message : String(e);
+        console.error(
+          kleur.red(`\n✗ Could not start: the app threw while loading.\n\n  ${reason}\n`),
+        );
         process.exit(1);
       }
     }
@@ -790,7 +818,6 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     // --- Fast Studio (dev-only dashboard, mounted same-origin) ---
     const { createStudioHandler, resolveStudioConfig } = await import("./studio");
-    const { createLogBuffer } = await import("./studio/logs");
     // Best-effort load of fast.config.ts to read its `studio` field; absence is fine.
     let studioConfigInput: unknown;
     const fastConfigPath = pathResolve(projectPath, "fast.config.ts");
@@ -883,8 +910,10 @@ ${ERROR_OVERLAY_SCRIPT}`
 })();
 </script>`
       : "";
-    // Structured request-log buffer feeding the Studio Server Logs panel.
-    const studioLogs = studioCfg.enabled ? createLogBuffer() : null;
+    // Request traces for Studio (PRD-81). Only a dev server with Studio on records
+    // them: a built server never calls enableTracing, so span() stays a no-op.
+    const traceBuffer = studioCfg.enabled ? createTraceBuffer() : null;
+    if (traceBuffer !== null) enableTracing(traceBuffer);
 
     // Reactivity hub — receives the app page's live signal graph over a WebSocket and
     // relays it to the Studio Reactivity Graph panel (PRD-29 task 4).
@@ -898,10 +927,18 @@ ${ERROR_OVERLAY_SCRIPT}`
     // relative-path remapping needed. Directory-confined to prevent traversal.
     const studioUiDir = join(pkgCliDir, "src", "studio", "ui");
     const serveStudioClientAsset = async (assetPath: string): Promise<Response | undefined> => {
-      const resolved = pathResolve(studioUiDir, assetPath);
-      if (!resolved.startsWith(studioUiDir)) return undefined;
+      const requested = pathResolve(studioUiDir, assetPath);
+      if (!requested.startsWith(studioUiDir)) return undefined;
+      // Studio UI modules import each other without extensions, as TypeScript expects.
+      let resolved = "";
+      for (const candidate of [requested, `${requested}.tsx`, `${requested}.ts`]) {
+        if (/\.tsx?$/.test(candidate) && (await Bun.file(candidate).exists())) {
+          resolved = candidate;
+          break;
+        }
+      }
+      if (resolved === "") return undefined;
       const file = Bun.file(resolved);
-      if (!(await file.exists())) return undefined;
       try {
         const { injectFastImports } = await import("./studio/compile");
         let source = await file.text();
@@ -985,10 +1022,20 @@ ${ERROR_OVERLAY_SCRIPT}`
       },
     };
 
-    const studioHandler = createStudioHandler({
+    const studioContext: import("./studio").StudioContext = {
+      appName: (() => {
+        try {
+          const pkg = JSON.parse(readFileSync(join(projectPath, "package.json"), "utf8")) as {
+            name?: string;
+          };
+          return pkg.name ?? relative(dirname(projectPath), projectPath);
+        } catch {
+          return relative(dirname(projectPath), projectPath);
+        }
+      })(),
       enabled: studioCfg.enabled,
       mountPath: studioCfg.mountPath,
-      logBuffer: studioLogs ?? undefined,
+      traceBuffer: traceBuffer ?? undefined,
       dbProvider: studioCfg.enabled ? studioDbProvider : undefined,
       serveClientAsset: studioCfg.enabled ? serveStudioClientAsset : undefined,
       getReactivitySnapshot: reactivityHub ? () => reactivityHub.snapshot() : undefined,
@@ -1052,7 +1099,144 @@ ${ERROR_OVERLAY_SCRIPT}`
             return collectRoutes({ pages, apiHandlers, wsRoutes, wsConnectionCounts, pageMeta });
           }
         : undefined,
-    });
+    };
+
+    // Speed and Playground read the same route list the Studio route API serves.
+    const studioRoutes = async (): Promise<import("./studio/routes").StudioRoute[]> =>
+      (await studioContext.getRoutes?.()) ?? [];
+
+    // Full request and response details for Requests (PRD-83). In memory, dev only,
+    // and apart from traces, which hold no values.
+    const { captureDetails, createDetailsStore } = await import("./studio/details");
+    const requestDetails = studioCfg.enabled ? createDetailsStore() : null;
+    const captureRequestDetails = async (req: Request, res: Response) => {
+      const { decode } = await import("../../core/src/rpc/codec");
+      return captureDetails(req, res, { decode });
+    };
+    if (requestDetails !== null) studioContext.getDetails = (id) => requestDetails.get(id);
+
+    // Playground dry runs (PRD-82): one at a time, other app requests held meanwhile.
+    const { createRequestGate, DRY_RUN_HEADER, runInRollback } = await import("./studio/dry-run");
+    const dryRunGate = createRequestGate();
+
+    function withHeaders(init: RequestInit, extra: Record<string, string>): RequestInit {
+      return { ...init, headers: { ...(init.headers as Record<string, string>), ...extra } };
+    }
+
+    async function playgroundCall(
+      options: import("./studio/playground").PlaygroundOptions,
+      run: (
+        headers: Record<string, string>,
+      ) => Promise<import("./studio/playground").PlaygroundResult>,
+    ): Promise<import("./studio/playground").PlaygroundResult> {
+      if (!options.dryRun) return run({});
+      const db = await loadDbInstance();
+      if (db === null) {
+        throw new Error("Dry run needs a database, and this app has no db/index.ts.");
+      }
+      return dryRunGate.hold(async (token, isolation) => {
+        const result = await runInRollback(db._db, () => run({ [DRY_RUN_HEADER]: token }));
+        return { ...result, dryRun: { rolledBack: true, isolated: !isolation.breached } };
+      });
+    }
+
+    if (studioCfg.enabled && traceBuffer !== null) {
+      const traces = traceBuffer;
+      studioContext.getSpeed = async () => {
+        const { buildSpeedReport, localImportSources } = await import("./studio/speed");
+        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+        const layoutFile = Bun.file(resolve(pagesDir, "_layout.tsx"));
+        const layoutSource = (await layoutFile.exists()) ? await layoutFile.text() : undefined;
+        const readIfFile = (path: string): string | null => {
+          try {
+            return readFileSync(path, "utf8");
+          } catch {
+            return null;
+          }
+        };
+        const pages = await Promise.all(
+          (await studioRoutes())
+            .filter((r) => r.kind === "page")
+            .map(async (r) => {
+              const source = await Bun.file(r.filePath)
+                .text()
+                .catch(() => "");
+              return {
+                path: r.path,
+                file: relative(projectPath, r.filePath),
+                renderMode: r.renderMode ?? "ssr",
+                declared: r.renderModeDeclared ?? false,
+                hasGuard: r.hasGuard ?? false,
+                source,
+                layoutSource,
+                dependencySources: localImportSources(r.filePath, source, readIfFile),
+              };
+            }),
+        );
+        return buildSpeedReport(pages, traces.entries(), stripServerExports);
+      };
+      studioContext.getCatalog = async () => {
+        const { buildCatalog } = await import("./studio/playground");
+        const { lookupRpc, registeredRpcIds } = await import("../../core/src/rpc/registry");
+        const rpcs = registeredRpcIds().flatMap((id) => {
+          const entry = lookupRpc(id);
+          return entry === undefined
+            ? []
+            : [{ id, describe: entry.describe, modulePath: entry.modulePath }];
+        });
+        // Read from source for the Playground's typed forms; never by running the module.
+        const { rpcSignatures } = await import(join(pkgCompilerDir, "src/index"));
+        const signatures: Record<string, ReturnType<typeof rpcSignatures>> = {};
+        for (const modulePath of new Set(rpcs.map((r) => r.modulePath))) {
+          const file = Bun.file(pathResolve(projectPath, modulePath));
+          if (await file.exists())
+            signatures[modulePath] = rpcSignatures(modulePath, await file.text());
+        }
+        return buildCatalog(await studioRoutes(), rpcs, projectPath, signatures);
+      };
+      studioContext.callRpc = async (id, args, cookie, options) => {
+        const { callRpc } = await import("./studio/playground");
+        const { decode, encode } = await import("../../core/src/rpc/codec");
+        return playgroundCall(options, (headers) =>
+          callRpc(
+            { origin: `http://localhost:${server.port}`, id, args, cookie },
+            {
+              fetch: (url, init) => fetch(url, withHeaders(init, headers)),
+              encode: (v) => encode(v),
+              decode,
+            },
+          ),
+        );
+      };
+      studioContext.sendRequest = async (request, cookie, options) => {
+        const { sendRequest } = await import("./studio/playground");
+        return playgroundCall(options, (headers) =>
+          sendRequest(
+            { ...request, origin: `http://localhost:${server.port}`, cookie },
+            { fetch: (url, init) => fetch(url, withHeaders(init, headers)) },
+          ),
+        );
+      };
+      studioContext.saveTest = async (call, write) => {
+        const { previewTest, writeTest } = await import("./studio/test-file");
+        return write ? writeTest(projectPath, call) : previewTest(projectPath, call);
+      };
+      studioContext.applyRenderMode = async (path, write) => {
+        // The mode is the one Speed suggests now, never one the browser names.
+        const report = await studioContext.getSpeed?.();
+        const row = report?.pages.find((p) => p.path === path);
+        if (row?.suggestion == null) throw new Error(`Speed has no suggestion for ${path}.`);
+        const { applyRenderMode, previewRenderMode } = await import("./studio/apply");
+        const edit = (write ? applyRenderMode : previewRenderMode)(
+          projectPath,
+          row.file,
+          row.suggestion.mode,
+        );
+        return { ...edit, file: row.file };
+      };
+    }
+
+    const studioHandler = createStudioHandler(studioContext);
 
     // Cache for static-mode pages. Keyed by route pathname.
     // Cleared on every HMR event so edits always produce fresh HTML.
@@ -1174,7 +1358,9 @@ ${ERROR_OVERLAY_SCRIPT}`
           )?.routes ?? [],
         );
 
-    const server = Bun.serve<WsData>({
+    // Studio's own paths and HMR are skipped so traces show only what the app answered.
+    const untracedPrefixes = [studioCfg.mountPath, HMR_PATH];
+    const serveOptions: Parameters<typeof Bun.serve<WsData>>[0] = {
       port,
       async fetch(req, server) {
         const url = new URL(req.url);
@@ -1252,7 +1438,10 @@ ${ERROR_OVERLAY_SCRIPT}`
             withContext: withRequestContext,
             // Registered module paths are project-relative, so the pages
             // directory is too, or every function would map to the root chain.
-            middleware: { entries: middlewareEntries, pagesDir: relative(projectPath, pagesDir) },
+            middleware: {
+              entries: middlewareEntries,
+              pagesDir: relative(projectPath, pagesDir),
+            },
             onError: (describe, error) => {
               // The client is told the message and nothing else, so the server
               // log is the only place the rest of it exists.
@@ -1284,34 +1473,20 @@ ${ERROR_OVERLAY_SCRIPT}`
               ),
             );
           }
-          const tApiStart = performance.now();
           try {
             const apiMod = await import(`${apiPath}?update=${Date.now()}`);
             if (apiMod.default && typeof apiMod.default === "function") {
-              const res = await apiMod.default(req, server);
+              const res = await span("pages/api.ts", "handler", () => apiMod.default(req, server));
               if (res instanceof Response) {
-                const { levelForStatus } = await import("./studio/logs");
-                studioLogs?.record({
-                  level: levelForStatus(res.status),
-                  method: req.method,
-                  path: url.pathname,
-                  status: res.status,
-                  durationMs: Math.round(performance.now() - tApiStart),
-                  kind: "api",
-                });
+                annotateTrace({ kind: "api" });
                 return res;
               }
             }
           } catch (e) {
             console.error(kleur.red(`[api] Error in pages/api.ts: ${e}`));
-            studioLogs?.record({
-              level: "error",
-              method: req.method,
-              path: url.pathname,
-              status: 500,
-              durationMs: Math.round(performance.now() - tApiStart),
+            annotateTrace({
               kind: "api",
-              error: e instanceof Error ? e.message : String(e),
+              attrs: { error: e instanceof Error ? e.message : String(e) },
             });
           }
         }
@@ -1320,9 +1495,9 @@ ${ERROR_OVERLAY_SCRIPT}`
         // Dispatch a matching route handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
         {
-          const tRouteStart = performance.now();
           const routeFailed = (e: unknown): Response => {
             console.error(kleur.red(`[route] Error handling ${url.pathname}: ${e}`));
+            annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
             return new Response(
               JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
               {
@@ -1379,36 +1554,26 @@ ${ERROR_OVERLAY_SCRIPT}`
                     if (method !== "GET" && method !== "HEAD") {
                       body = await req.json().catch(() => undefined);
                     }
-                    const result = await (
-                      handler as import("../../core/src/router/routes").RouteHandler["handler"]
-                    )({ request: req, url, params, query, body, locals: {} });
-                    const res =
-                      result instanceof Response
-                        ? result
-                        : new Response(JSON.stringify(result), {
-                            headers: { "Content-Type": "application/json" },
-                          });
-                    studioLogs?.record({
-                      level: res.status >= 500 ? "error" : res.status >= 400 ? "warn" : "info",
-                      method,
-                      path: url.pathname,
-                      status: res.status,
-                      durationMs: Math.round(performance.now() - tRouteStart),
-                      kind: "api",
-                    });
-                    return res;
+                    annotateTrace({ kind: "api" });
+                    const routeFile = relative(projectPath, resolve(projectPath, handlerFile));
+                    const result = await span(`${method} ${routeFile}`, "handler", () =>
+                      (handler as import("../../core/src/router/routes").RouteHandler["handler"])({
+                        request: req,
+                        url,
+                        params,
+                        query,
+                        body,
+                        locals: {},
+                      }),
+                    );
+                    return result instanceof Response
+                      ? result
+                      : new Response(JSON.stringify(result), {
+                          headers: { "Content-Type": "application/json" },
+                        });
                   } catch (e) {
                     if (!isHttpError(e)) return routeFailed(e);
-                    const res = httpErrorJson(e);
-                    studioLogs?.record({
-                      level: res.status >= 500 ? "error" : "warn",
-                      method,
-                      path: url.pathname,
-                      status: res.status,
-                      durationMs: Math.round(performance.now() - tRouteStart),
-                      kind: "api",
-                    });
-                    return res;
+                    return httpErrorJson(e);
                   }
                 };
               }
@@ -1434,7 +1599,10 @@ ${ERROR_OVERLAY_SCRIPT}`
                       JSON.stringify({ error: `${method} is not allowed on ${url.pathname}.` }),
                       {
                         status: 405,
-                        headers: { Allow: allow.join(", "), "Content-Type": "application/json" },
+                        headers: {
+                          Allow: allow.join(", "),
+                          "Content-Type": "application/json",
+                        },
                       },
                     );
                   };
@@ -1990,12 +2158,24 @@ export default undefined;
                 }
 
                 const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
-                const metaModule = route.load
-                  ? await route.load()
-                  : manifestRoute?.load
-                    ? await manifestRoute.load()
-                    : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
+                const pageFile = relative(projectPath, route.filePath);
+                const metaModule = await span(pageFile, "load", async () =>
+                  route.load
+                    ? await route.load()
+                    : manifestRoute?.load
+                      ? await manifestRoute.load()
+                      : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath),
+                );
                 const pageRenderMode = metaModule.renderMode || "ssr";
+                annotateTrace({
+                  kind: "page",
+                  attrs: {
+                    file: pageFile,
+                    renderMode: pageRenderMode,
+                    renderModeDeclared: typeof metaModule.renderMode === "string",
+                    layout: hasLayout,
+                  },
+                });
                 const patchDelay = metaModule.pprPatchDelay || 0;
                 const revalidate = metaModule.revalidate || 60;
 
@@ -2112,11 +2292,13 @@ export default undefined;
 
                 const renderFactory = async () => {
                   const tCompStart = performance.now();
-                  const module = route.load
-                    ? await route.load()
-                    : manifestRoute?.load
-                      ? await manifestRoute.load()
-                      : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
+                  const module = await span(pageFile, "compile", async () =>
+                    route.load
+                      ? await route.load()
+                      : manifestRoute?.load
+                        ? await manifestRoute.load()
+                        : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath),
+                  );
                   const Page = module.default;
                   if (!Page) throw new Error("Default export missing in page");
 
@@ -2138,7 +2320,9 @@ export default undefined;
                     }
                   }
                   if (ssrPromises.length > 0) {
-                    await Promise.allSettled(ssrPromises);
+                    await span("module queries", "load", () => Promise.allSettled(ssrPromises), {
+                      count: ssrPromises.length,
+                    });
                   }
                   for (const q of keyedQueries) {
                     hydrationState[`q:${q.key}`] = q.peek();
@@ -2149,11 +2333,13 @@ export default undefined;
                     const finalLayoutPath = isDev
                       ? layoutPath
                       : pathResolve(projectPath, ".fast/dist/client/pages/_layout.js");
-                    const layoutModule = manifest?.layout
-                      ? await manifest.layout.load()
-                      : await import(
-                          isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
-                        );
+                    const layoutModule = await span("pages/_layout.tsx", "compile", async () =>
+                      manifest?.layout
+                        ? await manifest.layout.load()
+                        : await import(
+                            isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
+                          ),
+                    );
                     Layout = layoutModule.default;
                   }
                   tCompile += performance.now() - tCompStart;
@@ -2172,15 +2358,21 @@ export default undefined;
 
                 const collectedStyles = new Set<string>();
                 const tSsrStart = performance.now();
-                const { content: ssrContent } = await renderForMode(
-                  renderFactory,
-                  pageRenderMode as import("./render-modes").DevRenderMode,
-                  _staticCache,
-                  url.pathname,
-                  collectedStyles,
-                  patchDelay,
-                  revalidate,
-                  hydrationState,
+                const { content: ssrContent } = await span(
+                  pageRenderMode,
+                  "render",
+                  () =>
+                    renderForMode(
+                      renderFactory,
+                      pageRenderMode as import("./render-modes").DevRenderMode,
+                      _staticCache,
+                      url.pathname,
+                      collectedStyles,
+                      patchDelay,
+                      revalidate,
+                      hydrationState,
+                    ),
+                  { renderMode: pageRenderMode },
                 );
                 const tSsr = performance.now() - tSsrStart - tCompile;
 
@@ -2390,13 +2582,11 @@ ${prodCssLinks}    <style>
                     kleur.dim(" | ") +
                     kleur.green(`Total: ${Math.round(tTotal)}ms`),
                 );
-                studioLogs?.record({
-                  level: "info",
-                  method: req.method,
-                  path: url.pathname,
-                  status: 200,
-                  durationMs: Math.round(tTotal),
-                  kind: "page",
+                annotateTrace({
+                  attrs: {
+                    htmlBytes: Buffer.byteLength(html),
+                    hydrationStateBytes: Buffer.byteLength(JSON.stringify(hydrationState)),
+                  },
                 });
 
                 return new Response(html, {
@@ -2404,14 +2594,8 @@ ${prodCssLinks}    <style>
                 });
               } catch (err) {
                 console.error(err);
-                studioLogs?.record({
-                  level: "error",
-                  method: req.method,
-                  path: url.pathname,
-                  status: 500,
-                  durationMs: Math.round(performance.now() - tTotalStart),
-                  kind: "error",
-                  error: err instanceof Error ? err.message : String(err),
+                annotateTrace({
+                  attrs: { error: err instanceof Error ? err.message : String(err) },
                 });
                 // Dev: return a styled error page with message + source-mapped stack.
                 // Production: a terse 500 (no internals leaked).
@@ -2525,7 +2709,20 @@ ${prodCssLinks}    <style>
           if ("isUserWS" in ws.data) ws.data._updatePong?.();
         },
       },
-    });
+    };
+    const server = Bun.serve<WsData>(
+      withTracing(serveOptions, untracedPrefixes, {
+        beforeApp: (req) => dryRunGate.wait(req),
+        afterResponse:
+          requestDetails === null
+            ? undefined
+            : (id, req, res) => {
+                void captureRequestDetails(req, res)
+                  .then((details) => requestDetails.set(id, details))
+                  .catch(() => undefined);
+              },
+      }),
+    );
 
     function reportSocketError(error: unknown, phase: string): void {
       console.error(kleur.red(`[ws] handler threw during ${phase}:`), error);
@@ -2919,6 +3116,10 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
     const buildResult = await Bun.build({
       entrypoints,
       outdir: pathResolve(outDir, "client"),
+      // Without a root, Bun lays outputs out relative to the working directory, so
+      // `fast build <path>` from above the app nested everything under that path
+      // and the page's /.fast/dist/client-entry.js was a 404 in production.
+      root: projectPath,
       target: "browser",
       format: "esm",
       splitting: true,

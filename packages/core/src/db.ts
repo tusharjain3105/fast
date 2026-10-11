@@ -1,5 +1,7 @@
 import { Database } from "bun:sqlite";
 
+import { instrumentSqlite } from "./server/trace-sqlite";
+
 // ---------------------------------------------------------------------------
 // Schema definition primitives — used by user projects in db/schema.ts
 // ---------------------------------------------------------------------------
@@ -91,7 +93,8 @@ export interface DbInstance {
 // Used in user projects: `export default createDb({ url: '...', schema })`
 export function createDb(config: DbConfig): DbInstance {
   return {
-    _db: new Database(config.url),
+    // Costs one property lookup per call unless a dev server is tracing.
+    _db: instrumentSqlite(new Database(config.url)),
     _config: config,
   };
 }

@@ -1,11 +1,24 @@
 // Fast Studio — built-in dev dashboard, mounted same-origin at /__studio.
 //
 // This module is wired into the dev server only (see cli/src/index.ts). It closes
-// over the live route registry, log buffer, and ws-client set so every panel reads
+// over the live route registry, trace buffer, and ws-client set so every panel reads
 // real in-process state. Nothing here is reachable in a production build.
 
-import type { LogBuffer } from "./logs";
+import type { TraceBuffer } from "../../../core/src/server/trace";
+import type { RenderModeEdit } from "./apply";
+import type { RequestDetails } from "./details";
+import {
+  type CookieProfile,
+  type EndpointCatalog,
+  type PlainRequest,
+  type PlaygroundOptions,
+  type PlaygroundResult,
+  resolveCookie,
+} from "./playground";
 import type { StudioRoute } from "./routes";
+import { STUDIO_CSS } from "./shell-styles";
+import type { SpeedReport } from "./speed";
+import type { SavedCall } from "./test-file";
 
 const DEFAULT_MOUNT_PATH = "/__studio";
 
@@ -41,10 +54,38 @@ export interface StudioContext {
   enabled: boolean;
   // Mount path; defaults to /__studio.
   mountPath?: string;
+  // Shown in the top bar; the project's package.json name.
+  appName?: string;
   // Route Explorer data source (PRD-28 task 2).
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
-  // Server Logs source — snapshot + live stream (PRD-28 task 3).
-  logBuffer?: LogBuffer;
+  // Request traces — snapshot, by id, and live stream (PRD-81).
+  traceBuffer?: TraceBuffer;
+  // Every header, cookie and body of a traced request (PRD-83). Never in a trace.
+  getDetails?: (id: string) => RequestDetails | undefined;
+  // Speed view: per-page render mode, timings and suggestions (PRD-81 task 4).
+  getSpeed?: () => Promise<SpeedReport>;
+  // Playground: the app's endpoints, and server function calls (PRD-81 task 5).
+  getCatalog?: () => Promise<EndpointCatalog>;
+  // Every Playground request is sent from here, with the chosen profile's cookies (PRD-82).
+  callRpc?: (
+    id: string,
+    args: unknown[],
+    cookie: string | null,
+    options: PlaygroundOptions,
+  ) => Promise<PlaygroundResult>;
+  sendRequest?: (
+    request: Omit<PlainRequest, "origin" | "cookie">,
+    cookie: string | null,
+    options: PlaygroundOptions,
+  ) => Promise<PlaygroundResult>;
+  // Save a Playground call as a bun test in the app's tests/ (PRD-82).
+  // `write: false` previews. The cookie is resolved here: "This tab" may be HttpOnly.
+  saveTest?: (
+    call: SavedCall,
+    write: boolean,
+  ) => Promise<{ file: string; created?: boolean; exists?: boolean; source?: string }>;
+  // Speed's Apply: preview, then write, a page's suggested render mode (PRD-82).
+  applyRenderMode?: (path: string, write: boolean) => Promise<RenderModeEdit & { file: string }>;
   // Compile + serve a Studio UI client module (PRD-28 task 4). `assetPath` is the path
   // after the `/_client/` segment (e.g. "app.tsx").
   serveClientAsset?: (assetPath: string) => Promise<Response | undefined>;
@@ -88,7 +129,7 @@ export function createStudioHandler(
 
     // Shell: GET on the mount root (with or without a trailing slash).
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
-      return new Response(renderShell(mountPath), {
+      return new Response(renderShell(mountPath, ctx.appName ?? "app"), {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       });
     }
@@ -98,14 +139,83 @@ export function createStudioHandler(
       return jsonResponse(ctx.getRoutes());
     }
 
-    // Server Logs snapshot (PRD-28 task 3).
-    if (req.method === "GET" && pathname === `${mountPath}/api/logs` && ctx.logBuffer) {
-      return jsonResponse(ctx.logBuffer.entries());
+    // Request traces (PRD-81). Plain JSON, so the agent bridge reads what the UI reads.
+    if (req.method === "GET" && ctx.traceBuffer) {
+      const traces = ctx.traceBuffer;
+      if (pathname === `${mountPath}/api/traces`) return jsonResponse(traces.entries());
+      if (pathname.startsWith(`${mountPath}/api/traces/`)) {
+        const rest = pathname.slice(`${mountPath}/api/traces/`.length);
+        if (rest.endsWith("/details")) {
+          const details = ctx.getDetails?.(rest.slice(0, -"/details".length));
+          return details === undefined ? notFound() : jsonResponse(details);
+        }
+        const trace = traces.get(rest);
+        return trace === undefined ? notFound() : jsonResponse(trace);
+      }
+      if (pathname === `${mountPath}/trace-events`) return eventStream(traces.subscribe);
     }
 
-    // Server Logs live stream (PRD-28 task 3).
-    if (req.method === "GET" && pathname === `${mountPath}/events` && ctx.logBuffer) {
-      return logEventStream(ctx.logBuffer);
+    if (req.method === "GET" && pathname === `${mountPath}/api/speed` && ctx.getSpeed) {
+      return jsonResponse(ctx.getSpeed());
+    }
+    if (req.method === "GET" && pathname === `${mountPath}/api/endpoints` && ctx.getCatalog) {
+      return jsonResponse(ctx.getCatalog());
+    }
+    if (req.method === "POST" && pathname === `${mountPath}/api/playground/rpc` && ctx.callRpc) {
+      const call = ctx.callRpc;
+      return jsonAction(req, (body) =>
+        call(
+          String(body.id ?? ""),
+          Array.isArray(body.args) ? body.args : [],
+          resolveCookie(profileFrom(body.profile), req.headers.get("cookie")),
+          { dryRun: body.dryRun === true },
+        ),
+      );
+    }
+    if (
+      req.method === "POST" &&
+      pathname === `${mountPath}/api/playground/save-test` &&
+      ctx.saveTest
+    ) {
+      const save = ctx.saveTest;
+      return jsonAction(req, (body) =>
+        save(
+          {
+            ...(body.call as SavedCall),
+            cookie: resolveCookie(profileFrom(body.profile), req.headers.get("cookie")),
+          },
+          body.write === true,
+        ),
+      );
+    }
+    if (
+      req.method === "POST" &&
+      (pathname === `${mountPath}/api/speed/preview` ||
+        pathname === `${mountPath}/api/speed/apply`) &&
+      ctx.applyRenderMode
+    ) {
+      const apply = ctx.applyRenderMode;
+      const write = pathname.endsWith("/apply");
+      return jsonAction(req, (body) => apply(String(body.path ?? ""), write));
+    }
+    if (
+      req.method === "POST" &&
+      pathname === `${mountPath}/api/playground/send` &&
+      ctx.sendRequest
+    ) {
+      const send = ctx.sendRequest;
+      return jsonAction(req, (body) =>
+        send(
+          {
+            method: String(body.method ?? "GET").toUpperCase(),
+            path: String(body.path ?? "/"),
+            headers: stringRecord(body.headers),
+            body: typeof body.body === "string" ? body.body : undefined,
+          },
+          resolveCookie(profileFrom(body.profile), req.headers.get("cookie")),
+          { dryRun: body.dryRun === true },
+        ),
+      );
     }
 
     // Reactivity graph snapshot (PRD-29 task 4).
@@ -123,7 +233,7 @@ export function createStudioHandler(
       pathname === `${mountPath}/reactivity-events` &&
       ctx.subscribeReactivity
     ) {
-      return diffEventStream(ctx.subscribeReactivity);
+      return eventStream(ctx.subscribeReactivity);
     }
 
     // Database panel (PRD-30).
@@ -139,18 +249,18 @@ export function createStudioHandler(
         return jsonResponse(db.getMigrations());
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/query`) {
-        return dbAction(req, (body) =>
+        return jsonAction(req, (body) =>
           db.runQuery(String(body.sql ?? ""), Boolean(body.dangerousWrite)),
         );
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/migrate`) {
-        return dbAction(req, () => db.migrate());
+        return jsonAction(req, () => db.migrate());
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/rollback`) {
-        return dbAction(req, () => db.rollback());
+        return jsonAction(req, () => db.rollback());
       }
       if (req.method === "POST" && pathname === `${mountPath}/api/db/seed`) {
-        return dbAction(req, (body) => db.seed(Boolean(body.reset)));
+        return jsonAction(req, (body) => db.seed(Boolean(body.reset)));
       }
     }
 
@@ -168,12 +278,24 @@ export function createStudioHandler(
   };
 }
 
+function profileFrom(value: unknown): CookieProfile {
+  const raw = (value ?? {}) as { mode?: unknown; cookie?: unknown };
+  if (raw.mode === "none") return { mode: "none" };
+  if (raw.mode === "custom") return { mode: "custom", cookie: String(raw.cookie ?? "") };
+  return { mode: "tab" };
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+  if (value === null || typeof value !== "object") return {};
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, String(v)]));
+}
+
 function notFound(): Response {
   return new Response("Not Found", { status: 404 });
 }
 
-/** Run a DB action that reads a JSON body, returning its result (or a JSON error). */
-async function dbAction(
+/** Run an action that reads a JSON body, returning its result (or a JSON error). */
+async function jsonAction(
   req: Request,
   // oxlint-disable-next-line typescript/no-explicit-any -- body shape is action-defined
   action: (body: any) => Promise<unknown>,
@@ -204,17 +326,20 @@ async function jsonResponse(data: unknown | Promise<unknown>): Promise<Response>
 }
 
 /**
- * SSE stream of live log entries. Subscribes to the buffer; each new entry is written
- * as a `data:` event. The subscription is torn down when the client disconnects.
+ * SSE stream: each value the source sends is written as a `data:` event. The
+ * subscription is torn down when the client disconnects.
  */
-function logEventStream(logBuffer: LogBuffer): Response {
+function eventStream<T>(subscribe: (listener: (value: T) => void) => () => void): Response {
   let unsubscribe: (() => void) | null = null;
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      unsubscribe = logBuffer.subscribe((entry) => {
+      // A comment line flushes the headers now, so the browser's EventSource opens
+      // (and Studio shows "live") before the first event arrives.
+      controller.enqueue(encoder.encode(": connected\n\n"));
+      unsubscribe = subscribe((value) => {
         try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(entry)}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
         } catch {
           // Controller closed (client gone) — drop the subscription.
           unsubscribe?.();
@@ -253,115 +378,34 @@ const STUDIO_IMPORT_MAP = {
 };
 
 /**
- * SSE stream of reactivity-graph diffs to the Studio UI. Subscribes to the hub; each
- * batch of diffs is written as a `data:` event. Torn down on client disconnect.
- */
-// oxlint-disable-next-line typescript/no-explicit-any -- diff shape lives in core
-function diffEventStream(subscribe: (listener: (diffs: any) => void) => () => void): Response {
-  let unsubscribe: (() => void) | null = null;
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      unsubscribe = subscribe((diffs) => {
-        try {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(diffs)}\n\n`));
-        } catch {
-          unsubscribe?.();
-        }
-      });
-    },
-    cancel() {
-      unsubscribe?.();
-    },
-  });
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    },
-  });
-}
-
-/**
  * The Studio HTML shell. Boots the Studio UI (a Fast app) client-side: the import map
  * resolves `@fast/core*` to the dev server's source endpoints, and the entry module is
  * compiled on demand at `{mount}/_client/app.tsx`.
  */
-function renderShell(mountPath: string): string {
+function renderShell(mountPath: string, appName: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Fast Studio</title>
-  <style>
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    body { margin: 0; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; background: #0b0d12; color: #e6e8ec; }
-    .studio-loading { padding: 2rem; opacity: 0.6; }
-    .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-    .dim { color: #8b929e; }
-    .shell { display: flex; min-height: 100vh; }
-    .sidebar { width: 180px; flex: 0 0 180px; background: #11141b; border-right: 1px solid #1e2230; padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; }
-    .brand { font-weight: 600; padding: 8px 10px 14px; font-size: 14px; }
-    .nav-item { text-align: left; background: none; border: 0; color: #c2c8d2; padding: 8px 10px; border-radius: 6px; cursor: pointer; font: inherit; }
-    .nav-item:hover { background: #1a1f2b; }
-    .nav-item.active { background: #2563eb; color: #fff; }
-    .main { flex: 1; padding: 20px 24px; overflow: auto; }
-    .panel h1 { font-size: 16px; margin: 0 0 16px; display: flex; align-items: center; gap: 8px; }
-    .tbl { width: 100%; border-collapse: collapse; }
-    .tbl th { text-align: left; font-weight: 500; color: #8b929e; border-bottom: 1px solid #1e2230; padding: 6px 8px; }
-    .tbl td { padding: 6px 8px; border-bottom: 1px solid #161a24; }
-    .badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #1e2230; text-transform: uppercase; letter-spacing: .03em; }
-    .badge-page { background: #1e3a5f; color: #93c5fd; }
-    .badge-api { background: #14432f; color: #86efac; }
-    .badge-ws { background: #422006; color: #fcd34d; }
-    .badge-error { background: #4c1d24; color: #fca5a5; }
-    .btn { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; font: inherit; }
-    .btn-sm { background: #1e2230; color: #c2c8d2; border: 0; border-radius: 5px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12px; }
-    .btn-sm:hover { background: #2a3040; }
-    .empty { color: #8b929e; padding: 24px 0; }
-    .filters { display: flex; gap: 8px; margin-bottom: 12px; }
-    .filters select, .filters input, .pg-method, .pg-path, textarea { background: #11141b; border: 1px solid #1e2230; color: #e6e8ec; border-radius: 6px; padding: 6px 8px; font: inherit; }
-    textarea { width: 100%; resize: vertical; }
-    .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; display: inline-block; animation: pulse 2s infinite; }
-    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
-    .log-warn td:nth-child(4) { color: #fcd34d; }
-    .log-error td:nth-child(4) { color: #fca5a5; }
-    .pg-row { display: flex; gap: 8px; margin-bottom: 10px; }
-    .pg-path { flex: 1; }
-    .pg-types { display: flex; gap: 6px; margin-bottom: 14px; }
-    .type-btn { background: #11141b; border: 1px solid #1e2230; color: #c2c8d2; border-radius: 6px; padding: 5px 12px; cursor: pointer; font: inherit; font-size: 12px; }
-    .type-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
-    .pg-label { display: block; color: #8b929e; font-size: 12px; margin: 12px 0 4px; }
-    .snippet { background: #11141b; border: 1px solid #1e2230; border-radius: 6px; padding: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 0; }
-    .snippet.error { color: #fca5a5; border-color: #4c1d24; }
-    .pg-status { font-weight: 600; margin: 14px 0 4px; }
-    .rg-legend { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; font-size: 12px; }
-    .rg-key { font-size: 12px; }
-    .rg-canvas-wrap { overflow: auto; border: 1px solid #1e2230; border-radius: 8px; background: #0b0d12; max-height: calc(100vh - 140px); }
-    .db-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
-    .db-section h2 { font-size: 13px; margin: 0 0 10px; color: #c2c8d2; }
-    .db-section h3 { font-size: 12px; margin: 12px 0 6px; color: #8b929e; }
-    .db-tables { display: flex; flex-direction: column; gap: 10px; }
-    .db-table { border: 1px solid #1e2230; border-radius: 8px; overflow: hidden; }
-    .db-table-head { display: flex; justify-content: space-between; padding: 6px 10px; background: #11141b; border-bottom: 1px solid #1e2230; }
-    .db-col { display: flex; gap: 8px; align-items: center; padding: 3px 10px; font-size: 12px; }
-    .db-mig { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
-    .db-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
-    .db-danger { display: flex; gap: 5px; align-items: center; color: #fca5a5; font-size: 12px; }
-    .db-result { margin-top: 10px; }
-    .db-fks { margin-top: 8px; }
-    @media (max-width: 820px) { .db-grid { grid-template-columns: 1fr; } }
-  </style>
+  <script>${THEME_BOOTSTRAP}</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
+  <style>${STUDIO_CSS}</style>
   <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
 <body>
-  <div id="studio-root" data-mount-path="${mountPath}">
-    <div class="studio-loading">Fast Studio — loading…</div>
-  </div>
+  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}"></div>
   <script type="module" src="${mountPath}/_client/app.tsx"></script>
 </body>
 </html>`;
 }
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+// Runs before the stylesheet applies, so a chosen theme never flashes the other one.
+const THEME_BOOTSTRAP = `try{var t=localStorage.getItem("fast-studio-theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}`;

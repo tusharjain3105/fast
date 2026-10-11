@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**51 of 64 PRDs complete**, 282 of 326 tasks ticked.
+**54 of 71 PRDs complete**, 294 of 356 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (13)
+## Open (17)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,16 +29,20 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Website docs page | Not started |
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
+| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | Not started |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
-| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | In progress (1/2) |
+| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | Not started |
+| 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | In progress (2/3) |
 | 85 | [linear-hydration](./prd-85-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 | 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | Not started |
 | 87 | [lifecycle-after-hydration](./prd-87-lifecycle-after-hydration/) | Lifecycle hooks fire for server-rendered content and For rows | Not started |
+| 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | Not started |
+| 89 | [prerender-loaders](./prd-89-prerender-loaders/) | Prerendered loader pages, and loaders that return a query | Not started |
 
-## Complete (51)
+## Complete (54)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -93,6 +97,9 @@ its own commits and solution note saying the old number.
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
 | 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | 5 | yes |
+| 81 | [studio-2-foundation](./prd-81-studio-2-foundation/) | Studio 2 foundation: traces, Requests, Speed, Playground | 5 | yes |
+| 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
+| 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |
 
 ## Planned, with no folder yet
 

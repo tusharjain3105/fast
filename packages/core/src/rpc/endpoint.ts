@@ -16,6 +16,7 @@ import { pathnameForModule } from "../middleware/rpc-chain";
 import { runChain } from "../middleware/run";
 import type { MiddlewareEntry } from "../middleware/types";
 import { serverStorage } from "../server/context";
+import { annotateTrace, span } from "../server/trace";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
@@ -100,9 +101,12 @@ export async function handleRpcRequest(
     return badRequest();
   }
 
+  annotateTrace({ kind: "rpc", attrs: { fn: entry.describe } });
+  const exportName = entry.describe.slice(entry.describe.lastIndexOf("#") + 1);
+
   const invoke = async (): Promise<Response> => {
     try {
-      const value = encode(await entry.fn(...decoded));
+      const value = encode(await span(exportName, "rpc", () => entry.fn(...decoded)));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
       options.onError?.(entry.describe, error);

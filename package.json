@@ -8,7 +8,7 @@
     "apps/starters/*"
   ],
   "scripts": {
-    "test": "bun test packages/ apps/*/tests/ --parallel --timeout 20000",
+    "test": "bun test packages/ --parallel --timeout 20000",
     "prds:index": "bun run prds/build-index.ts",
     "prds:check": "bun run prds/check-consistency.ts && bun run prds/build-index.ts --check",
     "release": "bun run scripts/release.ts",
@@ -18,22 +18,22 @@
     "format:check": "oxfmt --check 'packages/**/*.{ts,tsx,js,jsx,css}' 'apps/**/*.{ts,tsx,js,jsx,css}'",
     "check": "bun run lint && bun run format:check && tsc --noEmit && bun run prds:check",
     "prepare": "husky",
-    "test:e2e": "bunx playwright test && bunx playwright test --config apps/blog/playwright.config.ts && bunx playwright test --config apps/starters/blog/playwright.config.ts && bunx playwright test --config apps/riffline/playwright.config.ts && bun run test:e2e:prod && bun run test:e2e:start",
-    "test:e2e:prod": "bunx playwright test --config apps/riffline/playwright.production.config.ts",
+    "test:e2e": "bunx playwright test && bunx playwright test --config apps/starters/blog/playwright.config.ts && bun run test:e2e:prod && bun run test:e2e:start",
+    "test:e2e:prod": "bunx playwright test --config playwright.production.config.ts",
     "test:e2e:start": "bunx playwright test --config playwright.start.config.ts"
-  },
-  "devDependencies": {
-    "@fast/cli": "workspace:*",
-    "@playwright/test": "^1.61.0",
-    "create-fast": "workspace:*",
-    "@types/bun": "^1.3.11",
-    "husky": "^9.1.7",
-    "oxfmt": "0.65.0",
-    "oxlint": "1.80.0",
-    "typescript": "7.0.2"
   },
   "dependencies": {
     "kleur": "^4.1.5",
     "prompts": "^2.4.2"
+  },
+  "devDependencies": {
+    "@fast/cli": "workspace:*",
+    "@playwright/test": "^1.61.0",
+    "@types/bun": "^1.3.11",
+    "create-fast": "workspace:*",
+    "husky": "^9.1.7",
+    "oxfmt": "0.65.0",
+    "oxlint": "1.80.0",
+    "typescript": "7.0.2"
   }
 }

@@ -60,7 +60,7 @@ describe("rpcId()", () => {
   it("does not carry the module path in readable form", () => {
     // The payload travels to the browser. A readable path is a map of the
     // filesystem, and the caller gains nothing from being able to read it.
-    const id = rpcId("apps/riffline/pages/admin/secrets.server.ts", "rotateKeys");
+    const id = rpcId("apps/shop/pages/admin/secrets.server.ts", "rotateKeys");
     expect(id).not.toContain("secrets");
     expect(id).not.toContain("admin");
     expect(id).not.toContain("rotateKeys");

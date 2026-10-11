@@ -74,8 +74,9 @@ PRD-51 stable hydration identity
    └── PRD-58 HMR for hydrated components (blocked until 51 lands)
 PRD-53 ISR on-demand invalidation (independent, small)
 PRD-54 one database layer         (independent, small, breaking)
+PRD-80 fresh data after a change  (after the route loader on fix/route-queries)
 PRD-55 benchmark harness          (start early, gates PRD-57)
-PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58)
+PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58, 80)
 PRD-57 publish to npm             (last, and irreversible)
 ```
 
@@ -280,17 +281,22 @@ declared that tag.
 
 ### PRD-54 One database layer
 
-**The gap.** Two functions named `createDb`. `@fast/db` is the supported Drizzle layer; the one in
-`@fast/core/server` is a thin SQLite-only path that predates it.
-
-**What it is.** Remove the legacy one, migrate anything using it, and leave a deprecation note that
-points at the replacement.
-
-**Acceptance sketch.** One `createDb` in the codebase. Every app in `apps/` builds and its tests
-pass. The docs page on databases loses its disambiguation section because there is nothing to
-disambiguate.
+Specified in [prd-54-one-database-layer](./prd-54-one-database-layer/prd.md), approved 2026-10-10.
+The sketch here assumed Drizzle (`@fast/db`) would win. Running the user-test runbook showed the
+opposite: every app, the scaffold, the CLI and Studio run on `@fast/core/server`, and only the docs
+pointed at `@fast/db`. So `@fast/core/server` stays, `@fast/db` is removed, and the work adds
+`fast db:new`, typed rows and docs that match the CLI.
 
 **Size.** Small, but breaking. Do it before publishing, never after.
+
+### PRD-80 Fresh data after a change
+
+Specified in [prd-80-fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/prd.md),
+approved 2026-10-10. Found by the user-test runbook: like an article, press Back, and the home list
+shows the old count. Route data reloads on every navigation, `invalidate(key)` refreshes data
+after a change, and `export const revalidate = false` opts a route out. Needs the route `loader` planned on `fix/route-queries`.
+
+**Size.** Medium.
 
 ### PRD-55 Benchmark harness
 

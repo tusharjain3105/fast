@@ -1,0 +1,155 @@
+import { expect, test } from "@playwright/test";
+
+/**
+ * What a built Fast app actually serves, against the e2e fixture app.
+ *
+ * Before PRD-39 this table read: page 200, every API route 404, websocket 404,
+ * and two cases returning 200 with an HTML body where JSON or a 405 was due.
+ * The dev suites passed throughout, because nothing ran `fast start`.
+ *
+ * These assertions are deliberately behaviours the dev suites also check. The
+ * value is not in testing something new; it is in testing the same thing in the
+ * environment that ships. It runs against the e2e fixture so it does not depend
+ * on a demo app.
+ */
+
+test.describe("pages", () => {
+  test("renders server-side", async ({ request }) => {
+    const res = await request.get("/user/7");
+    expect(res.status()).toBe(200);
+    expect(await res.text()).toContain('data-testid="user-heading"');
+  });
+
+  test("hydrates without console errors, and handles events", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto("/");
+    await page.getByTestId("layout-counter").click();
+    await expect(page.getByTestId("layout-count")).toHaveText("1");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("API routes", () => {
+  test("GET returns JSON", async ({ request }) => {
+    const res = await request.get("/api/echo?x=1", { headers: { Accept: "application/json" } });
+    expect(res.status()).toBe(200);
+    expect(res.headers()["content-type"]).toContain("application/json");
+    expect(await res.json()).toMatchObject({ ok: true, method: "GET", query: { x: "1" } });
+  });
+
+  test("POST reaches its handler", async ({ request }) => {
+    const res = await request.post("/api/echo", { data: { msg: "built" } });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).echo).toBe("built");
+  });
+
+  test("an unknown API path is a 404, not a rendered page", async ({ request }) => {
+    const res = await request.get("/api/does-not-exist", {
+      headers: { Accept: "application/json" },
+    });
+    expect(res.status()).toBe(404);
+  });
+});
+
+test.describe("request discrimination", () => {
+  test("a navigation renders the page", async ({ page }) => {
+    await page.goto("/tags");
+    await expect(page.getByTestId("tags-table")).toBeVisible();
+  });
+
+  test("a fetch with no Accept header gets JSON", async ({ page }) => {
+    // The case an Accept-only rule reads as a document request. In production
+    // it used to return an HTML page with a 200, so a client checking res.ok
+    // believed it had data.
+    await page.goto("/tags");
+    const body = await page.evaluate(async () => {
+      const res = await fetch("/tags");
+      return { type: res.headers.get("content-type"), text: (await res.text()).slice(0, 40) };
+    });
+    expect(body.type).toContain("application/json");
+    expect(body.text).toContain('"tags"');
+  });
+
+  test("a client without Sec-Fetch headers still gets the page", async ({ request }) => {
+    const res = await request.get("/tags", { headers: { Accept: "*/*" } });
+    expect(res.headers()["content-type"]).toContain("text/html");
+  });
+
+  test("POST on a unified route reaches the handler, refused or not", async ({ request }) => {
+    const refused = await request.post("/tags", { data: {} });
+    expect(refused.status()).toBe(400);
+    expect(refused.headers()["content-type"]).toContain("application/json");
+    const created = await request.post("/tags", { data: { tag: "rust" } });
+    expect(created.status()).toBe(201);
+    expect(await created.json()).toEqual({ tag: "rust" });
+  });
+
+  test("an unhandled method returns 405 with Allow", async ({ request }) => {
+    // Previously 200 with a rendered page, which is the worst of both.
+    const res = await request.fetch("/tags", { method: "PUT" });
+    expect(res.status()).toBe(405);
+    expect(res.headers().allow).toBe("GET, HEAD, POST");
+  });
+});
+
+test.describe("server functions", () => {
+  test("a call from the browser reaches the server", async ({ page }) => {
+    await page.goto("/rpc");
+    await page.getByTestId("rpc-call").click();
+    await expect(page.getByTestId("rpc-result")).toHaveText("hello ada, from the server");
+  });
+});
+
+test.describe("websockets", () => {
+  test("an upgrade succeeds and the socket hears from the server", async ({ page }) => {
+    await page.goto("/");
+    const result = await page.evaluate(
+      () =>
+        new Promise<{ open: boolean; message: string | null }>((resolve) => {
+          const ws = new WebSocket(`ws://${location.host}/live`);
+          let open = false;
+          const done = (message: string | null) => {
+            ws.close();
+            resolve({ open, message });
+          };
+          ws.onopen = () => {
+            open = true;
+          };
+          ws.onmessage = (e) => done(String(e.data));
+          ws.onerror = () => done(null);
+          setTimeout(() => done(null), 8000);
+        }),
+    );
+    expect(result.open).toBe(true);
+    expect(result.message).toContain('"hello"');
+  });
+});
+
+test.describe("the manifest", () => {
+  test("carries the API routes, not just pages", async ({ request }) => {
+    // The root cause of every 404 above: the manifest was built from scanPages,
+    // which matches .tsx, and every handler under pages/api is .ts.
+    for (const path of ["/api/echo", "/tags"]) {
+      const res = await request.get(path, { headers: { Accept: "application/json" } });
+      expect(res.status(), `${path} should be served`).toBe(200);
+    }
+  });
+});
+
+test.describe("dev tools are not shipped", () => {
+  test("Studio does not exist in a built app", async ({ request }) => {
+    expect((await request.get("/__studio")).status()).toBe(404);
+  });
+
+  // PRD-81: Studio traces are a dev tool. A built server must not record or expose them.
+  test("responses carry no trace header and the trace API does not exist", async ({ request }) => {
+    const page = await request.get("/");
+    expect(page.status()).toBe(200);
+    expect(page.headers()["x-fast-trace"]).toBeUndefined();
+    expect((await request.get("/__studio/api/traces")).status()).toBe(404);
+  });
+});

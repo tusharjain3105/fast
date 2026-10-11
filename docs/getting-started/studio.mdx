@@ -1,36 +1,64 @@
 # Open Fast Studio
 
 Fast Studio is the built-in development dashboard. It starts automatically with the dev
-server — **same-origin**, no extra process — and is excluded entirely from production
+server, **same-origin** with no extra process, and is excluded entirely from production
 builds.
 
 ```bash
-bun fast dev
+bun run dev
 ```
 
-Then open **[http://localhost:3000/__studio](http://localhost:3000/__studio)**.
+Then open **[http://localhost:3000/\_\_studio](http://localhost:3000/__studio)**.
 
 > The `/__studio` path is reserved by the dev server and is served before your app's
 > routes, so it can never be shadowed by a page you create. In production it returns 404.
 
-## Panels
+## Views
 
-| Panel | What it shows |
-|---|---|
-| **Routes** | Every page, API (a `GET`/`POST` export), and WebSocket route — with render mode, HTTP methods, guard status, the `navigation: "server"` flag, and live WS connection counts. "Try" deep-links a route into the Playground. |
-| **Logs** | A live, structured stream of every request (page SSR, API, and errors): time, method, path, status, and duration. Filter by level, status range, or path prefix. |
-| **Reactivity** | A live dependency graph of your `state` / `store` / `compute` / `query` signals — names, current values, dependency edges, and circular-dependency detection. Updates in real time as your app's signals change. |
-| **Database** | Schema (tables, columns, row counts, foreign keys), migration history with one-click apply/rollback, a SQL query runner (read-only by default), and a seed runner. Appears only when the project has a `db/index.ts`. |
-| **Playground** | A request workbench that runs against your dev server. Toggle the request type between **HTML / NAV / API** to exercise Fast's dual-response routing (NAV sends the `X-Fast-Nav` header), then inspect the response and copy a `curl`/`fetch` snippet. |
+| View           | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Requests**   | Every page, route handler call (a `GET`/`POST` export) and server function call your app answered, live. Open one for its server waterfall: middleware, page load, compile, SSR render and each SQL statement, timed on one axis. Beside it: the route file and render mode, the cookie names sent (never values), and the HTML and hydration-state sizes.                                                                                                                                                                                                                  |
+| **Speed**      | One row per page: its render mode and why, dev server time (p50 and p75, compile excluded) and HTML size. When a page provably needs no per-request render, Speed says so and shows the line to add, such as `export const renderMode = "static";`. **Apply** previews that one-line change, writes it into the page on confirm, and re-measures. **Measure** requests every page without params to fill in the numbers.                                                                                                                                                    |
+| **Playground** | Postman for your app, with nothing to import. Endpoints are read from your routes and `rpc()` exports, and a server function gets a form typed from its parameters, with edge cases. Requests go through the real endpoints, so middleware applies exactly as for the app. **Call as** sends a profile's cookies (This tab, Anonymous, or your own, kept in the browser). **Dry run** rolls back the call's database writes and lists them under Side effects. **As a test** turns a server function call into a `bun test` in `tests/`. Every response links to its trace. |
+| **Signals**    | A live dependency graph of your `state` / `store` / `compute` / `query` signals in the open app tab: names, values, edges, and cycles highlighted.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| **Database**   | Schema, migrations with apply and roll back, a seed runner, and a SQL runner that refuses writes unless you allow them. Appears when the project has a `db/index.ts`.                                                                                                                                                                                                                                                                                                                                                                                                       |
 
-## The Reactivity Graph
+Studio is light by default, follows a dark OS, and remembers the theme you pick. The view
+is in the URL (`/__studio#/speed`), so a reload or a link keeps it.
 
-This is Fast's signature panel. The reactivity engine is instrumented in development so
-Studio can render a live graph of your signals: each node shows its name (inferred from
-your variable names) and current value, edges show which signals depend on which, and
-cycles are highlighted in red. It's the clearest way to *see* fine-grained reactivity at
-work. All of this instrumentation is tree-shaken out of production builds — zero runtime
-cost when you ship.
+## Testing server functions
+
+A test Studio saves uses `@fast/core/testing`, which you can use by hand too. It calls a
+server function through the same endpoint code the browser reaches, so your middleware
+and request context apply:
+
+```ts
+import { join } from "node:path";
+
+import { expect, it } from "bun:test";
+
+import { createRpcTester } from "@fast/core/testing";
+import db from "../db/index";
+
+const app = createRpcTester({ root: join(import.meta.dir, "..") });
+
+it("addTodo as ada: answers 200", async () => {
+  const res = await app.call("server/todos.server.ts", "addTodo", ["Buy milk"], {
+    cookie: "user=ada",
+    rollback: db, // undo the call's writes
+  });
+  expect(res.status).toBe(200);
+  expect(res.value).toMatchObject({ title: "Buy milk" });
+});
+```
+
+## Traces
+
+Every app request the dev server answers becomes a trace, and every response carries an
+`X-Fast-Trace` header naming it. Traces are plain JSON at `/__studio/api/traces` and
+`/__studio/api/traces/<id>`, and stream live from `/__studio/trace-events`. They hold names,
+timings and SQL text only: no cookie or header values, SQL parameters or bodies. A built
+app (`bun run build`, `bun run start`) records nothing and has no trace API.
 
 ## Configuration
 

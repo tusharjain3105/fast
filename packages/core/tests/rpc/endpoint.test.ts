@@ -6,7 +6,7 @@
 // error must give up its message and nothing else, because a stack trace
 // describes the shape of the server.
 
-import { beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import type { MiddlewareEntry } from "../../src/middleware/types";
 import { decode, encode } from "../../src/rpc/codec";
@@ -15,6 +15,13 @@ import { handleRpcRequest, RPC_PATH } from "../../src/rpc/endpoint";
 import { rpc, rpcId } from "../../src/rpc/marker";
 import { _clearRpcRegistry, registerRpcModule } from "../../src/rpc/registry";
 import { Fast } from "../../src/server/context";
+import {
+  createTraceBuffer,
+  disableTracing,
+  enableTracing,
+  runTraced,
+  TRACE_HEADER,
+} from "../../src/server/trace";
 
 const MODULE = "pages/riffs.server.ts";
 const idFor = (name: string) => rpcId(MODULE, name);
@@ -399,5 +406,40 @@ describe("handleRpcRequest() - middleware", () => {
     ]);
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ ok: false, error: "the admin table is on fire" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-81 Task 1: a traced rpc call names its function and its middleware
+// ---------------------------------------------------------------------------
+describe("handleRpcRequest() - tracing", () => {
+  afterEach(() => disableTracing());
+
+  it("records the function body as an rpc span inside its middleware span", async () => {
+    const buffer = createTraceBuffer();
+    enableTracing(buffer);
+    _clearRpcRegistry();
+    registerRpcModule("/app/pages/todos.server.ts", { add: rpc(async () => "added") });
+    const entries: MiddlewareEntry[] = [
+      { prefix: "", filePath: "pages/_middleware.ts", middleware: async (_ctx, next) => next() },
+    ];
+    const res = await runTraced({ method: "POST", path: RPC_PATH }, () =>
+      handleRpcRequest(
+        new Request(`http://localhost${RPC_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ id: rpcId("/app/pages/todos.server.ts", "add"), args: [] }),
+        }),
+        { withContext: withRequestContext, middleware: { entries, pagesDir: "/app/pages" } },
+      ),
+    );
+    const trace = buffer.get(res.headers.get(TRACE_HEADER) ?? "");
+    expect(trace?.kind).toBe("rpc");
+    expect(trace?.attrs.fn).toBe("/app/pages/todos.server.ts#add");
+    const mw = trace?.spans.find((s) => s.kind === "middleware");
+    const fn = trace?.spans.find((s) => s.kind === "rpc");
+    expect(mw?.name).toBe("pages/_middleware.ts");
+    expect(fn?.name).toBe("add");
+    expect(fn?.parentId).toBe(mw?.id ?? -1);
   });
 });

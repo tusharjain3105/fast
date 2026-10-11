@@ -51,6 +51,23 @@ const now = count.peek();   // does not subscribe
 
 Read `.value` inside JSX so the compiler's `compute()` wrapper turns the read into a subscription. Reading it into a local variable above the JSX captures a snapshot and the DOM never updates.
 
+Where you create a state decides how long it lives. Created inside a page component, it is
+new on every visit: navigate away and back and it starts from its initial value again, like
+`useState` in React. Created at module level, outside the component, it lives for the whole
+browser session and keeps its value across navigation:
+
+```tsx
+const draft = state("");          // survives leaving the page and coming back
+
+export default function Contact() {
+  const sent = state(false);      // fresh on every visit
+  return <input bind:value={draft} disabled={sent.value} />;
+}
+```
+
+On the server a module-level state is one value shared by every request, so only write it from
+the browser (event handlers, effects). Never put per-user data in it during a server render.
+
 For objects, reach for `store()` instead. `state({ a: 1 })` is legal, but only replacing the whole object notifies; mutating `a` does nothing.
 
 ## Compared with

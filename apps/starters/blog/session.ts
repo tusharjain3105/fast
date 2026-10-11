@@ -17,7 +17,8 @@ export function resolveSessionSecret(env: Record<string, string | undefined>): s
   if (env.NODE_ENV !== "production") return isSet ? provided : DEV_SECRET;
   if (!isSet || provided.length < MIN_SECRET_LENGTH) {
     throw new Error(
-      `SESSION_SECRET must be set to a random value of at least ${MIN_SECRET_LENGTH} characters in production. Generate one with: openssl rand -base64 48`,
+      `SESSION_SECRET must be set to a random value of at least ${MIN_SECRET_LENGTH} characters in production. ` +
+        `Create one in .env with: echo "SESSION_SECRET=$(openssl rand -base64 48)" > .env`,
     );
   }
   return provided;

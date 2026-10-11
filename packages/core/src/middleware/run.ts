@@ -14,6 +14,7 @@
 // A second next() is refused, because downstream would run — and mutate —
 // twice, and the first symptom would be a duplicate row rather than an error.
 
+import { span } from "../server/trace";
 import { MiddlewareError } from "./errors";
 import type { MiddlewareContext, MiddlewareEntry } from "./types";
 
@@ -69,7 +70,7 @@ export async function runChain(
       return downstream;
     };
 
-    const returned = await entry.middleware(ctx, next);
+    const returned = await span(entry.filePath, "middleware", () => entry.middleware(ctx, next));
     if (returned !== undefined) return returned;
 
     if (downstream !== undefined) return downstream;

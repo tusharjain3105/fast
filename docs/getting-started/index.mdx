@@ -16,35 +16,39 @@ cd ~/projects/agentic-playground/pulse-v1
 
 ```bash
 cd apps
-bunx create-fast playground --yes --tailwind --db --no-git --no-install
+bunx create-fast my-fast-app --yes --tailwind --db --no-git --no-install
 ```
 
-| Flag | Effect |
-|---|---|
-| `--yes` | Accept defaults, no prompts |
+| Flag                           | Effect                                                     |
+| ------------------------------ | ---------------------------------------------------------- |
+| `--yes`                        | Accept defaults, no prompts                                |
 | `--tailwind` / `--no-tailwind` | Tailwind 4 plus a small UI kit (`Button`, `Card`, `Input`) |
-| `--db` / `--no-db` | SQLite, a `todos` table, a seed script |
-| `--git` / `--no-git` | Initialise a repository |
-| `--install` / `--no-install` | Run the install for you |
+| `--db` / `--no-db`             | SQLite, a `todos` table, a seed script                     |
+| `--git` / `--no-git`           | Initialise a repository                                    |
+| `--install` / `--no-install`   | Run the install for you                                    |
 
-Omit a flag and it prompts. `--no-install` is right here because the install has to run from the repo root, not from the app.
+Omit a flag and it prompts. `--no-install` is right here because the install has to run from the repo root, not from the app. The name `my-fast-app` is in the repo's `.gitignore`, so this scratch app cannot be committed by accident.
 
 What you get:
 
 ```
-apps/playground/
+apps/my-fast-app/
   package.json
   tsconfig.json
+  README.md
   .env.example
   db/
     index.ts
     seed.ts
     migrations/0001_init.sql
     migrations/0001_init.down.sql
+  server/
+    todos.server.ts
   pages/
     _layout.tsx
     index.tsx
     about.tsx
+    todos.tsx
     global.css
     _ui/{button,card,input}.tsx
 ```
@@ -75,7 +79,7 @@ cd packages/cli && bun link      # then `fast` works anywhere
 Then create the table:
 
 ```bash
-cd apps/playground
+cd apps/my-fast-app
 bunx fast db:migrate
 # ✓ Applied: 0001_init.sql
 ```
@@ -106,7 +110,7 @@ import { state } from "@fast/core";
 
 export default function HomePage() {
   const count = state(0);
-  console.log("body ran");                      // once, ever
+  console.log("body ran"); // once, ever
   return <button onClick={() => count.value++}>Clicked {count.value} times</button>;
 }
 ```
@@ -142,7 +146,7 @@ Move the import into `pages/api/todos.ts` and the audit passes again.
 **Hydration and the query key.** Add a `query()` without a `key`, then with one, and compare:
 
 ```tsx
-const todos = query(() => fetch("/api/todos").then((r) => r.json()));              // drifts
+const todos = query(() => fetch("/api/todos").then((r) => r.json())); // drifts
 const todos = query(() => fetch("/api/todos").then((r) => r.json()), { key: "todos" }); // stable
 ```
 
@@ -167,7 +171,7 @@ bunx fast start
 
 ```bash
 cd ~/projects/agentic-playground/pulse-v1
-rm -r apps/playground
+rm -r apps/my-fast-app
 bun install
 ```
 
