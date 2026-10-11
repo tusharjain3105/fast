@@ -7,13 +7,13 @@
       "Step 2: Fire mount lifecycles at the end of hydration and after a partial is inserted",
       "Step 3: Run the core and CLI suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
     "description": "For fires onUnmount for removed rows and onMount for created rows, once, for every row kind",
     "steps": [
-      "Step 1: Write core tests for row removal, creation, moves and keeps across element, fragment, Show-root and nested For rows",
+      "Step 1: Write core tests for row removal, creation, moves and keeps across element, fragment, Show-root and nested For rows, and an element unmounted earlier in the same mount pass is skipped",
       "Step 2: Fire unmount and mount lifecycles per row in For's update",
       "Step 3: Run the core and CLI suites and every e2e config"
     ],

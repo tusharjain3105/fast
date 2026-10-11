@@ -23,9 +23,9 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 
 | Work | Where | State | Finishes with |
 |---|---|---|---|
-| PRD-79 tasks 1 to 3: bench harness, `self`, `client`, `server` suites | worktree `agent-a6c621ae` | Tasks 1-2 reviewed; task 3 measuring | Review, then merge the harness |
+| PRD-79 tasks 1 to 3: bench harness, `self`, `client`, `server` suites | worktree `agent-a6c621ae` | Tasks 1-2 reviewed; task 3 committed (`ac81d88`) with a load guard, no clean numbers yet | Clean run in a quiet window, review, merge |
 | PRD-86: a compute shown in two places updates in both | worktree `agent-a5630937` | Code review PASS | Perf check in a quiet window, then merge |
-| PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Unverified merge | Full suites in a quiet window |
+| PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Done: unit 2210, e2e 102 + 15 + 18 + 21 | Task 2 queued |
 | PRD-40 search modal fix | worktree `agent-aba868c5` | App change done | Spec rerun, review, merge |
 | PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 in review fixes; tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
 
@@ -38,6 +38,18 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 4. PRD-89 design, for user approval.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
+
+### Decisions taken by the PM on the user's delegation (2026-10-11), for later review
+
+1. v0.2.3 is released from `main` locally once milestones M1 and M2 are merged and every check
+   passes. No push and no npm publish without the user.
+2. The release tool is fixed first, with a test, so a template sync can be recorded for the next
+   version; then the release is clean.
+3. Phase 0 (name, licence, CI): the PM drafts options as PRDs; the user decides anything public.
+4. Local server benchmarks drop the 1000-connection level: macOS caps the listen backlog at 128
+   and raising it needs sudo.
+5. Local `main` is fast-forwarded to `feat/export-routes` after each verified milestone; nothing
+   is pushed.
 
 ### Releases
 

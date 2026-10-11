@@ -40,6 +40,7 @@ reference app built in each full-stack framework.
 | Harness details (2026-10-11) | Spread is the interquartile range; regressions print but never fail the run; the machine key ignores the OS release; the hostname is never recorded; a bare `bun run bench` runs Fast only; the baseline is the latest result per scenario, framework and runtime on the same machine | Standard deviation; failing on regression |
 | Simulated DOM (2026-10-11) | The `self` suite measures update and hydration in happy-dom, for Fast against itself only, with the happy-dom version recorded; those numbers are never published. Published comparisons use Chromium (task 4) | Chromium for `self` too |
 | Regression threshold (2026-10-11) | Timing metrics flag a regression only beyond the larger of the spread and 20% of the previous median; byte counts use 0. A change beyond the spread but under 20% prints as "drift (within 20%)". A baseline from a different happy-dom version prints a warning | Spread only (clean reruns flagged about 1 in 15); about 5% |
+| Connection levels (2026-10-11) | Local runs use 50 and 200 connections; 1000 is dropped because macOS caps the listen backlog at 128 (`kern.ipc.somaxconn`) and raising it needs sudo. A machine with a raised backlog may add it back, recorded in the result | Keep 1000 with 90% connection resets |
 | Off switch | None needed: dev tooling, nothing ships to users. Bench dependencies live in `bench/` only | |
 
 ## The shape
