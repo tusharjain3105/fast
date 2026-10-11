@@ -534,16 +534,83 @@ describe("registerEvent() — delegated bubbling", () => {
   });
 
   it("stopImmediatePropagation() — stops the outer handlers", () => {
-    const { outer, inner } = nest();
+    const { outer, middle, inner } = nest();
     const log: string[] = [];
     registerEvent(outer, "click", () => log.push("outer"));
-    registerEvent(inner, "click", (event: Event) => {
-      log.push("inner");
+    registerEvent(middle, "click", (event: Event) => {
+      log.push("middle");
       event.stopImmediatePropagation();
     });
+    registerEvent(inner, "click", () => log.push("inner"));
     const container = mount(outer);
     inner.click();
-    expect(log).toEqual(["inner"]);
+    expect(log).toEqual(["inner", "middle"]);
+    cleanup(container);
+  });
+
+  it("cancelBubble = true — stops the outer handlers", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", (event: Event) => {
+      log.push("middle");
+      // A browser sets the stop flag without calling stopPropagation(); happy-dom
+      // has no cancelBubble setter, so stand the flag up directly.
+      Object.defineProperty(event, "cancelBubble", { configurable: true, value: true });
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    inner.click();
+    expect(log).toEqual(["inner", "middle"]);
+    cleanup(container);
+  });
+
+  it("a throwing handler is reported and the outer handlers still run", () => {
+    const { outer, middle, inner } = nest();
+    const log: string[] = [];
+    const reported: unknown[] = [];
+    const boom = new Error("boom");
+    const original = globalThis.reportError;
+    globalThis.reportError = (error: unknown) => reported.push(error);
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(middle, "click", () => {
+      log.push("middle");
+      throw boom;
+    });
+    registerEvent(inner, "click", () => log.push("inner"));
+    const container = mount(outer);
+    try {
+      inner.click();
+    } finally {
+      globalThis.reportError = original;
+    }
+    expect(log).toEqual(["inner", "middle", "outer"]);
+    expect(reported).toEqual([boom]);
+    cleanup(container);
+  });
+
+  it("a throwing handler falls back to console.error where reportError is missing", () => {
+    const { outer, inner } = nest();
+    const log: string[] = [];
+    const logged: unknown[] = [];
+    const boom = new Error("boom");
+    const originalReport = globalThis.reportError;
+    const originalError = console.error;
+    Reflect.deleteProperty(globalThis, "reportError");
+    console.error = (...args: unknown[]) => logged.push(...args);
+    registerEvent(outer, "click", () => log.push("outer"));
+    registerEvent(inner, "click", () => {
+      throw boom;
+    });
+    const container = mount(outer);
+    try {
+      inner.click();
+    } finally {
+      globalThis.reportError = originalReport;
+      console.error = originalError;
+    }
+    expect(log).toEqual(["outer"]);
+    expect(logged).toContain(boom);
     cleanup(container);
   });
 

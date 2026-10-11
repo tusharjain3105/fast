@@ -98,22 +98,35 @@ function trackStopped(event: Event): { stopped: () => boolean; release: () => vo
   };
 }
 
+// A native listener that throws is reported and the event keeps propagating;
+// delegated handlers behave the same.
+function reportHandlerError(error: unknown): void {
+  if (typeof globalThis.reportError === "function") globalThis.reportError(error);
+  else console.error(error);
+}
+
 function makeDelegationListener(eventType: string): EventListener {
   return (event: Event) => {
     const map = _delegationRegistry.get(eventType);
     if (!map) return;
-    const tracker = trackStopped(event);
+    let tracker: ReturnType<typeof trackStopped> | null = null;
     try {
       // Bubble from innermost to outermost, as the DOM would.
       for (const target of event.composedPath()) {
         if (!(target instanceof Element)) continue;
         const handler = map.get(target);
         if (!handler) continue;
-        callDelegated(handler, target, event);
-        if (tracker.stopped()) break;
+        // Installed lazily: most events reaching document match no handler.
+        tracker ??= trackStopped(event);
+        try {
+          callDelegated(handler, target, event);
+        } catch (error) {
+          reportHandlerError(error);
+        }
+        if (tracker.stopped() || event.cancelBubble) break;
       }
     } finally {
-      tracker.release();
+      tracker?.release();
     }
   };
 }

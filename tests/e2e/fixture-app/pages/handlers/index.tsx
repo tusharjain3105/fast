@@ -26,7 +26,11 @@ export default function HandlersPage() {
       </button>
 
       <div data-testid="card" onClick={() => (log.value = [...log.value, "card"])}>
-        <button type="button" data-testid="nested" onClick={() => (log.value = [...log.value, "button"])}>
+        <button
+          type="button"
+          data-testid="nested"
+          onClick={() => (log.value = [...log.value, "button"])}
+        >
           nested
         </button>
         <button
