@@ -82,7 +82,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
   hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
 
-- Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide): ISR
+- Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide); also `docs/routing/export-based-routing.mdx` says `export const Page` works as a page, but the scanner only accepts `default` (found by the changelog work): ISR
   (`handleISRRequest(cacheKey, revalidateSeconds, renderFn)`, apps use `renderMode = "isr"` plus
   `revalidate`), static (`buildStaticPages(routes, { outputDir })`), debounced events receive the
   value string with `onDebouncedChange:300`, `hydratePortals` is exported only from `@fast/core`,
