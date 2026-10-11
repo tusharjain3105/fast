@@ -101,6 +101,8 @@ export interface ScannedRouteEntry {
 
 export interface RouteIndex {
   files(): RouteFileInfo[];
+  /** Files that are not routes but look like a pre-PRD-74 ws.ts, for the dev hint. */
+  legacyFiles(): RouteFileInfo[];
   /** The merged table; throws the first parse or conflict error. */
   entries(): ScannedRouteEntry[];
   /** Re-reads one changed path: an edit, an addition, a deletion or a directory. */
@@ -265,6 +267,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   // Kept per file so fixing the file clears its error, and one broken file
   // fails the whole table rather than silently dropping its route.
   const broken = new Map<string, RouteTableError>();
+  const legacy = new Map<string, RouteFileInfo>();
 
   function readOne(filePath: string): void {
     const name = filePath.slice(filePath.lastIndexOf(sep) + 1);
@@ -301,7 +304,14 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       );
       return;
     }
-    if (!exports.names.some((exported) => ROUTE_EXPORT_NAMES.has(exported))) return;
+    if (!exports.names.some((exported) => ROUTE_EXPORT_NAMES.has(exported))) {
+      // A pre-PRD-74 ws.ts is silently not a route, so keep it for the dev hint.
+      if (isLegacySocketFile(name, exports)) {
+        const routePath = `${routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1))}/ws`;
+        legacy.set(filePath, { filePath, routePath, id: routeIdFor(dir, filePath), exports });
+      }
+      return;
+    }
     if (exports.names.includes("loader") && !exports.names.includes("default")) {
       broken.set(
         filePath,
@@ -395,10 +405,11 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   }
 
   function forget(path: string): void {
-    for (const key of [...byFile.keys(), ...broken.keys()]) {
+    for (const key of [...byFile.keys(), ...broken.keys(), ...legacy.keys()]) {
       if (key === path || key.startsWith(`${path}${sep}`)) {
         byFile.delete(key);
         broken.delete(key);
+        legacy.delete(key);
       }
     }
   }
@@ -423,7 +434,12 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   }
 
   walk(dir);
-  return { files: () => [...byFile.values()], entries, update };
+  return {
+    files: () => [...byFile.values()],
+    legacyFiles: () => [...legacy.values()],
+    entries,
+    update,
+  };
 }
 
 /** The route table for `dir`, built by parsing. Async for its existing callers. */
@@ -432,17 +448,36 @@ export async function scanRoutes(dir: string, label?: string): Promise<ScannedRo
 }
 
 const LEGACY_ALIASES = new Set(["page", "route"]);
+const LEGACY_SOCKET_CALLBACKS = ["open", "message", "close"];
 
-/** For a file still named page or route: the URL it now serves and the rename that restores the old one. */
+function isLegacySocketFile(name: string, exports: RouteExports): boolean {
+  if (name.replace(/\.(tsx|ts|jsx|js)$/, "") !== "ws") return false;
+  if (exports.names.includes("socket")) return false;
+  return LEGACY_SOCKET_CALLBACKS.some((callback) => exports.names.includes(callback));
+}
+
+/**
+ * For a file still named page or route: the URL it now serves and the rename that restores
+ * the old one. For a ws.ts with socket callbacks but no socket export: where they go now.
+ */
 export function legacyAliasHint(
   info: RouteFileInfo,
   dir: string,
   label: string = basename(dir),
 ): string | null {
-  if (info.exports.names.includes("path")) return null;
   const rel = relative(dir, info.filePath).split(sep).join("/");
   const name = rel.slice(rel.lastIndexOf("/") + 1);
   const stem = name.replace(/\.(tsx|ts|jsx|js)$/, "");
+  if (isLegacySocketFile(name, info.exports)) {
+    // ws.ts added no segment before PRD-74, so its socket belonged to the parent URL.
+    const parent = info.routePath.slice(0, info.routePath.length - "/ws".length) || "/";
+    return (
+      `[routes] ${label}/${rel} is not a route since PRD-74: it exports open, message or close ` +
+      `but no socket. Move them into export const socket = defineSocket({...}) in the route ` +
+      `file for ${parent}.`
+    );
+  }
+  if (info.exports.names.includes("path")) return null;
   if (!LEGACY_ALIASES.has(stem)) return null;
   const parent = info.routePath.slice(0, info.routePath.length - stem.length - 1) || "/";
   const extension = name.slice(stem.length);

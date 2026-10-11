@@ -246,4 +246,23 @@ describe("noteLegacyAliases() - hint once per file", () => {
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain("/api/route");
   });
+
+  it("prints a leftover ws.ts once, pointing at the socket export", () => {
+    const pages = join(DIR, "alias-ws");
+    rmSync(pages, { recursive: true, force: true });
+    mkdirSync(join(pages, "chat"), { recursive: true });
+    writeFileSync(join(pages, "chat", "ws.ts"), `export const message = () => {};`);
+    const lines: string[] = [];
+    const seen = new Set<string>();
+    const index = createRouteIndex(pages);
+
+    noteLegacyAliases([...index.files(), ...index.legacyFiles()], pages, seen, (line) =>
+      lines.push(line),
+    );
+    noteLegacyAliases([...index.files(), ...index.legacyFiles()], pages, seen, (line) =>
+      lines.push(line),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("export const socket = defineSocket({...})");
+  });
 });

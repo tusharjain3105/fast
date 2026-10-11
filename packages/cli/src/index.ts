@@ -749,7 +749,7 @@ export default function Page() {
       }
       writeRouteMap(projectPath, routeIndex.files());
       noteLegacyAliases(
-        routeIndex.files(),
+        [...routeIndex.files(), ...routeIndex.legacyFiles()],
         routesDir,
         aliasHintsSeen,
         (line) => console.log(kleur.yellow(line)),
@@ -2841,7 +2841,7 @@ ${prodCssLinks}    <style>
             if (routeIndex !== null) {
               writeRouteMap(projectPath, routeIndex.files());
               noteLegacyAliases(
-                routeIndex.files(),
+                [...routeIndex.files(), ...routeIndex.legacyFiles()],
                 routesDir,
                 aliasHintsSeen,
                 (line) => console.log(kleur.yellow(line)),

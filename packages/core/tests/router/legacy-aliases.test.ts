@@ -62,3 +62,48 @@ describe("legacyAliasHint() - the one-line dev hint", () => {
     for (const file of createRouteIndex(DIR).files()) expect(legacyAliasHint(file, DIR)).toBeNull();
   });
 });
+
+describe("legacyAliasHint() - a leftover ws.ts", () => {
+  const WS = `export const open = ({ ws }) => ws.join("room");\nexport const close = () => {};`;
+
+  it("keeps a ws.ts with only open, message or close out of the table, and hints at socket", () => {
+    rmSync(DIR, { recursive: true, force: true });
+    write("chat/ws.ts", WS);
+    const index = createRouteIndex(DIR);
+    expect(index.files()).toEqual([]);
+    const [file] = index.legacyFiles();
+    const hint = legacyAliasHint(file, DIR);
+    expect(hint).toContain("routes/chat/ws.ts");
+    expect(hint).toContain("is not a route");
+    expect(hint).toContain("export const socket = defineSocket({...})");
+    expect(hint).toContain("/chat");
+  });
+
+  it("hints for a ws.ts that is a route for another reason but has no socket export", () => {
+    rmSync(DIR, { recursive: true, force: true });
+    write("chat/ws.ts", `${WS}\nexport const GET = () => 1;`);
+    const [file] = createRouteIndex(DIR).files();
+    expect(legacyAliasHint(file, DIR)).toContain("export const socket = defineSocket({...})");
+  });
+
+  it("says nothing for a ws.ts with a socket export, or one without socket callbacks", () => {
+    rmSync(DIR, { recursive: true, force: true });
+    write("live/ws.ts", `export const socket = {};\nexport const open = () => {};`);
+    write("util/ws.ts", `export const helper = () => 1;`);
+    const index = createRouteIndex(DIR);
+    expect(index.legacyFiles()).toEqual([]);
+    for (const file of index.files()) expect(legacyAliasHint(file, DIR)).toBeNull();
+  });
+
+  it("follows edits: a new ws.ts appears, a migrated one disappears", () => {
+    rmSync(DIR, { recursive: true, force: true });
+    mkdirSync(DIR, { recursive: true });
+    const index = createRouteIndex(DIR);
+    write("chat/ws.ts", WS);
+    index.update(join(DIR, "chat"));
+    expect(index.legacyFiles()).toHaveLength(1);
+    write("chat/ws.ts", `export const socket = {};`);
+    index.update(join(DIR, "chat", "ws.ts"));
+    expect(index.legacyFiles()).toEqual([]);
+  });
+});
