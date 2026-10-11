@@ -3,6 +3,13 @@ import { isSSR } from "../reactivity/env";
 import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
+import {
+  _armHashScroll,
+  _cancelHashScroll,
+  _hashChanged,
+  _queueHashScroll,
+  _settleAfterWrite,
+} from "./hash-scroll";
 import { matchPath, type RouteParams } from "./match-path";
 import { matchRoute } from "./routes";
 
@@ -92,8 +99,16 @@ export function createUrlStore(
   // Attach popstate listener for browser back/forward buttons
   // Only attach to the singleton to prevent memory leaks in tests
   if (isSingleton && !isSSR && typeof window !== "undefined") {
+    // The browser scrolls for history moves and same-page hash links, so a hash
+    // scroll still owed to an earlier navigation must not run after them.
     window.addEventListener("popstate", () => {
+      _cancelHashScroll();
       stateStore.href = window.location.href; // Sync from browser back/prev
+    });
+    // A same-page hash link is left to the browser, which reports it here.
+    window.addEventListener("hashchange", () => {
+      _hashChanged();
+      if (stateStore.href !== window.location.href) stateStore.href = window.location.href;
     });
   }
 
@@ -212,6 +227,8 @@ export function navigate(targetHref: string): void {
   }
 
   const currentId = ++_navigationId;
+  // Queued before any route guard runs, so input during a slow guard counts too.
+  _queueHashScroll(targetHref);
   const s = _singletonState;
   s.from = s.href;
   s.to = targetHref;
@@ -257,10 +274,14 @@ export function navigate(targetHref: string): void {
     if (_navigationId !== currentId) return;
 
     window.history.pushState({}, "", targetHref);
+    // Armed before the href write: a client page renders inside it and settles at once.
+    _armHashScroll();
+    const hrefChanged = !Object.is(s.href, targetHref);
     s.href = targetHref;
     s.from = null;
     s.to = null;
     s.pending = false;
+    _settleAfterWrite(hrefChanged);
   });
 }
 

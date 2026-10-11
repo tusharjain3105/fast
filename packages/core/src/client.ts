@@ -34,6 +34,7 @@ export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
 
 import { _hardNavigate } from "./dom/layout-outlet";
+import { _isPageLoading } from "./router/hash-scroll";
 import { navigate } from "./router/url";
 import { hydrateApp } from "./ssr/hydrate";
 
@@ -94,10 +95,23 @@ export function initRouter(): void {
       return;
     }
     if (resolved.origin !== window.location.origin) return;
+    // A hash on this same page is the browser's job: it scrolls, adds a history
+    // entry and fires hashchange, which the url store follows. Not while a page
+    // loads: the address bar then shows the new URL over the old page.
+    if (!_isPageLoading() && isSamePageHash(resolved, href)) return;
 
     event.preventDefault();
     navigate(resolved.pathname + resolved.search + resolved.hash);
   });
+}
+
+function isSamePageHash(resolved: URL, href: string): boolean {
+  // `new URL("#", base).hash` is "", so the raw href is what says a fragment is there.
+  if (!href.includes("#")) return false;
+  return (
+    Object.is(resolved.pathname, window.location.pathname) &&
+    Object.is(resolved.search, window.location.search)
+  );
 }
 
 /**
