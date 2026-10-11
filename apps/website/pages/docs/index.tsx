@@ -36,13 +36,20 @@ const SECTIONS = [
 const HEADING_SCROLL_MARGIN = "5rem";
 // A heading counts as the current section once its top passes this line, just below the margin.
 const ACTIVE_LINE_PX = 96;
+const CONTENT_END_ID = "docs-content-end";
 
 function sectionFromHash(): string | undefined {
   const id = decodeURIComponent(window.location.hash.slice(1));
   return SECTIONS.some((s) => Object.is(s.id, id)) ? id : undefined;
 }
 
-function sectionAtTop(headings: HTMLElement[]): string {
+// The last section is usually too short to scroll its heading up to the active line, so once
+// the end of the docs content is on screen it wins.
+function sectionAtTop(headings: HTMLElement[], contentEnd: HTMLElement | null): string {
+  const last = headings.at(-1);
+  if (last && contentEnd && contentEnd.getBoundingClientRect().top <= window.innerHeight) {
+    return last.id;
+  }
   let current = SECTIONS[0].id;
   for (const heading of headings) {
     if (heading.getBoundingClientRect().top > ACTIVE_LINE_PX) break;
@@ -248,6 +255,7 @@ export default function DocsPage() {
   const activeSection = state("overview");
   const sectionsOpen = state(false);
   let observer: IntersectionObserver | undefined;
+  let toggleButton: HTMLButtonElement | undefined;
 
   function trackSections(): void {
     const fromHash = sectionFromHash();
@@ -257,6 +265,7 @@ export default function DocsPage() {
     const headings = SECTIONS.map((s) => document.getElementById(s.id)).filter(
       (el): el is HTMLElement => el !== null,
     );
+    const contentEnd = document.getElementById(CONTENT_END_ID);
     // The observer's first callback reports the load position; a deep link (/docs#auth) may
     // name a section the page cannot scroll to the top, so the hash wins until the user scrolls.
     let initialReport = true;
@@ -265,11 +274,23 @@ export default function DocsPage() {
         const skip = initialReport && fromHash !== undefined;
         initialReport = false;
         if (skip) return;
-        activeSection.value = sectionAtTop(headings);
+        activeSection.value = sectionAtTop(headings, contentEnd);
       },
       { rootMargin: `-${ACTIVE_LINE_PX}px 0px 0px 0px`, threshold: [0, 1] },
     );
     for (const heading of headings) observer.observe(heading);
+    if (contentEnd) observer.observe(contentEnd);
+  }
+
+  function closeSections(): void {
+    sectionsOpen.value = false;
+    // Keep keyboard users where they were instead of dropping focus on a now-hidden link.
+    toggleButton?.focus();
+  }
+
+  function onSidebarKeyDown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !sectionsOpen.value) return;
+    closeSections();
   }
 
   function untrackSections(): void {
@@ -304,10 +325,14 @@ export default function DocsPage() {
         style={{
           borderColor: themeStore.dark ? "rgba(30,41,59,0.5)" : "rgba(226,232,240,0.8)",
         }}
+        onKeyDown={onSidebarKeyDown}
       >
         <button
           type="button"
           class="flex w-full items-center justify-between md:hidden"
+          onMount={(el: Node) => {
+            if (el instanceof HTMLButtonElement) toggleButton = el;
+          }}
           aria-expanded={sectionsOpen.value ? "true" : "false"}
           aria-controls="docs-sections"
           onClick={() => {
@@ -353,7 +378,7 @@ export default function DocsPage() {
               aria-current={activeSection.value === s.id ? "true" : "false"}
               onClick={() => {
                 activeSection.value = s.id;
-                sectionsOpen.value = false;
+                if (sectionsOpen.value) closeSections();
               }}
               style={{
                 display: "block",
@@ -2132,6 +2157,7 @@ auth.loading    // state() — true during initial check
             View Examples
           </a>
         </div>
+        <div id={CONTENT_END_ID} aria-hidden="true" />
       </div>
     </div>
   );

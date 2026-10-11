@@ -95,11 +95,12 @@ function contrastRatios(locator: Locator): Promise<Contrast[]> {
   });
 }
 
+// The toggle is labelled with the theme it switches to, so in `theme` mode it reads the other one.
 async function useTheme(page: Page, theme: "light" | "dark"): Promise<void> {
-  if (theme === "light") await page.getByRole("button", { name: "Light", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: theme === "light" ? "Dark" : "Light", exact: true }),
-  ).toBeVisible();
+  const toggle = page.getByRole("button", { name: /^(Light|Dark)$/ });
+  const switchesTo = theme === "light" ? "Dark" : "Light";
+  if ((await toggle.textContent())?.trim() !== switchesTo) await toggle.click();
+  await expect(toggle).toHaveText(switchesTo);
 }
 
 function expectReadable(ratios: Contrast[]): void {
@@ -109,11 +110,11 @@ function expectReadable(ratios: Contrast[]): void {
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`title and section headings are readable in ${theme} mode`, async ({ page }) => {
+  test(`title, section headings and bold text are readable in ${theme} mode`, async ({ page }) => {
     await gotoHydrated(page, "/docs");
     await useTheme(page, theme);
-    const ratios = await contrastRatios(page.locator("h1, h2[id]"));
-    expect(ratios.length).toBeGreaterThan(10);
+    const ratios = await contrastRatios(page.locator("main h1, main h2[id], main strong"));
+    expect(ratios.length).toBeGreaterThan(20);
     expectReadable(ratios);
   });
 
@@ -149,10 +150,60 @@ test("at 375px the sidebar collapses and nothing scrolls sideways", async ({ pag
   await sectionLink(page, "store()").click();
   await expect(sectionLink(page, "store()")).toBeHidden();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toBeFocused();
 
   // The click itself does not scroll until PRD-93, so drive the label by scrolling.
   await page.locator("#store").evaluate((el) => el.scrollIntoView({ block: "start" }));
   await expect(toggle).toContainText("store()");
+});
+
+test("at 375px Escape closes the open section menu and focuses its toggle", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await gotoHydrated(page, "/docs");
+  const toggle = page.getByRole("button", { name: /On this page/ });
+
+  await toggle.click();
+  await sectionLink(page, "query()").focus();
+  await page.keyboard.press("Escape");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(sectionLink(page, "query()")).toBeHidden();
+  await expect(toggle).toBeFocused();
+});
+
+test("every sidebar link has a matching section heading", async ({ page }) => {
+  await gotoHydrated(page, "/docs");
+  const hrefs = await sections(page)
+    .getByRole("link")
+    .evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
+  expect(hrefs.length).toBe(19);
+  for (const href of hrefs) {
+    await expect(page.locator(`main h2${href}`), href).toHaveCount(1);
+  }
+});
+
+test("clicking a sidebar link marks it active at once", async ({ page }) => {
+  await gotoHydrated(page, "/docs");
+  await sectionLink(page, "form()").click();
+  await expect(sectionLink(page, "form()")).toHaveAttribute("aria-current", "true", {
+    timeout: 500,
+  });
+  await expect(sectionLink(page, "Overview")).toHaveAttribute("aria-current", "false");
+});
+
+test("scrolling to the bottom marks the last section, though it never reaches the top", async ({
+  page,
+}) => {
+  // Tall enough that the Authentication heading cannot be scrolled up to the active line.
+  await page.setViewportSize({ width: 1280, height: 3000 });
+  await gotoHydrated(page, "/docs");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const authTop = await page.locator("#auth").evaluate((el) => el.getBoundingClientRect().top);
+  expect(authTop).toBeGreaterThan(96);
+  await expect(sectionLink(page, "Authentication")).toHaveAttribute("aria-current", "true");
+
+  // And back up: the bottom rule must not stick.
+  await page.locator("#routing").evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await expect(sectionLink(page, "Routing")).toHaveAttribute("aria-current", "true");
 });
 
 // Blocked on PRD-93: the client router handles same-page hash links without scrolling to the
