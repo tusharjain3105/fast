@@ -46,6 +46,8 @@ Each subagent prompt has exactly these parts, in order:
    `feature branch at <sha>`, plus "first, if HEAD does not contain <sha>, run
    `git reset --hard <sha>` on the clean tree". `isolation: "worktree"` can
    branch from `main`, which silently drops the feature branch's work.
+   If the worktree needs `bun install`, use `HUSKY=0 bun install`: husky's
+   `prepare` rewrites the shared repo's `core.hooksPath` from every worktree.
 2. **What:** `Implement PRD-NN task K` with the paths to `prd.md` and `prd.json`.
    Point at the spec; do not paraphrase it.
 3. **Boundaries:** what not to touch (later tasks, other PRDs' files).
@@ -60,6 +62,9 @@ Each subagent prompt has exactly these parts, in order:
 `CLAUDE.md` asks for demos in `packages/example/src/demos/`. That package does not
 exist: tell the implementer to skip it and say so, not create it.
 
+Benchmarks and e2e suites share the machine: while a benchmark stream is
+measuring, run no e2e suite (yours or a reviewer's), or its numbers are noise.
+
 ## 4. Review, then verify
 
 **4a. Reviewer.** When an implementer reports done, dispatch a **new** subagent
@@ -71,6 +76,8 @@ to review (never the implementer, never you instead). Its prompt has these parts
    answers not yet in `prd.md`, and `CLAUDE.md` for conventions. Not the
    implementer's report: the reviewer judges the diff, not the account of it.
 3. **Read-only:** it edits nothing and commits nothing; it may run tests.
+   It starts no background process and stops anything it started before reporting
+   (a stray timing loop once poisoned a benchmark for half an hour).
    `prds/` bookkeeping (`passes`, solution note, index) is yours, not the
    implementer's, so the reviewer leaves it out of the verdict.
 4. **Report:** for each FR and step the task covers, *met*, *partly met* or

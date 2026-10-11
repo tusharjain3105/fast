@@ -1,4 +1,4 @@
-# PRD - PRD-85: Hydration cost grows linearly with page size
+# PRD - PRD-90: Hydration cost grows linearly with page size
 
 **Type:** performance fix
 **Services:** `@fast/core`

@@ -26,6 +26,6 @@
       "Step 2: Emit a per-row boundary comment carrying the next event id (and other hydration counters) and hydrate by row, advancing counters past rows the client does not render",
       "Step 3: Run the core and CLI suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   }
 ]

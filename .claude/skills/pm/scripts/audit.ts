@@ -146,7 +146,13 @@ async function nextNumber(prds: Prd[]): Promise<number> {
 // references must resolve to a folder or a "### PRD-NN" section somewhere.
 async function roadmapRefs(prds: Prd[]): Promise<Finding[]> {
   const files = (await readdir(PRDS)).filter((f) => /^ROADMAP-.*\.md$/.test(f));
+  // A PRD whose folder lives on another local branch (work in flight) is specified too.
   const specified = new Set(prds.map((p) => p.number));
+  const branches = run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+  for (const branch of branches.out.split("\n").filter(Boolean)) {
+    const tree = run(["git", "ls-tree", "--name-only", branch, "prds/"]);
+    for (const m of tree.out.matchAll(/prds\/prd-(\d+)-/g)) specified.add(Number(m[1]));
+  }
   for (const file of await markdownFiles(PRDS)) {
     const text = await readFile(file, "utf8");
     for (const m of text.matchAll(/^#{2,4}\s+PRD-(\d+)\b/gm)) specified.add(Number(m[1]));

@@ -5,7 +5,7 @@
     "steps": [
       "Step 1: Unit tests for the boot script importing only the current route and its layouts",
       "Step 2: Load other route modules on navigation, keeping SPA navigation and prefetch working",
-      "Step 3: Write the eager-route-queries spec again against the blog starter or the e2e fixture, as a normal passing test; run all e2e suites"
+      "Step 3: Write the eager-route-queries spec again against apps/starters/blog as a normal passing test; run all e2e suites"
     ],
     "passes": false
   }

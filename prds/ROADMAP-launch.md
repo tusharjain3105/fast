@@ -14,6 +14,53 @@ little new itself.
    preflight are launch blockers, and strict CSP by default is a launch headline, not a footnote.
 4. **Everything else on the gap list ships after launch**, in the open, against the published list.
 
+## Now and next
+
+**Owner:** one PM session keeps this section current after every merge, new PRD or handover.
+Other sessions report to it rather than editing this file. Last updated 2026-10-11.
+
+### In flight
+
+| Work | Where | State | Finishes with |
+|---|---|---|---|
+| PRD-79 tasks 1 to 3: bench harness, `self`, `client`, `server` suites | worktree `agent-a6c621ae` | Tasks 1-2 reviewed; task 3 measuring | Review, then merge the harness |
+| PRD-86: a compute shown in two places updates in both | worktree `agent-a5630937` | Code review PASS | Perf check in a quiet window, then merge |
+| PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Unverified merge | Full suites in a quiet window |
+| PRD-40 search modal fix | worktree `agent-aba868c5` | App change done | Spec rerun, review, merge |
+| PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 in review fixes; tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
+
+### Next, in order
+
+1. Hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
+   not pile up), PRD-90 (linear hydration, proven with the `self` suite).
+2. PRD-88 route types.
+3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
+4. PRD-89 design, for user approval.
+5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
+6. PRD-92 production server ships no dev code, then the Phase 3 table below.
+
+### Releases
+
+- v0.2.3 is approved in principle; the open choices are what to release (`main` as is after every
+  check, a release branch from `4687bcb`, or wait) and the `.synced-version` warning (fix the release
+  tool to record a sync for the next version first, or release with the warning).
+- The user's `prds/RUNBOOK-user-test.md` in `fast-main` is untracked and theirs: move it aside for a
+  release, never commit it.
+
+### Done recently
+
+PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row), PRD-69 task 2
+(blog drafts, app since removed), the `create-fast` git isolation fix, the 0.x release renumbering.
+
+### Loose ends with no owner yet
+
+- PRD-74 follow-ups in its solution note (dev and start disagree on shared module state, socket
+  module state re-runs on dev edits, `url` outside page requests, parser gaps, `__fastDevName` with a
+  trailing comma, Studio Apply e2e late write, 4 sequential-only `reactive_props` failures).
+- Runbook findings to log; release tool writes CHANGELOG preamble lines below each entry; stale
+  website docs page and `docs/getting-started/index.mdx`.
+- PRDs that still name the removed `apps/blog` and `apps/riffline`.
+
 ## What is true today
 
 Established on 2026-10-09 by running and reading, not by memory.
@@ -115,12 +162,13 @@ route and server surface that PRD-56's hygiene pass then freezes.
 | PRD-74 | Routes are files, exports decide: `path` override, `socket`, `loader`, route map, minimal `Ctx` and `error()`, no `page`/`route` aliases | Large, breaking |
 | PRD-88 | Route types from `./$types` (no path written), typed `publish` topics, body parsed only if read, `[id]` in `path` | Medium |
 | PRD-89 | Prerendered loader pages (`entries()`), and loaders that return a `query()` | Medium, design first |
-| PRD-69 | The browser loads only the visited route; `apps/blog` drafts private | Medium |
+| PRD-69 | The browser loads only the visited route, proven on `apps/starters/blog` | Medium |
 | PRD-79 tasks 1 to 3 | The `bench/` harness, the `self` suite (PRD-55), and the client and `server` suites, which PRD-68's gate reads | Medium |
 | PRD-68 | Fast's own server: Elysia removed from every package, proven faster | Medium, breaking |
 | PRD-70 | Server parity: context, body parsing, response helpers, errors, crash safety, request id and timeline | Large |
 | PRD-54 | One database layer: `@fast/core/server` stays, `@fast/db` goes, plus `db:new` and typed rows | Small, breaking |
 | PRD-80 | Fresh data after a change: route data reloads on navigation, `invalidate(key)` | Medium, after the route loader |
+| PRD-92 | The production server bundle ships no compiler, dev server, HMR or Studio code | Small |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |
 | PRD-79 | Benchmarks: one `bench/` harness with the PRD-55 `self` suite, js-framework-benchmark, a server suite (Elysia, Hono, Express) and a reference app across Next.js, SvelteKit, SolidStart, TanStack Start and Astro | Large, started in Phase 2 |
 
