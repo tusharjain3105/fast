@@ -1159,16 +1159,20 @@ const status = state<"loading" | "success" | "error">("loading");
             margin: "0.75rem 0",
           }}
         >
-          <InlineCode>{"<ErrorBoundary>"}</InlineCode> catches errors thrown during rendering or
-          inside <InlineCode>query()</InlineCode> rejections within its subtree. It prevents the
-          entire page from crashing and shows a fallback UI instead.
+          <InlineCode>{"<ErrorBoundary>"}</InlineCode> catches errors from its subtree: a throw
+          while the children build, and a throw later from a <InlineCode>compute()</InlineCode> or a{" "}
+          <InlineCode>.subscribe()</InlineCode> callback created inside it. The subtree is swapped
+          for the fallback once, and the error does not reach whatever wrote the signal. Nested
+          boundaries catch innermost first, and a fallback that throws goes to the next boundary
+          out. Event handlers, timers and promises are not caught, as in React: for async work read{" "}
+          <InlineCode>query().error</InlineCode>.
         </p>
 
-        <Code>{`<ErrorBoundary fallback={(err) => (
+        <Code>{`<ErrorBoundary fallback={(err, reset) => (
   <div>
     <h3>Something went wrong</h3>
     <p>{err.message}</p>
-    <button onClick={() => location.reload()}>Retry</button>
+    <button onClick={reset}>Try again</button>
   </div>
 )}>
   <RiskyComponent />
@@ -1178,8 +1182,8 @@ const status = state<"loading" | "success" | "error">("loading");
           rows={[
             {
               name: "fallback",
-              type: "(err: Error) => JSX",
-              desc: "Render function called with the caught error.",
+              type: "(err: Error, reset: () => void) => JSX",
+              desc: "Called with the caught error. reset() rebuilds the children.",
             },
             { name: "children", type: "JSX.Element", desc: "The subtree to protect." },
           ]}

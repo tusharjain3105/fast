@@ -2,6 +2,7 @@ import { queueNotification, scheduleSubscriberFlush } from "./batch";
 import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { getErrorOwner, guardWithOwner } from "./owner";
 import { forEachSnapshot } from "./snapshot";
 
 export interface Computed<T> {
@@ -64,6 +65,12 @@ export function compute<T>(getter: () => T): Computed<T> {
     peek: () => _cache,
   });
 
+  // PRD-95: a compute built inside an <ErrorBoundary> reports a throw from its
+  // flush to the boundary. Chosen once here, so the flush stays one stable
+  // reference (batch dedup keys on it) and an unowned compute runs no try.
+  const owner = getErrorOwner();
+  const flush = owner === null ? flushSubscribers : guardWithOwner<void>(owner, flushSubscribers);
+
   function evaluate(): void {
     const currentId = ++_evalId;
 
@@ -111,7 +118,7 @@ export function compute<T>(getter: () => T): Computed<T> {
 
     // Schedule subscriber notification — deferred if inside a propagation scope.
     if (subscribers.size > 0) {
-      scheduleSubscriberFlush(flushSubscribers);
+      scheduleSubscriberFlush(flush);
     }
 
     // Propagate stale-marking to any outer compute() that depends on this one.
@@ -186,7 +193,9 @@ export function compute<T>(getter: () => T): Computed<T> {
       if (!recordByCallback.has(cb)) {
         // Subscribing means "I already have the current value", so a callback
         // re-added mid-flush is not re-notified for that flush.
-        const record: SubscriberRecord<T> = { cb, last: _cache, active: true };
+        const subscriberOwner = getErrorOwner();
+        const callback = subscriberOwner === null ? cb : guardWithOwner(subscriberOwner, cb);
+        const record: SubscriberRecord<T> = { cb: callback, last: _cache, active: true };
         subscribers.add(record);
         recordByCallback.set(cb, record);
       }

@@ -3,6 +3,7 @@ import { queueNotification, runPropagation } from "./batch";
 import { getActiveEffect, getActiveOwnerId } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { getErrorOwner, guardWithOwner } from "./owner";
 import { forEachSnapshot } from "./snapshot";
 
 export interface State<T> {
@@ -92,8 +93,15 @@ export function state<T>(initial: T): State<T> {
       // In SSR, subscriptions are no-ops — return a safe cleanup function.
       if (isSSR) return () => {};
 
-      subscribers.add(cb);
-      return () => subscribers.delete(cb);
+      // PRD-95: a callback subscribed inside an <ErrorBoundary> reports its throw there.
+      const owner = getErrorOwner();
+      if (owner === null) {
+        subscribers.add(cb);
+        return () => subscribers.delete(cb);
+      }
+      const guarded = guardWithOwner(owner, cb);
+      subscribers.add(guarded);
+      return () => subscribers.delete(guarded);
     },
   };
 

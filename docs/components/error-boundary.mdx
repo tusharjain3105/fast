@@ -1,12 +1,12 @@
 # ErrorBoundary
 
-Catch a render error in a subtree and show a fallback instead of losing the page.
+Catch an error in a subtree and show a fallback instead of losing the page.
 
 ## API
 
 ```tsx
 interface ErrorBoundaryProps {
-  fallback: (err: Error) => Node;
+  fallback: Node | ((err: Error, reset: () => void) => Node);
   children?: Node | (() => Node);
 }
 ```
@@ -15,12 +15,23 @@ Import from `@fast/core` or `@fast/core/client`.
 
 | Prop | Behaviour |
 |---|---|
-| `fallback` | Called with the caught error, returns the replacement subtree |
-| `children` | Wrapped in a thunk by the compiler so the render can happen inside a `try`/`catch` |
+| `fallback` | Called with the caught error and a `reset` function, returns the replacement subtree. `reset()` throws the fallback away and builds the children again |
+| `children` | Wrapped in a thunk by the compiler so the build can happen inside a `try`/`catch` |
+
+What a boundary catches:
+
+| Source | Caught |
+|---|---|
+| A throw while the children build, on the client, during hydration and in SSR | Yes |
+| A `compute()` created inside the subtree that throws when it re-runs | Yes |
+| A `.subscribe()` callback (an effect) registered inside the subtree that throws | Yes |
+| An event handler, a `setTimeout`, a rejected promise | No |
+
+A caught error swaps the whole subtree for the fallback once, and it is not rethrown to whatever wrote the signal. Nested boundaries catch innermost first. A fallback that throws, when it is built or later from a `compute()` inside it, goes to the next boundary out; with no boundary out, it reaches the trigger.
 
 Works in SSR string mode too: a throw during the server render is caught and the fallback is serialised in place, so a broken component degrades to a fallback rather than a 500.
 
-For errors outside a render, install the global handlers:
+For errors no boundary sees, install the global handlers:
 
 ```ts
 import { installErrorHandlers } from "@fast/core/client";
@@ -28,22 +39,47 @@ import { installErrorHandlers } from "@fast/core/client";
 installErrorHandlers(({ message, error }) => { ... });
 ```
 
-That covers `window.onerror` and unhandled promise rejections, which no boundary can see.
+That covers `window.onerror` and unhandled promise rejections.
 
 ## Why
 
-The thunk is the whole mechanism. `children` arrives as a function rather than as an already-built subtree, so `ErrorBoundary` can call it inside a `try`. If children were built eagerly by the caller, the throw would happen before the boundary ever ran and there would be nothing to catch.
+The thunk is the first half of the mechanism. `children` arrives as a function rather than as an already-built subtree, so `ErrorBoundary` can call it inside a `try`. If children were built eagerly by the caller, the throw would happen before the boundary ever ran and there would be nothing to catch.
 
-The scope of what it catches is narrow, and worth being precise about, because the equivalent React API has the same limits and people are regularly surprised by them. A boundary catches synchronous errors thrown while its subtree is being built. It does not catch errors thrown later from an event handler, a `setTimeout`, or a rejected promise, because by then the render has finished and the stack no longer runs through the boundary.
+The second half is an owner scope. Fast components run once, so "during render" is a single moment at mount, and an error from a `compute()` re-running after a click would otherwise surface from the click, with the broken UI left on screen. While a boundary builds its children it is the current owner, and every `compute()` and `.subscribe()` callback created in that build records it. When one of them throws later, the error goes to its owner, which swaps in the fallback. The owner is read once when the compute or callback is created: code with no boundary around it runs exactly as before, with no `try` on any write.
 
-In Fast this limit bites slightly differently than in React. Components run once, so "during render" is a single moment at mount rather than something that recurs. An error that would have been caught on a later re-render in React has no later render here; it surfaces from whatever effect or handler triggered it, and needs `installErrorHandlers` or a local `try`.
+Event handlers, timers and promises stay out of scope, as in React. A handler's throw is the handler's to deal with, and it is reported like any uncaught error; a write it makes before throwing still reaches computes in the subtree, and those are caught.
 
 ## How to use
 
 ```tsx
-<ErrorBoundary fallback={(err) => <p className="notice notice-error">{err.message}</p>}>
-  <RiskySubtree />
+<ErrorBoundary
+  fallback={(err, reset) => (
+    <div className="notice notice-error">
+      <p>{err.message}</p>
+      <button onClick={reset}>Try again</button>
+    </div>
+  )}
+>
+  <RiskyWidget />
 </ErrorBoundary>
+```
+
+A widget whose `compute()` throws after a state change shows the fallback, and `reset()` builds it again from scratch:
+
+```tsx
+function RiskyWidget() {
+  const age = state(Math.floor(Math.random() * 100));
+  const label = compute(() => {
+    if (age.value < 18) throw new Error(`Too young: ${age.value}`);
+    return `Age ${age.value}`;
+  });
+  return (
+    <div>
+      <p>{label}</p>
+      <button onClick={() => (age.value = Math.floor(Math.random() * 100))}>Change</button>
+    </div>
+  );
+}
 ```
 
 Put boundaries where a failure has a sensible local fallback: one widget on a dashboard, one card in a feed. A single boundary at the root turns any error into a blank page, which is what you already had.
@@ -66,13 +102,14 @@ const feed = query(() => loadFeed(), { key: "feed" });
 |---|---|---|---|---|
 | API | `<ErrorBoundary fallback={fn}>` | `error.tsx` per route segment, or a class component | None built in | `errorComponent` on a route |
 | Granularity | Anywhere in the tree | Route segment, or manual class boundary | | Route |
+| Errors after mount | Computes and effects in the subtree | Re-renders in the subtree | | Re-renders in the route |
 | Catches async | No | No | | No |
 | Server render errors | Yes, fallback is serialised | Yes, via `error.tsx` | Build or request error | Yes |
-| Reset and retry | Manual | `reset()` passed to the fallback | | Built in |
+| Reset and retry | `reset()` passed to the fallback | `reset()` passed to the fallback | | Built in |
 
-Next's route-level `error.tsx` is more convenient for the common case, because you get a boundary per route without writing one, and its fallback receives a `reset()` function to retry the segment. Fast has no reset: the fallback is a fallback, and recovering means navigating or reloading. That is a real gap and worth knowing before you rely on it.
+Next's route-level `error.tsx` is more convenient for the common case, because you get a boundary per route without writing one. Fast's version is a component rather than a file convention because boundaries here are most useful below route level, around a single widget, where a file convention cannot reach.
 
-The reason Fast's version is a component rather than a file convention is that boundaries here are most useful below route level, around a single widget, where a file convention cannot reach.
+Where React catches an error from a later re-render, Fast catches it from the `compute()` or effect that re-ran, which is the same moment: Fast has no re-render, only the reactive pieces that changed. This is Solid's model.
 
 ## Examples
 

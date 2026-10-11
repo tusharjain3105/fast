@@ -1,6 +1,6 @@
 # PRD-95 solution note
 
-Task 1 is done (merged as `39b7d17`, commits `f3ed933`, `5cffa9e`); task 2 is next.
+Both tasks are done. Task 1 merged as `39b7d17` (commits `f3ed933`, `5cffa9e`).
 
 ## What shipped (task 1)
 
@@ -11,11 +11,42 @@ Task 1 is done (merged as `39b7d17`, commits `f3ed933`, `5cffa9e`); task 2 is ne
   the id counters from the markers, so ids after a boundary stay aligned when server and client
   disagree; a client-only throw swaps to the fallback after hydration with a dev warning.
 
+## What shipped (task 2)
+
+- An owner scope (`packages/core/src/reactivity/owner.ts`): a module-level current owner, set by
+  `ErrorBoundary` while it builds its children. Each build (the first, and each reset) is a fresh
+  scope with `building` and `gone` flags.
+- `compute()` reads the owner once at creation. An unowned compute keeps `flushSubscribers` as its
+  flush; an owned one gets a guarded wrapper, chosen once, so the flush is still one stable
+  reference and batch dedup is untouched. `state().subscribe()` and `compute().subscribe()` wrap
+  the callback only when an owner is current. Code with no boundary runs no extra `try`.
+- A guarded flush or callback runs under its owner, so a `<Show>` swapping branches inside the
+  subtree after mount creates computes that belong to the same boundary.
+- `handle(err)`: rethrows while the scope is building (the boundary's own `try` takes it), drops
+  the error once the scope is gone, otherwise swaps the subtree for `fallback(err, reset)`.
+- The fallback is built under the outer owner, so a throw from it, at once or later, goes to the
+  next boundary out; with none, it reaches the trigger. That includes the fallback swapped in after
+  a client-only throw during hydration.
+- A client-rendered boundary now has an end comment (`/error-boundary`) as well as its anchor, so a
+  swap and a reset know the region; a hydrated one uses the server's markers.
+- Docs: `docs/components/error-boundary.mdx` and the website's Error Boundary section say what is
+  caught (build, computes, subscribe callbacks) and what is not (handlers, timers, promises). The
+  website text used to claim `query()` rejections were caught; they never were.
+- e2e: `/error-boundary/widget` in the fixture app is the user's widget, with `?start=` and `?next=`
+  pinning the rolls.
+
 ## What running it found
 
-- A boundary written in JSX caught nothing before: the compiler wrapped only `<Show>` and `<Match>`
-  children, so a child component ran before the boundary existed.
-- The first fix broke identifier fallbacks and function children; the review caught both.
+- Fast has no `effect()` primitive: the effects a boundary must catch are `.subscribe()` callbacks,
+  which is also what every DOM binding is.
+- Hydration wires reactive text after the component runs, outside any owner. The compute still
+  carries its owner, so its throw is caught either way.
+- Microbenchmark of state writes, no boundary, median of 9 rounds (ns per write), before and after:
+  `state -> subscriber` 88 / 87, `state -> compute -> subscriber` 430 / 430. Inside a boundary the
+  second is about 460.
+- A long-lived compute leaves one stale scoped effect on its dep per evaluation, so a dep's effect
+  set grows with every write (older behaviour; the benchmark uses fresh pairs to avoid measuring
+  it). Logged in `ROADMAP-launch.md`.
 - `_isDev()` reads `process.env.NODE_ENV`, which is undefined in the browser, so production builds
   print dev warnings (older behaviour, logged as a loose end).
 - `<Show>`/`<Match>` with a single function child are still double-wrapped, and a `<Show>` fallback

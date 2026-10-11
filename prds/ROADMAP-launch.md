@@ -79,6 +79,9 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   is undefined in the browser and nothing defines it in `fast build` (found in PRD-95's review).
 - `<Show>`/`<Match>` with a single `{() => ...}` child are double-wrapped, and a `<Show>` fallback
   built with JSX at module level is escaped as text in SSR (found in PRD-95).
+- A long-lived `compute()` leaves one stale scoped effect in its dep's effect set per evaluation,
+  so the set grows with every write and a write gets slower over time (found in PRD-95 task 2:
+  100k writes to one state -> compute pair did not finish in two minutes).
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
   hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
 - The `_` escape hatch: a route whose URL starts with `_` uses `export const path = "/_x"` from a

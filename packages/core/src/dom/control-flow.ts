@@ -9,6 +9,7 @@ import {
   isHydrating,
   isSSR,
 } from "../reactivity/env";
+import { type ErrorOwner, getErrorOwner, runWithErrorOwner } from "../reactivity/owner";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
 
@@ -713,7 +714,7 @@ export function Switch({ children }: SwitchProps): Node {
 export interface ErrorBoundaryProps {
   // The compiler wraps an element fallback in a thunk and leaves (err) => ...,
   // identifiers and calls as written; an eager Node is for direct callers.
-  fallback: Node | ((err: Error) => Node);
+  fallback: Node | ((err: Error, reset: () => void) => Node);
   // The compiler wraps JSX children in a thunk so ErrorBoundary can catch
   // synchronous render errors inside a try/catch. Eager children have already
   // run, so a throw from them cannot be caught here.
@@ -728,9 +729,13 @@ interface BoundaryMarkers extends CfAnchors {
   endCounters: IdCounters;
 }
 
-function renderFallback(fallback: ErrorBoundaryProps["fallback"], err: unknown): Node {
+function renderFallback(
+  fallback: ErrorBoundaryProps["fallback"],
+  err: unknown,
+  reset: () => void,
+): Node {
   if (typeof fallback !== "function") return fallback;
-  return fallback(err instanceof Error ? err : new Error(String(err)));
+  return fallback(err instanceof Error ? err : new Error(String(err)), reset);
 }
 
 function buildChildren(children: ErrorBoundaryProps["children"]): Node {
@@ -774,56 +779,31 @@ function findBoundaryMarkers(id: string): BoundaryMarkers | null {
   return null;
 }
 
-// Hydrate over the server's result. Nodes built here are discarded: running a
-// branch only collects its ids, which bind to the server's DOM.
-function hydrateBoundary(
-  markers: BoundaryMarkers,
-  fallback: ErrorBoundaryProps["fallback"],
-  children: ErrorBoundaryProps["children"],
-): void {
-  const { start, end, fallbackCounters, endCounters } = markers;
+// One build of a boundary's children. Computes and callbacks created during the
+// build record it as their owner, and a later throw from them swaps in the
+// fallback. Each build (the first, and each reset) gets a fresh scope, so a throw
+// from a subtree that is already gone is dropped rather than swapping twice.
+type BoundaryScope = ErrorOwner & { building: boolean; gone: boolean };
 
-  if (fallbackCounters) {
-    _setIdCounters(fallbackCounters);
-    // The server's error never reaches the client, only what its fallback rendered.
-    renderFallback(fallback, new Error("ErrorBoundary: the server rendered the fallback"));
-    _setIdCounters(endCounters);
-    return;
-  }
-
-  let threw = false;
-  let clientError: unknown = null;
-  try {
-    buildChildren(children);
-  } catch (err) {
-    threw = true;
-    clientError = err;
-  }
-  _setIdCounters(endCounters);
-  if (!threw) return;
-
-  if (_isDev()) {
-    console.warn(
-      "[fast] hydration mismatch: ErrorBoundary children threw on the client but not on the server; showing the fallback",
-      clientError,
-    );
-  }
-  // h() builds no real DOM while hydrating, so the swap waits until it ends.
-  queueMicrotask(() => {
-    if (!start.isConnected) return;
-    for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
-      fireUnmount(node);
-    }
-    clearBetween(start, end);
-    const content = renderFallback(fallback, clientError);
-    const roots = content instanceof DocumentFragment ? Array.from(content.childNodes) : [content];
-    insertBefore(end, content);
-    for (const node of roots) fireMount(node);
-  });
+function createBoundaryScope(onError: (err: unknown) => void): BoundaryScope {
+  const scope: BoundaryScope = {
+    building: true,
+    gone: false,
+    handle(err: unknown): void {
+      // Still building: the boundary's own try/catch takes it.
+      if (scope.building) throw err;
+      if (scope.gone) return;
+      scope.gone = true;
+      onError(err);
+    },
+  };
+  return scope;
 }
 
 export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node {
   const id = _nextControlFlowId();
+  // The boundary around this one: where a throwing fallback goes.
+  const parent = getErrorOwner();
 
   if (_ssrStringMode) {
     let open = `${BOUNDARY_TYPE}:${id}`;
@@ -832,30 +812,110 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
       html = serializeBoundaryContent(typeof children === "function" ? children() : children);
     } catch (err) {
       open += `:err:${_getIdCounters().join(".")}`;
-      html = serializeBoundaryContent(renderFallback(fallback, err));
+      html = serializeBoundaryContent(renderFallback(fallback, err, () => {}));
     }
     const close = `/${BOUNDARY_TYPE}:${id}:${_getIdCounters().join(".")}`;
     return new SafeHtml(`<!--${open}-->${html}<!--${close}-->`) as unknown as Node;
   }
 
   const markers = isHydrating ? findBoundaryMarkers(id) : null;
+  const start = markers?.start ?? document.createComment("error-boundary");
+  const end = markers?.end ?? document.createComment("/error-boundary");
+
+  function buildInScope(): Node {
+    const scope = createBoundaryScope(showFallback);
+    try {
+      return runWithErrorOwner(scope, () => buildChildren(children));
+    } catch (err) {
+      scope.gone = true;
+      throw err;
+    } finally {
+      scope.building = false;
+    }
+  }
+
+  // Built under the outer boundary, so a throw from the fallback, now or from a
+  // compute inside it later, is the outer boundary's to catch.
+  function buildFallback(err: unknown): Node {
+    return runWithErrorOwner(parent, () => renderFallback(fallback, err, reset));
+  }
+
+  function buildChildrenOrFallback(): Node {
+    try {
+      return buildInScope();
+    } catch (err) {
+      return buildFallback(err);
+    }
+  }
+
+  function replaceContent(build: () => Node): void {
+    if (!start.parentNode) return;
+    for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
+      fireUnmount(node);
+    }
+    clearBetween(start, end);
+    let content: Node;
+    try {
+      content = build();
+    } catch (err) {
+      if (parent === null) throw err;
+      parent.handle(err);
+      return;
+    }
+    const roots = content instanceof DocumentFragment ? Array.from(content.childNodes) : [content];
+    insertBefore(end, content);
+    for (const node of roots) fireMount(node);
+  }
+
+  function showFallback(err: unknown): void {
+    // h() builds no real DOM while hydrating, so the swap waits until it ends.
+    if (isHydrating) queueMicrotask(() => replaceContent(() => buildFallback(err)));
+    else replaceContent(() => buildFallback(err));
+  }
+
+  function reset(): void {
+    replaceContent(buildChildrenOrFallback);
+  }
+
+  // Hydrate over the server's result. Nodes built here are discarded: running a
+  // branch only collects its ids, which bind to the server's DOM.
+  function hydrateBoundary({ fallbackCounters, endCounters }: BoundaryMarkers): void {
+    if (fallbackCounters) {
+      _setIdCounters(fallbackCounters);
+      // The server's error never reaches the client, only what its fallback rendered.
+      buildFallback(new Error("ErrorBoundary: the server rendered the fallback"));
+      _setIdCounters(endCounters);
+      return;
+    }
+
+    let clientError: { err: unknown } | null = null;
+    try {
+      buildInScope();
+    } catch (err) {
+      clientError = { err };
+    }
+    _setIdCounters(endCounters);
+    if (clientError === null) return;
+
+    const { err } = clientError;
+    if (_isDev()) {
+      console.warn(
+        "[fast] hydration mismatch: ErrorBoundary children threw on the client but not on the server; showing the fallback",
+        err,
+      );
+    }
+    queueMicrotask(() => {
+      if (start.isConnected) replaceContent(() => buildFallback(err));
+    });
+  }
+
   if (markers) {
-    hydrateBoundary(markers, fallback, children);
+    hydrateBoundary(markers);
     return document.createDocumentFragment();
   }
 
-  const anchor = document.createComment("error-boundary");
   const frag = document.createDocumentFragment();
-  frag.appendChild(anchor);
-
-  let content: Node;
-  try {
-    content = buildChildren(children);
-  } catch (err) {
-    content = renderFallback(fallback, err);
-  }
-
-  frag.appendChild(content);
+  frag.append(start, buildChildrenOrFallback(), end);
   return frag;
 }
 
