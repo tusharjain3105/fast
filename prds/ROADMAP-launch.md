@@ -37,7 +37,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
    hydration, proven with the `self` suite).
 2. PRD-88 route types (PRD-97 `routes/` is done, merged `17e338c`).
 3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
-4. PRD-89 design, for user approval.
+4. PRD-89 and PRD-102 designs together (loaders that return `query()`, async components and streaming), for user approval. PRD-101 (Dynamic children) is a small bug fix that can run any time.
 4b. PRD-100 @fast/auth on Fast's server and in the browser (after PRD-68 and PRD-88), then PRD-98 create-fast's auth option.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
@@ -79,6 +79,8 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   is undefined in the browser and nothing defines it in `fast build` (found in PRD-95's review).
 - `<Show>`/`<Match>` with a single `{() => ...}` child are double-wrapped, and a `<Show>` fallback
   built with JSX at module level is escaped as text in SSR (found in PRD-95).
+- Flaky e2e under load: two `tests/e2e/studio.spec.ts` tests failed once with
+  `net::ERR_INCOMPLETE_CHUNKED_ENCODING` while the machine was busy (2026-10-11), passed on rerun.
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
   hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
 
