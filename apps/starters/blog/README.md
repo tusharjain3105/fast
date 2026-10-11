@@ -34,14 +34,14 @@ settings instead of shipping a `.env`.
 
 | Where | Fast feature |
 |---|---|
-| `pages/index.tsx` | Server-rendered list, hydrated in the browser |
-| `pages/articles/[slug]/index.tsx` | Dynamic routes, a loader per request |
-| `pages/new/index.tsx` | `bind:value` two-way binding, posting to an API route |
-| `pages/drafts/index.tsx` | Per-user data, the loader reads the session |
-| `pages/login/index.tsx` | Sign up and sign in against the auth API routes |
-| `pages/api/**/index.ts` | File-based API routes (GET, POST) |
+| `routes/index.tsx` | Server-rendered list, hydrated in the browser |
+| `routes/articles/[slug]/index.tsx` | Dynamic routes, a loader per request |
+| `routes/new/index.tsx` | `bind:value` two-way binding, posting to an API route |
+| `routes/drafts/index.tsx` | Per-user data, the loader reads the session |
+| `routes/login/index.tsx` | Sign up and sign in against the auth API routes |
+| `routes/api/**/index.ts` | File-based API routes (GET, POST) |
 | `session.ts` | Cookie sessions with `@fast/session` |
 | `db/` | SQLite schema, migrations and seed through `@fast/core/server` |
-| `pages/_ui/` | Tailwind v4 UI kit: Button, Card, Input |
+| `routes/_ui/` | Tailwind v4 UI kit: Button, Card, Input |
 
 Open Studio's Database panel to browse the tables while you click around.

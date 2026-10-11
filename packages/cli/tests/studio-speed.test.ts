@@ -45,7 +45,7 @@ const SESSION_PAGE = `export default function Me() { return <p>{Fast.server.sess
 function page(overrides: Partial<SpeedPage> = {}): SpeedPage {
   return {
     path: "/about",
-    file: "pages/about/page.tsx",
+    file: "routes/about/page.tsx",
     renderMode: "ssr",
     declared: true,
     hasGuard: false,
@@ -127,28 +127,28 @@ export default function Thread() { void api("/api/riffs/1"); return <p>thread</p
 // ---------------------------------------------------------------------------
 describe("localImportSources() — what a page pulls in", () => {
   const files: Record<string, string> = {
-    "/app/pages/riff/page.tsx": `import { api } from "../_ui/api";
+    "/app/routes/riff/page.tsx": `import { api } from "../_ui/api";
 import type { RiffView } from "../_ui/types";
 import { Card } from "../_ui/card";
 import { state } from "@fast/core";`,
-    "/app/pages/_ui/api.ts": `import { base } from "./config";\nexport const api = (p) => fetch(base + p);`,
-    "/app/pages/_ui/config.ts": `export const base = "";`,
-    "/app/pages/_ui/card.tsx": `import { api } from "./api";\nexport const Card = () => null;`,
-    "/app/pages/_ui/types.ts": `export interface RiffView { id: number }`,
+    "/app/routes/_ui/api.ts": `import { base } from "./config";\nexport const api = (p) => fetch(base + p);`,
+    "/app/routes/_ui/config.ts": `export const base = "";`,
+    "/app/routes/_ui/card.tsx": `import { api } from "./api";\nexport const Card = () => null;`,
+    "/app/routes/_ui/types.ts": `export interface RiffView { id: number }`,
   };
   const read = (path: string): string | null => files[path] ?? null;
 
   it("follows relative imports transitively, once each, skipping types and packages", () => {
     const sources = localImportSources(
-      "/app/pages/riff/page.tsx",
-      files["/app/pages/riff/page.tsx"] ?? "",
+      "/app/routes/riff/page.tsx",
+      files["/app/routes/riff/page.tsx"] ?? "",
       read,
     );
     expect(sources.sort()).toEqual(
       [
-        files["/app/pages/_ui/api.ts"],
-        files["/app/pages/_ui/card.tsx"],
-        files["/app/pages/_ui/config.ts"],
+        files["/app/routes/_ui/api.ts"],
+        files["/app/routes/_ui/card.tsx"],
+        files["/app/routes/_ui/config.ts"],
       ].sort(),
     );
   });

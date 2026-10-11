@@ -5,22 +5,22 @@ import { buildCatalog, callRpc, resolveCookie, sendRequest } from "../src/studio
 import type { StudioRoute } from "../src/studio/routes";
 
 const ROUTES: StudioRoute[] = [
-  { path: "/", kind: "page", paramNames: [], filePath: "/app/pages/page.tsx", renderMode: "ssr" },
+  { path: "/", kind: "page", paramNames: [], filePath: "/app/routes/page.tsx", renderMode: "ssr" },
   {
     path: "/todos/:id",
     kind: "page",
     paramNames: ["id"],
-    filePath: "/app/pages/todos/[id]/page.tsx",
+    filePath: "/app/routes/todos/[id]/page.tsx",
     renderMode: "isr",
   },
   {
     path: "/api/todos",
     kind: "api",
     paramNames: [],
-    filePath: "/app/pages/api/todos/route.ts",
+    filePath: "/app/routes/api/todos/route.ts",
     methods: ["GET", "POST"],
   },
-  { path: "/presence", kind: "ws", paramNames: [], filePath: "/app/pages/presence/ws.ts" },
+  { path: "/presence", kind: "ws", paramNames: [], filePath: "/app/routes/presence/ws.ts" },
 ];
 
 const RPCS = [
@@ -86,8 +86,8 @@ describe("buildCatalog() — endpoints from routes and the rpc registry", () => 
 
   it("lists one entry per route.ts method, with project-relative files", () => {
     expect(catalog.routes).toEqual([
-      { kind: "route", method: "GET", path: "/api/todos", file: "pages/api/todos/route.ts" },
-      { kind: "route", method: "POST", path: "/api/todos", file: "pages/api/todos/route.ts" },
+      { kind: "route", method: "GET", path: "/api/todos", file: "routes/api/todos/route.ts" },
+      { kind: "route", method: "POST", path: "/api/todos", file: "routes/api/todos/route.ts" },
     ]);
   });
 
@@ -97,7 +97,7 @@ describe("buildCatalog() — endpoints from routes and the rpc registry", () => 
       ["/todos/:id", ["id"]],
     ]);
     expect(catalog.sockets).toEqual([
-      { kind: "ws", path: "/presence", file: "pages/presence/ws.ts" },
+      { kind: "ws", path: "/presence", file: "routes/presence/ws.ts" },
     ]);
   });
 });

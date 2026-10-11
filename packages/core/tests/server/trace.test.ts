@@ -114,7 +114,7 @@ describe("trace — enabled", () => {
   it("recordSpan() adds an already-measured span under the current parent", async () => {
     const { id } = await traced(buffer, async () => {
       await span("render", "render", async () => {
-        recordSpan("compile pages/x.tsx", "compile", 3);
+        recordSpan("compile routes/x.tsx", "compile", 3);
       });
       return ok();
     });
@@ -126,13 +126,13 @@ describe("trace — enabled", () => {
 
   it("annotateTrace() sets trace-level attributes and kind", async () => {
     const { id } = await traced(buffer, async () => {
-      annotateTrace({ kind: "page", attrs: { renderMode: "static", file: "pages/page.tsx" } });
+      annotateTrace({ kind: "page", attrs: { renderMode: "static", file: "routes/page.tsx" } });
       annotateTrace({ attrs: { htmlBytes: 120 } });
       return ok();
     });
     expect(buffer.get(id)).toMatchObject({
       kind: "page",
-      attrs: { renderMode: "static", file: "pages/page.tsx", htmlBytes: 120 },
+      attrs: { renderMode: "static", file: "routes/page.tsx", htmlBytes: 120 },
     });
   });
 

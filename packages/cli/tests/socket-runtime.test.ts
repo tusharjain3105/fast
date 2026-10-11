@@ -157,7 +157,9 @@ describe("createServerSocket() - the handler's socket", () => {
 
 describe("readSocketDefinition() - the socket export", () => {
   it("names the file when socket is not an object", () => {
-    expect(() => readSocketDefinition({ socket: 1 }, "pages/chat.tsx")).toThrow(/pages\/chat\.tsx/);
+    expect(() => readSocketDefinition({ socket: 1 }, "routes/chat.tsx")).toThrow(
+      /routes\/chat\.tsx/,
+    );
   });
 });
 

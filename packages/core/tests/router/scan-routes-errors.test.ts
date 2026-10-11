@@ -118,10 +118,10 @@ describe("modules that fail to parse", () => {
 });
 
 describe("ambiguous filenames", () => {
-  it("rejects a *.server.ts file directly under pages/", async () => {
+  it("rejects a *.server.ts file directly under routes/", async () => {
     fixture();
     // The suffix marks a server-only helper that the client build stubs. A file
-    // under pages/ is a route. A file that is both has no coherent meaning.
+    // under routes/ is a route. A file that is both has no coherent meaning.
     write("explore.server.ts", `export const GET = () => 1;`);
     await expect(scanRoutes(DIR)).rejects.toThrow(/server/i);
   });
@@ -143,7 +143,7 @@ describe("ambiguous filenames", () => {
     await expect(scanRoutes(DIR)).rejects.toThrow(/server/i);
   });
 
-  it("allows a server module outside pages/", async () => {
+  it("allows a server module outside routes/", async () => {
     fixture();
     // Only files under the scanned directory are routes; helpers live above it
     // and are reached by import, not by URL.

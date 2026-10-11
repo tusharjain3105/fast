@@ -5,7 +5,7 @@ One file can serve an HTML page and a JSON API at the same URL. The request deci
 ## API
 
 ```ts
-// pages/users/[id].tsx
+// routes/users/[id].tsx
 import type { Ctx, RouteHandlerContext } from "@fast/core";
 
 export default function Page() {}   // or: export const Page = ...
@@ -38,6 +38,8 @@ A method with no matching export returns `405` with an `Allow` header listing wh
 
 `export const path` must be a string literal starting with `/`, built from plain segments, `:name` params and one trailing `*name` catch-all. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
 
+A `_`-prefixed file or folder is never a route, so the override is also how a URL starting with `_` is served: `export const path = "/_health"` in `routes/health.ts`. Paths starting with `/__` are reserved for Fast's dev tools. See [routing](introduction.mdx).
+
 `fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override. `Ctx<"...">` and `LoaderArgs<"...">` accept only keys in that map, and type `params` from it: `[id]` and `:id` are strings, `[...rest]` and `*rest` are `string[]`. Plain `Ctx`, or no annotation at all, keeps working.
 
 ## Why
@@ -53,7 +55,7 @@ The `405` with an `Allow` header is a small thing that was a real bug before. Wi
 ## How to use
 
 ```tsx
-// pages/hashtags.tsx
+// routes/hashtags.tsx
 export const title = "Hashtags";
 
 export default function HashtagsPage() { ... }
@@ -86,7 +88,7 @@ export async function GET({ request }: RouteHandlerContext) {
 Give an old URL to a file without moving it:
 
 ```tsx
-// pages/legacy-profile.tsx serves /u/:id
+// routes/legacy-profile.tsx serves /u/:id
 export const path = "/u/:id";
 
 export async function GET({ params }: Ctx<"/u/:id">) {
@@ -114,7 +116,7 @@ The risk in this design is worth naming: one file now has two audiences, and it 
 A resource that is browsed and consumed:
 
 ```tsx
-// pages/riff/[id].tsx
+// routes/riff/[id].tsx
 export default function RiffPage() { ... }
 
 export async function GET({ params }: RouteHandlerContext) {
@@ -131,7 +133,7 @@ export async function DELETE({ params, request }: RouteHandlerContext) {
 An API-only route, which is just a file with no default export:
 
 ```ts
-// pages/api/auth/login.ts
+// routes/api/auth/login.ts
 export async function POST({ body }: RouteHandlerContext) {
   const user = await signIn(db, body);
   const response = json({ user });
@@ -143,7 +145,7 @@ export async function POST({ body }: RouteHandlerContext) {
 A page-only route, which is a file with no method exports:
 
 ```tsx
-// pages/about.tsx
+// routes/about.tsx
 export const title = "About";
 export default function AboutPage() { return <article>…</article>; }
 ```

@@ -17,6 +17,6 @@
       "Step 2: Update docs, PRODUCT.md and create-fast templates",
       "Step 3: Run every e2e config, the website specs and verify:scaffold"
     ],
-    "passes": false
+    "passes": true
   }
 ]

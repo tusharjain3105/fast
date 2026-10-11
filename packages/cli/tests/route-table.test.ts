@@ -27,13 +27,13 @@ function write(rel: string, body: string): void {
 
 beforeAll(() => {
   rmSync(DIR, { recursive: true, force: true });
-  write("pages/explore.tsx", PAGE);
-  write("pages/api/riffs.ts", `export const GET = () => 1;\nexport const POST = () => 2;`);
-  write("pages/hashtags.tsx", `${PAGE}\nexport const GET = () => 1;`);
-  write("pages/classic/index.tsx", PAGE);
-  write("pages/classic/index.ts", `export const DELETE = () => 1;`);
-  write("pages/live.ts", "export const socket = {};");
-  write("pages/side.tsx", `globalThis.__routeTableImported = true;\n${PAGE}`);
+  write("routes/explore.tsx", PAGE);
+  write("routes/api/riffs.ts", `export const GET = () => 1;\nexport const POST = () => 2;`);
+  write("routes/hashtags.tsx", `${PAGE}\nexport const GET = () => 1;`);
+  write("routes/classic/index.tsx", PAGE);
+  write("routes/classic/index.ts", `export const DELETE = () => 1;`);
+  write("routes/live.ts", "export const socket = {};");
+  write("routes/side.tsx", `globalThis.__routeTableImported = true;\n${PAGE}`);
 });
 
 afterAll(() => {
@@ -48,7 +48,7 @@ function shape(table: Awaited<ReturnType<typeof fromScan>>) {
 
 describe("fromScan - static table", () => {
   it("finds pages, handler-only modules, unified files and the classic pair", async () => {
-    expect(shape(await fromScan(join(DIR, "pages")))).toEqual([
+    expect(shape(await fromScan(join(DIR, "routes")))).toEqual([
       { path: "/api/riffs", hasPage: false, methods: ["GET", "POST"] },
       { path: "/classic", hasPage: true, methods: ["DELETE"] },
       { path: "/explore", hasPage: true, methods: [] },
@@ -59,37 +59,37 @@ describe("fromScan - static table", () => {
   });
 
   it("imports no route module while building the table", async () => {
-    await fromScan(join(DIR, "pages"));
+    await fromScan(join(DIR, "routes"));
     expect((globalThis as Record<string, unknown>).__routeTableImported).toBeUndefined();
   });
 
   it("records which file answers each method", async () => {
-    const classic = (await fromScan(join(DIR, "pages"))).routes.find((r) => r.path === "/classic");
+    const classic = (await fromScan(join(DIR, "routes"))).routes.find((r) => r.path === "/classic");
     expect(classic?.methods.DELETE).toContain(join("classic", "index.ts"));
     expect(classic?.file).toContain(join("classic", "index.tsx"));
   });
 
   it("finds socket exports as routes", async () => {
-    const live = (await fromScan(join(DIR, "pages"))).routes.find((r) => r.path === "/live");
+    const live = (await fromScan(join(DIR, "routes"))).routes.find((r) => r.path === "/live");
     expect(live?.socketFile).toContain("live.ts");
   });
 });
 
 describe("fromManifest - same table, no imports", () => {
   it("produces the same table a scan produces", async () => {
-    const scanned = await fromScan(join(DIR, "pages"));
+    const scanned = await fromScan(join(DIR, "routes"));
     expect(shape(fromManifest(manifestFor(scanned, DIR)))).toEqual(shape(scanned));
   });
 
   it("carries socket files", async () => {
-    const loaded = fromManifest(manifestFor(await fromScan(join(DIR, "pages")), DIR));
+    const loaded = fromManifest(manifestFor(await fromScan(join(DIR, "routes")), DIR));
     expect(loaded.routes.find((r) => r.path === "/live")?.socketFile).toBe(
-      join("pages", "live.ts"),
+      join("routes", "live.ts"),
     );
   });
 
   it("keeps project-relative identities", async () => {
-    const loaded = fromManifest(manifestFor(await fromScan(join(DIR, "pages")), DIR));
+    const loaded = fromManifest(manifestFor(await fromScan(join(DIR, "routes")), DIR));
     for (const route of loaded.routes) {
       for (const file of [...route.files, ...Object.values(route.methods)]) {
         expect(file.startsWith("/")).toBe(false);
@@ -101,7 +101,7 @@ describe("fromManifest - same table, no imports", () => {
 
 describe("loadExport - import on demand", () => {
   it("imports a handler only when asked, through the given loader", async () => {
-    const table = fromManifest(manifestFor(await fromScan(join(DIR, "pages")), DIR));
+    const table = fromManifest(manifestFor(await fromScan(join(DIR, "routes")), DIR));
     const riffs = table.routes.find((r) => r.path === "/api/riffs");
     const seen: string[] = [];
     const load = dynamicLoader(DIR);
@@ -113,20 +113,20 @@ describe("loadExport - import on demand", () => {
       riffs?.methods.GET ?? "",
       "GET",
     );
-    expect(seen).toEqual([join("pages", "api", "riffs.ts")]);
+    expect(seen).toEqual([join("routes", "api", "riffs.ts")]);
     expect((handler as () => number)()).toBe(1);
   });
 
   it("names the file and the export when the export has gone", async () => {
-    await expect(loadExport(async () => ({}), "pages/x.ts", "GET")).rejects.toThrow(
-      /pages\/x\.ts.*GET/,
+    await expect(loadExport(async () => ({}), "routes/x.ts", "GET")).rejects.toThrow(
+      /routes\/x\.ts.*GET/,
     );
   });
 });
 
 describe("manifestFor - portable manifest", () => {
   it("writes every path relative to the project root", async () => {
-    const manifest = manifestFor(await fromScan(join(DIR, "pages")), DIR);
+    const manifest = manifestFor(await fromScan(join(DIR, "routes")), DIR);
     const files = [...manifest.routes.flatMap((r) => [...r.files, ...Object.values(r.methods)])];
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
@@ -136,16 +136,16 @@ describe("manifestFor - portable manifest", () => {
   });
 
   it("stamps version 3", async () => {
-    expect(manifestFor(await fromScan(join(DIR, "pages")), DIR).version).toBe(3);
+    expect(manifestFor(await fromScan(join(DIR, "routes")), DIR).version).toBe(3);
   });
 
   it("records every file contributing to a path", async () => {
-    const manifest = manifestFor(await fromScan(join(DIR, "pages")), DIR);
+    const manifest = manifestFor(await fromScan(join(DIR, "routes")), DIR);
     expect(manifest.routes.find((r) => r.path === "/classic")?.files).toHaveLength(2);
   });
 
   it("records which file answers each method", async () => {
-    const manifest = manifestFor(await fromScan(join(DIR, "pages")), DIR);
+    const manifest = manifestFor(await fromScan(join(DIR, "routes")), DIR);
     const riffs = manifest.routes.find((r) => r.path === "/api/riffs");
     expect(Object.keys(riffs?.methods ?? {}).sort()).toEqual(["GET", "POST"]);
     expect(riffs?.hasPage).toBe(false);
@@ -175,8 +175,8 @@ describe("manifest validation - refusals", () => {
       routes: [
         {
           path: "/x",
-          file: "/Users/someone/build/pages/x.tsx",
-          files: ["/Users/someone/build/pages/x.tsx"],
+          file: "/Users/someone/build/routes/x.tsx",
+          files: ["/Users/someone/build/routes/x.tsx"],
           hasPage: true,
           hasLoader: false,
           methods: {},
@@ -189,14 +189,14 @@ describe("manifest validation - refusals", () => {
 
 describe("manifest completeness - build-time check", () => {
   it("reports a scanned route the manifest does not carry", async () => {
-    const table = await fromScan(join(DIR, "pages"));
+    const table = await fromScan(join(DIR, "routes"));
     const manifest = manifestFor(table, DIR);
     manifest.routes = manifest.routes.filter((r) => r.path !== "/api/riffs");
     expect(missingFromManifest(table, manifest)).toEqual(["/api/riffs"]);
   });
 
   it("reports a dropped socket", async () => {
-    const table = await fromScan(join(DIR, "pages"));
+    const table = await fromScan(join(DIR, "routes"));
     const manifest = manifestFor(table, DIR);
     const live = manifest.routes.find((r) => r.path === "/live");
     if (live !== undefined) delete live.socketFile;
@@ -204,7 +204,7 @@ describe("manifest completeness - build-time check", () => {
   });
 
   it("reports a route whose methods were dropped", async () => {
-    const table = await fromScan(join(DIR, "pages"));
+    const table = await fromScan(join(DIR, "routes"));
     const manifest = manifestFor(table, DIR);
     const riffs = manifest.routes.find((r) => r.path === "/api/riffs");
     if (riffs !== undefined) delete riffs.methods.POST;
@@ -212,7 +212,7 @@ describe("manifest completeness - build-time check", () => {
   });
 
   it("reports a page that was dropped from its route", async () => {
-    const table = await fromScan(join(DIR, "pages"));
+    const table = await fromScan(join(DIR, "routes"));
     const manifest = manifestFor(table, DIR);
     const explore = manifest.routes.find((r) => r.path === "/explore");
     if (explore !== undefined) explore.hasPage = false;
@@ -220,7 +220,7 @@ describe("manifest completeness - build-time check", () => {
   });
 
   it("finds nothing missing when the manifest matches the scan", async () => {
-    const table = await fromScan(join(DIR, "pages"));
+    const table = await fromScan(join(DIR, "routes"));
     expect(missingFromManifest(table, manifestFor(table, DIR))).toEqual([]);
   });
 });

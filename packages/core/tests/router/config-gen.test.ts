@@ -8,7 +8,7 @@ import type { ScannedRoute } from "../../src/router/scanner";
 // Task 3: generateRouteConfig() — produces TypeScript with dynamic imports
 // ---------------------------------------------------------------------------
 describe("generateRouteConfig() — source code generation", () => {
-  const baseDir = "/app/pages";
+  const baseDir = "/app/routes";
 
   it("produces an import for @fast/core", () => {
     const routes: ScannedRoute[] = [

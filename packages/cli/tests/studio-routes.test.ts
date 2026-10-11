@@ -17,11 +17,11 @@ describe("paramNamesFromPath() — param extraction", () => {
 describe("collectRoutes() — normalization", () => {
   it("normalizes a page route with render mode, params, guard, and navigation flag", () => {
     const routes = collectRoutes({
-      pages: [{ path: "/users/:id", filePath: "/app/pages/users/[id]/page.tsx" }],
+      pages: [{ path: "/users/:id", filePath: "/app/routes/users/[id]/page.tsx" }],
       apiHandlers: [],
       wsRoutes: [],
       pageMeta: {
-        "/app/pages/users/[id]/page.tsx": {
+        "/app/routes/users/[id]/page.tsx": {
           renderMode: "ssr",
           navigation: "server",
           hasGuard: true,
@@ -42,7 +42,7 @@ describe("collectRoutes() — normalization", () => {
 
   it("defaults a page to ssr render mode, no guard, no serverNav when meta is absent", () => {
     const routes = collectRoutes({
-      pages: [{ path: "/", filePath: "/app/pages/page.tsx" }],
+      pages: [{ path: "/", filePath: "/app/routes/page.tsx" }],
       apiHandlers: [],
       wsRoutes: [],
     });
@@ -58,8 +58,8 @@ describe("collectRoutes() — normalization", () => {
     const routes = collectRoutes({
       pages: [],
       apiHandlers: [
-        { path: "/users", method: "POST", filePath: "/app/pages/users/route.ts" },
-        { path: "/users", method: "GET", filePath: "/app/pages/users/route.ts" },
+        { path: "/users", method: "POST", filePath: "/app/routes/users/route.ts" },
+        { path: "/users", method: "GET", filePath: "/app/routes/users/route.ts" },
       ],
       wsRoutes: [],
     });
@@ -71,7 +71,7 @@ describe("collectRoutes() — normalization", () => {
     const routes = collectRoutes({
       pages: [],
       apiHandlers: [],
-      wsRoutes: [{ path: "/chat", filePath: "/app/pages/chat.tsx" }],
+      wsRoutes: [{ path: "/chat", filePath: "/app/routes/chat.tsx" }],
       wsConnectionCounts: { "/chat": 3 },
     });
     const ws = routes.find((r) => r.kind === "ws");
@@ -82,7 +82,7 @@ describe("collectRoutes() — normalization", () => {
     const routes = collectRoutes({
       pages: [],
       apiHandlers: [],
-      wsRoutes: [{ path: "/chat", filePath: "/app/pages/chat.tsx" }],
+      wsRoutes: [{ path: "/chat", filePath: "/app/routes/chat.tsx" }],
     });
     expect(routes.find((r) => r.kind === "ws")?.wsConnections).toBe(0);
   });

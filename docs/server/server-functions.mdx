@@ -30,7 +30,7 @@ export function hashPassword(pw: string) {
 ```
 
 ```tsx
-// pages/riffs.tsx
+// routes/riffs.tsx
 import { listRiffs } from "../../server/riffs.server";
 
 export default function Page() {
@@ -88,17 +88,17 @@ between them is an oracle for probing which functions exist.
 
 ## How to use
 
-Put the module outside `pages/`.
+Put the module outside `routes/`.
 
 ```
 server/
   riffs.server.ts     # server functions live here
-pages/
+routes/
   riffs.tsx           # imports from ../../server/riffs.server
 ```
 
 This is a constraint worth knowing about before you hit it: **a `.server.ts` file
-cannot live under `pages/`.** Everything under `pages/` is a route, and the
+cannot live under `routes/`.** Everything under `routes/` is a route, and the
 `.server.` suffix marks a module the client build stubs, so the two conventions
 collide and the dev server refuses to serve it with an error saying so.
 Colocating a server function beside the page that uses it is the obvious thing to
@@ -140,7 +140,7 @@ SSR render gets, so cookies and headers are where you expect them.
 |---|---|---|---|
 | Marking server code | `rpc()` inside a `.server.ts` module | `"use server"` directive | `createServerFn()` |
 | What decides reachability | An explicit allowlist | The directive, per file or per function | The wrapper |
-| Colocation with the page | Not allowed, must sit outside `pages/` | Allowed | Allowed |
+| Colocation with the page | Not allowed, must sit outside `routes/` | Allowed | Allowed |
 | Typed arguments and return | Yes, through the import | Yes | Yes, with validators |
 | Progressive enhancement | No. A form needs JavaScript | Yes, Server Actions submit without it | No |
 | Transport | One POST endpoint | Framework-managed action ids | One endpoint per function |
@@ -164,7 +164,7 @@ export const listRiffs = rpc(async (limit: number) =>
 ```
 
 ```tsx
-// pages/index.tsx
+// routes/index.tsx
 const riffs = query(() => listRiffs(20), { key: "riffs" });
 
 <Show when={() => !riffs.loading.value} fallback={<Spinner />}>

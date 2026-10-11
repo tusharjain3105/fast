@@ -48,7 +48,7 @@ const DEFAULT_QUEUE_OPTIONS = {
  * Callers may pass a relative path ("/ws"), the way live() already allows for
  * SSE. Requiring an absolute ws:// URL forces the author to read `location` in
  * the component body, and components run during SSR where there is no
- * location — which is how apps/website/pages/ws made the whole page 500.
+ * location — which is how apps/website/routes/ws made the whole page 500.
  *
  * Takes the origin as an argument rather than reading the global so it can be
  * tested without mutating globalThis.location.

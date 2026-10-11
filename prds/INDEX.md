@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**58 of 79 PRDs complete**, 306 of 367 tasks ticked.
+**59 of 79 PRDs complete**, 307 of 367 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (20)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -43,10 +43,9 @@ its own commits and solution note saying the old number.
 | 92 | [production-server-no-dev-code](./prd-92-production-server-no-dev-code/) | A production server ships no dev code | Not started |
 | 94 | [for-touches-only-changes](./prd-94-for-touches-only-changes/) | For updates touch only what changed | Not started |
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | In progress (1/2) |
-| 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | In progress (1/2) |
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 
-## Complete (58)
+## Complete (59)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -108,6 +107,7 @@ its own commits and solution note saying the old number.
 | 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 | 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | 1 | yes |
 | 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | 2 | yes |
+| 97 | [routes-directory](./prd-97-routes-directory/) | Routes live in routes/ | 2 | yes |
 
 ## Planned, with no folder yet
 

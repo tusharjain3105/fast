@@ -4,7 +4,7 @@
     "description": "Landing sections as shipped are covered by e2e: hero, cards, comparison, primitives, get started",
     "steps": [
       "Step 1: Write apps/website/e2e/landing.spec.ts: each section heading renders, hero and footer CTA hrefs match the Decisions table, five primitive cards render",
-      "Step 2: Fix whatever the spec finds in pages/index.tsx",
+      "Step 2: Fix whatever the spec finds in routes/index.tsx",
       "Step 3: Run the website e2e suite"
     ],
     "passes": false

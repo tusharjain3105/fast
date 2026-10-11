@@ -147,7 +147,7 @@ const MOCK_DATA = [
     id: 6,
     title: "File-based Routing",
     category: "Routing",
-    desc: "Drop files into pages/ and routes are auto-generated.",
+    desc: "Drop files into routes/ and each one becomes a route.",
   },
   {
     id: 7,

@@ -89,7 +89,7 @@ The ambient path is the one that needs a guard, and it has one. Returning `null`
 ## How to use
 
 ```ts
-// pages/api/riffs.ts
+// routes/api/riffs.ts
 import { json, errorResponse } from "../../../lib/http";
 
 export async function GET({ query }: RouteHandlerContext) {
@@ -110,7 +110,7 @@ export async function POST({ body, request }: RouteHandlerContext) {
 A handler can authenticate itself, as above. To cover a whole directory at once, put the check in a `_middleware.ts` beside the routes: it runs on the server for every page, route handler and `rpc()` call beneath it. A client-side [guard](../routing/navigation.mdx) does not count: a guard runs in the browser and an attacker is not using your browser.
 
 ```ts
-// pages/admin/_middleware.ts
+// routes/admin/_middleware.ts
 import { type Middleware, redirectResponse } from "@fast/core/server";
 
 const middleware: Middleware = async (ctx, next) => {
@@ -156,7 +156,7 @@ The place Fast's version is nicer is testing. A handler is a plain function of a
 Reading params, query and body in one route:
 
 ```ts
-// pages/riff/[id].ts
+// routes/riff/[id].ts
 export async function PATCH({ params, body, request }: RouteHandlerContext) {
   const user = await requireUser(request);
   const riff = await findRiff(db, Number(params.id));

@@ -23,7 +23,7 @@ import {
   TRACE_HEADER,
 } from "../../src/server/trace";
 
-const MODULE = "pages/riffs.server.ts";
+const MODULE = "routes/riffs.server.ts";
 const idFor = (name: string) => rpcId(MODULE, name);
 
 beforeEach(() => {
@@ -277,14 +277,14 @@ describe("request context", () => {
 // ---------------------------------------------------------------------------
 
 describe("handleRpcRequest() - middleware", () => {
-  const PAGES = "/app/pages";
-  const ADMIN_MODULE = "/app/pages/admin/actions.server.ts";
+  const ROUTES = "/app/routes";
+  const ADMIN_MODULE = "/app/routes/admin/actions.server.ts";
   const LIB_MODULE = "/app/lib/helpers.server.ts";
 
   function marking(prefix: string, marker: string): MiddlewareEntry {
     return {
       prefix,
-      filePath: `pages${prefix}/_middleware.ts`,
+      filePath: `routes${prefix}/_middleware.ts`,
       middleware: async (_ctx, next) => {
         const response = await next();
         response.headers.set("x-mw", marker);
@@ -300,14 +300,14 @@ describe("handleRpcRequest() - middleware", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       }),
-      { withContext: withRequestContext, middleware: { entries, routesDir: PAGES } },
+      { withContext: withRequestContext, middleware: { entries, routesDir: ROUTES } },
     );
   }
 
   beforeEach(() => {
     _clearRpcRegistry();
     registerRpcModule(ADMIN_MODULE, { wipe: rpc(async () => "wiped") });
-    registerRpcModule("/app/pages/actions.server.ts", { ping: rpc(async () => "pong") });
+    registerRpcModule("/app/routes/actions.server.ts", { ping: rpc(async () => "pong") });
     registerRpcModule(LIB_MODULE, { help: rpc(async () => "helped") });
   });
 
@@ -321,13 +321,13 @@ describe("handleRpcRequest() - middleware", () => {
 
   it("does not run a child directory's chain for a function defined above it", async () => {
     const response = await callWith(
-      { id: rpcId("/app/pages/actions.server.ts", "ping"), args: [] },
+      { id: rpcId("/app/routes/actions.server.ts", "ping"), args: [] },
       [marking("/admin", "admin")],
     );
     expect(response.headers.get("x-mw")).toBeNull();
   });
 
-  it("gives a function outside pages/ the root chain only", async () => {
+  it("gives a function outside routes/ the root chain only", async () => {
     const response = await callWith({ id: rpcId(LIB_MODULE, "help"), args: [] }, [
       marking("", "root"),
       marking("/admin", "admin"),
@@ -339,7 +339,7 @@ describe("handleRpcRequest() - middleware", () => {
     let entered = false;
     const spy: MiddlewareEntry = {
       prefix: "",
-      filePath: "pages/_middleware.ts",
+      filePath: "routes/_middleware.ts",
       middleware: (_ctx, next) => {
         entered = true;
         return next();
@@ -370,7 +370,7 @@ describe("handleRpcRequest() - middleware", () => {
     });
     const deny: MiddlewareEntry = {
       prefix: "/admin",
-      filePath: "pages/admin/_middleware.ts",
+      filePath: "routes/admin/_middleware.ts",
       middleware: () => new Response("nope", { status: 401 }),
     };
     const response = await callWith({ id: rpcId(ADMIN_MODULE, "wipe"), args: [] }, [deny]);
@@ -385,7 +385,7 @@ describe("handleRpcRequest() - middleware", () => {
     });
     const populate: MiddlewareEntry = {
       prefix: "",
-      filePath: "pages/_middleware.ts",
+      filePath: "routes/_middleware.ts",
       middleware: (ctx, next) => {
         ctx.session = { userId: 7 };
         return next();
@@ -419,26 +419,26 @@ describe("handleRpcRequest() - tracing", () => {
     const buffer = createTraceBuffer();
     enableTracing(buffer);
     _clearRpcRegistry();
-    registerRpcModule("/app/pages/todos.server.ts", { add: rpc(async () => "added") });
+    registerRpcModule("/app/routes/todos.server.ts", { add: rpc(async () => "added") });
     const entries: MiddlewareEntry[] = [
-      { prefix: "", filePath: "pages/_middleware.ts", middleware: async (_ctx, next) => next() },
+      { prefix: "", filePath: "routes/_middleware.ts", middleware: async (_ctx, next) => next() },
     ];
     const res = await runTraced({ method: "POST", path: RPC_PATH }, () =>
       handleRpcRequest(
         new Request(`http://localhost${RPC_PATH}`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ id: rpcId("/app/pages/todos.server.ts", "add"), args: [] }),
+          body: JSON.stringify({ id: rpcId("/app/routes/todos.server.ts", "add"), args: [] }),
         }),
-        { withContext: withRequestContext, middleware: { entries, routesDir: "/app/pages" } },
+        { withContext: withRequestContext, middleware: { entries, routesDir: "/app/routes" } },
       ),
     );
     const trace = buffer.get(res.headers.get(TRACE_HEADER) ?? "");
     expect(trace?.kind).toBe("rpc");
-    expect(trace?.attrs.fn).toBe("/app/pages/todos.server.ts#add");
+    expect(trace?.attrs.fn).toBe("/app/routes/todos.server.ts#add");
     const mw = trace?.spans.find((s) => s.kind === "middleware");
     const fn = trace?.spans.find((s) => s.kind === "rpc");
-    expect(mw?.name).toBe("pages/_middleware.ts");
+    expect(mw?.name).toBe("routes/_middleware.ts");
     expect(fn?.name).toBe("add");
     expect(fn?.parentId).toBe(mw?.id ?? -1);
   });

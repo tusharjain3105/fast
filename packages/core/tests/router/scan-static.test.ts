@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { compareRouteSpecificity, createRouteIndex, scanRoutes } from "../../src/router/scanner";
 
-// PRD-74 FR1: classification by parsed exports. Nothing under pages/ runs at scan time.
+// PRD-74 FR1: classification by parsed exports. Nothing under routes/ runs at scan time.
 
 const DIR = join(process.cwd(), "temp-pages-scan-static");
 const INC = join(process.cwd(), "temp-pages-route-index");

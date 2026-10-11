@@ -13,7 +13,7 @@ import { expect, test } from "@playwright/test";
  * on a demo app.
  */
 
-test.describe("pages", () => {
+test.describe("routes", () => {
   test("renders server-side", async ({ request }) => {
     const res = await request.get("/user/7");
     expect(res.status()).toBe(200);

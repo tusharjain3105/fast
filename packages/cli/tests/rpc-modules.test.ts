@@ -27,7 +27,7 @@ describe("moduleNameFor", () => {
   it("is the project-relative path, which is what the client stub hashes", () => {
     // Both sides derive the id from this string. A mismatch here is a call that
     // can never be answered, and it would look like a 400 with no explanation.
-    expect(moduleNameFor("/app", "/app/pages/riffs.server.ts")).toBe("pages/riffs.server.ts");
+    expect(moduleNameFor("/app", "/app/routes/riffs.server.ts")).toBe("routes/riffs.server.ts");
   });
 
   it("leaves a path outside the project alone", () => {
@@ -42,8 +42,8 @@ describe("moduleNameFor", () => {
 describe("findServerModules", () => {
   it("finds them at any depth", () => {
     const root = fixture("depth", {
-      "pages/riffs.server.ts": "export const a = 1;",
-      "pages/admin/deep/secrets.server.ts": "export const b = 1;",
+      "routes/riffs.server.ts": "export const a = 1;",
+      "routes/admin/deep/secrets.server.ts": "export const b = 1;",
       "lib/db.server.ts": "export const c = 1;",
     });
     try {
@@ -52,8 +52,8 @@ describe("findServerModules", () => {
         .sort();
       expect(found).toEqual([
         "lib/db.server.ts",
-        "pages/admin/deep/secrets.server.ts",
-        "pages/riffs.server.ts",
+        "routes/admin/deep/secrets.server.ts",
+        "routes/riffs.server.ts",
       ]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -96,7 +96,7 @@ describe("findServerModules", () => {
   });
 
   it("returns nothing for a project with none", () => {
-    const root = fixture("none", { "pages/page.tsx": "export default function P() {}" });
+    const root = fixture("none", { "routes/page.tsx": "export default function P() {}" });
     try {
       expect(findServerModules(root)).toEqual([]);
     } finally {

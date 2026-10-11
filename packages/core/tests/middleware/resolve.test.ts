@@ -12,7 +12,7 @@ import type { Middleware, MiddlewareEntry } from "../../src/middleware/types";
 const noop: Middleware = (_ctx, next) => next();
 
 function entry(prefix: string): MiddlewareEntry {
-  return { prefix, filePath: `pages${prefix}/_middleware.ts`, middleware: noop };
+  return { prefix, filePath: `routes${prefix}/_middleware.ts`, middleware: noop };
 }
 
 describe("resolveChain() — depth composition", () => {

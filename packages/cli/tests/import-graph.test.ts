@@ -38,21 +38,21 @@ describe("importSpecifiers", () => {
 describe("ImportGraph", () => {
   it("reports a module with no importers as affecting only itself", () => {
     const g = new ImportGraph();
-    g.record("pages/page.tsx", []);
-    expect(g.affectedBy("pages/page.tsx")).toEqual(["pages/page.tsx"]);
+    g.record("routes/page.tsx", []);
+    expect(g.affectedBy("routes/page.tsx")).toEqual(["routes/page.tsx"]);
   });
 
   it("reports the direct importer of a changed module", () => {
     const g = new ImportGraph();
-    g.record("pages/page.tsx", ["lib/format.ts"]);
-    expect(g.affectedBy("lib/format.ts").sort()).toEqual(["lib/format.ts", "pages/page.tsx"]);
+    g.record("routes/page.tsx", ["lib/format.ts"]);
+    expect(g.affectedBy("lib/format.ts").sort()).toEqual(["lib/format.ts", "routes/page.tsx"]);
   });
 
   it("follows importers transitively", () => {
     const g = new ImportGraph();
-    g.record("pages/page.tsx", ["lib/a.ts"]);
+    g.record("routes/page.tsx", ["lib/a.ts"]);
     g.record("lib/a.ts", ["lib/b.ts"]);
-    expect(g.affectedBy("lib/b.ts").sort()).toEqual(["lib/a.ts", "lib/b.ts", "pages/page.tsx"]);
+    expect(g.affectedBy("lib/b.ts").sort()).toEqual(["lib/a.ts", "lib/b.ts", "routes/page.tsx"]);
   });
 
   it("terminates on a cycle and visits each module once", () => {
@@ -67,28 +67,28 @@ describe("ImportGraph", () => {
     // A file that gains an import must be followed on the next change, or the
     // graph goes stale the moment anyone writes an import statement.
     const g = new ImportGraph();
-    g.record("pages/page.tsx", []);
+    g.record("routes/page.tsx", []);
     expect(g.affectedBy("lib/new.ts")).toEqual(["lib/new.ts"]);
 
-    g.record("pages/page.tsx", ["lib/new.ts"]);
-    expect(g.affectedBy("lib/new.ts").sort()).toEqual(["lib/new.ts", "pages/page.tsx"]);
+    g.record("routes/page.tsx", ["lib/new.ts"]);
+    expect(g.affectedBy("lib/new.ts").sort()).toEqual(["lib/new.ts", "routes/page.tsx"]);
   });
 
   it("drops an edge removed from a file", () => {
     const g = new ImportGraph();
-    g.record("pages/page.tsx", ["lib/old.ts"]);
-    g.record("pages/page.tsx", []);
+    g.record("routes/page.tsx", ["lib/old.ts"]);
+    g.record("routes/page.tsx", []);
     expect(g.affectedBy("lib/old.ts")).toEqual(["lib/old.ts"]);
   });
 
   it("fans out to every importer of a shared module", () => {
     const g = new ImportGraph();
-    g.record("pages/a.tsx", ["lib/shared.ts"]);
-    g.record("pages/b.tsx", ["lib/shared.ts"]);
+    g.record("routes/a.tsx", ["lib/shared.ts"]);
+    g.record("routes/b.tsx", ["lib/shared.ts"]);
     expect(g.affectedBy("lib/shared.ts").sort()).toEqual([
       "lib/shared.ts",
-      "pages/a.tsx",
-      "pages/b.tsx",
+      "routes/a.tsx",
+      "routes/b.tsx",
     ]);
   });
 });
@@ -99,15 +99,15 @@ describe("modules that must not be swapped", () => {
     // to swap. Its importers still need the server's new behaviour, which only
     // a reload delivers.
     const g = new ImportGraph();
-    g.record("pages/page.tsx", ["lib/db.server.ts"]);
+    g.record("routes/page.tsx", ["lib/db.server.ts"]);
     expect(g.reloadOnly("lib/db.server.ts")).toBe(true);
     expect(g.reloadOnly("lib/format.ts")).toBe(false);
   });
 
   it("treats a route handler module as reload-only", () => {
     const g = new ImportGraph();
-    expect(g.reloadOnly("pages/api/riffs/route.ts")).toBe(true);
-    expect(g.reloadOnly("pages/live/ws.ts")).toBe(true);
+    expect(g.reloadOnly("routes/api/riffs/route.ts")).toBe(true);
+    expect(g.reloadOnly("routes/live/ws.ts")).toBe(true);
   });
 });
 
@@ -119,16 +119,16 @@ describe("modules that must not be swapped", () => {
 
 describe("projectImports", () => {
   it("returns the module id the graph keys on, without the leading slash", () => {
-    expect(projectImports('import { fmt } from "/pages/lib/format.ts";')).toEqual([
-      "pages/lib/format.ts",
+    expect(projectImports('import { fmt } from "/routes/lib/format.ts";')).toEqual([
+      "routes/lib/format.ts",
     ]);
   });
 
   it("drops the query, so a versioned re-import records the same edge", () => {
     // Otherwise the second save records "format.ts?v=1" as a separate module
     // and the component stops being reachable from the file you edited.
-    expect(projectImports('import { fmt } from "/pages/lib/format.ts?v=1";')).toEqual([
-      "pages/lib/format.ts",
+    expect(projectImports('import { fmt } from "/routes/lib/format.ts?v=1";')).toEqual([
+      "routes/lib/format.ts",
     ]);
   });
 
@@ -143,6 +143,6 @@ describe("projectImports", () => {
   });
 
   it("records a stylesheet import, so a component edit can be traced through it", () => {
-    expect(projectImports('import "/pages/global.css?import";')).toEqual(["pages/global.css"]);
+    expect(projectImports('import "/routes/global.css?import";')).toEqual(["routes/global.css"]);
   });
 });

@@ -85,7 +85,7 @@ describe("createStudioHandler() — request routing", () => {
           path: "/",
           kind: "page",
           paramNames: [],
-          filePath: "/app/pages/page.tsx",
+          filePath: "/app/routes/page.tsx",
           renderMode: "ssr",
           hasGuard: false,
           serverNav: false,

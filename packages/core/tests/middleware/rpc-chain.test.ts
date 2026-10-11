@@ -10,37 +10,39 @@ import { describe, expect, it } from "bun:test";
 
 import { pathnameForModule } from "../../src/middleware/rpc-chain";
 
-const PAGES = "/app/pages";
+const ROUTES = "/app/routes";
 
 describe("pathnameForModule() - mapping a module to its directory", () => {
   it("maps a module in a subdirectory to that directory's path", () => {
-    expect(pathnameForModule("/app/pages/admin/actions.server.ts", PAGES)).toBe("/admin");
+    expect(pathnameForModule("/app/routes/admin/actions.server.ts", ROUTES)).toBe("/admin");
   });
 
-  it("maps a module at the pages root to /", () => {
-    expect(pathnameForModule("/app/pages/actions.server.ts", PAGES)).toBe("/");
+  it("maps a module at the routes root to /", () => {
+    expect(pathnameForModule("/app/routes/actions.server.ts", ROUTES)).toBe("/");
   });
 
   it("maps a nested module to its full directory path", () => {
-    expect(pathnameForModule("/app/pages/admin/users/actions.server.ts", PAGES)).toBe(
+    expect(pathnameForModule("/app/routes/admin/users/actions.server.ts", ROUTES)).toBe(
       "/admin/users",
     );
   });
 
   it("converts a dynamic directory to router form", () => {
-    expect(pathnameForModule("/app/pages/users/[id]/actions.server.ts", PAGES)).toBe("/users/:id");
+    expect(pathnameForModule("/app/routes/users/[id]/actions.server.ts", ROUTES)).toBe(
+      "/users/:id",
+    );
   });
 
-  it("maps a module outside pages/ to /, so it gets the root chain only", () => {
-    expect(pathnameForModule("/app/lib/actions.server.ts", PAGES)).toBe("/");
+  it("maps a module outside routes/ to /, so it gets the root chain only", () => {
+    expect(pathnameForModule("/app/lib/actions.server.ts", ROUTES)).toBe("/");
   });
 
-  it("is not fooled by a directory whose name starts with the pages path", () => {
-    expect(pathnameForModule("/app/pages-archive/actions.server.ts", PAGES)).toBe("/");
+  it("is not fooled by a directory whose name starts with the routes path", () => {
+    expect(pathnameForModule("/app/routes-archive/actions.server.ts", ROUTES)).toBe("/");
   });
 
   it("agrees when both paths are project-relative, which is what the registry records", () => {
-    expect(pathnameForModule("pages/admin/actions.server.ts", "pages")).toBe("/admin");
-    expect(pathnameForModule("server/riffs.server.ts", "pages")).toBe("/");
+    expect(pathnameForModule("routes/admin/actions.server.ts", "routes")).toBe("/admin");
+    expect(pathnameForModule("server/riffs.server.ts", "routes")).toBe("/");
   });
 });
