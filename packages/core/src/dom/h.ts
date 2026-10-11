@@ -406,7 +406,11 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (typeof tag === "function") {
       const flat = (children as unknown[]).flat(Infinity) as Child[];
       const childProp = flat.length === 1 ? flat[0] : flat;
-      return tag({ ...(props ?? {}), children: childProp });
+      const result = tag({ ...(props ?? {}), children: childProp });
+      // <For> keys adopted server rows by what the client renders, so the key
+      // has to reach hydration's placeholder nodes too.
+      if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
+      return result;
     }
 
     // Collect event handlers and reactive props for this element.
@@ -448,7 +452,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     }
 
     // Return a dummy fragment — we don't touch the real DOM during this phase.
-    return document.createDocumentFragment();
+    const placeholder = document.createDocumentFragment();
+    if (props?.key !== undefined) _nodeKeyMap.set(placeholder, props.key);
+    return placeholder;
   }
 
   if (typeof tag === "function") {

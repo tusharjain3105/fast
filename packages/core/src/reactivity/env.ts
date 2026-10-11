@@ -168,6 +168,20 @@ export function _getEventHandlerMap(): Record<string, HydrationBindings> {
   return _eventHandlerMap;
 }
 
+// The hydration id counters (event, reactive text, control flow), in that
+// order. <For> writes them at each server row so hydration can skip a row the
+// client does not render and still number everything after the list as the
+// server did.
+export type IdCounters = readonly [number, number, number];
+
+export function _getIdCounters(): IdCounters {
+  return [_eventIdCounter, _ssrIdCounter, _cfIdCounter];
+}
+
+export function _setIdCounters(counters: IdCounters): void {
+  [_eventIdCounter, _ssrIdCounter, _cfIdCounter] = counters;
+}
+
 export function _resetEventRegistry(): void {
   _eventIdCounter = 0;
   for (const k in _eventHandlerMap) delete _eventHandlerMap[k];

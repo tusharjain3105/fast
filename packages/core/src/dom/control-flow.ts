@@ -1,4 +1,12 @@
-import { _nextControlFlowId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
+import {
+  _getIdCounters,
+  _nextControlFlowId,
+  _setIdCounters,
+  _ssrStringMode,
+  type IdCounters,
+  isHydrating,
+  isSSR,
+} from "../reactivity/env";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
 
@@ -254,13 +262,72 @@ export interface ForProps<T> {
   children: ((item: T, index: number) => Node) | any;
 }
 
-// Normalise an item key to a string so server-adopted keys (read from the
-// data-fast-key attribute, always strings) compare equal to client-derived
-// keys. The compiler wraps reactive keys (key={item.id}) in compute(), so a raw
-// key may be a reactive value — unwrap it before stringifying.
+// Normalise an item key to a string so server-adopted keys compare equal to
+// client-derived ones. The compiler wraps reactive keys (key={item.id}) in
+// compute(), so a raw key may be a reactive value — unwrap it before
+// stringifying.
 function nodeKeyString(raw: unknown, fallbackIndex: number): string {
   const resolved = isReactive(raw) ? (raw as Reactive<unknown>).value : raw;
   return String(resolved ?? fallbackIndex);
+}
+
+// ---------------------------------------------------------------------------
+// <For> row boundaries
+//
+// SSR writes <!--r:E.S.C--> before each row and once more after the last, where
+// E, S and C are the event, reactive-text and control-flow id counters at that
+// point. Hydration needs both halves: the boundaries say where each row starts
+// (a row may be several nodes, a fragment, a <Show>, a nested <For>), and the
+// counters let it skip a server row the client has no item for without
+// shifting the ids of everything rendered after the list.
+// ---------------------------------------------------------------------------
+
+const ROW_PREFIX = "r:";
+
+function rowBoundaryHtml(): string {
+  return `<!--${ROW_PREFIX}${_getIdCounters().join(".")}-->`;
+}
+
+function parseRowBoundary(value: string): IdCounters | null {
+  if (!value.startsWith(ROW_PREFIX)) return null;
+  const parts = value.slice(ROW_PREFIX.length).split(".").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n))) return null;
+  return parts as unknown as IdCounters;
+}
+
+const CF_OPEN = /^[a-z]+:cf\d+$/;
+const CF_CLOSE = /^\/[a-z]+:cf\d+$/;
+
+interface ServerRow {
+  boundary: Comment;
+  counters: IdCounters;
+}
+
+// This <For>'s own boundaries, between its markers. A row whose root is a
+// nested <For> puts that list's boundaries at the same sibling level, so they
+// are told apart by control-flow nesting depth.
+function readServerRows(start: Comment, end: Comment): ServerRow[] {
+  const rows: ServerRow[] = [];
+  let depth = 0;
+  for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
+    if (!(node instanceof Comment)) continue;
+    const value = node.nodeValue ?? "";
+    if (CF_OPEN.test(value)) depth++;
+    else if (CF_CLOSE.test(value)) depth--;
+    else if (depth === 0) {
+      const counters = parseRowBoundary(value);
+      if (counters) rows.push({ boundary: node, counters });
+    }
+  }
+  return rows;
+}
+
+// The nodes a rendered row contributes, so a fragment row moves as a unit. An
+// empty row still needs a node to stand for it.
+function rowNodesOf(rendered: Node): Node[] {
+  if (!(rendered instanceof DocumentFragment)) return [rendered];
+  const nodes = Array.from(rendered.childNodes);
+  return nodes.length > 0 ? nodes : [document.createComment("")];
 }
 
 export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node {
@@ -274,7 +341,12 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   if (_ssrStringMode) {
     const id = _nextControlFlowId();
     const items = (readValue(each) ?? []) as T[];
-    const html = items.map((item, i) => serializeChild(renderFn(item, i))).join("");
+    let html = "";
+    for (let i = 0; i < items.length; i++) {
+      html += rowBoundaryHtml();
+      html += serializeChild(renderFn(items[i], i));
+    }
+    html += rowBoundaryHtml();
     return wrapCfMarkers("for", id, html) as unknown as Node;
   }
 
@@ -295,80 +367,124 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     frag.appendChild(end);
   }
 
-  // Map from item key (stringified) → current DOM node.
-  const nodeMap = new Map<string, Node>();
+  // A row is its first node and every sibling up to the next row's first node
+  // (or `end`). Tracking only the first node keeps a row whole while what is
+  // inside it changes, such as a <Show> root swapping its branch.
+  const rowStarts = new Map<string, Node>();
+  const startNodes = new Set<Node>();
+
+  function rowExtent(first: Node): Node[] {
+    const nodes = [first];
+    let node = first.nextSibling;
+    while (node && node !== end && !startNodes.has(node)) {
+      nodes.push(node);
+      node = node.nextSibling;
+    }
+    return nodes;
+  }
 
   function update(items: T[]): void {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- DOM structure guarantee
-    const parent = start.parentNode!;
+    const parent = start.parentNode;
+    if (!parent) return;
 
-    // Build the ordered list of keys for this update.
-    // We render each item to obtain its key, then reuse the cached node if
-    // the key already exists — this preserves node identity for unchanged items.
+    // Render each item to learn its key; a key already shown keeps its nodes.
     const newKeys: string[] = [];
-
+    const fresh = new Map<string, Node[]>();
     for (let i = 0; i < items.length; i++) {
-      const tmpNode = renderFn(items[i], i);
-      const key = nodeKeyString(_getNodeKey(tmpNode), i);
+      const rendered = renderFn(items[i], i);
+      const key = nodeKeyString(_getNodeKey(rendered), i);
       newKeys.push(key);
-
-      if (!nodeMap.has(key)) {
-        // Brand-new key — adopt the freshly rendered node.
-        nodeMap.set(key, tmpNode);
-      }
-      // If key already exists the tmpNode is discarded; we keep the cached one.
+      if (!rowStarts.has(key) && !fresh.has(key)) fresh.set(key, rowNodesOf(rendered));
     }
 
-    // Remove nodes whose keys no longer appear in the new array.
-    for (const [key, node] of Array.from(nodeMap.entries())) {
-      if (!newKeys.includes(key)) {
-        if (node.parentNode) node.parentNode.removeChild(node);
-        nodeMap.delete(key);
-      }
+    // Measure every current row before moving anything: extents are read from
+    // sibling order, which the moves below change.
+    const extents = new Map<string, Node[]>();
+    for (const [key, first] of rowStarts) extents.set(key, rowExtent(first));
+
+    const wanted = new Set(newKeys);
+    for (const [key, first] of Array.from(rowStarts)) {
+      if (wanted.has(key)) continue;
+      for (const node of extents.get(key) ?? []) node.parentNode?.removeChild(node);
+      rowStarts.delete(key);
+      startNodes.delete(first);
+      extents.delete(key);
     }
 
-    // Reorder / insert all nodes in the correct order.
-    // Walk the desired order backwards, inserting each node before the
-    // previous insertion point (starts at `end`). This correctly handles
-    // both new insertions and reorders with a single pass.
+    for (const [key, nodes] of fresh) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- rowNodesOf never returns []
+      const first = nodes[0]!;
+      rowStarts.set(key, first);
+      startNodes.add(first);
+      extents.set(key, nodes);
+    }
+
+    // Walk the desired order backwards, inserting each row before the previous
+    // one (starting at `end`): one pass handles insertions and reorders.
     let insertionPoint: Node = end;
     for (let i = newKeys.length - 1; i >= 0; i--) {
-      const key = newKeys[i];
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- map guarantee
-      const node = nodeMap.get(key)!;
-      if (node.nextSibling !== insertionPoint || node.parentNode !== parent) {
-        parent.insertBefore(node, insertionPoint);
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- every new key has an extent
+      const nodes = extents.get(newKeys[i] as string)!;
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- rows are never empty
+      const last = nodes[nodes.length - 1]!;
+      if (last.nextSibling !== insertionPoint || last.parentNode !== parent) {
+        for (const node of nodes) parent.insertBefore(node, insertionPoint);
       }
-      insertionPoint = node;
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- rows are never empty
+      insertionPoint = nodes[0]!;
     }
   }
 
   if (adopted) {
-    // Adopt the server-rendered list items in place. Two things must happen:
-    //   1. Invoke renderFn(item, i) for each item IN ORDER so the shared
-    //      reactive-text / event id counters advance exactly as they did during
-    //      SSR — otherwise ids assigned after this <For> (e.g. in the layout)
-    //      shift and bind to the wrong markers. The produced dummy nodes (h()
-    //      does not build DOM while hydrating) are discarded.
-    //   2. Match each item to its live server node positionally and key it by
-    //      data-fast-key, so the first post-hydration mutation reuses the
-    //      adopted nodes rather than re-rendering the whole list.
-    const domNodes: Element[] = [];
-    let node = start.nextSibling;
-    while (node && node !== end) {
-      if (node instanceof Element) domNodes.push(node);
-      node = node.nextSibling;
-    }
-    const items = readValue(each) as T[];
-    for (let i = 0; i < items.length; i++) {
-      renderFn(items[i], i);
-      const el = domNodes[i];
-      if (!el) continue;
-      const key = el.getAttribute("data-fast-key") ?? String(i);
-      nodeMap.set(key, el);
-    }
+    adoptServerRows();
   } else {
     update(readValue(each) as T[]);
+  }
+
+  // Adopt the server rows in place, matching client items to them by position.
+  // Each adopted row re-runs renderFn so its handlers and reactive text collect
+  // the server's ids (h() builds no DOM while hydrating; the result is only a
+  // placeholder carrying the key). Server rows past the client's items are
+  // removed, and the counters are set past them so ids after the list match.
+  function adoptServerRows(): void {
+    const items = readValue(each) as T[];
+    const serverRows = readServerRows(start, end);
+    // The last boundary closes the list rather than opening a row.
+    const terminal = serverRows.pop();
+    const adoptedCount = Math.min(items.length, serverRows.length);
+    // Every boundary bounds the row before it, the closing one included.
+    if (terminal) startNodes.add(terminal.boundary);
+
+    for (let i = 0; i < serverRows.length; i++) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- i < length
+      const { boundary, counters } = serverRows[i]!;
+      startNodes.add(boundary);
+      if (i >= adoptedCount) continue;
+      _setIdCounters(counters);
+      const key = nodeKeyString(_getNodeKey(renderFn(items[i], i)), i);
+      rowStarts.set(key, boundary);
+    }
+
+    for (const { boundary } of serverRows.slice(adoptedCount)) {
+      for (const node of rowExtent(boundary)) node.parentNode?.removeChild(node);
+      startNodes.delete(boundary);
+    }
+    if (terminal) {
+      startNodes.delete(terminal.boundary);
+      terminal.boundary.parentNode?.removeChild(terminal.boundary);
+      _setIdCounters(terminal.counters);
+    } else {
+      // Markup without boundaries cannot be split into rows; rebuild it.
+      clearBetween(start, end);
+    }
+
+    // Client-only items need real DOM, which h() does not build while
+    // hydrating; hydrateApp() is synchronous, so a microtask runs after it.
+    if (items.length > adoptedCount || !terminal) {
+      queueMicrotask(() => {
+        if (start.isConnected) update(readValue(each) as T[]);
+      });
+    }
   }
 
   if (!isSSR && isReactive(each)) {
