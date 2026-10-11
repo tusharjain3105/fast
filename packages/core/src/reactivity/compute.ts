@@ -47,6 +47,10 @@ export function compute<T>(getter: () => T): Computed<T> {
   // their creation ID and become no-ops once a newer evaluation has run.
   let _evalId = 0;
 
+  // Whether the last run registered its deps. A run during SSR does not, so a
+  // client subscribe has to run it again even though it is fresh.
+  let _tracked = false;
+
   // Effects registered by an outer compute() via the tracking context.
   // When this compute's cache is invalidated, we propagate to outer computes
   // so their caches are also marked stale.
@@ -74,16 +78,34 @@ export function compute<T>(getter: () => T): Computed<T> {
   });
 
   // PRD-95: a compute built inside an <ErrorBoundary> reports a throw from its
-  // flush to the boundary. Chosen once here, so the flush stays one stable
-  // reference (batch dedup keys on it) and an unowned compute runs no try.
+  // own run to the boundary. Chosen once here, so the flush stays one stable
+  // reference (batch dedup keys on it) and an unowned compute runs no try. Its
+  // subscribers are not covered: each owned one carries its own guard.
   const owner = getErrorOwner();
-  const flush = owner === null ? unownedFlush : guardWithOwner<void>(owner, flushSubscribers);
+  const flush = owner === null ? unownedFlush : ownedFlush;
 
-  // A flush that runs inside an owned callback (a batch ending there) must not
-  // build its subscribers' DOM into that callback's boundary.
+  // A flush never runs under a caller's owner: one that runs inside an owned
+  // callback (a batch ending there) must not build into that callback's boundary.
   function unownedFlush(): void {
     if (getErrorOwner() === null) flushSubscribers();
     else runUnowned(flushSubscribers);
+  }
+
+  function ownedFlush(): void {
+    if (getErrorOwner() === null) flushOwned();
+    else runUnowned(flushOwned);
+  }
+
+  function flushOwned(): void {
+    if (_stale) {
+      try {
+        evaluate();
+      } catch (err) {
+        owner?.handle(err);
+        return;
+      }
+    }
+    forEachSnapshot(subscribers, deliver);
   }
 
   function runGetter(): void {
@@ -120,6 +142,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     withTracking(scopedEffect, owner === null ? runGetter : runOwnedGetter, __devId);
 
     _stale = false;
+    _tracked = !isSSR;
   }
 
   // Stable reference — used as the batch queue key so N dep changes inside
@@ -206,12 +229,13 @@ export function compute<T>(getter: () => T): Computed<T> {
       // In SSR, subscriptions are no-ops — value reads still work for data passing.
       if (isSSR) return () => {};
 
-      // Always re-evaluate on subscribe to ensure reactive deps are tracked.
-      // This is necessary when a compute was evaluated during SSR (where dep
-      // tracking is disabled) and later subscribed to on the client: without
-      // re-evaluation, no scopedEffect is registered on deps and no notification
-      // will ever fire.
-      evaluate();
+      // Re-evaluate on subscribe unless the last run is fresh and tracked. A
+      // compute evaluated during SSR (where dep tracking is disabled) and later
+      // subscribed to on the client must run again: without it, no scopedEffect
+      // is registered on deps and no notification will ever fire. A fresh,
+      // tracked run is kept: h() reads .value, puts that run's nodes on screen,
+      // then subscribes, and a second run would orphan what is shown (PRD-95).
+      if (_stale || !_tracked) evaluate();
 
       if (!recordByCallback.has(cb)) {
         // Subscribing means "I already have the current value", so a callback

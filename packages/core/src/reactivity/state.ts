@@ -117,7 +117,8 @@ export function state<T>(initial: T): State<T> {
       subscribers.add(entry);
       return () => {
         subscribers.delete(entry);
-        if (entry !== cb) guardedByCallback?.delete(cb);
+        // An old unsubscribe called again must not drop a newer guard's entry.
+        if (entry !== cb && guardedByCallback?.get(cb) === entry) guardedByCallback.delete(cb);
       };
     },
   };

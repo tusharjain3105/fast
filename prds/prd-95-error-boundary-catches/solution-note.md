@@ -49,6 +49,14 @@ Both tasks are done. Task 1 merged as `39b7d17` (commits `f3ed933`, `5cffa9e`).
 - With no boundary, control flow creates no scopes, so a retired branch's throw still reaches the
   write as before.
 - Benchmark after the follow-up: 87 and 430 ns per write, unchanged.
+- Second review: `compute().subscribe()` no longer re-runs a fresh, tracked compute. h() reads
+  `.value`, puts that run's nodes on screen and then subscribes; the second run retired the
+  scope of what was shown, so a widget built on first mount lost its boundary. A run during SSR
+  is still re-run on subscribe. An owned compute guards only its own run now: an unowned
+  subscriber of it runs unowned, and each owned subscriber carries its own guard. An old state
+  unsubscribe called again no longer drops a newer guard's entry.
+- Benchmark after the second review, same session, base / now: 88 / 86 and 430 / 435 ns per
+  write.
 
 ## What running it found
 
