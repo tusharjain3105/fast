@@ -25,6 +25,8 @@ export interface Computed<T> {
 // check the ID before firing — if it no longer matches, they are no-ops.
 // This correctly handles dynamic deps (e.g. conditional reads) without
 // requiring explicit unsubscription from the underlying state/store internals.
+type SubscriberRecord<T> = { cb: (value: T) => void; last: T; active: boolean };
+
 export function compute<T>(getter: () => T): Computed<T> {
   let _stale = true;
 
@@ -41,8 +43,16 @@ export function compute<T>(getter: () => T): Computed<T> {
   // so their caches are also marked stale.
   const effects = new Set<() => void>();
 
-  // External subscriptions registered via .subscribe().
-  const subscribers = new Set<(value: T) => void>();
+  // External subscriptions registered via .subscribe(), each holding the last
+  // value it was given. The comparison is per subscriber, not against the last
+  // computed value: another subscriber can read this compute during a flush and
+  // re-evaluate it before our own flush runs, and comparing against that fresh
+  // cache would see "no change" and drop the update for everyone else (PRD-86).
+  // Records rather than a Map so the flush loop does no keyed lookups.
+  const subscribers = new Set<SubscriberRecord<T>>();
+  // Looked up only in subscribe and unsubscribe: one record per callback, so the
+  // same cb subscribed twice is called once and either unsubscribe removes it.
+  const recordByCallback = new Map<(value: T) => void, SubscriberRecord<T>>();
 
   // Devtools: register this compute node. peek returns the last cached value
   // (best-effort, side-effect-free — does not force a re-evaluation).
@@ -117,13 +127,21 @@ export function compute<T>(getter: () => T): Computed<T> {
   }
 
   function flushSubscribers(): void {
-    const prev = _cache;
-    evaluate();
-    if (!Object.is(_cache, prev)) {
-      forEachSnapshot(subscribers, (s) => {
-        s(_cache);
-      });
-    }
+    // An early reader in this flush may already have re-evaluated: reuse its run.
+    // Checked once, not per subscriber: a subscriber that writes a dep runs this
+    // compute's nested flush before its write returns, so the compute is fresh
+    // again when the loop moves on, and deliver() reads _cache live.
+    if (_stale) evaluate();
+    forEachSnapshot(subscribers, deliver);
+  }
+
+  // Stable reference so a flush allocates no closure: this runs once per
+  // subscriber per write, the hottest loop a wide compute has.
+  function deliver(record: SubscriberRecord<T>): void {
+    // An unsubscribe earlier in this flush leaves the record in the snapshot.
+    if (!record.active || Object.is(record.last, _cache)) return;
+    record.last = _cache;
+    record.cb(_cache);
   }
 
   return {
@@ -165,8 +183,20 @@ export function compute<T>(getter: () => T): Computed<T> {
       // will ever fire.
       evaluate();
 
-      subscribers.add(cb);
-      return () => subscribers.delete(cb);
+      if (!recordByCallback.has(cb)) {
+        // Subscribing means "I already have the current value", so a callback
+        // re-added mid-flush is not re-notified for that flush.
+        const record: SubscriberRecord<T> = { cb, last: _cache, active: true };
+        subscribers.add(record);
+        recordByCallback.set(cb, record);
+      }
+      return () => {
+        const record = recordByCallback.get(cb);
+        if (record === undefined) return;
+        record.active = false;
+        subscribers.delete(record);
+        recordByCallback.delete(cb);
+      };
     },
   };
 }
