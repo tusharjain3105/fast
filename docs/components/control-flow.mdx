@@ -35,7 +35,7 @@ Import from `@fast/core` or `@fast/core/client`.
 | `Switch` / `Match` | First truthy `Match` wins. Everything after it is skipped. |
 | `conditional` | The function form the compiler emits for a ternary in JSX. Rarely written by hand. |
 
-`For` reads `key` from each rendered element. Keys are stringified before comparison, so a server-rendered `data-fast-key` of `"7"` matches a client-derived `7`. A reactive key such as `key={item.id}` is unwrapped from its `compute()` wrapper first.
+`For` reads `key` from each rendered element. Keys are stringified before comparison, so a server-rendered key of `"7"` matches a client-derived `7`. A reactive key such as `key={item.id}` is unwrapped from its `compute()` wrapper first.
 
 ## Why
 
@@ -63,7 +63,7 @@ Children are passed as thunks rather than as built nodes, and that detail carrie
 </For>
 ```
 
-Always give the rendered element a `key`. Without one, `For` cannot tell a moved row from a changed row and rebuilds more than it needs to.
+Always give the rendered element a `key`. Without one, `For` matches rows by index: the row at each position keeps the content it first rendered, even when the item at that position changes. Changing an item in place, reordering the list or replacing it all leaves stale rows on screen. Pass a `key` whenever items can change, be reordered, or be replaced.
 
 ```tsx
 <Switch>
