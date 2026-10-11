@@ -24,7 +24,8 @@
     "steps": [
       "Step 1: Scanner tests collecting join/broadcast literals and send schema types",
       "Step 2: Emit TopicMap in .fast/routes.d.ts and overload publish(); tsc type tests for literal, typo and dynamic names",
-      "Step 4 (user report 2026-10-11): a schema-free, type-only way to declare socket message types (for example receive: type<{ text: string }>()) that keeps ws.data inferred from upgrade and types the client socket(); today defineSocket<In>() with one type argument loses ws.data inference and reports a misleading upgrade error"
+      "Step 4 (user report 2026-10-11): a schema-free, type-only way to declare socket message types (for example receive: type<{ text: string }>()) that keeps ws.data inferred from upgrade and types the client socket(); today defineSocket<In>() with one type argument loses ws.data inference and reports a misleading upgrade error",
+      "Step 5 (user question 2026-10-11): an e2e proving publish(topic, msg) from a POST handler reaches every browser socket joined to that topic, in fast dev and fast start; publish() encodes through the topic's socket send schema like ws.broadcast does"
     ],
     "passes": false
   },
