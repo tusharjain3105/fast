@@ -4,7 +4,7 @@ import { _resetDynamicIds, Dynamic } from "../../core/src/dom/dynamic";
 import { h } from "../../core/src/dom/h";
 import { _setSSR } from "../../core/src/reactivity/env";
 import { _clearISRCache } from "../../core/src/ssr/isr";
-import { renderForMode } from "../src/render-modes";
+import { type CachedPage, renderForMode } from "../src/render-modes";
 
 // ---------------------------------------------------------------------------
 // Task 2: static caching
@@ -14,7 +14,7 @@ describe("renderForMode() — static", () => {
   afterEach(() => _setSSR(true));
 
   it("returns same HTML on repeated calls with the same cache key", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let callCount = 0;
     const factory = () => {
       callCount++;
@@ -29,7 +29,7 @@ describe("renderForMode() — static", () => {
   });
 
   it("sets fromCache false on first call, true on subsequent calls", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "hello") as Node;
 
     const { fromCache: first } = await renderForMode(factory, "static", cache, "/page");
@@ -40,14 +40,14 @@ describe("renderForMode() — static", () => {
   });
 
   it("different cache keys render independently without cross-contamination", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
 
     await renderForMode(() => h("p", null, "page-a") as Node, "static", cache, "/a");
     await renderForMode(() => h("p", null, "page-b") as Node, "static", cache, "/b");
 
     expect(cache.size).toBe(2);
-    expect(cache.get("/a")).toContain("page-a");
-    expect(cache.get("/b")).toContain("page-b");
+    expect(cache.get("/a")?.html).toContain("page-a");
+    expect(cache.get("/b")?.html).toContain("page-b");
   });
 });
 
@@ -121,7 +121,7 @@ describe("renderForMode() — ppr", () => {
   });
 
   it("fromCache is always false — holes are always fresh", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () =>
       h(
         "div",
@@ -137,7 +137,7 @@ describe("renderForMode() — ppr", () => {
   });
 
   it("shell is cached after first render and reused on subsequent requests", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let shellCounter = 0;
 
     // shellCounter increments at module scope (before Dynamic) — in shell mode
@@ -171,7 +171,7 @@ describe("renderForMode() — ppr", () => {
   });
 
   it("holes differ across requests when factory produces dynamic output", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let holeCounter = 0;
 
     const factory = () =>
@@ -208,7 +208,7 @@ describe("renderForMode() — isr", () => {
   afterEach(() => _setSSR(true));
 
   it("first request is a cache miss — fromCache false", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr-content") as Node;
 
     const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
@@ -217,7 +217,7 @@ describe("renderForMode() — isr", () => {
   });
 
   it("second request within revalidate window is a cache hit — fromCache true", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr-content") as Node;
 
     await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
@@ -227,7 +227,7 @@ describe("renderForMode() — isr", () => {
   });
 
   it("cache hit returns the same HTML as the first render", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => h("p", null, `render-${++counter}`) as Node;
 
@@ -238,15 +238,14 @@ describe("renderForMode() — isr", () => {
   });
 
   it("stale request — returns old content immediately and triggers background regen", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => h("p", null, `render-${++counter}`) as Node;
 
-    // Prime the cache with a 0-second revalidate window so it's immediately stale.
-    await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 0);
+    // Prime the cache with a 1ms revalidate window so it is stale almost at once.
+    await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 0.001);
 
-    // Wait 1ms so ageSeconds > 0, guaranteeing the entry is stale on the next call.
-    await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 5));
 
     // Stale path — cached content returned immediately (fromCache true; it IS from cache).
     const { content: staleHtml, fromCache } = await renderForMode(
@@ -256,7 +255,7 @@ describe("renderForMode() — isr", () => {
       "/isr",
       undefined,
       0,
-      0,
+      0.001,
     );
 
     expect(staleHtml).toContain("render-1");
@@ -264,7 +263,7 @@ describe("renderForMode() — isr", () => {
   });
 
   it("does not store anything in the staticCache map — ISR has its own cache", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr") as Node;
 
     await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
@@ -282,7 +281,7 @@ describe("renderForMode() — ssr", () => {
   afterEach(() => _setSSR(true));
 
   it("re-invokes the factory on every call — HTML differs", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => {
       counter++;
@@ -297,7 +296,7 @@ describe("renderForMode() — ssr", () => {
   });
 
   it("fromCache is always false", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "ssr") as Node;
 
     const { fromCache: first } = await renderForMode(factory, "ssr", cache, "/page");
@@ -308,7 +307,7 @@ describe("renderForMode() — ssr", () => {
   });
 
   it("does not pollute the static cache even when called with the same key", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "ssr") as Node;
 
     await renderForMode(factory, "ssr", cache, "/page");

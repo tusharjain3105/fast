@@ -670,8 +670,11 @@ export default function Page() {
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
     const { createRouteIndex } = await import("../../core/src/router/scanner");
-    const { renderForMode } = await import("./render-modes");
-    const { _clearISRCache } = await import("../../core/src/ssr/isr");
+    const { privateIfCookie, readCacheConfig, renderForMode, STATIC_CACHE_CONTROL } =
+      await import("./render-modes");
+    const { _clearISRCache, DEFAULT_CACHE_MAX_ENTRIES, pageCacheKey, setISRCacheLimit } =
+      await import("../../core/src/ssr/isr");
+    const { createLruCache } = await import("../../core/src/ssr/lru");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
     const { staticFilePath, IMMUTABLE_CACHE_CONTROL } = await import("./build");
 
@@ -687,6 +690,13 @@ export default function Page() {
     let routesDirInfo: import("./routes-dir").RoutesDir;
     try {
       routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    let cacheConfig: import("./render-modes").CacheConfig;
+    try {
+      cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -1265,9 +1275,13 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     const studioHandler = createStudioHandler(studioContext);
 
-    // Cache for static-mode pages. Keyed by route pathname.
-    // Cleared on every HMR event so edits always produce fresh HTML.
-    const _staticCache = new Map<string, string>();
+    // Cache for static and PPR pages: static keyed by pathname, PPR shells by
+    // path plus sorted query. Cleared on every HMR event so edits always
+    // produce fresh HTML.
+    const _staticCache = createLruCache<import("./render-modes").CachedPage>(
+      cacheConfig.maxEntries,
+    );
+    setISRCacheLimit(cacheConfig.maxEntries);
     const npmCache = new Map<string, string>();
     // Which module imports which, recorded as modules are served, so a change to
     // a shared helper can name the components that render through it.
@@ -1855,10 +1869,18 @@ ${ERROR_OVERLAY_SCRIPT}`
             const htmlFile = Bun.file(staticHtml);
             if (await htmlFile.exists()) {
               // A pre-rendered page is still a page, so its chain still runs.
-              return withMiddleware(
+              const staticResponse = await withMiddleware(
                 req,
-                async () => new Response(htmlFile, { headers: { "Content-Type": "text/html" } }),
+                async () =>
+                  new Response(htmlFile, {
+                    headers: {
+                      "Content-Type": "text/html",
+                      "Cache-Control": STATIC_CACHE_CONTROL,
+                      "X-Fast-Cache": "HIT",
+                    },
+                  }),
               );
+              return privateIfCookie(staticResponse);
             }
           }
         }
@@ -2143,7 +2165,7 @@ export default undefined;
         const route = match?.route as LoadableRoute | undefined;
 
         if (route) {
-          return withMiddleware(req, () =>
+          const pageResponse = await withMiddleware(req, () =>
             runWithServerUrl(req, route.path, async (): Promise<Response> => {
               const tTotalStart = performance.now();
               try {
@@ -2198,7 +2220,9 @@ export default undefined;
                   },
                 });
                 const patchDelay = metaModule.pprPatchDelay || 0;
-                const revalidate = metaModule.revalidate || 60;
+                // Not `||`: revalidate = 0 means render on every request.
+                const revalidate =
+                  typeof metaModule.revalidate === "number" ? metaModule.revalidate : 60;
 
                 const routeParams = (match?.params ?? {}) as RouteParams;
                 const loaderArgs = {
@@ -2299,19 +2323,27 @@ export default undefined;
                 // queries, then embedded in the page's hydration state below.
                 const hydrationState: Record<string, unknown> = {};
 
-                const pageLoad = await runLoader(metaModule, loaderArgs, route.path);
-                // A loader may answer for the page: a redirect, a 404.
-                if (pageLoad.kind === "response") return pageLoad.response;
-                if (pageLoad.kind === "error") return httpErrorPage(pageLoad.error);
-                const pageData = pageLoad.kind === "data" ? pageLoad.data : undefined;
-                if (pageLoad.kind === "data") {
-                  hydrationState[LOADER_STATE_KEY] = {
-                    href: url.pathname + url.search,
-                    data: pageData,
-                  };
-                }
+                // Runs only when the page actually renders: a cached page's HTML
+                // already carries the loader data in its hydration state.
+                const loadPage = async (): Promise<import("./render-modes").PageLoad> => {
+                  const pageLoad = await runLoader(metaModule, loaderArgs, route.path);
+                  // A loader may answer for the page: a redirect, a 404.
+                  if (pageLoad.kind === "response") {
+                    return { kind: "answer", response: pageLoad.response };
+                  }
+                  if (pageLoad.kind === "error") {
+                    return { kind: "answer", response: httpErrorPage(pageLoad.error) };
+                  }
+                  if (pageLoad.kind === "data") {
+                    hydrationState[LOADER_STATE_KEY] = {
+                      href: url.pathname + url.search,
+                      data: pageLoad.data,
+                    };
+                  }
+                  return { kind: "data", data: pageLoad.data };
+                };
 
-                const renderFactory = async () => {
+                const renderFactory = async (pageData: unknown) => {
                   const tCompStart = performance.now();
                   const module = await span(pageFile, "compile", async () =>
                     route.load
@@ -2382,7 +2414,7 @@ export default undefined;
 
                 const collectedStyles = new Set<string>();
                 const tSsrStart = performance.now();
-                const { content: ssrContent } = await span(
+                const rendered = await span(
                   pageRenderMode,
                   "render",
                   () =>
@@ -2390,14 +2422,17 @@ export default undefined;
                       renderFactory,
                       pageRenderMode as import("./render-modes").DevRenderMode,
                       _staticCache,
-                      url.pathname,
+                      pageRenderMode === "static" ? url.pathname : pageCacheKey(url),
                       collectedStyles,
                       patchDelay,
                       revalidate,
                       hydrationState,
+                      loadPage,
                     ),
                   { renderMode: pageRenderMode },
                 );
+                if (rendered.answer !== undefined) return rendered.answer;
+                const ssrContent = rendered.content;
                 const tSsr = performance.now() - tSsrStart - tCompile;
 
                 // Generate client-side route registration code.
@@ -2614,7 +2649,7 @@ ${prodCssLinks}    <style>
                 });
 
                 return new Response(html, {
-                  headers: { "Content-Type": "text/html" },
+                  headers: { ...rendered.headers, "Content-Type": "text/html" },
                 });
               } catch (err) {
                 console.error(err);
@@ -2631,6 +2666,8 @@ ${prodCssLinks}    <style>
               }
             }),
           );
+          // After the chain: a middleware may have set a cookie on a cacheable page.
+          return privateIfCookie(pageResponse);
         }
 
         // Paths no route claims still run their chain: a middleware adding
@@ -3246,6 +3283,7 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         page: (params: Record<string, string | string[]>) => any;
         // oxlint-disable-next-line typescript/no-explicit-any -- optional params() enumerator
         params?: () => any;
+        loader?: unknown;
       }> = [];
       for (const r of routes) {
         try {
@@ -3258,6 +3296,7 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
             render: "static",
             page: mod.default,
             params: mod.params,
+            loader: mod.loader,
           });
         } catch (err) {
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));

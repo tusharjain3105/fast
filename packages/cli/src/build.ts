@@ -13,9 +13,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import type { RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
 import { renderToString } from "../../core/src/ssr/render";
+import { runLoader } from "./route-loader";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
 // forever because the filename changes whenever the content changes.
@@ -188,9 +190,10 @@ function fillParams(template: string, params: Record<string, string>): string {
 
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
 // HTML file with manifest-injected asset tags, written to dist/static/{path}.
-// The output requires no SSR middleware to serve.
+// The output requires no SSR middleware to serve. A route's loader runs once per
+// path, with that path's params, and its data rides in the hydration state.
 export async function prerenderStaticRoutes(
-  routes: Array<RouteConfig & { filePath?: string }>,
+  routes: Array<Omit<RouteConfig, "loader"> & { filePath?: string; loader?: unknown }>,
   options: PrerenderOptions,
 ): Promise<StaticBuildResult[]> {
   const results: StaticBuildResult[] = [];
@@ -209,8 +212,22 @@ export async function prerenderStaticRoutes(
     for (const params of paramSets) {
       const urlPath = Object.keys(params).length > 0 ? fillParams(route.path, params) : route.path;
 
-      const content = await renderToString(() =>
-        (route.page as (p: Record<string, string>) => Node)(params),
+      const url = new URL(urlPath, "http://localhost");
+      const loaded = await runLoader(
+        { loader: route.loader },
+        { url, params, query: {}, request: new Request(url), locals: {} },
+        route.path,
+      );
+      // A redirect or an error() has no static form: the server answers that path live.
+      if (loaded.kind === "response" || loaded.kind === "error") {
+        console.warn(`  ⚠ Not pre-rendered: the loader for ${urlPath} answered with a response`);
+        continue;
+      }
+      const state: Record<string, unknown> =
+        loaded.kind === "data" ? { [LOADER_STATE_KEY]: { href: urlPath, data: loaded.data } } : {};
+      const content = await renderToString(
+        () => (route.page as (p: Record<string, unknown>) => Node)(pageProps(params, loaded.data)),
+        { state },
       );
       const html = injectAssetTags(wrapDocument(content), entry);
 

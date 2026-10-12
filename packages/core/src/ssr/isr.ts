@@ -1,11 +1,14 @@
 // ---------------------------------------------------------------------------
-// ssr/isr.ts — Incremental Static Regeneration (ISR) for Fast.
+// ssr/isr.ts: Incremental Static Regeneration (ISR) for Fast.
 //
 // handleISRRequest() implements stale-while-revalidate:
 //   - Cache miss:  render → store → return fresh HTML.
 //   - Cache hit:   return cached HTML immediately (within revalidate window).
 //   - Stale:       return cached HTML immediately AND kick off background regen.
+//   - revalidate <= 0: render every request and store nothing, like SSR.
 // ---------------------------------------------------------------------------
+
+import { createLruCache } from "./lru";
 
 export type ISRCacheStatus = "miss" | "hit" | "stale";
 
@@ -21,65 +24,88 @@ interface ISRCacheEntry {
   regenerating: boolean;
 }
 
-const _isrCache = new Map<string, ISRCacheEntry>();
+/** How many pages the ISR and PPR caches each hold before evicting, unless `cache.maxEntries` says otherwise. */
+export const DEFAULT_CACHE_MAX_ENTRIES = 1000;
 
-// Test helper — clears all cached entries.
+const isrCache = createLruCache<ISRCacheEntry>(DEFAULT_CACHE_MAX_ENTRIES);
+
+/** Bounds the ISR cache; entries over the bound are evicted least recently used first. */
+export function setISRCacheLimit(maxEntries: number): void {
+  isrCache.setMaxEntries(maxEntries);
+}
+
+// Test helper: clears all cached entries.
 export function _clearISRCache(): void {
-  _isrCache.clear();
+  isrCache.clear();
+}
+
+// Test helper.
+export function _isrCacheSize(): number {
+  return isrCache.size;
+}
+
+/**
+ * The ISR and PPR cache key: the path plus the query string with its parameters
+ * sorted, so `?b=2&a=1` and `?a=1&b=2` share an entry and `?q=a` and `?q=b` do not.
+ */
+export function pageCacheKey(url: URL): string {
+  const params = new URLSearchParams(url.search);
+  params.sort();
+  const query = params.toString();
+  return query === "" ? url.pathname : `${url.pathname}?${query}`;
+}
+
+function cacheHeaders(
+  revalidate: number,
+  status: "MISS" | "HIT" | "STALE",
+): Record<string, string> {
+  return {
+    "Cache-Control": `public, s-maxage=${Math.ceil(revalidate)}, stale-while-revalidate=86400`,
+    "X-Fast-Cache": status,
+  };
 }
 
 // Handle an ISR request for the given cache key.
-// `revalidate` is in seconds. `renderFn` produces the HTML string.
+// `revalidate` is in seconds. `renderFn` produces the HTML string; when it
+// throws, nothing is stored and the error reaches the caller.
 export async function handleISRRequest(
   cacheKey: string,
   revalidate: number,
   renderFn: () => Promise<string>,
 ): Promise<ISRResult> {
-  const now = Date.now();
-  const cached = _isrCache.get(cacheKey);
+  // `!(x > 0)` rather than `x <= 0` so NaN is never cached either.
+  if (!(revalidate > 0)) {
+    const html = await renderFn();
+    return { html, cacheStatus: "miss", headers: { "X-Fast-Cache": "MISS" } };
+  }
 
-  const cacheControlHeader = `s-maxage=${revalidate}, stale-while-revalidate`;
+  const now = Date.now();
+  const cached = isrCache.get(cacheKey);
 
   if (!cached) {
-    // Cache miss — render synchronously.
     const html = await renderFn();
-    _isrCache.set(cacheKey, { html, generatedAt: now, regenerating: false });
-    return {
-      html,
-      cacheStatus: "miss",
-      headers: { "Cache-Control": cacheControlHeader },
-    };
+    isrCache.set(cacheKey, { html, generatedAt: now, regenerating: false });
+    return { html, cacheStatus: "miss", headers: cacheHeaders(revalidate, "MISS") };
   }
 
   const ageSeconds = (now - cached.generatedAt) / 1000;
 
   if (ageSeconds <= revalidate) {
-    // Within revalidate window — serve cached HTML.
-    return {
-      html: cached.html,
-      cacheStatus: "hit",
-      headers: { "Cache-Control": cacheControlHeader, "X-Cache": "HIT" },
-    };
+    return { html: cached.html, cacheStatus: "hit", headers: cacheHeaders(revalidate, "HIT") };
   }
 
-  // Stale — serve immediately and trigger background regeneration.
   if (!cached.regenerating) {
     cached.regenerating = true;
-    // Fire-and-forget: update cache when fresh HTML is ready.
     renderFn()
       .then((html) => {
-        _isrCache.set(cacheKey, { html, generatedAt: Date.now(), regenerating: false });
+        isrCache.set(cacheKey, { html, generatedAt: Date.now(), regenerating: false });
       })
-      .catch(() => {
-        // On failure, reset flag so next request can retry.
-        const entry = _isrCache.get(cacheKey);
-        if (entry) entry.regenerating = false;
+      .catch((error: unknown) => {
+        // The stale copy stays, and clearing the flag lets the next request retry.
+        cached.regenerating = false;
+        console.error(`[isr] Regenerating ${cacheKey} failed; serving the stale copy.`, error);
       });
   }
 
-  return {
-    html: cached.html,
-    cacheStatus: "stale",
-    headers: { "Cache-Control": cacheControlHeader, "X-Cache": "STALE" },
-  };
+  return { html: cached.html, cacheStatus: "stale", headers: cacheHeaders(revalidate, "STALE") };
 }

@@ -322,21 +322,6 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       );
       return;
     }
-    // Static, ISR and PPR serve cached HTML, which would disagree with data loaded per request.
-    if (exports.names.includes("loader") && exports.names.includes("renderMode")) {
-      const mode = exports.literals.renderMode;
-      if (mode === undefined || !Object.is(mode, "ssr")) {
-        const shown = mode === undefined ? "a computed renderMode" : `renderMode "${mode}"`;
-        broken.set(
-          filePath,
-          new RouteTableError(
-            `${filePath} exports loader with ${shown}. A loader runs per request, so use ` +
-              `renderMode "ssr" (as a string literal) or drop the loader.`,
-          ),
-        );
-        return;
-      }
-    }
     // The table reads navigation without running the module, so a computed value would be silently ignored.
     if (exports.names.includes("navigation") && exports.literals.navigation === undefined) {
       broken.set(

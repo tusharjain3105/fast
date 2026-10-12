@@ -12,7 +12,6 @@
 // ---------------------------------------------------------------------------
 
 import { _resetDynamicIds, _setPPRHolesCaptureMode, _setPPRShellMode } from "../dom/dynamic";
-import type { FastServerContext } from "./render";
 import { renderToString } from "./render";
 
 // ---------------------------------------------------------------------------
@@ -20,7 +19,7 @@ import { renderToString } from "./render";
 // ---------------------------------------------------------------------------
 export async function renderPPRShell(
   factory: () => Node | Promise<Node>,
-  ctx?: Partial<FastServerContext>,
+  ctx?: Parameters<typeof renderToString>[1],
 ): Promise<string> {
   _resetDynamicIds();
   _setPPRShellMode(true);
@@ -38,7 +37,7 @@ export async function renderPPRShell(
 // ---------------------------------------------------------------------------
 export async function renderPPRHoles(
   factory: () => Node | Promise<Node>,
-  ctx?: Partial<FastServerContext>,
+  ctx?: Parameters<typeof renderToString>[1],
 ): Promise<Map<string, string>> {
   _resetDynamicIds();
   _setPPRHolesCaptureMode(true);
