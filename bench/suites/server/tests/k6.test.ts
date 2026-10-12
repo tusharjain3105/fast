@@ -59,6 +59,17 @@ describe("k6 — summary parsing", () => {
     }
     expect(args).toContain("--summary-export");
   });
+
+  it("passes a cookie only when one is given", () => {
+    const spec = {
+      url: "http://127.0.0.1:1/me",
+      method: "GET" as const,
+      connections: 1,
+      duration: "1s",
+    };
+    expect(k6Args({ ...spec, cookie: "sid=7.x" }, "/tmp/s.json")).toContain("COOKIE=sid=7.x");
+    expect(k6Args(spec, "/tmp/s.json").some((arg) => arg.startsWith("COOKIE="))).toBe(false);
+  });
 });
 
 describe("k6 — a real run", () => {

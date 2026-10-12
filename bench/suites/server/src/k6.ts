@@ -11,6 +11,8 @@ export interface LoadSpec {
   /** k6 virtual users, each one keep-alive connection. */
   connections: number;
   duration: string;
+  /** A Cookie header for every request: the batteries apps' session. */
+  cookie?: string;
 }
 
 export interface LoadResult {
@@ -33,6 +35,7 @@ export function k6Args(spec: LoadSpec, summaryPath: string): string[] {
     VUS: String(spec.connections),
     DURATION: spec.duration,
     ...(spec.body === undefined ? {} : { BODY: spec.body }),
+    ...(spec.cookie === undefined ? {} : { COOKIE: spec.cookie }),
   };
   return [
     "run",

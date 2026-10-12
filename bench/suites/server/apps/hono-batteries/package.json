@@ -1,0 +1,9 @@
+{
+  "name": "bench-server-hono-batteries",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite, batteries on: the five routes plus /me in Hono on Bun, with request id, CORS, logging, timing, session auth, body validation and an error handler as Hono middleware.",
+  "dependencies": {
+    "hono": "4.13.13"
+  }
+}

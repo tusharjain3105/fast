@@ -57,14 +57,22 @@ export const SHELL_TAIL = `<!--outlet-0-end--><script id="fast-state" type="appl
 </body>
 </html>`;
 
+// With a root _middleware.ts, `fast start` tells the client in the page state which paths
+// a middleware covers, so its client navigation asks the server first. The batteries apps
+// write the same document.
+export const BATTERIES_SHELL_TAIL = SHELL_TAIL.replace(
+  `type="application/json">{}</script>`,
+  `type="application/json">{"__fastMiddlewarePrefixes":[""]}</script>`,
+);
+
 function escapeText(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
 /** The /ssr body every app must return; the conformance test compares against it. */
-export function expectedSsrBody(): string {
+export function expectedSsrBody(tail: string = SHELL_TAIL): string {
   const items = SSR_ITEMS.map(
     (item) => `<li data-id="${item.id}">${escapeText(item.name)}</li>`,
   ).join("");
-  return `${SHELL_HEAD}<main><h1>Items</h1><ul>${items}</ul></main>${SHELL_TAIL}`;
+  return `${SHELL_HEAD}<main><h1>Items</h1><ul>${items}</ul></main>${tail}`;
 }

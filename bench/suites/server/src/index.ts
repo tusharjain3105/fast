@@ -8,8 +8,15 @@ import type {
   SuiteContext,
 } from "../../../harness/src/runner";
 import { TIMING_TOLERANCE } from "../../self/src/timing";
-import { checkConformance, ROUTES } from "./conformance";
-import type { RouteSpec } from "./conformance";
+import { SESSION_COOKIE } from "../apps/shared/batteries";
+import {
+  BARE_PROFILE,
+  BATTERIES_PROFILE,
+  BATTERIES_ROUTES,
+  checkConformance,
+  ROUTES,
+} from "./conformance";
+import type { LoadedRoute } from "./conformance";
 import { runK6 } from "./k6";
 import { prepareTarget, SERVER_TARGETS, startServer } from "./servers";
 import type { RunningServer, ServerTarget } from "./servers";
@@ -52,13 +59,14 @@ export function listenBacklogLimit(): number | null {
 
 function scenarioFor(
   target: ServerTarget,
-  route: RouteSpec,
+  route: LoadedRoute,
   connections: number,
   duration: string,
   guard: LoadGuard,
 ): MeasuredScenario {
   let server: RunningServer | null = null;
-  const name = `${route.name}/c=${connections}`;
+  // Its own scenario name, so a batteries run is never compared with a bare one.
+  const name = `${target.batteries === true ? "batteries-" : ""}${route.name}/c=${connections}`;
   const label = `${target.id} ${name}`;
   return {
     name,
@@ -85,6 +93,7 @@ function scenarioFor(
         body: route.requestBody,
         connections,
         duration,
+        ...(target.batteries === true ? { cookie: SESSION_COOKIE } : {}),
       });
       return { ...result };
     },
@@ -107,7 +116,10 @@ async function conformingTargets(
       prepareTarget(target);
       const server = await startServer(target);
       try {
-        problems = await checkConformance(server.url);
+        problems = await checkConformance(
+          server.url,
+          target.batteries === true ? BATTERIES_PROFILE : BARE_PROFILE,
+        );
       } finally {
         await server.stop();
       }
@@ -160,9 +172,13 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       const scenarios: Scenario[] = [];
       // Route, then level, then framework: each server runs alone, and the frameworks
       // take turns, so a slow stretch of the machine does not land on one of them.
-      for (const route of ROUTES) {
+      const names = new Set([...ROUTES, ...BATTERIES_ROUTES].map((route) => route.name));
+      for (const name of names) {
         for (const connections of levels) {
           for (const target of targets) {
+            const routes = target.batteries === true ? BATTERIES_ROUTES : ROUTES;
+            const route = routes.find((candidate) => candidate.name === name);
+            if (route === undefined) continue;
             scenarios.push(scenarioFor(target, route, connections, duration, active));
           }
         }

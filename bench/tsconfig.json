@@ -27,6 +27,9 @@
     "suites/*/fixtures/.work-*",
     "suites/server/apps/elysia",
     "suites/server/apps/hono",
-    "suites/server/apps/express"
+    "suites/server/apps/express",
+    "suites/server/apps/elysia-batteries",
+    "suites/server/apps/hono-batteries",
+    "suites/server/apps/express-batteries"
   ]
 }
