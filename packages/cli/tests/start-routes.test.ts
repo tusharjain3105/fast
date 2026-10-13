@@ -592,6 +592,11 @@ const CONSTANT_APP: Record<string, string> = {
     `export const GET = () => ({ dual: "api" });\n` +
     `export default function Dual() { return <p>dual page</p>; }\n`,
   "routes/guarded/index.ts": `export function GET() { return { guarded: true }; }\n`,
+  // PRD-107: cors() is a middleware like any other, so it keeps the route dynamic too.
+  "routes/shared/_middleware.ts":
+    `import { cors } from "@fast/core/server";\n` +
+    `export default cors({ origin: "https://app.example" });\n`,
+  "routes/shared/text.ts": `export const GET = () => new Response("shared");\n`,
   "routes/guarded/_middleware.ts":
     `export default async function (ctx, next) {\n` +
     `  const response = await next();\n` +
@@ -684,5 +689,19 @@ describe("fast start - constant handlers as pre-built static Responses", () => {
     expect(await page.text()).toContain("dual page");
     expect(await isNative(on, "/guarded")).toBe(false);
     expect((await fetch(`${on.origin}/guarded`)).headers.get("x-mw")).toBe("ran");
+  });
+
+  it("a cors() middleware keeps the route dynamic, so every answer carries its headers", async () => {
+    expect(await isNative(on, "/shared/text")).toBe(false);
+    const res = await fetch(`${on.origin}/shared/text`, {
+      headers: { origin: "https://app.example" },
+    });
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://app.example");
+    expect(await res.text()).toBe("shared");
+    const preflight = await fetch(`${on.origin}/shared/text`, {
+      method: "OPTIONS",
+      headers: { origin: "https://app.example", "access-control-request-method": "GET" },
+    });
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
   });
 });
