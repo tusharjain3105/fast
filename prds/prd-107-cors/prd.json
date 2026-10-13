@@ -7,7 +7,7 @@
       "Step 2: Implement cors() and compose() in @fast/core/server",
       "Step 3: Run the tests and bun run check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,7 +17,7 @@
       "Step 2: Implement them",
       "Step 3: Run the tests"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -27,6 +27,6 @@
       "Step 2: Write the docs page and the e2e test",
       "Step 3: Run all e2e configs and record the numbers in solution-note.md"
     ],
-    "passes": false
+    "passes": true
   }
 ]
