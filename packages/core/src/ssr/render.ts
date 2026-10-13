@@ -23,6 +23,7 @@ import type { FastServerContext } from "../server/context";
 import { serverStorage } from "../server/context";
 import type { CookieAPI } from "../server/cookie";
 import { createCookieAPI } from "../server/cookie";
+import { isTrackedFill } from "./request-reads";
 import "./server-url";
 
 // Re-export so consumers can import FastServerContext from this module path.
@@ -111,26 +112,51 @@ let _renderDepth = 0;
 let _prevIsSSRBeforeRender = false;
 let _prevStringModeBeforeRender = false;
 
+type SharedContext = Pick<
+  FastServerContext,
+  "cookies" | "headers" | "styles" | "request" | "routeUrl"
+>;
+
+// Explicit options win only when set, as `??` does in the plain context.
+function boxed<T>(value: T | null | undefined): { value: T } | null {
+  return value === undefined || value === null ? null : { value };
+}
+
 /**
- * Defines `key` on `context` as `explicit` when given, otherwise read from
- * `inherited()` on each access. An assignment replaces it for the render.
+ * The render context inside a cache fill: session, user and locale are read from
+ * the fill's scope only when the page reads them, because the fill records reads
+ * and copying them up front would count as reading them. An assignment replaces
+ * the value for the render. Only fills pay for the accessors.
  */
-function inheritLazily<K extends "session" | "user" | "locale">(
-  context: FastServerContext,
-  key: K,
-  explicit: FastServerContext[K] | null | undefined,
-  inherited: () => FastServerContext[K],
-): void {
-  let own: { value: FastServerContext[K] } | null =
-    explicit === undefined || explicit === null ? null : { value: explicit };
-  Object.defineProperty(context, key, {
-    enumerable: true,
-    configurable: true,
-    get: (): FastServerContext[K] => (own === null ? inherited() : own.value),
-    set: (value: FastServerContext[K]): void => {
-      own = { value };
+function lazyFillContext(
+  shared: SharedContext,
+  ctx: RenderOptions | undefined,
+  scope: FastServerContext,
+): FastServerContext {
+  let session = boxed(ctx?.session);
+  let user = boxed(ctx?.user);
+  let locale = boxed(ctx?.locale);
+  return {
+    ...shared,
+    get session(): unknown {
+      return session === null ? (scope.session ?? null) : session.value;
     },
-  });
+    set session(value: unknown) {
+      session = { value };
+    },
+    get user(): unknown {
+      return user === null ? (scope.user ?? null) : user.value;
+    },
+    set user(value: unknown) {
+      user = { value };
+    },
+    get locale(): string {
+      return locale === null ? (scope.locale ?? "en") : locale.value;
+    },
+    set locale(value: string) {
+      locale = { value };
+    },
+  };
 }
 
 export async function renderToString(
@@ -154,7 +180,7 @@ export async function renderToString(
   // scope holds, so a session a middleware assigned is the session the page
   // reads. Explicit options still win, for callers that render in isolation.
   const ambient = serverStorage.getStore();
-  const context = {
+  const shared: SharedContext = {
     cookies:
       ctx?.cookies === undefined && ambient !== undefined
         ? ambient.cookies
@@ -163,12 +189,16 @@ export async function renderToString(
     styles: ctx?.styles ?? new Set<string>(),
     request: ctx?.request ?? ambient?.request ?? new Request("http://localhost/"),
     routeUrl: ambient?.routeUrl,
-  } as FastServerContext;
-  // Read from the scope only when the page reads them: a cache fill records
-  // reads, and copying these up front would count as reading them.
-  inheritLazily(context, "session", ctx?.session, () => ambient?.session ?? null);
-  inheritLazily(context, "user", ctx?.user, () => ambient?.user ?? null);
-  inheritLazily(context, "locale", ctx?.locale, () => ambient?.locale ?? "en");
+  };
+  const context: FastServerContext =
+    ambient !== undefined && isTrackedFill(ambient)
+      ? lazyFillContext(shared, ctx, ambient)
+      : {
+          ...shared,
+          session: ctx?.session ?? ambient?.session ?? null,
+          user: ctx?.user ?? ambient?.user ?? null,
+          locale: ctx?.locale ?? ambient?.locale ?? "en",
+        };
 
   // Keep the backward-compat let binding in sync for sequential callers.
   server = context;

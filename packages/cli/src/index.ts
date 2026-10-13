@@ -1312,10 +1312,16 @@ ${ERROR_OVERLAY_SCRIPT}`
       reads: readonly string[],
       phase: import("./render-modes").RequestReadPhase | "late",
     ): void {
-      if (phase !== "regeneration" && !isDev) return;
+      // Late reads are a development hint only.
+      if (phase === "late" && !isDev) return;
       const id = `${file}:${phase}`;
       if (warnedRequestReads.has(id)) return;
       warnedRequestReads.add(id);
+      // Production: one line, so an operator can see which pages never cache.
+      if (phase === "fill" && !isDev) {
+        console.warn(`[cache] ${file} served BYPASS: its cache fill read ${reads.join(", ")}`);
+        return;
+      }
       const outcome =
         phase === "fill"
           ? "while filling the cache, so it is not cached (X-Fast-Cache: BYPASS)"

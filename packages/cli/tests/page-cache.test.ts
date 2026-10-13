@@ -361,11 +361,14 @@ function describeCachedPages(command: "dev" | "start"): void {
       expect(graceHtml).toContain("user u=grace");
       expect(graceHtml).not.toContain("u=ada");
       expect((await server.calls()).me).toBe(2);
+      // Once per page and process: the full hint in dev, one line in production.
+      const warnings = server.output().split("[cache] routes/me/index.tsx").length - 1;
+      expect(warnings).toBe(1);
+      expect(server.output()).toContain('read header "cookie"');
       if (command === "dev") {
-        const warnings = server.output().split("[cache] routes/me/index.tsx").length - 1;
-        expect(warnings).toBe(1);
-        expect(server.output()).toContain('read header "cookie"');
         expect(server.output()).toContain("move per-user parts into <Dynamic>");
+      } else {
+        expect(server.output()).toContain("[cache] routes/me/index.tsx served BYPASS");
       }
     });
 
