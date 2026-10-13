@@ -135,6 +135,8 @@ describe("create-fast — base project", () => {
       "routes/about/index.tsx",
       "README.md",
       ".env.example",
+      "public/favicon.ico",
+      "public/robots.txt",
     ]) {
       expect(existsSync(join(appDir, f))).toBe(true);
     }
@@ -402,6 +404,13 @@ describe("create-fast — fast dev serves the scaffold", () => {
       }
       expect(html).toContain("⚡ Fast");
       expect(html).toContain("Count:");
+      // PRD-106: the template's public/ folder is served at the site root.
+      const favicon = await fetch(`http://localhost:${port}/favicon.ico`);
+      expect(favicon.status).toBe(200);
+      expect([...new Uint8Array(await favicon.arrayBuffer()).slice(0, 4)]).toEqual([0, 0, 1, 0]);
+      expect(await (await fetch(`http://localhost:${port}/robots.txt`)).text()).toContain(
+        "User-agent",
+      );
     } finally {
       server.kill();
       await server.exited;
@@ -1122,6 +1131,8 @@ describe("create-fast - blank file lists are unchanged", () => {
     ".oxlintrc.json",
     "README.md",
     "package.json",
+    "public/favicon.ico",
+    "public/robots.txt",
     "routes/_layout.tsx",
     "routes/about/index.tsx",
     "routes/index.tsx",

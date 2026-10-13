@@ -3,6 +3,7 @@ import express from "express";
 import {
   JSON_BODY,
   PLAINTEXT,
+  PUBLIC_DIR,
   SHELL_HEAD,
   SHELL_TAIL,
   SSR_ITEMS,
@@ -37,4 +38,6 @@ app.post("/echo", (req, res) => {
 app.get("/ssr", (_req, res) => {
   res.type("html").send(SHELL_HEAD + itemsHtml() + SHELL_TAIL);
 });
+// PRD-106: the static files, through express.static.
+app.use(express.static(PUBLIC_DIR));
 app.listen(Number(process.env.PORT ?? 3000));

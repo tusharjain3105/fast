@@ -10,14 +10,16 @@ import type { RunningServer, ServerTarget } from "../src/servers";
 // Task 3: every server returns identical bodies for the five routes
 // ---------------------------------------------------------------------------
 
-describe("server conformance — the five routes", () => {
-  it("covers plaintext, JSON, route params, a POST JSON body and an SSR page", () => {
+describe("server conformance — the seven routes", () => {
+  it("covers plaintext, JSON, route params, a POST JSON body, an SSR page and two static files", () => {
     expect(ROUTES.map((route) => route.name)).toEqual([
       "plaintext",
       "json",
       "params",
       "post-json",
       "ssr",
+      "static-text",
+      "static-image",
     ]);
     const ssr = ROUTES.find((route) => route.name === "ssr");
     expect(ssr?.body).toBe(expectedSsrBody());

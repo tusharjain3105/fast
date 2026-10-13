@@ -298,6 +298,17 @@ async function serveAndCheck(
   try {
     const base = `http://localhost:${port}`;
     if (!record(app, `${label} server up`, await waitForServer(`${base}/`))) return;
+    // The templates ship public/ (PRD-106); a starter is copied whole and has its own.
+    if (combo.starter === undefined) {
+      const favicon = await fetch(`${base}/favicon.ico`).catch(() => null);
+      const head = favicon === null ? [] : [...new Uint8Array(await favicon.arrayBuffer())];
+      record(
+        app,
+        `${label} serves favicon.ico`,
+        favicon?.status === 200 && head.slice(0, 4).join() === "0,0,1,0",
+        String(favicon?.status ?? "no response"),
+      );
+    }
     await browserFlow(app, label, base, combo);
   } finally {
     server.kill();
@@ -338,7 +349,10 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
     if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
       // `fast start` runs in production, where the blog template requires a real secret.
-      const startEnv = { ...env, SESSION_SECRET: "verify-scaffold-session-secret-0123456789abcdef" };
+      const startEnv = {
+        ...env,
+        SESSION_SECRET: "verify-scaffold-session-secret-0123456789abcdef",
+      };
       await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, startEnv);
     }
   } finally {

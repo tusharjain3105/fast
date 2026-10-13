@@ -847,6 +847,25 @@ export default function Page() {
     }
     let devGeneration = 0;
 
+    // ---- PRD-106: public/ (see public-dir.ts) ----
+    const publicDir = await import("./public-dir");
+    let publicServer: import("./public-dir").PublicServer | null = null;
+    try {
+      publicServer =
+        routeIndex === null
+          ? publicDir.startPublicServer(pathResolve(projectPath, ".fast", "dist"))
+          : publicDir.devPublicServer({
+              projectPath,
+              configured: fastConfig?.publicDir,
+              routesDir,
+              routes: () =>
+                routeIndex.entries().map((entry) => ({ path: entry.path, file: entry.filePath })),
+            });
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+
     function placeholderPage(): null {
       return null;
     }
@@ -2718,6 +2737,12 @@ ${prodCssLinks}    <style>
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
         }
 
+        // PRD-106: a public file wins over a pattern route and runs no middleware,
+        // as Bun's router gives it in `fast start`, where this catches only the
+        // names Bun's router cannot key.
+        const publicFile = publicServer?.answer(req, url.pathname) ?? null;
+        if (publicFile !== null) return publicFile;
+
         // --- API Middleware Hook ---
         // Runs ahead of the middleware chain, as it always ran ahead of
         // everything, which is one reason it is on its way out.
@@ -3440,7 +3465,8 @@ export default undefined;
         : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
           ({
             ...serveOptions,
-            routes: appRoutes ?? undefined,
+            // PRD-106: public files first, so an app route at the same key wins (fast build refuses one).
+            routes: { ...publicServer?.routes(isFrameworkPath), ...appRoutes },
             // fast start already sets NODE_ENV=production; said here too so Bun's
             // own dev error pages can never be what a production request sees.
             development: false,
@@ -3704,6 +3730,23 @@ if (root) {
             `\n\n  A built server would answer 404 for these.\n`,
         ),
       );
+      process.exit(1);
+    }
+
+    // PRD-106: copy public/ so a built app carries its files (see public-dir.ts).
+    try {
+      const { buildPublicDir } = await import("./public-dir");
+      buildPublicDir(
+        {
+          projectPath,
+          configured: fastConfig?.publicDir,
+          routesDir,
+          routes: () => routeTable.routes.map((route) => ({ path: route.path, file: route.file })),
+        },
+        outDir,
+      );
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
 

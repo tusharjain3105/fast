@@ -3,6 +3,14 @@
 // does not rewrite specifiers.
 
 export const PLAINTEXT = "Hello, World!";
+
+/**
+ * PRD-106's static files: the Fast app's public/ folder, which every other app
+ * serves from the same place with its own static file handling.
+ */
+export const PUBLIC_DIR = new URL("../fast/public/", import.meta.url).pathname;
+export const STATIC_TEXT_PATH = "/robots.txt";
+export const STATIC_IMAGE_PATH = "/hero.png";
 export const JSON_BODY = { message: "Hello, World!" };
 
 export function userBody(id: string): { id: string; name: string } {

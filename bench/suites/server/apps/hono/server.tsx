@@ -1,5 +1,6 @@
 /** @jsxImportSource hono/jsx */
 import { Hono } from "hono";
+import { serveStatic } from "hono/bun";
 
 import {
   JSON_BODY,
@@ -29,5 +30,7 @@ app.get("/json", (c) => c.json(JSON_BODY));
 app.get("/users/:id", (c) => c.json(userBody(c.req.param("id"))));
 app.post("/echo", async (c) => c.json(await c.req.json()));
 app.get("/ssr", async (c) => c.html(SHELL_HEAD + (await (<Items />).toString()) + SHELL_TAIL));
+// PRD-106: the static files, through Hono's own Bun static middleware (root is cwd-relative).
+app.use("/*", serveStatic({ root: "../fast/public" }));
 
 Bun.serve({ port: Number(process.env.PORT ?? 3000), fetch: app.fetch });
