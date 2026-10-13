@@ -518,9 +518,9 @@ describe("readCacheConfig() — cache.maxEntries", () => {
 });
 
 describe("readFillOrigin() — server.origin", () => {
-  it("is http://localhost when the block or the field is absent", () => {
-    expect(readFillOrigin(undefined)).toBe("http://localhost");
-    expect(readFillOrigin({})).toBe("http://localhost");
+  it("is null when the block or the field is absent, for the listen origin to stand in", () => {
+    expect(readFillOrigin(undefined)).toBeNull();
+    expect(readFillOrigin({})).toBeNull();
   });
 
   it("reads an http or https URL down to its origin", () => {

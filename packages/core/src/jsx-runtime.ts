@@ -89,8 +89,12 @@ export function _ssrStatic(template: CompiledStatic): Node {
 }
 
 // Used by the compiler's per-element renderers: see _ssrAttrText in dom/h.ts.
-// _ssrStringMode is a live binding, so a renderer reads the current mode.
-export { _ssrAttrText, _ssrChildText, _ssrStringMode, escapeHtml as _ssrEscape, SafeHtml };
+export { _ssrAttrText, _ssrChildText, escapeHtml as _ssrEscape, SafeHtml };
+
+// A function, not a re-exported binding, so a bundler cannot hand a renderer a stale copy.
+export function _ssrOn(): boolean {
+  return _ssrStringMode;
+}
 
 // ---------------------------------------------------------------------------
 // TypeScript JSX type declarations

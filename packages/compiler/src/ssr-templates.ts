@@ -32,7 +32,7 @@ const TEMPLATE_PREFIX = "__fastSsrT";
 const RENDERER_PREFIX = "__fastSsrR";
 // The runtime helpers a per-element renderer calls (jsx-runtime.ts).
 const RENDERER_HELPERS = [
-  "_ssrStringMode as __fastSsrMode",
+  "_ssrOn as __fastSsrOn",
   "_ssrAttrText as __fastSsrA",
   "_ssrChildText as __fastSsrK",
   "_ssrEscape as __fastSsrE",
@@ -309,7 +309,7 @@ function rendererFor(plan: ElementPlan, templateName: string, name: string): str
   }
   const args = params.join(",");
   return (
-    `function ${name}(${args}){if(__fastSsrMode){${body}}` +
+    `function ${name}(${args}){if(__fastSsrOn()){${body}}` +
     `return ${ELEMENT_HELPER}(${templateName},${args});}`
   );
 }

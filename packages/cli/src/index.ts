@@ -765,7 +765,7 @@ export default function Page() {
     }
     let cacheConfig: import("./render-modes").CacheConfig;
     // What a cache fill sees as its request's origin, in place of the Host header.
-    let fillOrigin: string;
+    let fillOrigin: string | null;
     try {
       cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
       fillOrigin = readFillOrigin(fastConfig?.server);
@@ -2283,9 +2283,11 @@ ${prodCssLinks}    <style>
           // one, never the Host header this visitor sent: a fill that renders
           // the origin would otherwise hand that host to everyone.
           const trackFill = (): import("./render-modes").FillTracker => {
-            const fillUrl = new URL(url.pathname + (isStaticPage ? "" : url.search), fillOrigin);
-            const fillRequest = isStaticPage ? new Request(fillUrl, req) : req;
-            const tracked = trackRequestReads(fillRequest, serverStorage.getStore(), fillUrl.href);
+            const fillUrl = new URL(
+              url.pathname + (isStaticPage ? "" : url.search),
+              fillOrigin ?? server.url.origin,
+            );
+            const tracked = trackRequestReads(req, serverStorage.getStore(), fillUrl.href);
             const scope = tracked.context;
             return {
               request: tracked.request,
@@ -3306,7 +3308,7 @@ export default undefined;
       // "ssr" page with a default export, no loader and no module query.
       function isPlainSsrPage(module: Record<string, unknown>): boolean {
         // `||` as renderPage reads it: any falsy renderMode is "ssr".
-        if (!module.default || (module.renderMode || "ssr") !== "ssr") return false;
+        if (!module.default || !Object.is(module.renderMode || "ssr", "ssr")) return false;
         if (typeof module.loader === "function") return false;
         for (const key of Object.keys(module)) {
           const value = module[key];
