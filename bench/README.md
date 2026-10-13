@@ -82,9 +82,13 @@ Vue keyed entries from their own lockfiles at that commit. Later runs reuse them
 ## The server suite
 
 Five apps under `suites/server/apps/` serve PRD-68's five routes: `GET /plaintext`,
-`GET /json`, `GET /users/:id`, `POST /echo` and `GET /ssr`. Before any load,
-each one must return exactly the bodies in `apps/shared/page.ts`; one that does not
-is excluded with the routes it got wrong.
+`GET /json`, `GET /users/:id`, `POST /echo` and `GET /ssr`, and PRD-106's two static
+files, `GET /robots.txt` (`static-text`) and a 50KB `GET /hero.png` (`static-image`).
+The files live in the Fast app's `public/` folder; the others serve the same folder
+with `express.static`, Hono's `serveStatic` and, in Elysia (no static plugin
+installed), a `Bun.file` response. Before any load, each one must return exactly
+the bodies in `apps/shared/page.ts` and the files' bytes; one that does not is
+excluded with the routes it got wrong.
 
 | Target | Runs | SSR |
 |---|---|---|

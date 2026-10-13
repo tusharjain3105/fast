@@ -1,5 +1,13 @@
 // A plain Bun.serve that passes conformance, for suite tests that should not build the real apps.
-import { expectedSsrBody, JSON_BODY, PLAINTEXT, userBody } from "../../apps/shared/page";
+import {
+  expectedSsrBody,
+  JSON_BODY,
+  PLAINTEXT,
+  PUBLIC_DIR,
+  STATIC_IMAGE_PATH,
+  STATIC_TEXT_PATH,
+  userBody,
+} from "../../apps/shared/page";
 
 Bun.serve({
   port: Number(process.env.PORT ?? 3000),
@@ -11,6 +19,9 @@ Bun.serve({
     if (pathname === "/echo") return Response.json(await request.json());
     if (pathname === "/ssr") {
       return new Response(expectedSsrBody(), { headers: { "content-type": "text/html" } });
+    }
+    if (pathname === STATIC_TEXT_PATH || pathname === STATIC_IMAGE_PATH) {
+      return new Response(Bun.file(`${PUBLIC_DIR}${pathname.slice(1)}`));
     }
     return new Response("not found", { status: 404 });
   },

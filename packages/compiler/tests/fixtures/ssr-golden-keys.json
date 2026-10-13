@@ -39,6 +39,8 @@
     "routes/loader/[id].tsx [anon] in layouts",
     "routes/ppr/index.tsx [anon]",
     "routes/ppr/index.tsx [anon] in layouts",
+    "routes/public-files/index.tsx [anon]",
+    "routes/public-files/index.tsx [anon] in layouts",
     "routes/rpc/index.tsx [anon]",
     "routes/rpc/index.tsx [anon] in layouts",
     "routes/server-nav/index.tsx [anon]",

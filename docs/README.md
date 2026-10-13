@@ -23,7 +23,7 @@ Every reference page follows the same five sections:
 | Reactivity | [state](reactivity/state.mdx), [store](reactivity/store.mdx), [compute](reactivity/compute.mdx), [batch](reactivity/batch.mdx), [query](reactivity/query.mdx), [form](reactivity/form.mdx) |
 | Components | [control flow](components/control-flow.mdx), [Lazy, Portal and Dynamic](components/composition.mdx), [ErrorBoundary](components/error-boundary.mdx) |
 | Events | [events, lifecycle and synthetic events](events/events.mdx) |
-| Routing | [introduction](routing/introduction.mdx), [export-based routing](routing/export-based-routing.mdx), [loaders](routing/loaders.mdx), [layouts and outlets](routing/layouts-outlets.mdx), [navigation, guards and prefetching](routing/navigation.mdx) |
+| Routing | [introduction](routing/introduction.mdx), [export-based routing](routing/export-based-routing.mdx), [loaders](routing/loaders.mdx), [layouts and outlets](routing/layouts-outlets.mdx), [navigation, guards and prefetching](routing/navigation.mdx), [the public folder](routing/public-folder.mdx) |
 | Rendering | [modes and hydration](rendering/modes-and-hydration.mdx), [ISR, PPR and static](rendering/isr-ppr-static.mdx) |
 | Real-time | [channel, live and sse](realtime/realtime.mdx) |
 | Server | [API routes, context and cookies](server/context-and-api-routes.mdx), [server functions](server/server-functions.mdx) |

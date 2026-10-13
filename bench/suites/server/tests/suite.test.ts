@@ -79,7 +79,7 @@ describe("server suite — scenarios", () => {
     expect(
       scenarios.slice(0, 4).map((scenario) => `${scenario.name} ${scenario.framework.name}`),
     ).toEqual(["plaintext/c=50 one", "plaintext/c=50 two", "json/c=50 one", "json/c=50 two"]);
-    expect(scenarios).toHaveLength(10);
+    expect(scenarios).toHaveLength(14);
     const first = measured(scenarios[0]);
     expect(Object.keys(first.metrics)).toEqual(["rps", "p50", "p99", "errorRate"]);
     expect(first.metrics.rps?.better).toBe("higher");
