@@ -47,7 +47,7 @@ describe("@fast/core — public exports", () => {
 describe("@fast/core/server — public exports", () => {
   // createSession / createAuth intentionally live in @fast/session / @fast/auth
   // (re-exporting them through core would create a core→auth→core cycle).
-  const REQUIRED = ["renderToString", "createDb", "Fast"] as const;
+  const REQUIRED = ["renderToString", "createDb", "Fast", "cors", "compose"] as const;
 
   for (const name of REQUIRED) {
     it(`exports ${name}`, () => {
