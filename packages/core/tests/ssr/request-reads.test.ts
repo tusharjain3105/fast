@@ -36,6 +36,17 @@ describe("trackRequestReads() — the request", () => {
     expect(tracked.reads()).toEqual([]);
   });
 
+  it("a fill URL replaces the request's own, on the request, its clone and the context", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req), "http://localhost/page?q=1");
+    expect(tracked.request.url).toBe("http://localhost/page?q=1");
+    expect(tracked.request.clone().url).toBe("http://localhost/page?q=1");
+    const scope = tracked.context as unknown as { url: URL; routeUrl: { href: string } };
+    expect(scope.url.origin).toBe("http://localhost");
+    expect(scope.routeUrl.href).toBe("/page?q=1");
+    expect(tracked.reads()).toEqual([]);
+  });
+
   it("records a Cookie or Authorization header read, with the value still returned", () => {
     const tracked = trackRequestReads(request(), undefined);
     expect(tracked.request.headers.get("Cookie")).toBe("sid=abc");

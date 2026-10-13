@@ -482,6 +482,42 @@ export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
   return new SafeHtml(attrStr + ">" + childHtml + template.close) as unknown as Node;
 }
 
+// The compiler's per-element renderers (ssr-templates.ts) concatenate an
+// element's markup in one expression when every value is plain, which is what
+// _hSSRTemplate would produce with no marker. These return null for anything
+// that could be reactive or need a marker, and the renderer then hands the same
+// values to _hSSRTemplate. They read nothing but the value, so the fallback
+// renders exactly what it would have.
+
+/** A dynamic attribute value, for an attribute name ssrAttribute treats as plain. */
+export function _ssrAttrText(value: unknown): string | null {
+  if (typeof value === "string") return escapeAttr(value);
+  // A number's text has no & and no quote.
+  if (typeof value === "number") return `${value}`;
+  if (typeof value === "object" ? value !== null : typeof value === "function") return null;
+  return escapeAttr(String(value));
+}
+
+/** A dynamic child, as ssrChild renders it when nothing in it is reactive. */
+export function _ssrChildText(child: unknown): string | null {
+  if (typeof child === "string") return escapeHtml(child);
+  if (typeof child === "object") {
+    if (child === null) return "";
+    if (child instanceof SafeHtml) return child.html;
+    if (!Array.isArray(child)) return null;
+    let html = "";
+    for (let i = 0; i < child.length; i++) {
+      const part = _ssrChildText(child[i]);
+      if (part === null) return null;
+      html += part;
+    }
+    return html;
+  }
+  if (typeof child === "function") return null;
+  if (child === undefined || child === false) return "";
+  return escapeHtml(String(child));
+}
+
 type Props = Record<string, unknown> | null;
 // Component functions may declare any specific props shape — using `any` here
 // intentionally to allow narrow component signatures at call sites.

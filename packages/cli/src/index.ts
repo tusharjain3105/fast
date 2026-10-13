@@ -21,7 +21,7 @@ import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
-import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
 import {
   auditClientBundle,
@@ -691,8 +691,13 @@ export default function Page() {
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
     const { createRouteIndex } = await import("../../core/src/router/scanner");
-    const { privateIfCookie, readCacheConfig, renderForMode, STATIC_CACHE_CONTROL } =
-      await import("./render-modes");
+    const {
+      privateIfCookie,
+      readCacheConfig,
+      readFillOrigin,
+      renderForMode,
+      STATIC_CACHE_CONTROL,
+    } = await import("./render-modes");
     const {
       _cachedISRData,
       _clearISRCache,
@@ -711,7 +716,7 @@ export default function Page() {
     const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
     const { _setSSRUrl } = await import("../../core/src/router/url");
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
-    const { renderToString } = await import("../../core/src/ssr/render");
+    const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
     const {
       apiResponse,
       bunRoutePattern,
@@ -759,8 +764,11 @@ export default function Page() {
       process.exit(1);
     }
     let cacheConfig: import("./render-modes").CacheConfig;
+    // What a cache fill sees as its request's origin, in place of the Host header.
+    let fillOrigin: string;
     try {
       cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
+      fillOrigin = readFillOrigin(fastConfig?.server);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -1595,8 +1603,11 @@ ${ERROR_OVERLAY_SCRIPT}`
       "X-Fast-Cache": "HIT",
     };
 
+    // One init for every pre-rendered response: Response copies the headers it is given.
+    const PRERENDERED_INIT: ResponseInit = { headers: PRERENDERED_HEADERS };
+
     function prerenderedResponse(body: BodyInit): Response {
-      return new Response(body, { headers: PRERENDERED_HEADERS });
+      return new Response(body, PRERENDERED_INIT);
     }
 
     /** A client navigation asking for a page's data or partial, which only the route answers. */
@@ -2063,6 +2074,45 @@ ${ERROR_OVERLAY_SCRIPT}`
       return file;
     }
 
+    // A built page boots from the client entry `fast build` wrote.
+    const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+
+    interface DocumentShell {
+      head: string;
+      tail: string;
+    }
+
+    /** The document a page's markup goes into: everything before it, and everything after. */
+    function documentShell(
+      ssrStyles: string,
+      importMap: { imports: Record<string, string> } | null,
+      spaBootScript: string,
+    ): DocumentShell {
+      return {
+        head: `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fast App</title>
+    ${ssrStyles}
+${prodCssLinks}    <style>
+      a.active { color: #fbbf24 !important; }
+    </style>
+    ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
+    ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
+</head>
+<body style="margin:0">
+    <div id="root">`,
+        tail: `</div>
+    ${spaBootScript}
+    ${LIVE_RELOAD_SCRIPT}
+    ${studioLauncherScript}
+</body>
+</html>`,
+      };
+    }
+
     /** Server-renders a page into the document shell. */
     function renderPage(
       req: Request,
@@ -2229,9 +2279,13 @@ ${ERROR_OVERLAY_SCRIPT}`
           // A cache fill is served to every later visitor, so what its loader
           // and render read from the request is recorded and makes the result
           // uncacheable. A static page's fill sees the request without its query.
+          // The URL is not recorded as a read, so its origin is the configured
+          // one, never the Host header this visitor sent: a fill that renders
+          // the origin would otherwise hand that host to everyone.
           const trackFill = (): import("./render-modes").FillTracker => {
-            const fillRequest = isStaticPage ? new Request(loaderArgs.url, req) : req;
-            const tracked = trackRequestReads(fillRequest, serverStorage.getStore());
+            const fillUrl = new URL(url.pathname + (isStaticPage ? "" : url.search), fillOrigin);
+            const fillRequest = isStaticPage ? new Request(fillUrl, req) : req;
+            const tracked = trackRequestReads(fillRequest, serverStorage.getStore(), fillUrl.href);
             const scope = tracked.context;
             return {
               request: tracked.request,
@@ -2249,7 +2303,9 @@ ${ERROR_OVERLAY_SCRIPT}`
           ): Promise<import("./render-modes").PageLoad> => {
             const pageLoad = await runLoader(
               metaModule,
-              fillRequest === undefined ? loaderArgs : { ...loaderArgs, request: fillRequest },
+              fillRequest === undefined
+                ? loaderArgs
+                : { ...loaderArgs, request: fillRequest, url: new URL(fillRequest.url) },
               route.path,
             );
             // A loader may answer for the page: a redirect, a 404.
@@ -2492,7 +2548,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     </script>`;
               }
             } else {
-              spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+              spaBootScript = PROD_BOOT_SCRIPT;
             }
           }
 
@@ -2516,26 +2572,8 @@ ${ERROR_OVERLAY_SCRIPT}`
               .join("\n");
           }
 
-          const html = `
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Fast App</title>
-    ${ssrStyles}
-${prodCssLinks}    <style>
-      a.active { color: #fbbf24 !important; }
-    </style>
-    ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
-    ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
-</head>
-<body style="margin:0">
-    <div id="root">${ssrContent}</div>
-    ${spaBootScript}
-    ${LIVE_RELOAD_SCRIPT}
-    ${studioLauncherScript}
-</body>
-</html>`;
+          const shell = documentShell(ssrStyles, importMap, spaBootScript);
+          const html = shell.head + ssrContent + shell.tail;
 
           if (logRenders) {
             const tTotal = performance.now() - tTotalStart;
@@ -3237,10 +3275,102 @@ export default undefined;
         }
         const html = readFileSync(plan.staticHtml);
         const route = routeFor(plan);
-        return (req, server) =>
-          (Object.is(req.method, "GET") || Object.is(req.method, "HEAD")) && !isNavigationFetch(req)
-            ? prerenderedResponse(html)
+        return (req, server) => {
+          const method = req.method;
+          return (Object.is(method, "GET") || Object.is(method, "HEAD")) && !isNavigationFetch(req)
+            ? new Response(html, PRERENDERED_INIT)
             : route(req, server);
+        };
+      }
+
+      type PageComponent = (props: Record<string, unknown>) => Node;
+
+      // A built manifest's load() returns the module itself; a promise means
+      // the module is not loaded yet, and the route keeps the general path.
+      function loadedNow(loaded: unknown): Record<string, unknown> | null {
+        if (loaded === null || typeof loaded !== "object") return null;
+        if (typeof (loaded as { then?: unknown }).then === "function") return null;
+        return loaded as Record<string, unknown>;
+      }
+
+      // What renderPage would do for this module, with nothing to await: an
+      // "ssr" page with a default export, no loader and no module query.
+      function isPlainSsrPage(module: Record<string, unknown>): boolean {
+        if (!module.default || (module.renderMode || "ssr") !== "ssr") return false;
+        if (typeof module.loader === "function") return false;
+        for (const key of Object.keys(module)) {
+          const value = module[key];
+          if (value !== null && typeof value === "object" && "_ssrPromise" in value) return false;
+        }
+        return true;
+      }
+
+      /**
+       * A server-rendered page answered without renderPage's general pipeline,
+       * for a page with nothing to load or await and no middleware, socket or
+       * handler that could claim the request. Its document shell is built
+       * once, and a synchronous render answers synchronously. A navigation
+       * fetch and every method but GET still take the planned route.
+       */
+      function ssrPage(path: string, plan: ProdPlan): AppRoute | null {
+        if (plan.page === null || plan.clientFile !== null || plan.staticHtml !== null) return null;
+        if (logRenders || manifest === undefined) return null;
+        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return null;
+        if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
+          return null;
+        }
+        if (
+          prodTable?.some((e) => e.socketFile !== undefined && matchPath(e.path, path) !== null)
+        ) {
+          return null;
+        }
+        const { route, params } = plan.page;
+        const pageModule = loadedNow(route.load?.());
+        if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
+        let layouts: PageComponent[] = [];
+        if (manifest.layout) {
+          const layoutModule = loadedNow(manifest.layout.load());
+          if (layoutModule === null) return null;
+          const Layout = layoutModule.default as PageComponent | undefined;
+          layouts = Layout ? [Layout] : [];
+        }
+        const Page = pageModule.default as PageComponent;
+        const { head, tail } = documentShell("", null, PROD_BOOT_SCRIPT);
+        const planned = routeFor(plan);
+
+        function respond(content: string): Response {
+          return new Response(head + content + tail, { headers: { "Content-Type": "text/html" } });
+        }
+        function renderFailed(err: unknown): Response {
+          console.error(err);
+          return new Response("Internal Server Error", {
+            status: 500,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+        function render(
+          url: URL,
+          scope: import("../../core/src/server/context").FastServerContext,
+        ) {
+          try {
+            _setSSRUrl(url.pathname + url.search, route.path);
+            const content = _renderPageInScope(
+              () => _renderOutletSSR({ layouts, page: Page, params: freshParams(params) }),
+              { styles: scope.styles, state: {} },
+            );
+            return typeof content === "string"
+              ? respond(content)
+              : content.then(respond, renderFailed);
+          } catch (err) {
+            return renderFailed(err);
+          }
+        }
+        return (req, server) => {
+          if (!Object.is(req.method, "GET") || isNavigationFetch(req)) return planned(req, server);
+          const url = new URL(req.url);
+          const scope = _openPageScope(req, route.path, url);
+          return serverStorage.run(scope, () => render(url, scope));
+        };
       }
 
       const table: Record<string, AppRoute> = {};
@@ -3255,7 +3385,7 @@ export default undefined;
         // Bun matches a static key only on that exact path, so the plan made
         // for the table's spelling of it must be the one served.
         if (plan === undefined || key !== entry.path || isFrameworkPath(key)) continue;
-        table[key] = prebuiltPage(key, plan) ?? routeFor(plan);
+        table[key] = prebuiltPage(key, plan) ?? ssrPage(key, plan) ?? routeFor(plan);
       }
       return table;
     }

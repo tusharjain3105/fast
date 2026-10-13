@@ -102,6 +102,13 @@ const MAIN_APP: Record<string, string> = {
     `  return { session: request.cookies?.get?.("session") ?? "none" };\n` +
     `}\n` +
     `export default function Isr({ data }) { return <p>{"session-" + data.session}</p>; }\n`,
+  "routes/origin.tsx":
+    `export const renderMode = "isr";\n` +
+    `export async function loader({ request, url }) {\n` +
+    `  return { href: request.url, origin: url.origin };\n` +
+    `}\n` +
+    `export default function Origin({ data }) { return <p>{data.href + " " + data.origin}</p>; }\n`,
+  "routes/api/host.ts": `export function GET({ request }) { return { url: request.url }; }\n`,
   "routes/mw/index.ts": `export function GET() { return { mw: true }; }\n`,
   "routes/mw/page.tsx": `export default function MwPage() { return <p>covered</p>; }\n`,
   "routes/mw/_middleware.ts":
@@ -290,6 +297,21 @@ describe("fast start - pages and the fetch fallback", () => {
     expect(await second.text()).not.toContain("secret");
   });
 
+  it("a cache fill sees the configured origin, never the Host header a visitor sent", async () => {
+    // The Host header does reach the request, as the handler shows.
+    const echoed = await fetch(`${origin}/api/host`, { headers: { host: "evil.example" } });
+    expect(((await echoed.json()) as { url: string }).url).toContain("evil.example");
+
+    const first = await fetch(`${origin}/origin?q=1`, { headers: { host: "evil.example" } });
+    expect(first.headers.get("x-fast-cache")).toBe("MISS");
+    const firstBody = await first.text();
+    expect(firstBody).toContain("http://localhost/origin?q=1 http://localhost");
+    expect(firstBody).not.toContain("evil.example");
+    const second = await fetch(`${origin}/origin?q=1`);
+    expect(second.headers.get("x-fast-cache")).toBe("HIT");
+    expect(await second.text()).toBe(firstBody);
+  });
+
   it("a cookie a middleware sets makes a cacheable page private", async () => {
     const res = await fetch(`${origin}/cookie/page`);
     expect(res.headers.get("set-cookie")).toContain("seen=1");
@@ -318,6 +340,96 @@ describe("fast start - pages and the fetch fallback", () => {
 // ---------------------------------------------------------------------------
 // A root catch-all next to the framework's own paths
 // ---------------------------------------------------------------------------
+
+describe("fast start - a server-rendered page through Bun's router", () => {
+  let pages: StartedApp;
+
+  // Each page is fetched through Bun's router (/x) and through the fetch
+  // fallback (/x/, which the router does not match): both must answer alike.
+  async function both(path: string, init?: RequestInit): Promise<[Response, Response]> {
+    return [
+      await fetch(`${pages.origin}${path}`, init),
+      await fetch(`${pages.origin}${path}/`, init),
+    ];
+  }
+
+  function headersOf(res: Response): [string, string][] {
+    return [...res.headers].filter(([name]) => !Object.is(name, "date"));
+  }
+
+  beforeAll(async () => {
+    pages = await startApp("start-ssr-pages", {
+      "routes/_layout.tsx": `export default function Layout({ children }) { return <div class="shell">{children}</div>; }\n`,
+      "routes/plain.tsx": `export default function Plain() { return <p>plain</p>; }\n`,
+      "routes/reactive.tsx":
+        `import { state } from "@fast/core";\n` +
+        `export default function Reactive() {\n` +
+        `  const count = state(3);\n` +
+        `  return <p data-n={count.value}>{count.value} & more</p>;\n` +
+        `}\n`,
+      "routes/headers.tsx":
+        `import { Fast } from "@fast/core/server";\n` +
+        `export default function Headers() {\n` +
+        `  const server = Fast.server;\n` +
+        `  return <p>{server.headers["x-who"] + " " + server.cookies.get("c")}</p>;\n` +
+        `}\n`,
+      "routes/broken.tsx": `export default function Broken() { throw new Error("render failed"); }\n`,
+      "routes/loaded.tsx":
+        `export function loader() { return { from: "loader" }; }\n` +
+        `export default function Loaded({ data }) { return <p>{data.from}</p>; }\n`,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await pages?.stop();
+  });
+
+  it("answers as the fetch fallback does: markup, layout and headers", async () => {
+    const [routed, fallback] = await both("/plain");
+    expect(routed.status).toBe(200);
+    expect(headersOf(routed)).toEqual(headersOf(fallback));
+    const html = await routed.text();
+    expect(html).toBe(await fallback.text());
+    expect(html).toContain(
+      '<!--outlet-0-start--><div class="shell"><!--outlet-1-start--><p>plain</p>',
+    );
+    expect(html).toContain('<script id="fast-state" type="application/json">{}</script>');
+  });
+
+  it("a page with bindings carries the same hydration state", async () => {
+    const [routed, fallback] = await both("/reactive");
+    const html = await routed.text();
+    expect(html).toBe(await fallback.text());
+    expect(html).toContain("&amp; more");
+  });
+
+  it("a page reads the request's headers and cookies through Fast.server", async () => {
+    const init = { headers: { "x-who": "ada", cookie: "c=1" } };
+    const [routed, fallback] = await both("/headers", init);
+    const html = await routed.text();
+    expect(html).toBe(await fallback.text());
+    expect(html).toContain("<p>ada 1</p>");
+  });
+
+  it("a page that throws answers a 500 as the fetch fallback does", async () => {
+    const [routed, fallback] = await both("/broken");
+    expect(routed.status).toBe(500);
+    expect(headersOf(routed)).toEqual(headersOf(fallback));
+    expect(await routed.text()).toBe(await fallback.text());
+  });
+
+  it("a page with a loader still renders with its data", async () => {
+    const res = await fetch(`${pages.origin}/loaded`);
+    expect(await res.text()).toContain("<p>loader</p>");
+  });
+
+  it("a navigation's data request and other methods still reach the route", async () => {
+    const data = await fetch(`${pages.origin}/plain`, { headers: { "x-fast-loader": "1" } });
+    expect(data.headers.get("content-type")).toContain("application/json");
+    const refused = await fetch(`${pages.origin}/plain`, { method: "POST" });
+    expect(refused.status).toBe(405);
+  });
+});
 
 describe("fast start - a root catch-all route", () => {
   let catchAll: StartedApp;

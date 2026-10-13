@@ -6,7 +6,7 @@
 // check would have two versions, and the second is the one nobody audits.
 
 import { type FastServerContext, serverStorage } from "../server/context";
-import { createCookieAPIFromHeader } from "../server/cookie";
+import { type CookieAPI, createCookieAPIFromHeader } from "../server/cookie";
 
 /** The context withRequestContext runs in, for a caller that opens the scope itself. */
 export function createRequestContext(request: Request): FastServerContext {
@@ -21,6 +21,51 @@ export function createRequestContext(request: Request): FastServerContext {
     locale: "en",
     request,
   };
+}
+
+// Contexts from lazyRequestContext whose headers record nobody has read yet.
+const unreadHeaders = new WeakSet<FastServerContext>();
+
+/**
+ * createRequestContext for a request nothing has run before, such as a page
+ * request with no middleware: the headers record and the cookie jar are built
+ * on first read, so a page that reads neither pays for neither. Nothing could
+ * have changed the request's headers in between, so the values are the same.
+ */
+export function lazyRequestContext(request: Request): FastServerContext {
+  let headers: { value: Record<string, string> } | undefined;
+  let cookies: { value: CookieAPI } | undefined;
+  const context: FastServerContext = {
+    get cookies(): CookieAPI {
+      cookies ??= { value: createCookieAPIFromHeader(request.headers.get("cookie") ?? "") };
+      return cookies.value;
+    },
+    set cookies(value: CookieAPI) {
+      cookies = { value };
+    },
+    get headers(): Record<string, string> {
+      unreadHeaders.delete(context);
+      headers ??= { value: Object.fromEntries(request.headers) };
+      return headers.value;
+    },
+    set headers(value: Record<string, string>) {
+      unreadHeaders.delete(context);
+      headers = { value };
+    },
+    styles: new Set<string>(),
+    session: null,
+    user: null,
+    locale: "en",
+    request,
+  };
+  unreadHeaders.add(context);
+  return context;
+}
+
+/** Whether the context has a headers record, without building one that is still unread. */
+export function hasHeadersRecord(context: FastServerContext): boolean {
+  if (unreadHeaders.has(context)) return true;
+  return context.headers !== undefined && context.headers !== null;
 }
 
 /**

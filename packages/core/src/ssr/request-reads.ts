@@ -68,10 +68,14 @@ export function isTrackedFill(context: unknown): boolean {
  * and `context` so every read of per-request data is recorded. A context key
  * counts as a read unless it is on the safe list, so a field a middleware added
  * is covered without being named here.
+ *
+ * `url`, when given, is the URL the fill sees in place of the request's own: the
+ * URL is not a read, so the fill must not see the Host header a visitor sent.
  */
 export function trackRequestReads(
   request: Request,
   context: FastServerContext | undefined,
+  url?: string,
 ): TrackedRequest {
   // Each read once, in first-read order: spreading the headers reads every key twice.
   const reads = new Set<string>();
@@ -109,6 +113,7 @@ export function trackRequestReads(
     return new Proxy(real, {
       get(target, key) {
         if (key === "headers") return headers;
+        if (key === "url" && url !== undefined) return url;
         if (key === "clone") return () => trackRequest(target.clone());
         if (key === "body") record("body");
         const value: unknown = Reflect.get(target, key, target);
@@ -162,7 +167,7 @@ export function trackRequestReads(
     });
     // What the fill put there itself is its own data, not the request's.
     const written = new Set<PropertyKey>();
-    const fillUrl = new URL(request.url);
+    const fillUrl = new URL(url ?? request.url);
     return new Proxy(real, {
       get(target, key) {
         if (key === TRACKED_FILL) return true;

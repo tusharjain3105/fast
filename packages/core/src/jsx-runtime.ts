@@ -6,7 +6,15 @@
 // After our compiler transform (PRD-04), all reactive expressions are already
 // wrapped in compute() before reaching the jsx-runtime.
 
-import { _hSSRTemplate, Fragment, h, SafeHtml, type SSRTemplate } from "./dom/h";
+import {
+  _hSSRTemplate,
+  _ssrAttrText,
+  _ssrChildText,
+  Fragment,
+  h,
+  SafeHtml,
+  type SSRTemplate,
+} from "./dom/h";
 import { _ssrStringMode } from "./reactivity/env";
 
 export { Fragment };
@@ -77,6 +85,17 @@ export function _ssrElement(template: CompiledElement, ...values: unknown[]): No
 export function _ssrStatic(template: CompiledStatic): Node {
   if (_ssrStringMode) return new SafeHtml(template.html) as unknown as Node;
   return buildShape(template.shape, []);
+}
+
+// Used by the compiler's per-element renderers: see _ssrAttrText in dom/h.ts.
+export { _ssrAttrText, _ssrChildText };
+
+export function _ssrOn(): boolean {
+  return _ssrStringMode;
+}
+
+export function _ssrHtml(html: string): Node {
+  return new SafeHtml(html) as unknown as Node;
 }
 
 // ---------------------------------------------------------------------------
