@@ -81,19 +81,22 @@ describe("initRouter() — link interception", () => {
 // Task 4: nav-type fetch helper
 // ---------------------------------------------------------------------------
 describe("navFetch()", () => {
-  it("sends X-Fast-Nav: 1 and returns the parsed partial", async () => {
-    let sentHeader: string | null = null;
+  it("fetches the page's /__fast/nav URL and returns the parsed partial", async () => {
+    let sentUrl = "";
+    let sentInit: RequestInit | undefined;
     const original = globalThis.fetch;
-    // oxlint-disable-next-line typescript/no-explicit-any -- fetch stub
-    globalThis.fetch = (async (_url: any, init: any) => {
-      sentHeader = init?.headers?.["X-Fast-Nav"] ?? null;
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      sentUrl = String(url);
+      sentInit = init;
       return new Response(JSON.stringify({ html: "<p>hi</p>", head: { title: "T" } }), {
         headers: { "Content-Type": "application/json" },
       });
     }) as typeof fetch;
     try {
-      const partial = await navFetch("/page");
-      expect(sentHeader as unknown as string).toBe("1");
+      const partial = await navFetch("/page?q=1");
+      expect(sentUrl).toBe("/__fast/nav/page?q=1");
+      // The URL says what is wanted, so no navigation header rides along.
+      expect(sentInit).toBeUndefined();
       expect(partial.html).toBe("<p>hi</p>");
       expect(partial.head?.title).toBe("T");
     } finally {

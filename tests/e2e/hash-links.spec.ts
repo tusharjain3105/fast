@@ -2,6 +2,11 @@
 // every same-origin click, so #id links changed the URL and never moved the page.
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
+// A navigation fetches the page's partial or data at its /__fast/nav or /__fast/data URL.
+function isNavigationFetch(url: string): boolean {
+  return new URL(url).pathname.startsWith("/__fast/");
+}
+
 async function expectInViewport(page: Page, target: Locator): Promise<void> {
   await expect
     .poll(async () => {
@@ -65,7 +70,7 @@ test.describe("hash links", () => {
       let release: () => void = () => {};
       const released = new Promise<void>((resolve) => (release = resolve));
       await page.route(`**/hash/${kind}`, async (route) => {
-        if (route.request().headers()["x-fast-nav"] === "1") await released;
+        if (isNavigationFetch(route.request().url())) await released;
         await route.continue();
       });
 
@@ -96,7 +101,7 @@ test.describe("hash links", () => {
     let release: () => void = () => {};
     const released = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/hash/server", async (route) => {
-      if (route.request().headers()["x-fast-nav"] === "1") await released;
+      if (isNavigationFetch(route.request().url())) await released;
       await route.continue();
     });
 
@@ -123,7 +128,7 @@ test.describe("hash links", () => {
     let release: () => void = () => {};
     const released = new Promise<void>((resolve) => (release = resolve));
     await page.route("**/hash/server", async (route) => {
-      if (route.request().headers()["x-fast-nav"] === "1") await released;
+      if (isNavigationFetch(route.request().url())) await released;
       await route.continue();
     });
 

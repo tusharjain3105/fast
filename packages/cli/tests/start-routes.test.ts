@@ -317,18 +317,32 @@ describe("fast start - pages and the fetch fallback", () => {
     expect(await res.text()).toContain("frozen");
   });
 
-  it("a pre-rendered page sends the headers the fetch fallback sends", async () => {
+  it("a pre-rendered page sends the headers the fetch fallback sends, plus Bun's ETag", async () => {
     // The trailing slash misses Bun's router, so the fetch serves the same file.
     const routed = await fetch(`${origin}/frozen`);
     const fallback = await fetch(`${origin}/frozen/`);
     const headers = (res: Response): [string, string][] =>
-      [...res.headers].filter(([name]) => !Object.is(name, "date"));
+      [...res.headers].filter(([name]) => !Object.is(name, "date") && !Object.is(name, "etag"));
     expect(headers(routed)).toEqual(headers(fallback));
     expect(await routed.text()).toBe(await fallback.text());
+    // A static Response in Bun's router: Bun tags it and answers revalidation itself.
+    const etag = routed.headers.get("etag");
+    expect(etag).not.toBeNull();
+    expect(fallback.headers.get("etag")).toBeNull();
+    const revalidated = await fetch(`${origin}/frozen`, {
+      headers: { "if-none-match": etag ?? "" },
+    });
+    expect(revalidated.status).toBe(304);
   });
 
-  it("a navigation's data request to a pre-rendered page reaches the route", async () => {
-    const res = await fetch(`${origin}/frozen`, { headers: { "x-fast-loader": "1" } });
+  it("a navigation's data request to a pre-rendered page has its own URL, and reaches the route", async () => {
+    const res = await fetch(`${origin}/__fast/data/frozen`);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({ data: null });
+  });
+
+  it("the pre-PRD-68 navigation headers still work on the dynamic path", async () => {
+    const res = await fetch(`${origin}/frozen/`, { headers: { "x-fast-loader": "1" } });
     expect(res.headers.get("content-type")).toContain("application/json");
   });
 
@@ -482,8 +496,10 @@ describe("fast start - a server-rendered page through Bun's router", () => {
   });
 
   it("a navigation's data request and other methods still reach the route", async () => {
-    const data = await fetch(`${pages.origin}/plain`, { headers: { "x-fast-loader": "1" } });
+    const data = await fetch(`${pages.origin}/__fast/data/plain`);
     expect(data.headers.get("content-type")).toContain("application/json");
+    const legacy = await fetch(`${pages.origin}/plain`, { headers: { "x-fast-loader": "1" } });
+    expect(legacy.headers.get("content-type")).toContain("application/json");
     const refused = await fetch(`${pages.origin}/plain`, { method: "POST" });
     expect(refused.status).toBe(405);
   });
@@ -544,5 +560,129 @@ describe("fast start - a root catch-all route", () => {
     const studio = await fetch(`${catchAll.origin}/__studio`);
     expect(studio.status).toBe(404);
     expect(await studio.text()).not.toContain("caught");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-68 round 3: constant handlers served natively
+// ---------------------------------------------------------------------------
+
+// The bench app's shapes: a const imported from another module.
+const CONSTANT_APP: Record<string, string> = {
+  "lib/consts.ts":
+    `export const TEXT = "Hello, World!";\n` +
+    `export const BODY = { message: "Hello, World!", list: [1, 2] };\n`,
+  "routes/text.ts":
+    `import { TEXT } from "../lib/consts.ts";\n` +
+    `export function GET() {\n` +
+    `  return new Response(TEXT, { status: 201, headers: { "content-type": "text/plain", "x-a": "b" } });\n` +
+    `}\n`,
+  "routes/json.ts":
+    `import { BODY } from "../lib/consts.ts";\n` +
+    `export function GET() { return BODY; }\n` +
+    `export function POST({ body }) { return { posted: body }; }\n`,
+  "routes/built-json.ts": `export const GET = () => Response.json({ ok: true });\n`,
+  // Not constant: each reads the request, the time or has something in front of it.
+  "routes/reads.ts": `export function GET(ctx) { return { path: ctx.url.pathname }; }\n`,
+  "routes/clock.ts": `export function GET() { return { at: Date.now() }; }\n`,
+  "routes/with-head.ts":
+    `export function GET() { return "get"; }\n` +
+    `export function HEAD() { return new Response(null, { headers: { "x-head": "own" } }); }\n`,
+  "routes/dual.tsx":
+    `export const GET = () => ({ dual: "api" });\n` +
+    `export default function Dual() { return <p>dual page</p>; }\n`,
+  "routes/guarded/index.ts": `export function GET() { return { guarded: true }; }\n`,
+  "routes/guarded/_middleware.ts":
+    `export default async function (ctx, next) {\n` +
+    `  const response = await next();\n` +
+    `  response.headers.set("X-Mw", "ran");\n` +
+    `  return response;\n` +
+    `}\n`,
+};
+
+describe("fast start - constant handlers as pre-built static Responses", () => {
+  let on: StartedApp;
+  let off: StartedApp;
+
+  beforeAll(async () => {
+    on = await startApp("constant-on", CONSTANT_APP);
+    off = await startApp("constant-off", {
+      ...CONSTANT_APP,
+      "fast.config.ts": `export default { server: { constantRoutes: false } };\n`,
+    });
+  }, 90_000);
+
+  afterAll(async () => {
+    await on?.stop();
+    await off?.stop();
+  });
+
+  function headersOf(res: Response): [string, string][] {
+    return [...res.headers].filter(
+      ([name]) => !Object.is(name, "date") && !Object.is(name, "etag"),
+    );
+  }
+
+  // Bun tags a static route with an ETag; no Fast path does, so it shows which path answered.
+  async function isNative(app: StartedApp, path: string): Promise<boolean> {
+    return (await fetch(`${app.origin}${path}`)).headers.get("etag") !== null;
+  }
+
+  it("answers the bytes, status and headers the dynamic path sends", async () => {
+    for (const path of ["/text", "/json", "/built-json"]) {
+      const native = await fetch(`${on.origin}${path}`);
+      const dynamic = await fetch(`${off.origin}${path}`);
+      expect(native.status).toBe(dynamic.status);
+      expect(headersOf(native)).toEqual(headersOf(dynamic));
+      expect(await native.text()).toBe(await dynamic.text());
+    }
+    const json = await fetch(`${on.origin}/json`);
+    expect(json.headers.get("content-type")).toBe("application/json");
+    expect(await json.json()).toEqual({ message: "Hello, World!", list: [1, 2] });
+    const text = await fetch(`${on.origin}/text`);
+    expect(text.status).toBe(201);
+    expect(text.headers.get("x-a")).toBe("b");
+  });
+
+  it("is served natively: an ETag, a 304 on revalidation, and HEAD with no body", async () => {
+    for (const path of ["/text", "/json", "/built-json"]) {
+      expect(await isNative(on, path)).toBe(true);
+      expect(await isNative(off, path)).toBe(false);
+    }
+    const etag = (await fetch(`${on.origin}/json`)).headers.get("etag") ?? "";
+    expect((await fetch(`${on.origin}/json`, { headers: { "if-none-match": etag } })).status).toBe(
+      304,
+    );
+    const head = await fetch(`${on.origin}/text`, { method: "HEAD" });
+    expect(head.status).toBe(201);
+    expect(head.headers.get("x-a")).toBe("b");
+    expect(await head.text()).toBe("");
+  });
+
+  it("the module's other methods keep their handlers", async () => {
+    const res = await fetch(`${on.origin}/json`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ n: 1 }),
+    });
+    expect(await res.json()).toEqual({ posted: { n: 1 } });
+    expect((await fetch(`${on.origin}/json`, { method: "PUT" })).status).toBe(405);
+  });
+
+  it("a handler that reads the request or the time stays dynamic", async () => {
+    expect(await isNative(on, "/reads")).toBe(false);
+    expect(await (await fetch(`${on.origin}/reads`)).json()).toEqual({ path: "/reads" });
+    expect(await isNative(on, "/clock")).toBe(false);
+  });
+
+  it("a HEAD export, a page at the path or a middleware keeps the route dynamic", async () => {
+    expect(await isNative(on, "/with-head")).toBe(false);
+    const head = await fetch(`${on.origin}/with-head`, { method: "HEAD" });
+    expect(head.headers.get("x-head")).toBe("own");
+    expect(await isNative(on, "/dual")).toBe(false);
+    const page = await fetch(`${on.origin}/dual`, { headers: { "sec-fetch-dest": "document" } });
+    expect(await page.text()).toContain("dual page");
+    expect(await isNative(on, "/guarded")).toBe(false);
+    expect((await fetch(`${on.origin}/guarded`)).headers.get("x-mw")).toBe("ran");
   });
 });

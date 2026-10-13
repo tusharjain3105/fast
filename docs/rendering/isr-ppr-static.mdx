@@ -113,7 +113,7 @@ The bound exists because the key includes the query string. Without one, every d
 
 A render that throws is never cached. On a first render the request gets the normal error page and the next request tries again. When a background regeneration throws, the stale copy stays in the cache, the error is logged, and the next request retries. When a regeneration's loader answers instead (a redirect, a 404, an `error()`), the entry is dropped and the next request gets that answer live: a page that is gone stops being served.
 
-A client navigation to a cached page asks for its loader data alone (`X-Fast-Loader`). On a cache hit that data comes from the cache, so the navigation does not run the loader either. The data in the page is recorded for the cache key's form of the URL (the path for static, the path plus sorted query for ISR and PPR), and the browser compares its own URL in the same form, so `/search?b=2&a=1` adopts data rendered for `/search?a=1&b=2`.
+A client navigation to a cached page asks for its loader data alone (at `/__fast/data/<path>`). A pre-rendered static page with no middleware covering it is served by `fast start` as a static Response from Bun's router, its `Cache-Control` and `X-Fast-Cache` headers included, and Bun adds an `ETag` and answers `If-None-Match` with a `304`. On a cache hit that data comes from the cache, so the navigation does not run the loader either. The data in the page is recorded for the cache key's form of the URL (the path for static, the path plus sorted query for ISR and PPR), and the browser compares its own URL in the same form, so `/search?b=2&a=1` adopts data rendered for `/search?a=1&b=2`.
 
 ## How to use
 

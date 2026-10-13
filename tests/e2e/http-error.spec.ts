@@ -2,7 +2,8 @@
 // and every context carries url.
 import { expect, test } from "@playwright/test";
 
-const LOADER_FETCH = { "X-Fast-Nav": "1", "X-Fast-Loader": "1" };
+// A client navigation's loader fetch: the page's path under /__fast/data.
+const LOADER_FETCH = "/__fast/data";
 
 test.describe("error(status) and url", () => {
   test("a loader's error(404) answers a full load with a 404 page", async ({ request }) => {
@@ -13,7 +14,7 @@ test.describe("error(status) and url", () => {
   });
 
   test("a loader's error(403) answers a loader fetch with 403 JSON", async ({ request }) => {
-    const res = await request.get("/http-error/forbidden", { headers: LOADER_FETCH });
+    const res = await request.get(`${LOADER_FETCH}/http-error/forbidden`);
     expect(res.status()).toBe(403);
     expect(await res.json()).toEqual({ error: "Forbidden" });
   });
@@ -22,11 +23,13 @@ test.describe("error(status) and url", () => {
     const html = await (await request.get("/http-error/ok?tab=x")).text();
     expect(html).toContain("path-/http-error/ok");
     expect(html).toContain("tab-x");
-    const res = await request.get("/http-error/ok?tab=y", { headers: LOADER_FETCH });
+    const res = await request.get(`${LOADER_FETCH}/http-error/ok?tab=y`);
     expect(await res.json()).toEqual({ data: { path: "/http-error/ok", tab: "y" } });
   });
 
-  test("a GET handler's error(404) and error(403) answer with their status", async ({ request }) => {
+  test("a GET handler's error(404) and error(403) answer with their status", async ({
+    request,
+  }) => {
     const missing = await request.get("/api/answer?kind=missing");
     expect(missing.status()).toBe(404);
     expect(await missing.json()).toEqual({ error: "No such answer" });

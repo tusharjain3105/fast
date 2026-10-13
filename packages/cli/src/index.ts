@@ -698,6 +698,8 @@ export default function Page() {
       setISRCacheLimit,
     } = await import("../../core/src/ssr/isr");
     const { createLruCache } = await import("../../core/src/ssr/lru");
+    const { isConstantRouteSource, prebuildResponse, readConstantRoutes } =
+      await import("./constant-routes");
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
@@ -705,6 +707,7 @@ export default function Page() {
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
+    const { isNavigationPath, navigationRequest } = await import("../../core/src/router/nav-url");
     const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
     const { _setSSRUrl } = await import("../../core/src/router/url");
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
@@ -758,9 +761,12 @@ export default function Page() {
     let cacheConfig: import("./render-modes").CacheConfig;
     // What a cache fill sees as its request's origin, in place of the Host header.
     let fillOrigin: string | null;
+    // PRD-68: whether `fast start` may serve handlers proven constant as static Responses.
+    let constantRoutes: boolean;
     try {
       cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
       fillOrigin = readFillOrigin(fastConfig?.server);
+      constantRoutes = readConstantRoutes(fastConfig?.server);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -1632,7 +1638,13 @@ ${ERROR_OVERLAY_SCRIPT}`
       return new Response(body, PRERENDERED_INIT);
     }
 
-    /** A client navigation asking for a page's data or partial, which only the route answers. */
+    /**
+     * A client navigation asking for a page's data or partial, which only the
+     * route answers. The client asks through /__fast/nav and /__fast/data, which
+     * the fetch turns into these headers; the headers sent straight to a page
+     * URL are the pre-PRD-68 protocol, honoured on this dynamic path for one
+     * release. A natively served page (prebuiltPage) no longer reads them.
+     */
     function isNavigationFetch(req: Request): boolean {
       return req.headers.has("x-fast-loader") || req.headers.has("x-fast-nav");
     }
@@ -2641,8 +2653,17 @@ ${prodCssLinks}    <style>
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH];
     const serveOptions: Parameters<typeof Bun.serve<WsData>>[0] = {
       port,
-      async fetch(req, server) {
-        const url = new URL(req.url);
+      async fetch(incoming, server) {
+        let req = incoming;
+        let url = new URL(req.url);
+        // A client navigation's /__fast/nav or /__fast/data URL is answered as
+        // the page's own URL with the navigation headers, so everything below
+        // (middleware included) sees the request it always saw.
+        const navigation = navigationRequest(req, url);
+        if (navigation !== null) {
+          req = navigation;
+          url = new URL(req.url);
+        }
 
         // Fast Studio reactivity bridge — the app page streams its signal graph here.
         // Upgraded before the studio handler (which would 404 unknown studio paths).
@@ -3247,6 +3268,7 @@ export default undefined;
       return (
         isStudioPath(pathname, studioCfg.mountPath) ||
         pathname === RPC_PATH ||
+        isNavigationPath(pathname) ||
         pathname === HMR_PATH
       );
     }
@@ -3262,7 +3284,8 @@ export default undefined;
 
     // A path's routes per method: Bun dispatches on the method itself, and any
     // method not listed reaches the fetch, which plans it as a route would.
-    type MethodRoutes = Partial<Record<(typeof ROUTED_METHODS)[number], AppRoute>>;
+    // A Response is Bun's static route: served from memory, with no JS per request.
+    type MethodRoutes = Partial<Record<(typeof ROUTED_METHODS)[number], AppRoute | Response>>;
     const ROUTED_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
 
     function prodRoutes(): Record<string, AppRoute | MethodRoutes> | null {
@@ -3299,9 +3322,12 @@ export default undefined;
       }
       /**
        * A pre-rendered page no handler, middleware or socket can intercept,
-       * read once and sent from memory. A navigation fetch and every method
-       * but GET and HEAD still reach the planned route. With no middleware
-       * nothing can add a cookie, so the public Cache-Control stands.
+       * read once and handed to Bun as a static Response: no JS runs per
+       * request, and Bun answers HEAD and If-None-Match itself. A navigation
+       * fetch has its own URL (nav-url.ts), so the page URL has one answer;
+       * every method but GET and HEAD still reaches the planned route. With no
+       * middleware nothing can add a cookie, so the public Cache-Control and
+       * X-Fast-Cache headers stand.
        */
       function prebuiltPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.staticHtml === null || plan.clientFile !== null) return null;
@@ -3316,11 +3342,8 @@ export default undefined;
         ) {
           return null;
         }
-        const html = readFileSync(plan.staticHtml);
-        const route = routeFor(plan);
-        const serve: AppRoute = (req, server) =>
-          isNavigationFetch(req) ? route(req, server) : new Response(html, PRERENDERED_INIT);
-        return byMethod(route, { GET: serve, HEAD: serve });
+        const page = new Response(readFileSync(plan.staticHtml), PRERENDERED_INIT);
+        return byMethod(routeFor(plan), { GET: page, HEAD: page });
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
@@ -3424,6 +3447,40 @@ export default undefined;
       }
 
       /**
+       * A GET handler proven constant (constant-routes.ts), called once here
+       * and handed to Bun as a static Response, which also answers HEAD and
+       * If-None-Match. Only where nothing else could answer the request: no
+       * middleware, socket, page or HEAD export at the path. The bundled
+       * server is skipped because its sources on disk may not be what it runs.
+       */
+      function constantRoute(path: string, plan: ProdPlan): MethodRoutes | null {
+        if (!constantRoutes || manifestPreset) return null;
+        const entry = plan.entry;
+        const file = entry?.methods.GET;
+        if (entry === undefined || file === undefined || plan.hasPage) return null;
+        if (entry.methods.HEAD !== undefined || entry.socketFile !== undefined) return null;
+        if (middlewareLoadError !== null || resolveChain(middlewareEntries, path).length > 0) {
+          return null;
+        }
+        if (
+          prodTable?.some((e) => e.socketFile !== undefined && matchPath(e.path, path) !== null)
+        ) {
+          return null;
+        }
+        const handler = prodModules.get(file)?.GET;
+        if (typeof handler !== "function") return null;
+        if (!isConstantRouteSource(pathResolve(projectPath, file), "GET")) return null;
+        const response = prebuildResponse(() =>
+          (handler as ApiHandler)(
+            lazyContext(new Request(`http://localhost${path}`), {}, undefined),
+          ),
+        );
+        if (response === null) return null;
+        const others = methodRoutes(plan) ?? byMethod(routeFor(plan), {});
+        return { ...others, GET: response, HEAD: response };
+      }
+
+      /**
        * A static path whose handlers `fast start` resolved: each of them is
        * Bun's route for its method, so nothing reads the method or looks it
        * up first. The other methods take the planned route. Not used where a
@@ -3455,7 +3512,11 @@ export default undefined;
         // for the table's spelling of it must be the one served.
         if (plan === undefined || key !== entry.path || isFrameworkPath(key)) continue;
         table[key] =
-          prebuiltPage(key, plan) ?? ssrPage(key, plan) ?? methodRoutes(plan) ?? routeFor(plan);
+          prebuiltPage(key, plan) ??
+          ssrPage(key, plan) ??
+          constantRoute(key, plan) ??
+          methodRoutes(plan) ??
+          routeFor(plan);
       }
       return table;
     }

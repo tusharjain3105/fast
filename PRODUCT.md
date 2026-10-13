@@ -408,7 +408,7 @@ The same URL serves both HTML and JSON based on request headers:
 | Request type | Detection | Response |
 |---|---|---|
 | `html` | `Accept: text/html` | Full SSR HTML |
-| `nav` | `X-Fast-Nav: 1` | JSON partial (layout stays mounted) |
+| `nav` | fetched at `/__fast/nav/<path>` (the server reads it as `X-Fast-Nav: 1`) | JSON partial (layout stays mounted) |
 | `api` | `Accept: application/json` | Raw JSON from route handler |
 
 ### File structure

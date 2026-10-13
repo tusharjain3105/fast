@@ -28,7 +28,7 @@ Discrimination order:
 
 | Check | Result |
 |---|---|
-| `X-Fast-Nav: 1` | `nav`, a client-side navigation wanting a JSON partial |
+| `X-Fast-Nav: 1` | `nav`, a client-side navigation wanting a JSON partial (the client asks at `/__fast/nav/<path>`, which the server answers as the page's path with this header) |
 | `Sec-Fetch-Dest` present and `document` | `html` |
 | `Sec-Fetch-Dest` present and anything else | `api` |
 | No `Sec-Fetch-Dest`, `Accept` includes JSON | `api` |

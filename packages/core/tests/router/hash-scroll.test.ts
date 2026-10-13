@@ -19,6 +19,7 @@ import { _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _cancelHashScroll } from "../../src/router/hash-scroll";
 import { _resetBootLoaderData } from "../../src/router/loader";
+import { readNavigationPath } from "../../src/router/nav-url";
 import { _routes } from "../../src/router/routes";
 
 function setLocation(href: string): void {
@@ -341,6 +342,11 @@ describe("navigate() — hash scroll on fetched pages", () => {
     reject: (error: Error) => void;
   }
   let pending: Pending[] = [];
+  // A navigation fetches the page's /__fast/nav or /__fast/data URL; tests name the page.
+  function pagePathOf(input: string): string {
+    const pathname = new URL(input, "http://localhost").pathname;
+    return readNavigationPath(pathname)?.path ?? pathname;
+  }
   function settle(path: string | null, answer: (entry: Pending) => void): void {
     for (const entry of pending) if (path === null || entry.path === path) answer(entry);
     pending = pending.filter((entry) => path !== null && entry.path !== path);
@@ -366,7 +372,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     globalThis.fetch = ((input: string | URL | Request) =>
       new Promise<Response>((resolve, reject) => {
         pending.push({
-          path: new URL(String(input), "http://localhost").pathname,
+          path: pagePathOf(String(input)),
           resolve,
           reject,
         });

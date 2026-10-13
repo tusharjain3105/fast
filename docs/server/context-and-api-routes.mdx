@@ -76,11 +76,30 @@ Headers and derived values:
 import { getHeader, setHeader, deriveUser, deriveLocale } from "@fast/core/server";
 ```
 
+Constant handlers, in `fast start`. A `GET` handler that always answers the same response is called once at startup, and its `Response` is handed to Bun's router as a static route: no JavaScript runs per request, and Bun answers `HEAD` and `If-None-Match` (with a `304`) itself. The response is the one the handler returns, byte for byte, with the same status and headers, plus the `ETag` Bun adds. A handler counts as constant only when its source proves it, read with oxc-parser:
+
+- it is a function declaration, a function expression or an arrow, not `async` and not a generator, exported under the method's name and never assigned to;
+- its parameters are plain identifiers with no default value, and none is ever referenced;
+- its body is a single `return` (or an arrow's expression body) of `new Response(<lit>, <init>)`, `Response.json(<lit>, <init>)` or a `<lit>` on its own (sent as JSON, as any returned value is), where `Response` is the global one;
+- `<lit>` is a string, number, boolean or `null` literal, a template literal with no `${}`, an object or array literal made only of `<lit>`s (no spread, computed key, method, getter or `__proto__`), or a name bound to a top-level `const` whose initializer is a `<lit>`, in the route module or imported from another module by a named import;
+- `<init>`, when present, is an object literal of `status` (a number literal), `statusText` (a string literal) and `headers` (an object literal of string literals).
+
+Anything else is not constant and takes the general path. The route also needs nothing that could answer the request differently: no `_middleware.ts` covering the path, no socket at the path, no page at the same path (a dual-response GET), no `HEAD` export, no `api.ts` hook and no tracing. The standalone server bundle (`.fast/dist/server`) keeps the general path, since the sources it reads would not be the ones it was built from. A `const` object is assumed not to be mutated after startup; a handler that returns state someone changes should return it from a function call, which the rules leave dynamic.
+
+The off switch:
+
+```ts
+// fast.config.ts
+export default { server: { constantRoutes: false } };
+```
+
 ## Why
 
 **Two ways to reach the request, on purpose.** The handler argument is explicit and testable: call the function with a fabricated context and assert on the response, no scaffolding. `Fast.server` is ambient, for code three layers down that needs the locale or the current user and should not have the `Request` threaded through five signatures to get it.
 
 The ambient path is the one that needs a guard, and it has one. Returning `null` in the browser rather than throwing means an accidental import degrades to "no context" rather than exposing server state, and the `typeof window` check is cheap enough to be unconditional.
+
+**Constant handlers are proven, then run.** The source check is only the permission: the response itself comes from calling the handler once, so it is exactly what the handler returns rather than a reconstruction of it. Proving it from the AST, rather than guessing from `toString()` at runtime, means a handler either matches the rules above or keeps the general path; nothing in between is cached. Bun serves a static Response about a third faster than a JavaScript handler.
 
 **`sameSite` defaults to `lax`** because that is the value that blocks the common CSRF shape (a cross-site form POST carrying your cookie) without breaking the common legitimate one (a link from another site landing on your page while signed in). `strict` breaks that second case, which is why it is not the default, and `none` requires `secure` and should be a deliberate choice.
 

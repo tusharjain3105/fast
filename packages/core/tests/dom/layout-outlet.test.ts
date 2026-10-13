@@ -18,11 +18,20 @@ import {
 import { _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _resetBootLoaderData } from "../../src/router/loader";
+import { readNavigationPath } from "../../src/router/nav-url";
 import { _routes } from "../../src/router/routes";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** The page href a navigation fetch was for, and which kind of navigation URL it used. */
+function fromNavigationUrl(input: string): { href: string; kind: "nav" | "data" | null } {
+  const url = new URL(input, "http://localhost/");
+  const target = readNavigationPath(url.pathname);
+  if (target === null) return { href: input, kind: null };
+  return { href: `${target.path}${url.search}`, kind: target.kind };
+}
 
 function mount(node: Node): HTMLDivElement {
   const container = document.createElement("div");
@@ -594,9 +603,9 @@ describe("Outlet - middleware-covered paths", () => {
     document.body.appendChild(bootState);
     _resetBootState();
     _setHardNavigate((href) => hardNavigations.push(href));
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      fetched.push({ href: String(input), nav: headers["X-Fast-Nav"] ?? null });
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const { href, kind } = fromNavigationUrl(String(input));
+      fetched.push({ href, nav: kind === "nav" ? "1" : null });
       return Response.json(answer);
     }) as typeof fetch;
   });
@@ -739,10 +748,9 @@ describe("Outlet - loader routes", () => {
     pendingRaw = new Map();
     hardNavigations = [];
     _setHardNavigate((href) => hardNavigations.push(href));
-    globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      const href = String(input);
-      fetched.push({ href, loader: headers["X-Fast-Loader"] ?? null });
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const { href, kind } = fromNavigationUrl(String(input));
+      fetched.push({ href, loader: kind === "data" ? "1" : null });
       return new Promise<Response>((resolve) => {
         pending.set(href, (body) => resolve(Response.json(body)));
         pendingRaw.set(href, resolve);
