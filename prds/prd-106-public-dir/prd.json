@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "public/ files served at the site root in dev and start, full MIME, publicDir config with false as the off switch, build copies the folder",
+    "steps": [
+      "Step 1: Write CLI tests for serving, MIME, publicDir values and the build copy, in dev and start",
+      "Step 2: Implement the dev and start serving and the build copy",
+      "Step 3: Run the CLI tests and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Safety and caching: dotfiles, traversal and encoded slashes refused; ETag and 304; a route and a file at the same URL fail dev and build",
+    "steps": [
+      "Step 1: Write tests for refused paths, ETag/304 and the conflict error",
+      "Step 2: Implement them",
+      "Step 3: Run the tests"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Production speed: public files go through Bun.serve routes with no middleware or page pipeline, measured in the bench",
+    "steps": [
+      "Step 1: Add a public-file row to the server bench",
+      "Step 2: Serve listed files as Bun file responses at fast start",
+      "Step 3: Record the number in solution-note.md"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Templates and docs: create-fast ships public/ with favicon.ico and robots.txt, and the docs have a public/ page",
+    "steps": [
+      "Step 1: Add public/ to the templates and run /sync-create-fast",
+      "Step 2: Write the docs page in the five-section format",
+      "Step 3: Run verify:scaffold and the e2e configs"
+    ],
+    "passes": false
+  }
+]

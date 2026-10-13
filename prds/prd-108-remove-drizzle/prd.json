@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "Delete @fast/db and every dependency on it, drizzle-orm and drizzle-kit; remove fast db:studio and the dev alias; add the no-drizzle guard test",
+    "steps": [
+      "Step 1: Write the guard test and a CLI test that db:studio is unknown",
+      "Step 2: Delete packages/db, the alias, db:studio and the dependencies",
+      "Step 3: Run bun run check and the unit suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "@fast/session's database adapter on bun:sqlite (a Database or the createDb handle)",
+    "steps": [
+      "Step 1: Rewrite the database-adapter tests against bun:sqlite",
+      "Step 2: Change the adapter",
+      "Step 3: Run the session suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "@fast/auth without Drizzle: Better Auth's own bun:sqlite support and migrations, tables created on first use",
+    "steps": [
+      "Step 1: Rewrite the auth tests that build a Drizzle db to use bun:sqlite",
+      "Step 2: Switch create-auth, schema and migrate to Better Auth's built-in SQLite path",
+      "Step 3: Run the auth suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and website: createDb is Fast's layer, a short 'Using an ORM' section, no @fast/db anywhere; create-fast tests and verify:scaffold pass",
+    "steps": [
+      "Step 1: Rewrite docs/data/database.mdx and the other pages that mention @fast/db",
+      "Step 2: Update the website compare page and layout",
+      "Step 3: Run all e2e configs and verify:scaffold"
+    ],
+    "passes": false
+  }
+]

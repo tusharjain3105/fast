@@ -88,8 +88,9 @@ PM defaults, open to change:
 - Static components ship no JS. The compiler detects them, with no annotation (option A).
 
 Caching and invalidation, decided by the user (2026-10-12):
-- Database tags: a cached read through `@fast/db` is tagged by the tables it reads, and a write
-  through `@fast/db` invalidates only those tags. Raw SQL and outside writes are the developer's
+- Database tags: a cached read through Fast's own `createDb` is tagged by the tables it reads, and
+  a write through it invalidates only those tags. (Moved off `@fast/db`, which PRD-108 deletes:
+  the user decided on 2026-10-14 to remove Drizzle.) Raw SQL and outside writes are the developer's
   job, through on-demand APIs. The feature has an off switch.
 - Read-your-own-writes: an invalidation inside `rpc()` is immediate for the caller and refreshes
   in the background for everyone else.
@@ -106,6 +107,9 @@ Caching and invalidation, decided by the user (2026-10-12):
 - PM defaults: unknown I/O (npm drivers, raw sockets) keeps that part dynamic and is named in the
   build report. Database invalidation is by table first; invalidation by row for primary-key
   queries is a follow-up, and joins and aggregates fall back to by-table.
+
+PRD-106 (`public/` folder, 2026-10-13) runs after PRD-68 round 2: both change `fast start`'s
+routing.
 
 PRD order:
 1. Cache bug fixes: the loader runs before the cache check, `revalidate = 0` becomes 60, the
@@ -130,6 +134,17 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 (blog drafts, app since removed), the `create-fast` git isolation fix, the 0.x release renumbering.
 
 ### Loose ends with no owner yet
+
+- A page whose default export is async crashes the server process with an unhandled rejection.
+  This predates PRD-68 round 2 and was found by it (2026-10-14). It needs a fix and a test, and
+  it ties into PRD-102 (async components).
+
+- From the stream A review (2026-10-13):
+  - the client-supplied Host header reaches cached fills while no cache key includes the host,
+    a cache-poisoning risk that round 2 is fixing;
+  - function-valued request fields are not recorded as reads;
+  - `/__fast/rpc/` with a trailing slash can reach a root catch-all;
+  - the pre-rendered header parity test depends on what headers Bun adds.
 
 - PRD-105 follow-ups from the final review (2026-10-13), all low:
   - `in` and `Object.hasOwn` checks on `Fast.server.headers`, and `request.body`, are not

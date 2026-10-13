@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**64 of 86 PRDs complete**, 316 of 379 tasks ticked.
+**65 of 90 PRDs complete**, 320 of 394 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (22)
+## Open (25)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -46,8 +46,11 @@ its own commits and solution note saying the old number.
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
 | 103 | [static-pages-interactive](./prd-103-static-pages-interactive/) | Static, ISR and PPR pages are interactive | Not started |
+| 106 | [public-dir](./prd-106-public-dir/) | A `public/` folder for static files | Not started |
+| 107 | [cors](./prd-107-cors/) | `cors()` for cross-origin requests | Not started |
+| 108 | [remove-drizzle](./prd-108-remove-drizzle/) | Remove Drizzle from Fast | Not started |
 
-## Complete (64)
+## Complete (65)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -115,6 +118,7 @@ its own commits and solution note saying the old number.
 | 101 | [dynamic-children-lazy](./prd-101-dynamic-children-lazy/) | Dynamic builds its children only for the per-request render | 1 | yes |
 | 104 | [start-uses-compiler](./prd-104-start-uses-compiler/) | fast start renders with the Fast compiler | 1 | yes |
 | 105 | [cache-correctness](./prd-105-cache-correctness/) | Cached pages are correct | 5 | yes |
+| 109 | [route-type](./prd-109-route-type/) | A `Route` type that lists every route export | 4 | yes |
 
 ## Planned, with no folder yet
 

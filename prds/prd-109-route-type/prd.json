@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "Route and Route<P> types in @fast/core: one JSDoc member per route export, typed params, loader and handlers, from a single source list, with a drift test against what the CLI and core read",
+    "steps": [
+      "Step 1: Write the drift test and type tests for correct and wrong annotations",
+      "Step 2: Implement the export list and the Route type",
+      "Step 3: Run the tests and bun run check"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": ".fast/routes.d.ts checks every route module against Route<path>, so tsc flags a wrongly typed export with no annotation",
+    "steps": [
+      "Step 1: Write a tsc fixture test that a wrong revalidate type fails",
+      "Step 2: Extend the routes.d.ts generator",
+      "Step 3: Run the type tests and the e2e configs"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "fast dev and fast build warn once on an unknown route export with a did-you-mean suggestion; _ and type-only exports are exempt; routes.warnUnknownExports turns it off",
+    "steps": [
+      "Step 1: Write CLI tests for the warning, the suggestion, the exemptions and the config key",
+      "Step 2: Implement it from the same export list",
+      "Step 3: Run the CLI tests"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs: a Route exports reference table checked against the list, and the Route type in export-based-routing.mdx",
+    "steps": [
+      "Step 1: Write the table and the examples",
+      "Step 2: Add the drift check to the docs table",
+      "Step 3: Run bun run check"
+    ],
+    "passes": true
+  }
+]

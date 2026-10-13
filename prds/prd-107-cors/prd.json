@@ -1,0 +1,32 @@
+[
+  {
+    "category": "functional",
+    "description": "cors(options) middleware: origin matching (string, list, RegExp, function), echoed origin with Vary, credentials, expose headers, folder scoping, and compose() for combining middleware",
+    "steps": [
+      "Step 1: Write unit tests for matching and headers, and CLI tests against fast dev and fast start",
+      "Step 2: Implement cors() and compose() in @fast/core/server",
+      "Step 3: Run the tests and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Preflight answered with 204 and prebuilt headers; disallowed origins get no CORS headers; credentials with * fails at startup; /__fast/rpc never gets CORS headers",
+    "steps": [
+      "Step 1: Write tests for preflight, disallowed origins, the startup error and rpc exclusion",
+      "Step 2: Implement them",
+      "Step 3: Run the tests"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "The batteries benchmark uses cors() with no throughput loss against hand-written headers; a docs page and a two-origin e2e test",
+    "steps": [
+      "Step 1: Switch the batteries app to cors() and measure against the hand-written version",
+      "Step 2: Write the docs page and the e2e test",
+      "Step 3: Run all e2e configs and record the numbers in solution-note.md"
+    ],
+    "passes": false
+  }
+]
