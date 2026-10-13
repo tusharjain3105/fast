@@ -128,7 +128,7 @@ const FEATURE_MATRIX = [
     feature: "Database",
     react18: "External (Prisma)",
     react19: "External (Prisma)",
-    fast: "fast/db (built-in)",
+    fast: "createDb on bun:sqlite (built-in)",
   },
   {
     feature: "Auth",
@@ -704,7 +704,7 @@ const user = query(() =>
               <span style={{ color: "#475569", paddingLeft: "1rem" }}>form() for forms</span>
               <span style={{ color: "#475569", paddingLeft: "1rem" }}>Module-level state</span>
               <span style={{ color: "#475569", paddingLeft: "1rem" }}>fast/auth for auth</span>
-              <span style={{ color: "#475569", paddingLeft: "1rem" }}>fast/db for database</span>
+              <span style={{ color: "#475569", paddingLeft: "1rem" }}>createDb for SQLite</span>
               <span style={{ color: "#475569", paddingLeft: "1rem" }}>
                 live() + channel() for real-time
               </span>

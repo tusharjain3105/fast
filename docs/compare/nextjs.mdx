@@ -48,7 +48,7 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 | Progressive enhancement | No | Yes, via Server Actions |
 | WebSockets | Built in, a `socket` export on a route | Not on the default serverless target |
 | SSE | `sse()` with heartbeat and replay | Hand-rolled stream |
-| Database | Drizzle bundled, CLI migrations, Studio | Bring your own |
+| Database | `createDb` on `bun:sqlite`, CLI migrations, Studio panel; any ORM is your own | Bring your own |
 | Auth | Bundled, with UI components | Auth.js, Clerk, or your own |
 | Cache | `@fast/cache`, memory and Redis | Framework cache, platform dependent |
 | Runtime | Bun only | Node and edge, most hosts |

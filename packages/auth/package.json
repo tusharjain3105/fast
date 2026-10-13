@@ -13,11 +13,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@better-auth/drizzle-adapter": "^1.5.3",
     "@fast/core": "workspace:*",
-    "@fast/db": "workspace:*",
-    "better-auth": "^1.5.3",
-    "drizzle-orm": "^0.45.1"
+    "better-auth": "^1.5.3"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^20.8.3",

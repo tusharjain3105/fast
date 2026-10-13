@@ -1886,35 +1886,24 @@ export const socket = defineSocket({
             margin: "0.75rem 0",
           }}
         >
-          Fast wraps Drizzle ORM and provides database adapters for SQLite (Bun native), PostgreSQL,
-          MySQL, and LibSQL (Turso). Zero config for development — SQLite works out of the box.
+          Fast's database layer is createDb from @fast/core/server: a bun:sqlite handle with a small
+          schema DSL that the db commands and the Studio database panel understand. Fast ships no
+          ORM.
         </p>
 
         <Code>{`// db/index.ts
-import { createDb } from "fast/db";
-import { schema } from "./schema";
+import { join } from "node:path";
+import { column, createDb, table } from "@fast/core/server";
 
-export const db = createDb({
-  adapter: Bun.env.DB_ADAPTER ?? "sqlite",
-  schema,
-  url: Bun.env.DATABASE_URL ?? "fast.db",
-});`}</Code>
-
-        <Code>{`// db/schema.ts
-import { table, text, integer, timestamp } from "fast/db";
-
-export const users = table("users", {
-  id:        integer().primaryKey().autoincrement(),
-  name:      text().notNull(),
-  email:     text().unique().notNull(),
-  createdAt: timestamp().defaultNow(),
-});
-
-export const posts = table("posts", {
-  id:       integer().primaryKey().autoincrement(),
-  title:    text().notNull(),
-  content:  text(),
-  authorId: integer().references(() => users.id),
+export default createDb({
+  url: join(import.meta.dir, "app.db"),
+  schema: {
+    todos: table("todos", {
+      id: column.integer().primaryKey().autoIncrement(),
+      title: column.text().notNull(),
+      done: column.integer(),
+    }),
+  },
 });`}</Code>
 
         <h3
@@ -1928,106 +1917,38 @@ export const posts = table("posts", {
           CLI Commands
         </h3>
 
-        <Code>{`bun fast db:push       # Sync schema to database (dev)
-bun fast db:migrate    # Generate and run migrations (prod)
-bun fast db:rollback   # Revert last migration
-bun fast db:seed       # Run db/seed.ts
-bun fast db:studio     # Open Drizzle Studio`}</Code>
+        <Code>{`bun fast db:push       # Create missing tables and columns (dev)
+bun fast db:migrate    # Apply pending db/migrations/*.sql
+bun fast db:rollback   # Revert the last migration
+bun fast db:seed       # Run db/seed.ts`}</Code>
 
-        <div
+        <h3
           style={{
-            margin: "1rem 0",
-            borderRadius: "0.5rem",
-            border: "1px solid #1e293b",
-            overflowX: "auto",
+            fontSize: "1.125rem",
+            fontWeight: 600,
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
+            margin: "1.5rem 0 0.75rem",
           }}
         >
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
-            <thead>
-              <tr style={{ background: themeStore.dark ? "#0f172a" : "#ffffff" }}>
-                <th
-                  style={{
-                    textAlign: "left",
-                    padding: "0.625rem 1rem",
-                    color: "#64748b",
-                    fontWeight: 600,
-                    borderBottom: "1px solid #1e293b",
-                  }}
-                >
-                  Adapter
-                </th>
-                <th
-                  style={{
-                    textAlign: "left",
-                    padding: "0.625rem 1rem",
-                    color: "#64748b",
-                    fontWeight: 600,
-                    borderBottom: "1px solid #1e293b",
-                  }}
-                >
-                  Driver
-                </th>
-                <th
-                  style={{
-                    textAlign: "left",
-                    padding: "0.625rem 1rem",
-                    color: "#64748b",
-                    fontWeight: 600,
-                    borderBottom: "1px solid #1e293b",
-                  }}
-                >
-                  Use case
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {[
-                { adapter: "sqlite", driver: "bun:sqlite", use: "Dev, edge, small apps" },
-                { adapter: "postgres", driver: "postgres.js", use: "Production" },
-                { adapter: "mysql", driver: "mysql2", use: "Production" },
-                { adapter: "libsql", driver: "libsql", use: "Turso edge SQLite" },
-              ].map((row) => (
-                <tr>
-                  <td
-                    style={{
-                      padding: "0.625rem 1rem",
-                      color: themeStore.dark ? "#7dd3fc" : "#0284c7",
-                      fontFamily: "monospace",
-                      borderBottom: themeStore.dark
-                        ? "1px solid rgba(30,41,59,0.5)"
-                        : "1px solid rgba(226,232,240,0.8)",
-                    }}
-                  >
-                    {row.adapter}
-                  </td>
-                  <td
-                    style={{
-                      padding: "0.625rem 1rem",
-                      color: themeStore.dark ? "#94a3b8" : "#475569",
-                      fontFamily: "monospace",
-                      borderBottom: themeStore.dark
-                        ? "1px solid rgba(30,41,59,0.5)"
-                        : "1px solid rgba(226,232,240,0.8)",
-                    }}
-                  >
-                    {row.driver}
-                  </td>
-                  <td
-                    style={{
-                      padding: "0.625rem 1rem",
-                      color: themeStore.dark ? "#94a3b8" : "#475569",
-                      borderBottom: themeStore.dark
-                        ? "1px solid rgba(30,41,59,0.5)"
-                        : "1px solid rgba(226,232,240,0.8)",
-                    }}
-                  >
-                    {row.use}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          Using an ORM
+        </h3>
+
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
+          An app that wants Drizzle, Kysely or Prisma installs it and points it at the same
+          database.
+        </p>
+
+        <Code>{`// bun add drizzle-orm
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import db from "../db";
+
+export const orm = drizzle(db._db);`}</Code>
 
         {/* ================================================================ */}
         {/* AUTH */}

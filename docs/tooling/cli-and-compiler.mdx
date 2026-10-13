@@ -22,7 +22,6 @@ fast db:push             # apply schema directly, development only
 fast db:migrate          # generate and apply pending migrations
 fast db:rollback         # revert the most recent migration
 fast db:seed [--reset]   # run db/seed.ts
-fast db:studio [--port]  # launch the database browser
 ```
 
 Compiler, from `@fast/compiler`:
@@ -106,10 +105,10 @@ One caveat: `fast start` does not check that the build is current. A stale `dist
 Studio:
 
 ```bash
-fast db:studio --port 5555
+fast studio    # opens http://localhost:3000/__studio, served by `fast dev`
 ```
 
-Browse tables, edit rows, run queries against the development database. It is a development tool and expects to talk to a database you are willing to break.
+Its database panel browses tables, edits rows and runs queries against the development database. It is a development tool and expects to talk to a database you are willing to break.
 
 ## Compared with
 
@@ -119,7 +118,7 @@ Browse tables, edit rows, run queries against the development database. It is a 
 | Parser | oxc, Rust | SWC, Rust | esbuild plus Vite | esbuild plus Vite |
 | Dev server start | Fast, Bun runs TypeScript directly | Fast with Turbopack | Fast | Fast |
 | Database commands | Built into the CLI | None | `astro db` | None |
-| Database GUI | `fast db:studio` | None | Astro Studio | None |
+| Database GUI | Studio database panel, in `fast dev` | None | Astro Studio | None |
 | Bundle safety check | Yes, audit fails the build | RSC boundaries enforced by the compiler | Structural | Compiler-enforced |
 | Runtime | Bun only | Node, and edge runtimes | Node, Deno, edge, via adapters | Node, and edge |
 
@@ -127,7 +126,7 @@ The runtime row is the important one. Astro and TanStack Start deploy almost any
 
 Vite's plugin ecosystem is the other thing the others have and Fast does not. Astro and TanStack Start inherit years of Vite plugins; Fast's pipeline is its own, so an integration that exists as a Vite plugin has to be ported.
 
-The database tooling runs the other way. `fast db:migrate` and `fast db:studio` in the same binary as `fast dev` is genuinely less setup than installing Drizzle Kit and wiring scripts, and only Astro offers anything comparable.
+The database tooling runs the other way. `fast db:migrate` in the same binary as `fast dev`, and a database panel inside Studio, is genuinely less setup than installing an ORM's CLI and wiring scripts, and only Astro offers anything comparable.
 
 ## Examples
 
@@ -151,7 +150,7 @@ Auditing what actually reached the client bundle:
 
 ```bash
 fast build
-grep -rl "bun:sqlite\|drizzle-orm" .fast/dist/client/ || echo "clean"
+grep -rl "bun:sqlite" .fast/dist/client/ || echo "clean"
 ```
 
 Transforming a file directly, which is how the compiler tests work:

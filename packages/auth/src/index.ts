@@ -26,6 +26,7 @@ export {
   twitter,
 } from "./providers";
 export type {
+  AuthDatabase,
   AuthGuards,
   AuthInstance,
   AuthPages,

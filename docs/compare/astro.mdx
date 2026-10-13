@@ -41,7 +41,7 @@ export default function Feed() {
 | Page and API at one URL | Yes | No |
 | Content collections | No | Yes, typed and schema-validated |
 | Markdown / MDX | No first-class support | First-class, a core strength |
-| Database | Drizzle bundled | Astro DB (libSQL), or your own |
+| Database | `createDb` on `bun:sqlite`, CLI migrations, Studio panel; any ORM is your own | Astro DB (libSQL), or your own |
 | Auth | Bundled | Bring your own |
 | WebSockets | Built in | Not built in |
 | SSE | `sse()` with heartbeat and replay | An endpoint returning a stream, hand-rolled |

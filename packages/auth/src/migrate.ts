@@ -1,109 +1,92 @@
+import { Database } from "bun:sqlite";
+
 import type { ColumnDef } from "@fast/core/server";
+import type { BetterAuthOptions } from "better-auth";
+import { getMigrations } from "better-auth/db/migration";
 
-// oxlint-disable-next-line typescript/no-explicit-any -- drizzle db instances vary by adapter
-type AnyDb = any;
+import type { AuthDatabase } from "./types";
 
 // ---------------------------------------------------------------------------
-// Auth schema migration — idempotent CREATE TABLE IF NOT EXISTS statements.
+// Auth schema migration, delegated to Better Auth's own migrator.
 //
-// Called on plugin mount so the four auth tables (user, session, account,
-// verification) exist before any request is handled. Using raw SQL avoids a
-// dependency on drizzle-kit or external migration files.
+// Better Auth owns the table definitions (user, session, account,
+// verification, plus custom user fields), so Fast keeps no copy of them.
+// getMigrations() compares that schema with the database and creates or
+// extends only what is missing, which makes every run idempotent.
 // ---------------------------------------------------------------------------
 
-const SQL_TYPE: Record<ColumnDef["type"], string> = {
-  integer: "INTEGER",
-  text: "TEXT",
-  real: "REAL",
-  blob: "BLOB",
-};
+type AdditionalFields = Record<
+  string,
+  { type: "string" | "number"; required: boolean; unique?: boolean }
+>;
 
-/** Renders a custom user column to its SQL fragment (column name = field key). */
-function customColumnSQL(name: string, def: ColumnDef): string {
-  let sql = `"${name}" ${SQL_TYPE[def.type]}`;
-  if (def.notNull) sql += " NOT NULL";
-  if (def.unique) sql += " UNIQUE";
-  return sql;
+/** Accepts a bun:sqlite Database or the handle `createDb` returns. */
+export function resolveAuthDatabase(db: AuthDatabase): Database {
+  if (db instanceof Database) return db;
+  if (db && typeof db === "object" && "_db" in db && db._db instanceof Database) return db._db;
+  throw new Error(
+    "@fast/auth: db must be a bun:sqlite Database or the handle from createDb (@fast/core/server).",
+  );
 }
 
-/** Builds the user CREATE statement, appending any custom-field columns. */
-function userCreateStatement(customFields?: Record<string, ColumnDef>): string {
-  const columns = [
-    `"id"             TEXT PRIMARY KEY NOT NULL`,
-    `"name"           TEXT NOT NULL`,
-    `"email"          TEXT NOT NULL UNIQUE`,
-    `"email_verified" INTEGER NOT NULL DEFAULT 0`,
-    `"image"          TEXT`,
-    `"created_at"     INTEGER NOT NULL`,
-    `"updated_at"     INTEGER NOT NULL`,
-  ];
-  if (customFields) {
-    for (const [name, def] of Object.entries(customFields)) {
-      columns.push(customColumnSQL(name, def));
-    }
+/** Maps custom user-field defs to Better Auth's additionalFields config. */
+export function buildAdditionalFields(
+  defs: Record<string, ColumnDef> | undefined,
+): AdditionalFields | undefined {
+  if (!defs || Object.keys(defs).length === 0) return undefined;
+  const fields: AdditionalFields = {};
+  for (const [name, def] of Object.entries(defs)) {
+    const type = def.type === "integer" || def.type === "real" ? "number" : "string";
+    fields[name] = {
+      type,
+      required: Boolean(def.notNull),
+      ...(def.unique ? { unique: true } : {}),
+    };
   }
-  return `CREATE TABLE IF NOT EXISTS "user" (\n    ${columns.join(",\n    ")}\n  )`;
+  return fields;
 }
 
-const OTHER_CREATE_STATEMENTS = [
-  `CREATE TABLE IF NOT EXISTS "session" (
-    "id"          TEXT PRIMARY KEY NOT NULL,
-    "expires_at"  INTEGER NOT NULL,
-    "token"       TEXT NOT NULL UNIQUE,
-    "created_at"  INTEGER NOT NULL,
-    "updated_at"  INTEGER NOT NULL,
-    "ip_address"  TEXT,
-    "user_agent"  TEXT,
-    "user_id"     TEXT NOT NULL REFERENCES "user"("id")
-  )`,
+// The last migration started on each database. Two runs that overlap on one
+// database both see a table as missing and the second CREATE fails, so each
+// run waits for the one before it.
+const lastMigration = new WeakMap<object, Promise<void>>();
 
-  `CREATE TABLE IF NOT EXISTS "account" (
-    "id"                        TEXT PRIMARY KEY NOT NULL,
-    "account_id"                TEXT NOT NULL,
-    "provider_id"               TEXT NOT NULL,
-    "user_id"                   TEXT NOT NULL REFERENCES "user"("id"),
-    "access_token"              TEXT,
-    "refresh_token"             TEXT,
-    "id_token"                  TEXT,
-    "access_token_expires_at"   INTEGER,
-    "refresh_token_expires_at"  INTEGER,
-    "scope"                     TEXT,
-    "password"                  TEXT,
-    "created_at"                INTEGER NOT NULL,
-    "updated_at"                INTEGER NOT NULL
-  )`,
-
-  `CREATE TABLE IF NOT EXISTS "verification" (
-    "id"          TEXT PRIMARY KEY NOT NULL,
-    "identifier"  TEXT NOT NULL,
-    "value"       TEXT NOT NULL,
-    "expires_at"  INTEGER NOT NULL,
-    "created_at"  INTEGER,
-    "updated_at"  INTEGER
-  )`,
-];
+/** Creates or extends the tables the given Better Auth options need. */
+export function runAuthMigrations(options: BetterAuthOptions): Promise<void> {
+  const key = options.database ?? options;
+  const previous = lastMigration.get(key) ?? Promise.resolve();
+  const run = previous
+    .catch(() => {})
+    .then(async () => {
+      const { runMigrations } = await getMigrations(options);
+      await runMigrations();
+    });
+  lastMigration.set(key, run);
+  return run;
+}
 
 /**
- * Creates the four auth tables if they do not already exist.
+ * Creates the auth tables if they do not already exist, and adds columns for
+ * custom user fields (PRD-23) that a previous run did not know about.
  *
- * Idempotent — safe to call on every app start.
- * Supports SQLite drizzle instances (bun:sqlite) only for now.
+ * A field added to a table that already has rows must be nullable: SQLite
+ * cannot add a NOT NULL column without a default, and `ColumnBuilder` has no
+ * default. Such a migration fails and names the column.
  *
- * `customFields` (PRD-23) appends extra columns to the user table so the
- * schema, migration, and Better Auth additionalFields stay in sync.
+ * Only the base tables and custom fields are known here, not the Better Auth
+ * plugins behind Fast's providers. Those add no tables today; a mounted
+ * `createAuth()` plugin migrates with its full options either way.
+ *
+ * Idempotent: safe to call on every app start.
  */
-export function migrateAuth(db: AnyDb, customFields?: Record<string, ColumnDef>): void {
-  // Access the underlying bun:sqlite Database via drizzle's internal session.
-  const client: { exec: (sql: string) => void } = db.session?.client ?? db.$client ?? db._client;
-
-  if (!client || typeof client.exec !== "function") {
-    throw new Error(
-      "migrateAuth: could not access the underlying SQLite client from the drizzle db instance.",
-    );
-  }
-
-  client.exec(userCreateStatement(customFields));
-  for (const sql of OTHER_CREATE_STATEMENTS) {
-    client.exec(sql);
-  }
+export async function migrateAuth(
+  db: AuthDatabase,
+  customFields?: Record<string, ColumnDef>,
+): Promise<void> {
+  const database = resolveAuthDatabase(db);
+  const additionalFields = buildAdditionalFields(customFields);
+  await runAuthMigrations({
+    database,
+    ...(additionalFields ? { user: { additionalFields } } : {}),
+  });
 }

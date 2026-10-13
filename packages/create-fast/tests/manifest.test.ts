@@ -10,7 +10,7 @@ const RELEASE: Release = {
     "@fast/cli": "/r/fast-cli-2.0.0.tgz",
     "@fast/compiler": "/r/fast-compiler-2.0.0.tgz",
     "@fast/session": "/r/fast-session-2.0.0.tgz",
-    "@fast/db": "/r/fast-db-2.0.0.tgz",
+    "@fast/cache": "/r/fast-cache-2.0.0.tgz",
     "create-fast": "/r/create-fast-2.0.0.tgz",
   },
 };
@@ -55,7 +55,7 @@ describe("pinFastDeps() - outside the repo", () => {
       "@fast/cli": "file:/r/fast-cli-2.0.0.tgz",
       "@fast/compiler": "file:/r/fast-compiler-2.0.0.tgz",
       "@fast/session": "file:/r/fast-session-2.0.0.tgz",
-      "@fast/db": "file:/r/fast-db-2.0.0.tgz",
+      "@fast/cache": "file:/r/fast-cache-2.0.0.tgz",
     });
   });
 
