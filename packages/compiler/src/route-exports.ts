@@ -8,6 +8,8 @@ export interface RouteExports {
   literals: Record<string, string>;
   /** A bare `export * from`, whose names cannot be known without resolving another file. */
   hasStarExport: boolean;
+  /** `export const NAME = fn(...)`: the called function's name, so a `query()` export is known. */
+  calls: Record<string, string>;
 }
 
 type ParseLang = "ts" | "tsx" | "js" | "jsx";
@@ -27,6 +29,9 @@ interface Expression {
   type: string;
   value?: unknown;
   expression?: Expression;
+  callee?: Expression;
+  name?: string;
+  property?: Named;
 }
 
 interface Declaration {
@@ -70,11 +75,26 @@ const TRANSPARENT_WRAPPERS = new Set([
   "ParenthesizedExpression",
 ]);
 
-function stringLiteralOf(node: Expression | null | undefined): string | undefined {
+function unwrap(node: Expression | null | undefined): Expression | null | undefined {
   let current = node;
   while (current != null && TRANSPARENT_WRAPPERS.has(current.type)) current = current.expression;
+  return current;
+}
+
+function stringLiteralOf(node: Expression | null | undefined): string | undefined {
+  const current = unwrap(node);
   if (current?.type !== "Literal") return undefined;
   return typeof current.value === "string" ? current.value : undefined;
+}
+
+// `query(...)` and `Fast.query(...)` both name `query`.
+function calleeNameOf(node: Expression | null | undefined): string | undefined {
+  const current = unwrap(node);
+  if (current?.type !== "CallExpression") return undefined;
+  const callee = unwrap(current.callee);
+  if (callee?.type === "Identifier") return callee.name;
+  if (callee?.type === "MemberExpression") return nameOf(callee.property);
+  return undefined;
 }
 
 export function readRouteExports(filename: string, source: string): RouteExports {
@@ -88,6 +108,7 @@ export function readRouteExports(filename: string, source: string): RouteExports
 
   const names: string[] = [];
   const literals: Record<string, string> = {};
+  const calls: Record<string, string> = {};
   let hasStarExport = false;
 
   for (const node of program.body as unknown as ExportNode[]) {
@@ -118,6 +139,8 @@ export function readRouteExports(filename: string, source: string): RouteExports
         names.push(name);
         const literal = stringLiteralOf(declarator.init);
         if (declaration.kind === "const" && literal !== undefined) literals[name] = literal;
+        const callee = calleeNameOf(declarator.init);
+        if (callee !== undefined) calls[name] = callee;
       }
       continue;
     }
@@ -129,5 +152,5 @@ export function readRouteExports(filename: string, source: string): RouteExports
     }
   }
 
-  return { names, literals, hasStarExport };
+  return { names, literals, hasStarExport, calls };
 }

@@ -24,13 +24,13 @@ describe("renderRouteMap() - generated declarations", () => {
           filePath: "/app/routes/users/[id].tsx",
           routePath: "/users/:id",
           id: "/users/[id]",
-          exports: { names: ["default"], literals: {}, hasStarExport: false },
+          exports: { names: ["default"], literals: {}, hasStarExport: false, calls: {} },
         },
         {
           filePath: "/app/routes/chat.tsx",
           routePath: "/chat",
           id: "/chat",
-          exports: { names: ["socket"], literals: {}, hasStarExport: false },
+          exports: { names: ["socket"], literals: {}, hasStarExport: false, calls: {} },
         },
       ],
       "/app/.fast/routes.d.ts",
@@ -49,6 +49,10 @@ describe("route map types - Ctx and LoaderArgs", () => {
 export function GET({ params }: Ctx<"/users/[id]">): string {
   const id: string = params.id;
   return id;
+}
+export function POST({ params }: Ctx<"/users/[id]">): number {
+  // @ts-expect-error params.id is a string
+  return params.id;
 }
 `,
       "routes/files/[...rest].ts": `import type { Ctx } from "@fast/core";
@@ -78,10 +82,6 @@ export function POST(ctx: Ctx): unknown {
 // @ts-expect-error "/nope" is not a route in the map
 export function GET(ctx: Ctx<"/nope">): unknown {
   return ctx;
-}
-export function POST({ params }: Ctx<"/users/[id]">): number {
-  // @ts-expect-error params.id is a string
-  return params.id;
 }
 `,
     });
