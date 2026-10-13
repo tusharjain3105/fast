@@ -4,7 +4,8 @@ import { h } from "../../src/dom/h";
 import { withRequestContext } from "../../src/rpc/context";
 import { Fast, type FastServerContext, serverStorage } from "../../src/server/context";
 import { renderToString } from "../../src/ssr/render";
-import { runWithServerUrl } from "../../src/ssr/server-url";
+import { trackRequestReads } from "../../src/ssr/request-reads";
+import { _isPageScope, runWithServerUrl } from "../../src/ssr/server-url";
 
 // A page request opens one AsyncLocalStorage scope (runWithServerUrl), and the
 // render runs inside it rather than opening its own. What the page reads from
@@ -105,16 +106,45 @@ describe("renderToString() - request scope", () => {
     expect(during?.routeUrl).toEqual({ href: "/", pattern: "/" });
   });
 
-  it("SSR mode - gives a render without styles a fresh set, as before", async () => {
+  it("SSR mode - records a cache fill's request reads instead of reusing the page scope", async () => {
+    let during: FastServerContext | undefined;
+    let outer: FastServerContext | undefined;
+    let reads: readonly string[] = [];
+    const request = new Request("http://localhost/cached", { headers: { cookie: "who=ada" } });
+    await runWithServerUrl(request, "/cached", async () => {
+      const scope = seen();
+      outer = scope;
+      const tracked = trackRequestReads(request, serverStorage.getStore());
+      if (tracked.context === undefined) throw new Error("no tracked context");
+      await serverStorage.run(tracked.context, () =>
+        renderToString(
+          () => {
+            during = seen();
+            return h("p", null, seen().cookies.get("who") ?? "none");
+          },
+          { styles: scope.styles },
+        ),
+      );
+      reads = tracked.reads();
+    });
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads).toContain('cookie "who"');
+    expect(during).not.toBe(outer);
+    expect(_isPageScope(during as FastServerContext)).toBe(false);
+  });
+
+  it("SSR mode - gives a render without styles inside a page scope the scope's own set", async () => {
     let styles: Set<string> | undefined;
-    await runWithServerUrl(new Request("http://localhost/"), "/", () =>
-      renderToString(() => {
+    let scopeStyles: Set<string> | undefined;
+    await runWithServerUrl(new Request("http://localhost/"), "/", () => {
+      scopeStyles = seen().styles;
+      return renderToString(() => {
         styles = seen().styles;
         return h("p", null);
-      }),
-    );
+      });
+    });
     expect(styles).toBeInstanceOf(Set);
-    expect(styles?.size).toBe(0);
+    expect(styles).toBe(scopeStyles);
   });
 
   it("SSR mode - keeps what a middleware scope assigned", async () => {

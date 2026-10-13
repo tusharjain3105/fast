@@ -23,6 +23,8 @@ export const pprPatchDelay: number;   // ppr only, milliseconds before the holes
 | `"isr"` | On the first request, then in the background once the copy is older than `revalidate` | The path plus the query string, parameters sorted | Within `revalidate` seconds, then stale while the new copy renders |
 | `"ppr"` | The shell once, the `<Dynamic>` holes every request | The path plus the query string, parameters sorted | The shell only |
 
+The holes render in the page request's own scope, so a stylesheet a hole adds to `Fast.server.styles` lands in the page's collected styles, alongside the shell's.
+
 `<Dynamic fallback={...}>` marks a region of a PPR page as per-request:
 
 ```ts
