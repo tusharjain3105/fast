@@ -11,18 +11,21 @@ import { join } from "node:path";
 
 const FLAG_FILE = "ssr.json";
 
-function envOverride(value: string | undefined): boolean | undefined {
+type Warn = (message: string) => void;
+
+function ignore(): void {}
+
+// Unset or empty means no override. Anything else unrecognised is ignored, and
+// said out loud: a typo should not silently leave templates on.
+function envOverride(value: string | undefined, warn: Warn): boolean | undefined {
+  if (value === undefined || value === "") return undefined;
   if (value === "0" || value === "false") return false;
   if (value === "1" || value === "true") return true;
+  warn(`FAST_SSR_TEMPLATES="${value}" is not one of 0, false, 1, true; ignoring it.`);
   return undefined;
 }
 
-export function resolveSsrTemplates(
-  config: Record<string, unknown> | undefined,
-  env: Record<string, string | undefined>,
-): boolean {
-  const fromEnv = envOverride(env.FAST_SSR_TEMPLATES);
-  if (fromEnv !== undefined) return fromEnv;
+function fromConfig(config: Record<string, unknown> | undefined): boolean {
   const ssr = config?.ssr;
   if (typeof ssr !== "object" || ssr === null) return true;
   const templates = (ssr as Record<string, unknown>).templates;
@@ -35,17 +38,30 @@ export function resolveSsrTemplates(
   return templates;
 }
 
+export function resolveSsrTemplates(
+  config: Record<string, unknown> | undefined,
+  env: Record<string, string | undefined>,
+  warn: Warn = ignore,
+): boolean {
+  return envOverride(env.FAST_SSR_TEMPLATES, warn) ?? fromConfig(config);
+}
+
 /** What `fast start` serves with: the environment, then the build's choice, then the config. */
 export function resolveStartSsrTemplates(
   outDir: string,
   config: Record<string, unknown> | undefined,
   env: Record<string, string | undefined>,
+  warn: Warn = ignore,
 ): boolean {
-  return (
-    envOverride(env.FAST_SSR_TEMPLATES) ??
-    readBuiltSsrTemplates(outDir) ??
-    resolveSsrTemplates(config, env)
-  );
+  const fromEnv = envOverride(env.FAST_SSR_TEMPLATES, warn);
+  const built = readBuiltSsrTemplates(outDir);
+  if (fromEnv !== undefined && built !== undefined && fromEnv !== built) {
+    warn(
+      `FAST_SSR_TEMPLATES turns templates ${fromEnv ? "on" : "off"}, but the build recorded ` +
+        `templates ${built ? "on" : "off"}; serving with the environment's choice.`,
+    );
+  }
+  return fromEnv ?? built ?? fromConfig(config);
 }
 
 /** Records the build's choice in its output directory (.fast/dist). */

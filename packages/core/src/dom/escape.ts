@@ -1,6 +1,6 @@
-// HTML escaping for server rendering. The runtime renderer (h.ts) and the
-// compiler's SSR target (@fast/compiler, ssr-templates.ts) both escape with
-// these, so markup the compiler precomputes matches what the runtime renders.
+// HTML escaping for server rendering. @fast/compiler keeps an identical copy
+// (src/escape.ts, held to this file by its escape-parity test), so markup the
+// compiler precomputes matches what the runtime renders.
 
 // One pass over the string, and no copy at all when nothing needs escaping, which
 // is most text. Escapes exactly &, < and >; quotes are left alone in text.

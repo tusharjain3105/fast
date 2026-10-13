@@ -22,9 +22,8 @@
 import MagicString from "magic-string";
 import { parseSync } from "oxc-parser";
 
-// The runtime's own escapers, so static markup is escaped exactly as rendered
-// markup is. @fast/compiler ships beside @fast/core, as @fast/cli relies on too.
-import { escapeAttr, escapeHtml } from "../../core/src/dom/escape";
+// The runtime's escapers, copied, so static markup is escaped as rendered markup is.
+import { escapeAttr, escapeHtml } from "./escape";
 
 // Local aliases, so the emitted names cannot meet the module's own.
 const ELEMENT_HELPER = "__fastSsrEl";

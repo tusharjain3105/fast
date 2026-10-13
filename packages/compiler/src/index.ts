@@ -658,6 +658,8 @@ export interface TransformResult {
   hasComputeWraps: boolean;
   /** True if at least one event prop was routed to registerEvent / registerLifecycle */
   hasEventRouting: boolean;
+  /** With `ssr`: why the SSR templates pass failed, when the code is the plain output instead. */
+  ssrFallback?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1244,20 +1246,25 @@ export function transform(
   if (options.hmr) emitHmrMetadata(program, filename, s);
 
   const transformed = s.toString();
-  return {
-    code: options.ssr ? ssrOrPlain(filename, transformed) : transformed,
-    hasComputeWraps,
-    hasEventRouting,
-  };
+  if (!options.ssr) return { code: transformed, hasComputeWraps, hasEventRouting };
+  const { code, ssrFallback } = _ssrOrPlain(filename, transformed);
+  return ssrFallback === undefined
+    ? { code, hasComputeWraps, hasEventRouting }
+    : { code, hasComputeWraps, hasEventRouting, ssrFallback };
 }
 
 // The templates are an optimisation over code that is already correct, so a
-// failure in that pass costs speed, never the page.
-function ssrOrPlain(filename: string, code: string): string {
+// failure in that pass costs speed, never the page. The reason is returned so
+// a caller can say so, and a test can fail on it.
+export function _ssrOrPlain(
+  filename: string,
+  code: string,
+  compile: (filename: string, code: string) => string = compileSSRTemplates,
+): { code: string; ssrFallback?: string } {
   try {
-    return compileSSRTemplates(filename, code);
-  } catch {
-    return code;
+    return { code: compile(filename, code) };
+  } catch (error) {
+    return { code, ssrFallback: error instanceof Error ? error.message : String(error) };
   }
 }
 

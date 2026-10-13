@@ -54,7 +54,7 @@ With `{ ssr: true }`, `transform` also compiles the module for the server: each 
 | `routesDir` | `"routes"` | Where routes live; see [routing](../routing/introduction.mdx) |
 | `ssr.templates` | `true` | Compile server modules' markup to string templates. `false` renders every element through the JSX runtime |
 
-`FAST_SSR_TEMPLATES` overrides `ssr.templates` in either direction: `0` or `false` turns it off, `1` or `true` turns it on.
+`FAST_SSR_TEMPLATES` overrides `ssr.templates` in either direction: `0` or `false` turns it off, `1` or `true` turns it on. Any other value is ignored with a warning.
 
 The build also runs a bundle audit over the emitted client chunks and fails when server-only content appears. Apps can carry an exemption in `package.json`, which must state why.
 
@@ -93,7 +93,7 @@ machine you do not want a toolchain on. The intermediate bundle is left at
 `.fast/dist/server-entry-bundled.js` on purpose, for when the binary misbehaves and you
 need something readable to look at.
 
-Server rendering compiles each page's markup to string templates, which is faster than walking every element through the JSX runtime and produces the same bytes. Whether it does is decided at `fast build` time: the build reads `ssr.templates` (and `FAST_SSR_TEMPLATES`), records its choice in `.fast/dist/ssr.json`, and `fast start` serves with that choice even if the config has changed since. `FAST_SSR_TEMPLATES` set when starting still overrides it. `fast dev` reads the config when it starts. To turn templates off:
+Server rendering compiles each page's markup to string templates, which is faster than walking every element through the JSX runtime and produces the same bytes. Whether it does is decided at `fast build` time: the build reads `ssr.templates` (and `FAST_SSR_TEMPLATES`), records its choice in `.fast/dist/ssr.json`, and `fast start` serves with that choice even if the config has changed since. `FAST_SSR_TEMPLATES` set when running `fast start` against a source tree still overrides it, with a warning when it disagrees with what the build recorded. It has no effect on a bundled server, `.fast/dist/server/index.js` or the `fast build --compile` binary: their pages were compiled into the bundle at build time, so set it for `fast build` instead. `fast dev` reads the config when it starts. To turn templates off:
 
 ```ts
 // fast.config.ts

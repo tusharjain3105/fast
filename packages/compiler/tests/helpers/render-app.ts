@@ -30,6 +30,8 @@ export interface GoldenFixture {
 export interface GoldenOutput {
   renders: Record<string, string>;
   skipped: Record<string, string>;
+  /** Files whose SSR templates pass failed and fell back to the plain output. */
+  fallbacks: Record<string, string>;
 }
 
 type Component = (props: Record<string, unknown>) => Node;
@@ -40,13 +42,15 @@ const outFile = process.argv[4] as string;
 const fixture = JSON.parse(process.argv[5] ?? "{}") as GoldenFixture;
 const routesDir = join(appDir, "routes");
 const dbIndex = join(appDir, "db", "index.ts");
+const fallbacks: Record<string, string> = {};
 
 plugin({
   name: "ssr-golden",
   setup(build) {
     build.onLoad({ filter: /\.tsx$/ }, async (args) => {
       const source = await Bun.file(args.path).text();
-      const { code } = transform(args.path, source, { ssr: target === "ssr" });
+      const { code, ssrFallback } = transform(args.path, source, { ssr: target === "ssr" });
+      if (ssrFallback !== undefined) fallbacks[relative(appDir, args.path)] = ssrFallback;
       return { contents: code, loader: "tsx" };
     });
     build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
@@ -73,6 +77,28 @@ function seedRandom(): void {
   };
 }
 seedRandom();
+
+// Pages that show the time (the website's clock example) would differ between
+// the two processes by the second they ran in, so both see the same instant.
+function freezeClock(): void {
+  const RealDate = Date;
+  const instant = RealDate.UTC(2026, 0, 2, 12, 0, 0);
+  globalThis.Date = new Proxy(RealDate, {
+    construct(target, args: unknown[]): object {
+      return args.length === 0
+        ? new target(instant)
+        : new target(...(args as ConstructorParameters<DateConstructor>));
+    },
+    apply(): string {
+      return new RealDate(instant).toString();
+    },
+    get(target, key, receiver): unknown {
+      if (key === "now") return (): number => instant;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+}
+freezeClock();
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -213,7 +239,7 @@ if (fixture.sessionEmail !== undefined) {
   viewers.push(["signed in", await signIn(fixture.sessionEmail)]);
 }
 
-const output: GoldenOutput = { renders: {}, skipped: {} };
+const output: GoldenOutput = { renders: {}, skipped: {}, fallbacks };
 
 for (const file of routeFiles(routesDir)) {
   const name = relative(appDir, file);

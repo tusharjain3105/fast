@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
-import { transform } from "../src/index";
+import { _ssrOrPlain, transform } from "../src/index";
 
 // Each case is a module compiled twice, once as today (JSX through jsx()) and
 // once with the SSR target, and rendered through the same pipeline a page
@@ -474,6 +474,20 @@ describe("compileSSRTemplates() - emitted code", () => {
     const code = transform("page.tsx", source, { ssr: true }).code;
     expect(code.split("\n").length).toBe(source.split("\n").length);
     expect(code.split("\n")[12]).toBe("export const marker = 1;");
+  });
+
+  it("reports no fallback when the SSR pass succeeds", () => {
+    const result = transform("page.tsx", "export const p = <p>{1}</p>;\n", { ssr: true });
+    expect(result.ssrFallback).toBeUndefined();
+  });
+
+  it("falls back to the plain output, and says why, when the SSR pass throws", () => {
+    const failing = (): string => {
+      throw new Error("boom");
+    };
+    const result = _ssrOrPlain("page.tsx", "const plain = 1;\n", failing);
+    expect(result.code).toBe("const plain = 1;\n");
+    expect(result.ssrFallback).toBe("boom");
   });
 
   it("leaves a module without intrinsic elements unchanged", () => {

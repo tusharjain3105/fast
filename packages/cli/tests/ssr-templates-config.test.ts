@@ -40,6 +40,18 @@ describe("resolveSsrTemplates() - config and environment", () => {
     );
   });
 
+  it("warns about an unrecognised FAST_SSR_TEMPLATES value, and ignores it", () => {
+    const warnings: string[] = [];
+    const warn = (message: string): void => {
+      warnings.push(message);
+    };
+    expect(resolveSsrTemplates({}, { FAST_SSR_TEMPLATES: "off" }, warn)).toBe(true);
+    expect(resolveSsrTemplates({}, { FAST_SSR_TEMPLATES: "0" }, warn)).toBe(false);
+    expect(resolveSsrTemplates({}, {}, warn)).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('FAST_SSR_TEMPLATES="off"');
+  });
+
   it("rejects a value that is not a boolean", () => {
     expect(() => resolveSsrTemplates({ ssr: { templates: "no" } }, {})).toThrow("ssr.templates");
   });
@@ -72,6 +84,19 @@ describe("writeBuiltSsrTemplates() - decided at fast build time", () => {
   it("still lets the environment override at start", async () => {
     await writeBuiltSsrTemplates(dir, true);
     expect(resolveStartSsrTemplates(dir, {}, { FAST_SSR_TEMPLATES: "false" })).toBe(false);
+  });
+
+  it("warns when the environment overrides what the build recorded", async () => {
+    const warnings: string[] = [];
+    const warn = (message: string): void => {
+      warnings.push(message);
+    };
+    await writeBuiltSsrTemplates(dir, true);
+    expect(resolveStartSsrTemplates(dir, {}, { FAST_SSR_TEMPLATES: "1" }, warn)).toBe(true);
+    expect(warnings).toEqual([]);
+    expect(resolveStartSsrTemplates(dir, {}, { FAST_SSR_TEMPLATES: "0" }, warn)).toBe(false);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("the build recorded templates on");
   });
 
   it("falls back to the config for a build that recorded nothing", () => {
