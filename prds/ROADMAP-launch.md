@@ -78,11 +78,34 @@ PM defaults, open to change:
 - A bare `Date` or `random` on a static page is frozen, with a dev warning; strict mode turns it
   into a build error. The dev warning suggests `ssr()` (per request) or `csr()` (local time,
   browser only).
-- Data cache: the `"use cache"` directive (with `ttl` and `tags`) is sugar for
-  `cache(fn, { ttl, tags })`, and both are public.
+- Data cache API: no directives (user, 2026-10-12). The user asked for "magic": automatic
+  wherever expectations hold. The rule is to cache only what Fast can prove fresh, and to keep
+  everything else fresh with the reason shown. See the magic map in the caching PRD. Manual
+  surfaces are kept for overrides: `export const cache`, `<Cache>`, `<Dynamic>`, a `cache(fn)`
+  wrapper, and `revalidate.table/tag/path`.
 - Revalidation is `export const revalidate` on a timer, plus `revalidate.tag()`,
   `revalidate.path()` and `{ now: true }` on demand. Pages inherit the tags of the data they used.
 - Static components ship no JS. The compiler detects them, with no annotation (option A).
+
+Caching and invalidation, decided by the user (2026-10-12):
+- Database tags: a cached read through `@fast/db` is tagged by the tables it reads, and a write
+  through `@fast/db` invalidates only those tags. Raw SQL and outside writes are the developer's
+  job, through on-demand APIs. The feature has an off switch.
+- Read-your-own-writes: an invalidation inside `rpc()` is immediate for the caller and refreshes
+  in the background for everyone else.
+- The `rpc()` reply carries the invalidated tags. The client refetches `query()` and drops cached
+  navigations that depend on them.
+- A `Cache-Tag` / `Surrogate-Key` header is sent now; CDN purge adapters come after launch.
+- One server uses memory and several use Redis, with invalidations published to every instance.
+  Fix the local tag-version copy in `@fast/cache` first.
+- Lifetimes are named (`"1m"`, `"1h"`, `"1d"`, `"max"`), or `{ stale, expire }` in seconds.
+- The build id is in every page-cache key. Data caches survive a deploy by default.
+- `fetch` without cache headers is not cached (user). For internal data, use `rpc()`, not `fetch`
+  to the app's own routes. During SSR an `rpc()` is a direct call, so its `@fast/db` reads are
+  tracked. A dev warning fires when server code fetches its own origin.
+- PM defaults: unknown I/O (npm drivers, raw sockets) keeps that part dynamic and is named in the
+  build report. Database invalidation is by table first; invalidation by row for primary-key
+  queries is a follow-up, and joins and aggregates fall back to by-table.
 
 PRD order:
 1. Cache bug fixes: the loader runs before the cache check, `revalidate = 0` becomes 60, the
@@ -107,6 +130,26 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 (blog drafts, app since removed), the `create-fast` git isolation fix, the 0.x release renumbering.
 
 ### Loose ends with no owner yet
+
+- Unescaped output (stream B follow-up, 2026-10-13): a component that returns a plain string has
+  it treated as markup, and `Portal` inlines string children with `String(c)`. Both are XSS risks
+  when user data flows in. Fix them on the runtime and compiled paths alike.
+
+- Found by the stream B review (2026-10-13): the SSR id and event registries are module-global
+  and reset on every render. With async rendering, two concurrent requests that await mid-render
+  can mix ids, or one request's hydration state can reach another's `fast-state`. This needs its
+  own PRD before PRD-102 (async components) ships.
+
+- Found by the batteries benchmark (2026-10-12):
+  - a plain throw in a route handler answers `{"error":"<message>"}`, which leaks the message
+    (PRD-78), and Fast has no app-level error hook;
+  - a root `_middleware.ts` adds `{"__fastMiddlewarePrefixes":[""]}` to every page's state;
+  - the docs use `Fast.server.requestId`, but `FastServerContext` has no such field.
+
+- PRD-105 follow-ups (found 2026-10-12): in dev, styles collected during a render are missing on a
+  cache hit, unless PRD-105 fixed it; a client navigation's `X-Fast-Loader` request runs the loader
+  live instead of using the cache; in `fast start`, a module-level `query()` on an ISR page never
+  refreshes, because the module is not re-imported.
 
 - PRD-74 follow-ups in its solution note (dev and start disagree on shared module state, socket
   module state re-runs on dev edits, `url` outside page requests, parser gaps, `__fastDevName` with a

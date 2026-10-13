@@ -1,11 +1,11 @@
 [
   {
     "category": "non-functional",
-    "description": "Fast wins every scenario: profile and optimize the server hot path until FR5 holds",
+    "description": "Fast wins every scenario: stream A (the request path is built at startup and precomposed per route, with a sync fast path) and stream B (single-pass escaping, one ALS scope, an SSR string compile target), until FR5 holds",
     "steps": [
-      "Step 1: Using PRD-79's bun run bench server (tasks 1 and 3 land first), Profile each scenario Fast loses and write a regression test or micro-benchmark for each fix",
-      "Step 2: Optimize the request path (routing, request-type detection, SSR shell) without changing behaviour",
-      "Step 3: Rerun bun run bench until every scenario meets FR5; record the numbers"
+      "Step 1: Stream A: move the proven per-request work to startup in fast start, wire only the layers the app uses, precompose per-route handlers on Bun.serve routes with a sync fast path; no feature or test regresses",
+      "Step 2: Stream B: single-pass escaping, one ALS scope per render, cheaper per-element work, and a compiler SSR target emitting strings with byte-identical hydration markers (golden-tested)",
+      "Step 3: Rerun the server bench (PRD-79 suite and the ablation driver) until every route meets FR5 at 100 connections; record the numbers in solution-note.md"
     ],
     "passes": false
   },

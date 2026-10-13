@@ -30,13 +30,16 @@ They need no new design, and the later design PRDs build on them:
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | Loader on a cache hit | The loader's result is cached with the HTML (as part of the hydration state) and the loader does not run on a hit. Middleware still runs on every request. | Run the loader every time (today) |
+| Loaders on static, ISR and PPR pages | Allowed. The scanner rule that rejected them (`router/scanner.ts` ~325) is lifted, found by the implementer: without that, FR1 and FR2 could not run | Keep the rule and drop FR1 and FR2 |
 | Loader at prerender | `fast build` runs the loader for each prerendered path, with the path's params | Leave it out |
 | `revalidate = 0` | Never cached: rendered on every request, like SSR. A missing value still defaults to 60. | Treat 0 as 60 (today) |
 | Static pages and the query string | Ignored by design: a static page is one file per path. Documented. Varying by query is the ISR/SSR job. | Key static pages by query |
 | ISR and PPR key | Path plus the query string, with its parameters sorted | Path only (today); only the parameters the page reads, which comes with the tracked-reads PRD later |
 | Unbounded growth | ISR and PPR caches are LRU-bounded, default 1000 entries, `cache.maxEntries` in config (the off switch for the bound is a large value) | No bound (today) |
-| Response headers | Cached page responses carry `X-Fast-Cache: HIT, STALE or MISS` and `Cache-Control` from the mode: static `public, max-age=0, must-revalidate`; ISR `public, s-maxage=<revalidate>, stale-while-revalidate`; SSR unchanged | No headers (today) |
+| Response headers | Cached page responses carry `X-Fast-Cache: HIT, STALE or MISS` and `Cache-Control` from the mode: static `public, max-age=0, must-revalidate`; ISR `public, s-maxage=<revalidate>, stale-while-revalidate=86400` (RFC 5861 needs seconds; the lifetimes PRD replaces 86400); SSR unchanged | No headers (today) |
 | `Set-Cookie` on a cacheable response | If the response sets a cookie (middleware, auth), `Cache-Control` becomes `private, no-store`, so a CDN never shares one visitor's cookie | Let it through |
+| A loader reads the request on a cached page (review finding) | Request reads during a cache fill are tracked. If the loader reads cookies, auth, the session or any header, the result is not cached: `private, no-store`, `X-Fast-Cache: BYPASS`, and a one-time dev warning. This is the first slice of the "request reads as tracked reads" design | Strip cookies silently; reject loaders again |
+| Static pages and the query string, at the loader | The loader gets `query: {}` and a URL without its search part. The hydration `href` is the path only | Pass the raw query (it poisons the cache) |
 | A render or loader throws | Nothing is cached. On a first render the request gets the normal error page; on a background regeneration the stale copy stays and the next request retries | Cache the error page |
 
 ## Functional requirements

@@ -65,6 +65,9 @@ exist: tell the implementer to skip it and say so, not create it.
 
 Benchmarks and e2e suites share the machine: while a benchmark stream is
 measuring, run no e2e suite (yours or a reviewer's), or its numbers are noise.
+That includes `git commit`: the pre-commit hook runs the full unit suite. Hold
+commits, or give implementers a gate (wait for the benchmark's results file;
+single test files only while `pgrep -x k6` is empty).
 
 ## 4. Review, then verify
 

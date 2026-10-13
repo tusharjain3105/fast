@@ -34,7 +34,98 @@ under sustained and spiking load.
 | Comment | Decision | Where |
 |---|---|---|
 | One benchmark harness, against existing players (2026-10-10) | The harness and the Elysia comparison move to PRD-79's `server` suite; this PRD keeps the "Fast wins" gate | Header, Decisions, FR4, prd.json |
+| Who measured what is slow (2026-10-12) | Ablation found 14 proven causes and 7 disproven suspects; task 1 is rewritten around them in two streams. Goal set by the user: beat Elysia on every route without breaking a feature; internals may be rewritten | Plan to beat Elysia, prd.json task 1 |
 | Where `ctx.session` comes from (2026-10-10) | PRD-70 FR1 adds `session` to the context, bound to the request and built on this PRD's explicit `get`/`set`/`destroy` | FR3 |
+
+
+## Plan to beat Elysia (2026-10-12)
+
+Measured on 2026-10-11 and 2026-10-12 (requests per second, 100 connections, median of 3):
+
+| Route | Fast | Elysia 1.4.30 | Hono |
+|---|---|---|---|
+| plaintext | 39,222 | 101,741 | 101,182 |
+| json | 40,450 | 97,354 | 94,145 |
+| post-json | 37,168 | 72,626 | 70,881 |
+| ssr | 8,088 | 36,571 | 22,190 |
+
+The proven causes, with measured gains and file locations, are in the speed report
+(https://claude.ai/artifact/XBc4xgiRAavRbshg6Qc3Z2) and the stage 2 `results.md`. The work
+is in two streams, which can run in parallel:
+
+**Stream A, the request path** (`@fast/cli`):
+- Work done once at startup in `fast start`, not per request:
+  - import every route module once;
+  - build the route table once;
+  - check whether `api.ts` exists once;
+  - list the built files and CSS links once;
+  - register routes once.
+- Production wiring includes only what the app uses. The dev tracing and dry-run wrappers,
+  Studio hooks, and the middleware chain when there is no middleware are not wired in at all
+  (PRD-92's intent).
+- Each route gets a precomposed handler, served through Bun.serve `routes`, with exact paths in
+  a map. A handler that returns synchronously answers synchronously, with no async chain.
+- No per-render `console.log` in production.
+
+**Stream B, server rendering** (`@fast/core`, `@fast/compiler`):
+- Single-pass HTML escaping, with an early return when nothing needs escaping.
+- One AsyncLocalStorage scope per request instead of three.
+- Per-element work in the string renderer cut: no `flat(Infinity)` unless a child is an array,
+  and a cheaper prop loop.
+- An SSR compile target. The compiler emits string concatenation for server builds: static
+  parts become string literals, and dynamic parts are escaped interpolations. Hydration markers
+  are byte-identical to what the runtime renderer emits today, proven by golden tests over every
+  fixture.
+
+**Ahead of time, not just at startup (user, 2026-10-12):** where Elysia compiles each route's
+handler with `Function(...)` when the server starts, and guesses what it reads from
+`toString()`, Fast does the work at `fast build`. @fast/compiler analyses each handler's AST for
+what it reads (url, query, params, cookies, headers, body, locals, session, `Fast.server`) and
+writes a per-route capability manifest. `fast start` composes each route from that manifest, with
+real closures and no eval. SSR templates are compiled to strings at build. When there is no
+manifest, every route is assumed to read everything, so correctness never depends on the
+analysis.
+
+**Batteries benchmark (user, 2026-10-12):** the same comparison with request id, CORS,
+per-request logging, server timing, cookie session auth, body validation and an error handler
+all on, in Fast, Elysia and Hono. FR5 applies to it too.
+
+**Only the leader counts (user, 2026-10-12):** measurements compare Fast with Elysia only. The Hono
+and Express apps stay in the PRD-79 suite, but they are not part of the FR5 gate or of routine runs.
+
+**Multi-core workers (user, 2026-10-13, option B1):** `fast start` runs one worker process per
+core by default, sharing the port through `reusePort`. `--workers=N` sets the count, and
+`--workers=1` (or `server.workers: 1` in config) is the off switch. In-process state that must be
+shared (the page cache, rate limits, sockets and pub/sub) goes through `@fast/cache` and Redis, or
+is documented as per worker. The benchmark reports single process against single process and
+clustered against clustered, with Elysia clustered as its docs show. This is built after streams
+A and B land.
+
+**Load generator:** k6 runs on the same machine, and three different servers cap at the same
+~101k. The ceiling is cross-checked with `oha` (installed 2026-10-13); the FR5 gate uses whichever
+tool does not saturate first.
+
+**Quick runs while iterating (user, 2026-10-13):** `QUICK=1` on the driver runs 1 run of 5 s with
+a 1 s warm-up, a load guard below 6, and Fast and Elysia alternated per route, then prints the
+ratio. It shows direction (noise about ±3%). FR5 claims use the full protocol: 3 runs of 10 s with
+the load guard below 4.
+
+**Native limits measured (2026-10-13, oha, `native-results.jsonl`):**
+- Bun `routes` with a JS function handles 107k plaintext. A pre-built static Response handles
+  145k (+36%), and a pre-built 5 KB page 134k.
+- reusePort workers do not scale on this laptop (1, 2, 4 and 6 workers all land near 115k), so
+  the client and loopback are the limit. Single-process numbers are what count locally; the
+  workers feature needs a separate client machine to show its gain.
+- Static pages: Fast `renderMode = "static"` served by `fast start` handles 18.2k, Elysia
+  returning a precomputed string 91.7k. So stream A serves pre-rendered static pages, and cache
+  hits where simple, as pre-built Responses through Bun `routes`, with headers precomputed.
+
+**Ground rules:**
+- **Dev may stay on the general path.** The fast path is `fast start` and the built server.
+- **Nothing is removed.** Every feature keeps working: the full unit suite and all five e2e
+  configs pass after each stream.
+- **The gate is FR5.** It is checked locally at 100 connections, with the PRD-79 server suite
+  plus the ablation driver. The 1000-connection level is dropped locally (the macOS backlog).
 
 ## Functional requirements
 
