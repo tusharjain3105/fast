@@ -15,7 +15,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 export const TRACE_HEADER = "X-Fast-Trace";
 
-// Process-global, so @fast/db can report queries without depending on core.
+// Process-global, so a database layer outside core can report queries without importing it.
 const SQL_HOOK = Symbol.for("fast.trace.sql");
 
 export type SpanKind =

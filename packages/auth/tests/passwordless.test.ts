@@ -1,19 +1,16 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, it } from "bun:test";
 
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
 
 import { createAuth } from "../src/create-auth";
 import { magicLink, otp } from "../src/providers";
-import { authSchema } from "../src/schema";
 
 const VALID_SECRET = "passwordless-test-secret-long-enough";
 const BASE_URL = "http://localhost:3000";
 
 function makeApp(providers: Parameters<typeof createAuth>[0]["providers"]) {
-  const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
+  const db = new Database(":memory:");
   const auth = createAuth({
     providers,
     session: { adapter: "cookie", secret: VALID_SECRET },
@@ -122,8 +119,7 @@ describe("passwordless — transport config validation", () => {
 
   it("throws in production when a transport is omitted", () => {
     Bun.env.NODE_ENV = "production";
-    const client = new Database(":memory:");
-    const db = drizzle(client, { schema: authSchema });
+    const db = new Database(":memory:");
     expect(() =>
       createAuth({
         providers: [otp({})],
@@ -136,8 +132,7 @@ describe("passwordless — transport config validation", () => {
 
   it("does not throw in non-production when a transport is omitted (dev console fallback)", () => {
     Bun.env.NODE_ENV = "development";
-    const client = new Database(":memory:");
-    const db = drizzle(client, { schema: authSchema });
+    const db = new Database(":memory:");
     expect(() =>
       createAuth({
         providers: [magicLink({})],

@@ -2,11 +2,8 @@ import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
 
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 
 import { migrateAuth } from "../src/migrate";
-import { authSchema } from "../src/schema";
 
 // ---------------------------------------------------------------------------
 // Task 2: Email/password provider — integration tests via Better Auth handler
@@ -15,16 +12,15 @@ import { authSchema } from "../src/schema";
 const VALID_SECRET = "test-secret-that-is-long-enough-to-pass";
 const BASE_URL = "http://localhost:3000";
 
-function makeAuth() {
-  const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
+async function makeAuth() {
+  const db = new Database(":memory:");
   // Create tables before Better Auth tries to query them.
-  migrateAuth(db);
+  await migrateAuth(db);
   return betterAuth({
     secret: VALID_SECRET,
     baseURL: BASE_URL,
     basePath: "/auth",
-    database: drizzleAdapter(db, { provider: "sqlite", schema: authSchema }),
+    database: db,
     emailAndPassword: { enabled: true, requireEmailVerification: false },
   });
 }
@@ -54,10 +50,10 @@ async function authFetch(
 // ---------------------------------------------------------------------------
 
 describe("emailPassword — sign-up", () => {
-  let auth: ReturnType<typeof makeAuth>;
+  let auth: Awaited<ReturnType<typeof makeAuth>>;
 
-  beforeAll(() => {
-    auth = makeAuth();
+  beforeAll(async () => {
+    auth = await makeAuth();
   });
 
   it("POST /auth/sign-up/email — creates a new user (200)", async () => {
@@ -95,10 +91,10 @@ describe("emailPassword — sign-up", () => {
 // ---------------------------------------------------------------------------
 
 describe("emailPassword — sign-in", () => {
-  let auth: ReturnType<typeof makeAuth>;
+  let auth: Awaited<ReturnType<typeof makeAuth>>;
 
   beforeAll(async () => {
-    auth = makeAuth();
+    auth = await makeAuth();
     await authFetch(auth, "/auth/sign-up/email", {
       method: "POST",
       body: { email: "bob@example.com", password: "Password123!", name: "Bob" },
@@ -145,10 +141,10 @@ describe("emailPassword — sign-in", () => {
 // ---------------------------------------------------------------------------
 
 describe("emailPassword — session", () => {
-  let auth: ReturnType<typeof makeAuth>;
+  let auth: Awaited<ReturnType<typeof makeAuth>>;
 
-  beforeAll(() => {
-    auth = makeAuth();
+  beforeAll(async () => {
+    auth = await makeAuth();
   });
 
   it("GET /auth/get-session — unauthenticated returns 200", async () => {
@@ -162,11 +158,11 @@ describe("emailPassword — session", () => {
 // ---------------------------------------------------------------------------
 
 describe("emailPassword — sign-out", () => {
-  let auth: ReturnType<typeof makeAuth>;
+  let auth: Awaited<ReturnType<typeof makeAuth>>;
   let sessionToken: string;
 
   beforeAll(async () => {
-    auth = makeAuth();
+    auth = await makeAuth();
     await authFetch(auth, "/auth/sign-up/email", {
       method: "POST",
       body: { email: "carol@example.com", password: "Password123!", name: "Carol" },

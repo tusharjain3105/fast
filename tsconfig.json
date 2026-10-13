@@ -19,8 +19,7 @@
       "@fast/compiler": ["./packages/compiler/src/index.ts"],
       "@fast/cache": ["./packages/cache/src/index.ts"],
       "@fast/session": ["./packages/session/src/index.ts"],
-      "@fast/auth": ["./packages/auth/src/index.ts"],
-      "@fast/db": ["./packages/db/src/index.ts"]
+      "@fast/auth": ["./packages/auth/src/index.ts"]
     }
   },
   "include": [

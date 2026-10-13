@@ -15,7 +15,7 @@ interface SessionConfig {
   maxAge?: number;
   secure?: boolean;          // defaults to NODE_ENV === "production"
   sameSite?: "strict" | "lax" | "none";   // defaults to "lax"
-  db?: DbInstance;           // database adapter only
+  db?: Database | DbInstance; // database adapter only: bun:sqlite or createDb's handle
 }
 
 interface SessionInstance<TData> {
@@ -41,7 +41,10 @@ interface CreateAuthConfig {
   pages?: { login?: string; dashboard?: string };   // defaults /login and /dashboard
   user?: UserModelConfig;                            // extra fields on the user model
   telemetry?: boolean;                               // off unless explicitly true
+  db?: Database | DbInstance;                        // bun:sqlite or createDb's handle
 }
+
+function migrateAuth(db: Database | DbInstance, customFields?: Record<string, ColumnDef>): Promise<void>;
 
 interface AuthGuards {
   required: Guard;
@@ -91,18 +94,18 @@ Auth, the full path:
 
 ```ts
 // lib/auth.ts
+import { createDb } from "@fast/core/server";
 import { createAuth, emailPassword, google, magicLink } from "@fast/auth";
 
 export const auth = createAuth({
   providers: [emailPassword(), google(), magicLink()],
   session: { adapter: "cookie", secret: process.env.AUTH_SECRET! },
   pages: { login: "/login", dashboard: "/" },
+  db: createDb({ url: "auth.db" }),   // or a bun:sqlite Database
 });
 ```
 
-```bash
-fast db:migrate    # after migrateAuth() adds the auth tables
-```
+Storage is Better Auth's built-in `bun:sqlite` support, and so is the schema. The `user`, `session`, `account` and `verification` tables, plus a column per custom user field, are created by Better Auth's own migrator when the plugin mounts, and the first auth request waits for it. `migrateAuth(db)` runs the same migration by hand, for a script or a test.
 
 Guards protect navigation; handlers protect data:
 

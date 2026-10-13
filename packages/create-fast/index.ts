@@ -242,7 +242,7 @@ async function resolveConfirm(key: string, message: string, def: boolean): Promi
 const useTailwind = start === null ? await resolveStyling() : true;
 const useDb =
   start === null
-    ? await resolveConfirm("db", "Add a SQLite database (Drizzle-free, @fast/core)?", false)
+    ? await resolveConfirm("db", "Add a SQLite database (createDb from @fast/core)?", false)
     : false;
 const useAuth =
   start === null

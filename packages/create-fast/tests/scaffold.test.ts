@@ -40,7 +40,7 @@ const VERSION = (
 const FIXTURE_HOME = mkdtempSync(join(tmpdir(), "fast-home-fixture-"));
 function writeRelease(home: string, version: string): Record<string, string> {
   const tarballs = Object.fromEntries(
-    ["core", "cli", "compiler", "session", "auth", "cache", "db"].map((pkg) => [
+    ["core", "cli", "compiler", "session", "auth", "cache"].map((pkg) => [
       `@fast/${pkg}`,
       join(home, "releases", version, `fast-${pkg}-${version}.tgz`),
     ]),
@@ -696,7 +696,7 @@ describe("create-fast — outside the repo it installs from a local release", ()
     const tarballs = writeRelease(home, VERSION);
     await runScaffold(dir, "app", BASE, home);
     const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
-    for (const name of ["@fast/core", "@fast/session", "@fast/db"]) {
+    for (const name of ["@fast/core", "@fast/session", "@fast/cache"]) {
       expect(pkg.overrides[name]).toBe(`file:${tarballs[name]}`);
     }
   });
@@ -979,7 +979,7 @@ describe("create-fast - starters", () => {
     const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8"));
     expect(pkg.name).toBe("app");
     expect(pkg.dependencies["@fast/session"]).toMatch(/^file:.*fast-session-/);
-    expect(pkg.overrides["@fast/db"]).toMatch(/^file:.*fast-db-/);
+    expect(pkg.overrides["@fast/cache"]).toMatch(/^file:.*fast-cache-/);
     expect(pkg.scripts.upgrade).toBe("fast upgrade");
     const readme = readFileSync(join(app, "README.md"), "utf8");
     expect(readme.split("\n")[0]).toBe("# app");

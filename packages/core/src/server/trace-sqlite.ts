@@ -6,7 +6,7 @@
 // property lookup per call while tracing is off.
 //
 // The hook is read from a process-global symbol rather than imported, so
-// @fast/db can report through the same channel without depending on core.
+// a database layer outside core can report through the same channel without importing it.
 
 import type { Database, Statement } from "bun:sqlite";
 

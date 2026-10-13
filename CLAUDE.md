@@ -35,7 +35,6 @@ pulse-v1/
     cli/           @fast/cli: dev server, build, Studio, database commands
     compiler/      @fast/compiler: JSX transform on oxc-parser + MagicString
     auth/          @fast/auth: Better Auth behind Fast provider factories
-    db/            @fast/db: the supported Drizzle layer
     session/       @fast/session
     cache/         @fast/cache: memory and Redis adapters
     create-fast/   the `bun create fast` scaffolder

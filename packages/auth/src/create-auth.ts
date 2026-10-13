@@ -1,6 +1,5 @@
 import type { ColumnDef } from "@fast/core/server";
-import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink as betterMagicLink } from "better-auth/plugins/magic-link";
 import type { Elysia } from "elysia";
@@ -9,8 +8,7 @@ import { setActiveAuth } from "./active-auth";
 import { createAuthState } from "./auth-state";
 import { ConfigError } from "./errors";
 import { createGuards } from "./guards";
-import { migrateAuth } from "./migrate";
-import { buildAuthSchema } from "./schema";
+import { buildAdditionalFields, resolveAuthDatabase, runAuthMigrations } from "./migrate";
 import type {
   AuthInstance,
   AuthPages,
@@ -151,30 +149,11 @@ function extractCustomFieldDefs(config: CreateAuthConfig): Record<string, Column
   return defs;
 }
 
-/** Maps custom field defs to Better Auth's additionalFields config. */
-function buildAdditionalFields(
-  defs: Record<string, ColumnDef> | undefined,
-): Record<string, { type: "string" | "number"; required: boolean }> | undefined {
-  if (!defs) return undefined;
-  const fields: Record<string, { type: "string" | "number"; required: boolean }> = {};
-  for (const [name, def] of Object.entries(defs)) {
-    const type = def.type === "integer" || def.type === "real" ? "number" : "string";
-    fields[name] = { type, required: Boolean(def.notNull) };
-  }
-  return fields;
-}
-
 /**
- * Initialises a Better Auth instance from provider config.
- *
- * We defer initialisation to the first call so that `createAuth()` itself
- * remains synchronous and does not require a db connection at import time.
+ * Builds the Better Auth options from provider config. The same options drive
+ * both the instance and its migrations, so the tables match what it queries.
  */
-// Return type is inferred — annotating as ReturnType<typeof betterAuth> causes a
-// narrowing mismatch when the config object's literal shape is more specific than
-// the generic BetterAuthOptions constraint. Let TypeScript infer the concrete type.
-// oxlint-disable-next-line typescript/no-explicit-any -- Better Auth's inferred return type is complex
-function initBetterAuth(config: CreateAuthConfig): any {
+function buildBetterAuthOptions(config: CreateAuthConfig): BetterAuthOptions {
   const emailPasswordProvider = findEmailPasswordProvider(config.providers);
 
   const socialProviders = collectSocialProviders(config.providers);
@@ -182,7 +161,7 @@ function initBetterAuth(config: CreateAuthConfig): any {
   const customFieldDefs = extractCustomFieldDefs(config);
   const additionalFields = buildAdditionalFields(customFieldDefs);
 
-  return betterAuth({
+  return {
     // Off by default. Better Auth's telemetry is opt-out, and a framework must
     // not enrol its users' applications into a third party's collection on
     // their behalf without them choosing it. Callers who want it can set
@@ -192,10 +171,8 @@ function initBetterAuth(config: CreateAuthConfig): any {
     baseURL: Bun.env.BETTER_AUTH_URL ?? Bun.env.APP_URL ?? "http://localhost:3000",
     // Mount auth routes at /auth/* — matches Fast's route conventions.
     basePath: "/auth",
-    database: drizzleAdapter(config.db, {
-      provider: "sqlite",
-      schema: buildAuthSchema(customFieldDefs),
-    }),
+    // Better Auth's built-in bun:sqlite support. No db falls back to its in-memory store.
+    ...(config.db ? { database: resolveAuthDatabase(config.db) } : {}),
     // Custom user fields (config.user.fields) so Better Auth reads/writes them.
     ...(additionalFields ? { user: { additionalFields } } : {}),
     // Social/OAuth routes register only when at least one provider is configured.
@@ -229,7 +206,7 @@ function initBetterAuth(config: CreateAuthConfig): any {
           },
         }
       : undefined,
-  });
+  };
 }
 
 /**
@@ -266,13 +243,16 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   };
 
   // Lazily initialised on first plugin mount to avoid requiring a DB at import time.
+  let _options: BetterAuthOptions | null = null;
   let _betterAuth: ReturnType<typeof betterAuth> | null = null;
 
-  // oxlint-disable-next-line typescript/no-explicit-any -- Better Auth's inferred return type is complex
-  function getBetterAuth(): any {
-    if (!_betterAuth) {
-      _betterAuth = initBetterAuth(resolvedConfig);
-    }
+  function getOptions(): BetterAuthOptions {
+    _options ??= buildBetterAuthOptions(resolvedConfig);
+    return _options;
+  }
+
+  function getBetterAuth(): ReturnType<typeof betterAuth> {
+    _betterAuth ??= betterAuth(getOptions());
     return _betterAuth;
   }
 
@@ -284,12 +264,13 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   };
   const guards = createGuards(pages);
 
-  // Elysia plugin — runs migration then forwards all /auth/* requests to Better Auth.
+  // Elysia plugin: starts the migration, then forwards all /auth/* requests to Better Auth.
   function plugin(app: Elysia): Elysia {
-    // Auto-migrate auth tables on plugin mount when a db instance is provided.
-    if (resolvedConfig.db) {
-      migrateAuth(resolvedConfig.db, extractCustomFieldDefs(resolvedConfig));
-    }
+    // Better Auth's migrator is async, so mounting starts it and every auth
+    // request waits for it: the tables exist before the first one is answered.
+    const ready = resolvedConfig.db ? runAuthMigrations(getOptions()) : Promise.resolve();
+    // A failed migration surfaces on the requests that await it, not as an unhandled rejection.
+    ready.catch(() => {});
     const ba = getBetterAuth();
     // Disable Elysia's body parsing for auth routes so Better Auth receives
     // the original request with an unread body stream.
@@ -305,7 +286,11 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
       "/auth/*",
       // Clone the request so Elysia's internals don't drain the body stream
       // before Better Auth reads it.
-      ({ request }: { request: Request }) => ba.handler(request.clone()),
+      async ({ request }: { request: Request }) => {
+        const forwarded = request.clone();
+        await ready;
+        return ba.handler(forwarded);
+      },
       // oxlint-disable-next-line typescript/no-explicit-any -- Elysia v1.4 omits `type` from LocalHook types but runtime still handles it
       { type: "none" } as any,
     ) as unknown as Elysia;

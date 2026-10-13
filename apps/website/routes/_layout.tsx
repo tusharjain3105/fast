@@ -129,7 +129,7 @@ const SEARCH_ITEMS = [
     title: "Database",
     href: "/docs#database",
     section: "Topics",
-    keywords: "database sqlite drizzle",
+    keywords: "database sqlite createDb migrations",
   },
   {
     title: "Authentication",

@@ -1,19 +1,16 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
 
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
 
 import { createAuth } from "../src/create-auth";
 import { emailPassword, github, google } from "../src/providers";
-import { authSchema } from "../src/schema";
 
 const VALID_SECRET = "oauth-test-secret-long-enough-to-pass";
 const BASE_URL = "http://localhost:3000";
 
 function makeApp() {
-  const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
+  const db = new Database(":memory:");
   const auth = createAuth({
     providers: [
       emailPassword(),

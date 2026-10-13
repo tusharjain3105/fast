@@ -70,7 +70,6 @@ export const _isFastCLI = true;
 const pkgCliDir = resolve(import.meta.dir, "..");
 const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
-const pkgDbDir = resolve(pkgCliDir, "..", "db");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
 
 const { positionals, values: globalValues } = parseArgs({
@@ -238,13 +237,6 @@ const monorepoStubPlugin: import("bun").BunPlugin = {
     build.onResolve({ filter: /^@fast\/compiler(\/.*)?$/ }, (args) => {
       const subpath = args.path.replace(/^@fast\/compiler/, "");
       const target = join(pkgCompilerDir, "src", subpath || "index.ts");
-      // Never a directory: `@fast/core/server` has both server.ts and
-      // server/ beside it, and returning the directory is EISDIR at build time.
-      return { path: resolveSourceFile(target) };
-    });
-    build.onResolve({ filter: /^@fast\/db(\/.*)?$/ }, (args) => {
-      const subpath = args.path.replace(/^@fast\/db/, "");
-      const target = join(pkgDbDir, "src", subpath || "index.ts");
       // Never a directory: `@fast/core/server` has both server.ts and
       // server/ beside it, and returning the directory is EISDIR at build time.
       return { path: resolveSourceFile(target) };
@@ -1962,7 +1954,6 @@ ${ERROR_OVERLAY_SCRIPT}`
           // Correctly map monorepo source directories to their server-side aliases
           const monorepoMappings = [
             { dir: join(pkgCoreDir, "src"), alias: "/@fast/core" },
-            { dir: join(pkgDbDir, "src"), alias: "/@fast/db" },
             { dir: join(pkgAuthDir, "src"), alias: "/@fast/auth" },
             { dir: join(pkgCompilerDir, "src"), alias: "/@fast/compiler" },
           ];
@@ -4117,7 +4108,7 @@ console.log("[binary] argv spoofed");
     break;
   }
   // -----------------------------------------------------------------------
-  // fast db:push / db:migrate / db:rollback / db:seed / db:studio
+  // fast db:push / db:migrate / db:rollback / db:seed
   // -----------------------------------------------------------------------
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
@@ -4199,37 +4190,13 @@ console.log("[binary] argv spoofed");
     break;
   }
 
-  case "db:studio": {
-    const { parseArgs: parseStudioArgs } = await import("node:util");
-    const { dbStudio, CLIError } = await import("./db");
-    const { values: studioValues } = parseStudioArgs({
-      args: Bun.argv.slice(3),
-      options: { port: { type: "string", default: "4983" } },
-      strict: false,
-    });
-    try {
-      await dbStudio({
-        projectRoot: process.cwd(),
-        port: parseInt((studioValues.port as string) ?? "4983", 10),
-      });
-    } catch (err) {
-      if (err instanceof CLIError) {
-        console.log(kleur.red(`Error: ${err.message}`));
-        process.exit(err.exitCode);
-      }
-      throw err;
-    }
-    break;
-  }
-
   case "db":
     console.log(kleur.magenta("\n🗄 Fast Database CLI\n"));
     console.log("Commands:");
     console.log("  db:push      Apply schema changes directly (dev only)");
     console.log("  db:migrate   Generate and apply pending migrations");
     console.log("  db:rollback  Revert the most recent migration");
-    console.log("  db:seed      Run db/seed.ts (--reset to clear first)");
-    console.log("  db:studio    Launch DB Studio UI (--port to set port)\n");
+    console.log("  db:seed      Run db/seed.ts (--reset to clear first)\n");
     break;
   case "studio": {
     // Studio is served by the dev server at /__studio; this just points there.
