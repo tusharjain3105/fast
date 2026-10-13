@@ -1,0 +1,204 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+
+import { h } from "../../src/dom/h";
+import { Fast, type FastServerContext, serverStorage } from "../../src/server/context";
+import { createCookieAPIFromHeader } from "../../src/server/cookie";
+import { renderToString } from "../../src/ssr/render";
+import { trackRequestReads } from "../../src/ssr/request-reads";
+
+function request(): Request {
+  return new Request("http://x/page?q=1", {
+    headers: { cookie: "sid=abc", authorization: "Bearer t", "accept-language": "en" },
+  });
+}
+
+function context(req: Request): FastServerContext {
+  return {
+    cookies: createCookieAPIFromHeader("sid=abc"),
+    headers: Object.fromEntries(req.headers),
+    styles: new Set<string>(),
+    session: { id: "s1" },
+    user: { name: "ada" },
+    locale: "en",
+    request: req,
+    routeUrl: { href: "/page", pattern: "/page" },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Review fix 1: request reads during a cache fill
+// ---------------------------------------------------------------------------
+describe("trackRequestReads() — the request", () => {
+  it("records nothing for the URL and the method", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    expect(tracked.request.url).toBe("http://x/page?q=1");
+    expect(tracked.request.method).toBe("GET");
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("records a Cookie or Authorization header read, with the value still returned", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    expect(tracked.request.headers.get("Cookie")).toBe("sid=abc");
+    expect(tracked.request.headers.has("authorization")).toBe(true);
+    expect(tracked.reads()).toEqual(['header "cookie"', 'header "authorization"']);
+  });
+
+  it("a clone is tracked too", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    expect(tracked.request.clone().headers.get("cookie")).toBe("sid=abc");
+    expect(tracked.reads()).toEqual(['header "cookie"']);
+  });
+
+  it("records any other header read, and iterating the headers", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    tracked.request.headers.get("accept-language");
+    [...tracked.request.headers];
+    expect(tracked.reads()).toEqual(['header "accept-language"', "headers"]);
+  });
+});
+
+describe("trackRequestReads() — the server context", () => {
+  it("records cookies, headers, the session and the user", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const ctx = tracked.context as FastServerContext;
+    expect(ctx.cookies.get("sid")).toBe("abc");
+    expect(ctx.headers.authorization).toBe("Bearer t");
+    expect(ctx.session).toEqual({ id: "s1" });
+    expect(ctx.user).toEqual({ name: "ada" });
+    expect(tracked.reads()).toEqual(['cookie "sid"', 'header "authorization"', "session", "user"]);
+  });
+
+  it("records nothing for the route url and the styles", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const ctx = tracked.context as FastServerContext;
+    expect(ctx.routeUrl?.href).toBe("/page?q=1");
+    expect(ctx.styles.size).toBe(0);
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("the context's request is tracked too", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    (tracked.context as FastServerContext).request.headers.get("cookie");
+    expect(tracked.reads()).toEqual(['header "cookie"']);
+  });
+
+  it("records any other key, such as a locale or a field a middleware set", () => {
+    const req = request();
+    const real = Object.assign(context(req), { tenant: "acme" });
+    real.locale = "fr";
+    const tracked = trackRequestReads(req, real);
+    const ctx = tracked.context as FastServerContext & { tenant: string };
+    expect(ctx.locale).toBe("fr");
+    expect(ctx.tenant).toBe("acme");
+    expect(tracked.reads()).toEqual(["locale", "tenant"]);
+  });
+
+  it("a write passes through to the real context", () => {
+    const req = request();
+    const real = context(req);
+    const tracked = trackRequestReads(req, real);
+    (tracked.context as FastServerContext).locale = "fr";
+    expect(real.locale).toBe("fr");
+  });
+
+  it("the context's request is the fill's request, and its url and routeUrl follow it", () => {
+    const req = request();
+    const fillRequest = new Request("http://x/page", req);
+    const real = Object.assign(context(req), { url: new URL(req.url) });
+    real.routeUrl = { href: "/page?q=1", pattern: "/page" };
+    const tracked = trackRequestReads(fillRequest, real);
+    const ctx = tracked.context as FastServerContext & { url: URL };
+    expect(ctx.request.url).toBe("http://x/page");
+    expect(ctx.url.search).toBe("");
+    expect(ctx.routeUrl).toEqual({ href: "/page", pattern: "/page" });
+    expect(tracked.reads()).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fix C: platform APIs handed the tracked request
+// ---------------------------------------------------------------------------
+describe("trackRequestReads() — fetch, Request and Headers", () => {
+  let server: ReturnType<typeof Bun.serve>;
+  let base: string;
+
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,
+      fetch: (req) => new Response(req.headers.get("cookie") ?? "none"),
+    });
+    base = `http://localhost:${server.port}/`;
+  });
+
+  afterAll(() => {
+    server.stop(true);
+  });
+
+  function trackedFor(): ReturnType<typeof trackRequestReads> {
+    return trackRequestReads(new Request(base, { headers: { cookie: "sid=abc" } }), undefined);
+  }
+
+  it("fetch(request) sends the real headers and records the read", async () => {
+    const tracked = trackedFor();
+    expect(await (await fetch(tracked.request)).text()).toBe("sid=abc");
+    expect(tracked.reads().length).toBeGreaterThan(0);
+  });
+
+  it("new Request(request) copies the real headers and records the read", () => {
+    const tracked = trackedFor();
+    expect(new Request(tracked.request).headers.get("cookie")).toBe("sid=abc");
+    expect(tracked.reads().length).toBeGreaterThan(0);
+  });
+
+  it("fetch(url, { headers: request.headers }) sends them and records the read", async () => {
+    const tracked = trackedFor();
+    const reply = await fetch(base, { headers: tracked.request.headers });
+    expect(await reply.text()).toBe("sid=abc");
+    expect(tracked.reads().length).toBeGreaterThan(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fix F: a render inside the tracked context
+// ---------------------------------------------------------------------------
+describe("trackRequestReads() — a render inside the fill", () => {
+  it("a render that reads nothing records nothing", async () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    await serverStorage.run(tracked.context as FastServerContext, () =>
+      renderToString(() => h("p", null, "plain") as Node),
+    );
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("a component that reads the session or a cookie is recorded", async () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const html = await serverStorage.run(tracked.context as FastServerContext, () =>
+      renderToString(() => {
+        const who = (Fast.server?.session as { id: string } | null)?.id ?? "none";
+        const sid = Fast.server?.cookies.get("sid") ?? "none";
+        return h("p", null, `${who} ${sid}`) as Node;
+      }),
+    );
+    expect(html).toContain("s1 abc");
+    expect(tracked.reads()).toEqual(["session", 'cookie "sid"']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fix G: reads after the fill has finished
+// ---------------------------------------------------------------------------
+describe("trackRequestReads() — seal", () => {
+  it("a read after seal() is reported and not added to the fill's reads", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    const late: string[] = [];
+    tracked.seal((what) => late.push(what));
+    tracked.request.headers.get("cookie");
+    expect(late).toEqual(['header "cookie"']);
+    expect(tracked.reads()).toEqual([]);
+  });
+});

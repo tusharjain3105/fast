@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { _resetBootState } from "../../src/reactivity/env";
 import {
   _resetBootLoaderData,
+  normalizeLoaderHref,
   LOADER_STATE_KEY,
   pageProps,
   takeBootLoaderData,
@@ -67,5 +68,65 @@ describe("takeBootLoaderData() - the server's data, once", () => {
 
   it("ignores data rendered for another href", () => {
     expect(takeBootLoaderData("/items/2")).toEqual({ found: false });
+  });
+});
+
+// PRD-105: a cached page's data was rendered for the cache key's form of the URL.
+describe("takeBootLoaderData() - normalized hrefs", () => {
+  function bootWith(href: string): void {
+    const script = document.createElement("script");
+    script.id = "fast-state";
+    script.type = "application/json";
+    script.textContent = JSON.stringify({ [LOADER_STATE_KEY]: { href, data: { n: 1 } } });
+    document.body.appendChild(script);
+    _resetBootState();
+    _resetBootLoaderData();
+  }
+
+  afterEach(() => {
+    document.getElementById("fast-state")?.remove();
+    _resetBootState();
+    _resetBootLoaderData();
+  });
+
+  it("adopts the data when the browser's query is in another order", () => {
+    bootWith("/search?a=1&b=2");
+    expect(takeBootLoaderData("/search?b=2&a=1")).toEqual({ found: true, data: { n: 1 } });
+  });
+
+  it("adopts the data for an empty query or a hash", () => {
+    bootWith("/search");
+    expect(takeBootLoaderData("/search?#top")).toEqual({ found: true, data: { n: 1 } });
+  });
+
+  it("a static page's data, recorded for the path alone, is adopted whatever the query", () => {
+    const script = document.createElement("script");
+    script.id = "fast-state";
+    script.type = "application/json";
+    script.textContent = JSON.stringify({
+      [LOADER_STATE_KEY]: { href: "/plain", data: { n: 1 }, pathOnly: true },
+    });
+    document.body.appendChild(script);
+    _resetBootState();
+    _resetBootLoaderData();
+    expect(takeBootLoaderData("/plain?ref=x")).toEqual({ found: true, data: { n: 1 } });
+  });
+
+  it("does not adopt data rendered for a different query", () => {
+    bootWith("/search?a=1");
+    expect(takeBootLoaderData("/search?a=2")).toEqual({ found: false });
+  });
+});
+
+describe("normalizeLoaderHref() - the cache key's form of a URL", () => {
+  it("sorts parameters by name and drops an empty query and the hash", () => {
+    expect(normalizeLoaderHref("/s?b=2&a=1")).toBe("/s?a=1&b=2");
+    expect(normalizeLoaderHref("/s?")).toBe("/s");
+    expect(normalizeLoaderHref("/s?a=1#x")).toBe("/s?a=1");
+  });
+
+  it("keeps the order of a repeated key's values, which can carry meaning", () => {
+    expect(normalizeLoaderHref("/s?t=x&b=1&t=y")).toBe("/s?b=1&t=x&t=y");
+    expect(normalizeLoaderHref("/s?t=y&t=x")).not.toBe(normalizeLoaderHref("/s?t=x&t=y"));
   });
 });

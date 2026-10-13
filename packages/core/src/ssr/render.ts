@@ -111,6 +111,28 @@ let _renderDepth = 0;
 let _prevIsSSRBeforeRender = false;
 let _prevStringModeBeforeRender = false;
 
+/**
+ * Defines `key` on `context` as `explicit` when given, otherwise read from
+ * `inherited()` on each access. An assignment replaces it for the render.
+ */
+function inheritLazily<K extends "session" | "user" | "locale">(
+  context: FastServerContext,
+  key: K,
+  explicit: FastServerContext[K] | null | undefined,
+  inherited: () => FastServerContext[K],
+): void {
+  let own: { value: FastServerContext[K] } | null =
+    explicit === undefined || explicit === null ? null : { value: explicit };
+  Object.defineProperty(context, key, {
+    enumerable: true,
+    configurable: true,
+    get: (): FastServerContext[K] => (own === null ? inherited() : own.value),
+    set: (value: FastServerContext[K]): void => {
+      own = { value };
+    },
+  });
+}
+
 export async function renderToString(
   factory: () => Node | Promise<Node>,
   ctx?: RenderOptions,
@@ -132,19 +154,21 @@ export async function renderToString(
   // scope holds, so a session a middleware assigned is the session the page
   // reads. Explicit options still win, for callers that render in isolation.
   const ambient = serverStorage.getStore();
-  const context: FastServerContext = {
+  const context = {
     cookies:
       ctx?.cookies === undefined && ambient !== undefined
         ? ambient.cookies
         : normalizeCookies(ctx?.cookies),
     headers: ctx?.headers ?? ambient?.headers ?? {},
     styles: ctx?.styles ?? new Set<string>(),
-    session: ctx?.session ?? ambient?.session ?? null,
-    user: ctx?.user ?? ambient?.user ?? null,
-    locale: ctx?.locale ?? ambient?.locale ?? "en",
     request: ctx?.request ?? ambient?.request ?? new Request("http://localhost/"),
     routeUrl: ambient?.routeUrl,
-  };
+  } as FastServerContext;
+  // Read from the scope only when the page reads them: a cache fill records
+  // reads, and copying these up front would count as reading them.
+  inheritLazily(context, "session", ctx?.session, () => ambient?.session ?? null);
+  inheritLazily(context, "user", ctx?.user, () => ambient?.user ?? null);
+  inheritLazily(context, "locale", ctx?.locale, () => ambient?.locale ?? "en");
 
   // Keep the backward-compat let binding in sync for sequential callers.
   server = context;

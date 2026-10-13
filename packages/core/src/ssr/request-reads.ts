@@ -1,0 +1,147 @@
+// Records what a cache fill reads from the request (PRD-105).
+//
+// A static, ISR or PPR page is filled once and served to everyone, so a fill
+// that read a cookie, a header or the session would hand one visitor's data to
+// the next. The fill runs against these wrappers instead of the real request and
+// context; any read lands in `reads()` and the result is not cached.
+
+import type { FastServerContext } from "../server/context";
+
+export interface TrackedRequest {
+  /** The fill's request: its headers, body and clones are tracked. */
+  request: Request;
+  /** The server context the fill runs in, or undefined outside a request scope. */
+  context: FastServerContext | undefined;
+  reads(): readonly string[];
+  /** Ends the fill: a later read goes to `onLateRead` instead of `reads()`. */
+  seal(onLateRead: (what: string) => void): void;
+}
+
+const NAMED_HEADER_READS = new Set<PropertyKey>(["get", "has"]);
+const HEADER_WRITES = new Set<PropertyKey>(["set", "append", "delete"]);
+const BODY_READS = new Set<PropertyKey>([
+  "text",
+  "json",
+  "formData",
+  "arrayBuffer",
+  "blob",
+  "bytes",
+]);
+// Context keys that cannot carry per-user data: the render's stylesheet set.
+// `routeUrl`, `url` and `request` are answered from the fill's own request.
+const SAFE_CONTEXT_KEYS = new Set<PropertyKey>(["styles"]);
+
+/**
+ * Wraps `request` (the fill's request: for a static page, one without its query)
+ * and `context` so every read of per-request data is recorded. A context key
+ * counts as a read unless it is on the safe list, so a field a middleware added
+ * is covered without being named here.
+ */
+export function trackRequestReads(
+  request: Request,
+  context: FastServerContext | undefined,
+): TrackedRequest {
+  const reads: string[] = [];
+  let onLate: ((what: string) => void) | null = null;
+
+  function record(what: string): void {
+    if (onLate === null) reads.push(what);
+    else onLate(what);
+  }
+
+  function trackHeaders(headers: Headers): Headers {
+    return new Proxy(headers, {
+      get(target, key) {
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        const method = value as (...args: unknown[]) => unknown;
+        if (NAMED_HEADER_READS.has(key)) {
+          return (name: string) => {
+            record(`header "${String(name).toLowerCase()}"`);
+            return method.call(target, name);
+          };
+        }
+        if (HEADER_WRITES.has(key)) return method.bind(target);
+        // Iteration, entries(), forEach(): what fetch() and new Request() use to copy them.
+        return (...args: unknown[]) => {
+          record("headers");
+          return method.apply(target, args);
+        };
+      },
+    });
+  }
+
+  function trackRequest(real: Request): Request {
+    const headers = trackHeaders(real.headers);
+    return new Proxy(real, {
+      get(target, key) {
+        if (key === "headers") return headers;
+        if (key === "clone") return () => trackRequest(target.clone());
+        const value: unknown = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        const method = value as (...args: unknown[]) => unknown;
+        if (BODY_READS.has(key)) {
+          return (...args: unknown[]) => {
+            record("body");
+            return method.apply(target, args);
+          };
+        }
+        return method.bind(target);
+      },
+    });
+  }
+
+  const trackedRequest = trackRequest(request);
+
+  function trackContext(real: FastServerContext): FastServerContext {
+    const cookies: FastServerContext["cookies"] = {
+      get(name) {
+        record(`cookie "${name}"`);
+        return real.cookies.get(name);
+      },
+      set: (name, value, options) => real.cookies.set(name, value, options),
+      delete: (name) => real.cookies.delete(name),
+    };
+    const headers = new Proxy(real.headers, {
+      get(target, key) {
+        if (typeof key === "string") record(`header "${key.toLowerCase()}"`);
+        return Reflect.get(target, key);
+      },
+      ownKeys(target) {
+        record("headers");
+        return Reflect.ownKeys(target);
+      },
+    });
+    const fillUrl = new URL(request.url);
+    return new Proxy(real, {
+      get(target, key) {
+        if (key === "cookies") return cookies;
+        if (key === "headers") return headers;
+        if (key === "request") return trackedRequest;
+        if (key === "url") return new URL(fillUrl);
+        if (key === "routeUrl") {
+          const routeUrl = target.routeUrl;
+          if (routeUrl === undefined) return undefined;
+          return { href: fillUrl.pathname + fillUrl.search, pattern: routeUrl.pattern };
+        }
+        // Symbols and `then` are the language probing the object, not data being read.
+        if (typeof key !== "symbol" && key !== "then" && !SAFE_CONTEXT_KEYS.has(key)) {
+          record(key);
+        }
+        return Reflect.get(target, key);
+      },
+      set(target, key, value) {
+        return Reflect.set(target, key, value);
+      },
+    });
+  }
+
+  return {
+    request: trackedRequest,
+    context: context === undefined ? undefined : trackContext(context),
+    reads: () => reads,
+    seal(onLateRead) {
+      onLate = onLateRead;
+    },
+  };
+}

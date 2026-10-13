@@ -670,8 +670,18 @@ export default function Page() {
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
     const { createRouteIndex } = await import("../../core/src/router/scanner");
-    const { renderForMode } = await import("./render-modes");
-    const { _clearISRCache } = await import("../../core/src/ssr/isr");
+    const { privateIfCookie, readCacheConfig, renderForMode, STATIC_CACHE_CONTROL } =
+      await import("./render-modes");
+    const {
+      _cachedISRData,
+      _clearISRCache,
+      DEFAULT_CACHE_MAX_ENTRIES,
+      pageCacheKey,
+      setISRCacheLimit,
+    } = await import("../../core/src/ssr/isr");
+    const { createLruCache } = await import("../../core/src/ssr/lru");
+    const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
+    const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
     const { staticFilePath, IMMUTABLE_CACHE_CONTROL } = await import("./build");
 
@@ -687,6 +697,13 @@ export default function Page() {
     let routesDirInfo: import("./routes-dir").RoutesDir;
     try {
       routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    let cacheConfig: import("./render-modes").CacheConfig;
+    try {
+      cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -1265,9 +1282,53 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     const studioHandler = createStudioHandler(studioContext);
 
-    // Cache for static-mode pages. Keyed by route pathname.
-    // Cleared on every HMR event so edits always produce fresh HTML.
-    const _staticCache = new Map<string, string>();
+    // Static pages keyed by pathname, PPR shells by path plus sorted query, each
+    // under its own bound. Cleared on every HMR event so edits always produce
+    // fresh HTML.
+    const pageCaches = {
+      pages: createLruCache<import("./render-modes").CachedPage>(cacheConfig.maxEntries),
+      shells: createLruCache<import("./render-modes").CachedPage>(cacheConfig.maxEntries),
+    };
+    setISRCacheLimit(cacheConfig.maxEntries);
+
+    /** A cached page's loader data, for a client navigation's data request. */
+    function cachedLoaderData(
+      mode: string,
+      cacheKey: string,
+      revalidate: number,
+    ): { found: true; data: unknown } | { found: false } {
+      if (mode === "isr") return _cachedISRData(cacheKey, revalidate);
+      const cache =
+        mode === "static" ? pageCaches.pages : mode === "ppr" ? pageCaches.shells : null;
+      const entry = cache?.get(cacheKey);
+      return entry === undefined ? { found: false } : { found: true, data: entry.data };
+    }
+
+    const warnedRequestReads = new Set<string>();
+    /** Once per page: a cache fill read the request, so it was not cached. */
+    function warnRequestRead(
+      file: string,
+      mode: string,
+      reads: readonly string[],
+      phase: import("./render-modes").RequestReadPhase | "late",
+    ): void {
+      if (phase !== "regeneration" && !isDev) return;
+      const id = `${file}:${phase}`;
+      if (warnedRequestReads.has(id)) return;
+      warnedRequestReads.add(id);
+      const outcome =
+        phase === "fill"
+          ? "while filling the cache, so it is not cached (X-Fast-Cache: BYPASS)"
+          : phase === "regeneration"
+            ? "in a background regeneration, so the entry was dropped and the next request fills it again"
+            : "after its cache fill had finished, so the cached copy may not reflect it";
+      console.warn(
+        kleur.yellow(
+          `[cache] ${file} has renderMode "${mode}" and read ${reads.join(", ")} ${outcome}. ` +
+            `Use renderMode "ssr", or move per-user parts into <Dynamic>.`,
+        ),
+      );
+    }
     const npmCache = new Map<string, string>();
     // Which module imports which, recorded as modules are served, so a change to
     // a shared helper can name the components that render through it.
@@ -1851,14 +1912,23 @@ ${ERROR_OVERLAY_SCRIPT}`
           // .fast/dist/static/about/index.html when that route was pre-rendered.
           const staticDir = pathResolve(projectPath, ".fast", "dist", "static");
           const staticHtml = staticFilePath(url.pathname, staticDir);
-          if (staticHtml) {
+          // A client navigation's data or partial request is answered by the route, not the file.
+          if (staticHtml && !req.headers.has("x-fast-loader") && !req.headers.has("x-fast-nav")) {
             const htmlFile = Bun.file(staticHtml);
             if (await htmlFile.exists()) {
               // A pre-rendered page is still a page, so its chain still runs.
-              return withMiddleware(
+              const staticResponse = await withMiddleware(
                 req,
-                async () => new Response(htmlFile, { headers: { "Content-Type": "text/html" } }),
+                async () =>
+                  new Response(htmlFile, {
+                    headers: {
+                      "Content-Type": "text/html",
+                      "Cache-Control": STATIC_CACHE_CONTROL,
+                      "X-Fast-Cache": "HIT",
+                    },
+                  }),
               );
+              return privateIfCookie(staticResponse);
             }
           }
         }
@@ -2143,7 +2213,7 @@ export default undefined;
         const route = match?.route as LoadableRoute | undefined;
 
         if (route) {
-          return withMiddleware(req, () =>
+          const pageResponse = await withMiddleware(req, () =>
             runWithServerUrl(req, route.path, async (): Promise<Response> => {
               const tTotalStart = performance.now();
               try {
@@ -2198,19 +2268,37 @@ export default undefined;
                   },
                 });
                 const patchDelay = metaModule.pprPatchDelay || 0;
-                const revalidate = metaModule.revalidate || 60;
+                // Not `||`: revalidate = 0 means render on every request.
+                const revalidate =
+                  typeof metaModule.revalidate === "number" ? metaModule.revalidate : 60;
+
+                const isStaticPage = pageRenderMode === "static";
+                const isCachedPage =
+                  isStaticPage || pageRenderMode === "isr" || pageRenderMode === "ppr";
+                // Static: one page per path. ISR and PPR: the path plus sorted query.
+                const cacheKey =
+                  pageRenderMode === "isr" || pageRenderMode === "ppr"
+                    ? pageCacheKey(url)
+                    : url.pathname;
+                // The href the loader data is recorded under, matching what was cached.
+                const loaderHref = isCachedPage ? cacheKey : url.pathname + url.search;
 
                 const routeParams = (match?.params ?? {}) as RouteParams;
+                // A static page ignores the query string, so its loader never sees one.
                 const loaderArgs = {
-                  url,
+                  url: isStaticPage ? new URL(url.pathname, url.origin) : url,
                   params: routeParams,
-                  query: Object.fromEntries(url.searchParams),
+                  query: isStaticPage ? {} : Object.fromEntries(url.searchParams),
                   request: req,
                   locals: {},
                 };
 
                 // A client navigation to a route with a loader asks for its data alone.
                 if (req.headers.get("x-fast-loader") === "1") {
+                  const cached = isCachedPage
+                    ? cachedLoaderData(pageRenderMode, cacheKey, revalidate)
+                    : { found: false as const };
+                  if (cached.found) return loaderReply({ kind: "data", data: cached.data });
                   return loaderReply(await runLoader(metaModule, loaderArgs, route.path));
                 }
 
@@ -2299,19 +2387,52 @@ export default undefined;
                 // queries, then embedded in the page's hydration state below.
                 const hydrationState: Record<string, unknown> = {};
 
-                const pageLoad = await runLoader(metaModule, loaderArgs, route.path);
-                // A loader may answer for the page: a redirect, a 404.
-                if (pageLoad.kind === "response") return pageLoad.response;
-                if (pageLoad.kind === "error") return httpErrorPage(pageLoad.error);
-                const pageData = pageLoad.kind === "data" ? pageLoad.data : undefined;
-                if (pageLoad.kind === "data") {
-                  hydrationState[LOADER_STATE_KEY] = {
-                    href: url.pathname + url.search,
-                    data: pageData,
+                // A cache fill is served to every later visitor, so what its loader
+                // and render read from the request is recorded and makes the result
+                // uncacheable. A static page's fill sees the request without its query.
+                const trackFill = (): import("./render-modes").FillTracker => {
+                  const fillRequest = isStaticPage ? new Request(loaderArgs.url, req) : req;
+                  const tracked = trackRequestReads(fillRequest, serverStorage.getStore());
+                  const scope = tracked.context;
+                  return {
+                    request: tracked.request,
+                    run: (fn) => (scope === undefined ? fn() : serverStorage.run(scope, fn)),
+                    reads: tracked.reads,
+                    seal: () =>
+                      tracked.seal((what) =>
+                        warnRequestRead(pageFile, pageRenderMode, [what], "late"),
+                      ),
                   };
-                }
+                };
 
-                const renderFactory = async () => {
+                // Runs only when the page actually renders: a cached page's HTML
+                // already carries the loader data in its hydration state.
+                const loadPage = async (
+                  fillRequest?: Request,
+                ): Promise<import("./render-modes").PageLoad> => {
+                  const pageLoad = await runLoader(
+                    metaModule,
+                    fillRequest === undefined
+                      ? loaderArgs
+                      : { ...loaderArgs, request: fillRequest },
+                    route.path,
+                  );
+                  // A loader may answer for the page: a redirect, a 404.
+                  if (pageLoad.kind === "response") {
+                    return { kind: "answer", response: pageLoad.response };
+                  }
+                  if (pageLoad.kind === "error") {
+                    return { kind: "answer", response: httpErrorPage(pageLoad.error) };
+                  }
+                  if (pageLoad.kind === "data") {
+                    hydrationState[LOADER_STATE_KEY] = isStaticPage
+                      ? { href: loaderHref, data: pageLoad.data, pathOnly: true }
+                      : { href: loaderHref, data: pageLoad.data };
+                  }
+                  return { kind: "data", data: pageLoad.data };
+                };
+
+                const renderFactory = async (pageData: unknown) => {
                   const tCompStart = performance.now();
                   const module = await span(pageFile, "compile", async () =>
                     route.load
@@ -2382,22 +2503,30 @@ export default undefined;
 
                 const collectedStyles = new Set<string>();
                 const tSsrStart = performance.now();
-                const { content: ssrContent } = await span(
+                const rendered = await span(
                   pageRenderMode,
                   "render",
                   () =>
                     renderForMode(
                       renderFactory,
                       pageRenderMode as import("./render-modes").DevRenderMode,
-                      _staticCache,
-                      url.pathname,
-                      collectedStyles,
-                      patchDelay,
-                      revalidate,
-                      hydrationState,
+                      {
+                        caches: pageCaches,
+                        cacheKey,
+                        styles: collectedStyles,
+                        patchDelay,
+                        revalidate,
+                        hydrationState,
+                        load: loadPage,
+                        track: isCachedPage ? trackFill : undefined,
+                        onRequestRead: (reads, phase) =>
+                          warnRequestRead(pageFile, pageRenderMode, reads, phase),
+                      },
                     ),
                   { renderMode: pageRenderMode },
                 );
+                if (rendered.answer !== undefined) return rendered.answer;
+                const ssrContent = rendered.content;
                 const tSsr = performance.now() - tSsrStart - tCompile;
 
                 // Generate client-side route registration code.
@@ -2614,7 +2743,7 @@ ${prodCssLinks}    <style>
                 });
 
                 return new Response(html, {
-                  headers: { "Content-Type": "text/html" },
+                  headers: { ...rendered.headers, "Content-Type": "text/html" },
                 });
               } catch (err) {
                 console.error(err);
@@ -2631,6 +2760,8 @@ ${prodCssLinks}    <style>
               }
             }),
           );
+          // After the chain: a middleware may have set a cookie on a cacheable page.
+          return privateIfCookie(pageResponse);
         }
 
         // Paths no route claims still run their chain: a middleware adding
@@ -2861,8 +2992,10 @@ ${prodCssLinks}    <style>
               // Reported here and again by the request that meets the broken table.
               console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
             }
-            _staticCache.clear();
+            pageCaches.pages.clear();
+            pageCaches.shells.clear();
             _clearISRCache();
+            warnedRequestReads.clear();
             // A middleware may have been added, edited, broken or fixed.
             void reloadMiddleware();
           }
@@ -2906,6 +3039,8 @@ ${prodCssLinks}    <style>
       process.exit(1);
     }
     const outDir = pathResolve(projectPath, ".fast", "dist");
+    // Static paths whose loader threw or answered, reported once more at the end.
+    const skippedStaticPaths: string[] = [];
 
     // The static pre-render imports route modules into this process, and must
     // render them the way `fast start` and `fast dev` do (PRD-104).
@@ -3246,6 +3381,7 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         page: (params: Record<string, string | string[]>) => any;
         // oxlint-disable-next-line typescript/no-explicit-any -- optional params() enumerator
         params?: () => any;
+        loader?: unknown;
       }> = [];
       for (const r of routes) {
         try {
@@ -3258,6 +3394,7 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
             render: "static",
             page: mod.default,
             params: mod.params,
+            loader: mod.loader,
           });
         } catch (err) {
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
@@ -3267,6 +3404,7 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         const staticResults = await prerenderStaticRoutes(staticRoutes, {
           outputDir: pathResolve(outDir, "static"),
           manifest: assetManifest,
+          onSkip: (path) => skippedStaticPaths.push(path),
         });
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
@@ -3393,6 +3531,14 @@ console.log("[binary] argv spoofed");
       }
     }
 
+    if (skippedStaticPaths.length > 0) {
+      console.warn(
+        kleur.yellow(
+          `⚠ ${skippedStaticPaths.length} static path(s) not pre-rendered, answered live by the server: ` +
+            skippedStaticPaths.join(", "),
+        ),
+      );
+    }
     break;
   }
   // -----------------------------------------------------------------------
