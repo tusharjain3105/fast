@@ -52,6 +52,7 @@ With `{ ssr: true }`, `transform` also compiles the module for the server: each 
 | Key | Default | What it does |
 |---|---|---|
 | `routesDir` | `"routes"` | Where routes live; see [routing](../routing/introduction.mdx) |
+| `routes.warnUnknownExports` | `true` | Warn when a route file exports a near miss of a route export, such as `renderMod`; see [route exports](../routing/export-based-routing.mdx#route-exports) |
 | `ssr.templates` | `true` | Compile server modules' markup to string templates. `false` renders every element through the JSX runtime |
 
 `FAST_SSR_TEMPLATES` overrides `ssr.templates` in either direction: `0` or `false` turns it off, `1` or `true` turns it on. Any other value is ignored with a warning.

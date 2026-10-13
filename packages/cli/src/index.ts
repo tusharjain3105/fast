@@ -826,6 +826,13 @@ export default function Page() {
     const { writeRouteMap } = await import("./route-map");
     const { noteLegacyAliases } = await import("./route-table");
     const aliasHintsSeen = new Set<string>();
+    const { createUnknownExportNotifier } = await import("./route-export-warnings");
+    const noteRouteExports = createUnknownExportNotifier(
+      fastConfig,
+      routesDir,
+      routesName,
+      (line) => console.log(kleur.yellow(line)),
+    );
     // Dev parses the routes directory once and then re-reads one changed file at a time. A
     // conflict or a parse error at boot stops the server naming the files.
     const routeIndex = isDev ? createRouteIndex(routesDir, routesName) : null;
@@ -844,6 +851,7 @@ export default function Page() {
         (line) => console.log(kleur.yellow(line)),
         routesName,
       );
+      noteRouteExports(routeIndex);
     }
     let devGeneration = 0;
 
@@ -3556,6 +3564,7 @@ export default undefined;
                 (line) => console.log(kleur.yellow(line)),
                 routesName,
               );
+              noteRouteExports(routeIndex);
             }
             try {
               routes = pageRoutesFrom(routeIndex?.entries() ?? []);
@@ -3628,7 +3637,12 @@ export default undefined;
     const scannedRoutes = await scanRoutes(routesDir, routesName);
     const { createRouteIndex } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
-    writeRouteMap(projectPath, createRouteIndex(routesDir, routesName).files());
+    const routeIndex = createRouteIndex(routesDir, routesName);
+    writeRouteMap(projectPath, routeIndex.files());
+    const { createUnknownExportNotifier } = await import("./route-export-warnings");
+    createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
+      console.warn(kleur.yellow(line)),
+    )(routeIndex);
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({ path: entry.path, filePath: entry.filePath, loader: entry.hasLoader }));

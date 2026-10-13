@@ -8,8 +8,8 @@ One file can serve an HTML page and a JSON API at the same URL. The request deci
 // routes/users/[id].tsx
 import type { Ctx, RouteHandlerContext } from "@fast/core";
 
-export default function Page() {}   // or: export const Page = ...
-export const title = "…";           // document title for the page
+export default function Page() {}   // the page: a default export
+export const title = "…";           // title sent with a server navigation partial
 
 export async function GET({ params }: Ctx<"/users/[id]">) {}   // params.id: string
 export async function POST(ctx: RouteHandlerContext) {}
@@ -41,6 +41,57 @@ A method with no matching export returns `405` with an `Allow` header listing wh
 A `_`-prefixed file or folder is never a route, so the override is also how a URL starting with `_` is served: `export const path = "/_health"` in `routes/health.ts`. Paths starting with `/__` are reserved for Fast's dev tools. See [routing](introduction.mdx).
 
 `fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override. `Ctx<"...">` and `LoaderArgs<"...">` accept only keys in that map, and type `params` from it: `[id]` and `:id` are strings, `[...rest]` and `*rest` are `string[]`. Plain `Ctx`, or no annotation at all, keeps working.
+
+### Route exports
+
+Every export Fast reads from a route file. `P` is the route's key in the map.
+
+| Export | Type | Default | What it does |
+|---|---|---|---|
+| `default` | component | none, no page | The page. A file without one serves no HTML. |
+| `GET` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers GET requests to the URL. Return a Response, or data sent as JSON. |
+| `POST` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers POST requests to the URL. Return a Response, or data sent as JSON. |
+| `PUT` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers PUT requests to the URL. Return a Response, or data sent as JSON. |
+| `PATCH` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers PATCH requests to the URL. Return a Response, or data sent as JSON. |
+| `DELETE` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers DELETE requests to the URL. Return a Response, or data sent as JSON. |
+| `HEAD` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers HEAD requests to the URL. Return a Response, or data sent as JSON. |
+| `OPTIONS` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers OPTIONS requests to the URL. Return a Response, or data sent as JSON. |
+| `socket` | `defineSocket({...})` | none, no WebSocket | A WebSocket at the URL, typed for `socket(path)` in the browser. |
+| `loader` | `(args: LoaderArgs<P>) => data or Response` | none, the page gets no data | Loads the page's data on the server, for a full load and each client navigation. Needs a default export in the same file. |
+| `path` | string literal, `"/u/:id"` | the file path | Serves the file at another URL. |
+| `navigation` | `"server"` string literal | client rendering | `server`: a client navigation fetches a server-rendered partial instead. |
+| `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | `"ssr"` | How and when the page is rendered and cached. |
+| `revalidate` | number, seconds | `60` | ISR: how long a cached page is served before it is rendered again in the background. 0 never caches. |
+| `pprPatchDelay` | number, milliseconds | `0` | PPR: the delay before the dynamic holes are patched in. |
+| `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
+| `title` | string, or `(params) => string` | none, the title is unchanged | The document title sent with a server navigation partial. |
+| `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
+
+A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. Any other export is the file's own helper.
+
+The `Route` type lists the same exports, each with its default and an example in its JSDoc. Annotations are opt-in, per export:
+
+```ts
+import type { Route } from "@fast/core";
+
+export const renderMode: Route["renderMode"] = "isr";
+export const revalidate: Route["revalidate"] = 300;
+export const GET: Route<"/users/[id]">["GET"] = ({ params }) => findUser(params.id);
+```
+
+`Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do.
+
+Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs<"/users/[id]">)`.
+
+Without any annotation, `.fast/routes.d.ts` still checks each route file against `Route<its path>`, so `tsc` and the editor flag `export const revalidate = "60"` or `export const renderMode = "fast"`. The error is reported in `.fast/routes.check.ts`, on the line for that route, and names the file and the export. The check lives there, in a `.ts` file the declaration file references, because `skipLibCheck` skips a `.d.ts`. A handler may also take the looser `RouteHandlerContext`.
+
+`fast dev` and `fast build` warn once when an export is one edit away from a route export, since Fast would ignore it silently. A case change alone warns only for `renderMode`, `revalidate`, `pprPatchDelay` and `navigation`, and for the lowercase methods `get`, `post`, `put`, `patch` and `delete`; `Loader`, `Title`, `head` and `options` are left alone as ordinary names. A file whose only exports are misspelled methods warns too:
+
+```
+[routes] routes/blog.tsx exports renderMod, which Fast does not read. Did you mean renderMode?
+```
+
+Exports starting with `_`, type-only exports and `query()` exports never warn. `routes: { warnUnknownExports: false }` in `fast.config.ts` turns the warning off.
 
 ## Why
 

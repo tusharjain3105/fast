@@ -94,3 +94,26 @@ export const c = (("z" as const) satisfies string);`,
     );
   });
 });
+
+// PRD-109: the unknown-export warning never flags a module-level query(), whatever its name.
+describe("readRouteExports() - calls", () => {
+  it("records the function a const export calls, through wrappers and type arguments", () => {
+    const result = readRouteExports(
+      "page.tsx",
+      `import { query } from "@fast/core";
+export const articles = query(() => load());
+export const typed = query<number[]>(async () => [1]) as unknown;
+export const viaNamespace = Fast.query(() => 1);
+export const socket = defineSocket({});
+export const plain = 1;
+export let later = query(() => 2);`,
+    );
+    expect(result.calls).toEqual({
+      articles: "query",
+      typed: "query",
+      viaNamespace: "query",
+      socket: "defineSocket",
+      later: "query",
+    });
+  });
+});
