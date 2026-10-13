@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -22,6 +22,7 @@ import {
   publicRouteKey,
   publicSegments,
   PUBLIC_CACHE_CONTROL,
+  readMemoryLimits,
   resolvePublicDir,
 } from "../src/public-dir";
 
@@ -346,5 +347,89 @@ describe("createPublicServer() - answering a request", () => {
     expect(Object.keys(listed.routes((path) => path === "/robots.txt"))).not.toContain(
       "/robots.txt",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: small files are held in memory in fast start
+// ---------------------------------------------------------------------------
+
+describe("readMemoryLimits() - publicMaxMemoryBytes", () => {
+  it("defaults to 256 KB per file and 32 MB in all", () => {
+    expect(readMemoryLimits(undefined)).toEqual({ file: 256 * 1024, total: 32 * 1024 * 1024 });
+  });
+
+  it("takes a number as the per-file limit, or an object for either", () => {
+    expect(readMemoryLimits(1000)).toEqual({ file: 1000, total: 32 * 1024 * 1024 });
+    expect(readMemoryLimits(0)).toEqual({ file: 0, total: 32 * 1024 * 1024 });
+    expect(readMemoryLimits({ total: 500 })).toEqual({ file: 256 * 1024, total: 500 });
+    expect(readMemoryLimits({ file: 10, total: 20 })).toEqual({ file: 10, total: 20 });
+  });
+
+  it("refuses anything else, naming the setting", () => {
+    for (const bad of [-1, 1.5, "1kb", true, { file: -2 }, { total: "x" }, null]) {
+      expect(() => readMemoryLimits(bad), String(bad)).toThrow("publicMaxMemoryBytes");
+    }
+  });
+});
+
+describe("createPublicServer() - in-memory routes for fast start", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-public-memory-")));
+    writeFileSync(join(dir, "a.txt"), "aaaaaaaaa\n");
+    writeFileSync(join(dir, "b.txt"), "bbbbbbbbb\n");
+    writeFileSync(join(dir, "big.bin"), new Uint8Array(300 * 1024).fill(7));
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  type Routes = ReturnType<ReturnType<typeof createPublicServer>["routes"]>;
+
+  // An in-memory response still has its body once the file is gone; a file response does not.
+  async function bodyAfterDelete(routes: Routes, key: string): Promise<string | null> {
+    try {
+      return (await routes[key]?.GET.clone().text()) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function deleteAll(): void {
+    for (const name of ["a.txt", "b.txt", "big.bin"]) rmSync(join(dir, name));
+  }
+
+  function routesWith(memory: { file: number; total: number }): Routes {
+    return createPublicServer(dir, { live: false, memory }).routes(() => false);
+  }
+
+  it("reads a small file once at startup; a large one stays a file response", async () => {
+    const routes = routesWith(readMemoryLimits(undefined));
+    deleteAll();
+    expect(await bodyAfterDelete(routes, "/a.txt")).toBe("aaaaaaaaa\n");
+    expect(await bodyAfterDelete(routes, "/big.bin")).toBeNull();
+  });
+
+  it("keeps the headers on an in-memory response", () => {
+    const headers = routesWith(readMemoryLimits(undefined))["/a.txt"]?.GET.headers;
+    expect(headers?.get("cache-control")).toBe(PUBLIC_CACHE_CONTROL);
+    expect(headers?.get("etag")).toMatch(/^"[0-9a-z]+-[0-9a-z]+"$/);
+    expect(headers?.get("content-type")).toStartWith("text/plain");
+  });
+
+  it("stops holding files once the total budget is spent", async () => {
+    const routes = routesWith({ file: 100, total: 15 });
+    deleteAll();
+    expect(await bodyAfterDelete(routes, "/a.txt")).toBe("aaaaaaaaa\n");
+    expect(await bodyAfterDelete(routes, "/b.txt")).toBeNull();
+  });
+
+  it("a per-file limit of 0 holds nothing in memory", async () => {
+    const routes = routesWith(readMemoryLimits(0));
+    deleteAll();
+    expect(await bodyAfterDelete(routes, "/a.txt")).toBeNull();
   });
 });

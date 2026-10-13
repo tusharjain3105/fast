@@ -853,7 +853,10 @@ export default function Page() {
     try {
       publicServer =
         routeIndex === null
-          ? publicDir.startPublicServer(pathResolve(projectPath, ".fast", "dist"))
+          ? publicDir.startPublicServer(
+              pathResolve(projectPath, ".fast", "dist"),
+              fastConfig?.publicMaxMemoryBytes,
+            )
           : publicDir.devPublicServer({
               projectPath,
               configured: fastConfig?.publicDir,

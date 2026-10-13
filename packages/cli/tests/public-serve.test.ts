@@ -253,6 +253,58 @@ describe("fast dev - public/ is read per request", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Task 3: fast start holds small public files in memory
+// ---------------------------------------------------------------------------
+
+describe("fast start - public files in memory", () => {
+  for (const [label, config, held] of [
+    ["by default, a small file", undefined, true],
+    ["publicMaxMemoryBytes: 0, no file", "export default { publicMaxMemoryBytes: 0 };\n", false],
+  ] as const) {
+    it(`${label} is read once at startup`, async () => {
+      const dir = writeApp(`public-memory-${String(held)}`, {
+        "routes/index.tsx": APP["routes/index.tsx"] as string,
+        "public/robots.txt": "User-agent: *\n",
+        ...(config === undefined ? {} : { "fast.config.ts": config }),
+      });
+      dirs.push(dir);
+      const app = await serve(dir, "start");
+      apps.push(app);
+      const first = await fetch(`${app.origin}/robots.txt`);
+      const etag = first.headers.get("etag") ?? "";
+      expect(await first.text()).toBe("User-agent: *\n");
+      rmSync(join(dir, ".fast", "dist", "public", "robots.txt"));
+      const after = await fetch(`${app.origin}/robots.txt`);
+      const body = await after.text();
+      expect(after.status === 200 && Object.is(body, "User-agent: *\n")).toBe(held);
+      if (held) {
+        expect(after.headers.get("cache-control")).toBe(PUBLIC_CACHE_CONTROL);
+        const again = await fetch(`${app.origin}/robots.txt`, {
+          headers: { "If-None-Match": etag },
+        });
+        expect(again.status).toBe(304);
+        const head = await fetch(`${app.origin}/robots.txt`, { method: "HEAD" });
+        expect(head.status).toBe(200);
+        expect(await head.text()).toBe("");
+      }
+    }, 90_000);
+  }
+
+  it("an invalid publicMaxMemoryBytes stops fast start naming the setting", () => {
+    const dir = writeApp("public-memory-bad", {
+      "routes/index.tsx": APP["routes/index.tsx"] as string,
+      "public/robots.txt": "x\n",
+    });
+    dirs.push(dir);
+    expect(runCli(["build"], dir).code).toBe(0);
+    writeFileSync(join(dir, "fast.config.ts"), 'export default { publicMaxMemoryBytes: "1mb" };\n');
+    const result = runCli(["start", "--port", "39794"], dir);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("publicMaxMemoryBytes");
+  }, 90_000);
+});
+
+// ---------------------------------------------------------------------------
 // Task 1: publicDir config and the build copy
 // ---------------------------------------------------------------------------
 

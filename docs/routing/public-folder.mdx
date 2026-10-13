@@ -23,6 +23,8 @@ my-app/
 export default {
   publicDir: "public", // the default; any folder inside the app
   // publicDir: false,  // serve nothing
+  publicMaxMemoryBytes: 256 * 1024, // fast start: per-file limit for holding a file in memory
+  // publicMaxMemoryBytes: { file: 256 * 1024, total: 32 * 1024 * 1024 }, // both limits
 };
 ```
 
@@ -31,6 +33,9 @@ export default {
 | `publicDir` unset | `public/` at the app root |
 | `publicDir: "static"` | `static/` instead. It must be inside the app and must not hold the routes folder |
 | `publicDir: false` | Off: nothing is served from a folder, and `fast build` copies nothing |
+| `publicMaxMemoryBytes` unset | `fast start` holds each file up to 256 KB in memory, up to 32 MB in all |
+| `publicMaxMemoryBytes: n` | Files up to `n` bytes are held in memory; `0` holds none |
+| `publicMaxMemoryBytes: { file, total }` | Both limits. Files past the total stay on disk |
 
 Every response carries:
 
@@ -74,8 +79,11 @@ name both. A pattern route such as `routes/[slug].tsx` is not a clash: a public 
 wins over a pattern, in dev and in production.
 
 **Production goes through Bun's router.** `fast start` lists the files once and
-hands each to `Bun.serve` `routes` as a file response, so a public file runs no
-JavaScript per request: no route matching, no middleware, no page pipeline.
+hands each to `Bun.serve` `routes`, so a public file runs no JavaScript per request:
+no route matching, no middleware, no page pipeline. A small file is read into memory
+at startup and sent as a pre-built response, which Bun answers without touching the
+disk; a large one stays a file response, streamed from disk, so a folder of videos
+does not fill the process. `publicMaxMemoryBytes` sets where that line is.
 
 ## How to use
 
@@ -88,7 +96,9 @@ Put the file in `public/` and link to it from the root:
 - `fast dev` reads the folder on every request, so an added or changed file shows at once.
 - `fast build` copies the folder into `.fast/dist/public`; `fast start` serves that
   copy and never reads `public/`. A file added after the build needs a rebuild.
-- `fast start` lists the copy once at startup, with each file's `ETag`.
+- `fast start` lists the copy once at startup, with each file's `ETag`, and reads
+  the files within `publicMaxMemoryBytes` into memory. Replacing a file in
+  `.fast/dist/public` under a running server is not seen; restart it.
 
 Caveats:
 

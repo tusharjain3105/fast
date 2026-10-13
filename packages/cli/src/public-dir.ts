@@ -1,9 +1,17 @@
 // The app's public/ folder (PRD-106): files served at the site root as they are.
 // `fast dev` reads them from disk per request; `fast build` copies them into
 // .fast/dist/public, and `fast start` lists that copy once and hands each file
-// to Bun's router. No middleware runs for them (PRD-48).
+// to Bun's router, small files read into memory. No middleware runs for them (PRD-48).
 
-import { copyFileSync, mkdirSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  type Stats,
+} from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isStaticPattern } from "./dispatch-plan";
@@ -25,6 +33,46 @@ export interface PublicFile {
 }
 
 type PublicRoute = { GET: Response; HEAD: Response };
+
+/** How much of the folder `fast start` reads into memory, in bytes. */
+export interface MemoryLimits {
+  /** A file larger than this stays a file response. */
+  file: number;
+  /** Once this much is held, the rest stay file responses. */
+  total: number;
+}
+
+export const DEFAULT_MEMORY_LIMITS: MemoryLimits = { file: 256 * 1024, total: 32 * 1024 * 1024 };
+
+function byteCount(value: unknown, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new Error(
+      `fast.config.ts publicMaxMemoryBytes must be a whole number of bytes, or ` +
+        `{ file, total } of them, not ${JSON.stringify(value)}.`,
+    );
+  }
+  return value;
+}
+
+/**
+ * The `publicMaxMemoryBytes` field of fast.config.ts: a number is the per-file
+ * limit, an object sets `file` and `total`; unset is 256 KB per file, 32 MB in all.
+ */
+export function readMemoryLimits(configured: unknown): MemoryLimits {
+  if (configured === undefined) return { ...DEFAULT_MEMORY_LIMITS };
+  if (typeof configured === "object" && configured !== null) {
+    const limits = configured as { file?: unknown; total?: unknown };
+    return {
+      file: byteCount(limits.file, DEFAULT_MEMORY_LIMITS.file),
+      total: byteCount(limits.total, DEFAULT_MEMORY_LIMITS.total),
+    };
+  }
+  return {
+    file: byteCount(configured, DEFAULT_MEMORY_LIMITS.file),
+    total: DEFAULT_MEMORY_LIMITS.total,
+  };
+}
 
 export interface PublicServer {
   /** The file for a GET or HEAD of `pathname`, or null when there is none. */
@@ -246,7 +294,10 @@ function isReadMethod(method: string): boolean {
  * Serves `root`. Live (dev) looks each request up on disk, so an added or
  * changed file shows at once; otherwise the folder is listed once, here.
  */
-export function createPublicServer(root: string, options: { live: boolean }): PublicServer {
+export function createPublicServer(
+  root: string,
+  options: { live: boolean; memory?: MemoryLimits },
+): PublicServer {
   const listed = options.live ? [] : listPublicFiles(root);
   const byUrl = new Map(listed.map((file) => [file.url, file]));
 
@@ -270,11 +321,25 @@ export function createPublicServer(root: string, options: { live: boolean }): Pu
 
   function routes(isReserved: (path: string) => boolean): Record<string, PublicRoute> {
     const table: Record<string, PublicRoute> = {};
+    let held = 0;
     for (const file of listed) {
       const key = publicRouteKey(file.url);
       if (key === null || isReserved(file.url)) continue;
-      // Bun answers If-None-Match against the ETag header itself, and HEAD with no body.
-      const response = new Response(Bun.file(file.path), { headers: headersFor(file) });
+      const memory = options.memory;
+      const inMemory =
+        memory !== undefined && file.size <= memory.file && held + file.size <= memory.total;
+      let body: BodyInit = Bun.file(file.path);
+      if (inMemory) {
+        try {
+          body = readFileSync(file.path);
+          held += file.size;
+        } catch {
+          // Left as a file response, which reports the failure per request.
+        }
+      }
+      // Bun answers If-None-Match against the ETag header itself, and HEAD with no
+      // body, for an in-memory response and a file response alike.
+      const response = new Response(body, { headers: headersFor(file) });
       table[key] = { GET: response, HEAD: response };
     }
     return table;
@@ -321,9 +386,15 @@ export function devPublicServer(setup: PublicSetup): PublicServer | null {
   return createPublicServer(dir, { live: true });
 }
 
-/** What `fast start` serves: the copy `fast build` made, listed once. */
-export function startPublicServer(outDir: string): PublicServer {
-  return createPublicServer(join(outDir, BUILT_PUBLIC_DIR), { live: false });
+/**
+ * What `fast start` serves: the copy `fast build` made, listed once, with files
+ * within `publicMaxMemoryBytes` read into memory. Throws on an invalid setting.
+ */
+export function startPublicServer(outDir: string, maxMemoryBytes: unknown): PublicServer {
+  return createPublicServer(join(outDir, BUILT_PUBLIC_DIR), {
+    live: false,
+    memory: readMemoryLimits(maxMemoryBytes),
+  });
 }
 
 /**
