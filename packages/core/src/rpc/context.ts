@@ -8,15 +8,9 @@
 import { type FastServerContext, serverStorage } from "../server/context";
 import { createCookieAPIFromHeader } from "../server/cookie";
 
-/**
- * Runs `fn` with `Fast.server` populated from `request`.
- *
- * One AsyncLocalStorage instance serves the whole process, so the isolation
- * this provides is what keeps two users' concurrent requests from reading each
- * other's session.
- */
-export async function withRequestContext<T>(request: Request, fn: () => Promise<T>): Promise<T> {
-  const context: FastServerContext = {
+/** The context withRequestContext runs in, for a caller that opens the scope itself. */
+export function createRequestContext(request: Request): FastServerContext {
+  return {
     cookies: createCookieAPIFromHeader(request.headers.get("cookie") ?? ""),
     headers: Object.fromEntries(request.headers),
     styles: new Set<string>(),
@@ -27,6 +21,15 @@ export async function withRequestContext<T>(request: Request, fn: () => Promise<
     locale: "en",
     request,
   };
+}
 
-  return serverStorage.run(context, fn);
+/**
+ * Runs `fn` with `Fast.server` populated from `request`.
+ *
+ * One AsyncLocalStorage instance serves the whole process, so the isolation
+ * this provides is what keeps two users' concurrent requests from reading each
+ * other's session.
+ */
+export async function withRequestContext<T>(request: Request, fn: () => Promise<T>): Promise<T> {
+  return serverStorage.run(createRequestContext(request), fn);
 }

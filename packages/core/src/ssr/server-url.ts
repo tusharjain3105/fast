@@ -1,8 +1,16 @@
 import { _setServerUrlSource } from "../router/url";
-import { withRequestContext } from "../rpc/context";
-import { serverStorage } from "../server/context";
+import { createRequestContext } from "../rpc/context";
+import { type FastServerContext, serverStorage } from "../server/context";
 
 _setServerUrlSource(() => serverStorage.getStore()?.routeUrl ?? null);
+
+// A scope opened here belongs to one page request alone, so a render inside it
+// can use it as is instead of opening a second scope.
+const pageScopes = new WeakSet<FastServerContext>();
+
+export function _isPageScope(context: FastServerContext): boolean {
+  return pageScopes.has(context);
+}
 
 /**
  * Runs `fn` with `url` on the server answering for `request` and its matched
@@ -17,9 +25,13 @@ export async function runWithServerUrl<T>(
   const target = new URL(request.url);
   const routeUrl = { href: target.pathname + target.search, pattern };
   const ambient = serverStorage.getStore();
-  if (ambient !== undefined) return serverStorage.run({ ...ambient, routeUrl }, fn);
-  return withRequestContext(request, () => {
-    const created = serverStorage.getStore();
-    return created === undefined ? fn() : serverStorage.run({ ...created, routeUrl }, fn);
-  });
+  let context: FastServerContext;
+  if (ambient === undefined) {
+    context = createRequestContext(request);
+    context.routeUrl = routeUrl;
+  } else {
+    context = { ...ambient, routeUrl };
+  }
+  pageScopes.add(context);
+  return serverStorage.run(context, fn);
 }

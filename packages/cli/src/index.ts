@@ -294,6 +294,10 @@ const _nodeStubPlugin: import("bun").BunPlugin = {
  * modules to classify them. Registering once at startup removes the ordering
  * question entirely, and stops the plugin being re-registered per request.
  */
+// Server modules compile their markup to string templates (@fast/compiler's SSR
+// target); FAST_SSR_TEMPLATES=0 renders through jsx() instead.
+const SSR_TEMPLATES = process.env.FAST_SSR_TEMPLATES !== "0";
+
 let _ssrPluginReady: Promise<void> | null = null;
 function ensureSsrPlugin(
   pkgCoreDir: string,
@@ -336,6 +340,7 @@ function ensureSsrPlugin(
             // onLoad hook exists to prevent.
             const { code } = transform(filePathOnly, source, {
               devtools: devtoolsEnabled,
+              ssr: SSR_TEMPLATES,
             });
             return { contents: code, loader: "tsx" };
           } catch (error) {
@@ -371,7 +376,7 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
       const source = await Bun.file(args.path).text();
       try {
         const { transform } = await import("../../compiler/src/index");
-        const { code } = transform(args.path, source);
+        const { code } = transform(args.path, source, { ssr: SSR_TEMPLATES });
         return { contents: code, loader: "tsx" };
       } catch {
         return { contents: source, loader: "tsx" };

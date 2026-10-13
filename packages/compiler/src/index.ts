@@ -18,7 +18,10 @@ import type {
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
+import { compileSSRTemplates } from "./ssr-templates";
+
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
+export { compileSSRTemplates } from "./ssr-templates";
 
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection
@@ -801,6 +804,10 @@ export interface TransformOptions {
   // component, so the dev client can find mounted instances and decide whether
   // a hot swap is safe. Never enabled for production builds.
   hmr?: boolean;
+  // Server modules only: compile intrinsic elements to string templates
+  // (ssr-templates.ts). The markup is byte-identical to the runtime's; the
+  // output cannot render DOM in a browser that hydrates, so never for a client.
+  ssr?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1236,7 +1243,8 @@ export function transform(
   // construction, so the emitted code is byte-identical when the flag is off.
   if (options.hmr) emitHmrMetadata(program, filename, s);
 
-  return { code: s.toString(), hasComputeWraps, hasEventRouting };
+  const code = options.ssr ? compileSSRTemplates(filename, s.toString()) : s.toString();
+  return { code, hasComputeWraps, hasEventRouting };
 }
 
 // ---------------------------------------------------------------------------
