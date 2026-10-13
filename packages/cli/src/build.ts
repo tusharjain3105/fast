@@ -237,7 +237,9 @@ export async function prerenderStaticRoutes(
         continue;
       }
       const state: Record<string, unknown> =
-        loaded.kind === "data" ? { [LOADER_STATE_KEY]: { href: urlPath, data: loaded.data } } : {};
+        loaded.kind === "data"
+          ? { [LOADER_STATE_KEY]: { href: urlPath, data: loaded.data, pathOnly: true } }
+          : {};
       const content = await renderToString(
         () => (route.page as (p: Record<string, unknown>) => Node)(pageProps(params, loaded.data)),
         { state },

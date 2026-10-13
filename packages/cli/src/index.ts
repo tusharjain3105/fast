@@ -1310,20 +1310,22 @@ ${ERROR_OVERLAY_SCRIPT}`
       file: string,
       mode: string,
       reads: readonly string[],
-      phase: import("./render-modes").RequestReadPhase,
+      phase: import("./render-modes").RequestReadPhase | "late",
     ): void {
-      if (phase === "fill" && !isDev) return;
+      if (phase !== "regeneration" && !isDev) return;
       const id = `${file}:${phase}`;
       if (warnedRequestReads.has(id)) return;
       warnedRequestReads.add(id);
       const outcome =
         phase === "fill"
-          ? "so it is not cached (X-Fast-Cache: BYPASS)"
-          : "in a background regeneration, so that render was dropped and the stale copy stays";
+          ? "while filling the cache, so it is not cached (X-Fast-Cache: BYPASS)"
+          : phase === "regeneration"
+            ? "in a background regeneration, so the entry was dropped and the next request fills it again"
+            : "after its cache fill had finished, so the cached copy may not reflect it";
       console.warn(
         kleur.yellow(
-          `[cache] ${file} has renderMode "${mode}" and its loader read ${reads.join(", ")}, ` +
-            `${outcome}. Use renderMode "ssr", or move per-user parts into <Dynamic>.`,
+          `[cache] ${file} has renderMode "${mode}" and read ${reads.join(", ")} ${outcome}. ` +
+            `Use renderMode "ssr", or move per-user parts into <Dynamic>.`,
         ),
       );
     }
@@ -1911,8 +1913,7 @@ ${ERROR_OVERLAY_SCRIPT}`
           const staticDir = pathResolve(projectPath, ".fast", "dist", "static");
           const staticHtml = staticFilePath(url.pathname, staticDir);
           // A client navigation's data or partial request is answered by the route, not the file.
-          const wantsPartial = req.headers.has("x-fast-loader") || req.headers.has("x-fast-nav");
-          if (staticHtml && !wantsPartial) {
+          if (staticHtml && !req.headers.has("x-fast-loader") && !req.headers.has("x-fast-nav")) {
             const htmlFile = Bun.file(staticHtml);
             if (await htmlFile.exists()) {
               // A pre-rendered page is still a page, so its chain still runs.
@@ -2386,25 +2387,36 @@ export default undefined;
                 // queries, then embedded in the page's hydration state below.
                 const hydrationState: Record<string, unknown> = {};
 
+                // A cache fill is served to every later visitor, so what its loader
+                // and render read from the request is recorded and makes the result
+                // uncacheable. A static page's fill sees the request without its query.
+                const trackFill = (): import("./render-modes").FillTracker => {
+                  const fillRequest = isStaticPage ? new Request(loaderArgs.url, req) : req;
+                  const tracked = trackRequestReads(fillRequest, serverStorage.getStore());
+                  const scope = tracked.context;
+                  return {
+                    request: tracked.request,
+                    run: (fn) => (scope === undefined ? fn() : serverStorage.run(scope, fn)),
+                    reads: tracked.reads,
+                    seal: () =>
+                      tracked.seal((what) =>
+                        warnRequestRead(pageFile, pageRenderMode, [what], "late"),
+                      ),
+                  };
+                };
+
                 // Runs only when the page actually renders: a cached page's HTML
                 // already carries the loader data in its hydration state.
-                const loadPage = async (): Promise<import("./render-modes").PageLoad> => {
-                  // A cache fill is served to every later visitor, so what it reads
-                  // from the request is recorded and makes the result uncacheable.
-                  const tracked = isCachedPage
-                    ? trackRequestReads(req, serverStorage.getStore())
-                    : null;
-                  const callLoader = () =>
-                    runLoader(
-                      metaModule,
-                      tracked === null ? loaderArgs : { ...loaderArgs, request: tracked.request },
-                      route.path,
-                    );
-                  const trackedContext = tracked?.context;
-                  const pageLoad =
-                    trackedContext === undefined
-                      ? await callLoader()
-                      : await serverStorage.run(trackedContext, callLoader);
+                const loadPage = async (
+                  fillRequest?: Request,
+                ): Promise<import("./render-modes").PageLoad> => {
+                  const pageLoad = await runLoader(
+                    metaModule,
+                    fillRequest === undefined
+                      ? loaderArgs
+                      : { ...loaderArgs, request: fillRequest },
+                    route.path,
+                  );
                   // A loader may answer for the page: a redirect, a 404.
                   if (pageLoad.kind === "response") {
                     return { kind: "answer", response: pageLoad.response };
@@ -2413,9 +2425,11 @@ export default undefined;
                     return { kind: "answer", response: httpErrorPage(pageLoad.error) };
                   }
                   if (pageLoad.kind === "data") {
-                    hydrationState[LOADER_STATE_KEY] = { href: loaderHref, data: pageLoad.data };
+                    hydrationState[LOADER_STATE_KEY] = isStaticPage
+                      ? { href: loaderHref, data: pageLoad.data, pathOnly: true }
+                      : { href: loaderHref, data: pageLoad.data };
                   }
-                  return { kind: "data", data: pageLoad.data, reads: tracked?.reads() ?? [] };
+                  return { kind: "data", data: pageLoad.data };
                 };
 
                 const renderFactory = async (pageData: unknown) => {
@@ -2504,6 +2518,7 @@ export default undefined;
                         revalidate,
                         hydrationState,
                         load: loadPage,
+                        track: isCachedPage ? trackFill : undefined,
                         onRequestRead: (reads, phase) =>
                           warnRequestRead(pageFile, pageRenderMode, reads, phase),
                       },
@@ -2980,6 +2995,7 @@ ${prodCssLinks}    <style>
             pageCaches.pages.clear();
             pageCaches.shells.clear();
             _clearISRCache();
+            warnedRequestReads.clear();
             // A middleware may have been added, edited, broken or fixed.
             void reloadMiddleware();
           }

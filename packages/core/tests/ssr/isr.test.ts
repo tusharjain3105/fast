@@ -231,7 +231,7 @@ describe("_handleISRPage() — fills that must not be cached", () => {
     expect(first.kind === "page" && first.html).toBe("<p>1</p>");
   });
 
-  it("an uncacheable regeneration keeps the stale copy", async () => {
+  it("an uncacheable regeneration drops the entry: the next request is a MISS, then BYPASS", async () => {
     let cacheable = true;
     let fills = 0;
     const fill = async (): Promise<ISRFill> => {
@@ -241,11 +241,15 @@ describe("_handleISRPage() — fills that must not be cached", () => {
     await _handleISRPage("/r", 0.01, fill);
     await Bun.sleep(20);
     cacheable = false;
-    await _handleISRPage("/r", 0.01, fill);
+    const stale = await _handleISRPage("/r", 0.01, fill);
+    expect(stale.kind === "page" && stale.status).toBe("STALE");
     await Bun.sleep(5);
     expect(fills).toBe(2);
+    expect(_isrCacheSize()).toBe(0);
     const again = await _handleISRPage("/r", 0.01, fill);
-    expect(again.kind === "page" && again.html).toBe("<p>1</p>");
+    expect(fills).toBe(3);
+    expect(again.kind === "page" && again.status).toBe("BYPASS");
+    expect(again.kind === "page" && again.html).toBe("<p>3</p>");
   });
 
   it("a regeneration that ends in a loader answer deletes the entry, without a failure log", async () => {

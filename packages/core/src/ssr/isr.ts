@@ -101,9 +101,9 @@ export function _cachedISRData(
 
 /**
  * The ISR cycle the page pipeline uses. A fill that is not cacheable (it read
- * the request) is served once as BYPASS; a regeneration that is not cacheable
- * keeps the stale copy, and one that ends in a loader answer drops the entry so
- * the next request gets that answer live. A fill that throws stores nothing.
+ * the request) is served once as BYPASS. A regeneration that is not cacheable,
+ * or that ends in a loader answer, drops the entry, so the next request fills
+ * again and gets that BYPASS or answer live. A fill that throws stores nothing.
  */
 export async function _handleISRPage(
   cacheKey: string,
@@ -155,12 +155,10 @@ export async function _handleISRPage(
     cached.regenerating = true;
     fill("regeneration")
       .then((result) => {
-        if (result.kind === "answer") {
+        // A loader answer or a per-user render: the cached copy no longer
+        // stands for the page, so the next request starts over.
+        if (result.kind === "answer" || !result.cacheable) {
           if (Object.is(isrCache.get(cacheKey), cached)) isrCache.delete(cacheKey);
-          return;
-        }
-        if (!result.cacheable) {
-          cached.regenerating = false;
           return;
         }
         isrCache.set(cacheKey, {

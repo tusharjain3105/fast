@@ -5,7 +5,7 @@
 // renderMode and returns the HTML body content to embed in the page shell.
 // The page's loader runs inside the cached unit: a cache hit runs neither the
 // loader nor the render, and the cached HTML carries the loader data in its
-// hydration state. A fill whose loader read the request (a cookie, a header,
+// hydration state. A fill whose loader or render read the request (a cookie, a header,
 // the session) is per-user, so it is served once as BYPASS and never cached.
 //
 //   "static": render once, cache the result; serve from cache on subsequent
@@ -27,13 +27,21 @@
 
 export type DevRenderMode = "static" | "ppr" | "isr" | "ssr";
 
+/** What a page's loader produced: data to render with, or a Response that answers instead. */
+export type PageLoad = { kind: "data"; data: unknown } | { kind: "answer"; response: Response };
+
 /**
- * What a page's loader produced: data to render with, or a Response that answers
- * instead. `reads` names what the loader read from the request during a cache fill.
+ * Watches one cache fill: the loader and the cached render run inside `run`,
+ * against `request`, and whatever they read from the request lands in `reads()`.
  */
-export type PageLoad =
-  | { kind: "data"; data: unknown; reads?: readonly string[] }
-  | { kind: "answer"; response: Response };
+export interface FillTracker {
+  /** The request the loader is handed during the fill. */
+  request?: Request;
+  run<T>(fn: () => Promise<T>): Promise<T>;
+  reads(): readonly string[];
+  /** The fill is over: a later read is no longer part of it. */
+  seal(): void;
+}
 
 export interface CachedPage {
   html: string;
@@ -67,8 +75,13 @@ export interface RenderModeOptions {
    * starting empty and rendering a different tree than the server did.
    */
   hydrationState?: Record<string, unknown>;
-  /** Runs the page's loader. Called only when the page is actually rendered. */
-  load?: () => Promise<PageLoad>;
+  /**
+   * Runs the page's loader. Called only when the page is actually rendered, with
+   * the fill tracker's request during a cache fill.
+   */
+  load?: (request?: Request) => Promise<PageLoad>;
+  /** Starts watching a cache fill. Without it nothing is recorded and every fill is cacheable. */
+  track?: () => FillTracker;
   /** A cache fill read the request, so its result was not cached. */
   onRequestRead?: (reads: readonly string[], phase: RequestReadPhase) => void;
 }
@@ -89,8 +102,8 @@ const BYPASS_HEADERS: Readonly<Record<string, string>> = {
   "X-Fast-Cache": "BYPASS",
 };
 
-type Loaded =
-  | { kind: "data"; data: unknown; reads: readonly string[] }
+type Filled =
+  | { kind: "page"; html: string; data: unknown; reads: readonly string[] }
   | { kind: "answer"; response: Response };
 
 export async function renderForMode(
@@ -98,14 +111,29 @@ export async function renderForMode(
   mode: DevRenderMode,
   options: RenderModeOptions,
 ): Promise<RenderResult> {
-  const { caches, cacheKey, styles, hydrationState, load, onRequestRead } = options;
+  const { caches, cacheKey, styles, hydrationState, load, onRequestRead, track } = options;
   const { renderToString } = await import("../../core/src/ssr/render");
 
-  async function runLoad(): Promise<Loaded> {
-    if (load === undefined) return { kind: "data", data: undefined, reads: [] };
-    const outcome = await load();
-    if (outcome.kind === "answer") return outcome;
-    return { kind: "data", data: outcome.data, reads: outcome.reads ?? [] };
+  async function runLoad(request?: Request): Promise<PageLoad> {
+    if (load === undefined) return { kind: "data", data: undefined };
+    return load(request);
+  }
+
+  // A cache fill: the loader and the render that will be cached, both watched.
+  async function fill(render: (data: unknown) => Promise<string>): Promise<Filled> {
+    const tracker = track?.();
+    async function work(): Promise<Filled> {
+      const loaded = await runLoad(tracker?.request);
+      if (loaded.kind === "answer") return loaded;
+      return { kind: "page", html: await render(loaded.data), data: loaded.data, reads: [] };
+    }
+    if (tracker === undefined) return work();
+    try {
+      const filled = await tracker.run(work);
+      return filled.kind === "page" ? { ...filled, reads: [...tracker.reads()] } : filled;
+    } finally {
+      tracker.seal();
+    }
   }
 
   function renderPage(data: unknown): Promise<string> {
@@ -121,15 +149,14 @@ export async function renderForMode(
     if (cached !== undefined) {
       return { content: cached.html, fromCache: true, headers: staticHeaders("HIT") };
     }
-    const loaded = await runLoad();
-    if (loaded.kind === "answer") return answered(loaded.response);
-    const html = await renderPage(loaded.data);
-    if (loaded.reads.length > 0) {
-      onRequestRead?.(loaded.reads, "fill");
-      return { content: html, fromCache: false, headers: { ...BYPASS_HEADERS } };
+    const filled = await fill(renderPage);
+    if (filled.kind === "answer") return answered(filled.response);
+    if (filled.reads.length > 0) {
+      onRequestRead?.(filled.reads, "fill");
+      return { content: filled.html, fromCache: false, headers: { ...BYPASS_HEADERS } };
     }
-    caches.pages.set(cacheKey, { html, data: loaded.data });
-    return { content: html, fromCache: false, headers: staticHeaders("MISS") };
+    caches.pages.set(cacheKey, { html: filled.html, data: filled.data });
+    return { content: filled.html, fromCache: false, headers: staticHeaders("MISS") };
   }
 
   if (mode === "ppr") {
@@ -137,16 +164,15 @@ export async function renderForMode(
     let entry = caches.shells.get(cacheKey);
     let status: "MISS" | "HIT" | "BYPASS" = entry === undefined ? "MISS" : "HIT";
     if (entry === undefined) {
-      const loaded = await runLoad();
-      if (loaded.kind === "answer") return answered(loaded.response);
-      const shell = await renderPPRShell(() => factory(loaded.data), {
-        styles,
-        state: hydrationState,
-      });
-      entry = { html: shell, data: loaded.data };
-      // A per-user loader makes the whole page per-user: shell and holes are this request's alone.
-      if (loaded.reads.length > 0) {
-        onRequestRead?.(loaded.reads, "fill");
+      // The holes are per-request by design, so only the loader and the shell are watched.
+      const filled = await fill((data) =>
+        renderPPRShell(() => factory(data), { styles, state: hydrationState }),
+      );
+      if (filled.kind === "answer") return answered(filled.response);
+      entry = { html: filled.html, data: filled.data };
+      // A per-user fill makes the whole page per-user: shell and holes are this request's alone.
+      if (filled.reads.length > 0) {
+        onRequestRead?.(filled.reads, "fill");
         status = "BYPASS";
       } else {
         caches.shells.set(cacheKey, entry);
@@ -178,15 +204,14 @@ export async function renderForMode(
     const { _handleISRPage } = await import("../../core/src/ssr/isr");
     let answer: Response | undefined;
     const result = await _handleISRPage(cacheKey, options.revalidate ?? 60, async (phase) => {
-      const loaded = await runLoad();
-      if (loaded.kind === "answer") {
-        answer = loaded.response;
+      const filled = await fill(renderPage);
+      if (filled.kind === "answer") {
+        answer = filled.response;
         return { kind: "answer" };
       }
-      const html = await renderPage(loaded.data);
-      const cacheable = loaded.reads.length === 0;
-      if (!cacheable) onRequestRead?.(loaded.reads, phase);
-      return { kind: "page", html, data: loaded.data, cacheable };
+      const cacheable = filled.reads.length === 0;
+      if (!cacheable) onRequestRead?.(filled.reads, phase);
+      return { kind: "page", html: filled.html, data: filled.data, cacheable };
     });
     if (result.kind === "answer") return answered(answer ?? new Response(null, { status: 500 }));
     // "MISS" is a fresh render. "HIT" and "STALE" both serve cached HTML.
@@ -194,7 +219,7 @@ export async function renderForMode(
     return { content: result.html, fromCache, headers: result.headers };
   }
 
-  // SSR: fresh render on every call.
+  // SSR: fresh render on every call, nothing watched.
   const loaded = await runLoad();
   if (loaded.kind === "answer") return answered(loaded.response);
   return { content: await renderPage(loaded.data), fromCache: false, headers: {} };

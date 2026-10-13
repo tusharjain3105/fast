@@ -99,6 +99,19 @@ describe("takeBootLoaderData() - normalized hrefs", () => {
     expect(takeBootLoaderData("/search?#top")).toEqual({ found: true, data: { n: 1 } });
   });
 
+  it("a static page's data, recorded for the path alone, is adopted whatever the query", () => {
+    const script = document.createElement("script");
+    script.id = "fast-state";
+    script.type = "application/json";
+    script.textContent = JSON.stringify({
+      [LOADER_STATE_KEY]: { href: "/plain", data: { n: 1 }, pathOnly: true },
+    });
+    document.body.appendChild(script);
+    _resetBootState();
+    _resetBootLoaderData();
+    expect(takeBootLoaderData("/plain?ref=x")).toEqual({ found: true, data: { n: 1 } });
+  });
+
   it("does not adopt data rendered for a different query", () => {
     bootWith("/search?a=1");
     expect(takeBootLoaderData("/search?a=2")).toEqual({ found: false });

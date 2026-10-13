@@ -124,6 +124,78 @@ export default function Greet({ data }: PageProps<typeof loader>): Node {
   );
 }
 `,
+  // Request reads through each route Fast offers (review fix E and F).
+  "routes/r-cookies/index.tsx": `import { Fast, type PageProps } from "@fast/core";
+${ISR}
+export async function loader() {
+  return { user: Fast.server?.cookies.get("u") ?? "nobody" };
+}
+export default function Page({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`cookies \${data.user}\`}</p>;
+}
+`,
+  "routes/r-session/_middleware.ts": `import type { Middleware } from "@fast/core/server";
+const middleware: Middleware = async (ctx, next) => {
+  ctx.session = { name: ctx.cookies.get("u") ?? "nobody" };
+  return next();
+};
+export default middleware;
+`,
+  "routes/r-session/index.tsx": `import { Fast, type PageProps } from "@fast/core";
+${ISR}
+export async function loader() {
+  return { user: (Fast.server?.session as { name: string } | null)?.name ?? "nobody" };
+}
+export default function Page({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`session \${data.user}\`}</p>;
+}
+`,
+  "lib/who.ts": `import { Fast } from "@fast/core";
+export function whoAmI(): string {
+  return Fast.server?.headers.cookie ?? "nobody";
+}
+`,
+  "routes/r-helper/index.tsx": `import type { PageProps } from "@fast/core";
+import { whoAmI } from "../../lib/who";
+${ISR}
+export async function loader() {
+  await new Promise((resolve) => setTimeout(resolve, 1));
+  return { user: whoAmI() };
+}
+export default function Page({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`helper \${data.user}\`}</p>;
+}
+`,
+  "routes/r-regen/index.tsx": `import { Fast, type PageProps } from "@fast/core";
+${COUNT}
+export const renderMode = "isr";
+export const revalidate = 1;
+export async function loader() {
+  const n = count("regen");
+  // Only the regenerations read the request.
+  if (n >= 2) Fast.server?.cookies.get("u");
+  return { n };
+}
+export default function Page({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`regen n=\${data.n}\`}</p>;
+}
+`,
+  "routes/r-render/index.tsx": `import { Fast } from "@fast/core";
+${ISR}
+export default function Page(): Node {
+  return <p>{\`render \${Fast.server?.cookies.get("u") ?? "nobody"}\`}</p>;
+}
+`,
+  // A static page filled from a URL with a query (review fix B).
+  "routes/bare/index.tsx": `import { type LoaderArgs, type PageProps, url } from "@fast/core";
+export const renderMode = "static";
+export async function loader({ request }: LoaderArgs) {
+  return { search: new URL(request.url).search };
+}
+export default function Bare({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`loader=[\${data.search}] component=[\${url.query.ref ?? ""}]\`}</p>;
+}
+`,
   // What a static page's loader is handed.
   "routes/plain/index.tsx": `import type { LoaderArgs, PageProps } from "@fast/core";
 export const renderMode = "static";
@@ -305,6 +377,43 @@ function describeCachedPages(command: "dev" | "start"): void {
       const html = await b.text();
       expect(html).toContain("hello u=user-b");
       expect(html).not.toContain("user-a");
+    });
+
+    for (const [path, label] of [
+      ["/r-cookies", "cookies"],
+      ["/r-session", "session"],
+      ["/r-helper", "helper"],
+      ["/r-render", "render"],
+    ] as const) {
+      it(`a read through ${label} makes the page BYPASS, and each user gets their own`, async () => {
+        const a = await fetch(`${server.origin}${path}`, { headers: { cookie: "u=ann" } });
+        const b = await fetch(`${server.origin}${path}`, { headers: { cookie: "u=bob" } });
+        expect(a.headers.get("x-fast-cache")).toBe("BYPASS");
+        expect(b.headers.get("x-fast-cache")).toBe("BYPASS");
+        expect(await a.text()).toContain("ann");
+        const html = await b.text();
+        expect(html).toContain("bob");
+        expect(html).not.toContain("ann");
+      });
+    }
+
+    it("an ISR regeneration that reads the request drops the entry: STALE, then BYPASS", async () => {
+      const first = await server.get("/r-regen");
+      expect(first.headers.get("x-fast-cache")).toBe("MISS");
+      await Bun.sleep(1100);
+      const stale = await fetch(`${server.origin}/r-regen`, { headers: { cookie: "u=ann" } });
+      expect(stale.headers.get("x-fast-cache")).toBe("STALE");
+      await Bun.sleep(200);
+      const next = await fetch(`${server.origin}/r-regen`, { headers: { cookie: "u=bob" } });
+      expect(next.headers.get("x-fast-cache")).toBe("BYPASS");
+      expect(await next.text()).toContain("regen n=3");
+    });
+
+    it("static — filled from a URL with a query, neither the loader nor a component sees it", async () => {
+      const response = await server.get("/bare?ref=x");
+      const html = await response.text();
+      expect(html).toContain("loader=[] component=[]");
+      expect(response.headers.get("x-fast-cache")).not.toBe("BYPASS");
     });
 
     it("static — the loader sees no query, and the data is recorded for the path alone", async () => {

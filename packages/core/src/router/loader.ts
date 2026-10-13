@@ -8,6 +8,8 @@ export interface LoaderState {
   /** Path and query the data was loaded for. */
   href: string;
   data: unknown;
+  /** A static page's data, loaded for the path alone: any query adopts it. */
+  pathOnly?: boolean;
 }
 
 /**
@@ -49,6 +51,10 @@ export function normalizeLoaderHref(href: string): string {
   return query === "" ? path : `${path}?${query}`;
 }
 
+function pathOf(href: string): string {
+  return href.split(/[?#]/)[0] ?? "";
+}
+
 let bootConsumed = false;
 
 /** The server-rendered data for `href`, once: a later visit to the same URL loads fresh data. */
@@ -58,9 +64,8 @@ export function takeBootLoaderData(
   if (bootConsumed) return { found: false };
   const boot = _readBootState(LOADER_STATE_KEY) as LoaderState | undefined;
   if (boot === undefined) return { found: false };
-  if (!Object.is(normalizeLoaderHref(boot.href), normalizeLoaderHref(href))) {
-    return { found: false };
-  }
+  const form = boot.pathOnly === true ? pathOf : normalizeLoaderHref;
+  if (!Object.is(form(boot.href), form(href))) return { found: false };
   bootConsumed = true;
   return { found: true, data: boot.data };
 }

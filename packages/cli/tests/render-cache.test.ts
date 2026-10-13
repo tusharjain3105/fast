@@ -8,6 +8,7 @@ import { createLruCache } from "../../core/src/ssr/lru";
 import {
   type CachedPage,
   type DevRenderMode,
+  type FillTracker,
   type PageCaches,
   type PageLoad,
   privateIfCookie,
@@ -145,7 +146,7 @@ describe("renderForMode() — loader on a cache hit", () => {
 // ---------------------------------------------------------------------------
 // Review fix 1 and 2: a fill that read the request is never cached
 // ---------------------------------------------------------------------------
-describe("renderForMode() — a loader that reads the request", () => {
+describe("renderForMode() — a fill that reads the request", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearISRCache();
@@ -153,8 +154,35 @@ describe("renderForMode() — a loader that reads the request", () => {
   });
   afterEach(() => _setSSR(true));
 
-  // A loader whose data is the current user, read from a cookie.
-  function cookieLoader(currentUser: () => string): {
+  // Stands in for the server's tracker: the fill reads whatever `reads` says.
+  function fakeTracker(reads: () => readonly string[]): {
+    track: () => FillTracker;
+    inside: () => boolean;
+    sealed: () => number;
+  } {
+    let depth = 0;
+    let sealed = 0;
+    return {
+      inside: () => depth > 0,
+      sealed: () => sealed,
+      track: () => ({
+        run: async <T>(fn: () => Promise<T>): Promise<T> => {
+          depth++;
+          try {
+            return await fn();
+          } finally {
+            depth--;
+          }
+        },
+        reads,
+        seal: () => {
+          sealed++;
+        },
+      }),
+    };
+  }
+
+  function userLoader(currentUser: () => string): {
     load: () => Promise<PageLoad>;
     calls: () => number;
   } {
@@ -163,7 +191,7 @@ describe("renderForMode() — a loader that reads the request", () => {
       calls: () => calls,
       load: async () => {
         calls++;
-        return { kind: "data", data: { user: currentUser() }, reads: ['header "cookie"'] };
+        return { kind: "data", data: { user: currentUser() } };
       },
     };
   }
@@ -172,12 +200,13 @@ describe("renderForMode() — a loader that reads the request", () => {
     it(`${mode} — served as BYPASS, private, no-store, and never cached`, async () => {
       const c = caches();
       let user = "ada";
-      const loader = cookieLoader(() => user);
+      const loader = userLoader(() => user);
       const seen: Array<{ reads: readonly string[]; phase: string }> = [];
       const options = {
         caches: c,
         cacheKey: "/me",
         load: loader.load,
+        track: fakeTracker(() => ['header "cookie"']).track,
         onRequestRead: (reads: readonly string[], phase: string) => seen.push({ reads, phase }),
       };
 
@@ -196,12 +225,37 @@ describe("renderForMode() — a loader that reads the request", () => {
       expect(cachedCount(c)).toBe(0);
       expect(seen[0]).toEqual({ reads: ['header "cookie"'], phase: "fill" });
     });
+
+    it(`${mode} — the fill's loader and render run inside the tracker, which is sealed after`, async () => {
+      const c = caches();
+      const tracker = fakeTracker(() => []);
+      let loadedInside = false;
+      let renderedInside = false;
+      const load = async (): Promise<PageLoad> => {
+        loadedInside = tracker.inside();
+        return { kind: "data", data: 1 };
+      };
+      const probePage = (): Node => {
+        renderedInside ||= tracker.inside();
+        return h("p", null, "x") as Node;
+      };
+      const result = await renderForMode(probePage, mode, {
+        caches: c,
+        cacheKey: "/t",
+        load,
+        track: tracker.track,
+      });
+      expect(result.headers["X-Fast-Cache"]).toBe("MISS");
+      expect(loadedInside).toBe(true);
+      expect(renderedInside).toBe(true);
+      expect(tracker.sealed()).toBe(1);
+    });
   }
 
   it("ppr — a hole fed by a cookie-reading loader never shows one user's data to another", async () => {
     const c = caches();
     let user = "user-a";
-    const loader = cookieLoader(() => user);
+    const loader = userLoader(() => user);
     const holePage = (data: unknown): Node =>
       h(
         "div",
@@ -213,7 +267,12 @@ describe("renderForMode() — a loader that reads the request", () => {
           h("p", null, `hello ${(data as { user: string }).user}`) as Node,
         ) as Node,
       ) as Node;
-    const options = { caches: c, cacheKey: "/ppr", load: loader.load };
+    const options = {
+      caches: c,
+      cacheKey: "/ppr",
+      load: loader.load,
+      track: fakeTracker(() => ['header "cookie"']).track,
+    };
 
     const forA = await renderForMode(holePage, "ppr", options);
     user = "user-b";
@@ -224,13 +283,13 @@ describe("renderForMode() — a loader that reads the request", () => {
     expect(forB.content).not.toContain("user-a");
   });
 
-  it("isr — a regeneration that reads the request keeps the stale copy and reports it", async () => {
+  it("isr — a regeneration that reads the request drops the entry and reports it", async () => {
     const c = caches();
     let reads: readonly string[] = [];
     let calls = 0;
     const load = async (): Promise<PageLoad> => {
       calls++;
-      return { kind: "data", data: { n: calls }, reads };
+      return { kind: "data", data: { n: calls } };
     };
     const phases: string[] = [];
     const options = {
@@ -238,6 +297,7 @@ describe("renderForMode() — a loader that reads the request", () => {
       cacheKey: "/r",
       revalidate: 0.01,
       load,
+      track: fakeTracker(() => reads).track,
       onRequestRead: (_reads: readonly string[], phase: string) => phases.push(phase),
     };
 
@@ -249,8 +309,9 @@ describe("renderForMode() — a loader that reads the request", () => {
     const after = await renderForMode(page, "isr", options);
 
     expect(stale.headers["X-Fast-Cache"]).toBe("STALE");
-    expect(after.content).toContain('loaded {"n":1}');
     expect(phases).toContain("regeneration");
+    expect(after.headers["X-Fast-Cache"]).toBe("BYPASS");
+    expect(after.content).toContain('loaded {"n":3}');
   });
 });
 

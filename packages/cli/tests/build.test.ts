@@ -256,7 +256,9 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
     const html = readFileSync(join(staticDir, "blog", "two", "index.html"), "utf8");
     expect(html).toContain("<h1>Post two</h1>");
     // The client adopts the data from the page's hydration state.
-    expect(html).toContain('"fast:loader":{"href":"/blog/two","data":{"title":"Post two"}}');
+    expect(html).toContain(
+      '"fast:loader":{"href":"/blog/two","data":{"title":"Post two"},"pathOnly":true}',
+    );
   });
 
   it("writes no file for a path whose loader answers with a Response", async () => {
