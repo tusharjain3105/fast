@@ -18,7 +18,10 @@ import type {
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
+import { compileSSRTemplates } from "./ssr-templates";
+
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
+export { compileSSRTemplates } from "./ssr-templates";
 
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection
@@ -655,6 +658,8 @@ export interface TransformResult {
   hasComputeWraps: boolean;
   /** True if at least one event prop was routed to registerEvent / registerLifecycle */
   hasEventRouting: boolean;
+  /** With `ssr`: why the SSR templates pass failed, when the code is the plain output instead. */
+  ssrFallback?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -801,6 +806,10 @@ export interface TransformOptions {
   // component, so the dev client can find mounted instances and decide whether
   // a hot swap is safe. Never enabled for production builds.
   hmr?: boolean;
+  // Server modules only: compile intrinsic elements to string templates
+  // (ssr-templates.ts). The markup is byte-identical to the runtime's; the
+  // output cannot render DOM in a browser that hydrates, so never for a client.
+  ssr?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1236,7 +1245,27 @@ export function transform(
   // construction, so the emitted code is byte-identical when the flag is off.
   if (options.hmr) emitHmrMetadata(program, filename, s);
 
-  return { code: s.toString(), hasComputeWraps, hasEventRouting };
+  const transformed = s.toString();
+  if (!options.ssr) return { code: transformed, hasComputeWraps, hasEventRouting };
+  const { code, ssrFallback } = _ssrOrPlain(filename, transformed);
+  return ssrFallback === undefined
+    ? { code, hasComputeWraps, hasEventRouting }
+    : { code, hasComputeWraps, hasEventRouting, ssrFallback };
+}
+
+// The templates are an optimisation over code that is already correct, so a
+// failure in that pass costs speed, never the page. The reason is returned so
+// a caller can say so, and a test can fail on it.
+export function _ssrOrPlain(
+  filename: string,
+  code: string,
+  compile: (filename: string, code: string) => string = compileSSRTemplates,
+): { code: string; ssrFallback?: string } {
+  try {
+    return { code: compile(filename, code) };
+  } catch (error) {
+    return { code, ssrFallback: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 // ---------------------------------------------------------------------------

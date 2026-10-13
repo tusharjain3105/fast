@@ -1,0 +1,381 @@
+// ---------------------------------------------------------------------------
+// The SSR compile target: intrinsic JSX elements become string templates.
+//
+// A server module renders in string mode, where jsx() walks props and children
+// per element and builds markup that is the same on every render for every
+// static part. This pass does that work once, at compile time. An element
+// becomes `_ssrElement(T, ...values)`: T holds the static markup between the
+// dynamic attributes and children, and the values are the element's own
+// expressions, in source order, so they evaluate exactly when jsx() would have
+// evaluated them. An element with nothing dynamic becomes `_ssrStatic(T)`, and
+// inside a compiled parent it is folded into the parent's markup.
+//
+// The output must be byte-identical to the runtime renderer's. Anything this
+// pass cannot prove it renders the same way is left as JSX for the runtime:
+// components, fragments, spreads, `key`, `children` and namespaced attributes
+// (bind:), duplicate attributes, children of a void element, and attribute
+// strings with an entity, a backslash or a line break. JSX text with an entity,
+// a tab, a carriage return or non-ASCII characters stays JSX too, as a fragment
+// value, so Bun's own JSX rules decode it.
+// ---------------------------------------------------------------------------
+
+import MagicString from "magic-string";
+import { parseSync } from "oxc-parser";
+
+// The runtime's escapers, copied, so static markup is escaped as rendered markup is.
+import { escapeAttr, escapeHtml } from "./escape";
+
+// Local aliases, so the emitted names cannot meet the module's own.
+const ELEMENT_HELPER = "__fastSsrEl";
+const STATIC_HELPER = "__fastSsrStatic";
+const TEMPLATE_PREFIX = "__fastSsrT";
+
+// The HTML void elements: the runtime renders no children and no closing tag.
+const VOID_TAGS = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+// oxc AST nodes are plain objects; the compiler reads them structurally.
+// oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+type AstNode = any;
+
+// A dynamic value of the element: an expression whose source stays in place, or
+// generated code (a fragment that keeps an awkward text child as JSX).
+type Hole =
+  | { kind: "source"; node: AstNode; element: ElementPlan | null }
+  | { kind: "code"; code: string };
+
+interface ElementPlan {
+  node: AstNode;
+  tag: string;
+  isStatic: boolean;
+  // Static markup around the dynamic attributes, and the dynamic attribute names.
+  open: string[];
+  names: string[];
+  // Static markup around the dynamic children.
+  kids: string[];
+  close: string;
+  // The static markup of the whole element, when isStatic.
+  html: string;
+  // Dynamic attributes, then dynamic children, in source order.
+  holes: Hole[];
+  // For a render outside string mode: the element as jsx() would have built it.
+  shape: string;
+}
+
+function staticAttribute(name: string, value: string | true): string {
+  // data-active is client-only, and className is the class attribute.
+  if (name === "data-active") return "";
+  return ` ${name === "className" ? "class" : name}="${escapeAttr(String(value))}"`;
+}
+
+// JSX text as the JSX transform delivers it, for the text this pass accepts:
+// printable ASCII, spaces, tabs and line feeds. Lines are trimmed where they
+// meet a line break, blank lines are dropped, and the rest are joined by one
+// space. Returns null for a tab that survives trimming, where JSX transforms
+// disagree (Babel turns it into a space, esbuild keeps it).
+function cookJsxText(raw: string): string | null {
+  if (!/^[\x20-\x7e\t\n]*$/.test(raw) || raw.includes("&")) return null;
+  const lines = raw.split("\n");
+  // Starts at 0 as in Babel's cleanJSXElementLiteralChild: a text with no
+  // non-blank line, such as one space between siblings, is kept as written.
+  let lastNonBlank = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (/[^ \t]/.test(lines[i] as string)) lastNonBlank = i;
+  }
+  let text = "";
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i] as string;
+    if (i > 0) line = line.replace(/^[ \t]+/, "");
+    if (i < lines.length - 1) line = line.replace(/[ \t]+$/, "");
+    if (line === "") continue;
+    text += i === lastNonBlank ? line : `${line} `;
+  }
+  return text.includes("\t") ? null : text;
+}
+
+function isPlainAttributeString(raw: string): boolean {
+  return !/[&\\\n\r]/.test(raw);
+}
+
+function isJsxNode(node: AstNode): boolean {
+  return node?.type === "JSXElement" || node?.type === "JSXFragment";
+}
+
+function isStringLiteral(node: AstNode): boolean {
+  return node?.type === "Literal" && typeof node.value === "string";
+}
+
+function intrinsicTag(node: AstNode): string | null {
+  const name = node.openingElement?.name;
+  if (name?.type !== "JSXIdentifier") return null;
+  const tag = name.name as string;
+  return /^[a-z][a-zA-Z0-9_-]*$/.test(tag) ? tag : null;
+}
+
+/** Returns null when the element must stay JSX for the runtime. */
+function planElement(node: AstNode, source: string): ElementPlan | null {
+  const tag = intrinsicTag(node);
+  if (tag === null) return null;
+  const isVoid = VOID_TAGS.has(tag);
+
+  const holes: Hole[] = [];
+  const open: string[] = [`<${tag}`];
+  const names: string[] = [];
+  const shapeAttrs: string[] = [];
+  const seen = new Set<string>();
+
+  for (const attr of node.openingElement.attributes) {
+    if (attr.type !== "JSXAttribute" || attr.name?.type !== "JSXIdentifier") return null;
+    const name = attr.name.name as string;
+    if (name === "key" || name === "children" || seen.has(name)) return null;
+    seen.add(name);
+
+    const value = attr.value;
+    let staticValue: string | true | null = null;
+    if (value === null) {
+      staticValue = true;
+    } else if (value.type === "Literal") {
+      const raw = source.slice((value.start as number) + 1, (value.end as number) - 1);
+      if (!isPlainAttributeString(raw)) return null;
+      staticValue = raw;
+    } else if (value.type === "JSXExpressionContainer") {
+      const expr = value.expression;
+      if (expr.type === "JSXEmptyExpression") return null;
+      if (isStringLiteral(expr)) staticValue = expr.value as string;
+    }
+
+    if (staticValue !== null) {
+      open[open.length - 1] += staticAttribute(name, staticValue);
+      shapeAttrs.push(`[${JSON.stringify(name)},${JSON.stringify(staticValue)}]`);
+      continue;
+    }
+
+    const expr = value.type === "JSXExpressionContainer" ? value.expression : value;
+    shapeAttrs.push(`[${JSON.stringify(name)},{v:${holes.length}}]`);
+    holes.push({ kind: "source", node: expr, element: null });
+    names.push(name);
+    open.push("");
+  }
+
+  const kids: string[] = [""];
+  const shapeKids: string[] = [];
+  let childCount = 0;
+  for (const child of node.children) {
+    if (child.type === "JSXText") {
+      const raw = source.slice(child.start as number, child.end as number);
+      const text = cookJsxText(raw);
+      if (text === "") continue;
+      if (text !== null) {
+        kids[kids.length - 1] += escapeHtml(text);
+        shapeKids.push(JSON.stringify(text));
+        childCount++;
+        continue;
+      }
+      // The JSX transform decodes this text (entities, unusual whitespace) as a
+      // fragment's child; an empty fragment renders nothing, as dropped text does.
+      shapeKids.push(`{v:${holes.length}}`);
+      holes.push({ kind: "code", code: `<>${raw}</>` });
+      kids.push("");
+      childCount++;
+      continue;
+    }
+    if (child.type === "JSXExpressionContainer") {
+      const expr = child.expression;
+      if (expr.type === "JSXEmptyExpression") continue;
+      if (isStringLiteral(expr)) {
+        kids[kids.length - 1] += escapeHtml(expr.value as string);
+        shapeKids.push(JSON.stringify(expr.value));
+        childCount++;
+        continue;
+      }
+      shapeKids.push(`{v:${holes.length}}`);
+      holes.push({ kind: "source", node: expr, element: null });
+      kids.push("");
+      childCount++;
+      continue;
+    }
+    if (child.type === "JSXElement") {
+      const plan = planElement(child, source);
+      childCount++;
+      if (plan?.isStatic) {
+        kids[kids.length - 1] += plan.html;
+        shapeKids.push(plan.shape);
+        continue;
+      }
+      shapeKids.push(`{v:${holes.length}}`);
+      holes.push({ kind: "source", node: child, element: plan });
+      kids.push("");
+      continue;
+    }
+    if (child.type === "JSXFragment") {
+      shapeKids.push(`{v:${holes.length}}`);
+      holes.push({ kind: "source", node: child, element: null });
+      kids.push("");
+      childCount++;
+      continue;
+    }
+    // A JSX spread child.
+    return null;
+  }
+  if (isVoid && childCount > 0) return null;
+
+  const close = isVoid ? "" : `</${tag}>`;
+  const isStatic = holes.length === 0;
+  return {
+    node,
+    tag,
+    isStatic,
+    open,
+    names,
+    kids,
+    close,
+    html: isStatic ? `${open[0]}>${kids[0]}${close}` : "",
+    holes,
+    shape: `[${JSON.stringify(tag)},[${shapeAttrs.join(",")}],[${shapeKids.join(",")}]]`,
+  };
+}
+
+function countNewlines(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
+  return count;
+}
+
+/**
+ * Compiles the intrinsic elements of a module for the server. Returns the code
+ * unchanged when it has none, or when it cannot be parsed.
+ */
+export function compileSSRTemplates(filename: string, code: string): string {
+  if (code.includes(ELEMENT_HELPER) || code.includes(TEMPLATE_PREFIX)) return code;
+  const { program, errors } = parseSync(filename, code, { sourceType: "module", lang: "tsx" });
+  if (errors.length > 0) return code;
+
+  const s = new MagicString(code);
+  const templates: string[] = [];
+  let usesElement = false;
+  let usesStatic = false;
+
+  // Replaces a stretch of source, keeping its line count so stack traces still
+  // point at the line that was written.
+  // Two sibling elements can touch (`</li><li>`), leaving no source between them.
+  function overwrite(start: number, end: number, text: string): void {
+    if (start === end) {
+      s.appendLeft(start, text);
+      return;
+    }
+    const missing = countNewlines(code.slice(start, end)) - countNewlines(text);
+    // update, not overwrite: text another edit attached at the edge survives.
+    s.update(start, end, missing > 0 ? text + "\n".repeat(missing) : text);
+  }
+
+  function walk(node: AstNode): void {
+    if (node === null || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (isJsxNode(node)) {
+      visitJsx(node, false);
+      return;
+    }
+    for (const key in node) {
+      if (key === "start" || key === "end" || key === "type") continue;
+      const value = node[key];
+      if (value !== null && typeof value === "object") walk(value);
+    }
+  }
+
+  // An element or fragment found in expression position, or as a child of JSX
+  // that stays JSX (asChild: a replacement there needs braces).
+  function visitJsx(node: AstNode, asChild: boolean): void {
+    const plan = node.type === "JSXElement" ? planElement(node, code) : null;
+    if (plan !== null) {
+      emitElement(plan, asChild);
+      return;
+    }
+    visitKeptJsx(node);
+  }
+
+  function visitKeptJsx(node: AstNode): void {
+    for (const attr of node.openingElement?.attributes ?? []) {
+      if (attr.type === "JSXSpreadAttribute") {
+        walk(attr.argument);
+      } else if (attr.value?.type === "JSXExpressionContainer") {
+        walk(attr.value.expression);
+      } else if (isJsxNode(attr.value)) {
+        visitJsx(attr.value, true);
+      }
+    }
+    for (const child of node.children ?? []) {
+      if (child.type === "JSXExpressionContainer" || child.type === "JSXSpreadChild") {
+        walk(child.expression);
+      } else if (isJsxNode(child)) {
+        visitJsx(child, true);
+      }
+    }
+  }
+
+  function emitElement(plan: ElementPlan, asChild: boolean): void {
+    const index = templates.length;
+    const name = `${TEMPLATE_PREFIX}${index}`;
+    const before = asChild ? "{" : "";
+    const after = asChild ? "}" : "";
+    const start = plan.node.start as number;
+    const end = plan.node.end as number;
+
+    if (plan.isStatic) {
+      templates.push(`const ${name}={html:${JSON.stringify(plan.html)},shape:${plan.shape}};`);
+      usesStatic = true;
+      overwrite(start, end, `${before}${STATIC_HELPER}(${name})${after}`);
+      return;
+    }
+
+    templates.push(
+      `const ${name}={open:${JSON.stringify(plan.open)},names:${JSON.stringify(plan.names)},` +
+        `kids:${JSON.stringify(plan.kids)},close:${JSON.stringify(plan.close)},shape:${plan.shape}};`,
+    );
+    usesElement = true;
+
+    // Generated holes are written into the gap before the next source hole.
+    let pending = `${before}${ELEMENT_HELPER}(${name}`;
+    let cursor = start;
+    for (const hole of plan.holes) {
+      if (hole.kind === "code") {
+        pending += `, ${hole.code}`;
+        continue;
+      }
+      const holeStart = hole.node.start as number;
+      overwrite(cursor, holeStart, `${pending}, `);
+      pending = "";
+      cursor = hole.node.end as number;
+      if (hole.element !== null) emitElement(hole.element, false);
+      else if (isJsxNode(hole.node)) visitJsx(hole.node, false);
+      else walk(hole.node);
+    }
+    overwrite(cursor, end, `${pending})${after}`);
+  }
+
+  walk(program);
+  if (templates.length === 0) return code;
+
+  const imports: string[] = [];
+  if (usesElement) imports.push(`_ssrElement as ${ELEMENT_HELPER}`);
+  if (usesStatic) imports.push(`_ssrStatic as ${STATIC_HELPER}`);
+  // One line, ahead of the first, so every original line keeps its number.
+  s.prepend(`import { ${imports.join(", ")} } from "@fast/core/jsx-runtime";${templates.join("")}`);
+  return s.toString();
+}

@@ -2,6 +2,7 @@ import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { compute } from "../reactivity/compute";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
+import { escapeAttr, escapeHtml } from "./escape";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -150,13 +151,7 @@ export class SafeHtml {
   }
 }
 
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function escapeAttr(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-}
+export { escapeAttr, escapeHtml };
 
 function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
@@ -234,12 +229,128 @@ function withSSRKey(html: SafeHtml, key: unknown): string {
   return html as unknown as string;
 }
 
+// Set by ssrAttribute and ssrChild for the caller to read straight after the
+// call. A module flag instead of a returned pair keeps the per-element path free
+// of allocations. Each call assigns it last, after any nested render a reactive
+// value may run, so a nested element never leaks its flag into its parent.
+let _ssrFlag = false;
+
+// One attribute in string mode. Sets _ssrFlag when the element needs a
+// data-fast-ev marker: an event handler, or a reactive value hydration must
+// re-subscribe.
+function ssrAttribute(key: string, value: unknown): string {
+  let val = value;
+  let reactive = false;
+  if (isReactive(value)) {
+    // Fully unwrap: a reactive prop forwarded through a component nests
+    // (compute(() => compute(...))); a single unwrap would leave an object.
+    val = deepResolveReactive(value).value;
+    reactive = true;
+  }
+
+  // Event handlers and data-active are client-only.
+  if (typeof value === "function" && key.startsWith("on")) {
+    _ssrFlag = true;
+    return "";
+  }
+  _ssrFlag = reactive;
+  if (key === "data-active") return "";
+
+  if (key === "className") return ` class="${escapeAttr(String(val))}"`;
+  if (key === "style") {
+    if (typeof val === "object" && val !== null) {
+      let styleStr = "";
+      let first = true;
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        styleStr += `${first ? "" : ";"}${camelToKebab(k)}:${v}`;
+        first = false;
+      }
+      return ` style="${escapeAttr(styleStr)}"`;
+    }
+    // String style: emitted as written, no camelCase conversion.
+    if (typeof val === "string") return ` style="${escapeAttr(val)}"`;
+  }
+  return ` ${key}="${escapeAttr(String(val))}"`;
+}
+
+function ssrReactiveChild(child: ReactiveChild): string {
+  const flat = flattenReactive(child);
+  const id = _nextSSRId(flat);
+  const val = flat.value;
+  // JSX conditional wrapped in compute(): already-serialized HTML.
+  if (val instanceof SafeHtml) return `<!--fast:${id}-->${val.html}<!--/fast-->`;
+  // Falsy conditional: an empty marker pair for hydration.
+  if (val === false || val === null || val === undefined) return `<!--fast:${id}--><!--/fast-->`;
+  if (Array.isArray(val)) {
+    // Array of JSX elements (e.g., items.map() wrapped in compute).
+    const arrHtml = (val as unknown[])
+      .flat(Infinity)
+      .map((item) => {
+        if (item instanceof SafeHtml) return (item as SafeHtml).html;
+        if (item === null || item === undefined || item === false) return "";
+        return escapeHtml(stringify(item));
+      })
+      .join("");
+    return `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
+  }
+  return `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
+}
+
+// One child in string mode, arrays walked depth first as flat(Infinity) would.
+// Sets _ssrFlag when the child, or anything in it, is reactive.
+function ssrChild(child: unknown): string {
+  if (child === null || child === undefined || child === false) {
+    _ssrFlag = false;
+    return "";
+  }
+  if (child instanceof SafeHtml) {
+    _ssrFlag = false;
+    return child.html;
+  }
+  if (typeof child === "string") {
+    _ssrFlag = false;
+    return escapeHtml(child);
+  }
+  if (typeof child === "number") {
+    _ssrFlag = false;
+    return escapeHtml(String(child));
+  }
+  if (Array.isArray(child)) {
+    let html = "";
+    let reactive = false;
+    for (let i = 0; i < child.length; i++) {
+      html += ssrChild(child[i]);
+      if (_ssrFlag) reactive = true;
+    }
+    _ssrFlag = reactive;
+    return html;
+  }
+  if (isReactive(child)) {
+    const html = ssrReactiveChild(child);
+    _ssrFlag = true;
+    return html;
+  }
+  _ssrFlag = false;
+  // Any other value (an Error, an object with toString) is text. Only SafeHtml,
+  // which a render produced, is markup.
+  return escapeHtml(String(child));
+}
+
+// Children arrive as h()'s own rest array, so it is only copied when a child is
+// itself an array that needs flattening.
+function flatChildren(children: Child[]): Child[] {
+  for (let i = 0; i < children.length; i++) {
+    if (Array.isArray(children[i])) return (children as unknown[]).flat(Infinity) as Child[];
+  }
+  return children;
+}
+
 // Build an HTML string from tag + props + children in SSR string mode.
 // Returns a string cast as Node to satisfy TypeScript call sites.
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   if (typeof tag === "function") {
     // Component path — call once, children already processed by outer h() calls.
-    const flat = (children as unknown[]).flat(Infinity) as Child[];
+    const flat = flatChildren(children);
     const childProp = flat.length === 1 ? flat[0] : flat;
     const result = tag({ ...(props ?? {}), children: childProp });
     // A key on the call site reaches the markup as data-fast-key (documented
@@ -266,21 +377,22 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 
   // Build attribute string.
   let attrStr = "";
-  let hasEvents = false;
-  let hasProactiveProps = false;
+  let needsMarker = false;
   let boundContent: string | undefined;
   let boundSelected: string[] | undefined;
   if (props) {
-    for (const [key, value] of Object.entries(props)) {
+    for (const key of Object.keys(props)) {
       if (key === "children") continue;
-      const binding = boundProp(tag, key, value);
+      const value = props[key];
+      // boundProp is null for every key but bind:value and bind:checked.
+      const binding = key.startsWith("bind:") ? boundProp(tag, key, value) : null;
       if (binding !== null) {
         const bound = renderBoundSSR(tag, binding.attribute, binding.box, props, escapeAttr);
         attrStr += bound.attr;
         boundContent = bound.content ?? boundContent;
         boundSelected = bound.selected ?? boundSelected;
         // The marker is how hydration finds the element to bind.
-        hasProactiveProps = true;
+        needsMarker = true;
         continue;
       }
       if (key === "key") {
@@ -295,85 +407,20 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         }
         continue;
       }
-
-      let val = value;
-      if (isReactive(value)) {
-        hasProactiveProps = true;
-        // Fully unwrap — a reactive prop forwarded through a component nests
-        // (compute(() => compute(...))); a single unwrap would leave an object.
-        val = deepResolveReactive(value).value;
-      }
-
-      // Skip event handlers and data-active (client-only).
-      if (key.startsWith("on") && typeof value === "function") {
-        hasEvents = true;
-        continue;
-      }
-      if (key === "data-active") continue;
-
-      if (key === "className") {
-        attrStr += ` class="${escapeAttr(String(val))}"`;
-      } else if (key === "style" && typeof val === "object" && val !== null) {
-        const styleStr = Object.entries(val as Record<string, unknown>)
-          .map(([k, v]) => `${camelToKebab(k)}:${v}`)
-          .join(";");
-        attrStr += ` style="${escapeAttr(styleStr)}"`;
-      } else if (key === "style" && typeof val === "string") {
-        // String style — sanitise and emit as-is; no camelCase conversion.
-        attrStr += ` style="${escapeAttr(val)}"`;
-      } else {
-        attrStr += ` ${key}="${escapeAttr(String(val))}"`;
-      }
+      attrStr += ssrAttribute(key, value);
+      if (_ssrFlag) needsMarker = true;
     }
   }
 
   // Add event/prop marker so hydration can find this element and attach handlers.
-  if (hasEvents || hasProactiveProps) {
-    const eventId = _nextEventId();
-    attrStr += ` data-fast-ev="${eventId}"`;
-  }
+  if (needsMarker) attrStr += ` data-fast-ev="${_nextEventId()}"`;
 
   // Build child HTML string.
   let childHtml = "";
   let hasReactive = false;
-  const flat = (children as unknown[]).flat(Infinity) as Child[];
-
-  for (const child of flat) {
-    if (child === null || child === undefined || child === false) continue;
-    if (child instanceof SafeHtml) {
-      // Result of a nested h() call in SSR mode — already serialized HTML.
-      childHtml += child.html;
-    } else if (isReactive(child)) {
-      hasReactive = true;
-      const flat = flattenReactive(child);
-      const id = _nextSSRId(flat);
-      const val = flat.value;
-      if (val instanceof SafeHtml) {
-        // JSX conditional wrapped in compute() — already-serialized HTML.
-        childHtml += `<!--fast:${id}-->${val.html}<!--/fast-->`;
-      } else if (val === false || val === null || val === undefined) {
-        // Falsy conditional — empty marker pair for hydration.
-        childHtml += `<!--fast:${id}--><!--/fast-->`;
-      } else if (Array.isArray(val)) {
-        // Array of JSX elements (e.g., items.map() wrapped in compute).
-        const arrHtml = (val as unknown[])
-          .flat(Infinity)
-          .map((item) => {
-            if (item instanceof SafeHtml) return (item as SafeHtml).html;
-            if (item === null || item === undefined || item === false) return "";
-            return escapeHtml(stringify(item));
-          })
-          .join("");
-        childHtml += `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
-      } else {
-        childHtml += `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
-      }
-    } else if (typeof child === "string" || typeof child === "number") {
-      // Raw text content — must be HTML-escaped.
-      childHtml += escapeHtml(String(child));
-    } else {
-      childHtml += String(child);
-    }
+  for (let i = 0; i < children.length; i++) {
+    childHtml += ssrChild(children[i]);
+    if (_ssrFlag) hasReactive = true;
   }
 
   if (boundContent !== undefined) childHtml = escapeHtml(boundContent);
@@ -389,6 +436,50 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     : new SafeHtml(`<${tag}${attrStr}>${childHtml}</${tag}>`);
   if (props?.key === undefined) return html as unknown as string;
   return withSSRKey(html, isReactive(props.key) ? deepResolveReactive(props.key).value : props.key);
+}
+
+/**
+ * An intrinsic element the compiler's SSR target split into static and dynamic
+ * parts (@fast/compiler, ssr-templates.ts).
+ *
+ * `open` holds the static markup around the dynamic attributes: open[0] starts
+ * with `<tag`, and open[i + 1] follows dynamic attribute i. `kids` does the
+ * same for the children, kids[0] following the opening tag's `>`.
+ */
+export interface SSRTemplate {
+  open: string[];
+  names: string[];
+  kids: string[];
+  close: string;
+}
+
+/**
+ * Renders a compiled element in string mode, byte-identical to _hSSR for the
+ * same tag, props and children. `values` holds the dynamic attribute values,
+ * then the dynamic children, which the caller evaluated in source order, as
+ * jsx() would have evaluated its props.
+ */
+export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
+  const { open, names, kids } = template;
+  const attrCount = names.length;
+  let attrStr = open[0] as string;
+  let needsMarker = false;
+  for (let i = 0; i < attrCount; i++) {
+    attrStr += ssrAttribute(names[i] as string, values[i]);
+    if (_ssrFlag) needsMarker = true;
+    attrStr += open[i + 1] as string;
+  }
+  if (needsMarker) attrStr += ` data-fast-ev="${_nextEventId()}"`;
+
+  let childHtml = kids[0] as string;
+  let hasReactive = false;
+  for (let i = 1; i < kids.length; i++) {
+    childHtml += ssrChild(values[attrCount + i - 1]);
+    if (_ssrFlag) hasReactive = true;
+    childHtml += kids[i] as string;
+  }
+  if (hasReactive) attrStr += ' data-fast-hydratable="true"';
+  return new SafeHtml(attrStr + ">" + childHtml + template.close) as unknown as Node;
 }
 
 type Props = Record<string, unknown> | null;
@@ -789,8 +880,8 @@ export function Fragment({ children }: { children?: Child | Child[] }): Document
       .map((c) => {
         if (c == null || c === false) return "";
         if (c instanceof SafeHtml) return c.html;
-        if (typeof c === "string" || typeof c === "number") return escapeHtml(String(c));
-        return String(c); // fallback
+        // Anything that is not rendered markup is text, as in ssrChild.
+        return escapeHtml(String(c));
       })
       .join("");
     return new SafeHtml(html) as unknown as DocumentFragment;

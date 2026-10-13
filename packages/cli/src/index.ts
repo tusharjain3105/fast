@@ -294,6 +294,24 @@ const _nodeStubPlugin: import("bun").BunPlugin = {
  * modules to classify them. Registering once at startup removes the ordering
  * question entirely, and stops the plugin being re-registered per request.
  */
+// Server modules compile their markup to string templates (@fast/compiler's SSR
+// target) unless fast.config.ts or FAST_SSR_TEMPLATES turns it off. Each command
+// sets it from ssr-templates-config.ts before the first server module loads.
+let ssrTemplates = true;
+
+// The page still renders correctly, through the JSX runtime, so this is a
+// warning; it names the file so the template compiler's gap can be reported.
+function warnSsrConfig(message: string): void {
+  console.warn(kleur.yellow(`[ssr] ${message}`));
+}
+
+function warnSsrFallback(file: string, reason: string | undefined): void {
+  if (reason === undefined) return;
+  console.warn(
+    kleur.yellow(`[ssr] ${file} renders without SSR templates (compile failed: ${reason}).`),
+  );
+}
+
 let _ssrPluginReady: Promise<void> | null = null;
 function ensureSsrPlugin(
   pkgCoreDir: string,
@@ -334,9 +352,11 @@ function ensureSsrPlugin(
             // side only means the server and the browser compile the
             // same file two different ways, the divergence this
             // onLoad hook exists to prevent.
-            const { code } = transform(filePathOnly, source, {
+            const { code, ssrFallback } = transform(filePathOnly, source, {
               devtools: devtoolsEnabled,
+              ssr: ssrTemplates,
             });
+            warnSsrFallback(filePathOnly, ssrFallback);
             return { contents: code, loader: "tsx" };
           } catch (error) {
             // Falling back to untransformed source keeps the server up, but
@@ -371,7 +391,8 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
       const source = await Bun.file(args.path).text();
       try {
         const { transform } = await import("../../compiler/src/index");
-        const { code } = transform(args.path, source);
+        const { code, ssrFallback } = transform(args.path, source, { ssr: ssrTemplates });
+        warnSsrFallback(args.path, ssrFallback);
         return { contents: code, loader: "tsx" };
       } catch {
         return { contents: source, loader: "tsx" };
@@ -697,6 +718,26 @@ export default function Page() {
     let routesDirInfo: import("./routes-dir").RoutesDir;
     try {
       routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);
+      const { resolveSsrTemplates, resolveStartSsrTemplates } =
+        await import("./ssr-templates-config");
+      // A bundled server (dist/server, the binary) already holds compiled pages.
+      const bundled = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ !== undefined;
+      if (isDev) {
+        ssrTemplates = resolveSsrTemplates(fastConfig, process.env, warnSsrConfig);
+      } else if (bundled) {
+        if ((process.env.FAST_SSR_TEMPLATES ?? "") !== "") {
+          warnSsrConfig(
+            "FAST_SSR_TEMPLATES has no effect on a bundled server; set it for fast build.",
+          );
+        }
+      } else {
+        ssrTemplates = resolveStartSsrTemplates(
+          pathResolve(projectPath, ".fast", "dist"),
+          fastConfig,
+          process.env,
+          warnSsrConfig,
+        );
+      }
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -2507,7 +2548,8 @@ export default undefined;
                   });
                 };
 
-                const collectedStyles = new Set<string>();
+                // The request scope's own set, so the render runs in that scope instead of a copy.
+                const collectedStyles = serverStorage.getStore()?.styles ?? new Set<string>();
                 const tSsrStart = performance.now();
                 const rendered = await span(
                   pageRenderMode,
@@ -3029,7 +3071,7 @@ ${prodCssLinks}    <style>
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
     // As in dev: a fast.config.ts that fails to load is a warning and the
-    // defaults apply. Only an invalid routesDir stops the build.
+    // defaults apply. Only an invalid routesDir or ssr.templates stops the build.
     let fastConfig: Record<string, unknown> | undefined;
     try {
       fastConfig = await loadFastConfig(projectPath);
@@ -3038,8 +3080,10 @@ ${prodCssLinks}    <style>
     }
     let routesDir: string;
     let routesName: string;
+    const ssrConfig = await import("./ssr-templates-config");
     try {
       ({ dir: routesDir, name: routesName } = resolveRoutesDir(projectPath, fastConfig?.routesDir));
+      ssrTemplates = ssrConfig.resolveSsrTemplates(fastConfig, process.env, warnSsrConfig);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -3054,6 +3098,8 @@ ${prodCssLinks}    <style>
 
     // Clear old build
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
+    // fast start serves with the choice this build made.
+    await ssrConfig.writeBuiltSsrTemplates(outDir, ssrTemplates);
 
     // Discover routes
     const scannedRoutes = await scanRoutes(routesDir, routesName);

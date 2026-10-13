@@ -24,7 +24,7 @@ import { serverStorage } from "../server/context";
 import type { CookieAPI } from "../server/cookie";
 import { createCookieAPI } from "../server/cookie";
 import { isTrackedFill } from "./request-reads";
-import "./server-url";
+import { _isPageScope } from "./server-url";
 
 // Re-export so consumers can import FastServerContext from this module path.
 export type { FastServerContext };
@@ -97,6 +97,34 @@ function normalizeCookies(input?: CookiesInput): CookieAPI {
   return createCookieAPI(input as Record<string, string>);
 }
 
+// A render inside a page request's own scope (runWithServerUrl) runs in that
+// scope rather than a copy, when the copy would hold exactly what the scope
+// already does: no caller overrides, the scope's own styles set (or none), and
+// nothing the copy would default. Running in it means a write to Fast.server
+// during the render (a session assigned, say) persists for the rest of the
+// request, where a copy would have dropped it. A tracked cache fill's scope is
+// never a page scope, so a fill always gets its own context.
+function canReuseScope(ambient: FastServerContext, ctx: RenderOptions | undefined): boolean {
+  return (
+    _isPageScope(ambient) &&
+    (ctx?.styles === undefined || ctx.styles === ambient.styles) &&
+    ctx?.cookies === undefined &&
+    ctx?.headers === undefined &&
+    ctx?.session === undefined &&
+    ctx?.user === undefined &&
+    ctx?.locale === undefined &&
+    ctx?.request === undefined &&
+    ambient.headers !== undefined &&
+    ambient.headers !== null &&
+    ambient.session !== undefined &&
+    ambient.user !== undefined &&
+    ambient.locale !== undefined &&
+    ambient.locale !== null &&
+    ambient.request !== undefined &&
+    ambient.request !== null
+  );
+}
+
 // ---------------------------------------------------------------------------
 // renderToString — executes the component factory in SSR string mode.
 // Always async: the factory may await ssrFetch() calls.
@@ -159,6 +187,31 @@ function lazyFillContext(
   };
 }
 
+// The render's own context: the caller's options over what the scope holds.
+// A tracked cache fill gets the lazy accessors; anything else a plain copy.
+function copyContext(
+  ambient: FastServerContext | undefined,
+  ctx: RenderOptions | undefined,
+): FastServerContext {
+  const shared: SharedContext = {
+    cookies:
+      ctx?.cookies === undefined && ambient !== undefined
+        ? ambient.cookies
+        : normalizeCookies(ctx?.cookies),
+    headers: ctx?.headers ?? ambient?.headers ?? {},
+    styles: ctx?.styles ?? new Set<string>(),
+    request: ctx?.request ?? ambient?.request ?? new Request("http://localhost/"),
+    routeUrl: ambient?.routeUrl,
+  };
+  if (ambient !== undefined && isTrackedFill(ambient)) return lazyFillContext(shared, ctx, ambient);
+  return {
+    ...shared,
+    session: ctx?.session ?? ambient?.session ?? null,
+    user: ctx?.user ?? ambient?.user ?? null,
+    locale: ctx?.locale ?? ambient?.locale ?? "en",
+  };
+}
+
 export async function renderToString(
   factory: () => Node | Promise<Node>,
   ctx?: RenderOptions,
@@ -180,38 +233,24 @@ export async function renderToString(
   // scope holds, so a session a middleware assigned is the session the page
   // reads. Explicit options still win, for callers that render in isolation.
   const ambient = serverStorage.getStore();
-  const shared: SharedContext = {
-    cookies:
-      ctx?.cookies === undefined && ambient !== undefined
-        ? ambient.cookies
-        : normalizeCookies(ctx?.cookies),
-    headers: ctx?.headers ?? ambient?.headers ?? {},
-    styles: ctx?.styles ?? new Set<string>(),
-    request: ctx?.request ?? ambient?.request ?? new Request("http://localhost/"),
-    routeUrl: ambient?.routeUrl,
-  };
-  const context: FastServerContext =
-    ambient !== undefined && isTrackedFill(ambient)
-      ? lazyFillContext(shared, ctx, ambient)
-      : {
-          ...shared,
-          session: ctx?.session ?? ambient?.session ?? null,
-          user: ctx?.user ?? ambient?.user ?? null,
-          locale: ctx?.locale ?? ambient?.locale ?? "en",
-        };
+  const reuseAmbient = ambient !== undefined && canReuseScope(ambient, ctx);
+  const context = reuseAmbient ? ambient : copyContext(ambient, ctx);
 
   // Keep the backward-compat let binding in sync for sequential callers.
   server = context;
 
   let html: string;
   try {
-    // serverStorage.run() ensures Fast.server is isolated per concurrent request.
-    html = await serverStorage.run(context, async () => {
-      const result = await Promise.resolve(factory());
-      // In string mode, h() returns SafeHtml objects cast as Node.
-      // SafeHtml.toString() returns the serialized HTML — String() unwraps it.
-      return String(result);
-    });
+    // A scope of the render's own isolates Fast.server per concurrent request;
+    // a page request's scope already is one.
+    html = reuseAmbient
+      ? String(await factory())
+      : await serverStorage.run(context, async () => {
+          const result = await Promise.resolve(factory());
+          // In string mode, h() returns SafeHtml objects cast as Node.
+          // SafeHtml.toString() returns the serialized HTML, so String() unwraps it.
+          return String(result);
+        });
   } finally {
     _renderDepth--;
     if (_renderDepth === 0) {

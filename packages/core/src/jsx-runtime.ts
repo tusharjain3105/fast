@@ -6,7 +6,8 @@
 // After our compiler transform (PRD-04), all reactive expressions are already
 // wrapped in compute() before reaching the jsx-runtime.
 
-import { Fragment, h } from "./dom/h";
+import { _hSSRTemplate, Fragment, h, SafeHtml, type SSRTemplate } from "./dom/h";
+import { _ssrStringMode } from "./reactivity/env";
 
 export { Fragment };
 
@@ -31,6 +32,52 @@ export function jsxs(type: Tag, { children, ...props }: Props, key?: unknown): N
 
 // jsxDEV — development mode alias (same behaviour as jsxs)
 export const jsxDEV = jsxs;
+
+// ---------------------------------------------------------------------------
+// The compiler's SSR target (@fast/compiler, ssr-templates.ts) turns intrinsic
+// elements of server modules into these calls. In string mode they render the
+// markup jsx() would have, from precomputed static parts. Outside it they build
+// the element through h() from the template's shape, as jsx() would.
+// ---------------------------------------------------------------------------
+
+type ShapeValue = string | true | { v: number };
+type ShapeNode = string | { v: number } | ShapeElement;
+type ShapeElement = [string, [string, ShapeValue][], ShapeNode[]];
+
+interface CompiledElement extends SSRTemplate {
+  shape: ShapeElement;
+}
+
+interface CompiledStatic {
+  html: string;
+  shape: ShapeElement;
+}
+
+function isHole(value: ShapeValue | ShapeNode): value is { v: number } {
+  return typeof value === "object" && !Array.isArray(value);
+}
+
+function buildShape(shape: ShapeElement, values: unknown[]): Node {
+  const [tag, attrs, children] = shape;
+  const props: Record<string, unknown> = {};
+  for (const [name, value] of attrs) props[name] = isHole(value) ? values[value.v] : value;
+  const kids = children.map((child) => {
+    if (typeof child === "string") return child;
+    if (isHole(child)) return values[child.v];
+    return buildShape(child, values);
+  });
+  return h(tag, props, ...(kids as never[]));
+}
+
+export function _ssrElement(template: CompiledElement, ...values: unknown[]): Node {
+  if (_ssrStringMode) return _hSSRTemplate(template, values);
+  return buildShape(template.shape, values);
+}
+
+export function _ssrStatic(template: CompiledStatic): Node {
+  if (_ssrStringMode) return new SafeHtml(template.html) as unknown as Node;
+  return buildShape(template.shape, []);
+}
 
 // ---------------------------------------------------------------------------
 // TypeScript JSX type declarations
