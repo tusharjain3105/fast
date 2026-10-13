@@ -312,3 +312,77 @@ describe("cors() — the rpc endpoint", () => {
     expect(preflight.response.headers.get("access-control-allow-origin")).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Review fixes: RegExp state, anchoring, route-set headers, origin spelling, maxAge
+// ---------------------------------------------------------------------------
+
+describe("cors() — review fixes", () => {
+  it("a RegExp with g or y — the same origin passes twice in a row", async () => {
+    for (const pattern of [/^http:\/\/app\.test$/g, /^http:\/\/app\.test$/y]) {
+      for (const middleware of [cors({ origin: pattern }), cors({ origin: [pattern] })]) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const { response } = await run(middleware, contextFor());
+          expect(response.headers.get("access-control-allow-origin")).toBe("http://app.test");
+        }
+      }
+    }
+  });
+
+  it("an unanchored RegExp — refused at startup, suggesting the anchored form", () => {
+    expect(() => cors({ origin: /^https:\/\/app\.test/ })).toThrow(
+      /\/\^https:\\\/\\\/app\\\.test\$\//,
+    );
+    expect(() => cors({ origin: ["http://a.test", /app\.test/] })).toThrow(/end with \$/);
+  });
+
+  it("a suffix pattern ending in $ — allowed", () => {
+    expect(() => cors({ origin: /\.app\.test$/ })).not.toThrow();
+  });
+
+  it("merges Expose-Headers with the route's own, without duplicates", async () => {
+    const middleware = cors({ origin: "http://app.test", exposeHeaders: ["x-total", "x-page"] });
+    const { response } = await run(
+      middleware,
+      contextFor(),
+      () => new Response("ok", { headers: { "access-control-expose-headers": "X-Total, x-own" } }),
+    );
+    expect(response.headers.get("access-control-expose-headers")).toBe("X-Total, x-own, x-page");
+  });
+
+  it("keeps Allow-Credentials, Allow-Methods and Allow-Headers the route set", async () => {
+    const middleware = cors({ origin: "http://app.test", credentials: true });
+    const own = {
+      "access-control-allow-credentials": "false",
+      "access-control-allow-methods": "GET",
+      "access-control-allow-headers": "x-own",
+    };
+    const { response } = await run(
+      middleware,
+      contextFor(),
+      () => new Response("ok", { headers: own }),
+    );
+    for (const [name, value] of Object.entries(own)) expect(response.headers.get(name)).toBe(value);
+  });
+
+  it("a string origin not spelled as an origin — refused at startup", () => {
+    for (const bad of ["http://App.test", "http://app.test/", "http://app.test/path", "app.test"]) {
+      expect(() => cors({ origin: bad })).toThrow(/origin/);
+      expect(() => cors({ origin: ["http://ok.test", bad] })).toThrow(/origin/);
+    }
+  });
+
+  it('"null" and "*" — accepted as written', async () => {
+    expect(() => cors({ origin: "*" })).not.toThrow();
+    const middleware = cors({ origin: ["null"] });
+    const { response } = await run(middleware, contextFor(undefined, {}, "null"));
+    expect(response.headers.get("access-control-allow-origin")).toBe("null");
+  });
+
+  it("maxAge — refused unless a finite non-negative integer", () => {
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => cors({ origin: "*", maxAge: bad })).toThrow(/maxAge/);
+    }
+    expect(() => cors({ origin: "*", maxAge: 0 })).not.toThrow();
+  });
+});

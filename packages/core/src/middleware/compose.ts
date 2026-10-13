@@ -6,7 +6,17 @@ import type { Middleware, MiddlewareContext, Next } from "./types";
 function dropped(index: number): Promise<Response> {
   return Promise.reject(
     new MiddlewareError(
-      `compose() middleware #${index + 1} returned no response and never called next().`,
+      `The middleware at position ${index + 1} of compose() returned no response and never ` +
+        `called next(), so the request was dropped. Return a Response, or return next().`,
+    ),
+  );
+}
+
+function calledTwice(index: number): Promise<Response> {
+  return Promise.reject(
+    new MiddlewareError(
+      `The middleware at position ${index + 1} of compose() called next() more than once. ` +
+        `Everything below it would run again, so the second call is refused.`,
     ),
   );
 }
@@ -15,8 +25,9 @@ function dropped(index: number): Promise<Response> {
  * One middleware that runs `middlewares` as an onion, first to last on the way in.
  *
  * The next() rules are runChain's: a second call is refused, and returning nothing
- * without calling next() is refused. Errors are thrown rather than answered, so the
- * chain around the file answers them and its onError names the file.
+ * without calling next() is refused. Every failure, a synchronous throw included, is a
+ * rejected promise, which the chain around the _middleware.ts answers with a 500 and
+ * passes to its onError.
  */
 export function compose(...middlewares: Middleware[]): Middleware {
   return function composed(ctx: MiddlewareContext, next: Next): Promise<Response> {
@@ -26,24 +37,36 @@ export function compose(...middlewares: Middleware[]): Middleware {
       const middleware = middlewares[index];
       if (middleware === undefined) return next();
 
+      let called = false;
       let downstream: Promise<Response> | undefined;
       const inner = (): Promise<Response> => {
-        if (downstream !== undefined) {
-          return Promise.reject(
-            new MiddlewareError(`compose() middleware #${index + 1} called next() more than once.`),
-          );
+        if (called) return calledTwice(index);
+        // Set before dispatching, so a call after a synchronous throw below is still a second call.
+        called = true;
+        try {
+          downstream = dispatch(index + 1);
+        } catch (error: unknown) {
+          downstream = Promise.reject(error);
         }
-        downstream = dispatch(index + 1);
         return downstream;
       };
 
-      const returned = middleware(ctx, inner);
+      let returned: ReturnType<Middleware>;
+      try {
+        returned = middleware(ctx, inner);
+      } catch (error: unknown) {
+        return Promise.reject(error);
+      }
       if (returned instanceof Promise) {
         return returned.then((value) => value ?? downstream ?? dropped(index));
       }
       if (returned !== undefined) return Promise.resolve(returned);
       return downstream ?? dropped(index);
     }
-    return dispatch(0);
+    try {
+      return dispatch(0);
+    } catch (error: unknown) {
+      return Promise.reject(error);
+    }
   };
 }

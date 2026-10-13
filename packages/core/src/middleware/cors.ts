@@ -31,14 +31,51 @@ const DEFAULT_METHODS = ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"];
 const DEFAULT_MAX_AGE = 600;
 const ALLOW_ORIGIN = "access-control-allow-origin";
 
+// With g or y, test() keeps a lastIndex between calls, so one origin would pass and
+// then fail on the next request.
+function stateless(pattern: RegExp): RegExp {
+  const flags = pattern.flags.replace(/[gy]/g, "");
+  return Object.is(flags, pattern.flags) ? pattern : new RegExp(pattern.source, flags);
+}
+
 function originMatcher(origin: CorsOrigin): (requestOrigin: string) => boolean {
   if (typeof origin === "function") return origin;
-  if (origin instanceof RegExp) return (requestOrigin) => origin.test(requestOrigin);
+  if (origin instanceof RegExp) {
+    const pattern = stateless(origin);
+    return (requestOrigin) => pattern.test(requestOrigin);
+  }
   if (typeof origin === "string") return (requestOrigin) => Object.is(requestOrigin, origin);
   const exact = new Set(origin.filter((item): item is string => typeof item === "string"));
-  const patterns = origin.filter((item): item is RegExp => item instanceof RegExp);
+  const patterns = origin.filter((item): item is RegExp => item instanceof RegExp).map(stateless);
   return (requestOrigin) =>
     exact.has(requestOrigin) || patterns.some((pattern) => pattern.test(requestOrigin));
+}
+
+function validateString(origin: string): void {
+  if (Object.is(origin, "*") || Object.is(origin, "null")) return;
+  let normalized: string | null = null;
+  try {
+    normalized = new URL(origin).origin;
+  } catch {
+    normalized = null;
+  }
+  if (normalized !== null && Object.is(normalized, origin)) return;
+  // A browser sends the origin lowercased, with no path or trailing slash, so anything
+  // else would never match and the API would look broken rather than closed.
+  const hint = normalized === null || Object.is(normalized, "null") ? "" : ` Use "${normalized}".`;
+  throw new Error(
+    `cors() was given the origin "${origin}", which is not written as a browser sends one: ` +
+      `scheme, host and port only, lowercase, with no path or trailing slash.${hint}`,
+  );
+}
+
+function validatePattern(pattern: RegExp): void {
+  // Unanchored, /app\.example\.com/ also matches https://app.example.com.evil.test.
+  if (pattern.source.endsWith("$")) return;
+  throw new Error(
+    `cors() was given the RegExp ${String(pattern)}, which does not end with $, so an ` +
+      `origin that merely contains a match passes. Anchor it: /${pattern.source}$/${pattern.flags}.`,
+  );
 }
 
 function validate(options: CorsOptions): void {
@@ -54,24 +91,38 @@ function validate(options: CorsOptions): void {
       'cors() was given "*" inside a list, where it matches nothing. Use origin: "*".',
     );
   }
+  const items: readonly unknown[] = Array.isArray(origin) ? origin : [origin];
+  for (const item of items) {
+    if (typeof item === "string") validateString(item);
+    if (item instanceof RegExp) validatePattern(item);
+  }
   if (options.credentials === true && Object.is(origin, "*")) {
     throw new Error(
       'cors() refuses credentials: true with origin "*": browsers reject a wildcard origin ' +
         "on a credentialed request. Name the origins that may send cookies instead.",
     );
   }
+  const maxAge = options.maxAge;
+  if (maxAge !== undefined && (!Number.isInteger(maxAge) || maxAge < 0)) {
+    throw new Error(`cors() maxAge must be a whole number of seconds, 0 or more; got ${maxAge}.`);
+  }
+}
+
+/** Adds `names` to a comma-separated header, skipping any already listed in any case. */
+function mergeList(headers: Headers, header: string, names: readonly string[]): void {
+  const current = headers.get(header);
+  if (current === null) {
+    headers.set(header, names.join(","));
+    return;
+  }
+  const listed = new Set(current.split(",").map((token) => token.trim().toLowerCase()));
+  if (listed.has("*")) return;
+  const missing = names.filter((name) => !listed.has(name.toLowerCase()));
+  if (missing.length > 0) headers.set(header, [current, ...missing].join(", "));
 }
 
 function addVary(headers: Headers, name: string): void {
-  const current = headers.get("vary");
-  if (current === null) {
-    headers.set("vary", name);
-    return;
-  }
-  const lower = name.toLowerCase();
-  const listed = current.split(",").map((token) => token.trim().toLowerCase());
-  if (listed.includes(lower) || listed.includes("*")) return;
-  headers.set("vary", `${current}, ${name}`);
+  mergeList(headers, "vary", [name]);
 }
 
 /**
@@ -86,11 +137,10 @@ export function cors(options: CorsOptions): Middleware {
 
   // Everything but the echoed origin is fixed, so it is joined once here.
   const responsePairs: HeaderPairs = [];
-  if (options.credentials === true)
+  if (options.credentials === true) {
     responsePairs.push(["access-control-allow-credentials", "true"]);
-  if (options.exposeHeaders !== undefined && options.exposeHeaders.length > 0) {
-    responsePairs.push(["access-control-expose-headers", options.exposeHeaders.join(",")]);
   }
+  const exposeHeaders = options.exposeHeaders ?? [];
 
   const fixedAllowHeaders = options.headers?.join(",");
   const preflightPairs: HeaderPairs = [
@@ -131,8 +181,11 @@ export function cors(options: CorsOptions): Middleware {
   function apply(headers: Headers, allowed: string | null): void {
     if (!anyOrigin) addVary(headers, "Origin");
     if (allowed === null) return;
+    // A route that set its own CORS headers knows better than the folder's defaults.
     if (!headers.has(ALLOW_ORIGIN)) headers.set(ALLOW_ORIGIN, allowed);
-    for (const [name, value] of responsePairs) headers.set(name, value);
+    for (const [name, value] of responsePairs) if (!headers.has(name)) headers.set(name, value);
+    if (exposeHeaders.length > 0)
+      mergeList(headers, "access-control-expose-headers", exposeHeaders);
   }
 
   function decorate(response: Response, allowed: string | null): Response {

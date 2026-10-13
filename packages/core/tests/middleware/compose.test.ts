@@ -111,7 +111,18 @@ describe("compose() — misuse is loud", () => {
   });
 
   it("refuses a middleware that returns nothing and never called next()", async () => {
-    await expect(run(compose(() => undefined))).rejects.toThrow(/compose\(\).*#1/);
+    await expect(run(compose(() => undefined))).rejects.toThrow(/position 1 of compose\(\)/);
+  });
+
+  it("names the position of the middleware at fault", async () => {
+    await expect(
+      run(
+        compose(
+          (_ctx, next) => next(),
+          () => undefined,
+        ),
+      ),
+    ).rejects.toThrow(/position 2 of compose\(\)/);
   });
 
   it("inside the server's chain — its errors become the chain's 500", async () => {
@@ -122,5 +133,52 @@ describe("compose() — misuse is loud", () => {
     };
     const response = await runChain([entry], contextFor(), async () => new Response("handler"));
     expect(response.status).toBe(500);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fixes: a synchronous throw is a rejection
+// ---------------------------------------------------------------------------
+
+describe("compose() — synchronous throws", () => {
+  it("a middleware that throws synchronously — next().catch() above it sees the error", async () => {
+    let caught: unknown = null;
+    const outer: Middleware = (_ctx, next) =>
+      next().catch((error: unknown) => {
+        caught = error;
+        return new Response("recovered", { status: 502 });
+      });
+    const thrower: Middleware = () => {
+      throw new Error("sync boom");
+    };
+    const response = await run(compose(outer, thrower));
+    expect(response.status).toBe(502);
+    expect((caught as Error).message).toBe("sync boom");
+  });
+
+  it("a retry after a synchronous throw — the second next() is refused, not run again", async () => {
+    let throws = 0;
+    let second: unknown = null;
+    const retrying: Middleware = async (_ctx, next) => {
+      await next().catch(() => undefined);
+      second = await next().catch((error: unknown) => error);
+      return new Response("done");
+    };
+    const thrower: Middleware = () => {
+      throws += 1;
+      throw new Error("sync boom");
+    };
+    await run(compose(retrying, thrower));
+    expect(throws).toBe(1);
+    expect(second).toBeInstanceOf(MiddlewareError);
+  });
+
+  it("the first middleware throwing synchronously — compose() itself rejects", async () => {
+    const composed = compose(() => {
+      throw new Error("first");
+    });
+    const result = composed({} as MiddlewareContext, async () => new Response("handler"));
+    expect(result).toBeInstanceOf(Promise);
+    await expect(result).rejects.toThrow("first");
   });
 });
