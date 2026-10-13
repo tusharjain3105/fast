@@ -12,6 +12,8 @@ export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
 export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from "./db";
 export { column, createDb, table } from "./db";
+export { compose } from "./middleware/compose";
+export { cors, type CorsOptions, type CorsOrigin } from "./middleware/cors";
 export { MiddlewareError } from "./middleware/errors";
 export { isRedirectResponse, redirectResponse, toNavRedirect } from "./middleware/redirect";
 export { coveredPrefixes, isCoveredPath, resolveChain } from "./middleware/resolve";

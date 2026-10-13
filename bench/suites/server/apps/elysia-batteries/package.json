@@ -1,0 +1,11 @@
+{
+  "name": "bench-server-elysia-batteries",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite, batteries on: the five routes plus /me in Elysia, with request id, CORS, logging, timing, session auth, body validation and an error handler as Elysia lifecycle hooks.",
+  "dependencies": {
+    "@elysiajs/html": "1.4.2",
+    "@kitajs/html": "4.2.13",
+    "elysia": "1.4.30"
+  }
+}

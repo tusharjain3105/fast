@@ -1,8 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 
-import { expectedSsrBody } from "../apps/shared/page";
-import { checkConformance, fetchRoutes, ROUTES } from "../src/conformance";
+import {
+  isEchoBody,
+  ME_BODY,
+  SESSION_COOKIE,
+  signSession,
+  verifySession,
+} from "../apps/shared/batteries";
+import { BATTERIES_SHELL_TAIL, ECHO_BODY, expectedSsrBody } from "../apps/shared/page";
+import {
+  BARE_PROFILE,
+  BATTERIES_HEADERS,
+  BATTERIES_PROFILE,
+  BATTERIES_ROUTES,
+  checkConformance,
+  fetchHeaderNames,
+  fetchRoutes,
+  ROUTES,
+} from "../src/conformance";
+import type { RouteSpec } from "../src/conformance";
 import { prepareTarget, SERVER_TARGETS, startServer } from "../src/servers";
 import type { RunningServer, ServerTarget } from "../src/servers";
 
@@ -26,46 +43,101 @@ describe("server conformance — the seven routes", () => {
     expect(ssr?.body).toContain("Item 99 &amp; &lt;more&gt;");
   });
 
-  it("measures Fast, Elysia, Hono, and Express on Node and on Bun", () => {
+  it("measures Fast, Elysia, Hono, and Express on Node and on Bun, bare and with batteries", () => {
     expect(SERVER_TARGETS.map((target) => target.id)).toEqual([
       "fast",
       "elysia",
       "hono",
       "express-node",
       "express-bun",
+      "fast-batteries",
+      "elysia-batteries",
+      "hono-batteries",
+      "express-batteries",
     ]);
+    expect(
+      SERVER_TARGETS.filter((target) => target.batteries === true).map((target) => target.id),
+    ).toEqual(["fast-batteries", "elysia-batteries", "hono-batteries", "express-batteries"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Batteries: the same routes with every common server feature on
+// ---------------------------------------------------------------------------
+
+describe("server conformance — the batteries profile", () => {
+  it("loads the five routes plus /me, not the static files, and checks the error, auth, CORS and id answers", () => {
+    expect(BATTERIES_ROUTES.map((route) => route.name)).toEqual([
+      ...ROUTES.filter((route) => !route.name.startsWith("static-")).map((route) => route.name),
+      "me",
+    ]);
+    expect(BATTERIES_PROFILE.routes.map((route) => route.name)).toEqual([
+      ...BATTERIES_ROUTES.map((route) => route.name),
+      "request-id-reused",
+      "preflight",
+      "me-anonymous",
+      "me-forged",
+      "echo-invalid",
+      "echo-not-json",
+      "boom",
+    ]);
+    expect(Object.keys(BATTERIES_HEADERS)).toEqual([
+      "x-request-id",
+      "access-control-allow-origin",
+      "server-timing",
+    ]);
+  });
+
+  it("verifySession() — accepts the signed cookie, refuses a forged, empty or unknown one", () => {
+    const value = SESSION_COOKIE.slice(SESSION_COOKIE.indexOf("=") + 1);
+    expect(verifySession(value)).toEqual(ME_BODY);
+    expect(verifySession(`${value.slice(0, -1)}x`)).toBeNull();
+    expect(verifySession("7.forged")).toBeNull();
+    expect(verifySession(undefined)).toBeNull();
+    expect(verifySession("")).toBeNull();
+    expect(verifySession(signSession("8"))).toBeNull();
+  });
+
+  it("isEchoBody() — the one shape check every app runs", () => {
+    expect(isEchoBody(ECHO_BODY)).toBe(true);
+    expect(isEchoBody({ ...ECHO_BODY, tags: [1] })).toBe(false);
+    expect(isEchoBody({ ...ECHO_BODY, id: "42" })).toBe(false);
+    expect(isEchoBody(null)).toBe(false);
   });
 });
 
 describe("server conformance — every implementation", () => {
   const bodies = new Map<string, Record<string, string>>();
+  const headerNames = new Map<string, Record<string, string[]>>();
   const problems = new Map<string, string[]>();
 
   beforeAll(async () => {
     for (const target of SERVER_TARGETS) {
+      const profile = target.batteries === true ? BATTERIES_PROFILE : BARE_PROFILE;
       prepareTarget(target);
       const server = await startServer(target);
       try {
-        bodies.set(target.id, await fetchRoutes(server.url));
-        problems.set(target.id, await checkConformance(server.url));
+        bodies.set(target.id, await fetchRoutes(server.url, profile));
+        headerNames.set(target.id, await fetchHeaderNames(server.url, profile));
+        problems.set(target.id, await checkConformance(server.url, profile));
       } finally {
         await server.stop();
       }
     }
-  }, 180_000);
+  }, 300_000);
 
-  for (const id of ["fast", "elysia", "hono", "express-node", "express-bun"]) {
-    it(`${id} — passes conformance`, () => {
-      expect(problems.get(id)).toEqual([]);
+  for (const target of SERVER_TARGETS) {
+    it(`${target.id} — passes conformance`, () => {
+      expect(problems.get(target.id)).toEqual([]);
     });
   }
 
-  it("all five return byte-identical bodies on every route", () => {
-    const reference = bodies.get("fast");
+  function expectSameBodies(ids: string[], referenceId: string, routes: RouteSpec[]): void {
+    const reference = bodies.get(referenceId);
     expect(reference).toBeDefined();
-    for (const [id, routeBodies] of bodies) {
-      for (const route of ROUTES) {
-        const body = routeBodies[route.name] ?? "";
+    for (const id of ids) {
+      for (const route of routes) {
+        const body = bodies.get(id)?.[route.name] ?? "";
         expect({ id, route: route.name, body }).toEqual({
           id,
           route: route.name,
@@ -73,6 +145,39 @@ describe("server conformance — every implementation", () => {
         });
       }
     }
+  }
+
+  it("the bare apps return byte-identical bodies on every route", () => {
+    expectSameBodies(
+      SERVER_TARGETS.filter((target) => target.batteries !== true).map((target) => target.id),
+      "fast",
+      ROUTES,
+    );
+  });
+
+  it("batteries change no body but the page state a root _middleware.ts adds", () => {
+    const routes = BATTERIES_ROUTES.filter((route) => route.name !== "ssr" && route.name !== "me");
+    expectSameBodies(["fast-batteries"], "fast", routes);
+    expect(bodies.get("fast-batteries")?.ssr).toBe(expectedSsrBody(BATTERIES_SHELL_TAIL));
+  });
+
+  it("the batteries apps return byte-identical bodies and the same headers on every route", () => {
+    const batteries = SERVER_TARGETS.filter((target) => target.batteries === true).map(
+      (target) => target.id,
+    );
+    expectSameBodies(batteries, "fast-batteries", BATTERIES_PROFILE.routes);
+    const reference = headerNames.get("fast-batteries");
+    for (const id of batteries) {
+      expect({ id, headers: headerNames.get(id) }).toEqual({ id, headers: reference });
+    }
+    expect(reference?.preflight).toEqual([
+      "access-control-allow-headers",
+      "access-control-allow-methods",
+      "access-control-allow-origin",
+      "access-control-max-age",
+      "server-timing",
+      "x-request-id",
+    ]);
   });
 });
 

@@ -2,6 +2,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
+  CORS_HEADERS,
+  CORS_MAX_AGE,
+  CORS_METHODS,
+  INTERNAL_BODY,
+  INVALID_BODY,
+  ME_BODY,
+  SESSION_COOKIE,
+  SESSION_COOKIE_NAME,
+  UNAUTHORIZED_BODY,
+} from "../apps/shared/batteries";
+import {
+  BATTERIES_SHELL_TAIL,
   ECHO_BODY,
   expectedSsrBody,
   JSON_BODY,
@@ -14,15 +26,28 @@ import {
 
 export interface RouteSpec {
   name: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "OPTIONS";
   path: string;
   /** Request body for POST, sent as application/json. */
   requestBody?: string;
-  /** Media type of the response, without parameters such as charset. */
+  /** Sent as well as the profile's cookie. */
+  requestHeaders?: Record<string, string>;
+  /** Replaces the profile's cookie; "" sends none. */
+  cookie?: string;
+  /** Media type of the response, without parameters such as charset; "" for none. */
   type: string;
   /** The exact body; base64 of the bytes when `binary`. */
   body: string;
   binary?: boolean;
+  /** Defaults to 200. */
+  status?: number;
+  /** Checked on top of the profile's headers, and over them where both name one. */
+  headers?: Record<string, RegExp>;
+}
+
+/** A route k6 loads; preflights are checked, never loaded. */
+export interface LoadedRoute extends RouteSpec {
+  method: "GET" | "POST";
 }
 
 function publicFile(path: string, encoding: "utf8" | "base64"): string {
@@ -33,7 +58,7 @@ function publicFile(path: string, encoding: "utf8" | "base64"): string {
  * PRD-68's five scenarios and PRD-106's two static files. Every server must return
  * exactly `body` for each.
  */
-export const ROUTES: RouteSpec[] = [
+export const ROUTES: LoadedRoute[] = [
   { name: "plaintext", method: "GET", path: "/plaintext", type: "text/plain", body: PLAINTEXT },
   {
     name: "json",
@@ -80,20 +105,167 @@ async function bodyOf(route: RouteSpec, response: Response): Promise<string> {
   return Buffer.from(await response.arrayBuffer()).toString("base64");
 }
 
-async function request(baseUrl: string, route: RouteSpec): Promise<Response> {
+/**
+ * What a batteries server is loaded with: the five PRD-68 routes plus /me, all with the
+ * cookie. The static files are left out: the batteries apps measure middleware, not files.
+ */
+export const BATTERIES_ROUTES: LoadedRoute[] = [
+  ...ROUTES.filter((route) => !route.name.startsWith("static-")).map((route) =>
+    route.name === "ssr" ? { ...route, body: expectedSsrBody(BATTERIES_SHELL_TAIL) } : route,
+  ),
+  {
+    name: "me",
+    method: "GET",
+    path: "/me",
+    type: "application/json",
+    body: JSON.stringify(ME_BODY),
+  },
+];
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Checked on every batteries response; values such as the id and the timing differ per run. */
+export const BATTERIES_HEADERS: Record<string, RegExp> = {
+  "x-request-id": UUID,
+  "access-control-allow-origin": /^\*$/,
+  "server-timing": /^app;dur=\d+(\.\d+)?$/,
+};
+
+function exactly(value: string): RegExp {
+  return new RegExp(`^${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+}
+
+/** The answers the batteries add, checked for conformance but never loaded. */
+export const BATTERIES_EDGE_ROUTES: RouteSpec[] = [
+  {
+    name: "request-id-reused",
+    method: "GET",
+    path: "/plaintext",
+    requestHeaders: { "x-request-id": "bench-request-1" },
+    type: "text/plain",
+    body: PLAINTEXT,
+    headers: { "x-request-id": exactly("bench-request-1") },
+  },
+  {
+    name: "preflight",
+    method: "OPTIONS",
+    path: "/echo",
+    requestHeaders: {
+      origin: "http://client.test",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type",
+    },
+    type: "",
+    body: "",
+    status: 204,
+    headers: {
+      "access-control-allow-methods": exactly(CORS_METHODS),
+      "access-control-allow-headers": exactly(CORS_HEADERS),
+      "access-control-max-age": exactly(CORS_MAX_AGE),
+    },
+  },
+  {
+    name: "me-anonymous",
+    method: "GET",
+    path: "/me",
+    cookie: "",
+    type: "application/json",
+    body: JSON.stringify(UNAUTHORIZED_BODY),
+    status: 401,
+  },
+  {
+    name: "me-forged",
+    method: "GET",
+    path: "/me",
+    cookie: `${SESSION_COOKIE_NAME}=7.forged`,
+    type: "application/json",
+    body: JSON.stringify(UNAUTHORIZED_BODY),
+    status: 401,
+  },
+  {
+    name: "echo-invalid",
+    method: "POST",
+    path: "/echo",
+    requestBody: JSON.stringify({ ...ECHO_BODY, tags: "a" }),
+    type: "application/json",
+    body: JSON.stringify(INVALID_BODY),
+    status: 400,
+  },
+  {
+    name: "echo-not-json",
+    method: "POST",
+    path: "/echo",
+    requestBody: "{not json",
+    type: "application/json",
+    body: JSON.stringify(INVALID_BODY),
+    status: 400,
+  },
+  {
+    name: "boom",
+    method: "GET",
+    path: "/boom",
+    type: "application/json",
+    body: JSON.stringify(INTERNAL_BODY),
+    status: 500,
+  },
+];
+
+/** The routes a server must answer, and what goes on and comes back with every request. */
+export interface ConformanceProfile {
+  routes: RouteSpec[];
+  cookie?: string;
+  headers?: Record<string, RegExp>;
+}
+
+export const BARE_PROFILE: ConformanceProfile = { routes: ROUTES };
+
+export const BATTERIES_PROFILE: ConformanceProfile = {
+  routes: [...BATTERIES_ROUTES, ...BATTERIES_EDGE_ROUTES],
+  cookie: SESSION_COOKIE,
+  headers: BATTERIES_HEADERS,
+};
+
+async function request(
+  baseUrl: string,
+  route: RouteSpec,
+  profile: ConformanceProfile,
+): Promise<Response> {
+  const headers: Record<string, string> = { ...route.requestHeaders };
+  if (route.requestBody !== undefined) headers["content-type"] = "application/json";
+  const cookie = route.cookie ?? profile.cookie ?? "";
+  if (cookie !== "") headers.cookie = cookie;
   return fetch(`${baseUrl}${route.path}`, {
     method: route.method,
     body: route.requestBody,
-    headers: route.requestBody === undefined ? {} : { "content-type": "application/json" },
+    headers,
   });
 }
 
 /** Each route's body as served, keyed by route name. */
-export async function fetchRoutes(baseUrl: string): Promise<Record<string, string>> {
+export async function fetchRoutes(
+  baseUrl: string,
+  profile: ConformanceProfile = BARE_PROFILE,
+): Promise<Record<string, string>> {
   const bodies: Record<string, string> = {};
-  for (const route of ROUTES)
-    bodies[route.name] = await bodyOf(route, await request(baseUrl, route));
+  for (const route of profile.routes) {
+    bodies[route.name] = await bodyOf(route, await request(baseUrl, route, profile));
+  }
   return bodies;
+}
+
+/** Each route's checked header names that were present, sorted, keyed by route name. */
+export async function fetchHeaderNames(
+  baseUrl: string,
+  profile: ConformanceProfile,
+): Promise<Record<string, string[]>> {
+  const names: Record<string, string[]> = {};
+  for (const route of profile.routes) {
+    const response = await request(baseUrl, route, profile);
+    await response.body?.cancel();
+    const checked = Object.keys({ ...profile.headers, ...route.headers });
+    names[route.name] = checked.filter((name) => response.headers.has(name)).sort();
+  }
+  return names;
 }
 
 function firstDifference(actual: string, expected: string): number {
@@ -103,12 +275,15 @@ function firstDifference(actual: string, expected: string): number {
 }
 
 /** One line per route that is wrong; empty when the server conforms. */
-export async function checkConformance(baseUrl: string): Promise<string[]> {
+export async function checkConformance(
+  baseUrl: string,
+  profile: ConformanceProfile = BARE_PROFILE,
+): Promise<string[]> {
   const problems: string[] = [];
-  for (const route of ROUTES) {
+  for (const route of profile.routes) {
     let response: Response;
     try {
-      response = await request(baseUrl, route);
+      response = await request(baseUrl, route, profile);
     } catch (error) {
       problems.push(
         `${route.name}: request failed (${error instanceof Error ? error.message : String(error)})`,
@@ -116,18 +291,29 @@ export async function checkConformance(baseUrl: string): Promise<string[]> {
       continue;
     }
     const body = await bodyOf(route, response);
-    if (response.status !== 200) {
-      problems.push(`${route.name}: status ${response.status}, expected 200`);
+    const status = route.status ?? 200;
+    if (response.status !== status) {
+      problems.push(`${route.name}: status ${response.status}, expected ${status}`);
       continue;
     }
     const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";
-    if (type !== route.type)
-      problems.push(`${route.name}: content-type ${type || "none"}, expected ${route.type}`);
+    if (type !== route.type) {
+      problems.push(
+        `${route.name}: content-type ${type || "none"}, expected ${route.type || "none"}`,
+      );
+    }
     if (body !== route.body) {
       const at = firstDifference(body, route.body);
       problems.push(
         `${route.name}: body differs at byte ${at}: got ${JSON.stringify(body.slice(at, at + 40))}, expected ${JSON.stringify(route.body.slice(at, at + 40))}`,
       );
+    }
+    for (const [name, shape] of Object.entries({ ...profile.headers, ...route.headers })) {
+      const value = response.headers.get(name);
+      if (value === null) problems.push(`${route.name}: no ${name} header`);
+      else if (!shape.test(value)) {
+        problems.push(`${route.name}: ${name} ${JSON.stringify(value)} does not match ${shape}`);
+      }
     }
   }
   return problems;

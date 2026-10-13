@@ -12,7 +12,7 @@ const PORT = 3101;
  */
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: ["socket.spec.ts", "loader.spec.ts", "http-error.spec.ts"],
+  testMatch: ["socket.spec.ts", "loader.spec.ts", "http-error.spec.ts", "cors.spec.ts"],
   timeout: 30_000,
   retries: 1,
   workers: 1,

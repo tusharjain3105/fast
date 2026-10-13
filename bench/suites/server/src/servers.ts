@@ -17,6 +17,11 @@ export interface ServerTarget {
   command: (port: number) => string[];
   /** Install or build, once per suite run, before conformance. */
   prepare?: () => void;
+  /**
+   * The app with request id, CORS, logging, timing, session auth, body validation and an
+   * error handler on every request: loaded with the session cookie, plus a /me route.
+   */
+  batteries?: boolean;
 }
 
 export interface RunningServer {
@@ -64,6 +69,7 @@ function fastVersion(): string {
 
 const bun: Versioned = { name: "bun", version: Bun.version };
 const fastApp = join(appsDir, "fast");
+const fastBatteriesApp = join(appsDir, "fast-batteries");
 
 export const SERVER_TARGETS: ServerTarget[] = [
   {
@@ -106,6 +112,51 @@ export const SERVER_TARGETS: ServerTarget[] = [
     runtime: bun,
     cwd: join(appsDir, "express"),
     prepare: installApp("express"),
+    command: () => [process.execPath, "server.ts"],
+  },
+  {
+    id: "fast-batteries",
+    framework: { name: "fast", version: fastVersion() },
+    runtime: bun,
+    cwd: repoRoot,
+    batteries: true,
+    prepare: () =>
+      run([process.execPath, fastCli, "build", fastBatteriesApp], repoRoot, "fast build"),
+    command: (port) => [
+      process.execPath,
+      fastCli,
+      "start",
+      fastBatteriesApp,
+      "--port",
+      String(port),
+    ],
+  },
+  {
+    id: "elysia-batteries",
+    framework: { name: "elysia", version: pinned("elysia-batteries", "elysia") },
+    runtime: bun,
+    cwd: join(appsDir, "elysia-batteries"),
+    batteries: true,
+    prepare: installApp("elysia-batteries"),
+    command: () => [process.execPath, "server.tsx"],
+  },
+  {
+    id: "hono-batteries",
+    framework: { name: "hono", version: pinned("hono-batteries", "hono") },
+    runtime: bun,
+    cwd: join(appsDir, "hono-batteries"),
+    batteries: true,
+    prepare: installApp("hono-batteries"),
+    command: () => [process.execPath, "server.tsx"],
+  },
+  {
+    // Bun only: the shared log sink is a Bun FileSink.
+    id: "express-batteries",
+    framework: { name: "express", version: pinned("express-batteries", "express") },
+    runtime: bun,
+    cwd: join(appsDir, "express-batteries"),
+    batteries: true,
+    prepare: installApp("express-batteries"),
     command: () => [process.execPath, "server.ts"],
   },
 ];

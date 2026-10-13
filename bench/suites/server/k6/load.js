@@ -19,9 +19,12 @@ export const options = {
 
 const url = env.URL;
 const body = env.BODY;
-const params = { headers: { "content-type": "application/json" } };
+// A header rather than k6's cookie jar, so every request carries it exactly as given.
+const cookie = env.COOKIE === undefined ? {} : { cookie: env.COOKIE };
+const postParams = { headers: { "content-type": "application/json", ...cookie } };
+const getParams = { headers: cookie };
 
 export default function () {
-  if (env.METHOD === "POST") http.post(url, body, params);
-  else http.get(url);
+  if (env.METHOD === "POST") http.post(url, body, postParams);
+  else http.get(url, getParams);
 }

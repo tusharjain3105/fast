@@ -1,0 +1,6 @@
+{
+  "name": "bench-server-fast-batteries",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite, batteries on: the five routes plus /me as a Fast app, with request id, CORS, logging, timing, session auth and the error answer in a root _middleware.ts, built with fast build and served by fast start."
+}
