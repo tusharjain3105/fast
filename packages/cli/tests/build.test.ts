@@ -275,6 +275,42 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
     expect(existsSync(join(staticDir, "moved", "index.html"))).toBe(false);
   });
 
+  it("a loader that throws skips that path with a warning and reports it, and the build goes on", async () => {
+    const staticDir = join(tmpDir, "static");
+    const loader = (args: { params: Record<string, string> }) => {
+      if (args.params.slug === "bad") throw new Error("database down");
+      return { slug: args.params.slug };
+    };
+    const page = (props: Record<string, unknown>) =>
+      h("p", null, (props.data as { slug: string }).slug) as Node;
+    const routes = [
+      {
+        path: "/docs/:slug",
+        page,
+        render: "static" as const,
+        loader,
+        params: () => [{ slug: "bad" }, { slug: "good" }],
+      },
+    ];
+    const skipped: Array<{ path: string; reason: string }> = [];
+    const warnings: unknown[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    try {
+      const results = await prerenderStaticRoutes(routes, {
+        outputDir: staticDir,
+        manifest: {},
+        onSkip: (path, reason) => skipped.push({ path, reason }),
+      });
+      expect(results.map((r) => r.path)).toEqual(["/docs/good"]);
+    } finally {
+      console.warn = originalWarn;
+    }
+    expect(skipped).toEqual([{ path: "/docs/bad", reason: "database down" }]);
+    expect(String(warnings[0])).toContain("/docs/bad");
+    expect(existsSync(join(staticDir, "docs", "bad", "index.html"))).toBe(false);
+  });
+
   it("skips non-static routes", async () => {
     const staticDir = join(tmpDir, "static");
     const page = () => h("div", null, "live") as Node;

@@ -79,6 +79,61 @@ export default function Post({ data }: PageProps<typeof loader>): Node {
   return <h1 data-testid="title">{data.title}</h1>;
 }
 `,
+  // Pre-rendered, behind a middleware that sets a cookie.
+  "routes/members/[slug].tsx": `export const renderMode = "static";
+export function params(): Array<{ slug: string }> {
+  return [{ slug: "one" }];
+}
+export default function Member({ slug }: { slug: string }): Node {
+  return <p>{\`member \${slug}\`}</p>;
+}
+`,
+  "routes/members/_middleware.ts": `import type { Middleware } from "@fast/core/server";
+const middleware: Middleware = async (_ctx, next) => {
+  const response = await next();
+  response.headers.append("Set-Cookie", "seen=1; Path=/");
+  return response;
+};
+export default middleware;
+`,
+  // Per-user loaders on cached pages: never cached.
+  "routes/me/index.tsx": `import type { LoaderArgs, PageProps } from "@fast/core";
+${COUNT}
+${ISR}
+export async function loader({ request }: LoaderArgs) {
+  count("me");
+  return { user: request.headers.get("cookie") ?? "nobody" };
+}
+export default function Me({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`user \${data.user}\`}</p>;
+}
+`,
+  "routes/greet/index.tsx": `import { Dynamic, type LoaderArgs, type PageProps } from "@fast/core";
+export const renderMode = "ppr";
+export async function loader({ request }: LoaderArgs) {
+  return { user: request.headers.get("cookie") ?? "nobody" };
+}
+export default function Greet({ data }: PageProps<typeof loader>): Node {
+  return (
+    <section>
+      <h1>shared shell</h1>
+      <Dynamic fallback={<p>wait</p>}>
+        <p>{\`hello \${data.user}\`}</p>
+      </Dynamic>
+    </section>
+  );
+}
+`,
+  // What a static page's loader is handed.
+  "routes/plain/index.tsx": `import type { LoaderArgs, PageProps } from "@fast/core";
+export const renderMode = "static";
+export async function loader({ url, query }: LoaderArgs) {
+  return { search: url.search, keys: Object.keys(query).length };
+}
+export default function Plain({ data }: PageProps<typeof loader>): Node {
+  return <p>{\`search=[\${data.search}] keys=\${data.keys}\`}</p>;
+}
+`,
 };
 
 let app: string;
@@ -100,6 +155,9 @@ afterAll(() => {
 });
 
 interface StartedServer {
+  origin: string;
+  /** Everything the server printed, stdout and stderr. */
+  output: () => string;
   get: (path: string) => Promise<Response>;
   calls: () => Promise<Record<string, number | undefined>>;
   stop: () => Promise<void>;
@@ -112,14 +170,20 @@ async function startServer(command: "dev" | "start"): Promise<StartedServer> {
     stderr: "pipe",
   });
   let out = "";
-  const decoder = new TextDecoder();
+  let err = "";
   const reading = (async (): Promise<void> => {
+    const decoder = new TextDecoder();
     for await (const chunk of proc.stdout) out += decoder.decode(chunk);
+  })();
+  const readingErr = (async (): Promise<void> => {
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stderr) err += decoder.decode(chunk);
   })();
   const stop = async (): Promise<void> => {
     proc.kill();
     await proc.exited;
     await reading;
+    await readingErr;
   };
   const deadline = Date.now() + 20_000;
   let origin: string | undefined;
@@ -133,6 +197,8 @@ async function startServer(command: "dev" | "start"): Promise<StartedServer> {
   }
   const base = origin;
   return {
+    origin: base,
+    output: () => out + err,
     get: (path) => fetch(`${base}${path}`),
     calls: async () =>
       (await (await fetch(`${base}/calls`)).json()) as Record<string, number | undefined>,
@@ -213,7 +279,70 @@ function describeCachedPages(command: "dev" | "start"): void {
       expect(await second.text()).toContain("boom recovered");
     });
 
+    it("a cached page whose loader reads a cookie is BYPASS, and each user gets their own data", async () => {
+      const ada = await fetch(`${server.origin}/me`, { headers: { cookie: "u=ada" } });
+      const grace = await fetch(`${server.origin}/me`, { headers: { cookie: "u=grace" } });
+      expect(ada.headers.get("x-fast-cache")).toBe("BYPASS");
+      expect(ada.headers.get("cache-control")).toBe("private, no-store");
+      expect(await ada.text()).toContain("user u=ada");
+      const graceHtml = await grace.text();
+      expect(graceHtml).toContain("user u=grace");
+      expect(graceHtml).not.toContain("u=ada");
+      expect((await server.calls()).me).toBe(2);
+      if (command === "dev") {
+        const warnings = server.output().split("[cache] routes/me/index.tsx").length - 1;
+        expect(warnings).toBe(1);
+        expect(server.output()).toContain('read header "cookie"');
+        expect(server.output()).toContain("move per-user parts into <Dynamic>");
+      }
+    });
+
+    it("ppr — a hole fed by a cookie-reading loader never shows user A's data to user B", async () => {
+      const a = await fetch(`${server.origin}/greet`, { headers: { cookie: "u=user-a" } });
+      const b = await fetch(`${server.origin}/greet`, { headers: { cookie: "u=user-b" } });
+      expect(a.headers.get("x-fast-cache")).toBe("BYPASS");
+      expect(await a.text()).toContain("hello u=user-a");
+      const html = await b.text();
+      expect(html).toContain("hello u=user-b");
+      expect(html).not.toContain("user-a");
+    });
+
+    it("static — the loader sees no query, and the data is recorded for the path alone", async () => {
+      const html = await (await server.get("/plain?q=1")).text();
+      expect(html).toContain("search=[] keys=0");
+      expect(html).toContain('"fast:loader":{"href":"/plain"');
+    });
+
+    it("isr — the hydration href is the cache key's form of the URL", async () => {
+      const html = await (await server.get("/isr?z=9&c=3")).text();
+      expect(html).toContain('"fast:loader":{"href":"/isr?c=3&z=9"');
+    });
+
+    it("a client navigation's data request is served from the cache on a hit", async () => {
+      await server.get("/isr?nav=1");
+      const before = (await server.calls()).isr ?? 0;
+      const reply = await fetch(`${server.origin}/isr?nav=1`, {
+        headers: { "X-Fast-Nav": "1", "X-Fast-Loader": "1" },
+      });
+      expect(await reply.json()).toEqual({ data: { n: before } });
+      expect((await server.calls()).isr).toBe(before);
+    });
+
+    it("a data request for a BYPASS page runs the loader live", async () => {
+      const reply = await fetch(`${server.origin}/me`, {
+        headers: { "X-Fast-Nav": "1", "X-Fast-Loader": "1", cookie: "u=live" },
+      });
+      expect(await reply.json()).toEqual({ data: { user: "u=live" } });
+    });
+
     if (command === "start") {
+      it("a pre-rendered page whose middleware sets a cookie is private, no-store", async () => {
+        const response = await server.get("/members/one");
+        expect(response.headers.get("x-fast-cache")).toBe("HIT");
+        expect(response.headers.get("set-cookie")).toContain("seen=1");
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+      });
+
       it("a pre-rendered static page holds its loader data and is served as a HIT", async () => {
         const response = await server.get("/posts/first");
         expect(response.headers.get("x-fast-cache")).toBe("HIT");
@@ -223,6 +352,15 @@ function describeCachedPages(command: "dev" | "start"): void {
         expect(html).toContain('"fast:loader":{"href":"/posts/first"');
         // Built at `fast build`: this server never ran the loader.
         expect((await server.calls()).post).toBeUndefined();
+      });
+
+      // After the test above: this one runs the loader on the server.
+      it("a data request for a pre-rendered page is answered by the route, not the file", async () => {
+        const reply = await fetch(`${server.origin}/posts/first`, {
+          headers: { "X-Fast-Nav": "1", "X-Fast-Loader": "1" },
+        });
+        expect(reply.headers.get("content-type")).toContain("application/json");
+        expect(await reply.json()).toEqual({ data: { title: "Post first" } });
       });
     }
   });

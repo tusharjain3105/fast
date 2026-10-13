@@ -33,6 +33,22 @@ export function pageProps(params: RouteParams, data: unknown): Record<string, un
   return { ...params, params, data };
 }
 
+/**
+ * The form a cached page's URL takes in its cache key and hydration state: the
+ * hash dropped and the query's parameters sorted by name. A repeated key keeps
+ * its values in order, since `?t=x&t=y` and `?t=y&t=x` can mean different things.
+ */
+export function normalizeLoaderHref(href: string): string {
+  const withoutHash = href.split("#")[0] ?? "";
+  const queryStart = withoutHash.indexOf("?");
+  if (queryStart === -1) return withoutHash;
+  const params = new URLSearchParams(withoutHash.slice(queryStart + 1));
+  params.sort();
+  const query = params.toString();
+  const path = withoutHash.slice(0, queryStart);
+  return query === "" ? path : `${path}?${query}`;
+}
+
 let bootConsumed = false;
 
 /** The server-rendered data for `href`, once: a later visit to the same URL loads fresh data. */
@@ -41,7 +57,10 @@ export function takeBootLoaderData(
 ): { found: true; data: unknown } | { found: false } {
   if (bootConsumed) return { found: false };
   const boot = _readBootState(LOADER_STATE_KEY) as LoaderState | undefined;
-  if (boot === undefined || !Object.is(boot.href, href)) return { found: false };
+  if (boot === undefined) return { found: false };
+  if (!Object.is(normalizeLoaderHref(boot.href), normalizeLoaderHref(href))) {
+    return { found: false };
+  }
   bootConsumed = true;
   return { found: true, data: boot.data };
 }

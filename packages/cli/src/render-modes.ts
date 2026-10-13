@@ -5,20 +5,21 @@
 // renderMode and returns the HTML body content to embed in the page shell.
 // The page's loader runs inside the cached unit: a cache hit runs neither the
 // loader nor the render, and the cached HTML carries the loader data in its
-// hydration state.
+// hydration state. A fill whose loader read the request (a cookie, a header,
+// the session) is per-user, so it is served once as BYPASS and never cached.
 //
 //   "static": render once, cache the result; serve from cache on subsequent
-//              requests. Keyed by path alone: the query string is ignored.
+//             requests. Keyed by path alone: the query string is ignored.
 //
-//   "ppr": shell is cached after the first render (keyed "ppr-shell:<key>",
-//              path plus sorted query), with the loader data the holes render
-//              from. Holes are rendered fresh on every request. An inline
-//              <script> patches [data-dynamic-id] elements synchronously.
-//              The SPA is NOT booted for PPR pages: it would wipe the shell.
+//   "ppr":    the shell is cached after the first render (keyed by path plus
+//             sorted query), with the loader data the holes render from. Holes
+//             are rendered fresh on every request, and an inline <script>
+//             patches [data-dynamic-id] elements synchronously. The SPA is NOT
+//             booted for PPR pages: it would wipe the shell.
 //
-//   "isr": stale-while-revalidate through @fast/core's ISR cache.
+//   "isr":    stale-while-revalidate through @fast/core's ISR cache.
 //
-//   "ssr": call renderToString on every request; never cache.
+//   "ssr":    call renderToString on every request; never cache.
 // ---------------------------------------------------------------------------
 
 // Core imports are handled dynamically in renderForMode to avoid relative path issues
@@ -26,8 +27,13 @@
 
 export type DevRenderMode = "static" | "ppr" | "isr" | "ssr";
 
-/** What a page's loader produced: data to render with, or a Response that answers instead. */
-export type PageLoad = { kind: "data"; data: unknown } | { kind: "answer"; response: Response };
+/**
+ * What a page's loader produced: data to render with, or a Response that answers
+ * instead. `reads` names what the loader read from the request during a cache fill.
+ */
+export type PageLoad =
+  | { kind: "data"; data: unknown; reads?: readonly string[] }
+  | { kind: "answer"; response: Response };
 
 export interface CachedPage {
   html: string;
@@ -38,6 +44,33 @@ export interface CachedPage {
 export interface PageCache {
   get(key: string): CachedPage | undefined;
   set(key: string, value: CachedPage): void;
+}
+
+/** Static pages and PPR shells are cached apart, each under its own bound. */
+export interface PageCaches {
+  pages: PageCache;
+  shells: PageCache;
+}
+
+export type RequestReadPhase = "fill" | "regeneration";
+
+export interface RenderModeOptions {
+  caches: PageCaches;
+  /** Static: the path. ISR and PPR: the path plus sorted query. SSR: unused. */
+  cacheKey: string;
+  styles?: Set<string>;
+  patchDelay?: number;
+  revalidate?: number;
+  /**
+   * Module-level query() results, keyed `q:<key>`, embedded in the page's
+   * hydration state so the client adopts them at import time rather than
+   * starting empty and rendering a different tree than the server did.
+   */
+  hydrationState?: Record<string, unknown>;
+  /** Runs the page's loader. Called only when the page is actually rendered. */
+  load?: () => Promise<PageLoad>;
+  /** A cache fill read the request, so its result was not cached. */
+  onRequestRead?: (reads: readonly string[], phase: RequestReadPhase) => void;
 }
 
 export interface RenderResult {
@@ -51,121 +84,120 @@ export interface RenderResult {
 
 export const STATIC_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 
-// Errors that carry a loader's answer out of a render, so ISR stores nothing for it.
-const loaderAnswers = new WeakMap<Error, Response>();
+const BYPASS_HEADERS: Readonly<Record<string, string>> = {
+  "Cache-Control": "private, no-store",
+  "X-Fast-Cache": "BYPASS",
+};
+
+type Loaded =
+  | { kind: "data"; data: unknown; reads: readonly string[] }
+  | { kind: "answer"; response: Response };
 
 export async function renderForMode(
   factory: (data: unknown) => Node | Promise<Node>,
   mode: DevRenderMode,
-  staticCache: PageCache,
-  cacheKey: string,
-  collectedStyles?: Set<string>,
-  patchDelay = 0,
-  revalidate = 60,
-  /**
-   * Module-level query() results, keyed `q:<key>`, embedded in the page's
-   * hydration state so the client adopts them at import time rather than
-   * starting empty and rendering a different tree than the server did.
-   */
-  hydrationState?: Record<string, unknown>,
-  /** Runs the page's loader. Called only when the page is actually rendered. */
-  load?: () => Promise<PageLoad>,
+  options: RenderModeOptions,
 ): Promise<RenderResult> {
-  async function loadData(): Promise<unknown> {
-    if (load === undefined) return undefined;
+  const { caches, cacheKey, styles, hydrationState, load, onRequestRead } = options;
+  const { renderToString } = await import("../../core/src/ssr/render");
+
+  async function runLoad(): Promise<Loaded> {
+    if (load === undefined) return { kind: "data", data: undefined, reads: [] };
     const outcome = await load();
-    if (outcome.kind === "data") return outcome.data;
-    const carrier = new Error("The page's loader answered with a Response");
-    loaderAnswers.set(carrier, outcome.response);
-    throw carrier;
+    if (outcome.kind === "answer") return outcome;
+    return { kind: "data", data: outcome.data, reads: outcome.reads ?? [] };
   }
 
-  try {
-    return await render();
-  } catch (error: unknown) {
-    const answer = error instanceof Error ? loaderAnswers.get(error) : undefined;
-    if (answer === undefined) throw error;
-    return { content: "", fromCache: false, headers: {}, answer };
+  function renderPage(data: unknown): Promise<string> {
+    return renderToString(() => factory(data), { styles, state: hydrationState });
   }
 
-  async function render(): Promise<RenderResult> {
-    const { renderToString } = await import("../../core/src/ssr/render");
-    if (mode === "static") {
-      const cached = staticCache.get(cacheKey);
-      if (cached !== undefined) {
-        return { content: cached.html, fromCache: true, headers: staticHeaders("HIT") };
-      }
-      const data = await loadData();
-      const html = await renderToString(() => factory(data), {
-        styles: collectedStyles,
+  function answered(response: Response): RenderResult {
+    return { content: "", fromCache: false, headers: {}, answer: response };
+  }
+
+  if (mode === "static") {
+    const cached = caches.pages.get(cacheKey);
+    if (cached !== undefined) {
+      return { content: cached.html, fromCache: true, headers: staticHeaders("HIT") };
+    }
+    const loaded = await runLoad();
+    if (loaded.kind === "answer") return answered(loaded.response);
+    const html = await renderPage(loaded.data);
+    if (loaded.reads.length > 0) {
+      onRequestRead?.(loaded.reads, "fill");
+      return { content: html, fromCache: false, headers: { ...BYPASS_HEADERS } };
+    }
+    caches.pages.set(cacheKey, { html, data: loaded.data });
+    return { content: html, fromCache: false, headers: staticHeaders("MISS") };
+  }
+
+  if (mode === "ppr") {
+    const { renderPPRHoles, renderPPRShell } = await import("../../core/src/ssr/ppr");
+    let entry = caches.shells.get(cacheKey);
+    let status: "MISS" | "HIT" | "BYPASS" = entry === undefined ? "MISS" : "HIT";
+    if (entry === undefined) {
+      const loaded = await runLoad();
+      if (loaded.kind === "answer") return answered(loaded.response);
+      const shell = await renderPPRShell(() => factory(loaded.data), {
+        styles,
         state: hydrationState,
       });
-      staticCache.set(cacheKey, { html, data });
-      return { content: html, fromCache: false, headers: staticHeaders("MISS") };
-    }
-
-    if (mode === "ppr") {
-      // Shell is cached: renders once and reused across requests, simulating
-      // the build-time shell. Keyed separately from static so both can coexist.
-      const shellKey = `ppr-shell:${cacheKey}`;
-      let entry = staticCache.get(shellKey);
-      const status = entry === undefined ? "MISS" : "HIT";
-      if (entry === undefined) {
-        const data = await loadData();
-        const { renderPPRShell } = await import("../../core/src/ssr/ppr");
-        const shell = await renderPPRShell(() => factory(data), {
-          styles: collectedStyles,
-          state: hydrationState,
-        });
-        entry = { html: shell, data };
-        staticCache.set(shellKey, entry);
+      entry = { html: shell, data: loaded.data };
+      // A per-user loader makes the whole page per-user: shell and holes are this request's alone.
+      if (loaded.reads.length > 0) {
+        onRequestRead?.(loaded.reads, "fill");
+        status = "BYPASS";
+      } else {
+        caches.shells.set(cacheKey, entry);
       }
-
-      // Holes are always rendered fresh: per-request dynamic content.
-      // renderPPRHoles resets dynamic IDs, guaranteeing the same d0/d1/…
-      // assignments as the cached shell pass.
-      const { renderPPRHoles } = await import("../../core/src/ssr/ppr");
-      const shellData = entry.data;
-      const holes = await renderPPRHoles(() => factory(shellData));
-
-      const holesObj: Record<string, string> = {};
-      for (const [id, html] of holes) {
-        holesObj[id] = html;
-      }
-
-      // No shared Cache-Control: the holes make every response per-request.
-      return {
-        content: entry.html + buildPatchScript(holesObj, patchDelay),
-        fromCache: false,
-        headers: { "X-Fast-Cache": status },
-      };
     }
 
-    if (mode === "isr") {
-      const { handleISRRequest } = await import("../../core/src/ssr/isr");
-      const { html, cacheStatus, headers } = await handleISRRequest(
-        cacheKey,
-        revalidate,
-        async () => {
-          const data = await loadData();
-          return renderToString(() => factory(data), {
-            styles: collectedStyles,
-            state: hydrationState,
-          });
-        },
-      );
-      // "miss" = first render (fresh). "hit" and "stale" both serve cached HTML.
-      return { content: html, fromCache: cacheStatus !== "miss", headers };
+    // Holes are always rendered fresh, from the data the shell was rendered with.
+    // renderPPRHoles resets dynamic IDs, guaranteeing the same d0/d1/…
+    // assignments as the shell pass.
+    const shellData = entry.data;
+    const holes = await renderPPRHoles(() => factory(shellData));
+    const holesObj: Record<string, string> = {};
+    for (const [id, html] of holes) {
+      holesObj[id] = html;
     }
 
-    // SSR: fresh render on every call.
-    const data = await loadData();
-    const html = await renderToString(() => factory(data), {
-      styles: collectedStyles,
-      state: hydrationState,
-    });
-    return { content: html, fromCache: false, headers: {} };
+    // No shared Cache-Control: the holes make every response per-request.
+    const headers = Object.is(status, "BYPASS")
+      ? { ...BYPASS_HEADERS }
+      : { "X-Fast-Cache": status };
+    return {
+      content: entry.html + buildPatchScript(holesObj, options.patchDelay ?? 0),
+      fromCache: false,
+      headers,
+    };
   }
+
+  if (mode === "isr") {
+    const { _handleISRPage } = await import("../../core/src/ssr/isr");
+    let answer: Response | undefined;
+    const result = await _handleISRPage(cacheKey, options.revalidate ?? 60, async (phase) => {
+      const loaded = await runLoad();
+      if (loaded.kind === "answer") {
+        answer = loaded.response;
+        return { kind: "answer" };
+      }
+      const html = await renderPage(loaded.data);
+      const cacheable = loaded.reads.length === 0;
+      if (!cacheable) onRequestRead?.(loaded.reads, phase);
+      return { kind: "page", html, data: loaded.data, cacheable };
+    });
+    if (result.kind === "answer") return answered(answer ?? new Response(null, { status: 500 }));
+    // "MISS" is a fresh render. "HIT" and "STALE" both serve cached HTML.
+    const fromCache = result.status === "HIT" || result.status === "STALE";
+    return { content: result.html, fromCache, headers: result.headers };
+  }
+
+  // SSR: fresh render on every call.
+  const loaded = await runLoad();
+  if (loaded.kind === "answer") return answered(loaded.response);
+  return { content: await renderPage(loaded.data), fromCache: false, headers: {} };
 }
 
 function staticHeaders(status: "HIT" | "MISS"): Record<string, string> {
@@ -191,7 +223,7 @@ export function privateIfCookie(response: Response): Response {
 
 /** The `cache` block of fast.config.ts. */
 export interface CacheConfig {
-  /** Entries each of the ISR and PPR caches holds before evicting the least recently used. */
+  /** Entries each page cache (static, ISR, PPR shells) holds before evicting. */
   maxEntries: number;
 }
 

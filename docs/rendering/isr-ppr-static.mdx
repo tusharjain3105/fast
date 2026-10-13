@@ -10,6 +10,7 @@ A page picks its mode with exports read by `fast dev`, `fast build` and `fast st
 // routes/<page>.tsx
 export const renderMode: "ssr" | "static" | "isr" | "ppr";  // default "ssr"
 export const revalidate: number;      // isr only, seconds; default 60; 0 = never cached
+                                      // the header caps it at a year: Infinity is s-maxage=31536000
 export function params(): Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
                                       // static only: the paths `fast build` pre-renders
 export const pprPatchDelay: number;   // ppr only, milliseconds before the holes are patched; default 0
@@ -18,7 +19,7 @@ export const pprPatchDelay: number;   // ppr only, milliseconds before the holes
 | `renderMode` | Renders | Cache key | Served from cache |
 |---|---|---|---|
 | `"ssr"` | Every request | None | Never |
-| `"static"` | Once per path: at `fast build` for each `params()` path, otherwise on the first request | The path. The query string is ignored | Until the server restarts (or, in `fast dev`, until a route file changes) |
+| `"static"` | Once per path: at `fast build` for each `params()` path, otherwise on the first request | The path. The query string is ignored: the loader gets `query: {}` and a `url` without its search part | Until the server restarts (or, in `fast dev`, until a route file changes) |
 | `"isr"` | On the first request, then in the background once the copy is older than `revalidate` | The path plus the query string, parameters sorted | Within `revalidate` seconds, then stale while the new copy renders |
 | `"ppr"` | The shell once, the `<Dynamic>` holes every request | The path plus the query string, parameters sorted | The shell only |
 
@@ -43,11 +44,14 @@ Every cached page response carries two headers:
 | `"isr"` | `HIT`, `STALE` or `MISS` | `public, s-maxage=<revalidate>, stale-while-revalidate=86400` |
 | `"isr"`, `revalidate = 0` | `MISS` | None, as SSR |
 | `"ppr"` | `HIT` or `MISS`, for the shell | None: the holes make every response per-request |
+| Any cached mode, loader read the request | `BYPASS` | `private, no-store` |
 | `"ssr"` | None | None |
 
 A response that sets a cookie (a middleware, an auth session) gets `Cache-Control: private, no-store` instead, whatever its mode.
 
-The ISR and PPR caches are bounded: each keeps at most `cache.maxEntries` pages (default 1000) and evicts the least recently used. Set it in `fast.config.ts`; a positive integer, and a very large value is the way to switch the bound off:
+**The BYPASS rule.** A cached page is filled once and served to everyone, so the fill must not depend on who asked. While a static, ISR or PPR page's loader runs to fill the cache, Fast records what it reads from the request: any header (`Cookie` and `Authorization` included), `Fast.server.cookies`, `Fast.server.headers`, the session or the user. If it read anything, that result is not cached: the request is rendered like SSR and answered with `X-Fast-Cache: BYPASS` and `Cache-Control: private, no-store`, and `fast dev` prints one warning naming the page and what it read. On a PPR page the holes then render from this request's data, never from a cached copy. A background ISR regeneration that reads the request is dropped the same way: the stale copy stays and a warning is printed. The fix is `renderMode = "ssr"` for the page, or moving the per-user parts into a `<Dynamic>` hole whose content reads the request itself.
+
+Static pages, ISR pages and PPR shells are cached apart, and each cache keeps at most `cache.maxEntries` pages (default 1000), evicting the least recently used. Set it in `fast.config.ts`; a positive integer, and a very large value is the way to switch the bound off:
 
 ```ts
 // fast.config.ts
@@ -96,7 +100,9 @@ The headers exist so a CDN can do the same caching the server does, and so you c
 
 The bound exists because the key includes the query string. Without one, every distinct query a crawler or an attacker sends is a page held in memory forever.
 
-A render that throws is never cached. On a first render the request gets the normal error page and the next request tries again. When a background regeneration throws, the stale copy stays in the cache, the error is logged, and the next request retries.
+A render that throws is never cached. On a first render the request gets the normal error page and the next request tries again. When a background regeneration throws, the stale copy stays in the cache, the error is logged, and the next request retries. When a regeneration's loader answers instead (a redirect, a 404, an `error()`), the entry is dropped and the next request gets that answer live: a page that is gone stops being served.
+
+A client navigation to a cached page asks for its loader data alone (`X-Fast-Loader`). On a cache hit that data comes from the cache, so the navigation does not run the loader either. The data in the page is recorded for the cache key's form of the URL (the path for static, the path plus sorted query for ISR and PPR), and the browser compares its own URL in the same form, so `/search?b=2&a=1` adopts data rendered for `/search?a=1&b=2`.
 
 ## How to use
 
@@ -149,7 +155,8 @@ export default function ProductPage(): Node {
 
 The caveats:
 
-- A `loader` on a cached page is cached with it: a static page runs it once per path (at `fast build` for each `params()` path), an ISR or PPR page once per cache fill. A cache hit runs neither the loader nor the render. A loader that answers with a redirect or `error()` is never cached, and `fast build` skips pre-rendering that path with a warning so the server answers it live.
+- A `loader` on a cached page is cached with it: a static page runs it once per path (at `fast build` for each `params()` path), an ISR or PPR page once per cache fill. A cache hit runs neither the loader nor the render. A loader that answers with a redirect or `error()` is never cached. At `fast build`, a loader that throws, redirects or errors skips that path with a warning, the build lists every skipped path at the end, and the server answers those paths live.
+- A loader that reads the request on a cached page is not cached at all (the BYPASS rule above). Only the loader is watched today: a component that reads `Fast.server` during a cached render is not detected, so keep that inside a `<Dynamic>`.
 - Keep anything user-specific inside a `<Dynamic>`. A signed-in username in a PPR shell, or anywhere on a static or ISR page, is a cache poisoning bug, and it will be served to the next visitor.
 - Pages in these three modes do not boot the client app today: the server sends no hydration script, so event handlers in them do not fire and a link out of them is a full page load.
 - The file `fast build` pre-renders for a static page holds the page without its `_layout`.
@@ -211,6 +218,12 @@ export async function GET({ url }: Ctx): Promise<Response> {
   );
   return new Response(html, { headers: { ...headers, "Content-Type": "text/html" } });
 }
+```
+
+What `fast dev` prints for a cached page whose loader reads a cookie:
+
+```text
+[cache] routes/me/index.tsx has renderMode "isr" and its loader read header "cookie", so it is not cached (X-Fast-Cache: BYPASS). Use renderMode "ssr", or move per-user parts into <Dynamic>.
 ```
 
 Clearing the ISR cache in a test:

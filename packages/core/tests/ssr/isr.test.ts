@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
+  _cachedISRData,
   _clearISRCache,
+  _handleISRPage,
   _isrCacheSize,
   DEFAULT_CACHE_MAX_ENTRIES,
   handleISRRequest,
+  type ISRFill,
   pageCacheKey,
   setISRCacheLimit,
 } from "../../src/ssr/isr";
@@ -180,5 +183,104 @@ describe("handleISRRequest() — failures", () => {
     } finally {
       console.error = originalError;
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fixes: header clamp, repeated keys, uncacheable fills, loader answers
+// ---------------------------------------------------------------------------
+describe("handleISRRequest() — s-maxage clamp", () => {
+  beforeEach(() => _clearISRCache());
+
+  it("revalidate = Infinity or above a year is sent as one year", async () => {
+    const forever = await handleISRRequest("/forever", Infinity, async () => "<p>x</p>");
+    const decade = await handleISRRequest("/decade", 315_360_000, async () => "<p>x</p>");
+    expect(forever.headers["Cache-Control"]).toBe(
+      "public, s-maxage=31536000, stale-while-revalidate=86400",
+    );
+    expect(decade.headers["Cache-Control"]).toContain("s-maxage=31536000,");
+  });
+});
+
+describe("pageCacheKey() — repeated keys", () => {
+  it("keeps a repeated key's values in order, and sorts around them", () => {
+    const one = pageCacheKey(new URL("http://x/s?t=x&b=1&t=y"));
+    const two = pageCacheKey(new URL("http://x/s?b=1&t=x&t=y"));
+    expect(one).toBe(two);
+    expect(pageCacheKey(new URL("http://x/s?t=y&t=x"))).not.toBe(one);
+  });
+});
+
+describe("_handleISRPage() — fills that must not be cached", () => {
+  beforeEach(() => _clearISRCache());
+
+  it("an uncacheable fill is served as BYPASS and nothing is stored", async () => {
+    let fills = 0;
+    const fill = async (): Promise<ISRFill> => {
+      fills++;
+      return { kind: "page", html: `<p>${fills}</p>`, data: fills, cacheable: false };
+    };
+    const first = await _handleISRPage("/user", 60, fill);
+    const second = await _handleISRPage("/user", 60, fill);
+    expect(fills).toBe(2);
+    expect(_isrCacheSize()).toBe(0);
+    expect(second.kind === "page" && second.headers).toEqual({
+      "Cache-Control": "private, no-store",
+      "X-Fast-Cache": "BYPASS",
+    });
+    expect(first.kind === "page" && first.html).toBe("<p>1</p>");
+  });
+
+  it("an uncacheable regeneration keeps the stale copy", async () => {
+    let cacheable = true;
+    let fills = 0;
+    const fill = async (): Promise<ISRFill> => {
+      fills++;
+      return { kind: "page", html: `<p>${fills}</p>`, data: fills, cacheable };
+    };
+    await _handleISRPage("/r", 0.01, fill);
+    await Bun.sleep(20);
+    cacheable = false;
+    await _handleISRPage("/r", 0.01, fill);
+    await Bun.sleep(5);
+    expect(fills).toBe(2);
+    const again = await _handleISRPage("/r", 0.01, fill);
+    expect(again.kind === "page" && again.html).toBe("<p>1</p>");
+  });
+
+  it("a regeneration that ends in a loader answer deletes the entry, without a failure log", async () => {
+    let answer = false;
+    const fill = async (): Promise<ISRFill> =>
+      answer ? { kind: "answer" } : { kind: "page", html: "<p>ok</p>", data: 1, cacheable: true };
+    const originalError = console.error;
+    const logged: unknown[] = [];
+    console.error = (...args: unknown[]) => logged.push(args);
+    try {
+      await _handleISRPage("/gone", 0.01, fill);
+      await Bun.sleep(20);
+      answer = true;
+      const stale = await _handleISRPage("/gone", 0.01, fill);
+      expect(stale.kind === "page" && stale.html).toBe("<p>ok</p>");
+      await Bun.sleep(5);
+      expect(_isrCacheSize()).toBe(0);
+      const next = await _handleISRPage("/gone", 0.01, fill);
+      expect(next.kind).toBe("answer");
+      expect(logged).toEqual([]);
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  it("_cachedISRData returns a fresh entry's loader data, and nothing once it is stale", async () => {
+    await _handleISRPage("/d", 0.01, async () => ({
+      kind: "page",
+      html: "<p>d</p>",
+      data: { n: 7 },
+      cacheable: true,
+    }));
+    expect(_cachedISRData("/d", 0.01)).toEqual({ found: true, data: { n: 7 } });
+    expect(_cachedISRData("/missing", 60)).toEqual({ found: false });
+    await Bun.sleep(20);
+    expect(_cachedISRData("/d", 0.01)).toEqual({ found: false });
   });
 });

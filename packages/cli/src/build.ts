@@ -154,6 +154,8 @@ export function injectAssetTags(html: string, entry: AssetManifestEntry | undefi
 export interface PrerenderOptions {
   outputDir: string;
   manifest: AssetManifest;
+  /** A path left for the server to answer live: its loader threw, redirected or errored. */
+  onSkip?: (path: string, reason: string) => void;
 }
 
 export interface StaticBuildResult {
@@ -198,6 +200,11 @@ export async function prerenderStaticRoutes(
 ): Promise<StaticBuildResult[]> {
   const results: StaticBuildResult[] = [];
 
+  function skip(urlPath: string, reason: string): void {
+    console.warn(`  ⚠ Not pre-rendered: ${urlPath} (${reason}); the server answers it live`);
+    options.onSkip?.(urlPath, reason);
+  }
+
   for (const route of routes) {
     if (route.render !== "static") continue;
 
@@ -213,14 +220,20 @@ export async function prerenderStaticRoutes(
       const urlPath = Object.keys(params).length > 0 ? fillParams(route.path, params) : route.path;
 
       const url = new URL(urlPath, "http://localhost");
-      const loaded = await runLoader(
-        { loader: route.loader },
-        { url, params, query: {}, request: new Request(url), locals: {} },
-        route.path,
-      );
+      let loaded: Awaited<ReturnType<typeof runLoader>>;
+      try {
+        loaded = await runLoader(
+          { loader: route.loader },
+          { url, params, query: {}, request: new Request(url), locals: {} },
+          route.path,
+        );
+      } catch (failure) {
+        skip(urlPath, failure instanceof Error ? failure.message : String(failure));
+        continue;
+      }
       // A redirect or an error() has no static form: the server answers that path live.
       if (loaded.kind === "response" || loaded.kind === "error") {
-        console.warn(`  ⚠ Not pre-rendered: the loader for ${urlPath} answered with a response`);
+        skip(urlPath, "the loader answered with a response");
         continue;
       }
       const state: Record<string, unknown> =
