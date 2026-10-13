@@ -50,6 +50,12 @@ export function _nextSSRId(value: unknown): string {
   return id;
 }
 
+/** True when the current render has registered no binding, so its state needs no copy. */
+export function _ssrRegistryIsEmpty(): boolean {
+  for (const _ in _ssrRegistry) return false;
+  return true;
+}
+
 export function _getSSRRegistry(): Record<string, unknown> {
   return { ..._ssrRegistry };
 }

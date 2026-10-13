@@ -13,6 +13,7 @@ import {
   type PageLoad,
   privateIfCookie,
   readCacheConfig,
+  readFillOrigin,
   renderForMode,
   type RenderResult,
   STATIC_CACHE_CONTROL,
@@ -513,5 +514,26 @@ describe("readCacheConfig() — cache.maxEntries", () => {
     expect(() => readCacheConfig({ maxEntries: 0 }, 1000)).toThrow("cache.maxEntries");
     expect(() => readCacheConfig({ maxEntries: "10" }, 1000)).toThrow("cache.maxEntries");
     expect(() => readCacheConfig(42, 1000)).toThrow("cache must be an object");
+  });
+});
+
+describe("readFillOrigin() — server.origin", () => {
+  it("is null when the block or the field is absent, for the listen origin to stand in", () => {
+    expect(readFillOrigin(undefined)).toBeNull();
+    expect(readFillOrigin({})).toBeNull();
+  });
+
+  it("reads an http or https URL down to its origin", () => {
+    expect(readFillOrigin({ origin: "https://example.com" })).toBe("https://example.com");
+    expect(readFillOrigin({ origin: "http://example.com:8080/app/" })).toBe(
+      "http://example.com:8080",
+    );
+  });
+
+  it("refuses anything else", () => {
+    expect(() => readFillOrigin({ origin: "example.com" })).toThrow("server.origin");
+    expect(() => readFillOrigin({ origin: "ftp://example.com" })).toThrow("server.origin");
+    expect(() => readFillOrigin({ origin: 42 })).toThrow("server.origin");
+    expect(() => readFillOrigin("https://example.com")).toThrow("server must be an object");
   });
 });

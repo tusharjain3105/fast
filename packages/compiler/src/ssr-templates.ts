@@ -29,6 +29,15 @@ import { escapeAttr, escapeHtml } from "./escape";
 const ELEMENT_HELPER = "__fastSsrEl";
 const STATIC_HELPER = "__fastSsrStatic";
 const TEMPLATE_PREFIX = "__fastSsrT";
+const RENDERER_PREFIX = "__fastSsrR";
+// The runtime helpers a per-element renderer calls (jsx-runtime.ts).
+const RENDERER_HELPERS = [
+  "_ssrOn as __fastSsrOn",
+  "_ssrAttrText as __fastSsrA",
+  "_ssrChildText as __fastSsrK",
+  "_ssrEscape as __fastSsrE",
+  "SafeHtml as __fastSsrS",
+];
 
 // The HTML void elements: the runtime renders no children and no closing tag.
 const VOID_TAGS = new Set([
@@ -249,6 +258,62 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
   };
 }
 
+// An attribute name ssrAttribute renders as ` name="value"` for any value that
+// is not an object or a function: no rename, no client-only drop, no handler.
+function isPlainAttributeName(name: string): boolean {
+  return (
+    name !== "className" && name !== "style" && name !== "data-active" && !name.startsWith("on")
+  );
+}
+
+/**
+ * A renderer for one element whose dynamic attributes all have plain names:
+ * when every value is plain, the markup is one concatenation of the static
+ * parts and the escaped values, exactly what _hSSRTemplate renders with no
+ * marker. Anything else, and every render outside string mode, goes to
+ * _ssrElement with the same values.
+ */
+function rendererFor(plan: ElementPlan, templateName: string, name: string): string | null {
+  if (!plan.names.every(isPlainAttributeName)) return null;
+  // The static markup between values: each attribute's ` name="` and closing
+  // quote, the end of the opening tag, and the static children.
+  const parts: string[] = [];
+  let current = plan.open[0] as string;
+  for (let i = 0; i < plan.names.length; i++) {
+    parts.push(`${current} ${plan.names[i] as string}="`);
+    current = `"${plan.open[i + 1] as string}`;
+  }
+  current += `>${plan.kids[0] as string}`;
+  for (let i = 1; i < plan.kids.length; i++) {
+    parts.push(current);
+    current = plan.kids[i] as string;
+  }
+  parts.push(current + plan.close);
+
+  const params = plan.holes.map((_, i) => `v${i}`);
+  const terms: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] !== "") terms.push(JSON.stringify(parts[i]));
+    if (i < params.length) terms.push(`p${i}`);
+  }
+  // The common values (a number attribute, a string or rendered child) are
+  // tested inline, so they skip a call; the helpers decide everything else.
+  let body = `return new __fastSsrS(${terms.join("+")});`;
+  for (let i = params.length - 1; i >= 0; i--) {
+    const v = `v${i}`;
+    const value =
+      i < plan.names.length
+        ? `typeof ${v}==="number"?""+${v}:__fastSsrA(${v})`
+        : `typeof ${v}==="string"?__fastSsrE(${v}):${v} instanceof __fastSsrS?${v}.html:__fastSsrK(${v})`;
+    body = `const p${i}=${value};if(p${i}!==null){${body}}`;
+  }
+  const args = params.join(",");
+  return (
+    `function ${name}(${args}){if(__fastSsrOn()){${body}}` +
+    `return ${ELEMENT_HELPER}(${templateName},${args});}`
+  );
+}
+
 function countNewlines(text: string): number {
   let count = 0;
   for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
@@ -260,14 +325,22 @@ function countNewlines(text: string): number {
  * unchanged when it has none, or when it cannot be parsed.
  */
 export function compileSSRTemplates(filename: string, code: string): string {
-  if (code.includes(ELEMENT_HELPER) || code.includes(TEMPLATE_PREFIX)) return code;
+  if (
+    code.includes(ELEMENT_HELPER) ||
+    code.includes(TEMPLATE_PREFIX) ||
+    code.includes(RENDERER_PREFIX)
+  ) {
+    return code;
+  }
   const { program, errors } = parseSync(filename, code, { sourceType: "module", lang: "tsx" });
   if (errors.length > 0) return code;
 
   const s = new MagicString(code);
   const templates: string[] = [];
+  let elementCount = 0;
   let usesElement = false;
   let usesStatic = false;
+  let usesRenderer = false;
 
   // Replaces a stretch of source, keeping its line count so stack traces still
   // point at the line that was written.
@@ -330,7 +403,7 @@ export function compileSSRTemplates(filename: string, code: string): string {
   }
 
   function emitElement(plan: ElementPlan, asChild: boolean): void {
-    const index = templates.length;
+    const index = elementCount++;
     const name = `${TEMPLATE_PREFIX}${index}`;
     const before = asChild ? "{" : "";
     const after = asChild ? "}" : "";
@@ -349,17 +422,28 @@ export function compileSSRTemplates(filename: string, code: string): string {
         `kids:${JSON.stringify(plan.kids)},close:${JSON.stringify(plan.close)},shape:${plan.shape}};`,
     );
     usesElement = true;
+    const rendererName = `${RENDERER_PREFIX}${index}`;
+    const renderer = rendererFor(plan, name, rendererName);
+    if (renderer !== null) {
+      templates.push(renderer);
+      usesRenderer = true;
+    }
 
     // Generated holes are written into the gap before the next source hole.
-    let pending = `${before}${ELEMENT_HELPER}(${name}`;
+    // A renderer takes the values alone; _ssrElement takes the template first.
+    let pending =
+      renderer === null ? `${before}${ELEMENT_HELPER}(${name}` : `${before}${rendererName}(`;
+    let first = renderer !== null;
     let cursor = start;
     for (const hole of plan.holes) {
+      const separator = first ? "" : ", ";
+      first = false;
       if (hole.kind === "code") {
-        pending += `, ${hole.code}`;
+        pending += `${separator}${hole.code}`;
         continue;
       }
       const holeStart = hole.node.start as number;
-      overwrite(cursor, holeStart, `${pending}, `);
+      overwrite(cursor, holeStart, `${pending}${separator}`);
       pending = "";
       cursor = hole.node.end as number;
       if (hole.element !== null) emitElement(hole.element, false);
@@ -375,6 +459,7 @@ export function compileSSRTemplates(filename: string, code: string): string {
   const imports: string[] = [];
   if (usesElement) imports.push(`_ssrElement as ${ELEMENT_HELPER}`);
   if (usesStatic) imports.push(`_ssrStatic as ${STATIC_HELPER}`);
+  if (usesRenderer) imports.push(...RENDERER_HELPERS);
   // One line, ahead of the first, so every original line keeps its number.
   s.prepend(`import { ${imports.join(", ")} } from "@fast/core/jsx-runtime";${templates.join("")}`);
   return s.toString();

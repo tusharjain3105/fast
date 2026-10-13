@@ -30,6 +30,9 @@ const BODY_READS = new Set<PropertyKey>([
 // Request fields that cannot carry per-user data: the URL the fill was made for,
 // and fetch settings. Anything else (Bun's `cookies` and `params`, the referrer, a
 // field some runtime adds later) counts as a read.
+// Read from the visitor's request itself: Bun's router sets them on it alone.
+const ROUTER_KEYS = new Set<PropertyKey>(["cookies", "params"]);
+
 const SAFE_REQUEST_KEYS = new Set<PropertyKey>([
   "url",
   "method",
@@ -68,10 +71,14 @@ export function isTrackedFill(context: unknown): boolean {
  * and `context` so every read of per-request data is recorded. A context key
  * counts as a read unless it is on the safe list, so a field a middleware added
  * is covered without being named here.
+ *
+ * `url`, when given, is the URL the fill sees in place of the request's own: the
+ * URL is not a read, so the fill must not see the Host header a visitor sent.
  */
 export function trackRequestReads(
   request: Request,
   context: FastServerContext | undefined,
+  url?: string,
 ): TrackedRequest {
   // Each read once, in first-read order: spreading the headers reads every key twice.
   const reads = new Set<string>();
@@ -111,7 +118,9 @@ export function trackRequestReads(
         if (key === "headers") return headers;
         if (key === "clone") return () => trackRequest(target.clone());
         if (key === "body") record("body");
-        const value: unknown = Reflect.get(target, key, target);
+        // A copy made for a fill URL lacks what Bun's router put on the request.
+        const source = ROUTER_KEYS.has(key) ? request : target;
+        const value: unknown = Reflect.get(source, key, source);
         if (typeof value !== "function") {
           if (isDataRead(key) && !SAFE_REQUEST_KEYS.has(key)) record(String(key));
           return value;
@@ -128,7 +137,9 @@ export function trackRequestReads(
     });
   }
 
-  const trackedRequest = trackRequest(request);
+  // A real Request for the fill URL, so fetch(request) and new Request(request)
+  // go where request.url says, not to the host the visitor named.
+  const trackedRequest = trackRequest(url === undefined ? request : new Request(url, request));
 
   function trackContext(real: FastServerContext): FastServerContext {
     const cookies: FastServerContext["cookies"] = {
@@ -162,7 +173,7 @@ export function trackRequestReads(
     });
     // What the fill put there itself is its own data, not the request's.
     const written = new Set<PropertyKey>();
-    const fillUrl = new URL(request.url);
+    const fillUrl = new URL(url ?? request.url);
     return new Proxy(real, {
       get(target, key) {
         if (key === TRACKED_FILL) return true;

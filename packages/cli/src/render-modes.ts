@@ -246,6 +246,33 @@ export function privateIfCookie(response: Response): Response {
   });
 }
 
+/**
+ * Reads `server.origin` from fast.config.ts: the origin cache fills render
+ * against. A fill is served to every visitor, so it must not see the Host
+ * header one visitor sent. Null when unset: the server then uses the origin
+ * it listens on.
+ */
+export function readFillOrigin(server: unknown): string | null {
+  if (server === undefined) return null;
+  if (typeof server !== "object" || server === null) {
+    throw new Error(
+      'fast.config.ts server must be an object, such as { origin: "https://example.com" }.',
+    );
+  }
+  const origin = (server as { origin?: unknown }).origin;
+  if (origin === undefined) return null;
+  const parsed = typeof origin === "string" && URL.canParse(origin) ? new URL(origin) : null;
+  if (
+    parsed === null ||
+    !(Object.is(parsed.protocol, "http:") || Object.is(parsed.protocol, "https:"))
+  ) {
+    throw new Error(
+      `fast.config.ts server.origin must be an http or https URL, such as "https://example.com", not ${String(origin)}.`,
+    );
+  }
+  return parsed.origin;
+}
+
 /** The `cache` block of fast.config.ts. */
 export interface CacheConfig {
   /** Entries each page cache (static, ISR, PPR shells) holds before evicting. */

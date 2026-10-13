@@ -36,6 +36,42 @@ describe("trackRequestReads() — the request", () => {
     expect(tracked.reads()).toEqual([]);
   });
 
+  it("a fill URL replaces the request's own, on the request, its clone and the context", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req), "http://localhost/page?q=1");
+    expect(tracked.request.url).toBe("http://localhost/page?q=1");
+    expect(tracked.request.clone().url).toBe("http://localhost/page?q=1");
+    const scope = tracked.context as unknown as { url: URL; routeUrl: { href: string } };
+    expect(scope.url.origin).toBe("http://localhost");
+    expect(scope.routeUrl.href).toBe("/page?q=1");
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("new Request(request) and fetch(request) in a fill go to the fill URL", async () => {
+    const server = Bun.serve({ port: 0, fetch: (req) => new Response(new URL(req.url).pathname) });
+    try {
+      const real = new Request(`http://127.0.0.1:${server.port}/visitor`);
+      const tracked = trackRequestReads(real, undefined, `http://127.0.0.1:${server.port}/fill`);
+      expect(new Request(tracked.request).url).toBe(`http://127.0.0.1:${server.port}/fill`);
+      expect(await (await fetch(tracked.request)).text()).toBe("/fill");
+    } finally {
+      server.stop();
+    }
+  });
+
+  it("a fill URL copy still reads what Bun's router put on the request, as a read", () => {
+    const real = new Request("http://x/page") as Request & { cookies: unknown; params: unknown };
+    real.cookies = { get: (): string => "abc" };
+    real.params = { id: "7" };
+    const tracked = trackRequestReads(real, undefined, "http://localhost/page") as unknown as {
+      request: { cookies: { get(): string }; params: { id: string } };
+      reads(): readonly string[];
+    };
+    expect(tracked.request.cookies.get()).toBe("abc");
+    expect(tracked.request.params.id).toBe("7");
+    expect(tracked.reads()).toEqual(["cookies", "params"]);
+  });
+
   it("records a Cookie or Authorization header read, with the value still returned", () => {
     const tracked = trackRequestReads(request(), undefined);
     expect(tracked.request.headers.get("Cookie")).toBe("sid=abc");

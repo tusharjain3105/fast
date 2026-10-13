@@ -212,6 +212,31 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     expect(ssrCode).toContain("__fastSsrEl(");
   });
 
+  it("gives an element with plain attribute names its own renderer, and falls back on any other value", async () => {
+    const { ssrCode, html } = await expectSameRender(`
+      import { state } from "@fast/core";
+      export default function Page() {
+        const n = state(2);
+        const fn = function named() { return 1; };
+        return (
+          <ul>
+            <li data-id={1} title={"a \\"q\\" & b"}>{"x < y"}</li>
+            <li data-id={null} title={undefined}>{0}{true}{false}</li>
+            <li data-id={fn}>{fn}</li>
+            <li data-id={n}>{n}</li>
+            <li data-id={{ a: 1 }}>{[["deep", <b>{"&"}</b>], null]}</li>
+            <li data-id={1}>{[n, "after"]}</li>
+            <li className={"c"} onClick={() => {}}>{"handler"}</li>
+          </ul>
+        );
+      }
+    `);
+    expect(ssrCode).toContain("function __fastSsrR");
+    // onClick is client-only, so that element keeps the general call.
+    expect(ssrCode).toMatch(/__fastSsrEl\(__fastSsrT\d+, \(\) => \{\}\)/);
+    expect(html).toContain('<li data-id="1" title="a &quot;q&quot; &amp; b">x &lt; y</li>');
+  });
+
   it("renders every kind of child value the runtime accepts", async () => {
     await expectSameRender(`
       export default function Page() {

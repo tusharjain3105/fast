@@ -53,6 +53,15 @@ A response that sets a cookie (a middleware, an auth session) gets `Cache-Contro
 
 **The BYPASS rule.** A cached page is filled once and served to everyone, so the fill must not depend on who asked. While a static, ISR or PPR page fills the cache, Fast records what its loader and its render read from the request: any header (`Cookie` and `Authorization` included, also through `request.clone()`, `fetch(request)` or `new Request(request)`), and every key of `Fast.server` except its stylesheet set: cookies, headers, the session, the user, the locale, and any field a middleware added. The request URL is not a read, a key the fill set itself is not a read when it reads it back, and logging `Fast.server` is not a read. If the fill read anything, its result is not cached: the request is rendered like SSR and answered with `X-Fast-Cache: BYPASS` and `Cache-Control: private, no-store`. `fast dev` prints one warning naming the page, what it read and the fix; `fast start` prints one line per page, the first time it goes BYPASS. On a PPR page the shell and the loader are watched (the holes are per-request by design), and after a BYPASS the holes render from this request's data, never from a cached copy. A background ISR regeneration that reads the request drops the entry and prints a warning, so the next request is a cache miss that fills again and comes back BYPASS. A read that arrives after the fill has finished (work the loader left running) is reported by `fast dev`. The fix is `renderMode = "ssr"` for the page, or moving the per-user parts into a `<Dynamic>` hole whose content reads the request itself.
 
+**The fill's origin.** The URL a fill sees, as `request.url` and as the loader's `url`, never carries the `Host` header the visitor sent. The cache key holds no host, so a fill that rendered `url.origin` into a link would otherwise hand one visitor's host to everyone. A fill sees `server.origin` from `fast.config.ts` instead, or, when it is not set, the origin the server listens on (`http://localhost:3000` for `fast start` on port 3000, in dev too), so a loader that fetches its own server still reaches it; the path and, on ISR and PPR pages, the query are the request's own. Set it to the public origin when a cached page renders absolute URLs:
+
+```ts
+// fast.config.ts
+export default { server: { origin: "https://example.com" } };
+```
+
+Keying the cache by host instead would let any client fill an entry per made-up host. Pages rendered per request (`"ssr"`) and PPR holes see the real request URL.
+
 Static pages, ISR pages and PPR shells are cached apart, and each cache keeps at most `cache.maxEntries` pages (default 1000), evicting the least recently used. Set it in `fast.config.ts`; a positive integer, and a very large value is the way to switch the bound off:
 
 ```ts

@@ -1,5 +1,5 @@
 import { _setServerUrlSource } from "../router/url";
-import { createRequestContext } from "../rpc/context";
+import { lazyRequestContext } from "../rpc/context";
 import { type FastServerContext, serverStorage } from "../server/context";
 
 _setServerUrlSource(() => serverStorage.getStore()?.routeUrl ?? null);
@@ -22,16 +22,23 @@ export async function runWithServerUrl<T>(
   pattern: string,
   fn: () => Promise<T>,
 ): Promise<T> {
-  const target = new URL(request.url);
+  return serverStorage.run(_openPageScope(request, pattern, new URL(request.url)), fn);
+}
+
+/**
+ * The scope runWithServerUrl runs in, for a caller that already parsed the
+ * request's URL and runs the scope itself.
+ */
+export function _openPageScope(request: Request, pattern: string, target: URL): FastServerContext {
   const routeUrl = { href: target.pathname + target.search, pattern };
   const ambient = serverStorage.getStore();
   let context: FastServerContext;
   if (ambient === undefined) {
-    context = createRequestContext(request);
+    context = lazyRequestContext(request);
     context.routeUrl = routeUrl;
   } else {
     context = { ...ambient, routeUrl };
   }
   pageScopes.add(context);
-  return serverStorage.run(context, fn);
+  return context;
 }

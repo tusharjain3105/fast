@@ -16,8 +16,12 @@ interface StartedApp {
   stop: () => Promise<void>;
 }
 
-/** Writes an app, runs `fast build`, then `fast start` on a free port. */
-async function startApp(name: string, files: Record<string, string>): Promise<StartedApp> {
+/** Writes an app, runs `fast build`, then `fast start` (or `fast dev`) on a free port. */
+async function startApp(
+  name: string,
+  files: Record<string, string>,
+  command: "start" | "dev" = "start",
+): Promise<StartedApp> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), `fast-${name}-`)));
   function write(rel: string, body: string): void {
     const full = join(dir, rel);
@@ -35,11 +39,13 @@ async function startApp(name: string, files: Record<string, string>): Promise<St
   );
   for (const [rel, body] of Object.entries(files)) write(rel, body);
 
-  const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
-  if (built.exitCode !== 0) {
-    throw new Error(`fast build failed (${built.exitCode}):\n${built.stderr.toString()}`);
+  if (Object.is(command, "start")) {
+    const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
+    if (built.exitCode !== 0) {
+      throw new Error(`fast build failed (${built.exitCode}):\n${built.stderr.toString()}`);
+    }
   }
-  const proc = Bun.spawn(["bun", CLI, "start", "--port", "0"], {
+  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
@@ -66,6 +72,48 @@ async function startApp(name: string, files: Record<string, string>): Promise<St
     throw new Error(`fast start did not come up:\n${out}`);
   }
   return { dir, origin: found, output: () => out, stop };
+}
+
+// A cached page whose loader reports the URL its fill saw.
+const ORIGIN_PAGES: Record<string, string> = {
+  "routes/origin.tsx":
+    `export const renderMode = "isr";\n` +
+    `export async function loader({ request, url }) {\n` +
+    `  return { href: request.url, origin: url.origin };\n` +
+    `}\n` +
+    `export default function Origin({ data }) { return <p>{data.href + " " + data.origin}</p>; }\n`,
+  "routes/still/[id].tsx":
+    `export const renderMode = "static";\n` +
+    `export async function loader({ request, url }) {\n` +
+    `  return { href: request.url, origin: url.origin };\n` +
+    `}\n` +
+    `export default function Still({ data }) { return <p>{data.href + " " + data.origin}</p>; }\n`,
+  "routes/api/host.ts": `export function GET({ request }) { return { url: request.url }; }\n`,
+};
+
+/**
+ * What every fill-origin test checks: a fill sees `expected` as its origin, not
+ * the Host header the first visitor sent, and the next visitor is served it.
+ */
+async function expectPinnedFill(base: string, expected: string): Promise<void> {
+  // The Host header does reach the request, as the handler shows.
+  const echoed = await fetch(`${base}/api/host`, { headers: { host: "evil.example" } });
+  expect(((await echoed.json()) as { url: string }).url).toContain("evil.example");
+
+  const first = await fetch(`${base}/origin?q=1`, { headers: { host: "evil.example" } });
+  expect(first.headers.get("x-fast-cache")).toBe("MISS");
+  const firstBody = await first.text();
+  expect(firstBody).toContain(`${expected}/origin?q=1 ${expected}`);
+  expect(firstBody).not.toContain("evil.example");
+  const second = await fetch(`${base}/origin?q=1`);
+  expect(second.headers.get("x-fast-cache")).toBe("HIT");
+  expect(await second.text()).toBe(firstBody);
+
+  // A static page's fill sees its path without the query.
+  const still = await fetch(`${base}/still/1?q=2`, { headers: { host: "evil.example" } });
+  const stillBody = await still.text();
+  expect(stillBody).toContain(`${expected}/still/1 ${expected}`);
+  expect(stillBody).not.toContain("evil.example");
 }
 
 const MAIN_APP: Record<string, string> = {
@@ -102,6 +150,7 @@ const MAIN_APP: Record<string, string> = {
     `  return { session: request.cookies?.get?.("session") ?? "none" };\n` +
     `}\n` +
     `export default function Isr({ data }) { return <p>{"session-" + data.session}</p>; }\n`,
+  ...ORIGIN_PAGES,
   "routes/mw/index.ts": `export function GET() { return { mw: true }; }\n`,
   "routes/mw/page.tsx": `export default function MwPage() { return <p>covered</p>; }\n`,
   "routes/mw/_middleware.ts":
@@ -223,6 +272,16 @@ describe("fast start - route handlers through Bun's router", () => {
     expect(options.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
   });
 
+  it("HEAD and a method Bun's router has no key for answer as the fetch fallback does", async () => {
+    for (const method of ["HEAD", "PROPFIND"]) {
+      const routed = await fetch(`${origin}/api/value`, { method });
+      const fallback = await fetch(`${origin}/api/value/`, { method });
+      expect(routed.status).toBe(fallback.status);
+      expect(routed.headers.get("allow")).toBe(fallback.headers.get("allow"));
+      expect(routed.headers.get("content-type")).toBe(fallback.headers.get("content-type"));
+    }
+  });
+
   it("a GET with a page at the same path: a fetch gets the handler, a document the page", async () => {
     const api = await fetch(`${origin}/dual`, { headers: { accept: "application/json" } });
     expect(await api.json()).toEqual({ dual: "api" });
@@ -290,6 +349,10 @@ describe("fast start - pages and the fetch fallback", () => {
     expect(await second.text()).not.toContain("secret");
   });
 
+  it("a cache fill sees the server's own origin, never the Host header a visitor sent", async () => {
+    await expectPinnedFill(origin, origin);
+  });
+
   it("a cookie a middleware sets makes a cacheable page private", async () => {
     const res = await fetch(`${origin}/cookie/page`);
     expect(res.headers.get("set-cookie")).toContain("seen=1");
@@ -318,6 +381,139 @@ describe("fast start - pages and the fetch fallback", () => {
 // ---------------------------------------------------------------------------
 // A root catch-all next to the framework's own paths
 // ---------------------------------------------------------------------------
+
+describe("fast start - a server-rendered page through Bun's router", () => {
+  let pages: StartedApp;
+
+  // Each page is fetched through Bun's router (/x) and through the fetch
+  // fallback (/x/, which the router does not match): both must answer alike.
+  async function both(path: string, init?: RequestInit): Promise<[Response, Response]> {
+    return [
+      await fetch(`${pages.origin}${path}`, init),
+      await fetch(`${pages.origin}${path}/`, init),
+    ];
+  }
+
+  function headersOf(res: Response): [string, string][] {
+    return [...res.headers].filter(([name]) => !Object.is(name, "date"));
+  }
+
+  beforeAll(async () => {
+    pages = await startApp("start-ssr-pages", {
+      "routes/_layout.tsx": `export default function Layout({ children }) { return <div class="shell">{children}</div>; }\n`,
+      "routes/plain.tsx": `export default function Plain() { return <p>plain</p>; }\n`,
+      "routes/reactive.tsx":
+        `import { state } from "@fast/core";\n` +
+        `export default function Reactive() {\n` +
+        `  const count = state(3);\n` +
+        `  return <p data-n={count.value}>{count.value} & more</p>;\n` +
+        `}\n`,
+      "routes/headers.tsx":
+        `import { Fast } from "@fast/core/server";\n` +
+        `export default function Headers() {\n` +
+        `  const server = Fast.server;\n` +
+        `  return <p>{server.headers["x-who"] + " " + server.cookies.get("c")}</p>;\n` +
+        `}\n`,
+      "routes/broken.tsx": `export default function Broken() { throw new Error("render failed"); }\n`,
+      "routes/loaded.tsx":
+        `export function loader() { return { from: "loader" }; }\n` +
+        `export default function Loaded({ data }) { return <p>{data.from}</p>; }\n`,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await pages?.stop();
+  });
+
+  it("answers as the fetch fallback does: markup, layout and headers", async () => {
+    const [routed, fallback] = await both("/plain");
+    expect(routed.status).toBe(200);
+    expect(headersOf(routed)).toEqual(headersOf(fallback));
+    const html = await routed.text();
+    expect(html).toBe(await fallback.text());
+    expect(html).toContain(
+      '<!--outlet-0-start--><div class="shell"><!--outlet-1-start--><p>plain</p>',
+    );
+    expect(html).toContain('<script id="fast-state" type="application/json">{}</script>');
+  });
+
+  it("a page with bindings carries the same hydration state", async () => {
+    const [routed, fallback] = await both("/reactive");
+    const html = await routed.text();
+    expect(html).toBe(await fallback.text());
+    expect(html).toContain("&amp; more");
+  });
+
+  it("a page reads the request's headers and cookies through Fast.server", async () => {
+    const init = { headers: { "x-who": "ada", cookie: "c=1" } };
+    const [routed, fallback] = await both("/headers", init);
+    const html = await routed.text();
+    expect(html).toBe(await fallback.text());
+    expect(html).toContain("<p>ada 1</p>");
+  });
+
+  it("a page that throws answers a 500 as the fetch fallback does", async () => {
+    const [routed, fallback] = await both("/broken");
+    expect(routed.status).toBe(500);
+    expect(headersOf(routed)).toEqual(headersOf(fallback));
+    expect(await routed.text()).toBe(await fallback.text());
+  });
+
+  it("a page with a loader answers as the fetch fallback does", async () => {
+    const [routed, fallback] = await both("/loaded");
+    expect(routed.status).toBe(fallback.status);
+    expect(routed.headers.get("content-type")).toBe(fallback.headers.get("content-type"));
+    const html = await routed.text();
+    expect(html).toContain("<p>loader</p>");
+    // The hydration state records the path each was asked for.
+    expect(html).toBe((await fallback.text()).replace('"/loaded/"', '"/loaded"'));
+  });
+
+  it("HEAD, OPTIONS and a method Bun's router has no key for answer as the fallback does", async () => {
+    for (const method of ["HEAD", "OPTIONS", "PROPFIND"]) {
+      const [routed, fallback] = await both("/plain", { method });
+      expect(routed.status).toBe(fallback.status);
+      // A 405 names the path it was asked for, so the fallback's is a byte longer.
+      const sized = (res: Response): [string, string][] =>
+        headersOf(res).filter(([name]) => !Object.is(name, "content-length"));
+      expect(sized(routed)).toEqual(sized(fallback));
+      expect(await routed.text()).toBe((await fallback.text()).replace("/plain/", "/plain"));
+    }
+  });
+
+  it("a navigation's data request and other methods still reach the route", async () => {
+    const data = await fetch(`${pages.origin}/plain`, { headers: { "x-fast-loader": "1" } });
+    expect(data.headers.get("content-type")).toContain("application/json");
+    const refused = await fetch(`${pages.origin}/plain`, { method: "POST" });
+    expect(refused.status).toBe(405);
+  });
+});
+
+describe("cache fill origin - server.origin and fast dev", () => {
+  let configured: StartedApp;
+  let dev: StartedApp;
+
+  beforeAll(async () => {
+    configured = await startApp("fill-origin-config", {
+      ...ORIGIN_PAGES,
+      "fast.config.ts": `export default { server: { origin: "https://shop.example" } };\n`,
+    });
+    dev = await startApp("fill-origin-dev", ORIGIN_PAGES, "dev");
+  }, 90_000);
+
+  afterAll(async () => {
+    await configured?.stop();
+    await dev?.stop();
+  });
+
+  it("a configured server.origin is the origin every fill sees", async () => {
+    await expectPinnedFill(configured.origin, "https://shop.example");
+  });
+
+  it("fast dev pins a fill to the server's own origin too", async () => {
+    await expectPinnedFill(dev.origin, dev.origin);
+  });
+});
 
 describe("fast start - a root catch-all route", () => {
   let catchAll: StartedApp;

@@ -16,9 +16,11 @@ import {
   _resetSSRRegistry,
   _setSSR,
   _setSSRStringMode,
+  _ssrRegistryIsEmpty,
   _ssrStringMode,
   isSSR,
 } from "../reactivity/env";
+import { hasHeadersRecord } from "../rpc/context";
 import type { FastServerContext } from "../server/context";
 import { serverStorage } from "../server/context";
 import type { CookieAPI } from "../server/cookie";
@@ -114,8 +116,7 @@ function canReuseScope(ambient: FastServerContext, ctx: RenderOptions | undefine
     ctx?.user === undefined &&
     ctx?.locale === undefined &&
     ctx?.request === undefined &&
-    ambient.headers !== undefined &&
-    ambient.headers !== null &&
+    hasHeadersRecord(ambient) &&
     ambient.session !== undefined &&
     ambient.user !== undefined &&
     ambient.locale !== undefined &&
@@ -216,6 +217,23 @@ export async function renderToString(
   factory: () => Node | Promise<Node>,
   ctx?: RenderOptions,
 ): Promise<string> {
+  return renderMaybeSync(factory, ctx, false);
+}
+
+/**
+ * renderToString for a page request's own scope (runWithServerUrl or
+ * _openPageScope): the same markup and hydration state, returned without a
+ * promise when the factory returns without one. `fast start` answers a page
+ * whose render is synchronous with no await between Bun and the Response.
+ */
+export function _renderPageInScope(
+  factory: () => Node | Promise<Node>,
+  ctx?: RenderOptions,
+): string | Promise<string> {
+  return renderMaybeSync(factory, ctx, true);
+}
+
+function beginRender(): void {
   // Save env flags only at the outermost concurrent call so concurrent
   // callers all see the same restore target.
   if (_renderDepth === 0) {
@@ -228,6 +246,59 @@ export async function renderToString(
   _setSSRStringMode(true);
   _resetSSRRegistry();
   _resetEventRegistry();
+}
+
+function endRender(): void {
+  _renderDepth--;
+  if (_renderDepth === 0) {
+    _setSSR(_prevIsSSRBeforeRender);
+    _setSSRStringMode(_prevStringModeBeforeRender);
+  }
+  server = null;
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+// The hydration state of a render with no caller state, no binding and no
+// middleware: what JSON.stringify would write for an empty object.
+const EMPTY_STATE_SCRIPT = `<script id="fast-state" type="application/json">{}</script>`;
+
+function hasOwnKeys(record: Record<string, unknown> | undefined): boolean {
+  if (record === undefined) return false;
+  for (const _ in record) return true;
+  return false;
+}
+
+// Must run before endRender: the registry belongs to this render until then.
+function stateScriptFor(ctx: RenderOptions | undefined): string {
+  const prefixes = middlewarePrefixes();
+  if (prefixes.length === 0 && !hasOwnKeys(ctx?.state) && _ssrRegistryIsEmpty()) {
+    return EMPTY_STATE_SCRIPT;
+  }
+  // Caller-supplied state (module-level query() results, keyed by the route
+  // pipeline) is merged in alongside the render's own binding values. Rendered
+  // ids win a collision: they describe what is actually in the HTML.
+  const stateData: Record<string, unknown> = { ...(ctx?.state ?? {}), ..._getSSRRegistry() };
+  // Only when something is covered, so an app without middleware ships the
+  // payload it always did.
+  if (prefixes.length > 0) stateData[MIDDLEWARE_PREFIXES_KEY] = prefixes;
+  // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
+  const stateJson = JSON.stringify(stateData).replace(/</g, "\\u003c");
+  return `<script id="fast-state" type="application/json">${stateJson}</script>`;
+}
+
+function renderMaybeSync(
+  factory: () => Node | Promise<Node>,
+  ctx: RenderOptions | undefined,
+  allowSync: boolean,
+): string | Promise<string> {
+  beginRender();
 
   // A render inside a request scope (a middleware chain) inherits what that
   // scope holds, so a session a middleware assigned is the session the page
@@ -239,37 +310,43 @@ export async function renderToString(
   // Keep the backward-compat let binding in sync for sequential callers.
   server = context;
 
-  let html: string;
-  try {
-    // A scope of the render's own isolates Fast.server per concurrent request;
-    // a page request's scope already is one.
-    html = reuseAmbient
-      ? String(await factory())
-      : await serverStorage.run(context, async () => {
-          const result = await Promise.resolve(factory());
-          // In string mode, h() returns SafeHtml objects cast as Node.
-          // SafeHtml.toString() returns the serialized HTML, so String() unwraps it.
-          return String(result);
-        });
-  } finally {
-    _renderDepth--;
-    if (_renderDepth === 0) {
-      _setSSR(_prevIsSSRBeforeRender);
-      _setSSRStringMode(_prevStringModeBeforeRender);
-    }
-    server = null;
+  if (!reuseAmbient) {
+    // A scope of the render's own isolates Fast.server per concurrent request.
+    return serverStorage
+      .run(context, async () => {
+        const result = await Promise.resolve(factory());
+        // In string mode, h() returns SafeHtml objects cast as Node.
+        // SafeHtml.toString() returns the serialized HTML, so String() unwraps it.
+        return String(result) + stateScriptFor(ctx);
+      })
+      .finally(endRender);
   }
 
-  // Caller-supplied state (module-level query() results, keyed by the route
-  // pipeline) is merged in alongside the render's own binding values. Rendered
-  // ids win a collision: they describe what is actually in the HTML.
-  const stateData: Record<string, unknown> = { ...(ctx?.state ?? {}), ..._getSSRRegistry() };
-  // Only when something is covered, so an app without middleware ships the
-  // payload it always did.
-  const prefixes = middlewarePrefixes();
-  if (prefixes.length > 0) stateData[MIDDLEWARE_PREFIXES_KEY] = prefixes;
-  // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
-  const stateJson = JSON.stringify(stateData).replace(/</g, "\\u003c");
-  const stateScript = `<script id="fast-state" type="application/json">${stateJson}</script>`;
-  return html + stateScript;
+  let result: Node | Promise<Node>;
+  try {
+    result = factory();
+  } catch (e) {
+    endRender();
+    return Promise.reject(e);
+  }
+  if (isThenable(result) || !allowSync) {
+    return Promise.resolve(result).then(
+      (node) => {
+        try {
+          return String(node) + stateScriptFor(ctx);
+        } finally {
+          endRender();
+        }
+      },
+      (e: unknown) => {
+        endRender();
+        throw e;
+      },
+    );
+  }
+  try {
+    return String(result) + stateScriptFor(ctx);
+  } finally {
+    endRender();
+  }
 }
