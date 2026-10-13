@@ -230,6 +230,16 @@ describe("fast start - route handlers through Bun's router", () => {
     expect(options.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
   });
 
+  it("HEAD and a method Bun's router has no key for answer as the fetch fallback does", async () => {
+    for (const method of ["HEAD", "PROPFIND"]) {
+      const routed = await fetch(`${origin}/api/value`, { method });
+      const fallback = await fetch(`${origin}/api/value/`, { method });
+      expect(routed.status).toBe(fallback.status);
+      expect(routed.headers.get("allow")).toBe(fallback.headers.get("allow"));
+      expect(routed.headers.get("content-type")).toBe(fallback.headers.get("content-type"));
+    }
+  });
+
   it("a GET with a page at the same path: a fetch gets the handler, a document the page", async () => {
     const api = await fetch(`${origin}/dual`, { headers: { accept: "application/json" } });
     expect(await api.json()).toEqual({ dual: "api" });

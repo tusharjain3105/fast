@@ -10,6 +10,7 @@ import {
   _hSSRTemplate,
   _ssrAttrText,
   _ssrChildText,
+  escapeHtml,
   Fragment,
   h,
   SafeHtml,
@@ -88,15 +89,8 @@ export function _ssrStatic(template: CompiledStatic): Node {
 }
 
 // Used by the compiler's per-element renderers: see _ssrAttrText in dom/h.ts.
-export { _ssrAttrText, _ssrChildText };
-
-export function _ssrOn(): boolean {
-  return _ssrStringMode;
-}
-
-export function _ssrHtml(html: string): Node {
-  return new SafeHtml(html) as unknown as Node;
-}
+// _ssrStringMode is a live binding, so a renderer reads the current mode.
+export { _ssrAttrText, _ssrChildText, _ssrStringMode, escapeHtml as _ssrEscape, SafeHtml };
 
 // ---------------------------------------------------------------------------
 // TypeScript JSX type declarations

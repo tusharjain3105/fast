@@ -32,10 +32,11 @@ const TEMPLATE_PREFIX = "__fastSsrT";
 const RENDERER_PREFIX = "__fastSsrR";
 // The runtime helpers a per-element renderer calls (jsx-runtime.ts).
 const RENDERER_HELPERS = [
-  "_ssrOn as __fastSsrOn",
+  "_ssrStringMode as __fastSsrMode",
   "_ssrAttrText as __fastSsrA",
   "_ssrChildText as __fastSsrK",
-  "_ssrHtml as __fastSsrH",
+  "_ssrEscape as __fastSsrE",
+  "SafeHtml as __fastSsrS",
 ];
 
 // The HTML void elements: the runtime renders no children and no closing tag.
@@ -295,14 +296,20 @@ function rendererFor(plan: ElementPlan, templateName: string, name: string): str
     if (parts[i] !== "") terms.push(JSON.stringify(parts[i]));
     if (i < params.length) terms.push(`p${i}`);
   }
-  let body = `return __fastSsrH(${terms.join("+")});`;
+  // The common values (a number attribute, a string or rendered child) are
+  // tested inline, so they skip a call; the helpers decide everything else.
+  let body = `return new __fastSsrS(${terms.join("+")});`;
   for (let i = params.length - 1; i >= 0; i--) {
-    const helper = i < plan.names.length ? "__fastSsrA" : "__fastSsrK";
-    body = `const p${i}=${helper}(v${i});if(p${i}!==null){${body}}`;
+    const v = `v${i}`;
+    const value =
+      i < plan.names.length
+        ? `typeof ${v}==="number"?""+${v}:__fastSsrA(${v})`
+        : `typeof ${v}==="string"?__fastSsrE(${v}):${v} instanceof __fastSsrS?${v}.html:__fastSsrK(${v})`;
+    body = `const p${i}=${value};if(p${i}!==null){${body}}`;
   }
   const args = params.join(",");
   return (
-    `function ${name}(${args}){if(__fastSsrOn()){${body}}` +
+    `function ${name}(${args}){if(__fastSsrMode){${body}}` +
     `return ${ELEMENT_HELPER}(${templateName},${args});}`
   );
 }

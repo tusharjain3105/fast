@@ -3222,7 +3222,12 @@ export default undefined;
      */
     type AppRoute = (req: Request, server: AppServer) => AppAnswer;
 
-    function prodRoutes(): Record<string, AppRoute> | null {
+    // A path's routes per method: Bun dispatches on the method itself, and any
+    // method not listed reaches the fetch, which plans it as a route would.
+    type MethodRoutes = Partial<Record<(typeof ROUTED_METHODS)[number], AppRoute>>;
+    const ROUTED_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
+
+    function prodRoutes(): Record<string, AppRoute | MethodRoutes> | null {
       // The api.ts hook runs ahead of every route, and only the fetch runs it.
       if (prodTable === null || prodApiHook || tracing) return null;
       const hasSockets = prodTable.some((entry) => entry.socketFile !== undefined);
@@ -3260,7 +3265,7 @@ export default undefined;
        * but GET and HEAD still reach the planned route. With no middleware
        * nothing can add a cookie, so the public Cache-Control stands.
        */
-      function prebuiltPage(path: string, plan: ProdPlan): AppRoute | null {
+      function prebuiltPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.staticHtml === null || plan.clientFile !== null) return null;
         if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
           return null;
@@ -3275,15 +3280,19 @@ export default undefined;
         }
         const html = readFileSync(plan.staticHtml);
         const route = routeFor(plan);
-        return (req, server) => {
-          const method = req.method;
-          return (Object.is(method, "GET") || Object.is(method, "HEAD")) && !isNavigationFetch(req)
-            ? new Response(html, PRERENDERED_INIT)
-            : route(req, server);
-        };
+        const serve: AppRoute = (req, server) =>
+          isNavigationFetch(req) ? route(req, server) : new Response(html, PRERENDERED_INIT);
+        return byMethod(route, { GET: serve, HEAD: serve });
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
+
+      /** `planned` for every routed method, but those `answers` covers. */
+      function byMethod(planned: AppRoute, answers: MethodRoutes): MethodRoutes {
+        const routesByMethod: MethodRoutes = {};
+        for (const method of ROUTED_METHODS) routesByMethod[method] = answers[method] ?? planned;
+        return routesByMethod;
+      }
 
       // A built manifest's load() returns the module itself; a promise means
       // the module is not loaded yet, and the route keeps the general path.
@@ -3296,6 +3305,7 @@ export default undefined;
       // What renderPage would do for this module, with nothing to await: an
       // "ssr" page with a default export, no loader and no module query.
       function isPlainSsrPage(module: Record<string, unknown>): boolean {
+        // `||` as renderPage reads it: any falsy renderMode is "ssr".
         if (!module.default || (module.renderMode || "ssr") !== "ssr") return false;
         if (typeof module.loader === "function") return false;
         for (const key of Object.keys(module)) {
@@ -3312,7 +3322,7 @@ export default undefined;
        * once, and a synchronous render answers synchronously. A navigation
        * fetch and every method but GET still take the planned route.
        */
-      function ssrPage(path: string, plan: ProdPlan): AppRoute | null {
+      function ssrPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.page === null || plan.clientFile !== null || plan.staticHtml !== null) return null;
         if (logRenders || manifest === undefined) return null;
         if (middlewareEntries.length > 0 || middlewareLoadError !== null) return null;
@@ -3351,7 +3361,7 @@ export default undefined;
         function render(
           url: URL,
           scope: import("../../core/src/server/context").FastServerContext,
-        ) {
+        ): Response | Promise<Response> {
           try {
             _setSSRUrl(url.pathname + url.search, route.path);
             const content = _renderPageInScope(
@@ -3365,15 +3375,36 @@ export default undefined;
             return renderFailed(err);
           }
         }
-        return (req, server) => {
-          if (!Object.is(req.method, "GET") || isNavigationFetch(req)) return planned(req, server);
-          const url = new URL(req.url);
-          const scope = _openPageScope(req, route.path, url);
-          return serverStorage.run(scope, () => render(url, scope));
-        };
+        return byMethod(planned, {
+          GET: (req, server) => {
+            if (isNavigationFetch(req)) return planned(req, server);
+            const url = new URL(req.url);
+            const scope = _openPageScope(req, route.path, url);
+            return serverStorage.run(scope, () => render(url, scope));
+          },
+        });
       }
 
-      const table: Record<string, AppRoute> = {};
+      /**
+       * A static path whose handlers `fast start` resolved: each of them is
+       * Bun's route for its method, so nothing reads the method or looks it
+       * up first. The other methods take the planned route. Not used where a
+       * socket could ask for an upgrade, which only the fetch performs.
+       */
+      function methodRoutes(plan: ProdPlan): MethodRoutes | null {
+        if (hasSockets) return null;
+        const direct = directHandlers(plan);
+        if (direct.size === 0) return null;
+        const answers: MethodRoutes = {};
+        for (const [method, [handler, file]] of direct) {
+          if (!(ROUTED_METHODS as readonly string[]).includes(method)) continue;
+          answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
+            answerDirect(req, method, handler, file);
+        }
+        return byMethod(routeFor(plan), answers);
+      }
+
+      const table: Record<string, AppRoute | MethodRoutes> = {};
       for (const entry of prodTable) {
         const key = bunRoutePattern(entry.path);
         if (key === null || key in table) continue;
@@ -3385,7 +3416,8 @@ export default undefined;
         // Bun matches a static key only on that exact path, so the plan made
         // for the table's spelling of it must be the one served.
         if (plan === undefined || key !== entry.path || isFrameworkPath(key)) continue;
-        table[key] = prebuiltPage(key, plan) ?? ssrPage(key, plan) ?? routeFor(plan);
+        table[key] =
+          prebuiltPage(key, plan) ?? ssrPage(key, plan) ?? methodRoutes(plan) ?? routeFor(plan);
       }
       return table;
     }
