@@ -131,6 +131,15 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- PRD-105 follow-ups from the final review (2026-10-13), all low:
+  - `in` and `Object.hasOwn` checks on `Fast.server.headers`, and `request.body`, are not
+    tracked as request reads;
+  - module-level code (`query()` at import) runs outside the fill;
+  - the lazy session, user and locale getters in `renderToString` add work to every SSR render,
+    so build them only for tracked fills;
+  - production gives no warning the first time a page goes to BYPASS;
+  - reading back a key the fill set, and `console.log(Fast.server)`, count as reads.
+
 - Unescaped output (stream B follow-up, 2026-10-13): a component that returns a plain string has
   it treated as markup, and `Portal` inlines string children with `String(c)`. Both are XSS risks
   when user data flows in. Fix them on the runtime and compiled paths alike.

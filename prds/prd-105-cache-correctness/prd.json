@@ -7,7 +7,7 @@
       "Step 2: Cache the loader result with the HTML and hydration state, skip it on a hit, run it at prerender with the path params",
       "Step 3: Run the CLI and core tests"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,7 +17,7 @@
       "Step 2: Fix the || default, key by path plus sorted query, add the LRU bound and the config option",
       "Step 3: Document that static pages ignore the query string by design"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -27,7 +27,7 @@
       "Step 2: Pass the headers from the ISR handler through renderForMode to the page response",
       "Step 3: Run the e2e suites"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -37,7 +37,7 @@
       "Step 2: Fix whatever the tests show",
       "Step 3: Run the core tests"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -47,6 +47,6 @@
       "Step 2: Rewrite the page in the five-section docs format",
       "Step 3: Run bun run check"
     ],
-    "passes": false
+    "passes": true
   }
 ]
