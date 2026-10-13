@@ -7,7 +7,7 @@
       "Step 2: Delete packages/db, the alias, db:studio and the dependencies",
       "Step 3: Run bun run check and the unit suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,7 +17,7 @@
       "Step 2: Change the adapter",
       "Step 3: Run the session suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -27,7 +27,7 @@
       "Step 2: Switch create-auth, schema and migrate to Better Auth's built-in SQLite path",
       "Step 3: Run the auth suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -37,6 +37,6 @@
       "Step 2: Update the website compare page and layout",
       "Step 3: Run all e2e configs and verify:scaffold"
     ],
-    "passes": false
+    "passes": true
   }
 ]

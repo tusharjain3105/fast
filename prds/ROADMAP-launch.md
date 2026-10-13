@@ -135,6 +135,11 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- PRD-108 follow-up: the no-drizzle guard fails on any older checkout, because `bun install`
+  leaves an untracked `packages/db/node_modules`. Make the guard check tracked files only.
+- PRD-109 follow-ups (low): one edit can still match short ordinary words (`math` to `path`,
+  `tile` to `title`); a case change plus a typo is silent.
+
 - A page whose default export is async crashes the server process with an unhandled rejection.
   This predates PRD-68 round 2 and was found by it (2026-10-14). It needs a fix and a test, and
   it ties into PRD-102 (async components).
