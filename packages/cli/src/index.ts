@@ -7,7 +7,7 @@ import kleur from "kleur";
 
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
 import { _setMiddlewarePrefixes, middlewarePrefixes } from "../../core/src/middleware/prefixes";
-import { coveredPrefixes, isCoveredPath } from "../../core/src/middleware/resolve";
+import { coveredPrefixes, isCoveredPath, resolveChain } from "../../core/src/middleware/resolve";
 import {
   loadMiddlewareEntries,
   type MiddlewareSource,
@@ -705,6 +705,22 @@ export default function Page() {
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
     const { staticFilePath, IMMUTABLE_CACHE_CONTROL } = await import("./build");
+    // Imported once here, not per request: an import() of a loaded module still
+    // resolves the specifier and awaits a promise on every call.
+    const { getRequestType } = await import("../../core/src/server/request-type");
+    const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
+    const { _setSSRUrl } = await import("../../core/src/router/url");
+    const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+    const { renderToString } = await import("../../core/src/ssr/render");
+    const {
+      apiResponse,
+      bunRoutePattern,
+      decideApi,
+      isStaticPattern,
+      isThenable,
+      listFiles,
+      planPath,
+    } = await import("./dispatch-plan");
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
@@ -908,7 +924,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     );
 
     // --- Fast Studio (dev-only dashboard, mounted same-origin) ---
-    const { createStudioHandler, resolveStudioConfig } = await import("./studio");
+    const { createStudioHandler, isStudioPath, resolveStudioConfig } = await import("./studio");
     const studioConfigInput = fastConfig?.studio;
     const studioCfg = resolveStudioConfig(
       studioConfigInput as boolean | { path?: string } | undefined,
@@ -995,6 +1011,9 @@ ${ERROR_OVERLAY_SCRIPT}`
     // them: a built server never calls enableTracing, so span() stays a no-op.
     const traceBuffer = studioCfg.enabled ? createTraceBuffer() : null;
     if (traceBuffer !== null) enableTracing(traceBuffer);
+    // With tracing off span() is the bare call and annotateTrace() a no-op, so
+    // their labels and arguments are not built at all.
+    const tracing = traceBuffer !== null;
 
     // Reactivity hub — receives the app page's live signal graph over a WebSocket and
     // relays it to the Studio Reactivity Graph panel (PRD-29 task 4).
@@ -1458,10 +1477,10 @@ ${ERROR_OVERLAY_SCRIPT}`
     let warnedApiHook = false;
 
     /** Runs the chain covering this request around an app response. */
-    async function withMiddleware(
+    function withMiddleware(
       req: Request,
-      handler: () => Promise<Response>,
-    ): Promise<Response> {
+      handler: () => Response | Promise<Response>,
+    ): Response | Promise<Response> {
       if (middlewareLoadError !== null) {
         return new Response(
           isDev ? renderErrorPage(middlewareLoadError) : "Internal Server Error",
@@ -1471,11 +1490,21 @@ ${ERROR_OVERLAY_SCRIPT}`
           },
         );
       }
-      return dispatchMiddleware(req, handler);
+      // No chain can cover any path, so the dispatch would only call the handler,
+      // and a synchronous answer stays synchronous.
+      if (middlewareEntries.length === 0) return handler();
+      return dispatchMiddleware(req, async () => handler());
     }
 
-    const { devLoader, loadExport, manifestLoader, tableFromEntries } =
+    const { devLoader, fromManifest, loadExport, manifestLoader, readExport, tableFromEntries } =
       await import("./route-table");
+    type RouteEntry = import("./route-table").RouteEntry;
+    const manifestModules =
+      (
+        manifest as unknown as {
+          routes?: { modules?: { file: string; load: () => unknown }[] }[];
+        }
+      )?.routes ?? [];
     // Every route module import goes through here: dev needs the compiler
     // plugin registered before the first .tsx import, and a built server can
     // reach modules only through the manifest.
@@ -1485,13 +1514,1067 @@ ${ERROR_OVERLAY_SCRIPT}`
           await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
           return devModules(file);
         }
-      : manifestLoader(
-          (
-            manifest as unknown as {
-              routes?: { modules?: { file: string; load: () => unknown }[] }[];
-            }
-          )?.routes ?? [],
+      : manifestLoader(manifestModules);
+
+    // ---- fast start: what a request would otherwise redo, done once here ----
+    // A built app's routes, modules and files are fixed for the life of the
+    // process, so none of this is looked up again per request.
+    let prodTable: RouteEntry[] | null = null;
+    // A manifest this version cannot read fails every request, as it always has,
+    // rather than refusing to start.
+    let prodTableError: unknown = null;
+    const prodModules = new Map<string, Record<string, unknown>>();
+    if (!isDev) {
+      const loaded = manifest as unknown as import("./route-table").RouteManifest | null;
+      try {
+        prodTable = loaded?.routes === undefined ? [] : fromManifest(loaded).routes;
+      } catch (e) {
+        prodTableError = e;
+      }
+      for (const route of manifestModules) {
+        for (const mod of route.modules ?? []) {
+          try {
+            prodModules.set(mod.file, (await mod.load()) as Record<string, unknown>);
+          } catch {
+            // Left to the request path, which loads it again and reports the failure.
+          }
+        }
+      }
+    }
+
+    async function routeTableFor(): Promise<RouteEntry[]> {
+      if (routeIndex !== null) return tableFromEntries(routeIndex.entries()).routes;
+      if (prodTableError !== null) throw prodTableError;
+      return prodTable ?? [];
+    }
+
+    const apiHookPath = pathResolve(routesDir, "api.ts");
+    const layoutPath = resolve(routesDir, "_layout.tsx");
+    const prodApiHook = !isDev && existsSync(apiHookPath);
+    const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
+    const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
+    const clientFiles = isDev ? new Set<string>() : listFiles(clientDistDir);
+    const staticFiles = isDev ? new Set<string>() : listFiles(staticDistDir);
+    // Links to the CSS chunks `fast build` wrote, put in every production page.
+    let prodCssLinks = "";
+    if (!isDev) {
+      try {
+        const glob = new Bun.Glob("**/*.css");
+        for await (const file of glob.scan({ cwd: clientDistDir })) {
+          prodCssLinks += `    <link rel="stylesheet" href="/${file}">\n`;
+        }
+      } catch {
+        // Ignore missing CSS
+      }
+      _routes.length = 0;
+      registerRoutes(routes);
+    }
+
+    const ASSET_TYPES: Record<string, string> = {
+      js: "application/javascript",
+      css: "text/css",
+      html: "text/html",
+      json: "application/json",
+    };
+
+    function serveClientFile(distPath: string): Response {
+      const ext = distPath.split(".").pop();
+      const headers: Record<string, string> = {
+        "Content-Type": ASSET_TYPES[ext || ""] || "application/octet-stream",
+      };
+      // Content-hashed client code (js/css) is safe to cache forever.
+      if (ext === "js" || ext === "css") {
+        headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL;
+      }
+      return new Response(Bun.file(distPath), { headers });
+    }
+
+    const PRERENDERED_HEADERS = {
+      "Content-Type": "text/html",
+      "Cache-Control": STATIC_CACHE_CONTROL,
+      "X-Fast-Cache": "HIT",
+    };
+
+    function prerenderedResponse(body: BodyInit): Response {
+      return new Response(body, { headers: PRERENDERED_HEADERS });
+    }
+
+    /** A client navigation asking for a page's data or partial, which only the route answers. */
+    function isNavigationFetch(req: Request): boolean {
+      return req.headers.has("x-fast-loader") || req.headers.has("x-fast-nav");
+    }
+
+    /** privateIfCookie once the chain has answered, without an await when it answered at once. */
+    function afterChain(response: Response | Promise<Response>): Response | Promise<Response> {
+      return response instanceof Promise
+        ? response.then(privateIfCookie)
+        : privateIfCookie(response);
+    }
+
+    // A failure names the path, parsed only then on the paths that never parse it.
+    function routeFailed(at: URL | Request, e: unknown): Response {
+      const { pathname } = at instanceof URL ? at : new URL(at.url);
+      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
+      if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
+      return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    function apiFailure(at: URL | Request, e: unknown): Response {
+      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e);
+    }
+
+    function settleApi(at: URL | Request, result: unknown): Response | Promise<Response> {
+      if (isThenable(result)) {
+        return Promise.resolve(result).then(
+          (value) => settleApi(at, value),
+          (e: unknown) => apiFailure(at, e),
         );
+      }
+      try {
+        return apiResponse(result);
+      } catch (e) {
+        return apiFailure(at, e);
+      }
+    }
+
+    function queryOf(url: URL): Record<string, string> {
+      return url.search === "" ? {} : Object.fromEntries(url.searchParams);
+    }
+
+    /**
+     * A handler's context whose `url` and `query` are parsed on first read. Both
+     * are taken together, so `query` is the URL as it was before the handler
+     * could change it, as when both were built up front.
+     */
+    function lazyContext(
+      req: Request,
+      params: RouteParams,
+      body: unknown,
+    ): Record<string, unknown> {
+      let url: URL | undefined;
+      let query: Record<string, string> = {};
+      function parse(): URL {
+        if (url === undefined) {
+          url = new URL(req.url);
+          query = queryOf(url);
+        }
+        return url;
+      }
+      return {
+        request: req,
+        get url(): URL {
+          return parse();
+        },
+        set url(value: URL) {
+          parse();
+          url = value;
+        },
+        params,
+        get query(): Record<string, string> {
+          parse();
+          return query;
+        },
+        set query(value: Record<string, string>) {
+          parse();
+          query = value;
+        },
+        body,
+        locals: {},
+      };
+    }
+
+    type ApiHandler = (ctx: unknown) => unknown;
+
+    function invokeApi(
+      handler: ApiHandler,
+      ctx: unknown,
+      method: string,
+      handlerFile: string,
+    ): unknown {
+      if (!tracing) return handler(ctx);
+      annotateTrace({ kind: "api" });
+      const routeFile = relative(projectPath, resolve(projectPath, handlerFile));
+      return span(`${method} ${routeFile}`, "handler", () => handler(ctx));
+    }
+
+    /**
+     * Runs a route handler. A GET whose handler returns a plain value answers
+     * synchronously: no promise between Bun and the Response.
+     */
+    function callApi(
+      req: Request,
+      url: URL,
+      params: RouteParams,
+      method: string,
+      handlerFile: string,
+      handler: unknown,
+    ): Response | Promise<Response> {
+      try {
+        if (typeof handler !== "function") {
+          throw new Error(`${handlerFile} exports ${method}, but not as a function.`);
+        }
+        const fn = handler as ApiHandler;
+        const query = queryOf(url);
+        if (method !== "GET" && method !== "HEAD") {
+          return callApiWithBody(req, url, params, query, method, handlerFile, fn);
+        }
+        const ctx = { request: req, url, params, query, body: undefined, locals: {} };
+        return settleApi(url, invokeApi(fn, ctx, method, handlerFile));
+      } catch (e) {
+        return apiFailure(url, e);
+      }
+    }
+
+    async function callApiWithBody(
+      req: Request,
+      url: URL | undefined,
+      params: RouteParams,
+      query: Record<string, string>,
+      method: string,
+      handlerFile: string,
+      handler: ApiHandler,
+    ): Promise<Response> {
+      const at = url ?? req;
+      try {
+        let body: unknown;
+        try {
+          body = await req.json();
+        } catch {
+          body = undefined;
+        }
+        const ctx =
+          url === undefined
+            ? lazyContext(req, params, body)
+            : { request: req, url, params, query, body, locals: {} };
+        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile));
+      } catch (e) {
+        return apiFailure(at, e);
+      }
+    }
+
+    /**
+     * A handler `fast start` resolved at startup, for a static path with no
+     * middleware and no page competing for the method: nothing is matched,
+     * parsed or wrapped before it runs.
+     */
+    function answerDirect(
+      req: Request,
+      method: string,
+      handler: ApiHandler,
+      handlerFile: string,
+    ): Response | Promise<Response> {
+      if (method !== "GET" && method !== "HEAD") {
+        return callApiWithBody(req, undefined, {}, {}, method, handlerFile, handler);
+      }
+      try {
+        return settleApi(req, handler(lazyContext(req, {}, undefined)));
+      } catch (e) {
+        return apiFailure(req, e);
+      }
+    }
+
+    function answerApi(
+      req: Request,
+      url: URL,
+      params: RouteParams,
+      method: string,
+      handlerFile: string,
+    ): Response | Promise<Response> {
+      const preloaded = prodModules.get(handlerFile);
+      if (preloaded === undefined) {
+        return loadExport(loadRouteModule, handlerFile, method).then(
+          (handler) => callApi(req, url, params, method, handlerFile, handler),
+          (e: unknown) => apiFailure(url, e),
+        );
+      }
+      let handler: unknown;
+      try {
+        handler = readExport(preloaded, handlerFile, method);
+      } catch (e) {
+        return apiFailure(url, e);
+      }
+      return callApi(req, url, params, method, handlerFile, handler);
+    }
+
+    // The route exists but does not answer this method. 405 with an Allow
+    // header says so; falling through would render the page for a DELETE,
+    // which is worse than an honest refusal.
+    function refuseMethod(method: string, url: URL, allow: string[]): Response {
+      if (method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: { Allow: allow.join(", ") },
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: `${method} is not allowed on ${url.pathname}.` }),
+        {
+          status: 405,
+          headers: {
+            Allow: allow.join(", "),
+            "Content-Type": "application/json",
+          },
+        },
+      );
+    }
+
+    /** A copy per request, so a handler that edits its params cannot leak them into the next. */
+    function freshParams(params: RouteParams): RouteParams {
+      const copy: RouteParams = {};
+      for (const key in params) {
+        const value = params[key] as string | string[];
+        copy[key] = Array.isArray(value) ? value.slice() : value;
+      }
+      return copy;
+    }
+
+    type ProdPlan = import("./dispatch-plan").PathPlan & {
+      /** The built client file this pathname names, when there is one. */
+      clientFile: string | null;
+      /** The pre-rendered page this pathname names, when there is one. */
+      staticHtml: string | null;
+      page: { route: LoadableRoute; params: RouteParams } | null;
+    };
+
+    function prodPlanFor(pathname: string): ProdPlan {
+      const plan = planPath(prodTable ?? [], routes, pathname);
+      const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
+      const staticHtml = staticFilePath(pathname, staticDistDir);
+      const match = matchRoute(pathname);
+      return {
+        ...plan,
+        clientFile:
+          distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null,
+        staticHtml: staticHtml !== null && staticFiles.has(staticHtml) ? staticHtml : null,
+        page:
+          match === null
+            ? null
+            : { route: match.route as LoadableRoute, params: match.params as RouteParams },
+      };
+    }
+
+    // Every static path the table knows, planned once.
+    const prodPlans = new Map<string, ProdPlan>();
+    for (const entry of prodTable ?? []) {
+      if (isStaticPattern(entry.path)) prodPlans.set(entry.path, prodPlanFor(entry.path));
+    }
+
+    /**
+     * The production app dispatch, in the order the dev dispatch runs it: route
+     * handlers and 405s, then built client files, pre-rendered pages, server
+     * rendered pages, and 404.
+     */
+    function answerPlanned(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
+      const method = req.method.toUpperCase();
+      const decision = decideApi(plan, method, () => getRequestType(req));
+      if (decision.kind === "handler") {
+        const params = freshParams(plan.params);
+        return withMiddleware(req, () => answerApi(req, url, params, method, decision.file));
+      }
+      if (decision.kind !== "none") {
+        return withMiddleware(req, () => refuseMethod(method, url, decision.allow));
+      }
+      if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
+      // A client navigation's data or partial request is answered by the route, not the file.
+      if (plan.staticHtml !== null && !isNavigationFetch(req)) {
+        const htmlFile = Bun.file(plan.staticHtml);
+        // A pre-rendered page is still a page, so its chain still runs.
+        return afterChain(withMiddleware(req, () => prerenderedResponse(htmlFile)));
+      }
+      if (plan.page !== null) {
+        const { route } = plan.page;
+        const params = freshParams(plan.page.params);
+        // After the chain: a middleware may have set a cookie on a cacheable page.
+        return afterChain(withMiddleware(req, () => renderPage(req, url, route, params)));
+      }
+      // Paths no route claims still run their chain: a middleware adding
+      // security headers or refusing a caller has to cover the 404 too.
+      return withMiddleware(req, () => new Response("Not Found", { status: 404 }));
+    }
+
+    // Dev asset helpers, declared once rather than inside fetch on every request.
+
+    /**
+     * Prepares a project module for the browser.
+     *
+     * Two jobs, both about keeping server code out of the bundle:
+     *
+     *   - a `*.server.*` module is replaced wholesale by stand-ins carrying
+     *     its export names, so the importer still links and every export
+     *     throws on first use;
+     *   - a route module under the routes directory loses its GET/POST/... exports, since
+     *     co-locating a handler with a page would otherwise drag the
+     *     handler's imports into the client build.
+     *
+     * The strip is scoped to the routes directory: elsewhere an uppercase `GET` export is
+     * just a name, and removing it would be wrong.
+     */
+    async function toClientSource(filePath: string, raw: string): Promise<string> {
+      if (isServerModuleSpecifier(filePath)) {
+        const shown = filePath.startsWith(projectPath)
+          ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
+          : filePath;
+        return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
+      }
+      if (!filePath.startsWith(routesDir)) return raw;
+      if (process.env.FAST_NO_STRIP === "1") return raw;
+      try {
+        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+        return (stripServerExports(filePath, raw) as { code: string }).code;
+      } catch {
+        // A module the compiler cannot parse is served as-is; the browser's
+        // own error is more useful than one from here.
+        return raw;
+      }
+    }
+
+    function remapImports(code: string, currentFilePath: string): string {
+      let result = code;
+
+      // Resolve relative imports (./ or ../) to their absolute project-root relative path.
+      // This allows the browser to handle deep directory structures correctly.
+      //
+      // Both `import ... from` AND `export ... from` re-exports must be rewritten:
+      // index.ts/client.ts are almost entirely `export { x } from "./y"`. If those
+      // keep extensionless paths while `import` paths get `.ts`, the SAME module loads
+      // at two URLs (/foo and /foo.ts) → two module instances → split module-level
+      // state (e.g. the hydration registry), which silently breaks hydration.
+      result = result.replace(
+        /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
+        (_match, p1, p2, p3, p4) => {
+          const relativePath = p2 + p3;
+          const resolved = resolve(dirname(currentFilePath), relativePath);
+
+          // Correctly map monorepo source directories to their server-side aliases
+          const monorepoMappings = [
+            { dir: join(pkgCoreDir, "src"), alias: "/@fast/core" },
+            { dir: join(pkgDbDir, "src"), alias: "/@fast/db" },
+            { dir: join(pkgAuthDir, "src"), alias: "/@fast/auth" },
+            { dir: join(pkgCompilerDir, "src"), alias: "/@fast/compiler" },
+          ];
+
+          let projectRelative = "";
+          for (const mapping of monorepoMappings) {
+            if (resolved.startsWith(mapping.dir)) {
+              projectRelative = resolved.replace(mapping.dir, mapping.alias);
+              break;
+            }
+          }
+
+          // Fallback to project-relative resolution if not in a monorepo package
+          if (!projectRelative) {
+            projectRelative = resolved.replace(projectPath, "");
+            // Ensure it's absolute from the root (not a bare specifier)
+            if (!projectRelative.startsWith("/")) projectRelative = `/${projectRelative}`;
+          }
+
+          // Append extension if missing (to ensure browser resolves correct file)
+          if (!projectRelative.includes(".")) {
+            if (existsSync(`${resolved}.ts`)) projectRelative += ".ts";
+            else if (existsSync(`${resolved}.tsx`)) projectRelative += ".tsx";
+            else if (existsSync(join(resolved, "index.ts"))) projectRelative += "/index.ts";
+            else if (existsSync(join(resolved, "index.tsx"))) projectRelative += "/index.tsx";
+          }
+
+          return `${p1}${projectRelative}${p4}`;
+        },
+      );
+
+      // Rewrite .css imports to .css?import
+      // Simple regex to find "import ... from '...css'" or "import '...css'"
+      result = result.replace(
+        /(import\s+.*from\s+['"])(.*\.css)(['"])/g,
+        (_match, p1, p2, p3) => `${p1}${p2}?import${p3}`,
+      );
+      result = result.replace(
+        /(import\s*)(['"])(.*\.css)(['"])/g,
+        (_match, p1, p2, p3, p4) => `${p1}${p2}${p3}?import${p4}`,
+      );
+
+      // Note: we no longer use regex to rewrite bare specifiers or node: stubs.
+      // This is now handled elegantly and natively by the injected <script type="importmap">.
+
+      // Inject JSX runtime import if Bun transpiler generated jsxDEV_* calls.
+      // The transpiler creates a mangled name like jsxDEV_7x81h0kn but doesn't
+      // generate the import in browser target mode — we must add it.
+      const jsxMatch = result.match(/\b(jsxDEV_[a-z0-9]+)\(/);
+      if (jsxMatch && !result.includes("import { jsxDEV")) {
+        const fnName = jsxMatch[1];
+        result = `import { jsxDEV as ${fnName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
+      }
+
+      // Likewise inject the Fragment binding when the transpiler emitted a
+      // mangled Fragment_* reference (e.g. from <> … </> in compiler-thunked
+      // <Show>/<Match> children) — browser target does not generate its import.
+      const fragMatch = result.match(/\b(Fragment_[a-z0-9]+)\b/);
+      if (fragMatch && !result.includes("import { Fragment")) {
+        const fragName = fragMatch[1];
+        result = `import { Fragment as ${fragName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
+      }
+
+      // Auto-inject compiler-generated symbol imports (compute, registerEvent, etc.)
+      {
+        // All symbols the compiler may emit — checked against the transformed output.
+        const AUTO_INJECT_SYMBOLS = [
+          "compute",
+          "registerEvent",
+          "registerLifecycle",
+          "registerValueChange",
+          "registerDebouncedChange",
+          "registerDebouncedClick",
+          "registerClickOutside",
+          "registerVisible",
+          "registerHidden",
+          "registerResize",
+          "registerFocusWithin",
+          "registerBlurWithin",
+        ];
+
+        const needed = AUTO_INJECT_SYMBOLS.filter(
+          (sym) =>
+            new RegExp(`\\b${sym}\\(`).test(result) &&
+            !new RegExp(`\\bimport\\b[^;]*\\b${sym}\\b`).test(result) &&
+            !new RegExp(`\\bfunction\\s+${sym}\\b`).test(result),
+        );
+
+        if (needed.length > 0) {
+          result = `import { ${needed.join(", ")} } from "@fast/core";\n${result}`;
+        }
+      }
+
+      return result;
+    }
+
+    // One log line per page render. On in dev; a production server writes one
+    // only when asked, since formatting and writing it costs every request.
+    const logRenders = isDev || process.env.FAST_LOG_RENDERS === "1";
+
+    // A page's project-relative file, for traces and cache warnings; worked out once per route.
+    const pageFiles = new WeakMap<LoadableRoute, string>();
+    function pageFileOf(route: LoadableRoute): string {
+      let file = pageFiles.get(route);
+      if (file === undefined) {
+        file = relative(projectPath, route.filePath);
+        pageFiles.set(route, file);
+      }
+      return file;
+    }
+
+    /** Server-renders a page into the document shell. */
+    function renderPage(
+      req: Request,
+      url: URL,
+      route: LoadableRoute,
+      routeParams: RouteParams,
+    ): Promise<Response> {
+      return runWithServerUrl(req, route.path, async (): Promise<Response> => {
+        const tTotalStart = performance.now();
+        try {
+          let tCompile = 0;
+
+          // SSR: render the Layout wrapping the matched Page
+          const hasLayout = manifest ? !!manifest.layout : await Bun.file(layoutPath).exists();
+
+          if (isDev) {
+            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+          }
+
+          // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
+          // the page module, so module-level query() getters can read url.params etc.
+          _setSSRUrl(url.pathname + url.search, route.path);
+
+          const loadPageModule = async () => {
+            if (route.load) return await route.load();
+            const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
+            if (manifestRoute?.load) return await manifestRoute.load();
+            const modulePath = isDev
+              ? route.filePath
+              : pathResolve(
+                  projectPath,
+                  ".fast/dist/client",
+                  // Manifest paths are project-relative ("routes/x/index.tsx")
+                  // and the client output mirrors the project, so no
+                  // build-machine prefix has to match at runtime.
+                  route.filePath.replace(/\.tsx?$/, ".js"),
+                );
+            return await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath);
+          };
+          const pageFile = pageFileOf(route);
+          const metaModule = tracing
+            ? await span(pageFile, "load", loadPageModule)
+            : await loadPageModule();
+          const pageRenderMode = metaModule.renderMode || "ssr";
+          if (tracing) {
+            annotateTrace({
+              kind: "page",
+              attrs: {
+                file: pageFile,
+                renderMode: pageRenderMode,
+                renderModeDeclared: typeof metaModule.renderMode === "string",
+                layout: hasLayout,
+              },
+            });
+          }
+          const patchDelay = metaModule.pprPatchDelay || 0;
+          // Not `||`: revalidate = 0 means render on every request.
+          const revalidate = typeof metaModule.revalidate === "number" ? metaModule.revalidate : 60;
+
+          const isStaticPage = pageRenderMode === "static";
+          const isCachedPage = isStaticPage || pageRenderMode === "isr" || pageRenderMode === "ppr";
+          // Static: one page per path. ISR and PPR: the path plus sorted query.
+          const cacheKey =
+            pageRenderMode === "isr" || pageRenderMode === "ppr" ? pageCacheKey(url) : url.pathname;
+          // The href the loader data is recorded under, matching what was cached.
+          const loaderHref = isCachedPage ? cacheKey : url.pathname + url.search;
+
+          // A static page ignores the query string, so its loader never sees one.
+          const loaderArgs = {
+            url: isStaticPage ? new URL(url.pathname, url.origin) : url,
+            params: routeParams,
+            query: isStaticPage ? {} : Object.fromEntries(url.searchParams),
+            request: req,
+            locals: {},
+          };
+
+          // A client navigation to a route with a loader asks for its data alone.
+          if (req.headers.get("x-fast-loader") === "1") {
+            const cached = isCachedPage
+              ? cachedLoaderData(pageRenderMode, cacheKey, revalidate)
+              : { found: false as const };
+            if (cached.found) return loaderReply({ kind: "data", data: cached.data });
+            return loaderReply(await runLoader(metaModule, loaderArgs, route.path));
+          }
+
+          // PRD-33.4: server-driven navigation. A Fast nav request
+          // (X-Fast-Nav: 1) to a route that opted in (navigation === "server")
+          // receives a JSON partial — the page rendered WITHOUT its layout,
+          // plus the resolved title and hydration state. The client swaps it
+          // into the Outlet, keeping the layout (and its state) mounted.
+          //
+          // A covered path gets the partial whatever the page declared: the
+          // client forces nav-fetch there so the middleware sees the
+          // navigation, and must be answered in the shape it asked for.
+          const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
+          if (
+            req.headers.get("x-fast-nav") === "1" &&
+            (metaModule.navigation === "server" || coveredByMiddleware)
+          ) {
+            const Page = metaModule.default;
+            if (Page) {
+              // Await module-level query() promises so server data is ready.
+              const navPromises: Promise<void>[] = [];
+              const navKeyed: { key: string; peek: () => unknown }[] = [];
+              for (const key of Object.keys(metaModule)) {
+                const val = metaModule[key];
+                if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
+                  navPromises.push(val._ssrPromise);
+                  if (typeof val._ssrKey === "string") {
+                    navKeyed.push({ key: val._ssrKey, peek: () => val.data.peek() });
+                  }
+                }
+              }
+              if (navPromises.length > 0) await Promise.allSettled(navPromises);
+              const navQueryState: Record<string, unknown> = {};
+              for (const q of navKeyed) navQueryState[`q:${q.key}`] = q.peek();
+
+              const navStyles = new Set<string>();
+              const navLoad = await runLoader(metaModule, loaderArgs, route.path);
+              if (navLoad.kind === "response" || navLoad.kind === "error") {
+                return loaderReply(navLoad);
+              }
+              if (navLoad.kind === "data") {
+                navQueryState[LOADER_STATE_KEY] = {
+                  href: url.pathname + url.search,
+                  data: navLoad.data,
+                };
+              }
+              const full = await renderToString(() => Page(pageProps(routeParams, navLoad.data)), {
+                styles: navStyles,
+                state: navQueryState,
+              });
+
+              // Split the appended <script id="fast-state"> from the markup.
+              let navState: Record<string, unknown> = {};
+              const stateMatch = full.match(
+                /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
+              );
+              if (stateMatch) {
+                try {
+                  navState = JSON.parse(stateMatch[1]);
+                } catch {
+                  navState = {};
+                }
+              }
+              const partialHtml = full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+
+              const titleExport = metaModule.title;
+              const title =
+                typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
+
+              return navPartialReply({
+                html: partialHtml,
+                head: title ? { title } : {},
+                state: navState,
+              });
+            }
+          }
+
+          // Filled in by renderFactory while it awaits the page module's
+          // queries, then embedded in the page's hydration state below.
+          const hydrationState: Record<string, unknown> = {};
+
+          // A cache fill is served to every later visitor, so what its loader
+          // and render read from the request is recorded and makes the result
+          // uncacheable. A static page's fill sees the request without its query.
+          const trackFill = (): import("./render-modes").FillTracker => {
+            const fillRequest = isStaticPage ? new Request(loaderArgs.url, req) : req;
+            const tracked = trackRequestReads(fillRequest, serverStorage.getStore());
+            const scope = tracked.context;
+            return {
+              request: tracked.request,
+              run: (fn) => (scope === undefined ? fn() : serverStorage.run(scope, fn)),
+              reads: tracked.reads,
+              seal: () =>
+                tracked.seal((what) => warnRequestRead(pageFile, pageRenderMode, [what], "late")),
+            };
+          };
+
+          // Runs only when the page actually renders: a cached page's HTML
+          // already carries the loader data in its hydration state.
+          const loadPage = async (
+            fillRequest?: Request,
+          ): Promise<import("./render-modes").PageLoad> => {
+            const pageLoad = await runLoader(
+              metaModule,
+              fillRequest === undefined ? loaderArgs : { ...loaderArgs, request: fillRequest },
+              route.path,
+            );
+            // A loader may answer for the page: a redirect, a 404.
+            if (pageLoad.kind === "response") {
+              return { kind: "answer", response: pageLoad.response };
+            }
+            if (pageLoad.kind === "error") {
+              return { kind: "answer", response: httpErrorPage(pageLoad.error) };
+            }
+            if (pageLoad.kind === "data") {
+              hydrationState[LOADER_STATE_KEY] = isStaticPage
+                ? { href: loaderHref, data: pageLoad.data, pathOnly: true }
+                : { href: loaderHref, data: pageLoad.data };
+            }
+            return { kind: "data", data: pageLoad.data };
+          };
+
+          const renderFactory = async (pageData: unknown) => {
+            const tCompStart = performance.now();
+            const module = tracing
+              ? await span(pageFile, "compile", loadPageModule)
+              : await loadPageModule();
+            const Page = module.default;
+            if (!Page) throw new Error("Default export missing in page");
+
+            // Await any module-level query() _ssrPromises so data is ready
+            // before renderToString executes the component tree.
+            const ssrPromises: Promise<void>[] = [];
+            const keyedQueries: { key: string; peek: () => unknown }[] = [];
+            for (const key of Object.keys(module)) {
+              const val = module[key];
+              if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
+                ssrPromises.push(val._ssrPromise);
+                // A query given a hydration key hands its result to the
+                // browser through the page's state, so the client's first
+                // render matches this one. Without that the trees diverge and
+                // every hydration id after the divergence shifts.
+                if (typeof val._ssrKey === "string") {
+                  keyedQueries.push({ key: val._ssrKey, peek: () => val.data.peek() });
+                }
+              }
+            }
+            if (ssrPromises.length > 0) {
+              if (tracing) {
+                await span("module queries", "load", () => Promise.allSettled(ssrPromises), {
+                  count: ssrPromises.length,
+                });
+              } else {
+                await Promise.allSettled(ssrPromises);
+              }
+            }
+            for (const q of keyedQueries) {
+              hydrationState[`q:${q.key}`] = q.peek();
+            }
+
+            let Layout: ((props: { children: unknown }) => unknown) | null = null;
+            if (hasLayout) {
+              const finalLayoutPath = isDev
+                ? layoutPath
+                : pathResolve(projectPath, ".fast/dist/client", routesName, "_layout.js");
+              const loadLayout = async () =>
+                manifest?.layout
+                  ? await manifest.layout.load()
+                  : await import(
+                      isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
+                    );
+              const layoutModule = tracing
+                ? await span(`${routesName}/_layout.tsx`, "compile", loadLayout)
+                : await loadLayout();
+              Layout = layoutModule.default;
+            }
+            tCompile += performance.now() - tCompStart;
+
+            // Render through the Outlet's SSR helper so the server HTML
+            // carries <!--outlet-N-start/end--> anchors. The client Outlet
+            // adopts these during hydration to enable SPA route-swapping.
+            return _renderOutletSSR({
+              layouts: Layout ? [Layout as (props: { children: unknown }) => Node] : [],
+              page: Page as (props: Record<string, unknown>) => Node,
+              params: routeParams,
+              data: pageData,
+            });
+          };
+
+          // The request scope's own set, so the render runs in that scope instead of a copy.
+          const collectedStyles = serverStorage.getStore()?.styles ?? new Set<string>();
+          const tSsrStart = performance.now();
+          const render = (): ReturnType<typeof renderForMode> =>
+            renderForMode(renderFactory, pageRenderMode as import("./render-modes").DevRenderMode, {
+              caches: pageCaches,
+              cacheKey,
+              styles: collectedStyles,
+              patchDelay,
+              revalidate,
+              hydrationState,
+              load: loadPage,
+              track: isCachedPage ? trackFill : undefined,
+              onRequestRead: (reads, phase) =>
+                warnRequestRead(pageFile, pageRenderMode, reads, phase),
+            });
+          const rendered = tracing
+            ? await span(pageRenderMode, "render", render, { renderMode: pageRenderMode })
+            : await render();
+          if (rendered.answer !== undefined) return rendered.answer;
+          const ssrContent = rendered.content;
+          const tSsr = performance.now() - tSsrStart - tCompile;
+
+          // Generate client-side route registration code.
+          // Each page (except _layout.tsx) gets an import + registerRoutes entry.
+          // Only the dev boot script reads it; a build boots from client-entry.js.
+          const routeImports: string[] = [];
+          const routeEntries: string[] = [];
+          for (let i = 0; isDev && i < routes.length; i++) {
+            const r = routes[i];
+            const relPath = `${routesName}${r.filePath.replace(routesDir, "")}`;
+            routeImports.push(`import * as Route${i} from "/${relPath}";`);
+            // The server already parsed `navigation`, so the client does not read it off the module.
+            routeEntries.push(
+              `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
+            );
+          }
+
+          const layoutImport = hasLayout
+            ? `import Layout from "/${routesName}/_layout.${isDev ? "tsx" : "js"}";`
+            : "";
+
+          // --- Generate Native Import Map ---
+          let importMap: { imports: Record<string, string> } | null = null;
+          if (isDev) {
+            importMap = {
+              imports: {
+                // Framework internals
+                "@fast/core": "/@fast/core/index.ts",
+                "@fast/core/client": "/@fast/core/client.ts",
+                "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
+                "@fast/core/server": "/@fast/core/server.ts",
+                "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
+                "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+
+                // Node sub stubs
+                "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
+                async_hooks: "/@fast/core/stubs/async-hooks.ts",
+                "node:path": "/@fast/core/stubs/node.ts",
+                "node:fs": "/@fast/core/stubs/node.ts",
+                "node:fs/promises": "/@fast/core/stubs/node.ts",
+                "fs/promises": "/@fast/core/stubs/node.ts",
+                path: "/@fast/core/stubs/node.ts",
+                fs: "/@fast/core/stubs/node.ts",
+
+                // Bun-only API stubs
+                "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
+
+                // Stand-ins for *.server.* modules in the client build.
+                "@fast/core/stubs/server-module": "/@fast/core/stubs/server-module.ts",
+              },
+            };
+
+            // Dynamically load project dependencies
+            try {
+              const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
+              const pkgJson = JSON.parse(pkgJsonStr);
+              const allDeps = {
+                ...(pkgJson.dependencies || {}),
+                ...(pkgJson.devDependencies || {}),
+              };
+
+              for (const dep of Object.keys(allDeps)) {
+                if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
+                // Map the exact package name
+                importMap.imports[dep] = `/@npm/${dep}`;
+                // Map subpaths (deep imports like "prismjs/components/...")
+                importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
+              }
+            } catch (e) {
+              console.warn(`[fast] Failed to read package.json for import map generation: ${e}`);
+            }
+          }
+          // --- End Import Map ---
+
+          // Static and ISR pages must not boot the SPA — the client-side Outlet
+          // re-invokes the component with new Date(), overwriting the
+          // cached server HTML and defeating the static/ISR render demo.
+          // Serve the pre-built HTML as-is; navigation is via full page loads.
+          const isStaticMode =
+            pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr";
+          let spaBootScript = "";
+
+          // Studio devtools: a side-effecting import placed BEFORE the page modules so
+          // the reactivity collector is installed before any app signal is created.
+          const studioBridgeImport = studioCfg.enabled
+            ? `import "@fast/core/studio-bridge";\n        `
+            : "";
+
+          if (!isStaticMode) {
+            if (isDev) {
+              if (pageRenderMode === "ssr") {
+                spaBootScript = `<script type="module">
+        // Records every mounted component instance so a later edit can swap it.
+        // This has to run before hydration: an instance that mounts while the
+        // registry is off is invisible to the swap, and the update then reports
+        // success having replaced nothing.
+        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        _setHmrEnabled(true);
+        ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
+        ${layoutImport}
+        ${routeImports.join("\n        ")}
+
+        // Register all file-system routes for client-side navigation
+        registerRoutes([${routeEntries.join(", ")}]);
+
+        // Intercept same-origin <a> clicks for SPA navigation (no full reload)
+        initRouter();
+
+        // Hydrate the existing SSR DOM instead of wiping it
+        hydrateApp(Outlet);
+
+        console.log("⚡ Fast: Hydrated!");
+    </script>`;
+              } else {
+                spaBootScript = `<script type="module">
+        // Records every mounted component instance so a later edit can swap it.
+        // This has to run before hydration: an instance that mounts while the
+        // registry is off is invisible to the swap, and the update then reports
+        // success having replaced nothing.
+        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        _setHmrEnabled(true);
+        ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
+        ${layoutImport}
+        ${routeImports.join("\n        ")}
+
+        // Register all file-system routes for client-side navigation
+        registerRoutes([${routeEntries.join(", ")}]);
+
+        // Mount SPA (Wipe DOM - CSR mode)
+        const root = document.getElementById("root");
+        root.innerHTML = "";
+        root.appendChild(Outlet());
+
+        console.log("⚡ Fast: SPA mounted!");
+    </script>`;
+              }
+            } else {
+              spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+            }
+          }
+
+          // Process all CSS files collected during SSR (Dev). Production links the
+          // CSS chunks 'fast build' wrote, listed once at startup (prodCssLinks).
+          let ssrStyles = "";
+
+          if (isDev) {
+            const stylePaths = Array.from(new Set([...ssrStylesheets, ...collectedStyles]));
+            const contents = await Promise.all(
+              stylePaths.map((path) => processCSS(path, projectPath)),
+            );
+            ssrStyles = contents
+              .map((css: string, i: number) => {
+                if (!css) return "";
+                // Relative to the project so the client can refetch it by URL.
+                const href = relative(projectPath, stylePaths[i] as string);
+                return hmrStyleTag(href, css);
+              })
+              .filter(Boolean)
+              .join("\n");
+          }
+
+          const html = `
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fast App</title>
+    ${ssrStyles}
+${prodCssLinks}    <style>
+      a.active { color: #fbbf24 !important; }
+    </style>
+    ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
+    ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
+</head>
+<body style="margin:0">
+    <div id="root">${ssrContent}</div>
+    ${spaBootScript}
+    ${LIVE_RELOAD_SCRIPT}
+    ${studioLauncherScript}
+</body>
+</html>`;
+
+          if (logRenders) {
+            const tTotal = performance.now() - tTotalStart;
+            console.log(
+              kleur.dim(`[200] ${req.method} ${url.pathname} — `) +
+                kleur.cyan(`Compile: ${Math.round(tCompile)}ms`) +
+                kleur.dim(" | ") +
+                kleur.magenta(`SSR: ${Math.round(tSsr)}ms`) +
+                kleur.dim(" | ") +
+                kleur.green(`Total: ${Math.round(tTotal)}ms`),
+            );
+          }
+          if (tracing) {
+            annotateTrace({
+              attrs: {
+                htmlBytes: Buffer.byteLength(html),
+                hydrationStateBytes: Buffer.byteLength(JSON.stringify(hydrationState)),
+              },
+            });
+          }
+
+          return new Response(html, {
+            headers: { ...rendered.headers, "Content-Type": "text/html" },
+          });
+        } catch (err) {
+          console.error(err);
+          annotateTrace({
+            attrs: { error: err instanceof Error ? err.message : String(err) },
+          });
+          // Dev: return a styled error page with message + source-mapped stack.
+          // Production: a terse 500 (no internals leaked).
+          const body = isDev ? renderErrorPage(err) : "Internal Server Error";
+          return new Response(body, {
+            status: 500,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+      });
+    }
 
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH];
@@ -1509,8 +2592,10 @@ ${ERROR_OVERLAY_SCRIPT}`
 
         // Fast Studio — same-origin dashboard. Handled before app routing so the
         // reserved /__studio prefix can never be shadowed by a user route.
-        const studioRes = studioHandler(req);
-        if (studioRes) return studioRes;
+        if (isStudioPath(url.pathname, studioCfg.mountPath)) {
+          const studioRes = studioHandler(req);
+          if (studioRes) return studioRes;
+        }
 
         // A socket shares its URL with the page and the handlers, so only a real
         // upgrade request is claimed; a plain GET still renders the page.
@@ -1597,8 +2682,9 @@ ${ERROR_OVERLAY_SCRIPT}`
         // --- API Middleware Hook ---
         // Runs ahead of the middleware chain, as it always ran ahead of
         // everything, which is one reason it is on its way out.
-        const apiPath = pathResolve(routesDir, "api.ts");
-        if (existsSync(apiPath)) {
+        // Dev looks for the file per request, so adding one takes effect; a
+        // built app's files are fixed, so `fast start` looked once at startup.
+        if (isDev ? existsSync(apiHookPath) : prodApiHook) {
           if (!warnedApiHook) {
             warnedApiHook = true;
             console.warn(
@@ -1609,7 +2695,7 @@ ${ERROR_OVERLAY_SCRIPT}`
             );
           }
           try {
-            const apiMod = await import(`${apiPath}?update=${Date.now()}`);
+            const apiMod = await import(`${apiHookPath}?update=${Date.now()}`);
             if (apiMod.default && typeof apiMod.default === "function") {
               const res = await span(`${routesName}/api.ts`, "handler", () =>
                 apiMod.default(req, server),
@@ -1628,33 +2714,24 @@ ${ERROR_OVERLAY_SCRIPT}`
           }
         }
 
+        if (prodTable !== null) {
+          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+        }
+
         // --- File-based API routes (GET/POST/... exports) ---
         // Dispatch a matching route handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
         {
-          const routeFailed = (e: unknown): Response => {
-            console.error(kleur.red(`[route] Error handling ${url.pathname}: ${e}`));
-            annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
-            return new Response(
-              JSON.stringify({ error: e instanceof Error ? e.message : String(e) }),
-              {
-                status: 500,
-                headers: { "Content-Type": "application/json" },
-              },
-            );
-          };
-
           // Decided before the chain runs, and answered inside it. The chain
           // must wrap only what the app answers: a request that falls through to
           // an asset below must not be refused by a middleware meant for pages.
-          let answer: (() => Promise<Response>) | undefined;
+          let answer: (() => Response | Promise<Response>) | undefined;
           try {
-            const { getRequestType } = await import("../../core/src/server/request-type");
-
             // The isDev gate is on how the table is sourced, never on the
             // dispatch itself. Two dispatchers kept in step by hand is how
             // dual-response GET, Sec-Fetch-Dest discrimination and 405 all came
-            // to work in dev and silently not in production.
+            // to work in dev and silently not in production. Both decide
+            // through planPath and decideApi.
             //
             // Never swallowed into an empty list either: one module that throws
             // at import used to 404 every API route with nothing logged.
@@ -1665,318 +2742,34 @@ ${ERROR_OVERLAY_SCRIPT}`
             });
 
             const method = req.method.toUpperCase();
-            const entry = table.find((e) => matchPath(e.path, url.pathname) !== null);
-
-            if (entry) {
-              const params = matchPath(entry.path, url.pathname) ?? {};
-              const handlerFile = entry.methods[method as keyof typeof entry.methods];
-              const hasPage =
-                entry.hasPage || routes.some((r) => matchPath(r.path, url.pathname) !== null);
-
-              // Only GET is ambiguous: there is no HTML rendering path for the
-              // other methods, so they always belong to the handler.
-              const requestType = getRequestType(req);
-              const pageWins =
-                method === "GET" && hasPage && (requestType === "html" || requestType === "nav");
-
-              if (handlerFile !== undefined && !pageWins) {
-                answer = async () => {
-                  try {
-                    const handler = await loadExport(loadRouteModule, handlerFile, method);
-                    if (typeof handler !== "function") {
-                      throw new Error(`${handlerFile} exports ${method}, but not as a function.`);
-                    }
-                    const query = Object.fromEntries(url.searchParams);
-                    let body: unknown;
-                    if (method !== "GET" && method !== "HEAD") {
-                      body = await req.json().catch(() => undefined);
-                    }
-                    annotateTrace({ kind: "api" });
-                    const routeFile = relative(projectPath, resolve(projectPath, handlerFile));
-                    const result = await span(`${method} ${routeFile}`, "handler", () =>
-                      (handler as import("../../core/src/router/routes").RouteHandler["handler"])({
-                        request: req,
-                        url,
-                        params,
-                        query,
-                        body,
-                        locals: {},
-                      }),
-                    );
-                    return result instanceof Response
-                      ? result
-                      : new Response(JSON.stringify(result), {
-                          headers: { "Content-Type": "application/json" },
-                        });
-                  } catch (e) {
-                    if (!isHttpError(e)) return routeFailed(e);
-                    return httpErrorJson(e);
-                  }
-                };
-              }
-
-              // The route exists but does not answer this method. 405 with an
-              // Allow header says so; falling through would render the page for
-              // a DELETE, which is worse than an honest refusal.
-              //
-              // GET and HEAD are excluded: a page answers both. OPTIONS is
-              // answered from the same list rather than refused.
-              const known = Object.keys(entry.methods);
-              if (handlerFile === undefined && method !== "GET" && method !== "HEAD") {
-                const allow = [...new Set([...known, ...(hasPage ? ["GET", "HEAD"] : [])])].sort();
-                if (allow.length > 0) {
-                  answer = async () => {
-                    if (method === "OPTIONS") {
-                      return new Response(null, {
-                        status: 204,
-                        headers: { Allow: allow.join(", ") },
-                      });
-                    }
-                    return new Response(
-                      JSON.stringify({ error: `${method} is not allowed on ${url.pathname}.` }),
-                      {
-                        status: 405,
-                        headers: {
-                          Allow: allow.join(", "),
-                          "Content-Type": "application/json",
-                        },
-                      },
-                    );
-                  };
-                }
-              }
+            const plan = planPath(table, routes, url.pathname);
+            const decision = decideApi(plan, method, () => getRequestType(req));
+            if (decision.kind === "handler") {
+              answer = () => answerApi(req, url, plan.params, method, decision.file);
+            } else if (decision.kind !== "none") {
+              answer = () => refuseMethod(method, url, decision.allow);
             }
           } catch (e) {
-            return routeFailed(e);
+            return routeFailed(url, e);
           }
           if (answer !== undefined) return withMiddleware(req, answer);
         }
 
-        // Unused transpiler removed (handled in specific loaders)
-
-        /**
-         * Prepares a project module for the browser.
-         *
-         * Two jobs, both about keeping server code out of the bundle:
-         *
-         *   - a `*.server.*` module is replaced wholesale by stand-ins carrying
-         *     its export names, so the importer still links and every export
-         *     throws on first use;
-         *   - a route module under the routes directory loses its GET/POST/... exports, since
-         *     co-locating a handler with a page would otherwise drag the
-         *     handler's imports into the client build.
-         *
-         * The strip is scoped to the routes directory: elsewhere an uppercase `GET` export is
-         * just a name, and removing it would be wrong.
-         */
-        async function toClientSource(filePath: string, raw: string): Promise<string> {
-          if (isServerModuleSpecifier(filePath)) {
-            const shown = filePath.startsWith(projectPath)
-              ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
-              : filePath;
-            return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
-          }
-          if (!filePath.startsWith(routesDir)) return raw;
-          if (process.env.FAST_NO_STRIP === "1") return raw;
-          try {
-            const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-            return (stripServerExports(filePath, raw) as { code: string }).code;
-          } catch {
-            // A module the compiler cannot parse is served as-is; the browser's
-            // own error is more useful than one from here.
-            return raw;
-          }
-        }
-
-        /**
-         * The route table, sourced per environment.
-         *
-         * Dev walks the routes directory and imports each module, cache-busted so an edit
-         * takes effect without a restart. Production reads the manifest the
-         * build emitted, whose modules are statically imported so a bundled
-         * server has them with no source tree.
-         *
-         * Both return the same shape, which is the point: the dispatch cannot
-         * behave differently in one environment than the other.
-         */
-        async function routeTableFor(): Promise<import("./route-table").RouteEntry[]> {
-          if (routeIndex !== null) {
-            return tableFromEntries(routeIndex.entries()).routes;
-          }
-          const loaded = manifest as unknown as import("./route-table").RouteManifest | null;
-          if (loaded?.routes === undefined) return [];
-          const { fromManifest } = await import("./route-table");
-          return fromManifest(loaded).routes;
-        }
-
-        function remapImports(code: string, currentFilePath: string): string {
-          let result = code;
-
-          // Resolve relative imports (./ or ../) to their absolute project-root relative path.
-          // This allows the browser to handle deep directory structures correctly.
-          //
-          // Both `import ... from` AND `export ... from` re-exports must be rewritten:
-          // index.ts/client.ts are almost entirely `export { x } from "./y"`. If those
-          // keep extensionless paths while `import` paths get `.ts`, the SAME module loads
-          // at two URLs (/foo and /foo.ts) → two module instances → split module-level
-          // state (e.g. the hydration registry), which silently breaks hydration.
-          result = result.replace(
-            /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
-            (_match, p1, p2, p3, p4) => {
-              const relativePath = p2 + p3;
-              const resolved = resolve(dirname(currentFilePath), relativePath);
-
-              // Correctly map monorepo source directories to their server-side aliases
-              const monorepoMappings = [
-                { dir: join(pkgCoreDir, "src"), alias: "/@fast/core" },
-                { dir: join(pkgDbDir, "src"), alias: "/@fast/db" },
-                { dir: join(pkgAuthDir, "src"), alias: "/@fast/auth" },
-                { dir: join(pkgCompilerDir, "src"), alias: "/@fast/compiler" },
-              ];
-
-              let projectRelative = "";
-              for (const mapping of monorepoMappings) {
-                if (resolved.startsWith(mapping.dir)) {
-                  projectRelative = resolved.replace(mapping.dir, mapping.alias);
-                  break;
-                }
-              }
-
-              // Fallback to project-relative resolution if not in a monorepo package
-              if (!projectRelative) {
-                projectRelative = resolved.replace(projectPath, "");
-                // Ensure it's absolute from the root (not a bare specifier)
-                if (!projectRelative.startsWith("/")) projectRelative = `/${projectRelative}`;
-              }
-
-              // Append extension if missing (to ensure browser resolves correct file)
-              if (!projectRelative.includes(".")) {
-                if (existsSync(`${resolved}.ts`)) projectRelative += ".ts";
-                else if (existsSync(`${resolved}.tsx`)) projectRelative += ".tsx";
-                else if (existsSync(join(resolved, "index.ts"))) projectRelative += "/index.ts";
-                else if (existsSync(join(resolved, "index.tsx"))) projectRelative += "/index.tsx";
-              }
-
-              return `${p1}${projectRelative}${p4}`;
-            },
-          );
-
-          // Rewrite .css imports to .css?import
-          // Simple regex to find "import ... from '...css'" or "import '...css'"
-          result = result.replace(
-            /(import\s+.*from\s+['"])(.*\.css)(['"])/g,
-            (_match, p1, p2, p3) => `${p1}${p2}?import${p3}`,
-          );
-          result = result.replace(
-            /(import\s*)(['"])(.*\.css)(['"])/g,
-            (_match, p1, p2, p3, p4) => `${p1}${p2}${p3}?import${p4}`,
-          );
-
-          // Note: we no longer use regex to rewrite bare specifiers or node: stubs.
-          // This is now handled elegantly and natively by the injected <script type="importmap">.
-
-          // Inject JSX runtime import if Bun transpiler generated jsxDEV_* calls.
-          // The transpiler creates a mangled name like jsxDEV_7x81h0kn but doesn't
-          // generate the import in browser target mode — we must add it.
-          const jsxMatch = result.match(/\b(jsxDEV_[a-z0-9]+)\(/);
-          if (jsxMatch && !result.includes("import { jsxDEV")) {
-            const fnName = jsxMatch[1];
-            result = `import { jsxDEV as ${fnName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
-          }
-
-          // Likewise inject the Fragment binding when the transpiler emitted a
-          // mangled Fragment_* reference (e.g. from <> … </> in compiler-thunked
-          // <Show>/<Match> children) — browser target does not generate its import.
-          const fragMatch = result.match(/\b(Fragment_[a-z0-9]+)\b/);
-          if (fragMatch && !result.includes("import { Fragment")) {
-            const fragName = fragMatch[1];
-            result = `import { Fragment as ${fragName} } from "@fast/core/jsx-dev-runtime";\n${result}`;
-          }
-
-          // Auto-inject compiler-generated symbol imports (compute, registerEvent, etc.)
-          {
-            // All symbols the compiler may emit — checked against the transformed output.
-            const AUTO_INJECT_SYMBOLS = [
-              "compute",
-              "registerEvent",
-              "registerLifecycle",
-              "registerValueChange",
-              "registerDebouncedChange",
-              "registerDebouncedClick",
-              "registerClickOutside",
-              "registerVisible",
-              "registerHidden",
-              "registerResize",
-              "registerFocusWithin",
-              "registerBlurWithin",
-            ];
-
-            const needed = AUTO_INJECT_SYMBOLS.filter(
-              (sym) =>
-                new RegExp(`\\b${sym}\\(`).test(result) &&
-                !new RegExp(`\\bimport\\b[^;]*\\b${sym}\\b`).test(result) &&
-                !new RegExp(`\\bfunction\\s+${sym}\\b`).test(result),
-            );
-
-            if (needed.length > 0) {
-              result = `import { ${needed.join(", ")} } from "@fast/core";\n${result}`;
-            }
-          }
-
-          return result;
-        }
-
-        // Serve static production assets built by fast build
+        // Serve static production assets built by fast build. Reached only when
+        // the manifest could not be read; otherwise answerPlanned served them.
         if (!isDev) {
-          const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
-          // Prevent directory traversal
-          const safePath = url.pathname.replace(/^\/+/, "");
-          const distPath = pathResolve(clientDistDir, safePath);
-
-          if (distPath.startsWith(clientDistDir)) {
-            const file = Bun.file(distPath);
-            if (await file.exists()) {
-              const ext = distPath.split(".").pop();
-              const mimes: Record<string, string> = {
-                js: "application/javascript",
-                css: "text/css",
-                html: "text/html",
-                json: "application/json",
-              };
-              const headers: Record<string, string> = {
-                "Content-Type": mimes[ext || ""] || "application/octet-stream",
-              };
-              // Content-hashed client code (js/css) is safe to cache forever.
-              if (ext === "js" || ext === "css") {
-                headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL;
-              }
-              return new Response(file, { headers });
-            }
-          }
-
+          const plan = prodPlanFor(url.pathname);
+          if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
           // PRD-35.2/35.5 — serve pre-rendered static pages directly (no SSR).
           // A request for a route path (e.g. /about) maps to
           // .fast/dist/static/about/index.html when that route was pre-rendered.
-          const staticDir = pathResolve(projectPath, ".fast", "dist", "static");
-          const staticHtml = staticFilePath(url.pathname, staticDir);
           // A client navigation's data or partial request is answered by the route, not the file.
-          if (staticHtml && !req.headers.has("x-fast-loader") && !req.headers.has("x-fast-nav")) {
-            const htmlFile = Bun.file(staticHtml);
-            if (await htmlFile.exists()) {
-              // A pre-rendered page is still a page, so its chain still runs.
-              const staticResponse = await withMiddleware(
-                req,
-                async () =>
-                  new Response(htmlFile, {
-                    headers: {
-                      "Content-Type": "text/html",
-                      "Cache-Control": STATIC_CACHE_CONTROL,
-                      "X-Fast-Cache": "HIT",
-                    },
-                  }),
-              );
-              return privateIfCookie(staticResponse);
-            }
+          if (plan.staticHtml !== null && !isNavigationFetch(req)) {
+            const htmlFile = plan.staticHtml;
+            // A pre-rendered page is still a page, so its chain still runs.
+            return privateIfCookie(
+              await withMiddleware(req, () => prerenderedResponse(Bun.file(htmlFile))),
+            );
           }
         }
 
@@ -2249,564 +3042,20 @@ export default undefined;
           // End isDev check for dynamic asset serving
         }
         // Match SSR routes — serve a SPA shell
-        const { matchRoute } = await import("../../core/src/router/routes");
-
-        // Populate the private routes array for matching
-        const { _routes, registerRoutes } = await import("../../core/src/router/routes");
-        _routes.length = 0; // Clear existing
-        registerRoutes(routes);
+        // Populate the private routes array for matching. Dev does it per request
+        // because a rescan replaces `routes`; a build registered them at startup.
+        if (isDev) {
+          _routes.length = 0; // Clear existing
+          registerRoutes(routes);
+        }
 
         const match = matchRoute(url.pathname);
         const route = match?.route as LoadableRoute | undefined;
 
         if (route) {
+          const routeParams = (match?.params ?? {}) as RouteParams;
           const pageResponse = await withMiddleware(req, () =>
-            runWithServerUrl(req, route.path, async (): Promise<Response> => {
-              const tTotalStart = performance.now();
-              try {
-                let tCompile = 0;
-
-                // SSR: render the Layout wrapping the matched Page
-                const layoutPath = resolve(routesDir, "_layout.tsx");
-                const hasLayout = manifest
-                  ? !!manifest.layout
-                  : await Bun.file(layoutPath).exists();
-
-                if (isDev) {
-                  await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
-                }
-
-                // Metadata import (cached)
-                const modulePath = isDev
-                  ? route.filePath
-                  : pathResolve(
-                      projectPath,
-                      ".fast/dist/client",
-                      // Manifest paths are project-relative ("routes/x/index.tsx")
-                      // and the client output mirrors the project, so no
-                      // build-machine prefix has to match at runtime.
-                      route.filePath.replace(/\.tsx?$/, ".js"),
-                    );
-
-                // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
-                // the page module, so module-level query() getters can read url.params etc.
-                {
-                  const { _setSSRUrl } = await import("../../core/src/router/url");
-                  _setSSRUrl(url.pathname + url.search, route.path);
-                }
-
-                const manifestRoute = manifest?.routes.find((r) => r.path === route.path);
-                const pageFile = relative(projectPath, route.filePath);
-                const metaModule = await span(pageFile, "load", async () =>
-                  route.load
-                    ? await route.load()
-                    : manifestRoute?.load
-                      ? await manifestRoute.load()
-                      : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath),
-                );
-                const pageRenderMode = metaModule.renderMode || "ssr";
-                annotateTrace({
-                  kind: "page",
-                  attrs: {
-                    file: pageFile,
-                    renderMode: pageRenderMode,
-                    renderModeDeclared: typeof metaModule.renderMode === "string",
-                    layout: hasLayout,
-                  },
-                });
-                const patchDelay = metaModule.pprPatchDelay || 0;
-                // Not `||`: revalidate = 0 means render on every request.
-                const revalidate =
-                  typeof metaModule.revalidate === "number" ? metaModule.revalidate : 60;
-
-                const isStaticPage = pageRenderMode === "static";
-                const isCachedPage =
-                  isStaticPage || pageRenderMode === "isr" || pageRenderMode === "ppr";
-                // Static: one page per path. ISR and PPR: the path plus sorted query.
-                const cacheKey =
-                  pageRenderMode === "isr" || pageRenderMode === "ppr"
-                    ? pageCacheKey(url)
-                    : url.pathname;
-                // The href the loader data is recorded under, matching what was cached.
-                const loaderHref = isCachedPage ? cacheKey : url.pathname + url.search;
-
-                const routeParams = (match?.params ?? {}) as RouteParams;
-                // A static page ignores the query string, so its loader never sees one.
-                const loaderArgs = {
-                  url: isStaticPage ? new URL(url.pathname, url.origin) : url,
-                  params: routeParams,
-                  query: isStaticPage ? {} : Object.fromEntries(url.searchParams),
-                  request: req,
-                  locals: {},
-                };
-
-                // A client navigation to a route with a loader asks for its data alone.
-                if (req.headers.get("x-fast-loader") === "1") {
-                  const cached = isCachedPage
-                    ? cachedLoaderData(pageRenderMode, cacheKey, revalidate)
-                    : { found: false as const };
-                  if (cached.found) return loaderReply({ kind: "data", data: cached.data });
-                  return loaderReply(await runLoader(metaModule, loaderArgs, route.path));
-                }
-
-                // PRD-33.4: server-driven navigation. A Fast nav request
-                // (X-Fast-Nav: 1) to a route that opted in (navigation === "server")
-                // receives a JSON partial — the page rendered WITHOUT its layout,
-                // plus the resolved title and hydration state. The client swaps it
-                // into the Outlet, keeping the layout (and its state) mounted.
-                //
-                // A covered path gets the partial whatever the page declared: the
-                // client forces nav-fetch there so the middleware sees the
-                // navigation, and must be answered in the shape it asked for.
-                const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
-                if (
-                  req.headers.get("x-fast-nav") === "1" &&
-                  (metaModule.navigation === "server" || coveredByMiddleware)
-                ) {
-                  const Page = metaModule.default;
-                  if (Page) {
-                    // Await module-level query() promises so server data is ready.
-                    const navPromises: Promise<void>[] = [];
-                    const navKeyed: { key: string; peek: () => unknown }[] = [];
-                    for (const key of Object.keys(metaModule)) {
-                      const val = metaModule[key];
-                      if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
-                        navPromises.push(val._ssrPromise);
-                        if (typeof val._ssrKey === "string") {
-                          navKeyed.push({ key: val._ssrKey, peek: () => val.data.peek() });
-                        }
-                      }
-                    }
-                    if (navPromises.length > 0) await Promise.allSettled(navPromises);
-                    const navQueryState: Record<string, unknown> = {};
-                    for (const q of navKeyed) navQueryState[`q:${q.key}`] = q.peek();
-
-                    const { renderToString } = await import("../../core/src/ssr/render");
-                    const navStyles = new Set<string>();
-                    const navLoad = await runLoader(metaModule, loaderArgs, route.path);
-                    if (navLoad.kind === "response" || navLoad.kind === "error") {
-                      return loaderReply(navLoad);
-                    }
-                    if (navLoad.kind === "data") {
-                      navQueryState[LOADER_STATE_KEY] = {
-                        href: url.pathname + url.search,
-                        data: navLoad.data,
-                      };
-                    }
-                    const full = await renderToString(
-                      () => Page(pageProps(routeParams, navLoad.data)),
-                      {
-                        styles: navStyles,
-                        state: navQueryState,
-                      },
-                    );
-
-                    // Split the appended <script id="fast-state"> from the markup.
-                    let navState: Record<string, unknown> = {};
-                    const stateMatch = full.match(
-                      /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
-                    );
-                    if (stateMatch) {
-                      try {
-                        navState = JSON.parse(stateMatch[1]);
-                      } catch {
-                        navState = {};
-                      }
-                    }
-                    const partialHtml = full.replace(
-                      /<script id="fast-state"[\s\S]*?<\/script>/,
-                      "",
-                    );
-
-                    const titleExport = metaModule.title;
-                    const title =
-                      typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
-
-                    return navPartialReply({
-                      html: partialHtml,
-                      head: title ? { title } : {},
-                      state: navState,
-                    });
-                  }
-                }
-
-                // Filled in by renderFactory while it awaits the page module's
-                // queries, then embedded in the page's hydration state below.
-                const hydrationState: Record<string, unknown> = {};
-
-                // A cache fill is served to every later visitor, so what its loader
-                // and render read from the request is recorded and makes the result
-                // uncacheable. A static page's fill sees the request without its query.
-                const trackFill = (): import("./render-modes").FillTracker => {
-                  const fillRequest = isStaticPage ? new Request(loaderArgs.url, req) : req;
-                  const tracked = trackRequestReads(fillRequest, serverStorage.getStore());
-                  const scope = tracked.context;
-                  return {
-                    request: tracked.request,
-                    run: (fn) => (scope === undefined ? fn() : serverStorage.run(scope, fn)),
-                    reads: tracked.reads,
-                    seal: () =>
-                      tracked.seal((what) =>
-                        warnRequestRead(pageFile, pageRenderMode, [what], "late"),
-                      ),
-                  };
-                };
-
-                // Runs only when the page actually renders: a cached page's HTML
-                // already carries the loader data in its hydration state.
-                const loadPage = async (
-                  fillRequest?: Request,
-                ): Promise<import("./render-modes").PageLoad> => {
-                  const pageLoad = await runLoader(
-                    metaModule,
-                    fillRequest === undefined
-                      ? loaderArgs
-                      : { ...loaderArgs, request: fillRequest },
-                    route.path,
-                  );
-                  // A loader may answer for the page: a redirect, a 404.
-                  if (pageLoad.kind === "response") {
-                    return { kind: "answer", response: pageLoad.response };
-                  }
-                  if (pageLoad.kind === "error") {
-                    return { kind: "answer", response: httpErrorPage(pageLoad.error) };
-                  }
-                  if (pageLoad.kind === "data") {
-                    hydrationState[LOADER_STATE_KEY] = isStaticPage
-                      ? { href: loaderHref, data: pageLoad.data, pathOnly: true }
-                      : { href: loaderHref, data: pageLoad.data };
-                  }
-                  return { kind: "data", data: pageLoad.data };
-                };
-
-                const renderFactory = async (pageData: unknown) => {
-                  const tCompStart = performance.now();
-                  const module = await span(pageFile, "compile", async () =>
-                    route.load
-                      ? await route.load()
-                      : manifestRoute?.load
-                        ? await manifestRoute.load()
-                        : await import(isDev ? `${modulePath}?update=${Date.now()}` : modulePath),
-                  );
-                  const Page = module.default;
-                  if (!Page) throw new Error("Default export missing in page");
-
-                  // Await any module-level query() _ssrPromises so data is ready
-                  // before renderToString executes the component tree.
-                  const ssrPromises: Promise<void>[] = [];
-                  const keyedQueries: { key: string; peek: () => unknown }[] = [];
-                  for (const key of Object.keys(module)) {
-                    const val = module[key];
-                    if (val && typeof val === "object" && val._ssrPromise instanceof Promise) {
-                      ssrPromises.push(val._ssrPromise);
-                      // A query given a hydration key hands its result to the
-                      // browser through the page's state, so the client's first
-                      // render matches this one. Without that the trees diverge and
-                      // every hydration id after the divergence shifts.
-                      if (typeof val._ssrKey === "string") {
-                        keyedQueries.push({ key: val._ssrKey, peek: () => val.data.peek() });
-                      }
-                    }
-                  }
-                  if (ssrPromises.length > 0) {
-                    await span("module queries", "load", () => Promise.allSettled(ssrPromises), {
-                      count: ssrPromises.length,
-                    });
-                  }
-                  for (const q of keyedQueries) {
-                    hydrationState[`q:${q.key}`] = q.peek();
-                  }
-
-                  let Layout: ((props: { children: unknown }) => unknown) | null = null;
-                  if (hasLayout) {
-                    const finalLayoutPath = isDev
-                      ? layoutPath
-                      : pathResolve(projectPath, ".fast/dist/client", routesName, "_layout.js");
-                    const layoutModule = await span(
-                      `${routesName}/_layout.tsx`,
-                      "compile",
-                      async () =>
-                        manifest?.layout
-                          ? await manifest.layout.load()
-                          : await import(
-                              isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
-                            ),
-                    );
-                    Layout = layoutModule.default;
-                  }
-                  tCompile += performance.now() - tCompStart;
-
-                  // Render through the Outlet's SSR helper so the server HTML
-                  // carries <!--outlet-N-start/end--> anchors. The client Outlet
-                  // adopts these during hydration to enable SPA route-swapping.
-                  const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
-                  return _renderOutletSSR({
-                    layouts: Layout ? [Layout as (props: { children: unknown }) => Node] : [],
-                    page: Page as (props: Record<string, unknown>) => Node,
-                    params: routeParams,
-                    data: pageData,
-                  });
-                };
-
-                // The request scope's own set, so the render runs in that scope instead of a copy.
-                const collectedStyles = serverStorage.getStore()?.styles ?? new Set<string>();
-                const tSsrStart = performance.now();
-                const rendered = await span(
-                  pageRenderMode,
-                  "render",
-                  () =>
-                    renderForMode(
-                      renderFactory,
-                      pageRenderMode as import("./render-modes").DevRenderMode,
-                      {
-                        caches: pageCaches,
-                        cacheKey,
-                        styles: collectedStyles,
-                        patchDelay,
-                        revalidate,
-                        hydrationState,
-                        load: loadPage,
-                        track: isCachedPage ? trackFill : undefined,
-                        onRequestRead: (reads, phase) =>
-                          warnRequestRead(pageFile, pageRenderMode, reads, phase),
-                      },
-                    ),
-                  { renderMode: pageRenderMode },
-                );
-                if (rendered.answer !== undefined) return rendered.answer;
-                const ssrContent = rendered.content;
-                const tSsr = performance.now() - tSsrStart - tCompile;
-
-                // Generate client-side route registration code.
-                // Each page (except _layout.tsx) gets an import + registerRoutes entry.
-                const routeImports: string[] = [];
-                const routeEntries: string[] = [];
-                for (let i = 0; i < routes.length; i++) {
-                  const r = routes[i];
-                  let relPath = `${routesName}${r.filePath.replace(routesDir, "")}`;
-                  if (!isDev) {
-                    relPath = relPath.replace(/\.tsx?$/, ".js");
-                  }
-                  routeImports.push(`import * as Route${i} from "/${relPath}";`);
-                  // The server already parsed `navigation`, so the client does not read it off the module.
-                  routeEntries.push(
-                    `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
-                  );
-                }
-
-                const layoutImport = hasLayout
-                  ? `import Layout from "/${routesName}/_layout.${isDev ? "tsx" : "js"}";`
-                  : "";
-
-                // --- Generate Native Import Map ---
-                let importMap: { imports: Record<string, string> } | null = null;
-                if (isDev) {
-                  importMap = {
-                    imports: {
-                      // Framework internals
-                      "@fast/core": "/@fast/core/index.ts",
-                      "@fast/core/client": "/@fast/core/client.ts",
-                      "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
-                      "@fast/core/server": "/@fast/core/server.ts",
-                      "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
-                      "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
-
-                      // Node sub stubs
-                      "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
-                      async_hooks: "/@fast/core/stubs/async-hooks.ts",
-                      "node:path": "/@fast/core/stubs/node.ts",
-                      "node:fs": "/@fast/core/stubs/node.ts",
-                      "node:fs/promises": "/@fast/core/stubs/node.ts",
-                      "fs/promises": "/@fast/core/stubs/node.ts",
-                      path: "/@fast/core/stubs/node.ts",
-                      fs: "/@fast/core/stubs/node.ts",
-
-                      // Bun-only API stubs
-                      "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
-
-                      // Stand-ins for *.server.* modules in the client build.
-                      "@fast/core/stubs/server-module": "/@fast/core/stubs/server-module.ts",
-                    },
-                  };
-
-                  // Dynamically load project dependencies
-                  try {
-                    const pkgJsonStr = await Bun.file(resolve(projectPath, "package.json")).text();
-                    const pkgJson = JSON.parse(pkgJsonStr);
-                    const allDeps = {
-                      ...(pkgJson.dependencies || {}),
-                      ...(pkgJson.devDependencies || {}),
-                    };
-
-                    for (const dep of Object.keys(allDeps)) {
-                      if (importMap.imports[dep]) continue; // Skip if manually mapped (e.g. @fast/core)
-                      // Map the exact package name
-                      importMap.imports[dep] = `/@npm/${dep}`;
-                      // Map subpaths (deep imports like "prismjs/components/...")
-                      importMap.imports[`${dep}/`] = `/@npm/${dep}/`;
-                    }
-                  } catch (e) {
-                    console.warn(
-                      `[fast] Failed to read package.json for import map generation: ${e}`,
-                    );
-                  }
-                }
-                // --- End Import Map ---
-
-                // Static and ISR pages must not boot the SPA — the client-side Outlet
-                // re-invokes the component with new Date(), overwriting the
-                // cached server HTML and defeating the static/ISR render demo.
-                // Serve the pre-built HTML as-is; navigation is via full page loads.
-                const isStaticMode =
-                  pageRenderMode === "static" ||
-                  pageRenderMode === "ppr" ||
-                  pageRenderMode === "isr";
-                let spaBootScript = "";
-
-                // Studio devtools: a side-effecting import placed BEFORE the page modules so
-                // the reactivity collector is installed before any app signal is created.
-                const studioBridgeImport = studioCfg.enabled
-                  ? `import "@fast/core/studio-bridge";\n        `
-                  : "";
-
-                if (!isStaticMode) {
-                  if (isDev) {
-                    if (pageRenderMode === "ssr") {
-                      spaBootScript = `<script type="module">
-        // Records every mounted component instance so a later edit can swap it.
-        // This has to run before hydration: an instance that mounts while the
-        // registry is off is invisible to the swap, and the update then reports
-        // success having replaced nothing.
-        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
-        _setHmrEnabled(true);
-        ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
-        ${layoutImport}
-        ${routeImports.join("\n        ")}
-
-        // Register all file-system routes for client-side navigation
-        registerRoutes([${routeEntries.join(", ")}]);
-
-        // Intercept same-origin <a> clicks for SPA navigation (no full reload)
-        initRouter();
-
-        // Hydrate the existing SSR DOM instead of wiping it
-        hydrateApp(Outlet);
-
-        console.log("⚡ Fast: Hydrated!");
-    </script>`;
-                    } else {
-                      spaBootScript = `<script type="module">
-        // Records every mounted component instance so a later edit can swap it.
-        // This has to run before hydration: an instance that mounts while the
-        // registry is off is invisible to the swap, and the update then reports
-        // success having replaced nothing.
-        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
-        _setHmrEnabled(true);
-        ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
-        ${layoutImport}
-        ${routeImports.join("\n        ")}
-
-        // Register all file-system routes for client-side navigation
-        registerRoutes([${routeEntries.join(", ")}]);
-
-        // Mount SPA (Wipe DOM - CSR mode)
-        const root = document.getElementById("root");
-        root.innerHTML = "";
-        root.appendChild(Outlet());
-
-        console.log("⚡ Fast: SPA mounted!");
-    </script>`;
-                    }
-                  } else {
-                    spaBootScript = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
-                  }
-                }
-
-                // Process all CSS files collected during SSR (Dev) or inject links to built CSS (Prod)
-                let ssrStyles = "";
-                let prodCssLinks = "";
-
-                if (isDev) {
-                  const stylePaths = Array.from(new Set([...ssrStylesheets, ...collectedStyles]));
-                  const contents = await Promise.all(
-                    stylePaths.map((path) => processCSS(path, projectPath)),
-                  );
-                  ssrStyles = contents
-                    .map((css: string, i: number) => {
-                      if (!css) return "";
-                      // Relative to the project so the client can refetch it by URL.
-                      const href = relative(projectPath, stylePaths[i] as string);
-                      return hmrStyleTag(href, css);
-                    })
-                    .filter(Boolean)
-                    .join("\n");
-                } else {
-                  // In production, inject <link> tags for CSS chunks built by 'fast build'
-                  try {
-                    const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
-                    const glob = new Bun.Glob("**/*.css");
-                    for await (const file of glob.scan({ cwd: clientDistDir })) {
-                      prodCssLinks += `    <link rel="stylesheet" href="/${file}">\n`;
-                    }
-                  } catch {
-                    // Ignore missing CSS
-                  }
-                }
-
-                const html = `
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Fast App</title>
-    ${ssrStyles}
-${prodCssLinks}    <style>
-      a.active { color: #fbbf24 !important; }
-    </style>
-    ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
-    ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
-</head>
-<body style="margin:0">
-    <div id="root">${ssrContent}</div>
-    ${spaBootScript}
-    ${LIVE_RELOAD_SCRIPT}
-    ${studioLauncherScript}
-</body>
-</html>`;
-
-                const tTotal = performance.now() - tTotalStart;
-                console.log(
-                  kleur.dim(`[200] ${req.method} ${url.pathname} — `) +
-                    kleur.cyan(`Compile: ${Math.round(tCompile)}ms`) +
-                    kleur.dim(" | ") +
-                    kleur.magenta(`SSR: ${Math.round(tSsr)}ms`) +
-                    kleur.dim(" | ") +
-                    kleur.green(`Total: ${Math.round(tTotal)}ms`),
-                );
-                annotateTrace({
-                  attrs: {
-                    htmlBytes: Buffer.byteLength(html),
-                    hydrationStateBytes: Buffer.byteLength(JSON.stringify(hydrationState)),
-                  },
-                });
-
-                return new Response(html, {
-                  headers: { ...rendered.headers, "Content-Type": "text/html" },
-                });
-              } catch (err) {
-                console.error(err);
-                annotateTrace({
-                  attrs: { error: err instanceof Error ? err.message : String(err) },
-                });
-                // Dev: return a styled error page with message + source-mapped stack.
-                // Production: a terse 500 (no internals leaked).
-                const body = isDev ? renderErrorPage(err) : "Internal Server Error";
-                return new Response(body, {
-                  status: 500,
-                  headers: { "Content-Type": "text/html; charset=utf-8" },
-                });
-              }
-            }),
+            renderPage(req, url, route, routeParams),
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
           return privateIfCookie(pageResponse);
@@ -2913,19 +3162,129 @@ ${prodCssLinks}    <style>
         },
       },
     };
+    type AppServer = import("bun").Server<WsData>;
+    type AppAnswer = Response | undefined | Promise<Response | undefined>;
+    const fetchApp = serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer;
+
+    // Paths the fetch answers before any app route: Studio's, rpc and live reload.
+    function isFrameworkPath(pathname: string): boolean {
+      return (
+        isStudioPath(pathname, studioCfg.mountPath) ||
+        pathname === RPC_PATH ||
+        pathname === HMR_PATH
+      );
+    }
+
+    /**
+     * `fast start` hands each route path to Bun's router. A static path answers
+     * from the plan made for it at startup; a pattern plans per request, with
+     * Fast's own matcher, so Bun's looser param matching never decides anything.
+     * Whatever a route cannot vouch for goes to the full fetch, which also
+     * serves every path Bun does not route.
+     */
+    type AppRoute = (req: Request, server: AppServer) => AppAnswer;
+
+    function prodRoutes(): Record<string, AppRoute> | null {
+      // The api.ts hook runs ahead of every route, and only the fetch runs it.
+      if (prodTable === null || prodApiHook || tracing) return null;
+      const hasSockets = prodTable.some((entry) => entry.socketFile !== undefined);
+      // Methods a static path answers straight from its handler. Unknown when a
+      // middleware could cover it, or a page could claim a GET by request type.
+      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, string]> {
+        const direct = new Map<string, [ApiHandler, string]>();
+        if (plan === null || plan.entry === undefined) return direct;
+        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
+        for (const [method, file] of Object.entries(plan.entry.methods)) {
+          if (file === undefined || (method === "GET" && plan.hasPage)) continue;
+          const handler = prodModules.get(file)?.[method];
+          if (typeof handler === "function") direct.set(method, [handler as ApiHandler, file]);
+        }
+        return direct;
+      }
+      function routeFor(plan: ProdPlan | null): (req: Request, server: AppServer) => AppAnswer {
+        const direct = directHandlers(plan);
+        return (req, server) => {
+          // Only the fetch upgrades a socket.
+          if (hasSockets && req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+            return fetchApp(req, server);
+          }
+          const handler = direct.get(req.method);
+          if (handler !== undefined) return answerDirect(req, req.method, handler[0], handler[1]);
+          const url = new URL(req.url);
+          if (plan !== null) return answerPlanned(req, url, plan);
+          if (isFrameworkPath(url.pathname)) return fetchApp(req, server);
+          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+        };
+      }
+      /**
+       * A pre-rendered page no handler, middleware or socket can intercept,
+       * read once and sent from memory. A navigation fetch and every method
+       * but GET and HEAD still reach the planned route. With no middleware
+       * nothing can add a cookie, so the public Cache-Control stands.
+       */
+      function prebuiltPage(path: string, plan: ProdPlan): AppRoute | null {
+        if (plan.staticHtml === null || plan.clientFile !== null) return null;
+        if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
+          return null;
+        }
+        if (middlewareLoadError !== null || resolveChain(middlewareEntries, path).length > 0) {
+          return null;
+        }
+        if (
+          prodTable?.some((e) => e.socketFile !== undefined && matchPath(e.path, path) !== null)
+        ) {
+          return null;
+        }
+        const html = readFileSync(plan.staticHtml);
+        const route = routeFor(plan);
+        return (req, server) =>
+          (req.method === "GET" || req.method === "HEAD") && !isNavigationFetch(req)
+            ? prerenderedResponse(html)
+            : route(req, server);
+      }
+
+      const table: Record<string, AppRoute> = {};
+      for (const entry of prodTable) {
+        const key = bunRoutePattern(entry.path);
+        if (key === null || key in table) continue;
+        if (!isStaticPattern(entry.path)) {
+          table[key] = routeFor(null);
+          continue;
+        }
+        const plan = prodPlans.get(entry.path);
+        // Bun matches a static key only on that exact path, so the plan made
+        // for the table's spelling of it must be the one served.
+        if (plan === undefined || key !== entry.path || isFrameworkPath(key)) continue;
+        table[key] = prebuiltPage(key, plan) ?? routeFor(plan);
+      }
+      return table;
+    }
+
+    const appRoutes = isDev ? null : prodRoutes();
     const server = Bun.serve<WsData>(
-      withTracing(serveOptions, untracedPrefixes, {
-        beforeApp: (req) => dryRunGate.wait(req),
-        afterResponse:
-          requestDetails === null
-            ? undefined
-            : (id, req, res) => {
-                void captureRequestDetails(req, res)
-                  .then((details) => requestDetails.set(id, details))
-                  .catch(() => undefined);
-              },
-      }),
+      isDev
+        ? withTracing(serveOptions, untracedPrefixes, {
+            beforeApp: (req) => dryRunGate.wait(req),
+            afterResponse:
+              requestDetails === null
+                ? undefined
+                : (id, req, res) => {
+                    void captureRequestDetails(req, res)
+                      .then((details) => requestDetails.set(id, details))
+                      .catch(() => undefined);
+                  },
+          })
+        : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
+          ({
+            ...serveOptions,
+            routes: appRoutes ?? undefined,
+            // fast start already sets NODE_ENV=production; said here too so Bun's
+            // own dev error pages can never be what a production request sees.
+            development: false,
+          } as typeof serveOptions),
     );
+    // Startup allocated the plans, modules and file lists once; collect the rest now.
+    if (!isDev) Bun.gc(false);
 
     function reportSocketError(error: unknown, phase: string): void {
       console.error(kleur.red(`[ws] handler threw during ${phase}:`), error);

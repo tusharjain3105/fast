@@ -1,0 +1,137 @@
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import type { HttpMethod } from "../../core/src/router/routes";
+import type { RequestType } from "../../core/src/server/request-type";
+import type { RouteEntry } from "./route-table";
+
+/**
+ * What the route table says about one pathname, before the method is known.
+ * Dev builds one per request; `fast start` builds one per static path at
+ * startup, so the request path does no matching at all.
+ */
+export interface PathPlan {
+  /** The first table entry matching the pathname. */
+  entry: RouteEntry | undefined;
+  params: RouteParams;
+  hasPage: boolean;
+  /** The Allow header's methods for a method this path does not answer. */
+  allow: string[];
+}
+
+export type ApiDecision =
+  | { kind: "handler"; file: string }
+  | { kind: "options"; allow: string[] }
+  | { kind: "not-allowed"; allow: string[] }
+  | { kind: "none" };
+
+const NO_PARAMS: RouteParams = Object.freeze({}) as RouteParams;
+
+export function planPath(
+  table: readonly RouteEntry[],
+  pages: readonly { path: string }[],
+  pathname: string,
+): PathPlan {
+  const entry = table.find((e) => matchPath(e.path, pathname) !== null);
+  if (entry === undefined) return { entry, params: NO_PARAMS, hasPage: false, allow: [] };
+  const params = matchPath(entry.path, pathname) ?? {};
+  const hasPage = entry.hasPage || pages.some((r) => matchPath(r.path, pathname) !== null);
+  const allow = [
+    ...new Set([...Object.keys(entry.methods), ...(hasPage ? ["GET", "HEAD"] : [])]),
+  ].sort();
+  return { entry, params, hasPage, allow };
+}
+
+/**
+ * Which part of the app answers `method` on a planned path. `requestType` is
+ * read only when a GET could go to either the page or the handler (PRD-25).
+ */
+export function decideApi(
+  plan: PathPlan,
+  method: string,
+  requestType: () => RequestType,
+): ApiDecision {
+  const entry = plan.entry;
+  if (entry === undefined) return { kind: "none" };
+  const handlerFile = entry.methods[method as HttpMethod];
+  if (handlerFile !== undefined) {
+    // Only GET is ambiguous: there is no HTML rendering path for the other
+    // methods, so they always belong to the handler.
+    if (method !== "GET" || !plan.hasPage) return { kind: "handler", file: handlerFile };
+    const type = requestType();
+    if (type === "html" || type === "nav") return { kind: "none" };
+    return { kind: "handler", file: handlerFile };
+  }
+  // GET and HEAD are excluded: a page answers both. OPTIONS is answered from
+  // the same list rather than refused.
+  if (method === "GET" || method === "HEAD" || plan.allow.length === 0) return { kind: "none" };
+  return { kind: method === "OPTIONS" ? "options" : "not-allowed", allow: plan.allow };
+}
+
+export function isStaticPattern(path: string): boolean {
+  return !path.split("/").some((segment) => segment.startsWith(":") || segment.startsWith("*"));
+}
+
+// Characters a request path carries percent-encoded, or that Bun's router reads as syntax.
+const UNROUTABLE_SEGMENT = /[:*?#%\s]/;
+
+/**
+ * The Bun.serve `routes` key for a table path, or null when Bun's router
+ * cannot express it. Params are renamed by position: the handler matches with
+ * Fast's own matcher, so Bun's names are never read, and two patterns that
+ * differ only in param names map to one key.
+ */
+export function bunRoutePattern(path: string): string | null {
+  const segments = path.split("/").filter(Boolean);
+  const out: string[] = [];
+  for (const [index, segment] of segments.entries()) {
+    if (segment.startsWith("*")) {
+      out.push("*");
+      break;
+    }
+    if (segment.startsWith(":")) {
+      out.push(`:p${index}`);
+      continue;
+    }
+    if (UNROUTABLE_SEGMENT.test(segment)) return null;
+    out.push(segment);
+  }
+  return `/${out.join("/")}`;
+}
+
+/** Absolute paths of every file under `dir`, following symlinks. Empty when `dir` is missing. */
+export function listFiles(dir: string): Set<string> {
+  const files = new Set<string>();
+  let names: string[];
+  try {
+    names = readdirSync(dir, { recursive: true }) as string[];
+  } catch {
+    return files;
+  }
+  for (const name of names) {
+    const full = join(dir, name);
+    try {
+      if (statSync(full).isFile()) files.add(full);
+    } catch {
+      // A dangling symlink is not a file Bun.file().exists() would find either.
+    }
+  }
+  return files;
+}
+
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+const JSON_INIT: ResponseInit = { headers: { "Content-Type": "application/json" } };
+
+/** A handler's return value as the response it sends: a Response as is, anything else as JSON. */
+export function apiResponse(result: unknown): Response {
+  if (result instanceof Response) return result;
+  return new Response(JSON.stringify(result), JSON_INIT);
+}
