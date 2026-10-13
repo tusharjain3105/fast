@@ -50,11 +50,12 @@ export function trackRequestReads(
   request: Request,
   context: FastServerContext | undefined,
 ): TrackedRequest {
-  const reads: string[] = [];
+  // Each read once, in first-read order: spreading the headers reads every key twice.
+  const reads = new Set<string>();
   let onLate: ((what: string) => void) | null = null;
 
   function record(what: string): void {
-    if (onLate === null) reads.push(what);
+    if (onLate === null) reads.add(what);
     else onLate(what);
   }
 
@@ -159,8 +160,10 @@ export function trackRequestReads(
         return Reflect.get(target, key);
       },
       set(target, key, value) {
-        written.add(key);
-        return Reflect.set(target, key, value);
+        // A refused write (a read-only key) leaves the request's value in place.
+        const done = Reflect.set(target, key, value);
+        if (done) written.add(key);
+        return done;
       },
     });
   }
@@ -168,7 +171,7 @@ export function trackRequestReads(
   return {
     request: trackedRequest,
     context: context === undefined ? undefined : trackContext(context),
-    reads: () => reads,
+    reads: () => [...reads],
     seal(onLateRead) {
       onLate = onLateRead;
     },

@@ -238,6 +238,34 @@ describe("trackRequestReads() — follow-ups", () => {
     expect(tracked.reads()).toEqual([]);
   });
 
+  it("a write that did not take still counts the key as a read", () => {
+    const req = request();
+    const real = context(req);
+    Object.defineProperty(real, "tenant", { value: "acme", writable: false, enumerable: true });
+    const tracked = trackRequestReads(req, real);
+    const ctx = tracked.context as FastServerContext & { tenant: string };
+    expect(Reflect.set(ctx, "tenant", "other")).toBe(false);
+    expect(ctx.tenant).toBe("acme");
+    expect(tracked.reads()).toEqual(["tenant"]);
+  });
+
+  it("lists each read once, in the order it first happened", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const ctx = tracked.context as FastServerContext;
+    const copy = { ...ctx.headers };
+    void ctx.headers.cookie;
+    tracked.request.headers.get("cookie");
+    expect(copy.cookie).toBe("sid=abc");
+    // Headers iterate in name order, so the spread reads them in that order.
+    expect(tracked.reads()).toEqual([
+      "headers",
+      'header "accept-language"',
+      'header "authorization"',
+      'header "cookie"',
+    ]);
+  });
+
   it("inspecting the context, as console.log does, is not a read", () => {
     const req = request();
     const tracked = trackRequestReads(req, context(req));
