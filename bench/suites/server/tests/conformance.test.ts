@@ -11,7 +11,7 @@ import type { RunningServer, ServerTarget } from "../src/servers";
 // ---------------------------------------------------------------------------
 
 describe("server conformance — the seven routes", () => {
-  it("covers plaintext, JSON, route params, a POST JSON body, an SSR page and two static files", () => {
+  it("covers plaintext, JSON, params, a POST body, an SSR page and two static files", () => {
     expect(ROUTES.map((route) => route.name)).toEqual([
       "plaintext",
       "json",

@@ -109,9 +109,10 @@ describe("listPublicFiles() - what a folder serves", () => {
     ]);
   });
 
-  it("leaves out dotfiles, dot folders but a top-level .well-known, and symlinks that leave the folder", () => {
+  it("leaves out hidden names but a top-level .well-known, and links leaving the folder", () => {
     const urls = listPublicFiles(join(root, "app", "public")).map((file) => file.url);
-    expect(urls.some((url) => url.replace(/^\/\.well-known\//, "/").includes("/."))).toBe(false);
+    const outsideWellKnown = urls.map((url) => url.replace(/^\/\.well-known\//, "/"));
+    expect(outsideWellKnown.some((url) => url.includes("/."))).toBe(false);
     expect(urls).not.toContain("/.well-known/.env");
     expect(urls).not.toContain("/docs/.well-known/x.txt");
     expect(urls).not.toContain("/escape.txt");
@@ -148,6 +149,14 @@ describe("copyPublicDir() - the build copy", () => {
     expect(existsSync(join(dest, ".git"))).toBe(false);
     expect(existsSync(join(dest, "escape.txt"))).toBe(false);
     expect(existsSync(join(dest, "linked-dir"))).toBe(false);
+  });
+
+  it("keeps modification times, so an unchanged file keeps its ETag across builds", () => {
+    const dest = join(root, "copy-mtime");
+    copyPublicDir(join(root, "app", "public"), dest);
+    const source = listPublicFiles(join(root, "app", "public"));
+    const copied = listPublicFiles(dest);
+    expect(copied.map((file) => file.etag)).toEqual(source.map((file) => file.etag));
   });
 
   it("copies nothing from a missing folder", () => {
@@ -256,72 +265,74 @@ describe("createPublicServer() - answering a request", () => {
     return new Request(`http://localhost${path}`, init);
   }
 
-  for (const mode of ["dev", "start"] as const) {
-    describe(`${mode}`, () => {
-      function server(): ReturnType<typeof createPublicServer> {
-        return createPublicServer(join(root, "app", "public"), { live: mode === "dev" });
+  describe("dev", () => {
+    function server(): ReturnType<typeof createPublicServer> {
+      return createPublicServer(join(root, "app", "public"), { live: true });
+    }
+
+    it("matches names in their exact case, as fast start does", () => {
+      for (const path of ["/ROBOTS.TXT", "/Robots.txt", "/IMG/logo.png", "/img/Logo.png"]) {
+        expect(server().answer(request(path), path), path).toBeNull();
       }
+    });
 
-      it("serves a file with its MIME type, Cache-Control and ETag", async () => {
-        const response = server().answer(request("/img/logo.png"), "/img/logo.png");
-        expect(response?.status).toBe(200);
-        expect(response?.headers.get("content-type")).toBe("image/png");
-        expect(response?.headers.get("cache-control")).toBe(PUBLIC_CACHE_CONTROL);
-        expect(response?.headers.get("etag")).toMatch(/^"[0-9a-z]+-[0-9a-z]+"$/);
-        expect(new Uint8Array((await response?.arrayBuffer()) ?? new ArrayBuffer(0))[1]).toBe(80);
-      });
+    it("serves a file with its MIME type, Cache-Control and ETag", async () => {
+      const response = server().answer(request("/img/logo.png"), "/img/logo.png");
+      expect(response?.status).toBe(200);
+      expect(response?.headers.get("content-type")).toBe("image/png");
+      expect(response?.headers.get("cache-control")).toBe(PUBLIC_CACHE_CONTROL);
+      expect(response?.headers.get("etag")).toMatch(/^"[0-9a-z]+-[0-9a-z]+"$/);
+      expect(new Uint8Array((await response?.arrayBuffer()) ?? new ArrayBuffer(0))[1]).toBe(80);
+    });
 
-      it("answers 304 to a matching If-None-Match", () => {
-        const first = server().answer(request("/robots.txt"), "/robots.txt");
-        const etag = first?.headers.get("etag") ?? "";
-        for (const header of [etag, `W/${etag}`, `"other", ${etag}`, "*"]) {
-          const again = server().answer(
-            request("/robots.txt", { headers: { "If-None-Match": header } }),
-            "/robots.txt",
-          );
-          expect(again?.status, header).toBe(304);
-          expect(again?.headers.get("etag")).toBe(etag);
-        }
-        const stale = server().answer(
-          request("/robots.txt", { headers: { "If-None-Match": '"stale"' } }),
+    it("answers 304 to a matching If-None-Match", () => {
+      const first = server().answer(request("/robots.txt"), "/robots.txt");
+      const etag = first?.headers.get("etag") ?? "";
+      for (const header of [etag, `W/${etag}`, `"other", ${etag}`, "*"]) {
+        const again = server().answer(
+          request("/robots.txt", { headers: { "If-None-Match": header } }),
           "/robots.txt",
         );
-        expect(stale?.status).toBe(200);
-      });
-
-      it("answers HEAD and leaves other methods alone", () => {
-        expect(
-          server().answer(request("/robots.txt", { method: "HEAD" }), "/robots.txt")?.status,
-        ).toBe(200);
-        expect(
-          server().answer(request("/robots.txt", { method: "POST" }), "/robots.txt"),
-        ).toBeNull();
-      });
-
-      it("serves .well-known at the top", async () => {
-        const path = "/.well-known/security.txt";
-        const response = server().answer(request(path), path);
-        expect(response?.status).toBe(200);
-        expect(await response?.text()).toBe("Contact: x\n");
-      });
-
-      it("returns null for a path it does not serve", () => {
-        for (const path of [
-          "/.env",
-          "/.well-known/.env",
-          "/.well-known/.hidden/x.txt",
-          "/docs/.well-known/x.txt",
-          "/env-alias.txt",
-          "/escape.txt",
-          "/linked-dir/leak.txt",
-          "/missing.txt",
-          "/img",
-        ]) {
-          expect(server().answer(request(path), path), path).toBeNull();
-        }
-      });
+        expect(again?.status, header).toBe(304);
+        expect(again?.headers.get("etag")).toBe(etag);
+      }
+      const stale = server().answer(
+        request("/robots.txt", { headers: { "If-None-Match": '"stale"' } }),
+        "/robots.txt",
+      );
+      expect(stale?.status).toBe(200);
     });
-  }
+
+    it("answers HEAD and leaves other methods alone", () => {
+      expect(
+        server().answer(request("/robots.txt", { method: "HEAD" }), "/robots.txt")?.status,
+      ).toBe(200);
+      expect(server().answer(request("/robots.txt", { method: "POST" }), "/robots.txt")).toBeNull();
+    });
+
+    it("serves .well-known at the top", async () => {
+      const path = "/.well-known/security.txt";
+      const response = server().answer(request(path), path);
+      expect(response?.status).toBe(200);
+      expect(await response?.text()).toBe("Contact: x\n");
+    });
+
+    it("returns null for a path it does not serve", () => {
+      for (const path of [
+        "/.env",
+        "/.well-known/.env",
+        "/.well-known/.hidden/x.txt",
+        "/docs/.well-known/x.txt",
+        "/env-alias.txt",
+        "/escape.txt",
+        "/linked-dir/leak.txt",
+        "/missing.txt",
+        "/img",
+      ]) {
+        expect(server().answer(request(path), path), path).toBeNull();
+      }
+    });
+  });
 
   it("dev reads the disk per request: an added file shows at once", () => {
     const live = createPublicServer(join(root, "app", "public"), { live: true });
@@ -344,9 +355,35 @@ describe("createPublicServer() - answering a request", () => {
       "/robots.txt",
     ]);
     expect(Object.keys(routes["/robots.txt"] ?? {}).sort()).toEqual(["GET", "HEAD"]);
-    expect(Object.keys(listed.routes((path) => path === "/robots.txt"))).not.toContain(
+    expect(Object.keys(listed.routes((path) => Object.is(path, "/robots.txt")))).not.toContain(
       "/robots.txt",
     );
+  });
+
+  describe("start - the fetch fallback for names Bun cannot key", () => {
+    let dir: string;
+
+    beforeEach(() => {
+      dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-public-fallback-")));
+      writeFileSync(join(dir, "plain.txt"), "plain\n");
+    });
+
+    afterEach(() => {
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("answers only an unkeyable name; Bun's router has the rest", () => {
+      writeFileSync(join(dir, "a:b.txt"), "colon\n");
+      const start = createPublicServer(dir, { live: false });
+      expect(Object.keys(start.routes(() => false))).toEqual(["/plain.txt"]);
+      expect(start.answer(request("/a:b.txt"), "/a:b.txt")?.status).toBe(200);
+      expect(start.answer(request("/plain.txt"), "/plain.txt")).toBeNull();
+    });
+
+    it("answers nothing when every name is keyable", () => {
+      const start = createPublicServer(dir, { live: false });
+      expect(start.answer(request("/plain.txt"), "/plain.txt")).toBeNull();
+    });
   });
 });
 
@@ -381,6 +418,7 @@ describe("createPublicServer() - in-memory routes for fast start", () => {
     writeFileSync(join(dir, "a.txt"), "aaaaaaaaa\n");
     writeFileSync(join(dir, "b.txt"), "bbbbbbbbb\n");
     writeFileSync(join(dir, "big.bin"), new Uint8Array(300 * 1024).fill(7));
+    writeFileSync(join(dir, "empty.txt"), "");
   });
 
   afterEach(() => {
@@ -399,7 +437,7 @@ describe("createPublicServer() - in-memory routes for fast start", () => {
   }
 
   function deleteAll(): void {
-    for (const name of ["a.txt", "b.txt", "big.bin"]) rmSync(join(dir, name));
+    for (const name of ["a.txt", "b.txt", "big.bin", "empty.txt"]) rmSync(join(dir, name));
   }
 
   function routesWith(memory: { file: number; total: number }): Routes {
@@ -429,7 +467,13 @@ describe("createPublicServer() - in-memory routes for fast start", () => {
 
   it("a per-file limit of 0 holds nothing in memory", async () => {
     const routes = routesWith(readMemoryLimits(0));
+    const noTotal = routesWith({ file: 100, total: 0 });
+    const held = routesWith({ file: 100, total: 100 });
     deleteAll();
     expect(await bodyAfterDelete(routes, "/a.txt")).toBeNull();
+    expect(await bodyAfterDelete(routes, "/empty.txt")).toBeNull();
+    // The control: with room, an empty file is held and reads back empty.
+    expect(await bodyAfterDelete(held, "/empty.txt")).toBe("");
+    expect(await bodyAfterDelete(noTotal, "/empty.txt")).toBeNull();
   });
 });

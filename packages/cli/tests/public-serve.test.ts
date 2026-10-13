@@ -36,6 +36,10 @@ const APP: Record<string, string | Uint8Array> = {
   "public/.env": "SECRET=hunter2\n",
   "public/.well-known/security.txt": "Contact: mailto:security@example.com\n",
   "public/.well-known/.env": "SECRET=hunter3\n",
+  "public/@npm/shadow": "SHADOW\n",
+  "public/@fast/core/index.ts": "SHADOW\n",
+  // Over the 256 KB a fast start holds in memory, so it stays a file response.
+  "public/big.bin": new Uint8Array(300 * 1024).fill(7),
 };
 
 interface RunningApp {
@@ -138,6 +142,11 @@ for (const command of ["dev", "start"] as const) {
     beforeAll(async () => {
       const dir = writeApp(`public-${command}`, APP);
       dirs.push(dir);
+      // A folder link out of public/, made before the server starts.
+      const outside = realpathSync(mkdtempSync(join(tmpdir(), "fast-public-outside-")));
+      dirs.push(outside);
+      writeFileSync(join(outside, "secret.txt"), "OUTSIDE-SECRET\n");
+      symlinkSync(outside, join(dir, "public", "linked"));
       app = await serve(dir, command);
       apps.push(app);
     }, 90_000);
@@ -177,7 +186,7 @@ for (const command of ["dev", "start"] as const) {
     // Task 2: caching
     // -------------------------------------------------------------------------
 
-    it("carries Cache-Control and an ETag, and answers a matching If-None-Match with 304", async () => {
+    it("carries Cache-Control and an ETag, and a matching If-None-Match gets 304", async () => {
       const first = await fetch(`${app.origin}/robots.txt`);
       await first.text();
       const etag = first.headers.get("etag");
@@ -222,12 +231,43 @@ for (const command of ["dev", "start"] as const) {
         "/../package.json",
         "/img%2flogo.png",
         "/img%2Flogo.png",
+        "/img%5clogo.png",
+        "/img%5C..%5C..%5C.env",
+        "/..%5c..%5cpackage.json",
+        "/robots.txt%00",
+        "/robots.txt%00.png",
+        "/%252e%252e/package.json",
+        "/img/%252e%252e/%252e%252e/package.json",
+        "/%252e%252e%252fpackage.json",
+        "/%252eenv",
+        "/linked/secret.txt",
+        "/linked/../package.json",
       ]) {
         const answer = rawGet(app.origin, path);
         expect(answer.body, path).not.toContain("SECRET");
+        expect(answer.body, path).not.toContain("OUTSIDE-SECRET");
         expect(answer.body, path).not.toContain('"name"');
         expect(answer.body.startsWith("\u0089PNG"), path).toBe(false);
       }
+    });
+
+    it("matches a name in its exact case", async () => {
+      for (const path of ["/ROBOTS.TXT", "/Robots.txt", "/IMG/logo.png"]) {
+        const response = await fetch(`${app.origin}${path}`);
+        const body = await response.text();
+        expect(body, path).not.toBe("User-agent: *\nAllow: /\n");
+        expect(response.headers.get("etag"), path).toBeNull();
+      }
+    });
+
+    it("answers If-None-Match with 304 for a file too large to hold in memory", async () => {
+      const first = await fetch(`${app.origin}/big.bin`);
+      expect((await first.arrayBuffer()).byteLength).toBe(300 * 1024);
+      const etag = first.headers.get("etag") ?? "";
+      expect(etag).not.toBe("");
+      const again = await fetch(`${app.origin}/big.bin`, { headers: { "If-None-Match": etag } });
+      expect(again.status).toBe(304);
+      expect((await again.arrayBuffer()).byteLength).toBe(0);
     });
 
     it("does not answer POST with the file", async () => {
@@ -236,6 +276,25 @@ for (const command of ["dev", "start"] as const) {
     });
   });
 }
+
+describe("fast dev - framework paths come first", () => {
+  it("public/@npm and public/@fast/core do not shadow the dev module paths", async () => {
+    const dir = writeApp("public-shadow", {
+      "routes/index.tsx": APP["routes/index.tsx"] as string,
+      "public/@npm/shadow": "SHADOW\n",
+      "public/@fast/core/index.ts": "SHADOW\n",
+      "public/routes/index.tsx": "SHADOW\n",
+    });
+    dirs.push(dir);
+    const app = await serve(dir, "dev");
+    apps.push(app);
+    for (const path of ["/@npm/shadow", "/@fast/core/index.ts", "/routes/index.tsx"]) {
+      const response = await fetch(`${app.origin}${path}`);
+      expect(await response.text(), path).not.toContain("SHADOW");
+      expect(response.headers.get("content-type"), path).toContain("javascript");
+    }
+  }, 60_000);
+});
 
 describe("fast dev - public/ is read per request", () => {
   it("serves a file added after startup", async () => {
@@ -249,6 +308,28 @@ describe("fast dev - public/ is read per request", () => {
     const late = await fetch(`${app.origin}/late.txt`);
     expect(late.status).toBe(200);
     expect(await late.text()).toBe("late\n");
+  }, 60_000);
+
+  it("never follows a symlink made after startup out of the folder", async () => {
+    const dir = writeApp("public-late-link", {
+      "routes/index.tsx": APP["routes/index.tsx"] as string,
+      "public/inside.txt": "inside\n",
+      "secret.txt": "LATE-SECRET\n",
+    });
+    dirs.push(dir);
+    const app = await serve(dir, "dev");
+    apps.push(app);
+    symlinkSync(join(dir, "secret.txt"), join(dir, "public", "late-link.txt"));
+    symlinkSync(dir, join(dir, "public", "late-dir"));
+    symlinkSync(join(dir, "public", "inside.txt"), join(dir, "public", "late-inside.txt"));
+    for (const path of ["/late-link.txt", "/late-dir/secret.txt", "/late-dir/package.json"]) {
+      const response = await fetch(`${app.origin}${path}`);
+      const body = await response.text();
+      expect(body, path).not.toContain("LATE-SECRET");
+      expect(body, path).not.toContain('"name"');
+    }
+    // A link that stays inside the folder is served like the file it names.
+    expect(await (await fetch(`${app.origin}/late-inside.txt`)).text()).toBe("inside\n");
   }, 60_000);
 });
 
@@ -299,6 +380,18 @@ describe("fast start - public files in memory", () => {
     expect(runCli(["build"], dir).code).toBe(0);
     writeFileSync(join(dir, "fast.config.ts"), 'export default { publicMaxMemoryBytes: "1mb" };\n');
     const result = runCli(["start", "--port", "39794"], dir);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("publicMaxMemoryBytes");
+  }, 90_000);
+
+  it("an invalid publicMaxMemoryBytes stops fast build naming the setting", () => {
+    const dir = writeApp("public-memory-bad-build", {
+      "routes/index.tsx": APP["routes/index.tsx"] as string,
+      "public/robots.txt": "x\n",
+      "fast.config.ts": "export default { publicMaxMemoryBytes: -1 };\n",
+    });
+    dirs.push(dir);
+    const result = runCli(["build"], dir);
     expect(result.code).toBe(1);
     expect(result.output).toContain("publicMaxMemoryBytes");
   }, 90_000);

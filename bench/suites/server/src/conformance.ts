@@ -29,7 +29,10 @@ function publicFile(path: string, encoding: "utf8" | "base64"): string {
   return readFileSync(join(PUBLIC_DIR, path.slice(1))).toString(encoding);
 }
 
-/** PRD-68's five scenarios and PRD-106's two static files. Every server must return exactly `body` for each. */
+/**
+ * PRD-68's five scenarios and PRD-106's two static files. Every server must return
+ * exactly `body` for each.
+ */
 export const ROUTES: RouteSpec[] = [
   { name: "plaintext", method: "GET", path: "/plaintext", type: "text/plain", body: PLAINTEXT },
   {

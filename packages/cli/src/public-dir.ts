@@ -1,7 +1,8 @@
 // The app's public/ folder (PRD-106): files served at the site root as they are.
 // `fast dev` reads them from disk per request; `fast build` copies them into
 // .fast/dist/public, and `fast start` lists that copy once and hands each file
-// to Bun's router, small files read into memory. No middleware runs for them (PRD-48).
+// to Bun's router, small files read into memory. No middleware runs for them
+// (PRD-48).
 
 import {
   copyFileSync,
@@ -11,6 +12,7 @@ import {
   realpathSync,
   statSync,
   type Stats,
+  utimesSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -28,6 +30,7 @@ export interface PublicFile {
   /** Real path on disk, symlinks resolved. */
   path: string;
   size: number;
+  mtime: Date;
   etag: string;
   type: string;
 }
@@ -45,7 +48,7 @@ export interface MemoryLimits {
 export const DEFAULT_MEMORY_LIMITS: MemoryLimits = { file: 256 * 1024, total: 32 * 1024 * 1024 };
 
 function byteCount(value: unknown, fallback: number): number {
-  if (value === undefined) return fallback;
+  if (Object.is(value, undefined)) return fallback;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
     throw new Error(
       `fast.config.ts publicMaxMemoryBytes must be a whole number of bytes, or ` +
@@ -60,8 +63,8 @@ function byteCount(value: unknown, fallback: number): number {
  * limit, an object sets `file` and `total`; unset is 256 KB per file, 32 MB in all.
  */
 export function readMemoryLimits(configured: unknown): MemoryLimits {
-  if (configured === undefined) return { ...DEFAULT_MEMORY_LIMITS };
-  if (typeof configured === "object" && configured !== null) {
+  if (Object.is(configured, undefined)) return { ...DEFAULT_MEMORY_LIMITS };
+  if (typeof configured === "object" && !Object.is(configured, null)) {
     const limits = configured as { file?: unknown; total?: unknown };
     return {
       file: byteCount(limits.file, DEFAULT_MEMORY_LIMITS.file),
@@ -75,7 +78,10 @@ export function readMemoryLimits(configured: unknown): MemoryLimits {
 }
 
 export interface PublicServer {
-  /** The file for a GET or HEAD of `pathname`, or null when there is none. */
+  /**
+   * The file for a GET or HEAD of `pathname`, or null when there is none. In
+   * `fast start` only names Bun's router cannot key are answered here.
+   */
   answer(req: Request, pathname: string): Response | null;
   /** Bun.serve `routes` entries for every listed file whose key Bun can express. */
   routes(isReserved: (path: string) => boolean): Record<string, PublicRoute>;
@@ -91,13 +97,13 @@ export function resolvePublicDir(
   routesDir?: string,
 ): string | null {
   if (Object.is(configured, false)) return null;
-  if (configured === undefined) return resolve(projectPath, DEFAULT_PUBLIC_DIR);
-  if (typeof configured !== "string" || configured.trim() === "") {
+  if (Object.is(configured, undefined)) return resolve(projectPath, DEFAULT_PUBLIC_DIR);
+  if (typeof configured !== "string" || Object.is(configured.trim(), "")) {
     throw new Error("fast.config.ts publicDir must be a folder name or false.");
   }
   const dir = resolve(projectPath, configured);
   const name = relative(projectPath, dir);
-  if (name === "" || name.startsWith("..") || isAbsolute(name)) {
+  if (Object.is(name, "") || name.startsWith("..") || isAbsolute(name)) {
     throw new Error(
       `fast.config.ts publicDir must name a folder inside the app, not "${configured}".`,
     );
@@ -161,6 +167,7 @@ function publicFile(url: string, real: string, stat: Stats): PublicFile {
     url,
     path: real,
     size: stat.size,
+    mtime: stat.mtime,
     etag: publicEtag(stat.size, stat.mtimeMs),
     type: Bun.file(real).type,
   };
@@ -199,20 +206,26 @@ export function listPublicFiles(root: string): PublicFile[] {
   return files.sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
 }
 
-/** Copies what the folder serves into `dest`, links resolved; returns how many files. */
+/**
+ * Copies what the folder serves into `dest`, links resolved; returns how many
+ * files. Modification times are kept, so an unchanged file keeps its ETag
+ * from one deploy to the next.
+ */
 export function copyPublicDir(source: string, dest: string): number {
   const files = listPublicFiles(source);
   for (const file of files) {
     const target = join(dest, ...file.url.split("/"));
     mkdirSync(join(target, ".."), { recursive: true });
     copyFileSync(file.path, target);
+    utimesSync(target, file.mtime, file.mtime);
   }
   return files.length;
 }
 
 /**
  * The decoded segments of a request path, or null when it must never reach a
- * file: dot segments and hidden names (but a top-level .well-known), encoded slashes, empty segments, bad escapes.
+ * file: dot segments and hidden names (but a top-level .well-known), encoded
+ * slashes, empty segments, bad escapes.
  */
 export function publicSegments(pathname: string): string[] | null {
   if (!pathname.startsWith("/")) return null;
@@ -225,7 +238,7 @@ export function publicSegments(pathname: string): string[] | null {
     } catch {
       return null;
     }
-    if (decoded === "" || decoded.includes("\\") || decoded.includes("\0")) return null;
+    if (Object.is(decoded, "") || decoded.includes("\\") || decoded.includes("\0")) return null;
     segments.push(decoded);
   }
   return visibleSegments(segments) ? segments : null;
@@ -290,6 +303,22 @@ function isReadMethod(method: string): boolean {
   return Object.is(method, "GET") || Object.is(method, "HEAD");
 }
 
+/** Whether `name` is in `dir` spelled exactly so, as on a case-sensitive disk. */
+function hasExactName(dir: string, name: string): boolean {
+  try {
+    return readdirSync(dir).includes(name);
+  } catch {
+    return false;
+  }
+}
+
+function fitsInMemory(size: number, held: number, memory: MemoryLimits | undefined): boolean {
+  if (memory === undefined) return false;
+  // A limit of 0 holds nothing, an empty file included.
+  if (Object.is(memory.file, 0) || Object.is(memory.total, 0)) return false;
+  return size <= memory.file && held + size <= memory.total;
+}
+
 /**
  * Serves `root`. Live (dev) looks each request up on disk, so an added or
  * changed file shows at once; otherwise the folder is listed once, here.
@@ -299,12 +328,23 @@ export function createPublicServer(
   options: { live: boolean; memory?: MemoryLimits },
 ): PublicServer {
   const listed = options.live ? [] : listPublicFiles(root);
-  const byUrl = new Map(listed.map((file) => [file.url, file]));
+  // Every other listed file is a Bun route, which answers before the fetch.
+  const unkeyable = new Map(
+    listed
+      .filter((file) => Object.is(publicRouteKey(file.url), null))
+      .map((file) => [file.url, file]),
+  );
 
   function liveFile(segments: string[]): PublicFile | null {
     const realRoot = realOrNull(root);
     if (realRoot === null) return null;
-    const real = realOrNull(join(realRoot, ...segments));
+    // Exact case, so a case-insensitive disk in dev serves what `fast start` serves.
+    let dir = realRoot;
+    for (const segment of segments) {
+      if (!hasExactName(dir, segment)) return null;
+      dir = join(dir, segment);
+    }
+    const real = realOrNull(dir);
     if (real === null || !servable(realRoot, real)) return null;
     const stat = statOrNull(real);
     if (stat === null || !stat.isFile()) return null;
@@ -312,10 +352,11 @@ export function createPublicServer(
   }
 
   function answer(req: Request, pathname: string): Response | null {
+    if (!options.live && Object.is(unkeyable.size, 0)) return null;
     if (!isReadMethod(req.method)) return null;
     const segments = publicSegments(pathname);
     if (segments === null) return null;
-    const file = options.live ? liveFile(segments) : byUrl.get(`/${segments.join("/")}`);
+    const file = options.live ? liveFile(segments) : unkeyable.get(`/${segments.join("/")}`);
     return file === null || file === undefined ? null : fileResponse(req, file);
   }
 
@@ -325,11 +366,8 @@ export function createPublicServer(
     for (const file of listed) {
       const key = publicRouteKey(file.url);
       if (key === null || isReserved(file.url)) continue;
-      const memory = options.memory;
-      const inMemory =
-        memory !== undefined && file.size <= memory.file && held + file.size <= memory.total;
       let body: BodyInit = Bun.file(file.path);
-      if (inMemory) {
+      if (fitsInMemory(file.size, held, options.memory)) {
         try {
           body = readFileSync(file.path);
           held += file.size;
@@ -362,16 +400,17 @@ function toPosix(path: string): string {
 }
 
 function refuseConflicts(setup: PublicSetup, dir: string, files: PublicFile[]): void {
-  if (files.length === 0) return;
+  if (Object.is(files.length, 0)) return;
   const routes = setup.routes().map((route) => ({
     path: route.path,
     file: toPosix(relative(setup.projectPath, resolve(setup.projectPath, route.file))),
   }));
   const clashes = publicConflicts(files, toPosix(relative(setup.projectPath, dir)), routes);
-  if (clashes.length === 0) return;
+  if (Object.is(clashes.length, 0)) return;
   throw new Error(
     `A route and a public file answer the same URL:\n` +
-      `${clashes.map((line) => `    ${line}`).join("\n")}\n\n  Rename or remove one of each pair.`,
+      `${clashes.map((line) => `    ${line}`).join("\n")}\n\n` +
+      `  Rename or remove one of each pair.`,
   );
 }
 
@@ -398,10 +437,16 @@ export function startPublicServer(outDir: string, maxMemoryBytes: unknown): Publ
 }
 
 /**
- * `fast build`'s copy into `outDir`/public. Throws on an invalid publicDir, or
- * a route at a public file's URL; returns how many files were copied.
+ * `fast build`'s copy into `outDir`/public. Throws on an invalid publicDir or
+ * publicMaxMemoryBytes, or a route at a public file's URL; returns how many
+ * files were copied.
  */
-export function buildPublicDir(setup: PublicSetup, outDir: string): number {
+export function buildPublicDir(
+  setup: PublicSetup,
+  outDir: string,
+  maxMemoryBytes: unknown,
+): number {
+  readMemoryLimits(maxMemoryBytes);
   const dir = resolvePublicDir(setup.projectPath, setup.configured, setup.routesDir);
   if (dir === null) return 0;
   refuseConflicts(setup, dir, listPublicFiles(dir));

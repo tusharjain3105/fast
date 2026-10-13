@@ -2740,11 +2740,12 @@ ${prodCssLinks}    <style>
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
         }
 
-        // PRD-106: a public file wins over a pattern route and runs no middleware,
-        // as Bun's router gives it in `fast start`, where this catches only the
-        // names Bun's router cannot key.
-        const publicFile = publicServer?.answer(req, url.pathname) ?? null;
-        if (publicFile !== null) return publicFile;
+        // PRD-106: in `fast start` Bun's router serves public files; this catches
+        // only the names it cannot key. Dev looks below, after its own handlers.
+        if (!isDev) {
+          const publicFile = publicServer?.answer(req, url.pathname) ?? null;
+          if (publicFile !== null) return publicFile;
+        }
 
         // --- API Middleware Hook ---
         // Runs ahead of the middleware chain, as it always ran ahead of
@@ -2819,7 +2820,10 @@ ${prodCssLinks}    <style>
           } catch (e) {
             return routeFailed(url, e);
           }
-          if (answer !== undefined) return withMiddleware(req, answer);
+          // PRD-106: a public file wins over a pattern route, as in `fast start`.
+          if (answer !== undefined) {
+            return publicServer?.answer(req, url.pathname) ?? withMiddleware(req, answer);
+          }
         }
 
         // Serve static production assets built by fast build. Reached only when
@@ -3115,6 +3119,11 @@ export default undefined;
           _routes.length = 0; // Clear existing
           registerRoutes(routes);
         }
+
+        // PRD-106: past the dev module, stylesheet and npm handlers, so none of
+        // their URLs can be shadowed and none pays for a disk lookup.
+        const publicFile = publicServer?.answer(req, url.pathname) ?? null;
+        if (publicFile !== null) return publicFile;
 
         const match = matchRoute(url.pathname);
         const route = match?.route as LoadableRoute | undefined;
@@ -3468,7 +3477,8 @@ export default undefined;
         : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
           ({
             ...serveOptions,
-            // PRD-106: public files first, so an app route at the same key wins (fast build refuses one).
+            // PRD-106: public files first, so an app route at the same key wins
+            // (fast build refuses one).
             routes: { ...publicServer?.routes(isFrameworkPath), ...appRoutes },
             // fast start already sets NODE_ENV=production; said here too so Bun's
             // own dev error pages can never be what a production request sees.
@@ -3747,6 +3757,7 @@ if (root) {
           routes: () => routeTable.routes.map((route) => ({ path: route.path, file: route.file })),
         },
         outDir,
+        fastConfig?.publicMaxMemoryBytes,
       );
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));

@@ -31,9 +31,9 @@ export default {
 | Setting | Meaning |
 |---|---|
 | `publicDir` unset | `public/` at the app root |
-| `publicDir: "static"` | `static/` instead. It must be inside the app and must not hold the routes folder |
+| `publicDir: "static"` | `static/` instead: inside the app, and not holding the routes folder |
 | `publicDir: false` | Off: nothing is served from a folder, and `fast build` copies nothing |
-| `publicMaxMemoryBytes` unset | `fast start` holds each file up to 256 KB in memory, up to 32 MB in all |
+| `publicMaxMemoryBytes` unset | `fast start` holds files up to 256 KB in memory, 32 MB in all |
 | `publicMaxMemoryBytes: n` | Files up to `n` bytes are held in memory; `0` holds none |
 | `publicMaxMemoryBytes: { file, total }` | Both limits. Files past the total stay on disk |
 
@@ -96,6 +96,10 @@ Put the file in `public/` and link to it from the root:
 - `fast dev` reads the folder on every request, so an added or changed file shows at once.
 - `fast build` copies the folder into `.fast/dist/public`; `fast start` serves that
   copy and never reads `public/`. A file added after the build needs a rebuild.
+  The copy keeps each file's modification time, so a file that did not change keeps
+  its `ETag` from one deploy to the next.
+- In dev, Fast's own module, stylesheet and npm URLs are answered first; a public
+  file at one of those paths is not served in dev.
 - `fast start` lists the copy once at startup, with each file's `ETag`, and reads
   the files within `publicMaxMemoryBytes` into memory. Replacing a file in
   `.fast/dist/public` under a running server is not seen; restart it.
@@ -109,13 +113,14 @@ Caveats:
   route instead.
 - A file name containing `:` or `*` cannot be a Bun router key; it is still served,
   but not ahead of a pattern route that matches it.
-- The URL is case-sensitive, like the file system on Linux. Name files the way you link them.
+- The URL is case-sensitive in dev and in `fast start`, even on a case-insensitive disk.
+  Name files the way you link them.
 
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
-| Folder | `public/`, `publicDir` to rename or turn off | `public/`, fixed | `public/`, `publicDir` | `public/` (Vite) |
+| Folder | `public/`, renamable, can be off | `public/` | `public/`, `publicDir` | Vite `public/` |
 | URL | Site root | Site root | Site root | Site root |
 | Route at the same URL | Error in dev and build | Error | | |
 | Caching | `max-age=0, must-revalidate` + `ETag` | `max-age=0` | Adapter or host | Server or host |
