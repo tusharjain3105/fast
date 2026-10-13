@@ -32,7 +32,7 @@ type StaticTemplate = Parameters<typeof _ssrStatic>[0];
 // Task 4: compiled elements outside and inside string mode
 // ---------------------------------------------------------------------------
 
-describe("_ssrElement() — outside string mode", () => {
+describe("_ssrElement() - outside string mode", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -48,7 +48,7 @@ describe("_ssrElement() — outside string mode", () => {
   });
 });
 
-describe("_ssrElement() — string mode", () => {
+describe("_ssrElement() - string mode", () => {
   beforeEach(() => _setSSRStringMode(true));
   afterEach(() => _setSSRStringMode(false));
 

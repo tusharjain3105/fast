@@ -78,7 +78,7 @@ async function expectSameRender(source: string): Promise<Compiled & { html: stri
 // Static markup
 // ---------------------------------------------------------------------------
 
-describe("compileSSRTemplates() — static markup", () => {
+describe("compileSSRTemplates() - static markup", () => {
   it("folds a static tree into one string", async () => {
     const { html, ssrCode } = await expectSameRender(`
       export default function Page() {
@@ -131,6 +131,57 @@ describe("compileSSRTemplates() — static markup", () => {
     expect(html).toContain("Terms &amp; conditions");
   });
 
+  it("keeps a lone space between siblings as one space", async () => {
+    const { html } = await expectSameRender(`
+      export default function Page() {
+        const x = "x";
+        const y = "y";
+        return <p><b>a</b> <i>b</i>{x} {y}</p>;
+      }
+    `);
+    expect(html).toContain("<p><b>a</b> <i>b</i>x y</p>");
+  });
+
+  it("matches JSX whitespace rules for every mix of spaces, tabs and lines", async () => {
+    const texts = [
+      " ",
+      "  ",
+      "\\t",
+      " \\t ",
+      "\\n",
+      "\\n \\n",
+      " \\n ",
+      "  lead",
+      "trail  ",
+      "  both  ",
+      "a\\n  b",
+      "  a\\n  b  ",
+      "\\n  a  \\n",
+      "\\n\\n  a\\n\\n  b\\n\\n",
+      "a\\t\\nb",
+      "\\ta",
+      "a \\u00a0 b",
+      " \\u00a0 ",
+      "\\u00a0\\n",
+    ];
+    const cases = texts
+      .map((text, index) => {
+        const raw = JSON.parse(`"${text}"`) as string;
+        return `<li data-case="${index}"><b>s</b>${raw}<i>e</i></li><li>${raw}</li><li>{v}${raw}{v}</li>`;
+      })
+      .join("\n");
+    await expectSameRender(`
+      export default function Page() {
+        const v = "v";
+        return (
+          <ul>
+${cases}
+          </ul>
+        );
+      }
+    `);
+  });
+
   it("leaves attribute strings with entities, backslashes or line breaks to the runtime", async () => {
     await expectSameRender(
       "export default function Page() {\n" +
@@ -144,7 +195,7 @@ describe("compileSSRTemplates() — static markup", () => {
 // Dynamic attributes and children
 // ---------------------------------------------------------------------------
 
-describe("compileSSRTemplates() — dynamic parts", () => {
+describe("compileSSRTemplates() - dynamic parts", () => {
   it("escapes dynamic attributes and text as the runtime does", async () => {
     const { ssrCode } = await expectSameRender(`
       const items = Array.from({ length: 5 }, (_, i) => ({ id: i, name: \`Item \${i} & <more> "q" 'a'\` }));
@@ -179,6 +230,25 @@ describe("compileSSRTemplates() — dynamic parts", () => {
         );
       }
     `);
+  });
+
+  it("escapes an object child, such as an Error, on both paths", async () => {
+    const { html } = await expectSameRender(`
+      export default function Page() {
+        const error = new Error("<script>alert(1)</script>");
+        const obj = { toString: () => "<img src=x onerror=alert(1)>" };
+        return (
+          <div>
+            <p>{error}</p>
+            {obj}
+            <>{error}</>
+          </div>
+        );
+      }
+    `);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("Error: &lt;script&gt;alert(1)&lt;/script&gt;");
   });
 
   it("renders class, style objects and strings, booleans and odd values like the runtime", async () => {
@@ -277,7 +347,7 @@ describe("compileSSRTemplates() — dynamic parts", () => {
 // Components and control flow
 // ---------------------------------------------------------------------------
 
-describe("compileSSRTemplates() — components and control flow", () => {
+describe("compileSSRTemplates() - components and control flow", () => {
   it("passes compiled elements to components as children", async () => {
     await expectSameRender(`
       function Card(props: { title: string; children?: unknown }) {
@@ -384,7 +454,7 @@ describe("compileSSRTemplates() — components and control flow", () => {
 // Source shape
 // ---------------------------------------------------------------------------
 
-describe("compileSSRTemplates() — emitted code", () => {
+describe("compileSSRTemplates() - emitted code", () => {
   it("keeps every line where it was written", () => {
     const source = [
       "export default function Page(props: { a: string }) {",

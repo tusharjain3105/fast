@@ -22,6 +22,10 @@
 import MagicString from "magic-string";
 import { parseSync } from "oxc-parser";
 
+// The runtime's own escapers, so static markup is escaped exactly as rendered
+// markup is. @fast/compiler ships beside @fast/core, as @fast/cli relies on too.
+import { escapeAttr, escapeHtml } from "../../core/src/dom/escape";
+
 // Local aliases, so the emitted names cannot meet the module's own.
 const ELEMENT_HELPER = "__fastSsrEl";
 const STATIC_HELPER = "__fastSsrStatic";
@@ -73,18 +77,10 @@ interface ElementPlan {
   shape: string;
 }
 
-function escapeText(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
-function escapeAttribute(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
-}
-
 function staticAttribute(name: string, value: string | true): string {
   // data-active is client-only, and className is the class attribute.
   if (name === "data-active") return "";
-  return ` ${name === "className" ? "class" : name}="${escapeAttribute(String(value))}"`;
+  return ` ${name === "className" ? "class" : name}="${escapeAttr(String(value))}"`;
 }
 
 // JSX text as the JSX transform delivers it, for the text this pass accepts:
@@ -95,7 +91,9 @@ function staticAttribute(name: string, value: string | true): string {
 function cookJsxText(raw: string): string | null {
   if (!/^[\x20-\x7e\t\n]*$/.test(raw) || raw.includes("&")) return null;
   const lines = raw.split("\n");
-  let lastNonBlank = -1;
+  // Starts at 0 as in Babel's cleanJSXElementLiteralChild: a text with no
+  // non-blank line, such as one space between siblings, is kept as written.
+  let lastNonBlank = 0;
   for (let i = 0; i < lines.length; i++) {
     if (/[^ \t]/.test(lines[i] as string)) lastNonBlank = i;
   }
@@ -183,7 +181,7 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
       const text = cookJsxText(raw);
       if (text === "") continue;
       if (text !== null) {
-        kids[kids.length - 1] += escapeText(text);
+        kids[kids.length - 1] += escapeHtml(text);
         shapeKids.push(JSON.stringify(text));
         childCount++;
         continue;
@@ -200,7 +198,7 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
       const expr = child.expression;
       if (expr.type === "JSXEmptyExpression") continue;
       if (isStringLiteral(expr)) {
-        kids[kids.length - 1] += escapeText(expr.value as string);
+        kids[kids.length - 1] += escapeHtml(expr.value as string);
         shapeKids.push(JSON.stringify(expr.value));
         childCount++;
         continue;
@@ -274,9 +272,15 @@ export function compileSSRTemplates(filename: string, code: string): string {
 
   // Replaces a stretch of source, keeping its line count so stack traces still
   // point at the line that was written.
+  // Two sibling elements can touch (`</li><li>`), leaving no source between them.
   function overwrite(start: number, end: number, text: string): void {
+    if (start === end) {
+      s.appendLeft(start, text);
+      return;
+    }
     const missing = countNewlines(code.slice(start, end)) - countNewlines(text);
-    s.overwrite(start, end, missing > 0 ? text + "\n".repeat(missing) : text);
+    // update, not overwrite: text another edit attached at the edge survives.
+    s.update(start, end, missing > 0 ? text + "\n".repeat(missing) : text);
   }
 
   function walk(node: AstNode): void {

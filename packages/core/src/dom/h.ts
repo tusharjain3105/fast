@@ -2,6 +2,7 @@ import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { compute } from "../reactivity/compute";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
 import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
+import { escapeAttr, escapeHtml } from "./escape";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -150,57 +151,7 @@ export class SafeHtml {
   }
 }
 
-// One pass over the string, and no copy at all when nothing needs escaping, which
-// is most text. Escapes exactly &, < and >; quotes are left alone in text.
-export function escapeHtml(s: string): string {
-  const length = s.length;
-  let index = 0;
-  for (; index < length; index++) {
-    const code = s.charCodeAt(index);
-    if (code === 38 || code === 60 || code === 62) break;
-  }
-  if (index === length) return s;
-
-  let out = s.slice(0, index);
-  let last = index;
-  for (; index < length; index++) {
-    const code = s.charCodeAt(index);
-    let entity: string;
-    if (code === 38) entity = "&amp;";
-    else if (code === 60) entity = "&lt;";
-    else if (code === 62) entity = "&gt;";
-    else continue;
-    if (index > last) out += s.slice(last, index);
-    out += entity;
-    last = index + 1;
-  }
-  return last < length ? out + s.slice(last) : out;
-}
-
-// Attribute values are always double quoted, so only & and " need escaping.
-export function escapeAttr(s: string): string {
-  const length = s.length;
-  let index = 0;
-  for (; index < length; index++) {
-    const code = s.charCodeAt(index);
-    if (code === 38 || code === 34) break;
-  }
-  if (index === length) return s;
-
-  let out = s.slice(0, index);
-  let last = index;
-  for (; index < length; index++) {
-    const code = s.charCodeAt(index);
-    let entity: string;
-    if (code === 38) entity = "&amp;";
-    else if (code === 34) entity = "&quot;";
-    else continue;
-    if (index > last) out += s.slice(last, index);
-    out += entity;
-    last = index + 1;
-  }
-  return last < length ? out + s.slice(last) : out;
-}
+export { escapeAttr, escapeHtml };
 
 function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
@@ -380,7 +331,9 @@ function ssrChild(child: unknown): string {
     return html;
   }
   _ssrFlag = false;
-  return String(child);
+  // Any other value (an Error, an object with toString) is text. Only SafeHtml,
+  // which a render produced, is markup.
+  return escapeHtml(String(child));
 }
 
 // Children arrive as h()'s own rest array, so it is only copied when a child is
@@ -927,8 +880,8 @@ export function Fragment({ children }: { children?: Child | Child[] }): Document
       .map((c) => {
         if (c == null || c === false) return "";
         if (c instanceof SafeHtml) return c.html;
-        if (typeof c === "string" || typeof c === "number") return escapeHtml(String(c));
-        return String(c); // fallback
+        // Anything that is not rendered markup is text, as in ssrChild.
+        return escapeHtml(String(c));
       })
       .join("");
     return new SafeHtml(html) as unknown as DocumentFragment;

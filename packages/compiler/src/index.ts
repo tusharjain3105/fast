@@ -1243,8 +1243,22 @@ export function transform(
   // construction, so the emitted code is byte-identical when the flag is off.
   if (options.hmr) emitHmrMetadata(program, filename, s);
 
-  const code = options.ssr ? compileSSRTemplates(filename, s.toString()) : s.toString();
-  return { code, hasComputeWraps, hasEventRouting };
+  const transformed = s.toString();
+  return {
+    code: options.ssr ? ssrOrPlain(filename, transformed) : transformed,
+    hasComputeWraps,
+    hasEventRouting,
+  };
+}
+
+// The templates are an optimisation over code that is already correct, so a
+// failure in that pass costs speed, never the page.
+function ssrOrPlain(filename: string, code: string): string {
+  try {
+    return compileSSRTemplates(filename, code);
+  } catch {
+    return code;
+  }
 }
 
 // ---------------------------------------------------------------------------

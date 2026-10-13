@@ -31,17 +31,16 @@ function seen(): FastServerContext {
 // Task 1: one scope per page render
 // ---------------------------------------------------------------------------
 
-describe("renderToString() — request scope", () => {
+describe("renderToString() - request scope", () => {
   beforeEach(countRuns);
   afterEach(() => {
     serverStorage.run = originalRun;
   });
 
-  it("SSR mode — renders a page inside its request scope with one scope in all", async () => {
+  it("SSR mode - renders a page inside its request scope with one scope in all", async () => {
     const request = new Request("http://localhost/items?tab=2", {
       headers: { cookie: "theme=dark", "x-test": "yes" },
     });
-    const styles = new Set<string>();
     let during: FastServerContext | undefined;
     let outer: FastServerContext | undefined;
     const html = await runWithServerUrl(request, "/items", async () => {
@@ -51,13 +50,12 @@ describe("renderToString() — request scope", () => {
           during = seen();
           return h("p", null, "hi");
         },
-        { styles, state: {} },
+        { state: {} },
       );
     });
     expect(html).toContain("<p>hi</p>");
     expect(runs).toBe(1);
     expect(during).toBe(outer);
-    expect(during?.styles).toBe(styles);
     expect(during?.routeUrl).toEqual({ href: "/items?tab=2", pattern: "/items" });
     expect(during?.cookies.get("theme")).toBe("dark");
     expect(during?.headers["x-test"]).toBe("yes");
@@ -67,7 +65,47 @@ describe("renderToString() — request scope", () => {
     expect(during?.locale).toBe("en");
   });
 
-  it("SSR mode — gives a render without styles a fresh set, as before", async () => {
+  it("SSR mode - reuses the scope when given the scope's own styles set", async () => {
+    let during: FastServerContext | undefined;
+    let outer: FastServerContext | undefined;
+    await runWithServerUrl(new Request("http://localhost/"), "/", async () => {
+      outer = seen();
+      return renderToString(
+        () => {
+          during = seen();
+          return h("p", null);
+        },
+        { styles: outer.styles },
+      );
+    });
+    expect(runs).toBe(1);
+    expect(during).toBe(outer);
+  });
+
+  it("SSR mode - opens a scope of its own for a different styles set, leaving the request's alone", async () => {
+    const styles = new Set<string>();
+    let during: FastServerContext | undefined;
+    let outer: FastServerContext | undefined;
+    let outerStylesBefore: Set<string> | undefined;
+    await runWithServerUrl(new Request("http://localhost/"), "/", async () => {
+      outer = seen();
+      outerStylesBefore = outer.styles;
+      return renderToString(
+        () => {
+          during = seen();
+          return h("p", null);
+        },
+        { styles },
+      );
+    });
+    expect(runs).toBe(2);
+    expect(during).not.toBe(outer);
+    expect(during?.styles).toBe(styles);
+    expect(outer?.styles).toBe(outerStylesBefore);
+    expect(during?.routeUrl).toEqual({ href: "/", pattern: "/" });
+  });
+
+  it("SSR mode - gives a render without styles a fresh set, as before", async () => {
     let styles: Set<string> | undefined;
     await runWithServerUrl(new Request("http://localhost/"), "/", () =>
       renderToString(() => {
@@ -79,7 +117,7 @@ describe("renderToString() — request scope", () => {
     expect(styles?.size).toBe(0);
   });
 
-  it("SSR mode — keeps what a middleware scope assigned", async () => {
+  it("SSR mode - keeps what a middleware scope assigned", async () => {
     let session: unknown;
     let routeUrl: unknown;
     await withRequestContext(new Request("http://localhost/me"), async () => {
@@ -96,7 +134,7 @@ describe("renderToString() — request scope", () => {
     expect(routeUrl).toEqual({ href: "/me", pattern: "/me" });
   });
 
-  it("SSR mode — opens a scope of its own when the caller overrides the context", async () => {
+  it("SSR mode - opens a scope of its own when the caller overrides the context", async () => {
     let during: FastServerContext | undefined;
     let outer: FastServerContext | undefined;
     await runWithServerUrl(new Request("http://localhost/"), "/", async () => {
@@ -116,7 +154,7 @@ describe("renderToString() — request scope", () => {
     expect(during?.routeUrl).toEqual({ href: "/", pattern: "/" });
   });
 
-  it("SSR mode — opens a scope of its own outside any request", async () => {
+  it("SSR mode - opens a scope of its own outside any request", async () => {
     let during: FastServerContext | null = null;
     await renderToString(() => {
       during = Fast.server;
@@ -126,7 +164,7 @@ describe("renderToString() — request scope", () => {
     expect(during).not.toBeNull();
   });
 
-  it("SSR mode — keeps concurrent page renders apart", async () => {
+  it("SSR mode - keeps concurrent page renders apart", async () => {
     async function render(path: string, delay: number): Promise<string> {
       return runWithServerUrl(new Request(`http://localhost${path}`), path, () =>
         renderToString(async () => {
