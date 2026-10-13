@@ -170,7 +170,11 @@ export function manifestLoader(
 }
 
 export async function loadExport(load: ModuleLoader, file: string, name: string): Promise<unknown> {
-  const module = await load(file);
+  return readExport(await load(file), file, name);
+}
+
+/** `loadExport` for a module already in hand. */
+export function readExport(module: Record<string, unknown>, file: string, name: string): unknown {
   if (!(name in module)) {
     throw new Error(
       `${file} does not export ${name}. The route table says it does, so the file ` +

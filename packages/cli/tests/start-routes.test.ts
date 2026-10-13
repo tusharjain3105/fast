@@ -1,0 +1,352 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+// PRD-68: `fast start` serves route paths through Bun's router with a plan made
+// at startup. These pin what that must not change.
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const CLI = join(REPO, "packages", "cli", "src", "index.ts");
+
+interface StartedApp {
+  dir: string;
+  origin: string;
+  output: () => string;
+  stop: () => Promise<void>;
+}
+
+/** Writes an app, runs `fast build`, then `fast start` on a free port. */
+async function startApp(name: string, files: Record<string, string>): Promise<StartedApp> {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `fast-${name}-`)));
+  function write(rel: string, body: string): void {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, body);
+  }
+  mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+  }
+  write("package.json", JSON.stringify({ name, type: "module" }));
+  write(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
+  );
+  for (const [rel, body] of Object.entries(files)) write(rel, body);
+
+  const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
+  if (built.exitCode !== 0) {
+    throw new Error(`fast build failed (${built.exitCode}):\n${built.stderr.toString()}`);
+  }
+  const proc = Bun.spawn(["bun", CLI, "start", "--port", "0"], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let out = "";
+  const decoder = new TextDecoder();
+  const reading = (async (): Promise<void> => {
+    for await (const chunk of proc.stdout) out += decoder.decode(chunk);
+  })();
+  const stop = async (): Promise<void> => {
+    proc.kill();
+    await proc.exited;
+    await reading;
+    rmSync(dir, { recursive: true, force: true });
+  };
+  const deadline = Date.now() + 15_000;
+  let found: string | undefined;
+  while (found === undefined && Date.now() < deadline) {
+    found = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+    if (found === undefined) await Bun.sleep(25);
+  }
+  if (found === undefined) {
+    await stop();
+    throw new Error(`fast start did not come up:\n${out}`);
+  }
+  return { dir, origin: found, output: () => out, stop };
+}
+
+const MAIN_APP: Record<string, string> = {
+  "routes/api/value.ts":
+    `import { error } from "@fast/core";\n` +
+    `export function GET({ query }) { return { ok: true, query }; }\n` +
+    `export function POST({ body }) { return { body: body ?? null }; }\n` +
+    `export function DELETE() { throw error(418, "teapot"); }\n` +
+    `export async function PATCH() { throw new Error("patch failed"); }\n`,
+  "routes/items/[id].ts":
+    `export function GET({ params }) {\n` +
+    `  const before = JSON.stringify(params);\n` +
+    `  params.seen = "yes";\n` +
+    `  return { before };\n` +
+    `}\n`,
+  "routes/items/new.ts": `export function GET() { return { fresh: true }; }\n`,
+  "routes/docs/[...slug].ts": `export function GET({ params }) { return { params }; }\n`,
+  "routes/ctx.ts":
+    `export function GET(ctx) {\n` +
+    `  ctx.url.searchParams.set("b", "2");\n` +
+    `  const query = ctx.query;\n` +
+    `  ctx.url = new URL("http://x/elsewhere");\n` +
+    `  return { query, path: ctx.url.pathname, keys: Object.keys(ctx) };\n` +
+    `}\n`,
+  "routes/plain.ts": `export function GET() { return new Response("plain"); }\n`,
+  "routes/page.tsx": `export default function Page() { return <p>a page</p>; }\n`,
+  "routes/dual.tsx":
+    `export const GET = () => ({ dual: "api" });\n` +
+    `export default function Dual() { return <p>dual page</p>; }\n`,
+  "routes/frozen.tsx": `export const renderMode = "static";\nexport default function F() { return <p>frozen</p>; }\n`,
+  "routes/isr.tsx":
+    `export const renderMode = "isr";\n` +
+    `export async function loader({ request }) {\n` +
+    `  return { session: request.cookies?.get?.("session") ?? "none" };\n` +
+    `}\n` +
+    `export default function Isr({ data }) { return <p>{"session-" + data.session}</p>; }\n`,
+  "routes/mw/index.ts": `export function GET() { return { mw: true }; }\n`,
+  "routes/mw/page.tsx": `export default function MwPage() { return <p>covered</p>; }\n`,
+  "routes/mw/_middleware.ts":
+    `export default async function (ctx, next) {\n` +
+    `  const response = await next();\n` +
+    `  response.headers.set("X-Mw", "ran");\n` +
+    `  return response;\n` +
+    `}\n`,
+  "routes/cookie/_middleware.ts":
+    `export default async function (ctx, next) {\n` +
+    `  const response = await next();\n` +
+    `  response.headers.append("Set-Cookie", "seen=1; Path=/");\n` +
+    `  return response;\n` +
+    `}\n`,
+  "routes/cookie/page.tsx":
+    `export const renderMode = "isr";\n` +
+    `export default function CookiePage() { return <p>cookie page</p>; }\n`,
+};
+
+let main: StartedApp;
+let origin: string;
+
+beforeAll(async () => {
+  main = await startApp("start-routes", MAIN_APP);
+  origin = main.origin;
+}, 60_000);
+
+afterAll(async () => {
+  await main?.stop();
+});
+
+// ---------------------------------------------------------------------------
+// Route handlers
+// ---------------------------------------------------------------------------
+
+describe("fast start - route handlers through Bun's router", () => {
+  it("a returned value is JSON with the Content-Type it always had", async () => {
+    const res = await fetch(`${origin}/api/value?a=1`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/json");
+    expect(await res.json()).toEqual({ ok: true, query: { a: "1" } });
+  });
+
+  it("a trailing slash, which Bun's router does not match, answers the same", async () => {
+    const res = await fetch(`${origin}/api/value/`);
+    expect(await res.json()).toEqual({ ok: true, query: {} });
+  });
+
+  it("the context reads as it did when built up front", async () => {
+    const res = await fetch(`${origin}/ctx?a=1`);
+    expect(await res.json()).toEqual({
+      query: { a: "1" },
+      path: "/elsewhere",
+      keys: ["request", "url", "params", "query", "body", "locals"],
+    });
+  });
+
+  it("a returned Response is sent as is", async () => {
+    expect(await (await fetch(`${origin}/plain`)).text()).toBe("plain");
+  });
+
+  it("a POST body is parsed as JSON", async () => {
+    const res = await fetch(`${origin}/api/value`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ n: 1 }),
+    });
+    expect(await res.json()).toEqual({ body: { n: 1 } });
+  });
+
+  it("each request gets its own params", async () => {
+    for (let i = 0; i < 2; i++) {
+      const res = await fetch(`${origin}/items/7`);
+      expect(await res.json()).toEqual({ before: '{"id":"7"}' });
+    }
+  });
+
+  it("a static path wins over the dynamic one next to it", async () => {
+    expect(await (await fetch(`${origin}/items/new`)).json()).toEqual({ fresh: true });
+    expect(await (await fetch(`${origin}/items/8`)).json()).toEqual({ before: '{"id":"8"}' });
+  });
+
+  it("params are decoded, and one that does not decode matches nothing", async () => {
+    expect(await (await fetch(`${origin}/items/a%20b`)).json()).toEqual({
+      before: '{"id":"a b"}',
+    });
+    expect((await fetch(`${origin}/items/%E0%A4%A`)).status).toBe(404);
+  });
+
+  it("a catch-all takes one segment or more", async () => {
+    expect(await (await fetch(`${origin}/docs/a/b`)).json()).toEqual({
+      params: { slug: ["a", "b"] },
+    });
+    expect((await fetch(`${origin}/docs`)).status).toBe(404);
+    expect((await fetch(`${origin}/docs/`)).status).toBe(404);
+  });
+
+  it("an encoded path is not decoded into a route", async () => {
+    const encoded = await fetch(`${origin}/%61pi/value`);
+    expect(encoded.status).toBe(404);
+    const slash = await fetch(`${origin}/mw%2Fpage`);
+    expect(slash.status).toBe(404);
+    expect(slash.headers.get("x-mw")).toBeNull();
+  });
+
+  it("a thrown error(status) answers with that status, anything else with 500", async () => {
+    expect((await fetch(`${origin}/api/value`, { method: "DELETE" })).status).toBe(418);
+    const failed = await fetch(`${origin}/api/value`, { method: "PATCH" });
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: "patch failed" });
+  });
+
+  it("an unanswered method is 405 with Allow, OPTIONS is 204", async () => {
+    const refused = await fetch(`${origin}/api/value`, { method: "PUT" });
+    expect(refused.status).toBe(405);
+    expect(refused.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
+    const options = await fetch(`${origin}/api/value`, { method: "OPTIONS" });
+    expect(options.status).toBe(204);
+    expect(options.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
+  });
+
+  it("a GET with a page at the same path: a fetch gets the handler, a document the page", async () => {
+    const api = await fetch(`${origin}/dual`, { headers: { accept: "application/json" } });
+    expect(await api.json()).toEqual({ dual: "api" });
+    const page = await fetch(`${origin}/dual`, { headers: { "sec-fetch-dest": "document" } });
+    expect(await page.text()).toContain("dual page");
+    const nav = await fetch(`${origin}/dual`, { headers: { "x-fast-nav": "1" } });
+    expect(nav.headers.get("content-type")).not.toBe("application/json");
+  });
+
+  it("middleware still wraps a planned route", async () => {
+    const res = await fetch(`${origin}/mw`);
+    expect(res.headers.get("x-mw")).toBe("ran");
+    expect(await res.json()).toEqual({ mw: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Pages, files and everything else
+// ---------------------------------------------------------------------------
+
+describe("fast start - pages and the fetch fallback", () => {
+  it("renders a page", async () => {
+    const res = await fetch(`${origin}/page`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("<p>a page</p>");
+  });
+
+  it("serves a pre-rendered page with its cache headers", async () => {
+    const res = await fetch(`${origin}/frozen`);
+    expect(res.headers.get("content-type")).toBe("text/html");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    expect(res.headers.get("x-fast-cache")).toBe("HIT");
+    expect(await res.text()).toContain("frozen");
+  });
+
+  it("a pre-rendered page sends the headers the fetch fallback sends", async () => {
+    // The trailing slash misses Bun's router, so the fetch serves the same file.
+    const routed = await fetch(`${origin}/frozen`);
+    const fallback = await fetch(`${origin}/frozen/`);
+    const headers = (res: Response): [string, string][] =>
+      [...res.headers].filter(([name]) => !Object.is(name, "date"));
+    expect(headers(routed)).toEqual(headers(fallback));
+    expect(await routed.text()).toBe(await fallback.text());
+  });
+
+  it("a navigation's data request to a pre-rendered page reaches the route", async () => {
+    const res = await fetch(`${origin}/frozen`, { headers: { "x-fast-loader": "1" } });
+    expect(res.headers.get("content-type")).toContain("application/json");
+  });
+
+  it("a pre-rendered page still refuses other methods and answers HEAD", async () => {
+    const refused = await fetch(`${origin}/frozen`, { method: "POST" });
+    expect(refused.status).toBe(405);
+    expect(refused.headers.get("allow")).toBe("GET, HEAD");
+    const head = await fetch(`${origin}/frozen`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-type")).toBe("text/html");
+  });
+
+  it("an ISR fill whose loader reads request.cookies is not cached", async () => {
+    const first = await fetch(`${origin}/isr`, { headers: { cookie: "session=secret" } });
+    expect(first.headers.get("x-fast-cache")).toBe("BYPASS");
+    expect(await first.text()).toContain("session-secret");
+    const second = await fetch(`${origin}/isr`);
+    expect(await second.text()).not.toContain("secret");
+  });
+
+  it("a cookie a middleware sets makes a cacheable page private", async () => {
+    const res = await fetch(`${origin}/cookie/page`);
+    expect(res.headers.get("set-cookie")).toContain("seen=1");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("serves the built client entry", async () => {
+    const res = await fetch(`${origin}/.fast/dist/client-entry.js`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/javascript");
+  });
+
+  it("an unknown path is 404", async () => {
+    const res = await fetch(`${origin}/nope`);
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe("Not Found");
+  });
+
+  it("writes no log line per page render unless asked to", async () => {
+    expect((await fetch(`${origin}/page`)).status).toBe(200);
+    await Bun.sleep(50);
+    expect(main.output()).not.toContain("[200] GET /page");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A root catch-all next to the framework's own paths
+// ---------------------------------------------------------------------------
+
+describe("fast start - a root catch-all route", () => {
+  let catchAll: StartedApp;
+
+  beforeAll(async () => {
+    catchAll = await startApp("start-catch-all", {
+      "routes/[...all].ts":
+        `export function GET({ params }) { return { caught: params.all }; }\n` +
+        `export function POST() { return { caught: "post" }; }\n`,
+      "server/hello.server.ts":
+        `import { rpc } from "@fast/core/server";\n` +
+        `export const hello = rpc(async () => "hi");\n`,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await catchAll?.stop();
+  });
+
+  it("answers any path", async () => {
+    const res = await fetch(`${catchAll.origin}/a/b`);
+    expect(await res.json()).toEqual({ caught: ["a", "b"] });
+  });
+
+  it("does not take the rpc endpoint or Studio's prefix", async () => {
+    const rpc = await fetch(`${catchAll.origin}/__fast/rpc`, { method: "POST", body: "{}" });
+    expect(await rpc.text()).not.toContain("caught");
+    const studio = await fetch(`${catchAll.origin}/__studio`);
+    expect(studio.status).toBe(404);
+    expect(await studio.text()).not.toContain("caught");
+  });
+});

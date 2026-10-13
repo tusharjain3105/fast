@@ -22,8 +22,11 @@
 //   "ssr":    call renderToString on every request; never cache.
 // ---------------------------------------------------------------------------
 
-// Core imports are handled dynamically in renderForMode to avoid relative path issues
-// when the CLI is executed via node_modules symlinks.
+// Imported statically: an import() per render costs a resolve and a promise on
+// every request. The CLI's other core imports already use the same relative path.
+import { _handleISRPage } from "../../core/src/ssr/isr";
+import { renderPPRHoles, renderPPRShell } from "../../core/src/ssr/ppr";
+import { renderToString } from "../../core/src/ssr/render";
 
 export type DevRenderMode = "static" | "ppr" | "isr" | "ssr";
 
@@ -112,7 +115,6 @@ export async function renderForMode(
   options: RenderModeOptions,
 ): Promise<RenderResult> {
   const { caches, cacheKey, styles, hydrationState, load, onRequestRead, track } = options;
-  const { renderToString } = await import("../../core/src/ssr/render");
 
   async function runLoad(request?: Request): Promise<PageLoad> {
     if (load === undefined) return { kind: "data", data: undefined };
@@ -160,7 +162,6 @@ export async function renderForMode(
   }
 
   if (mode === "ppr") {
-    const { renderPPRHoles, renderPPRShell } = await import("../../core/src/ssr/ppr");
     let entry = caches.shells.get(cacheKey);
     let status: "MISS" | "HIT" | "BYPASS" = entry === undefined ? "MISS" : "HIT";
     if (entry === undefined) {
@@ -201,7 +202,6 @@ export async function renderForMode(
   }
 
   if (mode === "isr") {
-    const { _handleISRPage } = await import("../../core/src/ssr/isr");
     let answer: Response | undefined;
     const result = await _handleISRPage(cacheKey, options.revalidate ?? 60, async (phase) => {
       const filled = await fill(renderPage);

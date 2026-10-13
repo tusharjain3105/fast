@@ -221,6 +221,32 @@ describe("trackRequestReads() — follow-ups", () => {
     ]);
   });
 
+  it("records a request property outside the safe list, such as Bun's cookies or params", () => {
+    // A request routed by Bun.serve `routes` carries a cookie map and the route params.
+    const req = request();
+    Object.defineProperty(req, "cookies", { value: new Map([["sid", "abc"]]) });
+    Object.defineProperty(req, "params", { value: { id: "1" } });
+    const tracked = trackRequestReads(req, undefined);
+    const cookies = (tracked.request as unknown as { cookies: Map<string, string> }).cookies;
+    expect(cookies.get("sid")).toBe("abc");
+    void (tracked.request as unknown as { params: unknown }).params;
+    expect(tracked.reads()).toEqual(["cookies", "params"]);
+  });
+
+  it("records nothing for the request's fetch settings", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    const r = tracked.request;
+    void [r.url, r.method, r.signal, r.bodyUsed, r.cache, r.credentials, r.mode, r.redirect];
+    void [r.destination, r.integrity, r.keepalive, r.referrerPolicy];
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("records reading the referrer", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    void tracked.request.referrer;
+    expect(tracked.reads()).toEqual(["referrer"]);
+  });
+
   it("records reading request.body", () => {
     const tracked = trackRequestReads(request(), undefined);
     void tracked.request.body;
