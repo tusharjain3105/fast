@@ -7,7 +7,7 @@
       "Step 2: Implement the dev and start serving and the build copy",
       "Step 3: Run the CLI tests and bun run check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,7 +17,7 @@
       "Step 2: Implement them",
       "Step 3: Run the tests"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -27,7 +27,7 @@
       "Step 2: Serve listed files as Bun file responses at fast start",
       "Step 3: Record the number in solution-note.md"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -37,6 +37,6 @@
       "Step 2: Write the docs page in the five-section format",
       "Step 3: Run verify:scaffold and the e2e configs"
     ],
-    "passes": false
+    "passes": true
   }
 ]
