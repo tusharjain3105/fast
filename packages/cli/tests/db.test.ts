@@ -474,7 +474,7 @@ function runCli(args: string[]): { exitCode: number; stdout: string } {
   return { exitCode: proc.exitCode, stdout: proc.stdout.toString() };
 }
 
-describe("db:studio — removed", () => {
+describe("db:studio: removed", () => {
   it("db:studio is an unknown command", () => {
     const result = runCli(["db:studio"]);
     expect(result.exitCode).toBe(1);

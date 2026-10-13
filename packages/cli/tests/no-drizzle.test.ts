@@ -32,7 +32,7 @@ function scannedFiles(): string[] {
   return [...files].sort();
 }
 
-describe("repo — no Drizzle", () => {
+describe("repo: no Drizzle", () => {
   it("packages/db is gone", () => {
     expect(existsSync(join(REPO_ROOT, "packages", "db"))).toBe(false);
   });

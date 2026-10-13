@@ -126,7 +126,8 @@ export interface CreateAuthConfig {
   telemetry?: boolean;
   /**
    * Where Better Auth stores users and sessions: a bun:sqlite Database or the
-   * handle `createDb` returns. Its tables are created on first use.
+   * handle `createDb` returns. Its tables are created on first use. Omitted,
+   * Better Auth uses its in-memory store, which is lost on restart.
    */
   db?: AuthDatabase;
 }

@@ -46,15 +46,36 @@ export function buildAdditionalFields(
   return fields;
 }
 
+// The last migration started on each database. Two runs that overlap on one
+// database both see a table as missing and the second CREATE fails, so each
+// run waits for the one before it.
+const lastMigration = new WeakMap<object, Promise<void>>();
+
 /** Creates or extends the tables the given Better Auth options need. */
-export async function runAuthMigrations(options: BetterAuthOptions): Promise<void> {
-  const { runMigrations } = await getMigrations(options);
-  await runMigrations();
+export function runAuthMigrations(options: BetterAuthOptions): Promise<void> {
+  const key = options.database ?? options;
+  const previous = lastMigration.get(key) ?? Promise.resolve();
+  const run = previous
+    .catch(() => {})
+    .then(async () => {
+      const { runMigrations } = await getMigrations(options);
+      await runMigrations();
+    });
+  lastMigration.set(key, run);
+  return run;
 }
 
 /**
  * Creates the auth tables if they do not already exist, and adds columns for
  * custom user fields (PRD-23) that a previous run did not know about.
+ *
+ * A field added to a table that already has rows must be nullable: SQLite
+ * cannot add a NOT NULL column without a default, and `ColumnBuilder` has no
+ * default. Such a migration fails and names the column.
+ *
+ * Only the base tables and custom fields are known here, not the Better Auth
+ * plugins behind Fast's providers. Those add no tables today; a mounted
+ * `createAuth()` plugin migrates with its full options either way.
  *
  * Idempotent: safe to call on every app start.
  */

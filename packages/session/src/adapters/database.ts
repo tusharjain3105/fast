@@ -36,7 +36,9 @@ function ensureTable(client: Database): void {
 
 function resolveClient(db: SessionDatabase | undefined): Database {
   if (db instanceof Database) return db;
-  if (db && "_db" in db && db._db instanceof Database) return db._db;
+  if (typeof db === "object" && db !== null && "_db" in db && db._db instanceof Database) {
+    return db._db;
+  }
   throw new Error(
     "database adapter requires a bun:sqlite Database or the handle from createDb. " +
       "Pass { db: new Database(path) } or { db: createDb({ url }) } to createSession().",

@@ -264,13 +264,29 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   };
   const guards = createGuards(pages);
 
+  // One migration per instance, however many apps mount the plugin.
+  let _ready: Promise<void> | null = null;
+
+  function ready(): Promise<void> {
+    _ready ??= startMigration();
+    return _ready;
+  }
+
+  function startMigration(): Promise<void> {
+    if (!resolvedConfig.db) return Promise.resolve();
+    const migration = runAuthMigrations(getOptions());
+    // Logged once at startup; each auth request that awaits it still fails with a 500.
+    migration.catch((cause: unknown) => {
+      console.error("@fast/auth: auth table migration failed", cause);
+    });
+    return migration;
+  }
+
   // Elysia plugin: starts the migration, then forwards all /auth/* requests to Better Auth.
   function plugin(app: Elysia): Elysia {
     // Better Auth's migrator is async, so mounting starts it and every auth
     // request waits for it: the tables exist before the first one is answered.
-    const ready = resolvedConfig.db ? runAuthMigrations(getOptions()) : Promise.resolve();
-    // A failed migration surfaces on the requests that await it, not as an unhandled rejection.
-    ready.catch(() => {});
+    const migrated = ready();
     const ba = getBetterAuth();
     // Disable Elysia's body parsing for auth routes so Better Auth receives
     // the original request with an unread body stream.
@@ -288,7 +304,7 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
       // before Better Auth reads it.
       async ({ request }: { request: Request }) => {
         const forwarded = request.clone();
-        await ready;
+        await migrated;
         return ba.handler(forwarded);
       },
       // oxlint-disable-next-line typescript/no-explicit-any -- Elysia v1.4 omits `type` from LocalHook types but runtime still handles it

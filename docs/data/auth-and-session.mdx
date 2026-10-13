@@ -41,7 +41,7 @@ interface CreateAuthConfig {
   pages?: { login?: string; dashboard?: string };   // defaults /login and /dashboard
   user?: UserModelConfig;                            // extra fields on the user model
   telemetry?: boolean;                               // off unless explicitly true
-  db?: Database | DbInstance;                        // bun:sqlite or createDb's handle
+  db?: Database | DbInstance;                        // bun:sqlite or createDb's handle; omitted: in-memory, lost on restart
 }
 
 function migrateAuth(db: Database | DbInstance, customFields?: Record<string, ColumnDef>): Promise<void>;
@@ -105,7 +105,11 @@ export const auth = createAuth({
 });
 ```
 
-Storage is Better Auth's built-in `bun:sqlite` support, and so is the schema. The `user`, `session`, `account` and `verification` tables, plus a column per custom user field, are created by Better Auth's own migrator when the plugin mounts, and the first auth request waits for it. `migrateAuth(db)` runs the same migration by hand, for a script or a test.
+Storage is Better Auth's built-in `bun:sqlite` support, and so is the schema. The `user`, `session`, `account` and `verification` tables, plus a column per custom user field, are created by Better Auth's own migrator when the plugin mounts, and the first auth request waits for it. `migrateAuth(db)` runs the same migration by hand, for a script or a test. It knows the base tables and custom fields, not provider plugins, which add no tables today.
+
+Without `db`, Better Auth keeps users and sessions in its in-memory store, and they are lost on restart. That suits a quick try-out, not an app.
+
+A custom user field added after the `user` table has rows must be nullable: SQLite cannot add a `NOT NULL` column without a default. That migration fails, `@fast/auth: auth table migration failed` is logged with the cause, and auth requests answer 500 until it is fixed.
 
 Guards protect navigation; handlers protect data:
 

@@ -110,7 +110,7 @@ describe("database adapter — destroy()", () => {
 // ---------------------------------------------------------------------------
 // PRD-108: the adapter takes a bun:sqlite Database or the handle from createDb
 // ---------------------------------------------------------------------------
-describe("database adapter — accepted db handles", () => {
+describe("database adapter: accepted db handles", () => {
   async function roundTrip(db: Database | ReturnType<typeof createDb>): Promise<unknown> {
     const store = createSession({ adapter: "database", secret: SECRET, db });
     const response = new Response("ok");
@@ -122,14 +122,14 @@ describe("database adapter — accepted db handles", () => {
     return data?.userId;
   }
 
-  it("a bun:sqlite Database — stores the session in fast_sessions", async () => {
+  it("a bun:sqlite Database, stores the session in fast_sessions", async () => {
     const db = new Database(":memory:");
     expect(await roundTrip(db)).toBe("handle-u1");
     const row = db.query("SELECT COUNT(*) AS n FROM fast_sessions").get() as { n: number };
     expect(row.n).toBe(1);
   });
 
-  it("the createDb handle — stores the session in its database", async () => {
+  it("the createDb handle, stores the session in its database", async () => {
     const handle = createDb({ url: ":memory:" });
     expect(await roundTrip(handle)).toBe("handle-u1");
     const row = handle._db.query("SELECT COUNT(*) AS n FROM fast_sessions").get() as {
@@ -138,16 +138,23 @@ describe("database adapter — accepted db handles", () => {
     expect(row.n).toBe(1);
   });
 
-  it("no db — throws a message naming both accepted handles", () => {
+  it("no db, throws a message naming both accepted handles", () => {
     expect(() => createSession({ adapter: "database", secret: SECRET })).toThrow(
       /bun:sqlite Database or the handle from createDb/,
     );
   });
 
-  it("a value that is neither — throws", () => {
+  it("a value that is neither, throws", () => {
     expect(() =>
       // oxlint-disable-next-line typescript/no-explicit-any -- deliberately wrong handle
       createSession({ adapter: "database", secret: SECRET, db: { $client: {} } as any }),
+    ).toThrow(/bun:sqlite Database or the handle from createDb/);
+  });
+
+  it("a non-object value, such as a connection string, throws the same message", () => {
+    expect(() =>
+      // oxlint-disable-next-line typescript/no-explicit-any -- deliberately wrong handle
+      createSession({ adapter: "database", secret: SECRET, db: "app.db" as any }),
     ).toThrow(/bun:sqlite Database or the handle from createDb/);
   });
 });

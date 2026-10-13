@@ -111,8 +111,8 @@ An exemption that is honest about what it is:
 ```json
 "fast": {
   "bundleAudit": {
-    "allow": ["drizzle-orm"],
-    "_why": "KNOWN LEAK, not an exemption on merit. This app's pages call Drizzle directly with no environment guard, so the ORM and its SQL fragments reach the client bundle. Tracked as F24. Remove this block once fixed."
+    "allow": ["@acme/db-client"],
+    "_why": "KNOWN LEAK, not an exemption on merit. This app's pages call its database client directly with no environment guard, so the client and its SQL fragments reach the client bundle. Tracked as F24. Remove this block once fixed."
   }
 }
 ```

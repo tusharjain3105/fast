@@ -35,7 +35,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 | Language | TypeScript + TSX |
 | Linter / Formatter | oxlint / oxfmt |
 | Server | Elysia (preferred), Hono, Express (adapters) |
-| ORM | Drizzle (wrapped via fast/db) |
+| Database | `createDb` on `bun:sqlite` (`@fast/core/server`); no bundled ORM, bring your own |
 | Auth | Better Auth (wrapped via fast/auth) |
 | Bundler | Bun bundler |
 | CSS | Bring your own (framework is CSS-agnostic) |
@@ -65,7 +65,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 │                                                             │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
 │  │   Database   │  │     Auth     │  │  Fast Studio    │  │
-│  │   fast/db   │  │  fast/auth  │  │  (dev dashboard) │  │
+│  │   createDb   │  │  fast/auth  │  │  (dev dashboard) │  │
 │  └──────────────┘  └──────────────┘  └──────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -489,42 +489,39 @@ app.derive(async ({ cookies }) => ({
 ### Setup
 ```ts
 // db/index.ts
-export const db = createDb({
-  adapter: Bun.env.DB_ADAPTER ?? 'sqlite',
-  schema,
-  url: Bun.env.DATABASE_URL ?? 'fast.db'
+import { join } from 'node:path'
+import { column, createDb, table } from '@fast/core/server'
+
+export default createDb({
+  url: join(import.meta.dir, 'app.db'),
+  schema: {
+    users: table('users', {
+      id:    column.integer().primaryKey().autoIncrement(),
+      name:  column.text().notNull(),
+      email: column.text().unique().notNull()
+    })
+  }
 })
 ```
 
-### Schema
-```ts
-// db/schema.ts — Drizzle syntax via fast/db
-import { table, text, integer, timestamp } from 'fast/db'
+`createDb` wraps a `bun:sqlite` `Database` (`db._db`) and keeps the schema beside
+it for the CLI and the Studio database panel. Queries are SQL against `_db`.
 
-export const users = table('users', {
-  id:        integer().primaryKey().autoincrement(),
-  name:      text().notNull(),
-  email:     text().unique().notNull(),
-  createdAt: timestamp().defaultNow()
-})
-```
-
-### Adapters
-| Adapter | Driver | Use case |
-|---|---|---|
-| `sqlite` | Bun native bun:sqlite | Development, edge, small apps |
-| `postgres` | Drizzle + postgres.js | Production |
-| `mysql` | Drizzle + mysql2 | Production |
-| `libsql` | Drizzle + libsql | Turso edge SQLite |
+### Bring your own ORM
+Fast ships no ORM. An app that wants Drizzle, Kysely or Prisma installs it and
+points it at the same database (`drizzle(db._db)`). Postgres and other databases
+use `Bun.sql` or any driver; a first-party Postgres option for `createDb` may
+come later as its own PRD.
 
 ### CLI
 ```bash
-bun fast db:push       # dev — sync schema directly
-bun fast db:migrate    # prod — generate + run migration files
-bun fast db:rollback   # revert last migration
+bun fast db:push       # dev: create missing tables and columns from the schema
+bun fast db:migrate    # apply pending db/migrations/*.sql
+bun fast db:rollback   # revert last migration with its .down.sql
 bun fast db:seed       # run db/seed.ts
-bun fast db:studio     # open Drizzle Studio
 ```
+
+The Studio database panel (`/__studio`) is the database UI.
 
 ---
 
@@ -688,7 +685,7 @@ bun fast dev
 | **Component Inspector** | Component tree, props, signal subscriptions, re-render count, PPR boundaries |
 | **Form Inspector** | Active form() instances, live field state, validation rules, submit history |
 | **Session & Auth Inspector** | Active sessions, force expire, auth event log |
-| **Database Viewer** | Drizzle Studio embed, migration history, query runner, seed runner, ER diagram |
+| **Database Viewer** | Table browser and row editor, migration history, query runner, seed runner, ER diagram |
 | **Server Logs** | Structured request log, SSR errors, hydration mismatch warnings |
 | **Build Analyzer** | Bundle sizes, static/dynamic distribution, PPR boundary visualization |
 
@@ -763,7 +760,7 @@ bun fast dev
 - SSR pipeline + selective hydration
 - All four rendering modes (static, isr, ppr, ssr)
 - API routes + dual-response GET
-- Database integration (SQLite, Postgres)
+- Database integration (SQLite via `createDb`; other databases through your own driver or ORM)
 - Database CLI
 - Session management
 - Server state (`Fast.server`, cookies, headers)
