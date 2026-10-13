@@ -31,6 +31,15 @@ const BODY_READS = new Set<PropertyKey>([
 // `routeUrl`, `url` and `request` are answered from the fill's own request.
 const SAFE_CONTEXT_KEYS = new Set<PropertyKey>(["styles"]);
 
+// Answered by a tracked context only, so a render can tell a fill from a plain request.
+const TRACKED_FILL = Symbol("fast.trackedFill");
+
+/** True for the context of a cache fill that records request reads. */
+export function isTrackedFill(context: unknown): boolean {
+  if (typeof context !== "object" || context === null) return false;
+  return Object.is((context as Record<symbol, unknown>)[TRACKED_FILL], true);
+}
+
 /**
  * Wraps `request` (the fill's request: for a static page, one without its query)
  * and `context` so every read of per-request data is recorded. A context key
@@ -41,11 +50,12 @@ export function trackRequestReads(
   request: Request,
   context: FastServerContext | undefined,
 ): TrackedRequest {
-  const reads: string[] = [];
+  // Each read once, in first-read order: spreading the headers reads every key twice.
+  const reads = new Set<string>();
   let onLate: ((what: string) => void) | null = null;
 
   function record(what: string): void {
-    if (onLate === null) reads.push(what);
+    if (onLate === null) reads.add(what);
     else onLate(what);
   }
 
@@ -77,6 +87,7 @@ export function trackRequestReads(
       get(target, key) {
         if (key === "headers") return headers;
         if (key === "clone") return () => trackRequest(target.clone());
+        if (key === "body") record("body");
         const value: unknown = Reflect.get(target, key, target);
         if (typeof value !== "function") return value;
         const method = value as (...args: unknown[]) => unknown;
@@ -102,19 +113,33 @@ export function trackRequestReads(
       set: (name, value, options) => real.cookies.set(name, value, options),
       delete: (name) => real.cookies.delete(name),
     };
+    function recordHeader(key: PropertyKey): void {
+      if (typeof key === "string") record(`header "${key.toLowerCase()}"`);
+    }
     const headers = new Proxy(real.headers, {
       get(target, key) {
-        if (typeof key === "string") record(`header "${key.toLowerCase()}"`);
+        recordHeader(key);
         return Reflect.get(target, key);
+      },
+      has(target, key) {
+        recordHeader(key);
+        return Reflect.has(target, key);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        recordHeader(key);
+        return Reflect.getOwnPropertyDescriptor(target, key);
       },
       ownKeys(target) {
         record("headers");
         return Reflect.ownKeys(target);
       },
     });
+    // What the fill put there itself is its own data, not the request's.
+    const written = new Set<PropertyKey>();
     const fillUrl = new URL(request.url);
     return new Proxy(real, {
       get(target, key) {
+        if (key === TRACKED_FILL) return true;
         if (key === "cookies") return cookies;
         if (key === "headers") return headers;
         if (key === "request") return trackedRequest;
@@ -124,14 +149,21 @@ export function trackRequestReads(
           if (routeUrl === undefined) return undefined;
           return { href: fillUrl.pathname + fillUrl.search, pattern: routeUrl.pattern };
         }
-        // Symbols and `then` are the language probing the object, not data being read.
-        if (typeof key !== "symbol" && key !== "then" && !SAFE_CONTEXT_KEYS.has(key)) {
-          record(key);
-        }
+        // Symbols (util.inspect.custom among them) and `then` are the language
+        // probing the object, not data being read.
+        const counts =
+          typeof key !== "symbol" &&
+          key !== "then" &&
+          !SAFE_CONTEXT_KEYS.has(key) &&
+          !written.has(key);
+        if (counts) record(key);
         return Reflect.get(target, key);
       },
       set(target, key, value) {
-        return Reflect.set(target, key, value);
+        // A refused write (a read-only key) leaves the request's value in place.
+        const done = Reflect.set(target, key, value);
+        if (done) written.add(key);
+        return done;
       },
     });
   }
@@ -139,7 +171,7 @@ export function trackRequestReads(
   return {
     request: trackedRequest,
     context: context === undefined ? undefined : trackContext(context),
-    reads: () => reads,
+    reads: () => [...reads],
     seal(onLateRead) {
       onLate = onLateRead;
     },

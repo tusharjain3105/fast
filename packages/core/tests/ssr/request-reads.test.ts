@@ -4,7 +4,7 @@ import { h } from "../../src/dom/h";
 import { Fast, type FastServerContext, serverStorage } from "../../src/server/context";
 import { createCookieAPIFromHeader } from "../../src/server/cookie";
 import { renderToString } from "../../src/ssr/render";
-import { trackRequestReads } from "../../src/ssr/request-reads";
+import { isTrackedFill, trackRequestReads } from "../../src/ssr/request-reads";
 
 function request(): Request {
   return new Request("http://x/page?q=1", {
@@ -200,5 +200,101 @@ describe("trackRequestReads() — seal", () => {
     tracked.request.headers.get("cookie");
     expect(late).toEqual(['header "cookie"']);
     expect(tracked.reads()).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Follow-ups: more ways to read, and what is not a read
+// ---------------------------------------------------------------------------
+describe("trackRequestReads() — follow-ups", () => {
+  it("records `in`, Object.hasOwn and getOwnPropertyDescriptor on the headers record", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const headers = (tracked.context as FastServerContext).headers;
+    expect("cookie" in headers).toBe(true);
+    expect(Object.hasOwn(headers, "authorization")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(headers, "accept-language")?.value).toBe("en");
+    expect(tracked.reads()).toEqual([
+      'header "cookie"',
+      'header "authorization"',
+      'header "accept-language"',
+    ]);
+  });
+
+  it("records reading request.body", () => {
+    const tracked = trackRequestReads(request(), undefined);
+    void tracked.request.body;
+    expect(tracked.reads()).toEqual(["body"]);
+  });
+
+  it("a key the fill wrote itself is not a read when read back", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const ctx = tracked.context as FastServerContext & { scratch?: number };
+    ctx.scratch = 1;
+    ctx.locale = "de";
+    expect(ctx.scratch).toBe(1);
+    expect(ctx.locale).toBe("de");
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("a write that did not take still counts the key as a read", () => {
+    const req = request();
+    const real = context(req);
+    Object.defineProperty(real, "tenant", { value: "acme", writable: false, enumerable: true });
+    const tracked = trackRequestReads(req, real);
+    const ctx = tracked.context as FastServerContext & { tenant: string };
+    expect(Reflect.set(ctx, "tenant", "other")).toBe(false);
+    expect(ctx.tenant).toBe("acme");
+    expect(tracked.reads()).toEqual(["tenant"]);
+  });
+
+  it("lists each read once, in the order it first happened", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const ctx = tracked.context as FastServerContext;
+    const copy = { ...ctx.headers };
+    void ctx.headers.cookie;
+    tracked.request.headers.get("cookie");
+    expect(copy.cookie).toBe("sid=abc");
+    // Headers iterate in name order, so the spread reads them in that order.
+    expect(tracked.reads()).toEqual([
+      "headers",
+      'header "accept-language"',
+      'header "authorization"',
+      'header "cookie"',
+    ]);
+  });
+
+  it("inspecting the context, as console.log does, is not a read", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    const shown = Bun.inspect(tracked.context);
+    expect(shown).toContain("locale");
+    expect(tracked.reads()).toEqual([]);
+  });
+
+  it("marks its context as a tracked fill, and nothing else", () => {
+    const req = request();
+    const tracked = trackRequestReads(req, context(req));
+    expect(isTrackedFill(tracked.context)).toBe(true);
+    expect(isTrackedFill(context(req))).toBe(false);
+    expect(isTrackedFill(undefined)).toBe(false);
+    expect(tracked.reads()).toEqual([]);
+  });
+});
+
+describe("renderToString() — untracked scopes", () => {
+  it("copies the scope's session, user and locale as plain data properties", async () => {
+    const req = request();
+    let seen: PropertyDescriptor | undefined;
+    await serverStorage.run(context(req), () =>
+      renderToString(() => {
+        seen = Object.getOwnPropertyDescriptor(Fast.server, "session");
+        return h("p", null, "x") as Node;
+      }),
+    );
+    expect(seen?.value).toEqual({ id: "s1" });
+    expect(seen?.get).toBeUndefined();
   });
 });
