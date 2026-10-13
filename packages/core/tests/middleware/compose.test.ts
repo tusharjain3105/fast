@@ -181,4 +181,26 @@ describe("compose() — synchronous throws", () => {
     expect(result).toBeInstanceOf(Promise);
     await expect(result).rejects.toThrow("first");
   });
+
+  it("a sync throw after next() — the unawaited downstream rejection is not left unhandled", async () => {
+    const unhandled: unknown[] = [];
+    const listener = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", listener);
+    try {
+      const below: Middleware = async () => {
+        throw new Error("below");
+      };
+      const above: Middleware = (_ctx, next) => {
+        void next();
+        throw new Error("above");
+      };
+      await expect(run(compose(above, below))).rejects.toThrow("above");
+      await Bun.sleep(10);
+    } finally {
+      process.off("unhandledRejection", listener);
+    }
+    expect(unhandled).toEqual([]);
+  });
 });

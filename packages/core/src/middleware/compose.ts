@@ -55,6 +55,8 @@ export function compose(...middlewares: Middleware[]): Middleware {
       try {
         returned = middleware(ctx, inner);
       } catch (error: unknown) {
+        // The middleware called next() and then threw: nothing will ever await what it started.
+        downstream?.catch(() => undefined);
         return Promise.reject(error);
       }
       if (returned instanceof Promise) {

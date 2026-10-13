@@ -386,3 +386,88 @@ describe("cors() — review fixes", () => {
     expect(() => cors({ origin: "*", maxAge: 0 })).not.toThrow();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Re-review fixes: alternation, custom schemes, escaped $, and origin spellings
+// ---------------------------------------------------------------------------
+
+async function allowOf(middleware: Middleware, origin: string): Promise<string | null> {
+  const { response } = await run(middleware, contextFor(undefined, {}, origin));
+  return response.headers.get("access-control-allow-origin");
+}
+
+describe("cors() — re-review fixes", () => {
+  it("a top-level | — refused, suggesting ^(?:...)$", () => {
+    expect(() => cors({ origin: /^https:\/\/a\.test|evil$/ })).toThrow(
+      "/^(?:^https:\\/\\/a\\.test|evil$)$/",
+    );
+    expect(() => cors({ origin: [/^http:\/\/a\.test$|^http:\/\/b\.test$/] })).toThrow(/\|/);
+  });
+
+  it("a | inside a group or a class — allowed", async () => {
+    const grouped = cors({ origin: /^https:\/\/(?:a|b)\.test$/ });
+    expect(await allowOf(grouped, "https://b.test")).toBe("https://b.test");
+    expect(() => cors({ origin: /^(https:\/\/a\.test|https:\/\/b\.test)$/ })).not.toThrow();
+    expect(() => cors({ origin: /^https:\/\/[a|b]\.test$/ })).not.toThrow();
+    expect(() => cors({ origin: /^https:\/\/a\|b\.test$/ })).not.toThrow();
+  });
+
+  it("an escaped $ at the end — not an anchor", () => {
+    expect(() => cors({ origin: /x\.com\$/ })).toThrow(/does not end with \$/);
+    expect(() => cors({ origin: /x\\$/ })).not.toThrow();
+  });
+
+  it("custom schemes — accepted as written, and matched", async () => {
+    for (const origin of [
+      "chrome-extension://abcdefghijklmnop",
+      "capacitor://localhost",
+      "tauri://localhost",
+      "app://",
+    ]) {
+      const middleware = cors({ origin });
+      expect(await allowOf(middleware, origin)).toBe(origin);
+    }
+  });
+
+  it("a string with no scheme — still refused", () => {
+    expect(() => cors({ origin: "localhost:3000" })).toThrow(/origin/);
+  });
+
+  it("a port — kept and matched exactly", async () => {
+    const middleware = cors({ origin: "http://localhost:5173" });
+    expect(await allowOf(middleware, "http://localhost:5173")).toBe("http://localhost:5173");
+    expect(await allowOf(middleware, "http://localhost:5174")).toBeNull();
+  });
+
+  it("a default port — refused, with the spelling a browser sends", () => {
+    expect(() => cors({ origin: "https://app.test:443" })).toThrow('Use "https://app.test"');
+    expect(() => cors({ origin: "http://app.test:80" })).toThrow('Use "http://app.test"');
+  });
+
+  it("IPv6 — accepted in brackets, and matched", async () => {
+    const middleware = cors({ origin: "http://[::1]:3000" });
+    expect(await allowOf(middleware, "http://[::1]:3000")).toBe("http://[::1]:3000");
+  });
+
+  it("punycode — accepted; the Unicode spelling is refused with the punycode hint", () => {
+    expect(() => cors({ origin: "https://xn--bcher-kva.example" })).not.toThrow();
+    expect(() => cors({ origin: "https://bücher.example" })).toThrow(
+      'Use "https://xn--bcher-kva.example"',
+    );
+  });
+
+  it("the i flag — kept", async () => {
+    const middleware = cors({ origin: /^HTTPS:\/\/APP\.TEST$/i });
+    expect(await allowOf(middleware, "https://app.test")).toBe("https://app.test");
+  });
+
+  it("a route that exposes * — left as *", async () => {
+    const middleware = cors({ origin: "http://app.test", exposeHeaders: ["x-total"] });
+    const { response } = await run(
+      middleware,
+      contextFor(),
+      () => new Response("ok", { headers: { "access-control-expose-headers": "*" } }),
+    );
+    expect(response.headers.get("access-control-expose-headers")).toBe("*");
+  });
+});

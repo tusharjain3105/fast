@@ -51,27 +51,74 @@ function originMatcher(origin: CorsOrigin): (requestOrigin: string) => boolean {
     exact.has(requestOrigin) || patterns.some((pattern) => pattern.test(requestOrigin));
 }
 
+// Any other scheme (chrome-extension:, capacitor:, tauri:) has an opaque origin in the URL
+// parser, so only these two can be checked against how a browser spells them.
+const NORMALIZED_SCHEMES = new Set(["http:", "https:"]);
+const CUSTOM_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+
 function validateString(origin: string): void {
   if (Object.is(origin, "*") || Object.is(origin, "null")) return;
-  let normalized: string | null = null;
+  let url: URL | null = null;
   try {
-    normalized = new URL(origin).origin;
+    url = new URL(origin);
   } catch {
-    normalized = null;
+    url = null;
   }
+  if (url !== null && !NORMALIZED_SCHEMES.has(url.protocol) && CUSTOM_SCHEME.test(origin)) return;
+  const normalized = url !== null && NORMALIZED_SCHEMES.has(url.protocol) ? url.origin : null;
   if (normalized !== null && Object.is(normalized, origin)) return;
   // A browser sends the origin lowercased, with no path or trailing slash, so anything
   // else would never match and the API would look broken rather than closed.
-  const hint = normalized === null || Object.is(normalized, "null") ? "" : ` Use "${normalized}".`;
+  const hint = normalized === null ? "" : ` Use "${normalized}".`;
   throw new Error(
     `cors() was given the origin "${origin}", which is not written as a browser sends one: ` +
       `scheme, host and port only, lowercase, with no path or trailing slash.${hint}`,
   );
 }
 
+/** True when the source ends in a `$` that is an anchor, not an escaped `\$`. */
+function endsAnchored(source: string): boolean {
+  if (!source.endsWith("$")) return false;
+  let backslashes = 0;
+  for (let index = source.length - 2; index >= 0 && Object.is(source[index], "\\"); index -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 0;
+}
+
+/** True when the source has a `|` outside every group and character class. */
+function hasTopLevelAlternation(source: string): boolean {
+  let depth = 0;
+  let inClass = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (Object.is(char, "\\")) {
+      index += 1;
+      continue;
+    }
+    if (inClass) {
+      if (Object.is(char, "]")) inClass = false;
+      continue;
+    }
+    if (Object.is(char, "[")) inClass = true;
+    else if (Object.is(char, "(")) depth += 1;
+    else if (Object.is(char, ")")) depth -= 1;
+    else if (Object.is(char, "|") && Object.is(depth, 0)) return true;
+  }
+  return false;
+}
+
 function validatePattern(pattern: RegExp): void {
+  // /^a\.test$|evil/ anchors only its first branch: the second matches anywhere.
+  if (hasTopLevelAlternation(pattern.source)) {
+    throw new Error(
+      `cors() was given the RegExp ${String(pattern)}, whose | is outside any group, so ` +
+        `each side is anchored on its own and one side can match anywhere. Group it: ` +
+        `/^(?:${pattern.source})$/${pattern.flags}.`,
+    );
+  }
   // Unanchored, /app\.example\.com/ also matches https://app.example.com.evil.test.
-  if (pattern.source.endsWith("$")) return;
+  if (endsAnchored(pattern.source)) return;
   throw new Error(
     `cors() was given the RegExp ${String(pattern)}, which does not end with $, so an ` +
       `origin that merely contains a match passes. Anchor it: /${pattern.source}$/${pattern.flags}.`,

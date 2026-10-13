@@ -48,12 +48,19 @@ Refused at startup, with a message naming the fix:
 - `credentials: true` with `origin: "*"`
 - `"*"` inside a list
 - no `origin`
-- a string that is not written as a browser sends an origin: uppercase, a trailing
-  slash or a path (`"https://App.example.com/"`). The message gives the right spelling.
-  `"*"` and `"null"` are taken as written
-- a RegExp whose source does not end with `$`. `/^https:\/\/app\.example\.com/` would
-  also admit `https://app.example.com.evil.test`; the message gives the anchored form.
-  A suffix pattern such as `/\.example\.com$/` is allowed
+- an `http` or `https` string that is not written as a browser sends an origin:
+  uppercase, a trailing slash, a path or a default port (`"https://App.example.com/"`,
+  `"https://app.example.com:443"`), or a Unicode host where the browser sends punycode.
+  The message gives the right spelling. `"*"`, `"null"` and other schemes
+  (`"chrome-extension://<id>"`, `"capacitor://localhost"`, `"tauri://localhost"`) are
+  taken as written
+- a RegExp whose source does not end with an unescaped `$`.
+  `/^https:\/\/app\.example\.com/` would also admit `https://app.example.com.evil.test`;
+  the message gives the anchored form. A suffix pattern such as `/\.example\.com$/` is
+  allowed; `/example\.com\$/` ends in a literal `$` and is not
+- a RegExp with a `|` outside any group, such as `/^https:\/\/a\.com$|b\.com$/`: each
+  side is anchored on its own, so the second matches `https://evil-b.com`. Group it as
+  `^(?:...)$`, which the message suggests
 - a `maxAge` that is not a whole number of seconds, 0 or more
 
 A RegExp's `g` and `y` flags are dropped: with them, `test()` keeps its position
