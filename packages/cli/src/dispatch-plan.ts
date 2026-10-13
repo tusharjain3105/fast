@@ -58,15 +58,16 @@ export function decideApi(
   if (handlerFile !== undefined) {
     // Only GET is ambiguous: there is no HTML rendering path for the other
     // methods, so they always belong to the handler.
-    if (method !== "GET" || !plan.hasPage) return { kind: "handler", file: handlerFile };
+    if (!Object.is(method, "GET") || !plan.hasPage) return { kind: "handler", file: handlerFile };
     const type = requestType();
-    if (type === "html" || type === "nav") return { kind: "none" };
+    if (Object.is(type, "html") || Object.is(type, "nav")) return { kind: "none" };
     return { kind: "handler", file: handlerFile };
   }
   // GET and HEAD are excluded: a page answers both. OPTIONS is answered from
   // the same list rather than refused.
-  if (method === "GET" || method === "HEAD" || plan.allow.length === 0) return { kind: "none" };
-  return { kind: method === "OPTIONS" ? "options" : "not-allowed", allow: plan.allow };
+  if (Object.is(method, "GET") || Object.is(method, "HEAD") || Object.is(plan.allow.length, 0))
+    return { kind: "none" };
+  return { kind: Object.is(method, "OPTIONS") ? "options" : "not-allowed", allow: plan.allow };
 }
 
 export function isStaticPattern(path: string): boolean {

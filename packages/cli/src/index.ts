@@ -1580,10 +1580,10 @@ ${ERROR_OVERLAY_SCRIPT}`
     function serveClientFile(distPath: string): Response {
       const ext = distPath.split(".").pop();
       const headers: Record<string, string> = {
-        "Content-Type": ASSET_TYPES[ext || ""] || "application/octet-stream",
+        "Content-Type": ASSET_TYPES[ext ?? ""] ?? "application/octet-stream",
       };
       // Content-hashed client code (js/css) is safe to cache forever.
-      if (ext === "js" || ext === "css") {
+      if (Object.is(ext, "js") || Object.is(ext, "css")) {
         headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL;
       }
       return new Response(Bun.file(distPath), { headers });
@@ -1641,7 +1641,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     }
 
     function queryOf(url: URL): Record<string, string> {
-      return url.search === "" ? {} : Object.fromEntries(url.searchParams);
+      return Object.is(url.search, "") ? {} : Object.fromEntries(url.searchParams);
     }
 
     /**
@@ -1718,7 +1718,7 @@ ${ERROR_OVERLAY_SCRIPT}`
         }
         const fn = handler as ApiHandler;
         const query = queryOf(url);
-        if (method !== "GET" && method !== "HEAD") {
+        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
           return callApiWithBody(req, url, params, query, method, handlerFile, fn);
         }
         const ctx = { request: req, url, params, query, body: undefined, locals: {} };
@@ -1766,7 +1766,7 @@ ${ERROR_OVERLAY_SCRIPT}`
       handler: ApiHandler,
       handlerFile: string,
     ): Response | Promise<Response> {
-      if (method !== "GET" && method !== "HEAD") {
+      if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
         return callApiWithBody(req, undefined, {}, {}, method, handlerFile, handler);
       }
       try {
@@ -1803,7 +1803,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     // header says so; falling through would render the page for a DELETE,
     // which is worse than an honest refusal.
     function refuseMethod(method: string, url: URL, allow: string[]): Response {
-      if (method === "OPTIONS") {
+      if (Object.is(method, "OPTIONS")) {
         return new Response(null, {
           status: 204,
           headers: { Allow: allow.join(", ") },
@@ -1999,7 +1999,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 
       // Inject JSX runtime import if Bun transpiler generated jsxDEV_* calls.
       // The transpiler creates a mangled name like jsxDEV_7x81h0kn but doesn't
-      // generate the import in browser target mode — we must add it.
+      // generate the import in browser target mode: we must add it.
       const jsxMatch = result.match(/\b(jsxDEV_[a-z0-9]+)\(/);
       if (jsxMatch && !result.includes("import { jsxDEV")) {
         const fnName = jsxMatch[1];
@@ -2008,7 +2008,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 
       // Likewise inject the Fragment binding when the transpiler emitted a
       // mangled Fragment_* reference (e.g. from <> … </> in compiler-thunked
-      // <Show>/<Match> children) — browser target does not generate its import.
+      // <Show>/<Match> children): browser target does not generate its import.
       const fragMatch = result.match(/\b(Fragment_[a-z0-9]+)\b/);
       if (fragMatch && !result.includes("import { Fragment")) {
         const fragName = fragMatch[1];
@@ -2017,7 +2017,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 
       // Auto-inject compiler-generated symbol imports (compute, registerEvent, etc.)
       {
-        // All symbols the compiler may emit — checked against the transformed output.
+        // All symbols the compiler may emit: checked against the transformed output.
         const AUTO_INJECT_SYMBOLS = [
           "compute",
           "registerEvent",
@@ -2150,7 +2150,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 
           // PRD-33.4: server-driven navigation. A Fast nav request
           // (X-Fast-Nav: 1) to a route that opted in (navigation === "server")
-          // receives a JSON partial — the page rendered WITHOUT its layout,
+          // receives a JSON partial: the page rendered WITHOUT its layout,
           // plus the resolved title and hydration state. The client swaps it
           // into the Outlet, keeping the layout (and its state) mounted.
           //
@@ -2429,7 +2429,7 @@ ${ERROR_OVERLAY_SCRIPT}`
           }
           // --- End Import Map ---
 
-          // Static and ISR pages must not boot the SPA — the client-side Outlet
+          // Static and ISR pages must not boot the SPA: the client-side Outlet
           // re-invokes the component with new Date(), overwriting the
           // cached server HTML and defeating the static/ISR render demo.
           // Serve the pre-built HTML as-is; navigation is via full page loads.
@@ -3195,7 +3195,7 @@ export default undefined;
         if (plan === null || plan.entry === undefined) return direct;
         if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
-          if (file === undefined || (method === "GET" && plan.hasPage)) continue;
+          if (file === undefined || (Object.is(method, "GET") && plan.hasPage)) continue;
           const handler = prodModules.get(file)?.[method];
           if (typeof handler === "function") direct.set(method, [handler as ApiHandler, file]);
         }
@@ -3205,7 +3205,7 @@ export default undefined;
         const direct = directHandlers(plan);
         return (req, server) => {
           // Only the fetch upgrades a socket.
-          if (hasSockets && req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+          if (hasSockets && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
             return fetchApp(req, server);
           }
           const handler = direct.get(req.method);
@@ -3238,7 +3238,7 @@ export default undefined;
         const html = readFileSync(plan.staticHtml);
         const route = routeFor(plan);
         return (req, server) =>
-          (req.method === "GET" || req.method === "HEAD") && !isNavigationFetch(req)
+          (Object.is(req.method, "GET") || Object.is(req.method, "HEAD")) && !isNavigationFetch(req)
             ? prerenderedResponse(html)
             : route(req, server);
       }

@@ -27,12 +27,35 @@ const BODY_READS = new Set<PropertyKey>([
   "blob",
   "bytes",
 ]);
+// Request fields that cannot carry per-user data: the URL the fill was made for,
+// and fetch settings. Anything else (Bun's `cookies` and `params`, the referrer, a
+// field some runtime adds later) counts as a read.
+const SAFE_REQUEST_KEYS = new Set<PropertyKey>([
+  "url",
+  "method",
+  "signal",
+  "bodyUsed",
+  "cache",
+  "credentials",
+  "destination",
+  "duplex",
+  "integrity",
+  "keepalive",
+  "mode",
+  "redirect",
+  "referrerPolicy",
+]);
 // Context keys that cannot carry per-user data: the render's stylesheet set.
 // `routeUrl`, `url` and `request` are answered from the fill's own request.
 const SAFE_CONTEXT_KEYS = new Set<PropertyKey>(["styles"]);
 
 // Answered by a tracked context only, so a render can tell a fill from a plain request.
 const TRACKED_FILL = Symbol("fast.trackedFill");
+
+/** Symbols and `then` are the language probing an object, not data being read. */
+function isDataRead(key: PropertyKey): boolean {
+  return typeof key !== "symbol" && !Object.is(key, "then");
+}
 
 /** True for the context of a cache fill that records request reads. */
 export function isTrackedFill(context: unknown): boolean {
@@ -89,7 +112,10 @@ export function trackRequestReads(
         if (key === "clone") return () => trackRequest(target.clone());
         if (key === "body") record("body");
         const value: unknown = Reflect.get(target, key, target);
-        if (typeof value !== "function") return value;
+        if (typeof value !== "function") {
+          if (isDataRead(key) && !SAFE_REQUEST_KEYS.has(key)) record(String(key));
+          return value;
+        }
         const method = value as (...args: unknown[]) => unknown;
         if (BODY_READS.has(key)) {
           return (...args: unknown[]) => {
