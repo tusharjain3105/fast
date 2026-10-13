@@ -851,7 +851,7 @@ export default function Page() {
         (line) => console.log(kleur.yellow(line)),
         routesName,
       );
-      noteRouteExports(routeIndex.files());
+      noteRouteExports(routeIndex);
     }
     let devGeneration = 0;
 
@@ -3564,7 +3564,7 @@ export default undefined;
                 (line) => console.log(kleur.yellow(line)),
                 routesName,
               );
-              noteRouteExports(routeIndex.files());
+              noteRouteExports(routeIndex);
             }
             try {
               routes = pageRoutesFrom(routeIndex?.entries() ?? []);
@@ -3637,12 +3637,12 @@ export default undefined;
     const scannedRoutes = await scanRoutes(routesDir, routesName);
     const { createRouteIndex } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
-    const routeFiles = createRouteIndex(routesDir, routesName).files();
-    writeRouteMap(projectPath, routeFiles);
+    const routeIndex = createRouteIndex(routesDir, routesName);
+    writeRouteMap(projectPath, routeIndex.files());
     const { createUnknownExportNotifier } = await import("./route-export-warnings");
     createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
       console.warn(kleur.yellow(line)),
-    )(routeFiles);
+    )(routeIndex);
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({ path: entry.path, filePath: entry.filePath, loader: entry.hasLoader }));

@@ -103,6 +103,11 @@ export interface RouteIndex {
   files(): RouteFileInfo[];
   /** Files that are not routes but look like a pre-PRD-74 ws.ts, for the dev hint. */
   legacyFiles(): RouteFileInfo[];
+  /**
+   * Every other file with no route export: a helper, or a route whose exports are all
+   * misspelled (`export function get`), for the near-miss warning.
+   */
+  helperFiles(): RouteFileInfo[];
   /** The merged table; throws the first parse or conflict error. */
   entries(): ScannedRouteEntry[];
   /** Re-reads one changed path: an edit, an addition, a deletion or a directory. */
@@ -268,6 +273,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   // fails the whole table rather than silently dropping its route.
   const broken = new Map<string, RouteTableError>();
   const legacy = new Map<string, RouteFileInfo>();
+  const helpers = new Map<string, RouteFileInfo>();
 
   function readOne(filePath: string): void {
     const name = filePath.slice(filePath.lastIndexOf(sep) + 1);
@@ -309,6 +315,9 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       if (isLegacySocketFile(name, exports)) {
         const routePath = `${routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1))}/ws`;
         legacy.set(filePath, { filePath, routePath, id: routeIdFor(dir, filePath), exports });
+      } else {
+        const id = routeIdFor(dir, filePath);
+        helpers.set(filePath, { filePath, routePath: id, id, exports });
       }
       return;
     }
@@ -390,11 +399,12 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   }
 
   function forget(path: string): void {
-    for (const key of [...byFile.keys(), ...broken.keys(), ...legacy.keys()]) {
+    for (const key of [...byFile.keys(), ...broken.keys(), ...legacy.keys(), ...helpers.keys()]) {
       if (key === path || key.startsWith(`${path}${sep}`)) {
         byFile.delete(key);
         broken.delete(key);
         legacy.delete(key);
+        helpers.delete(key);
       }
     }
   }
@@ -422,6 +432,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   return {
     files: () => [...byFile.values()],
     legacyFiles: () => [...legacy.values()],
+    helperFiles: () => [...helpers.values()],
     entries,
     update,
   };

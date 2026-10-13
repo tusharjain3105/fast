@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -19,23 +19,48 @@ function matchesOf(text: string, pattern: RegExp): string[] {
   return [...text.matchAll(pattern)].map((match) => match[1] ?? "");
 }
 
-// The places that read a route module's exports, by name or from the parsed export list.
+function sourceFiles(dir: string): string[] {
+  return readdirSync(join(REPO, dir), { recursive: true, encoding: "utf8" })
+    .filter((rel) => /\.(ts|tsx)$/.test(rel) && !rel.endsWith(".d.ts"))
+    .map((rel) => join(dir, rel));
+}
+
+// Reads through a variable named for a module that are not route exports.
+const NOT_ROUTE_EXPORTS = new Set([
+  // A build manifest's module records: `{ file, load }`.
+  "file",
+  "load",
+  // The registry the HMR transform adds to every compiled module.
+  "__fastComponents",
+  // String methods, on a variable holding a module path.
+  "length",
+  "slice",
+  "split",
+]);
+
+const MODULE_VARIABLE = "(?:metaModule|mod|module|pageModule|layoutModule|routeModule)";
+
+// Every read of a route module's exports in the CLI and core: by property, by destructuring,
+// or from the export names the scanner parsed.
 function exportsReadByFast(): Set<string> {
-  const moduleReads = /(?<![\w$-])(?:metaModule|mod|module|pageModule)\.([A-Za-z_$][\w$]*)/g;
+  const moduleReads = new RegExp(`(?<![\\w$.-])${MODULE_VARIABLE}\\.([A-Za-z_$][\\w$]*)`, "g");
+  const destructured = new RegExp(
+    `(?:const|let)\\s*\\{([^}]*)\\}\\s*=\\s*(?:await\\s+)?${MODULE_VARIABLE}\\b`,
+    "g",
+  );
   const parsedReads = /names\.(?:has|includes)\("([^"]+)"\)/g;
   const literalReads = /literals\.([A-Za-z_$][\w$]*)/g;
   const read = new Set<string>();
 
-  // `mod.file` and `mod.load` in index.ts are a build manifest's module records, not exports.
-  const manifestFields = new Set(["file", "load"]);
-  for (const name of matchesOf(source("packages/cli/src/index.ts"), moduleReads)) {
-    if (!manifestFields.has(name)) read.add(name);
-  }
-  for (const file of ["packages/cli/src/route-loader.ts", "packages/cli/src/socket-runtime.ts"]) {
-    for (const name of matchesOf(source(file), moduleReads)) read.add(name);
-  }
-  for (const file of ["packages/core/src/router/scanner.ts", "packages/cli/src/route-map.ts"]) {
+  for (const file of [...sourceFiles("packages/cli/src"), ...sourceFiles("packages/core/src")]) {
     const text = source(file);
+    for (const name of matchesOf(text, moduleReads)) read.add(name);
+    for (const names of matchesOf(text, destructured)) {
+      for (const part of names.split(",")) {
+        const name = part.split(/[:=]/)[0]?.replace("...", "").trim() ?? "";
+        if (name !== "") read.add(name);
+      }
+    }
     for (const name of matchesOf(text, parsedReads)) read.add(name);
     for (const name of matchesOf(text, literalReads)) read.add(name);
   }
@@ -43,6 +68,7 @@ function exportsReadByFast(): Set<string> {
     source("packages/core/src/router/scanner.ts"),
   );
   for (const name of matchesOf(methods?.[1] ?? "", /"([A-Z]+)"/g)) read.add(name);
+  for (const name of NOT_ROUTE_EXPORTS) read.delete(name);
   return read;
 }
 

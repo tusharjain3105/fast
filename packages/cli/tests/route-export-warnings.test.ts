@@ -33,7 +33,8 @@ function appWith(files: Record<string, string>): string {
 
 function warningsFor(routesDir: string, seen = new Set<string>()): string[] {
   const lines: string[] = [];
-  noteUnknownExports(createRouteIndex(routesDir, "routes").files(), routesDir, seen, (line) =>
+  const index = createRouteIndex(routesDir, "routes");
+  noteUnknownExports([...index.files(), ...index.helperFiles()], routesDir, seen, (line) =>
     lines.push(line),
   );
   return lines;
@@ -51,10 +52,19 @@ describe("nearMissExport() - the closest name Fast reads", () => {
     expect(nearMissExport("revaldiate")).toBe("revalidate");
     expect(nearMissExport("pprPatchDelays")).toBe("pprPatchDelay");
     expect(nearMissExport("loaders")).toBe("loader");
-    expect(nearMissExport("Title")).toBe("title");
+    expect(nearMissExport("Revalidate")).toBe("revalidate");
     expect(nearMissExport("navigaton")).toBe("navigation");
     expect(nearMissExport("get")).toBe("GET");
-    expect(nearMissExport("Post")).toBe("POST");
+    expect(nearMissExport("post")).toBe("POST");
+    expect(nearMissExport("put")).toBe("PUT");
+    expect(nearMissExport("patch")).toBe("PATCH");
+    expect(nearMissExport("delete")).toBe("DELETE");
+  });
+
+  it("allows at most one edit, whatever the length", () => {
+    expect(nearMissExport("rendrMod")).toBeUndefined();
+    expect(nearMissExport("revaldate")).toBe("revalidate");
+    expect(nearMissExport("revldate")).toBeUndefined();
   });
 
   it("leaves ordinary helper names alone", () => {
@@ -72,6 +82,14 @@ describe("nearMissExport() - the closest name Fast reads", () => {
       "PUSH",
       "config",
       "meta",
+      "validate",
+      "Loader",
+      "Socket",
+      "Title",
+      "Post",
+      "Get",
+      "head",
+      "options",
     ]) {
       expect(nearMissExport(name)).toBeUndefined();
     }
@@ -94,6 +112,27 @@ export default function Blog() { return null; }
       "[routes] routes/blog/index.tsx exports renderMod, which Fast does not read. " +
         "Did you mean renderMode?",
     ]);
+  });
+
+  it("warns for a file whose only exports are misspelled methods", () => {
+    const routes = appWith({
+      "api/x.ts": `export function get() { return 1; }
+`,
+    });
+    expect(warningsFor(routes)).toEqual([
+      "[routes] routes/api/x.ts exports get, which Fast does not read. Did you mean GET?",
+    ]);
+  });
+
+  it("keeps a helper file in helperFiles() until a fix makes it a route", () => {
+    const routes = appWith({ "api/x.ts": "export function get() { return 1; }\n" });
+    const index = createRouteIndex(routes, "routes");
+    const file = join(routes, "api", "x.ts");
+    expect(index.helperFiles().map((info) => info.filePath)).toEqual([file]);
+    writeFileSync(file, "export function GET() { return 1; }\n");
+    index.update(file);
+    expect(index.helperFiles()).toEqual([]);
+    expect(index.files().map((info) => info.filePath)).toEqual([file]);
   });
 
   it("warns once per file and export across rescans", () => {
@@ -135,7 +174,7 @@ export default function A() { return null; }
 export default function A() { return null; }
 `,
     });
-    const files = createRouteIndex(routes, "routes").files();
+    const files = createRouteIndex(routes, "routes");
     const lines: string[] = [];
     const off = createUnknownExportNotifier(
       { routes: { warnUnknownExports: false } },

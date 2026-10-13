@@ -21,14 +21,14 @@ type StaticParams<P> = { [K in keyof ParamsFor<P>]: string };
  * Without it, params are `Record<string, string | string[]>`.
  *
  * `.fast/routes.d.ts` checks every route module against `Route<path>`, so a wrongly typed
- * export fails `tsc` even with no annotation.
+ * export fails `tsc` even with no annotation. The error shows in `.fast/routes.check.ts`.
  *
  * A module-level `query()` export is also read, under any name: the server awaits it before
  * rendering and hands its result to the browser for hydration. It cannot be listed here by
  * name, and the unknown-export warning never flags one.
  *
  * Exports not listed here are the file's own: helpers are fine, and an `_` prefix marks one
- * as private. A name one typo away from a listed export draws a warning in `fast dev` and
+ * as private. A name one edit away from a listed export draws a warning in `fast dev` and
  * `fast build`.
  */
 export interface Route<P extends RoutePath | undefined = undefined> {
@@ -121,6 +121,9 @@ export interface Route<P extends RoutePath | undefined = undefined> {
    *
    * Default: none, the page gets no data
    *
+   * Type the argument with `LoaderArgs<P>`, not the export with `Route<P>["loader"]`: that
+   * annotation hides the return type, so `PageProps<typeof loader>` types `data` as unknown.
+   *
    * @example export async function loader({ params }: LoaderArgs<"/users/[id]">) { return findUser(params.id); }
    */
   loader?(args: LoaderArgs<P>): unknown;
@@ -210,8 +213,15 @@ type HandlerName = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIO
 
 /**
  * What `.fast/routes.check.ts` holds each route module to: `Route<P>`, except that a handler
- * may also take the looser `RouteHandlerContext` the docs and older code use.
+ * may also take the looser `RouteHandlerContext` the docs and older code use. Function
+ * members are properties here, so their parameters are checked strictly, not bivariantly.
  */
-export type _RouteModule<P extends RoutePath | undefined> = Omit<Route<P>, HandlerName> & {
+export type _RouteModule<P extends RoutePath | undefined> = Omit<
+  Route<P>,
+  HandlerName | "loader" | "params"
+> & {
   [M in HandlerName]?: (ctx: Ctx<P> & RouteHandlerContext) => unknown;
+} & {
+  loader?: (args: LoaderArgs<P>) => unknown;
+  params?: () => ReadonlyArray<StaticParams<P>> | Promise<ReadonlyArray<StaticParams<P>>>;
 };

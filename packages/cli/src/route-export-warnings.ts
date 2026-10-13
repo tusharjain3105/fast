@@ -1,12 +1,39 @@
 import { basename, relative, sep } from "node:path";
 
 import { ROUTE_EXPORT_NAMES, ROUTE_EXPORTS } from "../../core/src/router/route-export-list";
-import type { RouteFileInfo } from "../../core/src/router/scanner";
+import type { RouteFileInfo, RouteIndex } from "../../core/src/router/scanner";
 
 // A route file may export its own helpers, so only a name that looks like a mistyped route
 // export warns: `renderMod`, `RenderMode`, `revalidte`. Anything further away is a helper.
 
-const CANDIDATES = ROUTE_EXPORTS.map((entry) => entry.name).filter((name) => name !== "default");
+const METHODS = new Set(
+  ROUTE_EXPORTS.filter((entry) => entry.kind === "handler").map((entry) => entry.name),
+);
+
+// Methods are matched only through LOWERCASE_METHODS: one edit from a short uppercase name
+// is another word, not a typo.
+const CANDIDATES = ROUTE_EXPORTS.map((entry) => entry.name).filter(
+  (name) => name !== "default" && !METHODS.has(name),
+);
+
+// `head` and `options` are ordinary words, so only these lowercase methods warn.
+const LOWERCASE_METHODS = new Map(
+  ["GET", "POST", "PUT", "PATCH", "DELETE"].map((method) => [method.toLowerCase(), method]),
+);
+
+// A case change elsewhere is a component or a type (`Loader`, `Title`), so only these warn.
+const CASE_ONLY = new Map(
+  ["renderMode", "revalidate", "pprPatchDelay", "navigation"].map((name) => [
+    name.toLowerCase(),
+    name,
+  ]),
+);
+
+const ALL_LOWERCASE = new Set(
+  ROUTE_EXPORTS.filter((entry) => entry.name !== "default").map((entry) =>
+    entry.name.toLowerCase(),
+  ),
+);
 
 /** Optimal string alignment distance: an adjacent swap counts as one edit. */
 function editDistance(a: string, b: string): number {
@@ -26,23 +53,14 @@ function editDistance(a: string, b: string): number {
   return rows[a.length][b.length];
 }
 
-// Method names are short and uppercase, so any edit makes an ordinary word: `read` is not `HEAD`.
-function allowedDistance(known: string): number {
-  if (Object.is(known, known.toUpperCase())) return 0;
-  return known.length >= 8 ? 2 : 1;
-}
-
 /** The route export `name` was probably meant to be, or undefined when it reads as a helper. */
 export function nearMissExport(name: string): string | undefined {
   if (ROUTE_EXPORT_NAMES.has(name)) return undefined;
+  const method = LOWERCASE_METHODS.get(name);
+  if (method !== undefined) return method;
   const lower = name.toLowerCase();
-  let best: { name: string; distance: number } | undefined;
-  for (const known of CANDIDATES) {
-    const distance = editDistance(lower, known.toLowerCase());
-    if (distance > allowedDistance(known)) continue;
-    if (best === undefined || distance < best.distance) best = { name: known, distance };
-  }
-  return best?.name;
+  if (ALL_LOWERCASE.has(lower)) return CASE_ONLY.get(lower);
+  return CANDIDATES.find((known) => editDistance(name, known) <= 1);
 }
 
 /** On unless fast.config.ts sets `routes: { warnUnknownExports: false }`. */
@@ -58,10 +76,11 @@ export function createUnknownExportNotifier(
   dir: string,
   label: string,
   log: (line: string) => void,
-): (files: RouteFileInfo[]) => void {
+): (index: Pick<RouteIndex, "files" | "helperFiles">) => void {
   if (!unknownExportWarningsEnabled(config)) return () => {};
   const seen = new Set<string>();
-  return (files) => noteUnknownExports(files, dir, seen, log, label);
+  return (index) =>
+    noteUnknownExports([...index.files(), ...index.helperFiles()], dir, seen, log, label);
 }
 
 /** Logs each near-miss export once per file and name; `seen` carries that across rescans. */

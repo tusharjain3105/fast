@@ -162,6 +162,25 @@ export async function GET({ params }: { params: { id: string } }): Promise<Respo
     expect(result.exitCode).toBe(0);
   }, 60_000);
 
+  it("reports a loader that types its args for another route's params", () => {
+    const result = check({
+      "routes/other/[slug].ts": `export function GET(): null {
+  return null;
+}
+`,
+      "routes/users/[id].ts": `import type { LoaderArgs } from "@fast/core";
+export async function loader({ params }: LoaderArgs<"/other/[slug]">): Promise<string> {
+  return params.slug;
+}
+export default function User(): string {
+  return "";
+}
+`,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("Types of property 'loader' are incompatible");
+  }, 60_000);
+
   it("reports a wrongly typed revalidate or renderMode with no annotation", () => {
     const result = check({
       "routes/a.ts": `export const revalidate = "60";

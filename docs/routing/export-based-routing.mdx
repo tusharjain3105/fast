@@ -81,15 +81,17 @@ export const GET: Route<"/users/[id]">["GET"] = ({ params }) => findUser(params.
 
 `Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do.
 
-Without any annotation, `.fast/routes.d.ts` still checks each route file against `Route<its path>`, so `tsc` and the editor flag `export const revalidate = "60"` or `export const renderMode = "fast"`. The check lives in `.fast/routes.check.ts`, which the declaration file references, because `skipLibCheck` skips a `.d.ts`. A handler may also take the looser `RouteHandlerContext`.
+Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs<"/users/[id]">)`.
 
-`fast dev` and `fast build` warn once when an export is one typo or a case change away from a route export, since Fast would ignore it silently:
+Without any annotation, `.fast/routes.d.ts` still checks each route file against `Route<its path>`, so `tsc` and the editor flag `export const revalidate = "60"` or `export const renderMode = "fast"`. The error is reported in `.fast/routes.check.ts`, on the line for that route, and names the file and the export. The check lives there, in a `.ts` file the declaration file references, because `skipLibCheck` skips a `.d.ts`. A handler may also take the looser `RouteHandlerContext`.
+
+`fast dev` and `fast build` warn once when an export is one edit away from a route export, since Fast would ignore it silently. A case change alone warns only for `renderMode`, `revalidate`, `pprPatchDelay` and `navigation`, and for the lowercase methods `get`, `post`, `put`, `patch` and `delete`; `Loader`, `Title`, `head` and `options` are left alone as ordinary names. A file whose only exports are misspelled methods warns too:
 
 ```
 [routes] routes/blog.tsx exports renderMod, which Fast does not read. Did you mean renderMode?
 ```
 
-Exports starting with `_`, type-only exports, `query()` exports and helper names never warn. `routes: { warnUnknownExports: false }` in `fast.config.ts` turns the warning off.
+Exports starting with `_`, type-only exports and `query()` exports never warn. `routes: { warnUnknownExports: false }` in `fast.config.ts` turns the warning off.
 
 ## Why
 
