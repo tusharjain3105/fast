@@ -486,3 +486,72 @@ export function isConstantHandler(
 
   return checker.isLiteral(returned, inner, 0);
 }
+
+// Names through which a function body can reach its arguments without naming a parameter.
+const ARGUMENT_ESCAPES = new Set(["arguments", "eval"]);
+
+function countIdentifiers(
+  node: AstNode,
+  names: ReadonlySet<string>,
+  counts: Map<string, number>,
+): void {
+  // A JSX tag such as <ctx.Thing /> names the binding as a JSXIdentifier.
+  const isName = Object.is(node.type, "Identifier") || Object.is(node.type, "JSXIdentifier");
+  if (isName && typeof node.name === "string" && names.has(node.name)) {
+    counts.set(node.name, (counts.get(node.name) ?? 0) + 1);
+  }
+  for (const value of Object.values(node)) {
+    if (isNode(value)) countIdentifiers(value, names, counts);
+    for (const child of nodesOf(value)) countIdentifiers(child, names, counts);
+  }
+}
+
+/** The keys an object pattern reads, or null when it could read any key. */
+function patternKeys(pattern: AstNode): Set<string> | null {
+  const keys = new Set<string>();
+  for (const property of nodesOf(pattern.properties)) {
+    if (!Object.is(property.type, "Property") || Object.is(property.computed, true)) return null;
+    const key = identifierName(property.key);
+    if (key === undefined) return null;
+    keys.add(key);
+  }
+  return keys;
+}
+
+/**
+ * The context keys the `exportName` handler of `module` can read, or null when
+ * that is not provable (PRD-68 round 4). A handler is called with the context
+ * as its only argument, so only the first parameter can observe it: absent or
+ * never referenced, it reads nothing; an object pattern with plain keys and no
+ * rest reads those keys. `arguments` or `eval` anywhere, a rest or array
+ * pattern, or a handler that is not a never-reassigned function literal is null.
+ */
+export function contextReads(module: ModuleSource, exportName: string): ReadonlySet<string> | null {
+  const info = readModule(module);
+  if (info === null) return null;
+  const target = info.exports.get(exportName);
+  if (target === undefined || !("local" in target)) return null;
+  const fn = info.functions.get(target.local);
+  if (fn === undefined || info.reassigned.has(target.local)) return null;
+
+  const first = nodesOf(fn.params)[0];
+  const names = new Set(ARGUMENT_ESCAPES);
+  const firstName =
+    first !== undefined && Object.is(first.type, "Identifier") ? identifierName(first) : undefined;
+  // A TypeScript `this` parameter comes first in oxc's params, so the context is the next one.
+  if (Object.is(firstName, "this")) return null;
+  if (firstName !== undefined) names.add(firstName);
+  const counts = new Map<string, number>();
+  countIdentifiers(fn, names, counts);
+  for (const name of ARGUMENT_ESCAPES) {
+    if (counts.has(name)) return null;
+  }
+
+  if (first === undefined) return new Set();
+  // The parameter's own declaration is its one occurrence.
+  if (firstName !== undefined) return Object.is(counts.get(firstName), 1) ? new Set() : null;
+  // A default applies only when the context is missing, which it never is.
+  const pattern =
+    Object.is(first.type, "AssignmentPattern") && isNode(first.left) ? first.left : first;
+  return Object.is(pattern.type, "ObjectPattern") ? patternKeys(pattern) : null;
+}

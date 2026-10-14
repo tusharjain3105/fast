@@ -123,6 +123,14 @@ const MAIN_APP: Record<string, string> = {
     `export function POST({ body }) { return { body: body ?? null }; }\n` +
     `export function DELETE() { throw error(418, "teapot"); }\n` +
     `export async function PATCH() { throw new Error("patch failed"); }\n`,
+  "routes/api/post-only.ts": `export function POST() { return { posted: true }; }\n`,
+  "routes/api/plain.ts":
+    `export function GET({ request, params, body, locals }) {\n` +
+    `  return { url: request.url, params, body: body ?? null, locals };\n` +
+    `}\n` +
+    `export function POST({ body }) { return { body: body ?? null }; }\n` +
+    `export function PUT() { throw new Error("put failed"); }\n` +
+    `export async function PATCH({ body }) { return { later: body }; }\n`,
   "routes/items/[id].ts":
     `export function GET({ params }) {\n` +
     `  const before = JSON.stringify(params);\n` +
@@ -266,10 +274,10 @@ describe("fast start - route handlers through Bun's router", () => {
   it("an unanswered method is 405 with Allow, OPTIONS is 204", async () => {
     const refused = await fetch(`${origin}/api/value`, { method: "PUT" });
     expect(refused.status).toBe(405);
-    expect(refused.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
+    expect(refused.headers.get("allow")).toBe("DELETE, GET, HEAD, PATCH, POST");
     const options = await fetch(`${origin}/api/value`, { method: "OPTIONS" });
     expect(options.status).toBe(204);
-    expect(options.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
+    expect(options.headers.get("allow")).toBe("DELETE, GET, HEAD, PATCH, POST");
   });
 
   it("HEAD and a method Bun's router has no key for answer as the fetch fallback does", async () => {
@@ -279,6 +287,46 @@ describe("fast start - route handlers through Bun's router", () => {
       expect(routed.status).toBe(fallback.status);
       expect(routed.headers.get("allow")).toBe(fallback.headers.get("allow"));
       expect(routed.headers.get("content-type")).toBe(fallback.headers.get("content-type"));
+    }
+  });
+
+  it("a handler that reads no url or query gets the same values", async () => {
+    const get = await fetch(`${origin}/api/plain?a=1`);
+    expect(get.headers.get("content-type")).toBe("application/json");
+    expect(await get.json()).toEqual({
+      url: `${origin}/api/plain?a=1`,
+      params: {},
+      body: null,
+      locals: {},
+    });
+    const post = await fetch(`${origin}/api/plain`, { method: "POST", body: '{"n":1}' });
+    expect(await post.json()).toEqual({ body: { n: 1 } });
+    const bad = await fetch(`${origin}/api/plain`, { method: "POST", body: "not json" });
+    expect(await bad.json()).toEqual({ body: null });
+    const failed = await fetch(`${origin}/api/plain`, { method: "PUT" });
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({ error: "put failed" });
+    const later = await fetch(`${origin}/api/plain`, { method: "PATCH", body: "[2]" });
+    expect(await later.json()).toEqual({ later: [2] });
+  });
+
+  it("HEAD on a handler-only path answers as GET does, with no body", async () => {
+    const get = await fetch(`${origin}/api/value`);
+    for (const path of ["/api/value", "/api/value/", "/__fast/data/api/value"]) {
+      const head = await fetch(`${origin}${path}`, { method: "HEAD" });
+      expect(head.status).toBe(200);
+      expect(head.headers.get("content-type")).toBe(get.headers.get("content-type"));
+      expect(await head.text()).toBe("");
+    }
+    const ids = await fetch(`${origin}/items/7`, { method: "HEAD" });
+    expect(ids.status).toBe(200);
+  });
+
+  it("HEAD on a handler-only path with no GET is 405 with Allow", async () => {
+    for (const path of ["/api/post-only", "/api/post-only/"]) {
+      const head = await fetch(`${origin}${path}`, { method: "HEAD" });
+      expect(head.status).toBe(405);
+      expect(head.headers.get("allow")).toBe("POST");
     }
   });
 

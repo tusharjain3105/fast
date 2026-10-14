@@ -90,7 +90,7 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   /**
    * Answers HEAD requests to the URL. Return a Response, or data sent as JSON.
    *
-   * Default: none, 405 with an Allow header
+   * Default: the page, else `GET` with no body, else 405 with an Allow header
    *
    * @example export function HEAD() { return new Response(null, { status: 200 }); }
    */

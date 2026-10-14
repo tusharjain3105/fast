@@ -52,7 +52,12 @@ describe("planPath() - what the table says about a pathname", () => {
     expect(plan.entry?.path).toBe("/users/:id");
     expect(plan.params).toEqual({ id: "42" });
     expect(plan.hasPage).toBe(false);
-    expect(plan.allow).toEqual(["GET"]);
+    expect(plan.allow).toEqual(["GET", "HEAD"]);
+  });
+
+  it("a GET handler adds HEAD to the Allow list, other methods alone do not", () => {
+    expect(planPath(TABLE, PAGES, "/json").allow).toEqual(["GET", "HEAD"]);
+    expect(planPath(TABLE, PAGES, "/echo").allow).toEqual(["POST"]);
   });
 
   it("no entry - nothing to allow", () => {
@@ -105,6 +110,25 @@ describe("decideApi() - which part of the app answers a method", () => {
     const plan = planPath(TABLE, PAGES, "/page");
     expect(decideApi(plan, "GET", html)).toEqual({ kind: "none" });
     expect(decideApi(plan, "HEAD", html)).toEqual({ kind: "none" });
+  });
+
+  it("HEAD on a handler-only path runs the GET handler", () => {
+    expect(decideApi(planPath(TABLE, PAGES, "/json"), "HEAD", html)).toEqual({
+      kind: "handler",
+      file: "routes/json.ts",
+      exportName: "GET",
+    });
+  });
+
+  it("HEAD on a handler-only path with no GET is refused with the Allow list", () => {
+    expect(decideApi(planPath(TABLE, PAGES, "/echo"), "HEAD", html)).toEqual({
+      kind: "not-allowed",
+      allow: ["POST"],
+    });
+  });
+
+  it("HEAD with a page at the path still goes to the page", () => {
+    expect(decideApi(planPath(TABLE, PAGES, "/both"), "HEAD", api)).toEqual({ kind: "none" });
   });
 
   it("a socket-only path falls through for every method", () => {
@@ -177,6 +201,14 @@ describe("apiResponse() - a handler's result as a response", () => {
     const res = apiResponse({ a: 1 });
     expect(res.headers.get("content-type")).toBe("application/json");
     expect(await res.text()).toBe('{"a":1}');
+  });
+
+  it("a header set on one response does not reach the next", () => {
+    const first = apiResponse({ a: 1 });
+    first.headers.set("Set-Cookie", "a=1");
+    first.headers.set("Content-Type", "text/plain");
+    const next = apiResponse({ a: 2 });
+    expect([...next.headers]).toEqual([["content-type", "application/json"]]);
   });
 
   it("thenables are recognised, plain values are not", () => {
