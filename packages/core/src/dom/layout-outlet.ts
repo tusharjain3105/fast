@@ -23,6 +23,7 @@ import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
 import { _pageSettled, _registerOutletAnchor, _setPageLoading } from "../router/hash-scroll";
 import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
 import type { RouteParams } from "../router/match-path";
+import { navigationUrl } from "../router/nav-url";
 import { matchRoute } from "../router/routes";
 import { navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
@@ -227,7 +228,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     if (!start.parentNode) return;
     const covered = isCoveredByMiddleware(url.pathname);
     try {
-      const res = await fetch(href, { headers: { "X-Fast-Nav": "1" } });
+      const res = await fetch(navigationUrl(href, "nav"));
       // A middleware refusal carries no partial. For a covered path the
       // browser has to see the server's own answer, not a client render of
       // the page the middleware just refused.

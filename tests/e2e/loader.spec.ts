@@ -11,10 +11,11 @@ async function interactive(page: Page): Promise<void> {
 
 function trackLoaderRequests(page: Page): string[] {
   const calls: string[] = [];
+  // A loader fetch asks for the page's /__fast/data URL; calls name the page.
   page.on("request", (request) => {
-    if (request.headers()["x-fast-loader"] !== "1") return;
     const target = new URL(request.url());
-    calls.push(target.pathname + target.search);
+    if (!target.pathname.startsWith("/__fast/data/")) return;
+    calls.push(target.pathname.slice("/__fast/data".length) + target.search);
   });
   return calls;
 }
@@ -29,7 +30,10 @@ test.describe("loader export", () => {
   });
 
   // Review Focus 3: a Date is the same string on both sides of hydration.
-  test("a Date reaches the page as the same JSON string on server and client", async ({ page, request }) => {
+  test("a Date reaches the page as the same JSON string on server and client", async ({
+    page,
+    request,
+  }) => {
     expect(await (await request.get("/loader/1")).text()).toContain("2026-01-02T00:00:00.000Z");
     await page.goto("/loader/2");
     await interactive(page);
@@ -38,9 +42,7 @@ test.describe("loader export", () => {
   });
 
   test("the loader JSON reply is never cached", async ({ request }) => {
-    const reply = await request.get("/loader/1", {
-      headers: { "X-Fast-Nav": "1", "X-Fast-Loader": "1" },
-    });
+    const reply = await request.get("/__fast/data/loader/1");
     expect(reply.headers()["content-type"]).toContain("application/json");
     expect(reply.headers()["cache-control"]).toBe("no-store");
     expect(reply.headers()["vary"]).toBe("X-Fast-Nav, X-Fast-Loader");

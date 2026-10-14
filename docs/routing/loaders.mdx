@@ -36,7 +36,7 @@ export default function Article({ data }: PageProps<typeof loader>) {
 }
 ```
 
-On a client navigation the router fetches the next page's data (`X-Fast-Loader: 1`) before rendering it. Moving between two URLs of the same route, `/articles/a` to `/articles/b` or a query change, remounts the page with fresh data. Values cross as JSON: a `Date` arrives as its ISO string on both server and client, and a value JSON cannot hold (a `BigInt`) fails naming the route.
+On a client navigation the router fetches the next page's data (from `/__fast/data/<path>`, see [navigation](./navigation.mdx)) before rendering it. Moving between two URLs of the same route, `/articles/a` to `/articles/b` or a query change, remounts the page with fresh data. Values cross as JSON: a `Date` arrives as its ISO string on both server and client, and a value JSON cannot hold (a `BigInt`) fails naming the route.
 
 ## Compared with
 

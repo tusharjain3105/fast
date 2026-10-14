@@ -1,5 +1,6 @@
 import { _readBootState } from "../reactivity/env";
 import type { RouteParams } from "./match-path";
+import { navigationUrl } from "./nav-url";
 
 /** Where a page's loader data rides in `#fast-state`. */
 export const LOADER_STATE_KEY = "fast:loader";
@@ -81,7 +82,7 @@ export async function fetchLoaderData(
   hardNavigate: (href: string) => void,
 ): Promise<{ ok: true; data: unknown } | { ok: false }> {
   try {
-    const res = await fetch(href, { headers: { "X-Fast-Nav": "1", "X-Fast-Loader": "1" } });
+    const res = await fetch(navigationUrl(href, "data"));
     if (!res.ok) {
       hardNavigate(href);
       return { ok: false };

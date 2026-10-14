@@ -35,6 +35,7 @@ export { hydrate, hydrateApp } from "./ssr/hydrate";
 
 import { _hardNavigate } from "./dom/layout-outlet";
 import { _isPageLoading } from "./router/hash-scroll";
+import { navigationUrl } from "./router/nav-url";
 import { navigate } from "./router/url";
 import { hydrateApp } from "./ssr/hydrate";
 
@@ -137,7 +138,7 @@ export interface NavPartial {
 }
 
 /**
- * Fetches a route as a Fast navigation (X-Fast-Nav: 1) so the server returns a
+ * Fetches a route as a Fast navigation (its `/__fast/nav` URL) so the server returns a
  * JSON partial (PRD-25 dual-response) rather than a full HTML document.
  *
  * A middleware redirect is followed with a full page load, because the
@@ -145,7 +146,7 @@ export interface NavPartial {
  * answer for it. The partial is still returned so a caller can see why.
  */
 export async function navFetch(href: string): Promise<NavPartial> {
-  const res = await fetch(href, { headers: { "X-Fast-Nav": "1" } });
+  const res = await fetch(navigationUrl(href, "nav"));
   const partial = (await res.json()) as NavPartial;
   if (typeof partial.redirect === "string") _hardNavigate(partial.redirect);
   return partial;

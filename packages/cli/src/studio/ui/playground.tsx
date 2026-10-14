@@ -331,6 +331,17 @@ function parseHeaders(text: string): Record<string, string> {
   return headers;
 }
 
+// A client navigation's partial lives at the page's path under this prefix
+// (@fast/core router/nav-url.ts).
+const NAV_PATH_PREFIX = "/__fast/nav";
+
+/** The path a request for `e` is sent to: a page's nav partial has its own URL. */
+function pathFor(e: Endpoint): string {
+  return e.kind === "page" && pageMode.value === "nav"
+    ? `${NAV_PATH_PREFIX}${path.value}`
+    : path.value;
+}
+
 function requestFor(e: Endpoint): {
   method: string;
   headers: Record<string, string>;
@@ -338,8 +349,7 @@ function requestFor(e: Endpoint): {
 } {
   const headers = parseHeaders(headersText.value);
   if (e.kind === "page") {
-    if (pageMode.value === "nav") headers["X-Fast-Nav"] = "1";
-    else headers.Accept = "text/html";
+    if (pageMode.value !== "nav") headers.Accept = "text/html";
     return { method: "GET", headers };
   }
   const method = e.kind === "route" ? e.method : "GET";
@@ -386,7 +396,7 @@ async function send(): Promise<void> {
       const { method, headers, body } = requestFor(e);
       res = await postJson<CallResult | { error: string }>("/api/playground/send", {
         method,
-        path: path.value,
+        path: pathFor(e),
         headers,
         body,
         profile,
@@ -450,7 +460,7 @@ async function copyCurl(): Promise<void> {
     const { method, headers, body } = requestFor(e);
     const custom = profilePayload();
     if (custom.mode === "custom" && custom.cookie !== "") headers.Cookie = custom.cookie;
-    text = curlFor(method, `${location.origin}${path.value}`, headers, body);
+    text = curlFor(method, `${location.origin}${pathFor(e)}`, headers, body);
   }
   if (await copyText(text)) {
     copied.value = true;

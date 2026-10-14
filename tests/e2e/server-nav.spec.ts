@@ -2,8 +2,10 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("server-driven navigation (nav-fetch)", () => {
-  test("a navigation:server route returns a JSON partial for X-Fast-Nav", async ({ request }) => {
-    const res = await request.get("/server-nav", { headers: { "X-Fast-Nav": "1" } });
+  test("a navigation:server route returns a JSON partial at its /__fast/nav URL", async ({
+    request,
+  }) => {
+    const res = await request.get("/__fast/nav/server-nav");
     expect(res.status()).toBe(200);
     expect(res.headers()["content-type"]).toContain("application/json");
     expect(res.headers()["cache-control"]).toBe("no-store");
@@ -15,6 +17,14 @@ test.describe("server-driven navigation (nav-fetch)", () => {
     expect(body.html).not.toContain('data-testid="nav"');
     expect(body.head?.title).toBe("Server Nav Page");
     expect(typeof body.state).toBe("object");
+  });
+
+  test("the pre-PRD-68 X-Fast-Nav header still returns the partial for one release", async ({
+    request,
+  }) => {
+    const res = await request.get("/server-nav", { headers: { "X-Fast-Nav": "1" } });
+    expect(res.headers()["content-type"]).toContain("application/json");
+    expect((await res.json()).html).toContain('data-testid="server-nav-heading"');
   });
 
   test("a normal document request still returns full HTML (header ignored without opt-in semantics)", async ({
@@ -39,10 +49,8 @@ test.describe("server-driven navigation (nav-fetch)", () => {
     await page.getByTestId("layout-counter").click();
     await expect(page.getByTestId("layout-count")).toHaveText("2");
 
-    // The navigation must hit the server with X-Fast-Nav and get JSON back.
-    const navResponse = page.waitForResponse(
-      (r) => r.url().includes("/server-nav") && r.request().headers()["x-fast-nav"] === "1",
-    );
+    // The navigation must fetch the page's /__fast/nav URL and get JSON back.
+    const navResponse = page.waitForResponse((r) => r.url().includes("/__fast/nav/server-nav"));
 
     await page.getByTestId("link-server-nav").click();
 
@@ -67,9 +75,7 @@ test.describe("server-driven navigation (nav-fetch)", () => {
     await expect(page.getByTestId("server-nav-filter")).toHaveText("filter: a");
     await page.getByTestId("layout-counter").click();
 
-    const navResponse = page.waitForResponse(
-      (r) => r.url().endsWith("/server-nav?q=b") && r.request().headers()["x-fast-nav"] === "1",
-    );
+    const navResponse = page.waitForResponse((r) => r.url().endsWith("/__fast/nav/server-nav?q=b"));
     await page.getByTestId("server-nav-filter-b").click();
     await navResponse;
 
