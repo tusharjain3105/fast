@@ -34,10 +34,15 @@ export const DATA_PATH_PREFIX = "/__fast/data";
 
 export type NavigationKind = "nav" | "data";
 
-/** The URL a client navigation fetches `href`'s partial or loader data from. */
+/**
+ * The URL a client navigation fetches `href`'s partial or loader data from. A
+ * cross-origin href is left as it is: its navigation URL belongs to that
+ * origin's server, and rewriting it onto this one would fetch the wrong page.
+ */
 export function navigationUrl(href: string, kind: NavigationKind): string {
   const base = typeof location === "undefined" ? "http://localhost/" : location.href;
   const target = new URL(href, base);
+  if (!Object.is(target.origin, new URL(base).origin)) return href;
   const prefix = Object.is(kind, "data") ? DATA_PATH_PREFIX : NAV_PATH_PREFIX;
   return `${prefix}${target.pathname}${target.search}`;
 }
@@ -63,15 +68,25 @@ export function readNavigationPath(
   return null;
 }
 
+const NOT_A_READ = JSON.stringify({ error: "A navigation URL answers GET and HEAD only." });
+
 /**
  * The page request a navigation URL stands for: the page's own URL, with the
- * headers the server reads to answer a partial or loader data. Null for any
+ * headers the server reads to answer a partial or loader data. Any method but
+ * GET and HEAD is answered here with a 405, since a navigation only reads and a
+ * POST to /__fast/nav/x must never reach the handler for POST /x. Null for any
  * other URL.
  */
-export function navigationRequest(request: Request, url: URL): Request | null {
+export function navigationRequest(request: Request, url: URL): Request | Response | null {
   if (!url.pathname.startsWith("/__fast/")) return null;
   const target = readNavigationPath(url.pathname);
   if (target === null) return null;
+  if (!Object.is(request.method, "GET") && !Object.is(request.method, "HEAD")) {
+    return new Response(NOT_A_READ, {
+      status: 405,
+      headers: { Allow: "GET, HEAD", "Content-Type": "application/json" },
+    });
+  }
   const headers = new Headers(request.headers);
   headers.set("x-fast-nav", "1");
   if (Object.is(target.kind, "data")) headers.set("x-fast-loader", "1");

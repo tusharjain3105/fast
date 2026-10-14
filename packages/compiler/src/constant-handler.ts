@@ -49,6 +49,14 @@ const TRANSPARENT_WRAPPERS = new Set([
 
 const INIT_KEYS = new Set(["status", "statusText", "headers"]);
 
+// Declarations that bind a runtime name, which could shadow the global `Response`.
+const BINDING_DECLARATIONS = new Set([
+  "ClassDeclaration",
+  "TSEnumDeclaration",
+  "TSModuleDeclaration",
+  "TSImportEqualsDeclaration",
+]);
+
 function isNode(value: unknown): value is AstNode {
   return value !== null && typeof value === "object" && typeof (value as AstNode).type === "string";
 }
@@ -88,7 +96,7 @@ function collectDeclaration(info: ModuleInfo, declaration: AstNode, exported: bo
     if (exported) info.exports.set(name, { local: name });
     return;
   }
-  if (Object.is(declaration.type, "ClassDeclaration")) {
+  if (BINDING_DECLARATIONS.has(declaration.type)) {
     const name = identifierName(declaration.id);
     if (name !== undefined) info.bindings.add(name);
     return;
@@ -261,7 +269,13 @@ function createChecker(resolve: ModuleResolver): {
     return next === null ? null : exportedConst(next, imported.imported, depth + 1);
   }
 
-  function isLiteral(node: unknown, scope: Scope, depth: number): boolean {
+  /**
+   * `inline` is true for the returned expression itself, false for what a name
+   * is bound to. An object or array literal in the return is a fresh value on
+   * every call; one bound to a `const` is a single shared object that any code
+   * can mutate, so a name may stand only for a primitive.
+   */
+  function isLiteral(node: unknown, scope: Scope, depth: number, inline = true): boolean {
     if (depth > MAX_DEPTH) return false;
     const current = unwrap(node);
     if (current === null) return false;
@@ -291,6 +305,7 @@ function createChecker(resolve: ModuleResolver): {
         );
       }
       case "ArrayExpression": {
+        if (!inline) return false;
         const elements = current.elements as unknown[];
         return elements.every(
           (element) =>
@@ -300,6 +315,7 @@ function createChecker(resolve: ModuleResolver): {
         );
       }
       case "ObjectExpression":
+        if (!inline) return false;
         return nodesOf(current.properties).every(
           (property) =>
             isPlainProperty(property) &&
@@ -311,7 +327,7 @@ function createChecker(resolve: ModuleResolver): {
         const name = identifierName(current);
         if (name === undefined) return false;
         const bound = localConst(scope, name, depth + 1);
-        return bound !== null && isLiteral(bound.node, bound.scope, depth + 1);
+        return bound !== null && isLiteral(bound.node, bound.scope, depth + 1, false);
       }
       default:
         return false;
@@ -325,8 +341,8 @@ function isPlainProperty(property: AstNode): boolean {
   return (
     Object.is(property.type, "Property") &&
     Object.is(property.kind, "init") &&
-    property.method !== true &&
-    property.computed !== true &&
+    !Object.is(property.method, true) &&
+    !Object.is(property.computed, true) &&
     identifierName(property.key) !== undefined
   );
 }
@@ -335,7 +351,9 @@ function isStringLiteral(node: unknown): boolean {
   const current = unwrap(node);
   if (current === null) return false;
   if (Object.is(current.type, "Literal")) return typeof current.value === "string";
-  return Object.is(current.type, "TemplateLiteral") && nodesOf(current.expressions).length === 0;
+  return (
+    Object.is(current.type, "TemplateLiteral") && Object.is(nodesOf(current.expressions).length, 0)
+  );
 }
 
 function isNumberLiteral(node: unknown): boolean {
@@ -368,12 +386,14 @@ function isLiteralInit(node: unknown): boolean {
 
 /** The expression a handler returns, when its body is nothing but that return. */
 function returnedExpression(fn: AstNode): AstNode | null {
-  if (fn.async === true || fn.generator === true) return null;
+  if (Object.is(fn.async, true) || Object.is(fn.generator, true)) return null;
   const body = isNode(fn.body) ? fn.body : null;
   if (body === null) return null;
   if (!Object.is(body.type, "BlockStatement")) return unwrap(body);
   const statements = nodesOf(body.body);
-  if (statements.length !== 1 || !Object.is(statements[0].type, "ReturnStatement")) return null;
+  if (!Object.is(statements.length, 1) || !Object.is(statements[0].type, "ReturnStatement")) {
+    return null;
+  }
   return unwrap(statements[0].argument);
 }
 
@@ -407,10 +427,11 @@ function parameterNames(fn: AstNode): Set<string> | null {
  *   `new Response(<lit>?, <init>?)`, `Response.json(<lit>, <init>?)` or a
  *   `<lit>` on its own, with `Response` the global (no module binding of it);
  * - `<lit>` is a string, number, boolean or null literal, a template literal
- *   with no expressions, or an object or array literal of `<lit>`s (no spread,
- *   no computed key, no method, no `__proto__`), or an identifier bound to a
- *   top-level `const` whose initializer is a `<lit>`, in this module or one it
- *   imports by a named import;
+ *   with no expressions, an object or array literal of `<lit>`s written in the
+ *   return itself (no spread, no computed key, no method, no `__proto__`), or
+ *   an identifier bound to a top-level `const` whose initializer is a
+ *   primitive `<lit>` (never an object or array, which is shared and
+ *   mutable), in this module or one it imports by a named import;
  * - `<init>` is an object literal of `status` (a number literal), `statusText`
  *   (a string literal) and `headers` (an object literal of string literals).
  */
@@ -445,7 +466,11 @@ export function isConstantHandler(
   if (Object.is(returned.type, "CallExpression")) {
     const callee = unwrap(returned.callee);
     if (callee === null || !Object.is(callee.type, "MemberExpression")) return false;
-    if (callee.computed === true || callee.optional === true || returned.optional === true) {
+    if (
+      Object.is(callee.computed, true) ||
+      Object.is(callee.optional, true) ||
+      Object.is(returned.optional, true)
+    ) {
       return false;
     }
     const object = unwrap(callee.object);

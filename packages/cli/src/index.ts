@@ -2660,6 +2660,7 @@ ${prodCssLinks}    <style>
         // the page's own URL with the navigation headers, so everything below
         // (middleware included) sees the request it always saw.
         const navigation = navigationRequest(req, url);
+        if (navigation instanceof Response) return navigation;
         if (navigation !== null) {
           req = navigation;
           url = new URL(req.url);

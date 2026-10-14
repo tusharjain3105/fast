@@ -53,12 +53,13 @@ describe("isConstantHandler() - constant shapes", () => {
 
   it("a module-level const, through as const", () => {
     expect(
-      check(`const BODY = { message: "Hello" } as const;
-export function GET(): typeof BODY { return BODY; }`),
+      check(`const MESSAGE = "Hello" as const;
+const ALIAS = MESSAGE;
+export function GET() { return { message: ALIAS, n: -1 }; }`),
     ).toBe(true);
   });
 
-  it("a const imported from another module, as the bench app does", () => {
+  it("a primitive const imported from another module, as the bench plaintext route does", () => {
     const shared = {
       "../shared/page.ts": `export const PLAINTEXT = "Hello, World!";
 export const JSON_BODY = { message: "Hello, World!" };
@@ -70,13 +71,6 @@ export function userBody(id: string) { return { id }; }`,
 export function GET(): Response {
   return new Response(PLAINTEXT, { headers: { "content-type": "text/plain" } });
 }`,
-        shared,
-      ),
-    ).toBe(true);
-    expect(
-      check(
-        `import { JSON_BODY } from "../shared/page.ts";
-export function GET(): typeof JSON_BODY { return JSON_BODY; }`,
         shared,
       ),
     ).toBe(true);
@@ -145,6 +139,41 @@ describe("isConstantHandler() - everything else", () => {
       expect(check(source)).toBe(false);
     });
   }
+
+  // An object bound to a name is one shared value: any code can change it after
+  // startup, so serving the first answer forever would be wrong.
+  it("a module const object that another handler mutates - not constant", () => {
+    const source = `const stats = { hits: 0 };
+export const GET = () => stats;
+export function POST() { stats.hits++; return stats; }`;
+    expect(check(source)).toBe(false);
+    expect(check(`const LIST = [1, 2]; export const GET = () => LIST;`)).toBe(false);
+    expect(check(`const O = { a: 1 }; export const GET = () => ({ o: O });`)).toBe(false);
+    expect(check(`const O = { a: 1 }; export const GET = () => Response.json(O);`)).toBe(false);
+  });
+
+  it("an imported object, as the bench json route returns - not constant", () => {
+    const shared = {
+      "../shared/page.ts": `export const JSON_BODY = { message: "Hello, World!" };`,
+    };
+    expect(
+      check(
+        `import { JSON_BODY } from "../shared/page.ts";
+export function GET(): typeof JSON_BODY { return JSON_BODY; }`,
+        shared,
+      ),
+    ).toBe(false);
+  });
+
+  it("Response shadowed by an enum, a namespace or import = require - not constant", () => {
+    for (const binding of [
+      "enum Response { A }",
+      "namespace Response { export const a = 1; }",
+      'import Response = require("./r");',
+    ]) {
+      expect(check(`${binding}\nexport const GET = () => new Response("x");`)).toBe(false);
+    }
+  });
 
   it("an import whose export is not a literal const - not constant", () => {
     const files = { "./x": `export let A = "x"; export const B = Math.random();` };

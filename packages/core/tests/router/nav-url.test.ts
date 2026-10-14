@@ -25,8 +25,15 @@ describe("navigationUrl() - the URL a navigation fetches", () => {
     expect(navigationUrl("/x#top", "nav")).toBe("/__fast/nav/x");
   });
 
-  it("takes an absolute href to its path", () => {
+  it("takes an absolute same-origin href to its path", () => {
     expect(navigationUrl("http://localhost/items/1", "data")).toBe("/__fast/data/items/1");
+  });
+
+  it("leaves a cross-origin href as it is", () => {
+    expect(navigationUrl("https://other.example/items/1?a=b", "data")).toBe(
+      "https://other.example/items/1?a=b",
+    );
+    expect(navigationUrl("http://localhost:8080/x", "nav")).toBe("http://localhost:8080/x");
   });
 });
 
@@ -35,23 +42,30 @@ describe("navigationUrl() - the URL a navigation fetches", () => {
 // ---------------------------------------------------------------------------
 
 describe("navigationRequest() - the page request a navigation URL stands for", () => {
-  function translate(href: string, init?: RequestInit): Request | null {
+  function translate(href: string, init?: RequestInit): Request | Response | null {
     const request = new Request(href, init);
     return navigationRequest(request, new URL(request.url));
   }
+  function pageFor(href: string, init?: RequestInit): Request | null {
+    const answer = translate(href, init);
+    // Other test files install happy-dom's globals, so the class is checked by shape.
+    return answer === null || "status" in answer ? null : answer;
+  }
 
   it("a data URL becomes the page URL with both navigation headers", () => {
-    const page = translate("http://localhost/__fast/data/items/1?tab=x", {
-      headers: { cookie: "s=1" },
+    const page = pageFor("http://localhost/__fast/data/items/1?tab=x", {
+      // Authorization rather than Cookie: happy-dom, installed by other test files,
+      // drops the headers a browser forbids page script to set.
+      headers: { authorization: "Bearer s" },
     });
     expect(page?.url).toBe("http://localhost/items/1?tab=x");
     expect(page?.headers.get("x-fast-nav")).toBe("1");
     expect(page?.headers.get("x-fast-loader")).toBe("1");
-    expect(page?.headers.get("cookie")).toBe("s=1");
+    expect(page?.headers.get("authorization")).toBe("Bearer s");
   });
 
   it("a nav URL carries X-Fast-Nav alone, whatever the client sent", () => {
-    const page = translate("http://localhost/__fast/nav/admin", {
+    const page = pageFor("http://localhost/__fast/nav/admin", {
       headers: { "x-fast-loader": "1" },
     });
     expect(page?.url).toBe("http://localhost/admin");
@@ -60,14 +74,25 @@ describe("navigationRequest() - the page request a navigation URL stands for", (
   });
 
   it("the bare prefix is the root page", () => {
-    expect(translate("http://localhost/__fast/nav")?.url).toBe("http://localhost/");
-    expect(translate("http://localhost/__fast/data/")?.url).toBe("http://localhost/");
+    expect((translate("http://localhost/__fast/nav") as Request).url).toBe("http://localhost/");
+    expect((translate("http://localhost/__fast/data/") as Request).url).toBe("http://localhost/");
   });
 
   it("a doubled slash stays on this origin", () => {
-    expect(new URL(translate("http://localhost/__fast/nav//evil.example/x")?.url ?? "").host).toBe(
-      "localhost",
-    );
+    expect(
+      new URL((translate("http://localhost/__fast/nav//evil.example/x") as Request).url).host,
+    ).toBe("localhost");
+  });
+
+  it("any method but GET and HEAD is refused with 405", async () => {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const answer = translate("http://localhost/__fast/data/items/1", { method });
+      expect(answer).toBeInstanceOf(Response);
+      const refused = answer as Response;
+      expect(refused.status).toBe(405);
+      expect(refused.headers.get("allow")).toBe("GET, HEAD");
+    }
+    expect(translate("http://localhost/__fast/nav/x", { method: "HEAD" })).toBeInstanceOf(Request);
   });
 
   it("any other URL is not a navigation", () => {

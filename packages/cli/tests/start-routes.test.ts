@@ -539,6 +539,9 @@ describe("fast start - a root catch-all route", () => {
       "routes/[...all].ts":
         `export function GET({ params }) { return { caught: params.all }; }\n` +
         `export function POST() { return { caught: "post" }; }\n`,
+      "routes/pages/[...rest].tsx":
+        `export async function loader({ params }) { return { rest: params.rest }; }\n` +
+        `export default function Rest({ data }) { return <p>{data.rest.join("/")}</p>; }\n`,
       "server/hello.server.ts":
         `import { rpc } from "@fast/core/server";\n` +
         `export const hello = rpc(async () => "hi");\n`,
@@ -554,6 +557,31 @@ describe("fast start - a root catch-all route", () => {
     expect(await res.json()).toEqual({ caught: ["a", "b"] });
   });
 
+  it("a navigation URL reaches a catch-all page's loader with its own params", async () => {
+    const res = await fetch(`${catchAll.origin}/__fast/data/pages/x/y?q=1`);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(await res.json()).toEqual({ data: { rest: ["x", "y"] } });
+  });
+
+  it("the root catch-all sees a navigation as its page path, never the /__fast URL", async () => {
+    const res = await fetch(`${catchAll.origin}/__fast/data/a/b`);
+    expect(await res.json()).toEqual({ caught: ["a", "b"] });
+  });
+
+  it("a navigation URL answers only GET and HEAD: 405 for any other method", async () => {
+    for (const prefix of ["/__fast/nav", "/__fast/data"]) {
+      for (const method of ["POST", "PUT", "DELETE"]) {
+        const res = await fetch(`${catchAll.origin}${prefix}/a`, { method });
+        expect(res.status).toBe(405);
+        expect(res.headers.get("allow")).toBe("GET, HEAD");
+        expect(await res.text()).not.toContain("caught");
+      }
+      // HEAD reads like GET: a page answers it (a handler-only path has no HEAD of its own).
+      const head = await fetch(`${catchAll.origin}${prefix}/pages/x`, { method: "HEAD" });
+      expect(head.status).toBe(200);
+    }
+  });
+
   it("does not take the rpc endpoint or Studio's prefix", async () => {
     const rpc = await fetch(`${catchAll.origin}/__fast/rpc`, { method: "POST", body: "{}" });
     expect(await rpc.text()).not.toContain("caught");
@@ -567,7 +595,7 @@ describe("fast start - a root catch-all route", () => {
 // PRD-68 round 3: constant handlers served natively
 // ---------------------------------------------------------------------------
 
-// The bench app's shapes: a const imported from another module.
+// The bench app's shapes: a primitive const imported from another module.
 const CONSTANT_APP: Record<string, string> = {
   "lib/consts.ts":
     `export const TEXT = "Hello, World!";\n` +
@@ -578,9 +606,17 @@ const CONSTANT_APP: Record<string, string> = {
     `  return new Response(TEXT, { status: 201, headers: { "content-type": "text/plain", "x-a": "b" } });\n` +
     `}\n`,
   "routes/json.ts":
-    `import { BODY } from "../lib/consts.ts";\n` +
-    `export function GET() { return BODY; }\n` +
+    `import { TEXT } from "../lib/consts.ts";\n` +
+    `export function GET() { return { message: TEXT, list: [1, 2] }; }\n` +
     `export function POST({ body }) { return { posted: body }; }\n`,
+  // A named object is one shared value, so these stay dynamic: the bench json route's shape,
+  // and a counter another method changes.
+  "routes/shared-object.ts":
+    `import { BODY } from "../lib/consts.ts";\n` + `export function GET() { return BODY; }\n`,
+  "routes/stats.ts":
+    `const stats = { hits: 0 };\n` +
+    `export const GET = () => stats;\n` +
+    `export function POST() { stats.hits++; return stats; }\n`,
   "routes/built-json.ts": `export const GET = () => Response.json({ ok: true });\n`,
   // Not constant: each reads the request, the time or has something in front of it.
   "routes/reads.ts": `export function GET(ctx) { return { path: ctx.url.pathname }; }\n`,
@@ -672,6 +708,18 @@ describe("fast start - constant handlers as pre-built static Responses", () => {
     });
     expect(await res.json()).toEqual({ posted: { n: 1 } });
     expect((await fetch(`${on.origin}/json`, { method: "PUT" })).status).toBe(405);
+  });
+
+  it("a handler returning a named object stays dynamic, so a mutation shows", async () => {
+    expect(await isNative(on, "/shared-object")).toBe(false);
+    expect(await (await fetch(`${on.origin}/shared-object`)).json()).toEqual({
+      message: "Hello, World!",
+      list: [1, 2],
+    });
+    expect(await isNative(on, "/stats")).toBe(false);
+    expect(await (await fetch(`${on.origin}/stats`)).json()).toEqual({ hits: 0 });
+    await fetch(`${on.origin}/stats`, { method: "POST" });
+    expect(await (await fetch(`${on.origin}/stats`)).json()).toEqual({ hits: 1 });
   });
 
   it("a handler that reads the request or the time stays dynamic", async () => {
