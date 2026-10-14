@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**68 of 90 PRDs complete**, 331 of 394 tasks ticked.
+**68 of 90 PRDs complete**, 332 of 394 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -30,7 +30,7 @@ its own commits and solution note saying the old number.
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
 | 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | Not started |
-| 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | Not started |
+| 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |

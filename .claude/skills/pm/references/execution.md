@@ -63,6 +63,11 @@ Each subagent prompt has exactly these parts, in order:
 `CLAUDE.md` asks for demos in `packages/example/src/demos/`. That package does not
 exist: tell the implementer to skip it and say so, not create it.
 
+After every agent finishes, sweep for orphaned servers before the next measurement:
+`pgrep -fl ".claude/worktrees/agent-.*index.ts (start|dev)"`. Finished agents have left
+`fast start` servers running for hours (2026-10-14: about 20 of them), which skews every
+benchmark that follows.
+
 Benchmarks and e2e suites share the machine: while a benchmark stream is
 measuring, run no e2e suite (yours or a reviewer's), or its numbers are noise.
 That includes `git commit`: the pre-commit hook runs the full unit suite. Hold

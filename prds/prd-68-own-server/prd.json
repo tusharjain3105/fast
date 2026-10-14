@@ -7,7 +7,7 @@
       "Step 2: Stream B: single-pass escaping, one ALS scope per render, cheaper per-element work, and a compiler SSR target emitting strings with byte-identical hydration markers (golden-tested)",
       "Step 3: Rerun the server bench (PRD-79 suite and the ablation driver) until every route meets FR5 at 100 connections; record the numbers in solution-note.md"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
