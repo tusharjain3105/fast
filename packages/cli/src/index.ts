@@ -698,7 +698,7 @@ export default function Page() {
       setISRCacheLimit,
     } = await import("../../core/src/ssr/isr");
     const { createLruCache } = await import("../../core/src/ssr/lru");
-    const { isConstantRouteSource, prebuildResponse, readConstantRoutes } =
+    const { isConstantRouteSource, prebuildResponse, readConstantRoutes, readsPlainContext } =
       await import("./constant-routes");
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
@@ -1803,19 +1803,44 @@ ${ERROR_OVERLAY_SCRIPT}`
     /**
      * A handler `fast start` resolved at startup, for a static path with no
      * middleware and no page competing for the method: nothing is matched,
-     * parsed or wrapped before it runs.
+     * parsed or wrapped before it runs. `plain` says the handler was proven to
+     * read no url or query, so its context needs no lazy accessors.
      */
     function answerDirect(
       req: Request,
       method: string,
       handler: ApiHandler,
-      handlerFile: string,
+      plain: boolean,
     ): Response | Promise<Response> {
       if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
-        return callApiWithBody(req, undefined, {}, {}, method, handlerFile, handler);
+        return answerDirectWithBody(req, handler, plain);
       }
       try {
-        return settleApi(req, handler(lazyContext(req, {}, undefined)));
+        return settleApi(req, handler(directContext(req, undefined, plain)));
+      } catch (e) {
+        return apiFailure(req, e);
+      }
+    }
+
+    function directContext(req: Request, body: unknown, plain: boolean): unknown {
+      return plain ? { request: req, params: {}, body, locals: {} } : lazyContext(req, {}, body);
+    }
+
+    // As callApiWithBody with no tracing and no URL. settleApi already
+    // catches, so its result is returned rather than awaited.
+    async function answerDirectWithBody(
+      req: Request,
+      handler: ApiHandler,
+      plain: boolean,
+    ): Promise<Response> {
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        body = undefined;
+      }
+      try {
+        return settleApi(req, handler(directContext(req, body, plain)));
       } catch (e) {
         return apiFailure(req, e);
       }
@@ -1917,7 +1942,8 @@ ${ERROR_OVERLAY_SCRIPT}`
       const decision = decideApi(plan, method, () => getRequestType(req));
       if (decision.kind === "handler") {
         const params = freshParams(plan.params);
-        return withMiddleware(req, () => answerApi(req, url, params, method, decision.file));
+        const exported = decision.exportName ?? method;
+        return withMiddleware(req, () => answerApi(req, url, params, exported, decision.file));
       }
       if (decision.kind !== "none") {
         return withMiddleware(req, () => refuseMethod(method, url, decision.allow));
@@ -2835,7 +2861,8 @@ ${prodCssLinks}    <style>
             const plan = planPath(table, routes, url.pathname);
             const decision = decideApi(plan, method, () => getRequestType(req));
             if (decision.kind === "handler") {
-              answer = () => answerApi(req, url, plan.params, method, decision.file);
+              const exported = decision.exportName ?? method;
+              answer = () => answerApi(req, url, plan.params, exported, decision.file);
             } else if (decision.kind !== "none") {
               answer = () => refuseMethod(method, url, decision.allow);
             }
@@ -3295,14 +3322,24 @@ export default undefined;
       const hasSockets = prodTable.some((entry) => entry.socketFile !== undefined);
       // Methods a static path answers straight from its handler. Unknown when a
       // middleware could cover it, or a page could claim a GET by request type.
-      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, string]> {
-        const direct = new Map<string, [ApiHandler, string]>();
+      // Per method: the handler, and whether a plain context serves it.
+      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean]> {
+        const direct = new Map<string, [ApiHandler, boolean]>();
         if (plan === null || plan.entry === undefined) return direct;
         if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
           if (file === undefined || (Object.is(method, "GET") && plan.hasPage)) continue;
           const handler = prodModules.get(file)?.[method];
-          if (typeof handler === "function") direct.set(method, [handler as ApiHandler, file]);
+          if (typeof handler !== "function") continue;
+          // The bundled server's sources on disk may not be what it runs.
+          const plain =
+            !manifestPreset && readsPlainContext(pathResolve(projectPath, file), method);
+          direct.set(method, [handler as ApiHandler, plain]);
+        }
+        // HEAD with no export of its own and no page runs GET, as decideApi says.
+        const get = direct.get("GET");
+        if (get !== undefined && plan.entry.methods.HEAD === undefined && !plan.hasPage) {
+          direct.set("HEAD", get);
         }
         return direct;
       }
@@ -3492,10 +3529,10 @@ export default undefined;
         const direct = directHandlers(plan);
         if (direct.size === 0) return null;
         const answers: MethodRoutes = {};
-        for (const [method, [handler, file]] of direct) {
+        for (const [method, [handler, plain]] of direct) {
           if (!(ROUTED_METHODS as readonly string[]).includes(method)) continue;
           answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
-            answerDirect(req, method, handler, file);
+            answerDirect(req, method, handler, plain);
         }
         return byMethod(routeFor(plan), answers);
       }

@@ -21,7 +21,8 @@ export interface PathPlan {
 }
 
 export type ApiDecision =
-  | { kind: "handler"; file: string }
+  /** `exportName` is set when the handler answers for another method: HEAD runs GET. */
+  | { kind: "handler"; file: string; exportName?: "GET" }
   | { kind: "options"; allow: string[] }
   | { kind: "not-allowed"; allow: string[] }
   | { kind: "none" };
@@ -63,10 +64,15 @@ export function decideApi(
     if (Object.is(type, "html") || Object.is(type, "nav")) return { kind: "none" };
     return { kind: "handler", file: handlerFile };
   }
-  // GET and HEAD are excluded: a page answers both. OPTIONS is answered from
-  // the same list rather than refused.
-  if (Object.is(method, "GET") || Object.is(method, "HEAD") || Object.is(plan.allow.length, 0))
-    return { kind: "none" };
+  // HEAD with no page reads as GET; Bun drops the body and keeps the headers.
+  if (Object.is(method, "HEAD") && !plan.hasPage) {
+    const getFile = entry.methods.GET;
+    if (getFile !== undefined) return { kind: "handler", file: getFile, exportName: "GET" };
+  }
+  // GET falls through (a page or the 404 answers it), as does HEAD with a page.
+  // OPTIONS is answered from the same list rather than refused.
+  if (Object.is(method, "GET") || Object.is(plan.allow.length, 0)) return { kind: "none" };
+  if (Object.is(method, "HEAD") && plan.hasPage) return { kind: "none" };
   return { kind: Object.is(method, "OPTIONS") ? "options" : "not-allowed", allow: plan.allow };
 }
 
@@ -129,7 +135,10 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-const JSON_INIT: ResponseInit = { headers: { "Content-Type": "application/json" } };
+// A Headers instance, not a plain object: Bun copies it per Response instead of
+// building one from the object each time. The copy also means a response whose
+// headers a handler or middleware changes never changes the next one.
+const JSON_INIT: ResponseInit = { headers: new Headers({ "Content-Type": "application/json" }) };
 
 /** A handler's return value as the response it sends: a Response as is, anything else as JSON. */
 export function apiResponse(result: unknown): Response {

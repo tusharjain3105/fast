@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import {
+  contextReads,
   isConstantHandler,
   type ModuleResolver,
   type ModuleSource,
@@ -49,6 +50,19 @@ const resolveFromDisk: ModuleResolver = (specifier, fromFile) => {
 export function isConstantRouteSource(file: string, method: string): boolean {
   const module = readSource(file);
   return module !== null && isConstantHandler(module, method, resolveFromDisk);
+}
+
+// Context keys a plain object carries; url and query need the lazy accessors.
+const PLAIN_CONTEXT_KEYS = new Set(["request", "params", "body", "locals"]);
+
+/**
+ * Whether the `method` export of the route module at `file` (absolute) is proven
+ * to read only keys a plain context carries (PRD-68 round 4).
+ */
+export function readsPlainContext(file: string, method: string): boolean {
+  const module = readSource(file);
+  const reads = module === null ? null : contextReads(module, method);
+  return reads !== null && [...reads].every((key) => PLAIN_CONTEXT_KEYS.has(key));
 }
 
 /**
