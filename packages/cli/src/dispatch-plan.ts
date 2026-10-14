@@ -38,9 +38,10 @@ export function planPath(
   if (entry === undefined) return { entry, params: NO_PARAMS, hasPage: false, allow: [] };
   const params = matchPath(entry.path, pathname) ?? {};
   const hasPage = entry.hasPage || pages.some((r) => matchPath(r.path, pathname) !== null);
-  const allow = [
-    ...new Set([...Object.keys(entry.methods), ...(hasPage ? ["GET", "HEAD"] : [])]),
-  ].sort();
+  const methods = Object.keys(entry.methods);
+  // A GET handler answers HEAD too (decideApi), so HEAD is listed wherever GET is.
+  const answersGet = hasPage || methods.includes("GET");
+  const allow = [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
   return { entry, params, hasPage, allow };
 }
 

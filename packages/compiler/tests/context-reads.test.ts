@@ -63,6 +63,17 @@ describe("contextReads() - unknown reads", () => {
     expect(reads(`export function GET(...args) { return args; }`)).toBeNull();
   });
 
+  it("a TypeScript this parameter, which puts the context second", () => {
+    expect(reads(`export function GET(this: void, ctx) { return ctx.url.pathname; }`)).toBeNull();
+    expect(reads(`export function GET(this: void, { url }) { return url.pathname; }`)).toBeNull();
+  });
+
+  it("a parameter referenced as a JSX tag", () => {
+    const source = `export function GET(ctx) { return <ctx.Thing />; }`;
+    const found = contextReads({ filename: "/app/routes/route.tsx", source }, "GET");
+    expect(found).toBeNull();
+  });
+
   it("arguments or eval anywhere in the handler", () => {
     expect(reads(`export function GET() { return arguments[0]; }`)).toBeNull();
     expect(reads(`export function GET(_c) { return eval("_c"); }`)).toBeNull();

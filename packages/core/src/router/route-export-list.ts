@@ -14,12 +14,15 @@ export interface RouteExportInfo {
   readonly deprecated?: boolean;
 }
 
-function method<N extends string>(name: N): RouteExportInfo & { readonly name: N } {
+function method<N extends string>(
+  name: N,
+  defaultValue = "none, 405 with an Allow header",
+): RouteExportInfo & { readonly name: N } {
   return {
     name,
     kind: "handler",
     type: "`(ctx: Ctx<P>) => unknown`",
-    defaultValue: "none, 405 with an Allow header",
+    defaultValue,
     summary: `Answers ${name} requests to the URL. Return a Response, or data sent as JSON.`,
   };
 }
@@ -37,7 +40,7 @@ export const ROUTE_EXPORTS = [
   method("PUT"),
   method("PATCH"),
   method("DELETE"),
-  method("HEAD"),
+  method("HEAD", "the page, else `GET` with no body, else 405 with an Allow header"),
   method("OPTIONS"),
   {
     name: "socket",

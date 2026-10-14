@@ -34,7 +34,7 @@ Discrimination order:
 | No `Sec-Fetch-Dest`, `Accept` includes JSON | `api` |
 | Otherwise | `html` |
 
-A method with no matching export returns `405` with an `Allow` header listing what the file does export.
+A method with no matching export returns `405` with an `Allow` header listing what the file does export. A file with a `GET` export, or a page, also lists `HEAD`, because `GET` answers `HEAD` when the file has no `HEAD` export of its own.
 
 `export const path` must be a string literal starting with `/`, built from plain segments, `:name` params and one trailing `*name` catch-all. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
 
@@ -54,7 +54,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `PUT` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers PUT requests to the URL. Return a Response, or data sent as JSON. |
 | `PATCH` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers PATCH requests to the URL. Return a Response, or data sent as JSON. |
 | `DELETE` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers DELETE requests to the URL. Return a Response, or data sent as JSON. |
-| `HEAD` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers HEAD requests to the URL. Return a Response, or data sent as JSON. |
+| `HEAD` | `(ctx: Ctx<P>) => unknown` | the page, else `GET` with no body, else 405 with an Allow header | Answers HEAD requests to the URL. Return a Response, or data sent as JSON. |
 | `OPTIONS` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers OPTIONS requests to the URL. Return a Response, or data sent as JSON. |
 | `socket` | `defineSocket({...})` | none, no WebSocket | A WebSocket at the URL, typed for `socket(path)` in the browser. |
 | `loader` | `(args: LoaderArgs<P>) => data or Response` | none, the page gets no data | Loads the page's data on the server, for a full load and each client navigation. Needs a default export in the same file. |

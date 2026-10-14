@@ -52,7 +52,12 @@ describe("planPath() - what the table says about a pathname", () => {
     expect(plan.entry?.path).toBe("/users/:id");
     expect(plan.params).toEqual({ id: "42" });
     expect(plan.hasPage).toBe(false);
-    expect(plan.allow).toEqual(["GET"]);
+    expect(plan.allow).toEqual(["GET", "HEAD"]);
+  });
+
+  it("a GET handler adds HEAD to the Allow list, other methods alone do not", () => {
+    expect(planPath(TABLE, PAGES, "/json").allow).toEqual(["GET", "HEAD"]);
+    expect(planPath(TABLE, PAGES, "/echo").allow).toEqual(["POST"]);
   });
 
   it("no entry - nothing to allow", () => {

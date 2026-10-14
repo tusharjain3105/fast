@@ -274,10 +274,10 @@ describe("fast start - route handlers through Bun's router", () => {
   it("an unanswered method is 405 with Allow, OPTIONS is 204", async () => {
     const refused = await fetch(`${origin}/api/value`, { method: "PUT" });
     expect(refused.status).toBe(405);
-    expect(refused.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
+    expect(refused.headers.get("allow")).toBe("DELETE, GET, HEAD, PATCH, POST");
     const options = await fetch(`${origin}/api/value`, { method: "OPTIONS" });
     expect(options.status).toBe(204);
-    expect(options.headers.get("allow")).toBe("DELETE, GET, PATCH, POST");
+    expect(options.headers.get("allow")).toBe("DELETE, GET, HEAD, PATCH, POST");
   });
 
   it("HEAD and a method Bun's router has no key for answer as the fetch fallback does", async () => {

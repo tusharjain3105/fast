@@ -495,7 +495,9 @@ function countIdentifiers(
   names: ReadonlySet<string>,
   counts: Map<string, number>,
 ): void {
-  if (Object.is(node.type, "Identifier") && typeof node.name === "string" && names.has(node.name)) {
+  // A JSX tag such as <ctx.Thing /> names the binding as a JSXIdentifier.
+  const isName = Object.is(node.type, "Identifier") || Object.is(node.type, "JSXIdentifier");
+  if (isName && typeof node.name === "string" && names.has(node.name)) {
     counts.set(node.name, (counts.get(node.name) ?? 0) + 1);
   }
   for (const value of Object.values(node)) {
@@ -536,6 +538,8 @@ export function contextReads(module: ModuleSource, exportName: string): Readonly
   const names = new Set(ARGUMENT_ESCAPES);
   const firstName =
     first !== undefined && Object.is(first.type, "Identifier") ? identifierName(first) : undefined;
+  // A TypeScript `this` parameter comes first in oxc's params, so the context is the next one.
+  if (Object.is(firstName, "this")) return null;
   if (firstName !== undefined) names.add(firstName);
   const counts = new Map<string, number>();
   countIdentifiers(fn, names, counts);
