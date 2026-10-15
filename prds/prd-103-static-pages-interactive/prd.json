@@ -7,6 +7,6 @@
       "Step 2: Boot hydration for these modes, hydrate patched PPR holes in place, add the hydrate opt-out",
       "Step 3: Update the render-mode docs and run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

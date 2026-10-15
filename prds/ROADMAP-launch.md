@@ -32,7 +32,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 ### Next, in order
 
 0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
-1. PRD-103 static, ISR and PPR pages are interactive (today they ship no client JS, so every handler on them is dead). Then the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
+1. PRD-103 done (merged `44a1a15`, 2026-10-15). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
@@ -130,11 +130,21 @@ PRD order:
 
 ### Done recently
 
+PRD-103 (static, ISR and PPR pages hydrate, `export const hydrate = false` opts out), `main`
+fast-forwarded to `693608d` and pushed on 2026-10-15 with the user's yes.
 PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row), PRD-69 task 2
 (blog drafts, app since removed), the `create-fast` git isolation fix, the 0.x release renumbering.
 
 ### Loose ends with no owner yet
 
+- PRD-103 follow-up (high): `fast start` boots SSR pages by clearing the server HTML and rendering
+  again, not by hydrating, and plain links reload the page. Needs its own PRD: SSR pages in start
+  hydrate like cached pages do (the `data-fast-hydrate` path).
+- PRD-103 follow-up: dev, start and `fast build` all wrap pages in the root `_layout` only; nested
+  layouts are not rendered on these paths. Check against the router and fix in one place.
+- PRD-103 follow-ups (low): no test with `ssr: { templates: false }` on cached pages, no e2e for a
+  PPR page with `hydrate = false` or a delayed hole patch. Release note: a `dist/static` built before
+  PRD-103 has no client script, rebuild it.
 - PRD-108 follow-up: the no-drizzle guard fails on any older checkout, because `bun install`
   leaves an untracked `packages/db/node_modules`. Make the guard check tracked files only.
 - PRD-109 follow-ups (low): one edit can still match short ordinary words (`math` to `path`,
