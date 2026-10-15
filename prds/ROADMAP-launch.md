@@ -32,7 +32,8 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 ### Next, in order
 
 0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
-1. PRD-103 done (merged `44a1a15`, 2026-10-15). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
+1. PRD-103 done (merged `44a1a15`, 2026-10-15). Then PRD-110 nested layouts render, then PRD-111
+   `fast start` hydrates SSR pages. Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
@@ -137,11 +138,6 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
-- PRD-103 follow-up (high): `fast start` boots SSR pages by clearing the server HTML and rendering
-  again, not by hydrating, and plain links reload the page. Needs its own PRD: SSR pages in start
-  hydrate like cached pages do (the `data-fast-hydrate` path).
-- PRD-103 follow-up: dev, start and `fast build` all wrap pages in the root `_layout` only; nested
-  layouts are not rendered on these paths. Check against the router and fix in one place.
 - PRD-103 follow-ups (low): no test with `ssr: { templates: false }` on cached pages, no e2e for a
   PPR page with `hydrate = false` or a delayed hole patch. Release note: a `dist/static` built before
   PRD-103 has no client script, rebuild it.

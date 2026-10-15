@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "One layout-chain resolver; every _layout.tsx from routes/ to the page's directory wraps the page, outermost first, in dev, start, static pre-render and nav partials, and hydration adopts it",
+    "steps": [
+      "Step 1: Write the resolver unit test and the nested fixture e2e (markup order, clicks in each layout) in the root and production configs; see them fail",
+      "Step 2: Add the resolver and use it at every call site that loads _layout.tsx today",
+      "Step 3: Run every suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Client navigation keeps the shared layouts' DOM and state and re-renders only below the first layout that differs; nav partials match",
+    "steps": [
+      "Step 1: Write e2e: a counter in routes/nested/_layout.tsx survives navigation inside nested/, and the layout is removed when leaving it",
+      "Step 2: Make the client router and nav partials diff the layout chain",
+      "Step 3: Update docs/routing/layouts-outlets.mdx if behaviour detail changed, run every suite"
+    ],
+    "passes": false
+  }
+]
