@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "bind:value and bind:checked work on imported store members, states and form fields through a runtime binding; local sources compile as before",
+    "steps": [
+      "Step 1: Write compiler, core and e2e tests for imported store, state and form sources; see them fail",
+      "Step 2: Emit a runtime binding for imported roots and add the core helper",
+      "Step 3: Run every suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "A compiler error is never served untransformed: dev shows the error page with file and line in both server plugins, fast build fails",
+    "steps": [
+      "Step 1: Write CLI tests for a compile error in dev (error page) and build (non-zero exit)",
+      "Step 2: Replace the untransformed fallbacks with the error path",
+      "Step 3: Run every suite"
+    ],
+    "passes": false
+  }
+]
