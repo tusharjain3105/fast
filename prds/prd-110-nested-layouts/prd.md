@@ -33,7 +33,9 @@ Found during PRD-103 review; the user confirmed it by hand on 2026-10-15.
 **FR2** The page hydrates without replacing server HTML: Outlet anchors line up through every layout.
 **FR3** Client navigation between two pages under `routes/a/` keeps `routes/a/_layout.tsx` state (a
 counter in it survives); navigating out of `routes/a/` removes that layout.
-**FR4** Nav partials (`/__fast/nav/<path>`) return only what changed below the shared layouts.
+**FR4** Nav partials (`/__fast/nav/<path>`) keep returning the page alone: shared layouts stay mounted
+and a newly entered layout renders on the client (PM, 2026-10-15: sending layouts in partials needs
+hydration to scope its anchors to the partial, a bigger change for little gain).
 
 ## Testing
 

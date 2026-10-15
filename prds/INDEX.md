@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**69 of 92 PRDs complete**, 333 of 397 tasks ticked.
+**70 of 92 PRDs complete**, 335 of 397 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (23)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,10 +45,9 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 110 | [nested-layouts](./prd-110-nested-layouts/) | Nested layouts render | Not started |
 | 111 | [start-hydrates-ssr](./prd-111-start-hydrates-ssr/) | fast start hydrates SSR pages | Not started |
 
-## Complete (69)
+## Complete (70)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -121,6 +120,7 @@ its own commits and solution note saying the old number.
 | 107 | [cors](./prd-107-cors/) | `cors()` for cross-origin requests | 3 | yes |
 | 108 | [remove-drizzle](./prd-108-remove-drizzle/) | Remove Drizzle from Fast | 4 | yes |
 | 109 | [route-type](./prd-109-route-type/) | A `Route` type that lists every route export | 4 | yes |
+| 110 | [nested-layouts](./prd-110-nested-layouts/) | Nested layouts render | 2 | yes |
 
 ## Planned, with no folder yet
 

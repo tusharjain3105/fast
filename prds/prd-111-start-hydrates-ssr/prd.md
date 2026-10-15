@@ -28,7 +28,9 @@ and lost SPA navigation.
 boot is the same node after.
 **FR2** Handlers, `query()`, `bind:` and layout state work, and an internal link navigates without a
 full page load.
-**FR3** No dev code reaches the browser in `fast start` (no HMR client, no devtools).
+**FR3** The production client entry intercepts links on every page mode (static and ISR pages too)
+and registers routes' `navigation = "server"`, as the dev entry does (both found missing by PRD-110).
+**FR4** No dev code reaches the browser in `fast start` (no HMR client, no devtools).
 
 ## Testing
 
