@@ -703,7 +703,8 @@ export default function Page() {
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
-    const { staticFilePath, IMMUTABLE_CACHE_CONTROL } = await import("./build");
+    const { staticFilePath, IMMUTABLE_CACHE_CONTROL, HYDRATE_ROOT_ATTRIBUTE, PROD_BOOT_SCRIPT } =
+      await import("./build");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -2133,19 +2134,20 @@ ${ERROR_OVERLAY_SCRIPT}`
       return file;
     }
 
-    // A built page boots from the client entry `fast build` wrote.
-    const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
-
     interface DocumentShell {
       head: string;
       tail: string;
     }
 
-    /** The document a page's markup goes into: everything before it, and everything after. */
+    /**
+     * The document a page's markup goes into: everything before it, and everything after.
+     * `hydrate` marks the root so the built client entry hydrates it instead of mounting.
+     */
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
+      hydrate = false,
     ): DocumentShell {
       return {
         head: `
@@ -2162,7 +2164,7 @@ ${prodCssLinks}    <style>
     ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
 </head>
 <body style="margin:0">
-    <div id="root">`,
+    <div id="root"${hydrate ? ` ${HYDRATE_ROOT_ATTRIBUTE}` : ""}>`,
         tail: `</div>
     ${spaBootScript}
     ${LIVE_RELOAD_SCRIPT}
@@ -2493,9 +2495,14 @@ ${prodCssLinks}    <style>
             ? `import Layout from "/${routesName}/_layout.${isDev ? "tsx" : "js"}";`
             : "";
 
+          // Static, ISR and PPR pages hydrate like SSR pages: hydration adopts
+          // the cached HTML instead of re-rendering it (PRD-103). A page that
+          // exports `hydrate = false` gets no client script at all.
+          const hydratePage = metaModule.hydrate !== false;
+
           // --- Generate Native Import Map ---
           let importMap: { imports: Record<string, string> } | null = null;
-          if (isDev) {
+          if (isDev && hydratePage) {
             importMap = {
               imports: {
                 // Framework internals
@@ -2546,12 +2553,6 @@ ${prodCssLinks}    <style>
           }
           // --- End Import Map ---
 
-          // Static and ISR pages must not boot the SPA: the client-side Outlet
-          // re-invokes the component with new Date(), overwriting the
-          // cached server HTML and defeating the static/ISR render demo.
-          // Serve the pre-built HTML as-is; navigation is via full page loads.
-          const isStaticMode =
-            pageRenderMode === "static" || pageRenderMode === "ppr" || pageRenderMode === "isr";
           let spaBootScript = "";
 
           // Studio devtools: a side-effecting import placed BEFORE the page modules so
@@ -2560,9 +2561,9 @@ ${prodCssLinks}    <style>
             ? `import "@fast/core/studio-bridge";\n        `
             : "";
 
-          if (!isStaticMode) {
+          if (hydratePage) {
             if (isDev) {
-              if (pageRenderMode === "ssr") {
+              if (pageRenderMode === "ssr" || isCachedPage) {
                 spaBootScript = `<script type="module">
         // Records every mounted component instance so a later edit can swap it.
         // This has to run before hydration: an instance that mounts while the
@@ -2633,7 +2634,12 @@ ${prodCssLinks}    <style>
               .join("\n");
           }
 
-          const shell = documentShell(ssrStyles, importMap, spaBootScript);
+          const shell = documentShell(
+            ssrStyles,
+            importMap,
+            spaBootScript,
+            hydratePage && isCachedPage,
+          );
           const html = shell.head + ssrContent + shell.tail;
 
           if (logRenders) {
@@ -3444,7 +3450,11 @@ export default undefined;
           layouts = Layout ? [Layout] : [];
         }
         const Page = pageModule.default as PageComponent;
-        const { head, tail } = documentShell("", null, PROD_BOOT_SCRIPT);
+        const { head, tail } = documentShell(
+          "",
+          null,
+          pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
+        );
         const planned = routeFor(plan);
 
         function respond(content: string): Response {
@@ -3728,6 +3738,7 @@ export default undefined;
     const { resolve: pathResolve, join } = await import("node:path");
     const { rm } = await import("node:fs/promises");
     const { scanRoutes } = await import("../../core/src/router/scanner");
+    const { HYDRATE_ROOT_ATTRIBUTE, PROD_BOOT_SCRIPT } = await import("./build");
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
@@ -3800,6 +3811,7 @@ export default undefined;
     const clientEntrySource = `
 // Auto-generated SPA Boot Script
 import { registerRoutes, Outlet } from "@fast/core";
+import { hydrateApp } from "@fast/core/client";
 ${(await Bun.file(layoutPath).exists()) ? `import Layout from ${JSON.stringify(layoutPath)};` : ""}
 ${routeImports.join("\n")}
 
@@ -3808,7 +3820,11 @@ registerRoutes([
 ]);
 
 const root = document.getElementById("root");
-if (root) {
+// A static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
+if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
+  hydrateApp(Outlet);
+  console.log("⚡ Fast: Production page hydrated!");
+} else if (root) {
   root.innerHTML = "";
   root.appendChild(Outlet());
   console.log("⚡ Fast: Production SPA mounted!");
@@ -4118,6 +4134,7 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         // oxlint-disable-next-line typescript/no-explicit-any -- optional params() enumerator
         params?: () => any;
         loader?: unknown;
+        hydrate: boolean;
       }> = [];
       for (const r of routes) {
         try {
@@ -4131,16 +4148,23 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
             page: mod.default,
             params: mod.params,
             loader: mod.loader,
+            hydrate: mod.hydrate !== false,
           });
         } catch (err) {
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
       if (staticRoutes.length > 0) {
+        const layoutFile = pathResolve(routesDir, "_layout.tsx");
+        const layout = (await Bun.file(layoutFile).exists())
+          ? (await import(layoutFile)).default
+          : undefined;
         const staticResults = await prerenderStaticRoutes(staticRoutes, {
           outputDir: pathResolve(outDir, "static"),
           manifest: assetManifest,
           onSkip: (path) => skippedStaticPaths.push(path),
+          layouts: typeof layout === "function" ? [layout] : [],
+          bootScript: PROD_BOOT_SCRIPT,
         });
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));

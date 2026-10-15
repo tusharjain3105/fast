@@ -14,6 +14,7 @@ export const revalidate: number;      // isr only, seconds; default 60; 0 = neve
 export function params(): Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
                                       // static only: the paths `fast build` pre-renders
 export const pprPatchDelay: number;   // ppr only, milliseconds before the holes are patched; default 0
+export const hydrate: boolean;        // any mode; default true; false sends the page with no client script
 ```
 
 | `renderMode` | Renders | Cache key | Served from cache |
@@ -36,7 +37,13 @@ interface DynamicProps {
 }
 ```
 
-In the shell it renders the fallback inside `<div data-dynamic-id="dN">` and never runs its children. Per request the server renders the children and appends an inline script that swaps them in, in the same response.
+In the shell it renders the fallback inside `<div data-dynamic-id="dN">` and never runs its children. Per request the server renders the children and appends an inline script that swaps them in, in the same response, marks each patched hole `data-dynamic-ready` and dispatches a `fast:dynamic` event on `document`.
+
+**Pages in these modes are interactive.** A static, ISR or PPR page boots the client app and hydrates like an SSR page, in `fast dev` and `fast start`: event handlers, `query()`, synthetic events and `bind:` work, and a link out of the page is a client navigation (in `fast start`, as for SSR pages, a full page load). Hydration adopts the cached HTML; it does not render the page again, so the HTML a visitor was served stays on screen. On a PPR page the shell hydrates first and each `<Dynamic>` hole hydrates in place once it is patched in, on its own like a navigation partial: the ids inside a hole are numbered from zero, apart from the shell's. A hole held back by `pprPatchDelay` hydrates when the patch lands.
+
+Text the page computes differently in the browser keeps the server's value. A static page printing `new Date().toISOString()` shows the time it was rendered, not the time it was hydrated; only reactive values (a `state`, a `compute`) update after hydration.
+
+`export const hydrate = false` sends a page with no client script at all: no boot module, no import map in `fast dev`, nothing to hydrate. Its handlers never run. On a PPR page the inline script that patches the holes in still runs, since without it the holes would show their fallback forever. In `fast start` the root of a hydrated static, ISR or PPR page carries `data-fast-hydrate`, which tells the built client entry to hydrate rather than mount.
 
 Every cached page response carries two headers:
 
@@ -109,6 +116,8 @@ The `<Dynamic>` boundary is explicit rather than inferred. A framework could try
 
 The headers exist so a CDN can do the same caching the server does, and so you can see it from curl. The `Set-Cookie` downgrade is the one thing a CDN cannot be trusted to work out: a cached response with one visitor's session cookie in it is served to the next visitor.
 
+Caching is about where the HTML comes from, not about whether the page works. A cached page hydrates like any other, because since hydration adopts the server DOM instead of rendering it again, hydrating a cached page leaves the cached HTML exactly as it was sent. Holes hydrate on their own because their HTML comes from a different render than the shell's; numbering their ids apart keeps the two from colliding. `hydrate = false` exists for the page that really is a document, where shipping the client app is pure cost.
+
 The bound exists because the key includes the query string. Without one, every distinct query a crawler or an attacker sends is a page held in memory forever.
 
 A render that throws is never cached. On a first render the request gets the normal error page and the next request tries again. When a background regeneration throws, the stale copy stays in the cache, the error is logged, and the next request retries. When a regeneration's loader answers instead (a redirect, a 404, an `error()`), the entry is dropped and the next request gets that answer live: a page that is gone stops being served.
@@ -164,14 +173,26 @@ export default function ProductPage(): Node {
 }
 ```
 
+A static page that ships no JavaScript:
+
+```tsx
+// routes/legal/terms.tsx
+export const renderMode = "static";
+export const hydrate = false;
+
+export default function Terms(): Node {
+  return <TermsText />;
+}
+```
+
 The caveats:
 
 - A `loader` on a cached page is cached with it: a static page runs it once per path (at `fast build` for each `params()` path), an ISR or PPR page once per cache fill. A cache hit runs neither the loader nor the render. A loader that answers with a redirect or `error()` is never cached. At `fast build`, a loader that throws, redirects or errors skips that path with a warning, the build lists every skipped path at the end, and the server answers those paths live.
 - A cached page whose loader or render reads the request is not cached at all (the BYPASS rule above). A component that reads `Fast.server` belongs inside a `<Dynamic>` on a PPR page, where the holes are rendered per request.
 - A static page is one per path: its loader and its components see the URL without its query, even when the request that filled the cache carried one.
 - Keep anything user-specific inside a `<Dynamic>`. A signed-in username in a PPR shell, or anywhere on a static or ISR page, is a cache poisoning bug, and it will be served to the next visitor.
-- Pages in these three modes do not boot the client app today: the server sends no hydration script, so event handlers in them do not fire and a link out of them is a full page load.
-- The file `fast build` pre-renders for a static page holds the page without its `_layout`.
+- Hydration keeps the cached text. Anything that should differ per visitor or per moment belongs in a `<Dynamic>` hole, or in reactive state that changes after load.
+- The file `fast build` pre-renders for a static page holds the page inside its `_layout`, as the server renders it, so the client can hydrate it.
 - The caches live in the server process. `fast dev` clears them whenever a route file changes; under `fast start` they last until the process restarts. There is no on-demand invalidation of a single path.
 - `revalidate` is read as a number. A missing or non-number value is 60; `0` means the page renders on every request, as SSR.
 
@@ -185,6 +206,7 @@ The caveats:
 | PPR | `<Dynamic>`, holes inlined in the same response | `<Suspense>` marks the holes, which stream in | Server islands, fetched after the page | Not built in |
 | Cache headers | `X-Fast-Cache`, mode-derived `Cache-Control` | `x-nextjs-cache`, mode-derived `Cache-Control` | Yours to set | Yours to set |
 | Streaming | No | Yes | Server islands load after the shell | Yes |
+| Client JavaScript on a cached page | Hydrates by default; `export const hydrate = false` sends none | Hydrates its client components | None by default; each island opts in | Hydrates |
 
 Next is well ahead here, and it is worth being plain about that. Its ISR has on-demand invalidation by tag and by path, so a CMS webhook can expire exactly the affected pages; Fast's ISR is TTL-only, so a change waits out the TTL or a restart. Next streams PPR holes into the response as they resolve, so the shell reaches the browser before the slowest hole is done; Fast renders every hole before it sends anything, then inlines them, so the response waits for the slowest hole.
 
@@ -210,6 +232,19 @@ A feed page where only the viewer's own reaction is per-request:
     <YourReaction riffId={riff.id} />
   </Dynamic>
 </article>
+```
+
+A PPR hole with a handler, which works once the hole is patched in:
+
+```tsx
+function LikeButton(): Node {
+  const likes = state(0);
+  return <button onClick={() => likes.value++}>{likes.value}</button>;
+}
+
+<Dynamic fallback={<p>Loading</p>}>
+  <LikeButton />
+</Dynamic>
 ```
 
 A page that must never be cached but wants to stay in ISR mode for later:

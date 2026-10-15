@@ -245,6 +245,42 @@ describe("renderForMode() — ppr", () => {
     expect(script1).toContain("Hole-");
     expect(script2).toContain("Hole-");
   });
+
+  // PRD-103: the hydrated page adopts a hole once the script says it is in.
+  it("patch script — patches the hole, marks it ready and tells the page", async () => {
+    const factory = () =>
+      h(
+        "div",
+        null,
+        h(
+          Dynamic,
+          { fallback: h("span", null, "Loading") as Node },
+          h("p", null, "Real") as Node,
+        ) as Node,
+      ) as Node;
+    const { content } = await renderForMode(factory, "ppr", {
+      caches: both(new Map()),
+      cacheKey: "/ppr",
+    });
+    const script = /<script>([\s\S]*)<\/script>$/.exec(content)?.[1] ?? "";
+
+    const attributes = new Map<string, string>([["data-dynamic-id", "d0"]]);
+    const hole = {
+      innerHTML: "<span>Loading</span>",
+      getAttribute: (name: string) => attributes.get(name) ?? null,
+      setAttribute: (name: string, value: string) => void attributes.set(name, value),
+    };
+    const dispatched: string[] = [];
+    const fakeDocument = {
+      getElementById: () => ({ querySelectorAll: () => [hole] }),
+      dispatchEvent: (event: { type: string }) => void dispatched.push(event.type),
+    };
+    new Function("document", script)(fakeDocument);
+
+    expect(hole.innerHTML).toBe("<p>Real</p>");
+    expect(attributes.has("data-dynamic-ready")).toBe(true);
+    expect(dispatched).toEqual(["fast:dynamic"]);
+  });
 });
 
 // ---------------------------------------------------------------------------

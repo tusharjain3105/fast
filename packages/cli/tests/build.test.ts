@@ -228,6 +228,45 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
     expect(existsSync(join(staticDir, "about", "index.html"))).toBe(true);
   });
 
+  // PRD-103: the file is what the server would render, so the client can hydrate it.
+  it("renders the page inside its layouts and the Outlet anchors, with the boot script", async () => {
+    const staticDir = join(tmpDir, "static");
+    const layout = (props: { children?: Node }) =>
+      h("div", { "data-testid": "layout" }, props.children as Node) as Node;
+    const page = () => h("p", null, "inside") as Node;
+    const routes = [{ path: "/", page, render: "static" as const }];
+
+    await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest: {},
+      layouts: [layout],
+      bootScript: '<script type="module" src="/boot.js"></script>',
+    });
+
+    const html = readFileSync(join(staticDir, "index.html"), "utf8");
+    expect(html).toContain(
+      '<!--outlet-0-start--><div data-testid="layout"><!--outlet-1-start--><p>inside</p><!--outlet-1-end--></div><!--outlet-0-end-->',
+    );
+    expect(html).toContain('<div id="root" data-fast-hydrate>');
+    expect(html).toContain('<script type="module" src="/boot.js"></script>');
+  });
+
+  it("a page that exports hydrate = false gets no boot script and no hydration mark", async () => {
+    const staticDir = join(tmpDir, "static");
+    const page = () => h("p", null, "quiet") as Node;
+    const routes = [{ path: "/", page, render: "static" as const, hydrate: false }];
+
+    await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest: {},
+      bootScript: '<script type="module" src="/boot.js"></script>',
+    });
+
+    const html = readFileSync(join(staticDir, "index.html"), "utf8");
+    expect(html).toContain('<div id="root">');
+    expect(html).not.toContain('<script type="module"');
+  });
+
   it("runs the loader for each path with its params, and the HTML holds the data", async () => {
     const staticDir = join(tmpDir, "static");
     const seen: Array<{ params: unknown; pathname: string }> = [];

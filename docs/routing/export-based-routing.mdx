@@ -63,6 +63,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | `"ssr"` | How and when the page is rendered and cached. |
 | `revalidate` | number, seconds | `60` | ISR: how long a cached page is served before it is rendered again in the background. 0 never caches. |
 | `pprPatchDelay` | number, milliseconds | `0` | PPR: the delay before the dynamic holes are patched in. |
+| `hydrate` | boolean | `true`, the page boots the client and hydrates | `false`: the page is sent with no client script, so nothing in it is interactive. |
 | `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
 | `title` | string, or `(params) => string` | none, the title is unchanged | The document title sent with a server navigation partial. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |

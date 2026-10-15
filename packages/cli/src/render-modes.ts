@@ -14,8 +14,8 @@
 //   "ppr":    the shell is cached after the first render (keyed by path plus
 //             sorted query), with the loader data the holes render from. Holes
 //             are rendered fresh on every request, and an inline <script>
-//             patches [data-dynamic-id] elements synchronously. The SPA is NOT
-//             booted for PPR pages: it would wipe the shell.
+//             patches [data-dynamic-id] elements synchronously. The page
+//             hydrates the shell and then each hole in place (PRD-103).
 //
 //   "isr":    stale-while-revalidate through @fast/core's ISR cache.
 //
@@ -24,6 +24,7 @@
 
 // Imported statically: an import() per render costs a resolve and a promise on
 // every request. The CLI's other core imports already use the same relative path.
+import { DYNAMIC_PATCHED_EVENT, DYNAMIC_READY_ATTRIBUTE } from "../../core/src/dom/dynamic";
 import { _handleISRPage } from "../../core/src/ssr/isr";
 import { renderPPRHoles, renderPPRShell } from "../../core/src/ssr/ppr";
 import { renderToString } from "../../core/src/ssr/render";
@@ -300,6 +301,8 @@ export function readCacheConfig(value: unknown, defaultMaxEntries: number): Cach
 // patchDelay (ms) is page-controlled: pages export `pprPatchDelay` to opt in
 // to a visible skeleton animation in dev. Zero means instant (production-like).
 // ---------------------------------------------------------------------------
+// Each patched hole is marked ready and the page told, so a hydrated page
+// hydrates the hole in place (PRD-103).
 function buildPatchScript(holes: Record<string, string>, patchDelay: number): string {
   const holesJson = JSON.stringify(holes);
   const patch = `var root=document.getElementById("root");
@@ -307,8 +310,9 @@ if(!root)return;
 var els=root.querySelectorAll("[data-dynamic-id]");
 for(var i=0;i<els.length;i++){
   var id=els[i].getAttribute("data-dynamic-id");
-  if(id&&h[id]!==undefined)els[i].innerHTML=h[id];
-}`;
+  if(id&&h[id]!==undefined){els[i].innerHTML=h[id];els[i].setAttribute(${JSON.stringify(DYNAMIC_READY_ATTRIBUTE)},"");}
+}
+document.dispatchEvent(new Event(${JSON.stringify(DYNAMIC_PATCHED_EVENT)}));`;
   return patchDelay > 0
     ? `<script>(function(){var h=${holesJson};setTimeout(function(){${patch}},${patchDelay});})();</script>`
     : `<script>(function(){var h=${holesJson};${patch}})();</script>`;

@@ -96,6 +96,13 @@ export const ROUTE_EXPORTS = [
     summary: "PPR: the delay before the dynamic holes are patched in.",
   },
   {
+    name: "hydrate",
+    kind: "config",
+    type: "boolean",
+    defaultValue: "`true`, the page boots the client and hydrates",
+    summary: "`false`: the page is sent with no client script, so nothing in it is interactive.",
+  },
+  {
     name: "params",
     kind: "config",
     type: "`() => Params[]` or a Promise of one",

@@ -13,9 +13,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
+import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
+import { LOADER_STATE_KEY } from "../../core/src/router/loader";
 import type { RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
+import { _setSSRUrl } from "../../core/src/router/url";
 import { renderToString } from "../../core/src/ssr/render";
 import { runLoader } from "./route-loader";
 
@@ -35,6 +37,15 @@ export interface AssetManifestEntry {
 // AssetManifest is keyed by source module path (a route's `filePath`) so the
 // server can resolve a matched route → its hashed assets without re-scanning.
 export type AssetManifest = Record<string, AssetManifestEntry>;
+
+/** The script a built page boots from: the client entry `fast build` writes. */
+export const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+
+/**
+ * Set on the root of a page the client entry hydrates rather than mounts: a
+ * static, ISR or PPR page, whose server HTML must stay in place (PRD-103).
+ */
+export const HYDRATE_ROOT_ATTRIBUTE = "data-fast-hydrate";
 
 // Minimal shape of a Bun.build output artifact that we actually read.
 type BuildOutput = { path: string; kind: string };
@@ -133,29 +144,37 @@ export function writeAssetManifest(manifest: AssetManifest, outDir: string): str
 // before </body>. A missing entry leaves the HTML untouched.
 export function injectAssetTags(html: string, entry: AssetManifestEntry | undefined): string {
   if (!entry) return html;
-
-  let out = html;
-
-  if (entry.css.length > 0) {
-    const links = entry.css.map((c) => `<link rel="stylesheet" href="/${c}">`).join("");
-    out = out.replace("</head>", `${links}</head>`);
-  }
-
   const script = `<script type="module" src="/${entry.file}"></script>`;
-  out = out.replace("</body>", `${script}</body>`);
+  return injectStylesheets(html, entry).replace("</body>", `${script}</body>`);
+}
 
-  return out;
+// The manifest entry's stylesheets, linked in <head>.
+function injectStylesheets(html: string, entry: AssetManifestEntry | undefined): string {
+  if (!entry || entry.css.length === 0) return html;
+  const links = entry.css.map((c) => `<link rel="stylesheet" href="/${c}">`).join("");
+  return html.replace("</head>", `${links}</head>`);
 }
 
 // ---------------------------------------------------------------------------
 // Static pre-rendering
 // ---------------------------------------------------------------------------
 
+// oxlint-disable-next-line typescript/no-explicit-any -- layouts take children, pages take params
+type PrerenderComponent = (props: any) => Node;
+
 export interface PrerenderOptions {
   outputDir: string;
   manifest: AssetManifest;
   /** A path left for the server to answer live: its loader threw, redirected or errored. */
   onSkip?: (path: string, reason: string) => void;
+  /** The layouts around every page, outermost first, rendered as the server renders them. */
+  layouts?: PrerenderComponent[];
+  /**
+   * The client boot script. A page gets it, and its root is marked for
+   * hydration, unless the page exports `hydrate = false`. Without it no page
+   * gets a script.
+   */
+  bootScript?: string;
 }
 
 export interface StaticBuildResult {
@@ -165,7 +184,8 @@ export interface StaticBuildResult {
 
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
 // script is already embedded inside `content` by renderToString.
-function wrapDocument(content: string): string {
+function wrapDocument(content: string, bootScript: string): string {
+  const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -173,7 +193,8 @@ function wrapDocument(content: string): string {
     <title>Fast App</title>
 </head>
 <body style="margin:0">
-    <div id="root">${content}</div>
+    ${root}${content}</div>
+    ${bootScript}
 </body>
 </html>`;
 }
@@ -191,11 +212,13 @@ function fillParams(template: string, params: Record<string, string>): string {
 }
 
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
-// HTML file with manifest-injected asset tags, written to dist/static/{path}.
+// HTML file with its stylesheets and the boot script, written to dist/static/{path}.
 // The output requires no SSR middleware to serve. A route's loader runs once per
 // path, with that path's params, and its data rides in the hydration state.
 export async function prerenderStaticRoutes(
-  routes: Array<Omit<RouteConfig, "loader"> & { filePath?: string; loader?: unknown }>,
+  routes: Array<
+    Omit<RouteConfig, "loader"> & { filePath?: string; loader?: unknown; hydrate?: boolean }
+  >,
   options: PrerenderOptions,
 ): Promise<StaticBuildResult[]> {
   const results: StaticBuildResult[] = [];
@@ -240,11 +263,21 @@ export async function prerenderStaticRoutes(
         loaded.kind === "data"
           ? { [LOADER_STATE_KEY]: { href: urlPath, data: loaded.data, pathOnly: true } }
           : {};
+      // As the server renders a page: inside its layouts, between the Outlet
+      // anchors the client adopts when it hydrates, with `url` set to the path.
+      _setSSRUrl(urlPath, route.path);
       const content = await renderToString(
-        () => (route.page as (p: Record<string, unknown>) => Node)(pageProps(params, loaded.data)),
+        () =>
+          _renderOutletSSR({
+            layouts: options.layouts ?? [],
+            page: route.page as PrerenderComponent,
+            params,
+            data: loaded.data,
+          }),
         { state },
       );
-      const html = injectAssetTags(wrapDocument(content), entry);
+      const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
+      const html = injectStylesheets(wrapDocument(content, bootScript), entry);
 
       const file = pathToFile(urlPath, options.outputDir);
       mkdirSync(path.dirname(file), { recursive: true });

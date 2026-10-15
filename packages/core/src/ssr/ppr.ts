@@ -11,7 +11,13 @@
 // of each data-dynamic-id element with the rendered hole HTML.
 // ---------------------------------------------------------------------------
 
-import { _resetDynamicIds, _setPPRHolesCaptureMode, _setPPRShellMode } from "../dom/dynamic";
+import {
+  _resetDynamicIds,
+  _setPPRHolesCaptureMode,
+  _setPPRShellMode,
+  DYNAMIC_PATCHED_EVENT,
+  DYNAMIC_READY_ATTRIBUTE,
+} from "../dom/dynamic";
 import { renderToString } from "./render";
 
 // ---------------------------------------------------------------------------
@@ -61,7 +67,8 @@ export async function renderPPRHoles(
 
 // ---------------------------------------------------------------------------
 // patchDynamicHoles — replace each [data-dynamic-id] element's inner HTML
-// with the corresponding rendered hole content.
+// with the corresponding rendered hole content, then tells a hydrated page
+// the holes are in, so it hydrates them.
 // ---------------------------------------------------------------------------
 export function patchDynamicHoles(root: Element, holes: Map<string, string>): void {
   const marked = root.querySelectorAll("[data-dynamic-id]");
@@ -71,6 +78,8 @@ export function patchDynamicHoles(root: Element, holes: Map<string, string>): vo
     const html = holes.get(id);
     if (html !== undefined) {
       (el as HTMLElement).innerHTML = html;
+      el.setAttribute(DYNAMIC_READY_ATTRIBUTE, "");
     }
   }
+  root.ownerDocument.dispatchEvent(new Event(DYNAMIC_PATCHED_EVENT));
 }

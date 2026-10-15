@@ -178,6 +178,15 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   pprPatchDelay?: number;
 
   /**
+   * `false`: the page is sent with no client script, so nothing in it is interactive.
+   *
+   * Default: `true`, the page boots the client and hydrates
+   *
+   * @example export const hydrate = false;
+   */
+  hydrate?: boolean;
+
+  /**
    * Static pages: the param sets `fast build` pre-renders, one page each.
    *
    * Default: none, one render of the bare path

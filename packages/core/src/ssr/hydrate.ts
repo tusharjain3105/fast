@@ -11,6 +11,13 @@
 // ---------------------------------------------------------------------------
 
 import {
+  _resetDynamicIds,
+  _takePendingHoles,
+  DYNAMIC_PATCHED_EVENT,
+  DYNAMIC_READY_ATTRIBUTE,
+  type PendingHole,
+} from "../dom/dynamic";
+import {
   fireMountLifecycles,
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -306,6 +313,49 @@ function attachCollectedBindings(root: ParentNode): void {
   hydrate(root, signals);
 }
 
+// A PPR hole's content is numbered from zero and hydrated on its own, so the
+// run around it must not find its elements. Its children are set aside for
+// that run (the marked element stays, so <Dynamic> finds it) and put back.
+function setHolesAside(root: ParentNode): () => void {
+  const holes = Array.from(root.querySelectorAll("[data-dynamic-id]"));
+  if (holes.length === 0) return () => {};
+  const contents = holes.map((el) => {
+    const content = el.ownerDocument.createDocumentFragment();
+    while (el.firstChild) content.appendChild(el.firstChild);
+    return content;
+  });
+  return () => {
+    // Innermost first: a nested hole sits in its parent's set-aside content.
+    for (let i = holes.length - 1; i >= 0; i--) holes[i].appendChild(contents[i]);
+  };
+}
+
+function hydrateHole(hole: PendingHole): void {
+  _hydrateInto(hole.el, hole.render, {});
+}
+
+// A hole is hydrated once its content is patched in: now, or when the patch
+// script says it has run (a page's pprPatchDelay holds it back).
+function hydrateHoles(holes: PendingHole[]): void {
+  const waiting = holes.filter((hole) => {
+    if (!hole.el.hasAttribute(DYNAMIC_READY_ATTRIBUTE)) return true;
+    hydrateHole(hole);
+    return false;
+  });
+  if (waiting.length === 0) return;
+  const doc = waiting[0].el.ownerDocument;
+  function onPatched(): void {
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      const hole = waiting[i];
+      if (!hole.el.hasAttribute(DYNAMIC_READY_ATTRIBUTE)) continue;
+      waiting.splice(i, 1);
+      hydrateHole(hole);
+    }
+    if (waiting.length === 0) doc.removeEventListener(DYNAMIC_PATCHED_EVENT, onPatched);
+  }
+  doc.addEventListener(DYNAMIC_PATCHED_EVENT, onPatched);
+}
+
 /**
  * Hydrates an existing server-rendered Fast app.
  *
@@ -333,18 +383,24 @@ export function hydrateApp(Page: FastComponent): void {
   // Phase 1: Re-run the component tree in hydration mode.
   _resetSSRRegistry();
   _resetEventRegistry();
+  _resetDynamicIds();
   _setSSRStringMode(false);
-  _setHydrating(true);
-  _setHydrationRoot(root);
-
+  const restoreHoles = setHolesAside(root);
   try {
-    Page({});
-  } finally {
-    _setHydrating(false);
-    _setHydrationRoot(null);
-  }
+    _setHydrating(true);
+    _setHydrationRoot(root);
+    try {
+      Page({});
+    } finally {
+      _setHydrating(false);
+      _setHydrationRoot(null);
+    }
 
-  attachCollectedBindings(root);
+    attachCollectedBindings(root);
+  } finally {
+    restoreHoles();
+  }
+  const holes = _takePendingHoles();
 
   // Cleanup registries.
   _resetSSRRegistry();
@@ -352,6 +408,7 @@ export function hydrateApp(Page: FastComponent): void {
 
   // Last, so every handler sees its subtree's events and reactive props attached.
   fireMountLifecycles(root);
+  hydrateHoles(holes);
 }
 
 /**
@@ -376,19 +433,26 @@ export function _hydrateInto(
 
   _resetSSRRegistry();
   _resetEventRegistry();
+  _resetDynamicIds();
   _setSSRStringMode(false);
-  _setHydrating(true);
-  // Control-flow markers are looked up inside `container` only: the partial's
-  // ids restart at zero and would otherwise match the live layout's.
-  _setHydrationRoot(container);
+  const restoreHoles = setHolesAside(container);
   try {
-    factory();
-  } finally {
-    _setHydrating(false);
-    _setHydrationRoot(null);
-  }
+    _setHydrating(true);
+    // Control-flow markers are looked up inside `container` only: the partial's
+    // ids restart at zero and would otherwise match the live layout's.
+    _setHydrationRoot(container);
+    try {
+      factory();
+    } finally {
+      _setHydrating(false);
+      _setHydrationRoot(null);
+    }
 
-  attachCollectedBindings(container);
+    attachCollectedBindings(container);
+  } finally {
+    restoreHoles();
+  }
+  const holes = _takePendingHoles();
 
   _resetSSRRegistry();
   _resetEventRegistry();
@@ -397,4 +461,5 @@ export function _hydrateInto(
   const mountRoots = container instanceof Element ? [container] : Array.from(container.children);
   insert?.();
   for (const el of mountRoots) fireMountLifecycles(el);
+  hydrateHoles(holes);
 }
