@@ -59,6 +59,14 @@ export default function Page(): Node {
 }
 `,
   "routes/quiet-ssr/index.tsx": page("ssr", "export const hydrate = false;"),
+  "routes/ssr/index.tsx": page("ssr"),
+  "routes/ssr-loader/index.tsx": `import { state } from "@fast/core";
+export async function loader(): Promise<{ start: number }> { return { start: 1 }; }
+export default function Page({ data }: { data: { start: number } }): Node {
+  const clicks = state(data.start);
+  return <button type="button" onClick={() => clicks.value++}>{clicks.value}</button>;
+}
+`,
 };
 
 let app: string;
@@ -154,6 +162,19 @@ function describeHydration(command: "dev" | "start"): void {
       });
     }
 
+    // PRD-111: an SSR page hydrates in start as in dev, on the plain-page fast path and off it.
+    for (const path of ["/ssr", "/ssr-loader"]) {
+      it(`${path} — an SSR page is marked for hydration`, async () => {
+        const html = await server.html(path);
+        if (command === "dev") {
+          expect(html).toContain("hydrateApp(Outlet)");
+        } else {
+          expect(html).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+          expect(html).toContain('<div id="root" data-fast-hydrate>');
+        }
+      });
+    }
+
     for (const path of ["/quiet", "/quiet-ssr", "/quiet-ppr"]) {
       it(`${path} — hydrate = false sends no module script`, async () => {
         const html = await server.html(path);
@@ -170,6 +191,12 @@ function describeHydration(command: "dev" | "start"): void {
     });
 
     if (command === "start") {
+      it("the client entry intercepts links and registers server navigation", () => {
+        const entry = readFileSync(join(app, ".fast", "dist", "client-entry.ts"), "utf8");
+        expect(entry).toContain("initRouter();");
+        expect(entry).toContain("serverNav: false");
+      });
+
       it("a pre-rendered static page holds its layout and the Outlet anchors", () => {
         const file = join(app, ".fast", "dist", "static", "static", "index.html");
         const html = readFileSync(file, "utf8");

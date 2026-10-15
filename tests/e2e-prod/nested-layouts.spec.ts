@@ -1,7 +1,6 @@
 // tests/e2e/nested-layouts.spec.ts against the built app (PRD-110). The static
-// page is the file `fast build` pre-rendered. Under `fast start` an SSR page is
-// mounted again rather than hydrated (PRD-111), so only static and ISR pages
-// are checked for keeping their server HTML.
+// page is the file `fast build` pre-rendered. Every mode hydrates under
+// `fast start` (PRD-111), so each keeps its server HTML.
 import { expect, type Page, test } from "@playwright/test";
 
 function collectErrors(page: Page): string[] {
@@ -15,10 +14,10 @@ function collectErrors(page: Page): string[] {
 
 const CHAIN = '[data-testid="layout"] [data-testid="nested-layout"] [data-testid="deep-layout"]';
 
-for (const [path, pageId, hydrates] of [
-  ["/nested/deep", "deep-page", false],
-  ["/nested/deep/static", "deep-static-page", true],
-  ["/nested/deep/isr", "deep-isr-page", true],
+for (const [path, pageId] of [
+  ["/nested/deep", "deep-page"],
+  ["/nested/deep/static", "deep-static-page"],
+  ["/nested/deep/isr", "deep-isr-page"],
 ] as const) {
   test.describe(`${path}`, () => {
     test("renders inside every layout above it, outermost first", async ({ request }) => {
@@ -44,10 +43,8 @@ for (const [path, pageId, hydrates] of [
       await page.getByTestId("page-counter").click();
       await expect(page.getByTestId("page-counter")).toHaveText("1");
 
-      if (hydrates) {
-        await expect(page.getByTestId("nested-rendered-on")).toHaveText("server");
-        await expect(page.getByTestId("deep-rendered-on")).toHaveText("server");
-      }
+      await expect(page.getByTestId("nested-rendered-on")).toHaveText("server");
+      await expect(page.getByTestId("deep-rendered-on")).toHaveText("server");
       expect(errors).toEqual([]);
     });
   });
@@ -74,7 +71,7 @@ test.describe("client navigation through nested layouts", () => {
     await expect(page.getByTestId("nested-layout-counter")).toHaveText("2");
   });
 
-  // From the SSR page: a hydrated page's links still load in full under `fast start` (PRD-111).
+  // From the SSR page, whose links are client navigations under `fast start` (PRD-111).
   test("leaving nested/ removes its layout and keeps the root one", async ({ page }) => {
     await page.goto("/nested/deep");
     await page.getByTestId("layout-counter").click();

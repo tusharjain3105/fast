@@ -2676,7 +2676,7 @@ ${prodCssLinks}    <style>
             ssrStyles,
             importMap,
             spaBootScript,
-            hydratePage && isCachedPage,
+            hydratePage && (pageRenderMode === "ssr" || isCachedPage),
           );
           const html = shell.head + ssrContent + shell.tail;
 
@@ -3491,6 +3491,7 @@ export default undefined;
           "",
           null,
           pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
+          pageModule.hydrate !== false,
         );
         const planned = routeFor(plan);
 
@@ -3822,7 +3823,12 @@ export default undefined;
     )(routeIndex);
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
-      .map((entry) => ({ path: entry.path, filePath: entry.filePath, loader: entry.hasLoader }));
+      .map((entry) => ({
+        path: entry.path,
+        filePath: entry.filePath,
+        loader: entry.hasLoader,
+        serverNav: entry.navigation === "server",
+      }));
 
     const entrypoints = routes.map((r) => r.filePath);
 
@@ -3844,14 +3850,14 @@ export default undefined;
       const r = routes[i];
       routeImports.push(`import Route${i} from ${JSON.stringify(r.filePath)};`);
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${layoutsByRoute.fields[i]}, loader: ${r.loader} }`,
+        `{ path: "${r.path}", page: Route${i}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader} }`,
       );
     }
 
     const clientEntrySource = `
 // Auto-generated SPA Boot Script
 import { registerRoutes, Outlet } from "@fast/core";
-import { hydrateApp } from "@fast/core/client";
+import { hydrateApp, initRouter } from "@fast/core/client";
 ${layoutsByRoute.imports.join("\n")}
 ${routeImports.join("\n")}
 
@@ -3859,8 +3865,11 @@ registerRoutes([
   ${routeEntries.join(",\n  ")}
 ]);
 
+// Same-origin links are client navigations on every page mode, as in dev.
+initRouter();
+
 const root = document.getElementById("root");
-// A static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
+// An SSR, static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
 if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
   hydrateApp(Outlet);
   console.log("⚡ Fast: Production page hydrated!");
