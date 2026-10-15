@@ -427,6 +427,93 @@ describe("Outlet — navigation scenarios", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-110 Task 2: nested layout chains across client navigation
+// ---------------------------------------------------------------------------
+describe("Outlet — nested layout chains", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  const renders: Record<string, number> = {};
+  function counted(name: string, isLayout: boolean): (props: { children?: Node }) => Node {
+    return ({ children }) => {
+      renders[name] = (renders[name] ?? 0) + 1;
+      const el = document.createElement("div");
+      el.className = name;
+      if (isLayout && children instanceof Node) el.appendChild(children);
+      return el;
+    };
+  }
+
+  async function setup(): Promise<HTMLDivElement> {
+    for (const key of Object.keys(renders)) delete renders[key];
+    const Root = counted("root", true);
+    const Nested = counted("nested", true);
+    const Deep = counted("deep", true);
+    registerRoutes([
+      { path: "/nested", page: counted("page-a", false), layouts: [Root, Nested] },
+      { path: "/nested/other", page: counted("page-b", false), layouts: [Root, Nested] },
+      { path: "/nested/deep", page: counted("page-x", false), layouts: [Root, Nested, Deep] },
+      { path: "/outside", page: counted("page-out", false), layouts: [Root] },
+    ]);
+    navigate("http://localhost/nested");
+    await Promise.resolve();
+    return mount(Outlet({}));
+  }
+
+  async function go(path: string): Promise<void> {
+    navigate(`http://localhost${path}`);
+    await Promise.resolve();
+  }
+
+  it("renders the chain outermost first", async () => {
+    const container = await setup();
+    expect(container.querySelector(".root > .nested > .page-a")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("keeps the shared layouts and adds the deeper one when going down", async () => {
+    const container = await setup();
+    await go("/nested/deep");
+    expect(container.querySelector(".root > .nested > .deep > .page-x")).not.toBeNull();
+    expect(renders.root).toBe(1);
+    expect(renders.nested).toBe(1);
+    expect(renders.deep).toBe(1);
+    cleanup(container);
+  });
+
+  it("removes the deeper layout when going back up, rendering the page once", async () => {
+    const container = await setup();
+    await go("/nested/deep");
+    await go("/nested/other");
+    expect(container.querySelector(".deep")).toBeNull();
+    expect(container.querySelector(".root > .nested > .page-b")).not.toBeNull();
+    expect(renders["page-b"]).toBe(1);
+    expect(renders.nested).toBe(1);
+    cleanup(container);
+  });
+
+  it("an Outlet whose layout was removed renders nothing on later navigations", async () => {
+    const container = await setup();
+    await go("/nested/deep");
+    await go("/nested/other");
+    await go("/nested");
+    await go("/outside");
+    // Each visit renders its page once; a detached Outlet left behind by the
+    // deep layout would render every later page a second time, off screen.
+    expect(renders["page-a"]).toBe(2);
+    expect(renders["page-b"]).toBe(1);
+    expect(renders["page-out"]).toBe(1);
+    expect(container.querySelector(".nested")).toBeNull();
+    expect(container.querySelector(".root > .page-out")).not.toBeNull();
+    expect(renders.root).toBe(1);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // PRD Item 4: <a> tag interception
 // ---------------------------------------------------------------------------
 describe("h() — <a> tag interception", () => {

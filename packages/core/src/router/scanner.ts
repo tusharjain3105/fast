@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { basename, join, relative, sep } from "node:path";
 
 import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
+import { LAYOUT_FILE } from "./layout-chain";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
 import { convertSegment } from "./segments";
 
@@ -108,6 +109,8 @@ export interface RouteIndex {
    * misspelled (`export function get`), for the near-miss warning.
    */
   helperFiles(): RouteFileInfo[];
+  /** Every `_layout.tsx` outside an underscore directory, absolute. */
+  layoutFiles(): string[];
   /** The merged table; throws the first parse or conflict error. */
   entries(): ScannedRouteEntry[];
   /** Re-reads one changed path: an edit, an addition, a deletion or a directory. */
@@ -274,6 +277,31 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   const broken = new Map<string, RouteTableError>();
   const legacy = new Map<string, RouteFileInfo>();
   const helpers = new Map<string, RouteFileInfo>();
+  const layouts = new Set<string>();
+
+  // A layout is not a route, but one without a default export would wrap
+  // every page below it in nothing, so it fails the table like a route error.
+  function readLayout(filePath: string): void {
+    let exports: RouteExports;
+    try {
+      exports = readRouteExports(filePath, fs.readFileSync(filePath, "utf8"));
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      broken.set(filePath, new RouteTableError(`Failed to parse layout ${filePath}: ${detail}`));
+      return;
+    }
+    if (!exports.names.includes("default")) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} is a layout but has no default export. ` +
+            `Export the layout component as default: export default function Layout({ children }).`,
+        ),
+      );
+      return;
+    }
+    layouts.add(filePath);
+  }
 
   function readOne(filePath: string): void {
     const name = filePath.slice(filePath.lastIndexOf(sep) + 1);
@@ -390,21 +418,27 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       return;
     }
     for (const name of names) {
+      const fullPath = join(currentDir, name);
+      if (name === LAYOUT_FILE) {
+        readLayout(fullPath);
+        continue;
+      }
       // Underscore marks a module that is not a route; checked first so `_ui/` is skipped whole.
       if (name.startsWith("_")) continue;
-      const fullPath = join(currentDir, name);
       if (fs.statSync(fullPath).isDirectory()) walk(fullPath);
       else readOne(fullPath);
     }
   }
 
   function forget(path: string): void {
-    for (const key of [...byFile.keys(), ...broken.keys(), ...legacy.keys(), ...helpers.keys()]) {
+    const known = [...byFile.keys(), ...broken.keys(), ...legacy.keys(), ...helpers.keys()];
+    for (const key of [...known, ...layouts]) {
       if (key === path || key.startsWith(`${path}${sep}`)) {
         byFile.delete(key);
         broken.delete(key);
         legacy.delete(key);
         helpers.delete(key);
+        layouts.delete(key);
       }
     }
   }
@@ -412,14 +446,18 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   function update(changedPath: string): void {
     forget(changedPath);
     const rel = relative(dir, changedPath);
-    if (rel.startsWith("..") || rel.split(sep).some((part) => part.startsWith("_"))) return;
+    const parts = rel.split(sep);
+    if (rel.startsWith("..") || parts.slice(0, -1).some((part) => part.startsWith("_"))) return;
     let isDirectory: boolean;
     try {
       isDirectory = fs.statSync(changedPath).isDirectory();
     } catch {
       return;
     }
-    if (isDirectory) walk(changedPath);
+    const name = parts[parts.length - 1] ?? "";
+    if (!isDirectory && name === LAYOUT_FILE) readLayout(changedPath);
+    else if (name.startsWith("_")) return;
+    else if (isDirectory) walk(changedPath);
     else readOne(changedPath);
   }
 
@@ -433,6 +471,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
     files: () => [...byFile.values()],
     legacyFiles: () => [...legacy.values()],
     helperFiles: () => [...helpers.values()],
+    layoutFiles: () => [...layouts],
     entries,
     update,
   };

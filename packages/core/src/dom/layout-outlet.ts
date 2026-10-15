@@ -131,6 +131,14 @@ function findOutletAnchors(depth: number): { start: ChildNode; end: ChildNode } 
   return start && end ? { start, end } : null;
 }
 
+// What a layout's Outlet tells the Outlet that mounted the layout.
+type ChildOutlet = { dispose: () => void; busy: () => boolean };
+
+// The child Outlets created while an Outlet mounts a layout. When that layout
+// leaves the screen its Outlets are stopped, or each would keep answering
+// navigations by rendering pages into a detached tree.
+let collectingOutlets: ChildOutlet[] | null = null;
+
 export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // During hydration, adopt the server-rendered anchors so that subsequent
   // navigation mutates the live DOM. Otherwise (fresh CSR mount, or no server
@@ -169,6 +177,26 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     pageInFlight = inFlight;
     _setPageLoading(start, inFlight);
   }
+
+  const childOutlets: ChildOutlet[] = [];
+  let disposed = false;
+  let unsubscribe: (() => void) | null = null;
+  function disposeChildren(): void {
+    for (const child of childOutlets.splice(0)) child.dispose();
+  }
+  function busy(): boolean {
+    return pageInFlight || childOutlets.some((child) => child.busy());
+  }
+  collectingOutlets?.push({
+    dispose: () => {
+      disposed = true;
+      // Drops any partial or loader fetch still on its way.
+      renderToken++;
+      unsubscribe?.();
+      disposeChildren();
+    },
+    busy,
+  });
 
   // Track the currently rendered component to detect layout / page changes.
   let currentComponent: AnyComponent | undefined;
@@ -336,10 +364,8 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     if (node instanceof Element && (depth === 0 || !isFirstRender)) fireMountLifecycles(node);
     isFirstRender = false;
     // A layout settles too: its inner Outlet built the page while still detached.
-    // Known gap: a nested layout whose inner page is still fetching reports here,
-    // before that page lands. Only hand-registered layout arrays can nest so; the
-    // file router has a single root _layout.
-    reportSettled();
+    // One whose inner page is still fetching leaves it to that Outlet to report.
+    if (isPage || !childOutlets.some((child) => child.busy())) reportSettled();
   }
 
   function update(): void {
@@ -372,6 +398,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       }
       currentComponent = nextComponent;
       currentKey = key;
+      disposeChildren();
       const token = ++renderToken;
       setActivePattern(match.route.path);
       setPageInFlight(true);
@@ -395,6 +422,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
 
     currentComponent = nextComponent;
     currentKey = key;
+    disposeChildren();
     const token = ++renderToken;
     setPageInFlight(false);
     if (match) setActivePattern(match.route.path);
@@ -406,7 +434,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     }
     if (isLayout) {
       if (!isHydrating) clearContent();
-      mount(nextComponent, { children: Outlet({ depth: depth + 1 }) }, false);
+      const outer = collectingOutlets;
+      collectingOutlets = childOutlets;
+      try {
+        mount(nextComponent, { children: Outlet({ depth: depth + 1 }) }, false);
+      } finally {
+        collectingOutlets = outer;
+      }
       return;
     }
 
@@ -442,7 +476,11 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // href rather than pathname, so a query-only change reaches a loader that reads it.
   if (!isSSR) {
     const hrefSignal = compute(() => url.href);
-    hrefSignal.subscribe(() => update());
+    // Checked as well as unsubscribed: a dispose during this same flush may
+    // come after the flush took its list of subscribers.
+    unsubscribe = hrefSignal.subscribe(() => {
+      if (!disposed) update();
+    });
   }
 
   // Initial render.

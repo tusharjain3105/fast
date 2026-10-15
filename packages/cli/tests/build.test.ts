@@ -251,6 +251,36 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
     expect(html).toContain('<script type="module" src="/boot.js"></script>');
   });
 
+  // PRD-110: each page gets its own layout chain.
+  it("renders a route inside its own layouts, outermost first, over the shared ones", async () => {
+    const staticDir = join(tmpDir, "static");
+    const tagged = (tag: string) => (props: { children?: Node }) =>
+      h(tag, null, props.children as Node) as Node;
+    const page = () => h("p", null, "deep") as Node;
+    const routes = [
+      {
+        path: "/a/b",
+        page,
+        render: "static" as const,
+        layouts: [tagged("main"), tagged("section"), tagged("article")],
+      },
+    ];
+
+    await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest: {},
+      layouts: [tagged("aside")],
+    });
+
+    const html = readFileSync(join(staticDir, "a", "b", "index.html"), "utf8");
+    expect(html).toContain(
+      "<!--outlet-0-start--><main><!--outlet-1-start--><section><!--outlet-2-start--><article>" +
+        "<!--outlet-3-start--><p>deep</p><!--outlet-3-end--></article><!--outlet-2-end-->" +
+        "</section><!--outlet-1-end--></main><!--outlet-0-end-->",
+    );
+    expect(html).not.toContain("<aside>");
+  });
+
   it("a page that exports hydrate = false gets no boot script and no hydration mark", async () => {
     const staticDir = join(tmpDir, "static");
     const page = () => h("p", null, "quiet") as Node;

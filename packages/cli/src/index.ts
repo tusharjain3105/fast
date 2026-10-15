@@ -14,6 +14,7 @@ import {
   scanMiddleware,
 } from "../../core/src/middleware/scan";
 import type { MiddlewareEntry } from "../../core/src/middleware/types";
+import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
 import { withRequestContext } from "../../core/src/rpc/context";
@@ -42,6 +43,7 @@ import {
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
+import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
@@ -817,7 +819,8 @@ export default function Page() {
     };
     interface FastManifest {
       routes: LoadableRoute[];
-      layout?: { load: () => Promise<PageModule> };
+      /** Each layout file, project-relative, to its module (PRD-110). */
+      layouts?: Record<string, { filePath: string; load: () => PageModule | Promise<PageModule> }>;
     }
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
@@ -1283,8 +1286,6 @@ ${ERROR_OVERLAY_SCRIPT}`
       studioContext.getSpeed = async () => {
         const { buildSpeedReport, localImportSources } = await import("./studio/speed");
         const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-        const layoutFile = Bun.file(resolve(routesDir, "_layout.tsx"));
-        const layoutSource = (await layoutFile.exists()) ? await layoutFile.text() : undefined;
         const readIfFile = (path: string): string | null => {
           try {
             return readFileSync(path, "utf8");
@@ -1306,7 +1307,9 @@ ${ERROR_OVERLAY_SCRIPT}`
                 declared: r.renderModeDeclared ?? false,
                 hasGuard: r.hasGuard ?? false,
                 source,
-                layoutSource,
+                layoutSources: layoutChain(routesDir, r.filePath)
+                  .map(readIfFile)
+                  .filter((text): text is string => text !== null),
                 dependencySources: localImportSources(r.filePath, source, readIfFile),
               };
             }),
@@ -1586,7 +1589,47 @@ ${ERROR_OVERLAY_SCRIPT}`
     }
 
     const apiHookPath = pathResolve(routesDir, "api.ts");
-    const layoutPath = resolve(routesDir, "_layout.tsx");
+    // A built app's layout module, where the client output mirrors the project.
+    function builtLayoutPath(file: string): string {
+      return pathResolve(
+        projectPath,
+        ".fast/dist/client",
+        relative(projectPath, file).replace(/\.tsx$/, ".js"),
+      );
+    }
+
+    /** The layout files around a page, absolute, outermost first (PRD-110). */
+    function layoutFilesFor(route: LoadableRoute): string[] {
+      if (routeIndex !== null) {
+        const known = new Set(routeIndex.layoutFiles());
+        return layoutChain(routesDir, route.filePath, (file) => known.has(file));
+      }
+      const pageFile = pathResolve(projectPath, route.filePath);
+      const built = manifest?.layouts;
+      if (built !== undefined) {
+        return layoutChain(routesDir, pageFile, (file) => relative(projectPath, file) in built);
+      }
+      return layoutChain(routesDir, pageFile, (file) => existsSync(builtLayoutPath(file)));
+    }
+
+    /** Loads a layout file's module: from source in dev, from the build otherwise. */
+    function loadLayoutModule(file: string): PageModule | Promise<PageModule> {
+      if (isDev) return import(`${file}?update=${Date.now()}`);
+      const built = manifest?.layouts?.[relative(projectPath, file)];
+      if (built !== undefined) return built.load();
+      return import(builtLayoutPath(file));
+    }
+
+    /** A layout module's component; the route table already refused a file without one. */
+    type LayoutComponent = (props: { children: unknown }) => Node;
+    function layoutComponent(module: PageModule, file: string): LayoutComponent {
+      const Layout = module.default;
+      if (typeof Layout !== "function") {
+        throw new Error(`${relative(projectPath, file)} is a layout but has no default export.`);
+      }
+      return Layout as LayoutComponent;
+    }
+
     const prodApiHook = !isDev && existsSync(apiHookPath);
     const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
@@ -2186,8 +2229,8 @@ ${prodCssLinks}    <style>
         try {
           let tCompile = 0;
 
-          // SSR: render the Layout wrapping the matched Page
-          const hasLayout = manifest ? !!manifest.layout : await Bun.file(layoutPath).exists();
+          // SSR: render every layout above the matched Page around it
+          const layoutFiles = layoutFilesFor(route);
 
           if (isDev) {
             await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
@@ -2225,7 +2268,7 @@ ${prodCssLinks}    <style>
                 file: pageFile,
                 renderMode: pageRenderMode,
                 renderModeDeclared: typeof metaModule.renderMode === "string",
-                layout: hasLayout,
+                layout: layoutFiles.length > 0,
               },
             });
           }
@@ -2424,21 +2467,13 @@ ${prodCssLinks}    <style>
               hydrationState[`q:${q.key}`] = q.peek();
             }
 
-            let Layout: ((props: { children: unknown }) => unknown) | null = null;
-            if (hasLayout) {
-              const finalLayoutPath = isDev
-                ? layoutPath
-                : pathResolve(projectPath, ".fast/dist/client", routesName, "_layout.js");
-              const loadLayout = async () =>
-                manifest?.layout
-                  ? await manifest.layout.load()
-                  : await import(
-                      isDev ? `${finalLayoutPath}?update=${Date.now()}` : finalLayoutPath
-                    );
+            const layouts: LayoutComponent[] = [];
+            for (const file of layoutFiles) {
+              const loadLayout = async (): Promise<PageModule> => await loadLayoutModule(file);
               const layoutModule = tracing
-                ? await span(`${routesName}/_layout.tsx`, "compile", loadLayout)
+                ? await span(relative(projectPath, file), "compile", loadLayout)
                 : await loadLayout();
-              Layout = layoutModule.default;
+              layouts.push(layoutComponent(layoutModule, file));
             }
             tCompile += performance.now() - tCompStart;
 
@@ -2446,7 +2481,7 @@ ${prodCssLinks}    <style>
             // carries <!--outlet-N-start/end--> anchors. The client Outlet
             // adopts these during hydration to enable SPA route-swapping.
             return _renderOutletSSR({
-              layouts: Layout ? [Layout as (props: { children: unknown }) => Node] : [],
+              layouts,
               page: Page as (props: Record<string, unknown>) => Node,
               params: routeParams,
               data: pageData,
@@ -2481,19 +2516,22 @@ ${prodCssLinks}    <style>
           // Only the dev boot script reads it; a build boots from client-entry.js.
           const routeImports: string[] = [];
           const routeEntries: string[] = [];
+          const browserPath = (file: string): string =>
+            `/${routesName}${file.replace(routesDir, "").split("\\").join("/")}`;
+          const layoutsByRoute = layoutRegistrations(
+            isDev ? routes.map((r) => layoutFilesFor(r)) : [],
+            browserPath,
+          );
           for (let i = 0; isDev && i < routes.length; i++) {
             const r = routes[i];
-            const relPath = `${routesName}${r.filePath.replace(routesDir, "")}`;
-            routeImports.push(`import * as Route${i} from "/${relPath}";`);
+            routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default${hasLayout ? ", layout: Layout" : ""}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
+              `{ path: "${r.path}", page: Route${i}.default${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
             );
           }
 
-          const layoutImport = hasLayout
-            ? `import Layout from "/${routesName}/_layout.${isDev ? "tsx" : "js"}";`
-            : "";
+          const layoutImport = layoutsByRoute.imports.join("\n        ");
 
           // Static, ISR and PPR pages hydrate like SSR pages: hydration adopts
           // the cached HTML instead of re-rendering it (PRD-103). A page that
@@ -3442,12 +3480,11 @@ export default undefined;
         const { route, params } = plan.page;
         const pageModule = loadedNow(route.load?.());
         if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
-        let layouts: PageComponent[] = [];
-        if (manifest.layout) {
-          const layoutModule = loadedNow(manifest.layout.load());
+        const layouts: LayoutComponent[] = [];
+        for (const file of layoutFilesFor(route)) {
+          const layoutModule = loadedNow(loadLayoutModule(file));
           if (layoutModule === null) return null;
-          const Layout = layoutModule.default as PageComponent | undefined;
-          layouts = Layout ? [Layout] : [];
+          layouts.push(layoutComponent(layoutModule, file));
         }
         const Page = pageModule.default as PageComponent;
         const { head, tail } = documentShell(
@@ -3789,22 +3826,25 @@ export default undefined;
 
     const entrypoints = routes.map((r) => r.filePath);
 
-    // Add layout if exists
-    const layoutPath = pathResolve(routesDir, "_layout.tsx");
-    if (await Bun.file(layoutPath).exists()) {
-      entrypoints.push(layoutPath);
-    }
+    // Every layout is an entrypoint, so its CSS is a chunk of its own (build.ts layoutIdentities).
+    const layoutFiles = routeIndex.layoutFiles().sort();
+    entrypoints.push(...layoutFiles);
+    const knownLayouts = new Set(layoutFiles);
+    const layoutChains = routes.map((r) =>
+      layoutChain(routesDir, r.filePath, (file) => knownLayouts.has(file)),
+    );
 
     // Generate client-entry.ts so Bun.build incorporates the routing and @fast/core
     const clientEntryPath = pathResolve(outDir, "client-entry.ts");
     const routeImports: string[] = [];
     const routeEntries: string[] = [];
+    // Absolute paths for import resolution in the generated temp file.
+    const layoutsByRoute = layoutRegistrations(layoutChains, (file) => file);
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
-      // Use absolute path for import resolution in the generated temp file
       routeImports.push(`import Route${i} from ${JSON.stringify(r.filePath)};`);
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${(await Bun.file(layoutPath).exists()) ? ", layout: Layout" : ""}, loader: ${r.loader} }`,
+        `{ path: "${r.path}", page: Route${i}${layoutsByRoute.fields[i]}, loader: ${r.loader} }`,
       );
     }
 
@@ -3812,7 +3852,7 @@ export default undefined;
 // Auto-generated SPA Boot Script
 import { registerRoutes, Outlet } from "@fast/core";
 import { hydrateApp } from "@fast/core/client";
-${(await Bun.file(layoutPath).exists()) ? `import Layout from ${JSON.stringify(layoutPath)};` : ""}
+${layoutsByRoute.imports.join("\n")}
 ${routeImports.join("\n")}
 
 registerRoutes([
@@ -3927,6 +3967,12 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
       );
     });
 
+    // Keyed by project-relative file, which fast start resolves each page's chain against.
+    const manifestLayoutEntries = layoutFiles.map((file) => {
+      const rel = relative(projectPath, file);
+      return `${JSON.stringify(rel)}: { filePath: ${JSON.stringify(rel)}, load: () => ${idFor(rel)} }`;
+    });
+
     const manifestSource = `
 // Auto-generated route manifest. Do not edit.
 //
@@ -3945,7 +3991,9 @@ export const middleware = [
   ${manifestMiddlewareEntries.join(",\n  ")}
 ];
 
-${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.stringify(layoutPath)};\nexport const layout = { filePath: ${JSON.stringify(relative(projectPath, layoutPath))}, load: () => LayoutMod };` : "export const layout = null;"}
+export const layouts = {
+  ${manifestLayoutEntries.join(",\n  ")}
+};
 `;
     await Bun.write(manifestPath, manifestSource);
 
@@ -4135,12 +4183,17 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
         params?: () => any;
         loader?: unknown;
         hydrate: boolean;
+        // oxlint-disable-next-line typescript/no-explicit-any -- layouts take children
+        layouts: Array<(props: any) => Node>;
       }> = [];
-      for (const r of routes) {
+      for (const [i, r] of routes.entries()) {
         try {
           const mod = await import(r.filePath);
           if ((mod.renderMode ?? "ssr") !== "static") continue;
           if (typeof mod.default !== "function") continue;
+          const layouts = await Promise.all(
+            (layoutChains[i] ?? []).map(async (file) => (await import(file)).default),
+          );
           staticRoutes.push({
             path: r.path,
             filePath: r.filePath,
@@ -4149,21 +4202,17 @@ ${(await Bun.file(layoutPath).exists()) ? `import * as LayoutMod from ${JSON.str
             params: mod.params,
             loader: mod.loader,
             hydrate: mod.hydrate !== false,
+            layouts,
           });
         } catch (err) {
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
       if (staticRoutes.length > 0) {
-        const layoutFile = pathResolve(routesDir, "_layout.tsx");
-        const layout = (await Bun.file(layoutFile).exists())
-          ? (await import(layoutFile)).default
-          : undefined;
         const staticResults = await prerenderStaticRoutes(staticRoutes, {
           outputDir: pathResolve(outDir, "static"),
           manifest: assetManifest,
           onSkip: (path) => skippedStaticPaths.push(path),
-          layouts: typeof layout === "function" ? [layout] : [],
           bootScript: PROD_BOOT_SCRIPT,
         });
         for (const res of staticResults) {

@@ -98,9 +98,18 @@ describe("suggestRenderMode() — conservative", () => {
     const layout = `export default function Layout({ children }) {
   return <main><nav>{Fast.server.session?.name}</nav>{children}</main>;
 }`;
-    expect(suggestRenderMode(page({ layoutSource: layout }), strip)).toBeNull();
+    expect(suggestRenderMode(page({ layoutSources: [layout] }), strip)).toBeNull();
     const quiet = `export default function Layout({ children }) { return <main>{children}</main>; }`;
-    expect(suggestRenderMode(page({ layoutSource: quiet }), strip)?.mode).toBe("static");
+    expect(suggestRenderMode(page({ layoutSources: [quiet] }), strip)?.mode).toBe("static");
+  });
+
+  // PRD-110: every layout in the page's chain renders in the same pass.
+  it("never suggests when a nested layout around the page renders per request", () => {
+    const quiet = `export default function Layout({ children }) { return <main>{children}</main>; }`;
+    const reads = `export default function Layout({ children }) {
+  return <section>{url.query.tab}{children}</section>;
+}`;
+    expect(suggestRenderMode(page({ layoutSources: [quiet, reads] }), strip)).toBeNull();
   });
 
   it("reads the page, not a handler in the same file", () => {

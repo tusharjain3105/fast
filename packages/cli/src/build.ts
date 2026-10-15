@@ -167,7 +167,10 @@ export interface PrerenderOptions {
   manifest: AssetManifest;
   /** A path left for the server to answer live: its loader threw, redirected or errored. */
   onSkip?: (path: string, reason: string) => void;
-  /** The layouts around every page, outermost first, rendered as the server renders them. */
+  /**
+   * The layouts around a page with no `layouts` of its own, outermost first,
+   * rendered as the server renders them.
+   */
   layouts?: PrerenderComponent[];
   /**
    * The client boot script. A page gets it, and its root is marked for
@@ -269,7 +272,7 @@ export async function prerenderStaticRoutes(
       const content = await renderToString(
         () =>
           _renderOutletSSR({
-            layouts: options.layouts ?? [],
+            layouts: (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
             page: route.page as PrerenderComponent,
             params,
             data: loaded.data,
