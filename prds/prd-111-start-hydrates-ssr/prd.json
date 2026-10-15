@@ -7,6 +7,6 @@
       "Step 2: Boot SSR pages in start through the hydration path and wire client navigation",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

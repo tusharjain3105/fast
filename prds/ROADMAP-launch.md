@@ -32,8 +32,8 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 ### Next, in order
 
 0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
-1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts done (2026-10-15). Then PRD-111
-   `fast start` hydrates SSR pages. Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
+1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts and PRD-111 `fast start` hydrates SSR pages done
+   (2026-10-15). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
@@ -138,6 +138,9 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- PRD-111 follow-ups (low): stale comment at `packages/cli/src/build.ts:45` (the hydrate mark now
+  covers SSR too); link interception has no app-wide off switch in dev or start, only the per-link
+  rules (modifier keys, `target`, `download`), decide with PRD-112 prefetch config.
 - PRD-110 follow-ups (low): no PPR page under a nested layout in the e2e fixture; the plain-SSR
   native fast path now needs every layout module loaded, measure it in the next bench run.
 - PRD-103 follow-ups (low): no test with `ssr: { templates: false }` on cached pages, no e2e for a
