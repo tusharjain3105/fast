@@ -110,3 +110,72 @@ describe("compiler factory list - recurrence guard", () => {
     expect(SIGNAL_FACTORIES.has("query")).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-112 Task 3: reads of imported values in JSX are reactive
+// ---------------------------------------------------------------------------
+
+describe("transform() - reads rooted at an import", () => {
+  const IMPORTS = `import globalStore from "../stores/global.store";
+import { nickname, config } from "./state";
+import * as stores from "./stores";
+`;
+
+  function compile(jsx: string): string {
+    return transform("page.tsx", `${IMPORTS}export default function P() { return ${jsx}; }`).code;
+  }
+
+  it("{globalStore.search} on a default import is wrapped in compute()", () => {
+    expect(compile(`<p>{globalStore.search}</p>`)).toContain(
+      "<p>{compute(() => globalStore.search)}</p>",
+    );
+  });
+
+  it("a namespace import's member chain is wrapped", () => {
+    expect(compile(`<p>{stores.globalStore.items.length}</p>`)).toContain(
+      "{compute(() => stores.globalStore.items.length)}",
+    );
+  });
+
+  it("an expression over an imported member is wrapped once", () => {
+    expect(compile("<p>{`for ${globalStore.search}`}</p>")).toContain(
+      "{compute(() => `for ${globalStore.search}`)}",
+    );
+  });
+
+  it("an attribute on an element reading an import is wrapped", () => {
+    expect(compile(`<input placeholder={config.placeholder} />`)).toContain(
+      "placeholder={compute(() => config.placeholder)}",
+    );
+  });
+
+  it("a bare imported identifier passes through for h() to read", () => {
+    const code = compile(`<p>{nickname}</p>`);
+    expect(code).toContain("<p>{nickname}</p>");
+    expect(code).not.toContain("nickname.value");
+  });
+
+  it("an event handler on an import is left alone", () => {
+    expect(compile(`<button onClick={stores.actions.go}>go</button>`)).toContain(
+      "onClick={stores.actions.go}",
+    );
+  });
+
+  it("a local reactive shadowing an import keeps the local rule", () => {
+    const code = transform(
+      "page.tsx",
+      `import { nickname } from "./state";\nexport default function P() { const nickname = state(""); return <p>{nickname}</p>; }`,
+    ).code;
+    expect(code).toContain("{compute(() => nickname.value)}");
+  });
+
+  it("a file with no imports compiles as before", () => {
+    const src = `const items = [1];\nexport default function P() { return <p>{items.length}</p>; }`;
+    expect(transform("page.tsx", src).code).toBe(src);
+  });
+
+  it("a type only import is not a read", () => {
+    const src = `import type { Theme } from "./t";\nimport { type Mode } from "./m";\nexport default function P(props) { return <p>{Theme.x}{Mode.y}</p>; }`;
+    expect(transform("page.tsx", src).code).not.toContain("compute(");
+  });
+});

@@ -16,6 +16,12 @@ async function clientNavigated(page: Page): Promise<void> {
   await expect(page.getByTestId("shared-store-page")).toBeVisible();
 }
 
+test("the server renders imported reads in the HTML", async ({ request }) => {
+  const html = await (await request.get("/shared-store")).text();
+  expect(html).toContain("Shared store");
+  expect(html).toMatch(/data-testid="terms-out"[^>]*>(<!--[^>]*-->)*false/);
+});
+
 for (const [label, open] of [
   ["server rendered", serverRendered],
   ["after client navigation", clientNavigated],
@@ -39,8 +45,10 @@ for (const [label, open] of [
 
     test("an imported state() and form() field bind two way", async ({ page }) => {
       await open(page);
+      await expect(page.getByTestId("title")).toHaveText("Shared store");
       await page.getByTestId("nickname").fill("ada");
       await expect(page.getByTestId("nickname-out")).toHaveText("ada");
+      await expect(page.getByTestId("shout-out")).toHaveText("ADA");
       await expect(page.getByTestId("terms")).not.toBeChecked();
       await page.getByTestId("terms").check();
       await expect(page.getByTestId("terms-out")).toHaveText("true");

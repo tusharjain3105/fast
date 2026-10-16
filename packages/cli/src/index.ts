@@ -2046,14 +2046,10 @@ ${ERROR_OVERLAY_SCRIPT}`
       }
       if (!filePath.startsWith(routesDir)) return raw;
       if (process.env.FAST_NO_STRIP === "1") return raw;
-      try {
-        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-        return (stripServerExports(filePath, raw) as { code: string }).code;
-      } catch {
-        // A module the compiler cannot parse is served as-is; the browser's
-        // own error is more useful than one from here.
-        return raw;
-      }
+      // No fallback to the raw source: it would ship the handlers' server code to
+      // the browser. A parse error throws, and the caller answers with it.
+      const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+      return (stripServerExports(filePath, raw) as { code: string }).code;
     }
 
     function remapImports(code: string, currentFilePath: string): string {
@@ -3113,7 +3109,12 @@ export default undefined;
               try {
                 // Run compiler reactive transform on TSX source before Bun transpilation.
                 // This wraps store/state reads in JSX children with compute().
-                let source = await toClientSource(resolved, contents);
+                let source: string;
+                try {
+                  source = await toClientSource(resolved, contents);
+                } catch (error) {
+                  return compileErrorModule(error);
+                }
                 if (resolved.endsWith(".tsx")) {
                   try {
                     const { transform: compilerTransform } = await import(
@@ -3183,7 +3184,12 @@ export default undefined;
               try {
                 const file = Bun.file(filePath);
                 if (await file.exists()) {
-                  let source = await toClientSource(filePath, await file.text());
+                  let source: string;
+                  try {
+                    source = await toClientSource(filePath, await file.text());
+                  } catch (error) {
+                    return compileErrorModule(error);
+                  }
                   const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
                   // Run compiler reactive transform on TSX files
                   if (loader === "tsx") {

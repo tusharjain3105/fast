@@ -404,11 +404,18 @@ function rewriteBindDirectives(
         if (kind === "runtime") {
           const text = source.slice(expr.start as number, expr.end as number);
           const at = JSON.stringify(`${filename}:${lineAndColumn(source, attr.start as number)}`);
-          const write = expr.type === "Identifier" ? "null" : `(v) => { ${text} = v }`;
+          // A member also passes its write and the object holding it, which the
+          // runtime checks is a store before writing.
+          let member = "";
+          if (expr.type === "MemberExpression") {
+            const owner = expr.object as Expression;
+            const ownerText = source.slice(owner.start as number, owner.end as number);
+            member = `, (v) => { ${text} = v }, () => ${ownerText}`;
+          }
           s.overwrite(
             expr.start as number,
             expr.end as number,
-            `_bindSource(${at}, "${label}", () => ${text}, ${write})`,
+            `_bindSource(${at}, "${label}", () => ${text}${member})`,
           );
           usesBindSource = true;
         }
@@ -1030,6 +1037,12 @@ export function transform(
   // Pass 1 — discover reactive identifiers in this file
   const reactiveIdentifiers = collectReactiveIdentifiers(program);
   const { signalIds, storeIds } = reactiveIdentifiers;
+  // An import may hold a store, so a member read on it is wrapped like a store
+  // read; a plain import costs one compute that never re-runs. A bare imported
+  // identifier needs nothing: h() reads a state() or compute() passed as itself.
+  const importedRoots = new Set(
+    [...reactiveIdentifiers.importedIds].filter((name) => !reactiveIdentifiers.allIds.has(name)),
+  );
   // Backwards compat alias: functions that only care about signal ids
   const reactiveIds = signalIds;
 
@@ -1215,7 +1228,9 @@ export function transform(
       const hasDotValue = containsValueAccess(expr as Expression);
       const hasCondLogic = containsConditionalOrLogical(expr as Expression);
       const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
-      const hasStoreAccess = containsStoreAccess(expr as Expression, storeIds);
+      const hasStoreAccess =
+        containsStoreAccess(expr as Expression, storeIds) ||
+        containsStoreAccess(expr as Expression, importedRoots);
 
       if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasStoreAccess) return;
 

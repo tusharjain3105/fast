@@ -15,6 +15,9 @@ test("an input bound to an imported store updates the page and the layout", asyn
   await page.getByTestId("layout-search").fill("hats");
   await expect(page.getByTestId("page-search")).toHaveValue("hats");
 
+  await expect(page.getByTestId("title")).toHaveText("Shared store");
+  await expect(page.getByTestId("shout-out")).toHaveText("HYDRATED");
+
   await page.getByTestId("terms").check();
   await expect(page.getByTestId("terms-out")).toHaveText("true");
   expect(errors).toEqual([]);

@@ -50,6 +50,7 @@ describe("fast dev - a compile error", () => {
       "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
       "routes/broken.tsx": BROKEN,
       "components/broken.tsx": BROKEN,
+      "routes/_unparsable.ts": `export const SECRET_KEY = "SECRET";\nexport const x = ;\n`,
     });
     proc = Bun.spawn(["bun", CLI, "dev", "--port", "0"], {
       cwd: dir,
@@ -97,6 +98,14 @@ describe("fast dev - a compile error", () => {
     const res = await fetch(`${origin}/`);
     expect(res.status).toBe(200);
     expect(await res.text()).toContain("home");
+  });
+
+  it("never serves a route module unstripped when stripping its exports fails", async () => {
+    const res = await fetch(`${origin}/routes/_unparsable.ts`);
+    const body = await res.text();
+    expect(body).not.toContain("SECRET");
+    expect(body).toMatch(/throw new Error\(/);
+    expect(body).toMatch(/unparsable\.ts:2:\d+/);
   });
 
   for (const path of ["/routes/broken.tsx", "/components/broken.tsx"]) {

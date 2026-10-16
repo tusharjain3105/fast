@@ -182,14 +182,14 @@ describe("transform() - bind: on an imported root", () => {
   it("an imported store member becomes a runtime binding with its location", () => {
     const code = compileImported(`<input bind:value={globalStore.search} />`);
     expect(code).toContain(
-      `bind:value={_bindSource("routes/page.tsx:13:37", "bind:value", () => globalStore.search, (v) => { globalStore.search = v })}`,
+      `bind:value={_bindSource("routes/page.tsx:13:37", "bind:value", () => globalStore.search, (v) => { globalStore.search = v }, () => globalStore)}`,
     );
   });
 
   it("an imported state identifier becomes a runtime binding with no setter", () => {
     const code = compileImported(`<input bind:value={searchText} />`);
     expect(code).toContain(
-      `bind:value={_bindSource("routes/page.tsx:13:37", "bind:value", () => searchText, null)}`,
+      `bind:value={_bindSource("routes/page.tsx:13:37", "bind:value", () => searchText)}`,
     );
     expect(code).not.toContain("searchText.value");
   });
@@ -197,14 +197,14 @@ describe("transform() - bind: on an imported root", () => {
   it("an imported form field becomes a runtime binding", () => {
     const code = compileImported(`<input type="checkbox" bind:checked={signup.terms} />`);
     expect(code).toContain(
-      `bind:checked={_bindSource("routes/page.tsx:13:53", "bind:checked", () => signup.terms, (v) => { signup.terms = v })}`,
+      `bind:checked={_bindSource("routes/page.tsx:13:53", "bind:checked", () => signup.terms, (v) => { signup.terms = v }, () => signup)}`,
     );
   });
 
   it("a store reached through a namespace import keeps its whole chain", () => {
     const code = compileImported(`<input bind:value={stores.globalStore.items[0].name} />`);
     expect(code).toContain(
-      `() => stores.globalStore.items[0].name, (v) => { stores.globalStore.items[0].name = v })`,
+      `() => stores.globalStore.items[0].name, (v) => { stores.globalStore.items[0].name = v }, () => stores.globalStore.items[0])`,
     );
   });
 
@@ -234,14 +234,16 @@ describe("transform() - bind: on an imported root", () => {
   it("the emitted call evaluates: its getter reads and its setter writes the member", () => {
     const code = compileImported(`<input bind:value={globalStore.search} />`);
     const start = code.indexOf("_bindSource(");
-    const call = code.slice(start, code.indexOf("})", start) + 2);
+    const call = code.slice(start, code.indexOf(")} />", start) + 1);
     const target = { search: "a" };
     const fakeBindSource = (
       _at: string,
       _key: string,
       read: () => unknown,
       write: (v: unknown) => void,
-    ): { value: unknown } => ({
+      owner: () => unknown,
+    ): { value: unknown; owner: unknown } => ({
+      owner: owner(),
       get value() {
         return read();
       },
@@ -256,6 +258,7 @@ describe("transform() - bind: on an imported root", () => {
     expect(box.value).toBe("a");
     box.value = "b";
     expect(target.search).toBe("b");
+    expect((box as unknown as { owner: unknown }).owner).toBe(target);
   });
 });
 

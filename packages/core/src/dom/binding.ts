@@ -10,6 +10,7 @@
 
 import { compute } from "../reactivity/compute";
 import { withTracking } from "../reactivity/context";
+import { isStoreProxy } from "../reactivity/store";
 
 export interface WritableBox {
   value: unknown;
@@ -66,19 +67,23 @@ function notWritableMessage(key: string, value: unknown): string {
 }
 
 // The compiler emits this for a bind: source rooted at an import, whose kind it
-// cannot see. A box (a state(), a form field) passes through; a member of anything
-// else, normally a store, is wrapped like a local store member. `at` is the
+// cannot see. A box (a state(), a form field) passes through; a member is wrapped
+// like a local store member only when the object holding it is a store proxy,
+// since writing a plain object's member would update nothing. `at` is the
 // file:line:col the compiler recorded, so the error points at the source.
+// `write` and `owner` are null for a bare identifier.
 export function _bindSource(
   at: string,
   key: string,
   read: () => unknown,
-  write: ((v: unknown) => void) | null,
+  write: ((v: unknown) => void) | null = null,
+  owner: (() => unknown) | null = null,
 ): WritableBox {
   // Untracked: binding must not subscribe the effect that is rendering the element.
   const current = withTracking(null, read);
   if (isWritableBox(current)) return current;
-  if (write === null || isReadOnlyReactive(current)) {
+  const isStoreMember = write !== null && owner !== null && isStoreProxy(withTracking(null, owner));
+  if (!isStoreMember || isReadOnlyReactive(current)) {
     throw new Error(`[fast] ${at}: ${notWritableMessage(key, current)}`);
   }
   return {

@@ -18,6 +18,14 @@ function resolvePath(root: object, path: string): unknown {
 
 export type StoreOptions = { shallow?: boolean };
 
+// Every store proxy, nested ones included, so bind: on an imported source can
+// tell a store member (safe to write) from a plain object's (not reactive).
+const storeProxies = new WeakSet<object>();
+
+export function isStoreProxy(value: unknown): boolean {
+  return value !== null && typeof value === "object" && storeProxies.has(value);
+}
+
 // store<T>(initial, options?) — deep reactive Proxy primitive.
 //
 // Unlike state(), store() tracks at the individual property level. Reading
@@ -192,6 +200,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
     });
 
     proxyCache.set(target, proxy);
+    storeProxies.add(proxy);
     return proxy;
   }
 

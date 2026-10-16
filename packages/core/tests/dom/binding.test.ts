@@ -10,7 +10,7 @@ import { compute } from "../../src/reactivity/compute";
 import { _setHydrating, _setSSR, _setSSRStringMode } from "../../src/reactivity/env";
 import { bind, form } from "../../src/reactivity/form";
 import { state } from "../../src/reactivity/state";
-import { store } from "../../src/reactivity/store";
+import { isStoreProxy, store } from "../../src/reactivity/store";
 import { hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
@@ -427,15 +427,22 @@ describe("_bindSource() - runtime binding for imported sources", () => {
   });
   afterEach(() => _setSSR(true));
 
-  function writeSearch(s: { search: string }): (v: unknown) => void {
-    return (v) => {
-      s.search = v as string;
-    };
+  // What the compiler emits for `bind:value={s.search}` with s imported.
+  function bindSearch(s: { search: unknown }, at = "a.tsx:1:1"): { value: unknown } {
+    return _bindSource(
+      at,
+      "bind:value",
+      () => s.search,
+      (v) => {
+        s.search = v;
+      },
+      () => s,
+    );
   }
 
   it("passes a state() through as itself", () => {
     const name = state("Ada");
-    expect(_bindSource("a.tsx:1:1", "bind:value", () => name, null)).toBe(name);
+    expect(_bindSource("a.tsx:1:1", "bind:value", () => name)).toBe(name);
   });
 
   it("passes a form() field through as itself", () => {
@@ -446,23 +453,29 @@ describe("_bindSource() - runtime binding for imported sources", () => {
         "bind:value",
         () => f.name,
         () => {},
+        () => f,
       ),
     ).toBe(f.name);
   });
 
   it("wraps a store member in a box that reads and writes the member", () => {
     const s = store({ search: "a" });
-    const box = _bindSource("a.tsx:1:1", "bind:value", () => s.search, writeSearch(s));
+    const box = bindSearch(s);
     expect(box.value).toBe("a");
     box.value = "b";
     expect(s.search).toBe("b");
   });
 
+  it("wraps a member of a nested store object", () => {
+    const s = store({ filters: { search: "a" } });
+    const box = bindSearch(s.filters);
+    box.value = "b";
+    expect(s.filters.search).toBe("b");
+  });
+
   it("binds a wrapped store member two way through h()", () => {
     const s = store({ search: "" });
-    const el = h("input", {
-      "bind:value": _bindSource("a.tsx:1:1", "bind:value", () => s.search, writeSearch(s)),
-    }) as HTMLInputElement;
+    const el = h("input", { "bind:value": bindSearch(s) }) as HTMLInputElement;
     typeInto(el, "hello");
     expect(s.search).toBe("hello");
     s.search = "bye";
@@ -474,7 +487,7 @@ describe("_bindSource() - runtime binding for imported sources", () => {
     let runs = 0;
     const c = compute(() => {
       runs++;
-      return _bindSource("a.tsx:1:1", "bind:value", () => s.search, writeSearch(s));
+      return bindSearch(s);
     });
     c.subscribe(() => {});
     const before = runs;
@@ -482,21 +495,49 @@ describe("_bindSource() - runtime binding for imported sources", () => {
     expect(runs).toBe(before);
   });
 
-  it("a plain value with no setter throws naming the file, line and binding", () => {
-    expect(() => _bindSource("routes/page.tsx:4:10", "bind:value", () => "x", null)).toThrow(
+  it("a plain value throws naming the file, line and binding", () => {
+    expect(() => _bindSource("routes/page.tsx:4:10", "bind:value", () => "x")).toThrow(
       /routes\/page\.tsx:4:10.*bind:value needs something it can write to.*Got string/,
     );
   });
 
-  it("a read only Computed throws, even as a member", () => {
+  it("a member of a plain object throws instead of writing into it", () => {
+    const config = { search: "a" };
+    expect(() => bindSearch(config, "routes/page.tsx:7:2")).toThrow(
+      /routes\/page\.tsx:7:2.*bind:value needs something it can write to/,
+    );
+    expect(config.search).toBe("a");
+  });
+
+  it("a read only Computed throws", () => {
+    const total = compute(() => 1);
+    expect(() => _bindSource("p.tsx:2:3", "bind:checked", () => total)).toThrow(
+      /p\.tsx:2:3.*bind:checked.*read only Computed/,
+    );
+  });
+
+  it("a Computed's .value throws: its owner is not a store", () => {
     const total = compute(() => 1);
     expect(() =>
       _bindSource(
         "p.tsx:2:3",
-        "bind:checked",
-        () => total,
+        "bind:value",
+        () => total.value,
         () => {},
+        () => total,
       ),
-    ).toThrow(/p\.tsx:2:3.*bind:checked.*read only Computed/);
+    ).toThrow(/p\.tsx:2:3.*bind:value needs something it can write to.*Got number/);
+  });
+});
+
+describe("store() - proxies are marked", () => {
+  it("marks a store and its nested objects, not plain objects", () => {
+    const s = store({ a: { b: [1] } });
+    expect(isStoreProxy(s)).toBe(true);
+    expect(isStoreProxy(s.a)).toBe(true);
+    expect(isStoreProxy(s.a.b)).toBe(true);
+    expect(isStoreProxy({ a: 1 })).toBe(false);
+    expect(isStoreProxy(null)).toBe(false);
+    expect(isStoreProxy("x")).toBe(false);
   });
 });
