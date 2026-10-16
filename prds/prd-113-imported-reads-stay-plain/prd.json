@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Imported-root reads become a Computed only when they read a reactive source; plain imported values reach components and the DOM unchanged, with no markers",
+    "steps": [
+      "Step 1: Write core, compiler and e2e tests (constant array to a component prop with .map, identity, shared-store still reactive, mixed page hydrates); see them fail",
+      "Step 2: Add the runtime helper and compile imported-root reads to it",
+      "Step 3: Run every suite"
+    ],
+    "passes": false
+  }
+]
