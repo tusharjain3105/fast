@@ -1,5 +1,11 @@
 import { queueNotification, scheduleSubscriberFlush } from "./batch";
-import { getActiveEffect, getActiveOwnerId, withTracking } from "./context";
+import {
+  getActiveEffect,
+  getActiveOwnerId,
+  getReactiveReadCount,
+  noteReactiveRead,
+  withTracking,
+} from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import {
@@ -199,6 +205,7 @@ export function compute<T>(getter: () => T): Computed<T> {
 
   return {
     get value(): T {
+      noteReactiveRead();
       // Register any active outer compute/withTracking effect as a dependent.
       // Must capture activeEffect BEFORE evaluate() temporarily changes it.
       if (!isSSR) {
@@ -255,4 +262,17 @@ export function compute<T>(getter: () => T): Computed<T> {
       };
     },
   };
+}
+
+// A JSX read rooted at an import: the compiler cannot tell a store from a
+// constant in another module, so the first run decides. A read that touched no
+// reactive source returns its plain value, so a component prop gets the export
+// itself and the DOM gets no markers. Otherwise the Computed comes back already
+// evaluated, reusing that run. Server and client read the same sources, so both
+// choose alike and hydration ids stay aligned.
+export function _readImported<T>(read: () => T): T | Computed<T> {
+  const computed = compute(read);
+  const before = getReactiveReadCount();
+  const value = computed.peek();
+  return getReactiveReadCount() === before ? value : computed;
 }

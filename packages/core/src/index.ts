@@ -71,7 +71,7 @@ export { batch } from "./reactivity/batch";
 export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
 export type { Computed } from "./reactivity/compute";
-export { compute } from "./reactivity/compute";
+export { _readImported, compute } from "./reactivity/compute";
 export { getActiveEffect, withTracking } from "./reactivity/context";
 export type { DevtoolsHooks, NodeType } from "./reactivity/devtools-hooks";
 export { __fastDevName, _installDevtools } from "./reactivity/devtools-hooks";

@@ -71,6 +71,7 @@ const NOT_FACTORIES = new Set([
   "_nextEventId",
   "_resetEventRegistry",
   "_setSSR",
+  "_readImported",
 ]);
 
 function reactivityValueExports(entry: string): string[] {
@@ -125,27 +126,54 @@ import * as stores from "./stores";
     return transform("page.tsx", `${IMPORTS}export default function P() { return ${jsx}; }`).code;
   }
 
-  it("{globalStore.search} on a default import is wrapped in compute()", () => {
+  it("{globalStore.search} on a default import is read through _readImported()", () => {
     expect(compile(`<p>{globalStore.search}</p>`)).toContain(
-      "<p>{compute(() => globalStore.search)}</p>",
+      "<p>{_readImported(() => globalStore.search)}</p>",
     );
   });
 
   it("a namespace import's member chain is wrapped", () => {
     expect(compile(`<p>{stores.globalStore.items.length}</p>`)).toContain(
-      "{compute(() => stores.globalStore.items.length)}",
+      "{_readImported(() => stores.globalStore.items.length)}",
     );
   });
 
   it("an expression over an imported member is wrapped once", () => {
     expect(compile("<p>{`for ${globalStore.search}`}</p>")).toContain(
-      "{compute(() => `for ${globalStore.search}`)}",
+      "{_readImported(() => `for ${globalStore.search}`)}",
     );
   });
 
   it("an attribute on an element reading an import is wrapped", () => {
     expect(compile(`<input placeholder={config.placeholder} />`)).toContain(
-      "placeholder={compute(() => config.placeholder)}",
+      "placeholder={_readImported(() => config.placeholder)}",
+    );
+  });
+
+  it("a component prop reading an import is read through _readImported()", () => {
+    expect(compile(`<List items={config.items} />`)).toContain(
+      "items={_readImported(() => config.items)}",
+    );
+  });
+
+  it("the helper is imported from @fast/core, and compute only when used", () => {
+    const code = compile(`<p>{config.title}</p>`);
+    expect(code).toContain('import { _readImported } from "@fast/core";');
+    expect(code).not.toContain("compute(");
+  });
+
+  it("an expression that also reads a local store keeps compute()", () => {
+    const code = transform(
+      "page.tsx",
+      `${IMPORTS}export default function P() { const local = store({ n: 1 }); return <p>{local.n + config.step}</p>; }`,
+    ).code;
+    expect(code).toContain("{compute(() => local.n + config.step)}");
+    expect(code).not.toContain("_readImported");
+  });
+
+  it("a conditional over an import keeps compute(), as before PRD-112", () => {
+    expect(compile(`<p>{config.show && <b>x</b>}</p>`)).toContain(
+      "{compute(() => config.show && <b>x</b>)}",
     );
   });
 

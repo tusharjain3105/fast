@@ -22,6 +22,13 @@ test("the server renders imported reads in the HTML", async ({ request }) => {
   expect(html).toMatch(/data-testid="terms-out"[^>]*>(<!--[^>]*-->)*false/);
 });
 
+test("a plain imported read renders with no reactive markers", async ({ request }) => {
+  const html = await (await request.get("/shared-store")).text();
+  expect(html).toContain('data-testid="title">Shared store</h2>');
+  expect(html).toContain("<li>alpha</li><li>beta</li><li>gamma</li>");
+  expect(html).toMatch(/data-testid="tags-same"[^>]*>true</);
+});
+
 for (const [label, open] of [
   ["server rendered", serverRendered],
   ["after client navigation", clientNavigated],
@@ -41,6 +48,19 @@ for (const [label, open] of [
       await expect(page.getByTestId("layout-search-out")).toHaveText("hats");
       await expect(page.getByTestId("page-search")).toHaveValue("hats");
       await expect(page.getByTestId("page-search-out")).toHaveText("hats");
+    });
+
+    test("a component gets an imported constant as itself and a store member live", async ({
+      page,
+    }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await open(page);
+      await expect(page.getByTestId("tags").locator("li")).toHaveText(["alpha", "beta", "gamma"]);
+      await expect(page.getByTestId("tags-same")).toHaveText("true");
+      await page.getByTestId("page-search").fill("shoes");
+      await expect(page.getByTestId("echo-search")).toHaveText("shoes");
+      expect(errors).toEqual([]);
     });
 
     test("an imported state() and form() field bind two way", async ({ page }) => {

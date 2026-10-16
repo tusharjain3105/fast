@@ -40,3 +40,16 @@ export function getActiveEffect(): Effect | null {
 export function getActiveOwnerId(): string | null {
   return activeOwnerId;
 }
+
+// Counts every read of a reactive source, on the server too, where tracking is
+// off. An imported read compares it before and after to learn, the same way on
+// both sides, whether it read anything reactive (PRD-113).
+let reactiveReadCount = 0;
+
+export function noteReactiveRead(): void {
+  reactiveReadCount++;
+}
+
+export function getReactiveReadCount(): number {
+  return reactiveReadCount;
+}

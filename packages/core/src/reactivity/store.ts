@@ -1,5 +1,5 @@
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect, getActiveOwnerId } from "./context";
+import { getActiveEffect, getActiveOwnerId, noteReactiveRead } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, runUnowned } from "./owner";
@@ -108,6 +108,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
   }
 
   function track(path: string): void {
+    noteReactiveRead();
     if (isSSR) return;
     const effect = getActiveEffect();
     if (effect !== null) {

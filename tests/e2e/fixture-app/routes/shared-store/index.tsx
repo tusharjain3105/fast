@@ -1,6 +1,25 @@
 // PRD-112: bind: and plain reads on sources imported through a barrel: a store
 // member, a state(), a compute() and a form() field, plus a plain constant.
-import { globalStore, nickname, shout, signup, title } from "../../stores";
+import { catalog, globalStore, nickname, shout, signup, title } from "../../stores";
+
+// PRD-113: an imported constant arrives as the export itself, and a store
+// member passed as a prop still updates.
+function TagList(props: { items: string[] }) {
+  return (
+    <div>
+      <ul data-testid="tags">
+        {props.items.map((tag) => (
+          <li>{tag}</li>
+        ))}
+      </ul>
+      <p data-testid="tags-same">{String(props.items === catalog.tags)}</p>
+    </div>
+  );
+}
+
+function Echo(props: { value: unknown }) {
+  return <p data-testid="echo-search">{props.value}</p>;
+}
 
 export default function SharedStorePage() {
   return (
@@ -16,6 +35,9 @@ export default function SharedStorePage() {
 
       <input data-testid="terms" type="checkbox" bind:checked={signup.terms} />
       <p data-testid="terms-out">{String(signup.terms.value)}</p>
+
+      <TagList items={catalog.tags} />
+      <Echo value={globalStore.search} />
     </section>
   );
 }

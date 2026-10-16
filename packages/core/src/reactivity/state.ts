@@ -1,6 +1,6 @@
 import { type RecordedSignal, recordSignal } from "../hmr/registry";
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect, getActiveOwnerId } from "./context";
+import { getActiveEffect, getActiveOwnerId, noteReactiveRead } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
@@ -76,6 +76,7 @@ export function state<T>(initial: T): State<T> {
 
   const signal: State<T> = {
     get value(): T {
+      noteReactiveRead();
       // Register the active effect as a dependency if inside a tracking scope.
       if (!isSSR) {
         const effect = getActiveEffect();

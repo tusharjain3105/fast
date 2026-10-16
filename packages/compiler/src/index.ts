@@ -1037,9 +1037,10 @@ export function transform(
   // Pass 1 — discover reactive identifiers in this file
   const reactiveIdentifiers = collectReactiveIdentifiers(program);
   const { signalIds, storeIds } = reactiveIdentifiers;
-  // An import may hold a store, so a member read on it is wrapped like a store
-  // read; a plain import costs one compute that never re-runs. A bare imported
-  // identifier needs nothing: h() reads a state() or compute() passed as itself.
+  // An import may hold a store, so a member read on it goes through
+  // _readImported(), which returns a Computed only when the read touched a
+  // reactive source; a plain import stays the value itself (PRD-113). A bare
+  // imported identifier needs nothing: h() reads a state() or compute() as itself.
   const importedRoots = new Set(
     [...reactiveIdentifiers.importedIds].filter((name) => !reactiveIdentifiers.allIds.has(name)),
   );
@@ -1055,6 +1056,7 @@ export function transform(
     s,
   );
   let hasComputeWraps = false;
+  let hasImportedReads = false;
   let hasEventRouting = false;
   let hasDevNames = false;
 
@@ -1228,11 +1230,17 @@ export function transform(
       const hasDotValue = containsValueAccess(expr as Expression);
       const hasCondLogic = containsConditionalOrLogical(expr as Expression);
       const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
-      const hasStoreAccess =
-        containsStoreAccess(expr as Expression, storeIds) ||
-        containsStoreAccess(expr as Expression, importedRoots);
+      const hasLocalStoreAccess = containsStoreAccess(expr as Expression, storeIds);
+      const hasImportedAccess = containsStoreAccess(expr as Expression, importedRoots);
 
-      if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasStoreAccess) return;
+      if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasLocalStoreAccess) {
+        if (!hasImportedAccess) return;
+        const needsParens = expr.type === "ObjectExpression";
+        s.prependLeft(expr.start, `_readImported(() => ${needsParens ? "(" : ""}`);
+        s.appendRight(expr.end, `${needsParens ? ")" : ""})`);
+        hasImportedReads = true;
+        return;
+      }
 
       // Rewrite bare signal identifiers before wrapping — appends .value to
       // each occurrence that does not already have .value.
@@ -1262,9 +1270,10 @@ export function transform(
 
   // Auto-inject 'import { compute, registerEvent, ... } from "@fast/core"' when the
   // compiler added wraps and the import is not already present in the source.
-  if (hasComputeWraps || hasEventRouting || hasDevNames || usesBindSource) {
+  if (hasComputeWraps || hasImportedReads || hasEventRouting || hasDevNames || usesBindSource) {
     const symbols = [];
     if (hasComputeWraps) symbols.push("compute");
+    if (hasImportedReads) symbols.push("_readImported");
     if (usesBindSource) symbols.push("_bindSource");
     if (hasDevNames) symbols.push("__fastDevName");
     if (hasEventRouting) {
