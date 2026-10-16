@@ -25,6 +25,7 @@ export type {
   ShowProps,
   SwitchProps,
 } from "./dom/control-flow";
+export { _bindSource } from "./dom/binding";
 export { conditional, ErrorBoundary, For, Match, Show, Switch } from "./dom/control-flow";
 export { _resetDynamicIds, Dynamic } from "./dom/dynamic";
 export type { LifecycleType } from "./dom/events";

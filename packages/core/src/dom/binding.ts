@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { compute } from "../reactivity/compute";
+import { withTracking } from "../reactivity/context";
 
 export interface WritableBox {
   value: unknown;
@@ -51,14 +52,43 @@ export function boundProp(tag: string, key: string, value: unknown): BoundProp |
   const spec = BIND_KEYS.get(key);
   if (spec === undefined) return null;
   if (!spec.tags.has(tag)) throw new Error(`[fast] ${key} is not valid on <${tag}>.`);
-  if (!isWritableBox(value)) {
-    throw new Error(
-      `[fast] ${key} needs something it can write to: a state() signal, a form() field or a ` +
-        `store() member. Got ${value === null ? "null" : typeof value}${isReadOnlyReactive(value) ? " (a read only Computed)" : ""}. ` +
-        `For a one way read use ${spec.attribute}={...}.`,
-    );
-  }
+  if (!isWritableBox(value)) throw new Error(`[fast] ${notWritableMessage(key, value)}`);
   return { attribute: spec.attribute, box: value };
+}
+
+function notWritableMessage(key: string, value: unknown): string {
+  const attribute = key.slice("bind:".length);
+  return (
+    `${key} needs something it can write to: a state() signal, a form() field or a ` +
+    `store() member. Got ${value === null ? "null" : typeof value}${isReadOnlyReactive(value) ? " (a read only Computed)" : ""}. ` +
+    `For a one way read use ${attribute}={...}.`
+  );
+}
+
+// The compiler emits this for a bind: source rooted at an import, whose kind it
+// cannot see. A box (a state(), a form field) passes through; a member of anything
+// else, normally a store, is wrapped like a local store member. `at` is the
+// file:line:col the compiler recorded, so the error points at the source.
+export function _bindSource(
+  at: string,
+  key: string,
+  read: () => unknown,
+  write: ((v: unknown) => void) | null,
+): WritableBox {
+  // Untracked: binding must not subscribe the effect that is rendering the element.
+  const current = withTracking(null, read);
+  if (isWritableBox(current)) return current;
+  if (write === null || isReadOnlyReactive(current)) {
+    throw new Error(`[fast] ${at}: ${notWritableMessage(key, current)}`);
+  }
+  return {
+    get value() {
+      return read();
+    },
+    set value(v: unknown) {
+      write(v);
+    },
+  };
 }
 
 function isReadOnlyReactive(v: unknown): boolean {

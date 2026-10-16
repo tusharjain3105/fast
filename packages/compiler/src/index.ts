@@ -199,6 +199,8 @@ interface ReactiveIdentifiers {
   formIds: Set<string>;
   /** Identifiers from store() and <For> items: bind: wraps their members in a box */
   storeRootIds: Set<string>;
+  /** Value imports: what they hold is only known at runtime, so bind: defers to _bindSource */
+  importedIds: Set<string>;
   /** Union of both sets for quick lookup */
   allIds: Set<string>;
 }
@@ -222,8 +224,17 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const stateIds = new Set<string>();
   const formIds = new Set<string>();
   const storeRootIds = new Set<string>();
+  const importedIds = new Set<string>();
 
   const visitor = new Visitor({
+    // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
+    ImportDeclaration(node: any) {
+      if (node.importKind === "type") return;
+      for (const specifier of node.specifiers ?? []) {
+        if (specifier.importKind === "type") continue;
+        importedIds.add(specifier.local.name as string);
+      }
+    },
     VariableDeclarator(node: VariableDeclarator) {
       if (
         node.id?.type === "Identifier" &&
@@ -268,7 +279,7 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
 
   visitor.visit(program);
   const allIds = new Set([...signalIds, ...storeIds]);
-  return { signalIds, storeIds, stateIds, formIds, storeRootIds, allIds };
+  return { signalIds, storeIds, stateIds, formIds, storeRootIds, importedIds, allIds };
 }
 
 // bind:<name> -> the elements it is valid on.
@@ -300,19 +311,39 @@ function isMemberChain(node: Expression): boolean {
   return current.type === "Identifier";
 }
 
-type BindSource = "pass" | "store-box" | null;
+type BindSource = "pass" | "store-box" | "runtime" | null;
+
+// A local reactive declaration wins over an import of the same name.
+function isImportedRoot(name: string, ids: ReactiveIdentifiers): boolean {
+  return ids.importedIds.has(name) && !ids.allIds.has(name);
+}
 
 function classifyBindSource(node: Expression, ids: ReactiveIdentifiers): BindSource {
   if (node.type === "Identifier") {
-    return ids.stateIds.has((node as IdentifierReference).name) ? "pass" : null;
+    const name = (node as IdentifierReference).name;
+    if (ids.stateIds.has(name)) return "pass";
+    return isImportedRoot(name, ids) ? "runtime" : null;
   }
   if (node.type !== "MemberExpression" || !isMemberChain(node)) return null;
   const root = (memberRoot(node as MemberExpression) as IdentifierReference).name;
+  if (isImportedRoot(root, ids)) return "runtime";
   if (ids.storeRootIds.has(root)) return "store-box";
   const m = node as MemberExpression;
   const trailingValue = !m.computed && (m.property as IdentifierName)?.name === "value";
   if (ids.formIds.has(root) && !trailingValue) return "pass";
   return null;
+}
+
+// Names the first error's file:line:col, so the dev error page and a failed build
+// point at the source as a bind: error does.
+function parseErrorMessage(
+  filename: string,
+  source: string,
+  errors: readonly { message: string; labels?: readonly { start: number }[] }[],
+): string {
+  const at = errors[0]?.labels?.[0]?.start;
+  const where = at === undefined ? filename : `${filename}:${lineAndColumn(source, at)}`;
+  return `[Fast compiler] Parse errors in ${where}: ${errors.map((e) => e.message).join("; ")}`;
 }
 
 function lineAndColumn(source: string, offset: number): string {
@@ -324,15 +355,19 @@ function lineAndColumn(source: string, offset: number): string {
 // bind:value= and bind:checked= are the only two way positions. A signal or a form
 // field reaches h() as itself; a store member is usually a primitive, so it is
 // wrapped in a get/set box that reads through the proxy and writes the member.
-// Returns the expression starts Pass 3 must leave alone.
+// An imported source is unknown here, so _bindSource decides at runtime: a box
+// passes through, a member is wrapped, anything else throws naming this location.
+// Returns the expression starts Pass 3 must leave alone, and whether _bindSource
+// is needed.
 function rewriteBindDirectives(
   program: Program,
   ids: ReactiveIdentifiers,
   filename: string,
   source: string,
   s: MagicString,
-): Set<number> {
+): { handled: Set<number>; usesBindSource: boolean } {
   const handled = new Set<number>();
+  let usesBindSource = false;
   function fail(at: number, message: string): never {
     throw new Error(`[Fast compiler] ${filename}:${lineAndColumn(source, at)}: ${message}`);
   }
@@ -366,6 +401,17 @@ function rewriteBindDirectives(
           );
         }
         handled.add(expr.start as number);
+        if (kind === "runtime") {
+          const text = source.slice(expr.start as number, expr.end as number);
+          const at = JSON.stringify(`${filename}:${lineAndColumn(source, attr.start as number)}`);
+          const write = expr.type === "Identifier" ? "null" : `(v) => { ${text} = v }`;
+          s.overwrite(
+            expr.start as number,
+            expr.end as number,
+            `_bindSource(${at}, "${label}", () => ${text}, ${write})`,
+          );
+          usesBindSource = true;
+        }
         if (kind === "store-box") {
           const text = source.slice(expr.start as number, expr.end as number);
           s.overwrite(
@@ -378,7 +424,7 @@ function rewriteBindDirectives(
     },
   });
   visitor.visit(program);
-  return handled;
+  return { handled, usesBindSource };
 }
 
 // Returns true if the expression contains a bare reactive identifier (one that
@@ -979,10 +1025,7 @@ export function transform(
     lang: "tsx",
   });
 
-  if (errors.length > 0) {
-    const msg = errors.map((e) => e.message).join("; ");
-    throw new Error(`Parse errors in ${filename}: ${msg}`);
-  }
+  if (errors.length > 0) throw new Error(parseErrorMessage(filename, source, errors));
 
   // Pass 1 — discover reactive identifiers in this file
   const reactiveIdentifiers = collectReactiveIdentifiers(program);
@@ -991,7 +1034,7 @@ export function transform(
   const reactiveIds = signalIds;
 
   const s = new MagicString(source);
-  const bindDirectiveStarts = rewriteBindDirectives(
+  const { handled: bindDirectiveStarts, usesBindSource } = rewriteBindDirectives(
     program,
     reactiveIdentifiers,
     filename,
@@ -1204,9 +1247,10 @@ export function transform(
 
   // Auto-inject 'import { compute, registerEvent, ... } from "@fast/core"' when the
   // compiler added wraps and the import is not already present in the source.
-  if (hasComputeWraps || hasEventRouting || hasDevNames) {
+  if (hasComputeWraps || hasEventRouting || hasDevNames || usesBindSource) {
     const symbols = [];
     if (hasComputeWraps) symbols.push("compute");
+    if (usesBindSource) symbols.push("_bindSource");
     if (hasDevNames) symbols.push("__fastDevName");
     if (hasEventRouting) {
       symbols.push("registerEvent", "registerLifecycle");
@@ -1323,10 +1367,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     sourceType: "module",
     lang: "tsx",
   });
-  if (errors.length > 0) {
-    const msg = errors.map((e) => e.message).join("; ");
-    throw new Error(`Parse errors in ${filename}: ${msg}`);
-  }
+  if (errors.length > 0) throw new Error(parseErrorMessage(filename, source, errors));
 
   const s = new MagicString(source);
   const stripped: string[] = [];

@@ -160,3 +160,120 @@ describe("transform() - bind: rejects every other source at compile time", () =>
     expect(() => compile(`<input bind:value={total} />`)).toThrow(/state\(\).*form\(\).*store\(\)/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-112 Task 1: bind: on an imported reactive compiles to a runtime binding
+// ---------------------------------------------------------------------------
+
+const IMPORTS = `import { globalStore } from "../stores/global.store";
+import { query as searchText } from "./state";
+import * as stores from "./stores";
+import signup from "./signup";
+`;
+
+function compileImported(jsx: string): string {
+  return transform(
+    "routes/page.tsx",
+    `${IMPORTS}${PRELUDE}\nfunction Foo(props) { return ${jsx}; }`,
+  ).code;
+}
+
+describe("transform() - bind: on an imported root", () => {
+  it("an imported store member becomes a runtime binding with its location", () => {
+    const code = compileImported(`<input bind:value={globalStore.search} />`);
+    expect(code).toContain(
+      `bind:value={_bindSource("routes/page.tsx:13:37", "bind:value", () => globalStore.search, (v) => { globalStore.search = v })}`,
+    );
+  });
+
+  it("an imported state identifier becomes a runtime binding with no setter", () => {
+    const code = compileImported(`<input bind:value={searchText} />`);
+    expect(code).toContain(
+      `bind:value={_bindSource("routes/page.tsx:13:37", "bind:value", () => searchText, null)}`,
+    );
+    expect(code).not.toContain("searchText.value");
+  });
+
+  it("an imported form field becomes a runtime binding", () => {
+    const code = compileImported(`<input type="checkbox" bind:checked={signup.terms} />`);
+    expect(code).toContain(
+      `bind:checked={_bindSource("routes/page.tsx:13:53", "bind:checked", () => signup.terms, (v) => { signup.terms = v })}`,
+    );
+  });
+
+  it("a store reached through a namespace import keeps its whole chain", () => {
+    const code = compileImported(`<input bind:value={stores.globalStore.items[0].name} />`);
+    expect(code).toContain(
+      `() => stores.globalStore.items[0].name, (v) => { stores.globalStore.items[0].name = v })`,
+    );
+  });
+
+  it("imports _bindSource from @fast/core", () => {
+    const code = compileImported(`<input bind:value={globalStore.search} />`);
+    expect(code).toMatch(/import \{[^}]*_bindSource[^}]*\} from "@fast\/core"/);
+  });
+
+  it("adds _bindSource to an existing @fast/core import", () => {
+    const code = transform(
+      "page.tsx",
+      `import { state } from "@fast/core";\nimport { s } from "./s";\nfunction Foo() { return <input bind:value={s.x} />; }`,
+    ).code;
+    expect(code).toMatch(/import \{ state\s*, _bindSource\s*\} from "@fast\/core"/);
+    expect(code.match(/from "@fast\/core"/g)).toHaveLength(1);
+  });
+
+  it("an expression that is not a member chain is still a compile error", () => {
+    expect(() => compileImported(`<input bind:value={globalStore.search + "!"} />`)).toThrow(
+      /routes\/page\.tsx:13:\d+.*bind:value/,
+    );
+    expect(() => compileImported(`<input bind:value={globalStore.read()} />`)).toThrow(
+      /bind:value needs/,
+    );
+  });
+
+  it("the emitted call evaluates: its getter reads and its setter writes the member", () => {
+    const code = compileImported(`<input bind:value={globalStore.search} />`);
+    const start = code.indexOf("_bindSource(");
+    const call = code.slice(start, code.indexOf("})", start) + 2);
+    const target = { search: "a" };
+    const fakeBindSource = (
+      _at: string,
+      _key: string,
+      read: () => unknown,
+      write: (v: unknown) => void,
+    ): { value: unknown } => ({
+      get value() {
+        return read();
+      },
+      set value(v: unknown) {
+        write(v);
+      },
+    });
+    const box = new Function("_bindSource", "globalStore", `return ${call};`)(
+      fakeBindSource,
+      target,
+    ) as { value: string };
+    expect(box.value).toBe("a");
+    box.value = "b";
+    expect(target.search).toBe("b");
+  });
+});
+
+describe("transform() - bind: on a local source is unchanged", () => {
+  it("local sources compile byte-identically whether or not the file imports", () => {
+    const body = `function Foo(props) { return <div><input bind:value={name} /><input bind:value={f.name} /><input bind:value={s.name} /></div>; }`;
+    const without = transform("t.tsx", `${PRELUDE}\n${body}`).code;
+    const withImport = transform("t.tsx", `import { other } from "./o";\n${PRELUDE}\n${body}`).code;
+    expect(withImport).toBe(`import { other } from "./o";\n${without}`);
+    expect(without).not.toContain("_bindSource");
+  });
+
+  it("a local declaration shadowing an import keeps the local rule", () => {
+    expect(() =>
+      transform(
+        "t.tsx",
+        `import { total } from "./x";\nfunction Foo() { const total = compute(() => 1); return <input bind:value={total} />; }`,
+      ),
+    ).toThrow(/bind:value needs/);
+  });
+});

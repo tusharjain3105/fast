@@ -4,6 +4,7 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { _bindSource } from "../../src/dom/binding";
 import { h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
 import { _setHydrating, _setSSR, _setSSRStringMode } from "../../src/reactivity/env";
@@ -412,5 +413,90 @@ describe("SSR and hydration - two way binding", () => {
     const html = await serverRender(App);
     expect(html).toMatch(/id="r-m"[^>]* checked/);
     expect(html).not.toMatch(/id="r-s"[^>]* checked/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-112 Task 1: _bindSource() binds a source the compiler could not see
+// ---------------------------------------------------------------------------
+
+describe("_bindSource() - runtime binding for imported sources", () => {
+  beforeEach(() => {
+    _setSSRStringMode(false);
+    _setSSR(false);
+  });
+  afterEach(() => _setSSR(true));
+
+  function writeSearch(s: { search: string }): (v: unknown) => void {
+    return (v) => {
+      s.search = v as string;
+    };
+  }
+
+  it("passes a state() through as itself", () => {
+    const name = state("Ada");
+    expect(_bindSource("a.tsx:1:1", "bind:value", () => name, null)).toBe(name);
+  });
+
+  it("passes a form() field through as itself", () => {
+    const f = form({ fields: { name: { value: "" } } });
+    expect(
+      _bindSource(
+        "a.tsx:1:1",
+        "bind:value",
+        () => f.name,
+        () => {},
+      ),
+    ).toBe(f.name);
+  });
+
+  it("wraps a store member in a box that reads and writes the member", () => {
+    const s = store({ search: "a" });
+    const box = _bindSource("a.tsx:1:1", "bind:value", () => s.search, writeSearch(s));
+    expect(box.value).toBe("a");
+    box.value = "b";
+    expect(s.search).toBe("b");
+  });
+
+  it("binds a wrapped store member two way through h()", () => {
+    const s = store({ search: "" });
+    const el = h("input", {
+      "bind:value": _bindSource("a.tsx:1:1", "bind:value", () => s.search, writeSearch(s)),
+    }) as HTMLInputElement;
+    typeInto(el, "hello");
+    expect(s.search).toBe("hello");
+    s.search = "bye";
+    expect(el.value).toBe("bye");
+  });
+
+  it("reads the source untracked, so the enclosing effect does not subscribe", () => {
+    const s = store({ search: "" });
+    let runs = 0;
+    const c = compute(() => {
+      runs++;
+      return _bindSource("a.tsx:1:1", "bind:value", () => s.search, writeSearch(s));
+    });
+    c.subscribe(() => {});
+    const before = runs;
+    s.search = "x";
+    expect(runs).toBe(before);
+  });
+
+  it("a plain value with no setter throws naming the file, line and binding", () => {
+    expect(() => _bindSource("routes/page.tsx:4:10", "bind:value", () => "x", null)).toThrow(
+      /routes\/page\.tsx:4:10.*bind:value needs something it can write to.*Got string/,
+    );
+  });
+
+  it("a read only Computed throws, even as a member", () => {
+    const total = compute(() => 1);
+    expect(() =>
+      _bindSource(
+        "p.tsx:2:3",
+        "bind:checked",
+        () => total,
+        () => {},
+      ),
+    ).toThrow(/p\.tsx:2:3.*bind:checked.*read only Computed/);
   });
 });

@@ -306,6 +306,25 @@ function warnSsrFallback(file: string, reason: string | undefined): void {
   );
 }
 
+// The compiler's message already names file:line:col; the terminal gets the same
+// text the dev error page or the failed build shows.
+function compileError(error: unknown): Error {
+  const err = error instanceof Error ? error : new Error(String(error));
+  console.error(kleur.red(`[fast] ${err.message}`));
+  return err;
+}
+
+// A browser module that fails to compile is answered with a module that throws the
+// compiler's message, which the dev error overlay shows. Status 200 because a
+// browser will not run a module script from an error response, and would report
+// only "failed to load".
+function compileErrorModule(error: unknown): Response {
+  const err = compileError(error);
+  return new Response(`throw new Error(${JSON.stringify(err.message)});\n`, {
+    headers: { "Content-Type": "application/javascript" },
+  });
+}
+
 let _ssrPluginReady: Promise<void> | null = null;
 function ensureSsrPlugin(
   pkgCoreDir: string,
@@ -353,19 +372,10 @@ function ensureSsrPlugin(
             warnSsrFallback(filePathOnly, ssrFallback);
             return { contents: code, loader: "tsx" };
           } catch (error) {
-            // Falling back to untransformed source keeps the server up, but
-            // silently: the page renders without its compute() wraps, the
-            // marker ids diverge from the client, and hydration dies far
-            // away with a DOM insertBefore error. Whatever went wrong here
-            // has to be said out loud.
-            console.error(
-              kleur.red(
-                `[ssr] compiler transform failed for ${filePathOnly}; serving it untransformed, ` +
-                  `which will break hydration on this page.`,
-              ),
-              error,
-            );
-            return { contents: source, loader: "tsx" };
+            // Never the untransformed source: it renders without its compute()
+            // wraps and fails far away in the browser. The import fails instead,
+            // so the request answers with the dev error page.
+            throw compileError(error);
           }
         });
         build.onLoad({ filter: /\.css$/ }, (args) => {
@@ -388,8 +398,8 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
         const { code, ssrFallback } = transform(args.path, source, { ssr: ssrTemplates });
         warnSsrFallback(args.path, ssrFallback);
         return { contents: code, loader: "tsx" };
-      } catch {
-        return { contents: source, loader: "tsx" };
+      } catch (error) {
+        throw compileError(error);
       }
     });
   },
@@ -2134,6 +2144,7 @@ ${ERROR_OVERLAY_SCRIPT}`
         // All symbols the compiler may emit: checked against the transformed output.
         const AUTO_INJECT_SYMBOLS = [
           "compute",
+          "_bindSource",
           "registerEvent",
           "registerLifecycle",
           "registerValueChange",
@@ -3116,8 +3127,8 @@ export default undefined;
                       hmr: true,
                     });
                     source = code;
-                  } catch {
-                    // Fall through to raw transpilation if compiler fails
+                  } catch (error) {
+                    return compileErrorModule(error);
                   }
                 }
                 const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
@@ -3185,8 +3196,8 @@ export default undefined;
                         hmr: true,
                       });
                       source = code;
-                    } catch {
-                      // Fall through to raw transpilation
+                    } catch (error) {
+                      return compileErrorModule(error);
                     }
                   }
                   const js = await transpileForBrowser(source, loader, appTranspile);
@@ -4091,8 +4102,8 @@ export const layouts = {
             const { code } = transform(args.path, source);
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
-          } catch {
-            return { contents: raw, loader: "tsx" };
+          } catch (error) {
+            throw compileError(error);
           }
         });
       },
