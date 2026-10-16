@@ -53,3 +53,18 @@ export function noteReactiveRead(): void {
 export function getReactiveReadCount(): number {
   return reactiveReadCount;
 }
+
+// Every state() and compute() object, so a bare import tested in JSX can be told
+// apart from a look-alike ({ value, peek, subscribe }) without reading any of its
+// properties (PRD-114). A WeakSet rather than a symbol key: object spread copies an
+// enumerable symbol onto a plain object, and defineProperty per signal costs more.
+const signalObjects = new WeakSet<object>();
+
+export function markSignal<T extends object>(signal: T): T {
+  signalObjects.add(signal);
+  return signal;
+}
+
+export function isSignal(value: unknown): value is { readonly value: unknown } {
+  return typeof value === "object" && value !== null && signalObjects.has(value);
+}

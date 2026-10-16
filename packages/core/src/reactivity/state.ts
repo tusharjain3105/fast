@@ -1,6 +1,6 @@
 import { type RecordedSignal, recordSignal } from "../hmr/registry";
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect, getActiveOwnerId, noteReactiveRead } from "./context";
+import { getActiveEffect, getActiveOwnerId, markSignal, noteReactiveRead } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
@@ -129,5 +129,5 @@ export function state<T>(initial: T): State<T> {
   // flag is off, and when the signal is created outside a component run.
   recordSignal(signal as unknown as RecordedSignal);
 
-  return signal;
+  return markSignal(signal);
 }

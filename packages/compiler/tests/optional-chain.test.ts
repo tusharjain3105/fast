@@ -202,6 +202,12 @@ describe("transform() — bare imported values inside an expression", () => {
     );
   });
 
+  it("{cond && importedSignal} unwraps both operands", () => {
+    expect(imported(`<p>{shared && authMode}</p>`)).toContain(
+      "{compute(() => _unwrapImported(shared) && _unwrapImported(authMode))}",
+    );
+  });
+
   it("a bare imported identifier alone still passes through", () => {
     expect(imported(`<p>{authMode}</p>`)).toContain("<p>{authMode}</p>");
   });

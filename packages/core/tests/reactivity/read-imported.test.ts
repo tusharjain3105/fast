@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { _readImported, _unwrapImported, compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
+import { form } from "../../src/reactivity/form";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
 
@@ -105,6 +106,47 @@ describe("_unwrapImported() — browser", () => {
     expect(_unwrapImported(null)).toBe(null);
     expect(_unwrapImported(0)).toBe(0);
     expect(_unwrapImported("")).toBe("");
+  });
+
+  it("a BehaviorSubject-like object is returned unchanged, no property read", () => {
+    const subject = { value: 1, peek: (): number => 1, subscribe: (): (() => void) => () => {} };
+    expect(_unwrapImported(subject)).toBe(subject);
+    let touched = false;
+    const watched = new Proxy(subject, {
+      get(target, key, receiver) {
+        touched = true;
+        return Reflect.get(target, key, receiver);
+      },
+      has(target, key) {
+        touched = true;
+        return Reflect.has(target, key);
+      },
+    });
+    expect(_unwrapImported(watched)).toBe(watched);
+    expect(touched).toBe(false);
+  });
+
+  it("a form() field is returned unchanged", () => {
+    const f = form({ fields: { name: { value: "ada" } } });
+    expect(_unwrapImported(f.name)).toBe(f.name);
+    expect(_unwrapImported(f)).toBe(f);
+  });
+
+  it("cond && importedSignal yields the signal's value and tracks it", () => {
+    const cond = state(true);
+    const nickname = state("ada");
+    const read = _readImported(
+      () => _unwrapImported(cond) && _unwrapImported(nickname),
+    ) as unknown as { value: unknown; subscribe(cb: (v: unknown) => void): void };
+    expect(isComputed(read)).toBe(true);
+    const seen: unknown[] = [];
+    read.subscribe((v) => seen.push(v));
+    expect(read.value).toBe("ada");
+    nickname.value = "grace";
+    expect(read.value).toBe("grace");
+    cond.value = false;
+    expect(read.value).toBe(false);
+    expect(seen).toEqual(["grace", false]);
   });
 
   it("!!signal inside _readImported() is a Computed that toggles", () => {
