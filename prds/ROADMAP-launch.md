@@ -33,8 +33,10 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 
 0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
 1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts and PRD-111 `fast start` hydrates SSR pages done
-   (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then
-   smart prefetching (PRD-114, to be written). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
+   (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then, from the user's
+   `apps/sample` auth UI: PRD-114 optional-chain reads reactive, PRD-115 route groups `(name)`, PRD-116
+   dev warning for module-level state written during a server render (shared across requests). Then
+   smart prefetching (PRD-117, to be written). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
