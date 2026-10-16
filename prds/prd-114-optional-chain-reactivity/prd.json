@@ -7,6 +7,6 @@
       "Step 2: Handle ChainExpression in reactive-read detection and the imported-root path; append .value to bare local signals in those positions; imported bare signal handling",
       "Step 3: Update the reactivity docs with the forms that now work, run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]
