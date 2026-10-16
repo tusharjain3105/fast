@@ -33,7 +33,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 
 0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
 1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts and PRD-111 `fast start` hydrates SSR pages done
-   (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). Then PRD-113 imported reads stay plain values, then
+   (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then
    smart prefetching (PRD-114, to be written). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
@@ -139,6 +139,9 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- PRD-113 follow-ups: measure the `ssr` bench route against PRD-68's numbers (an imported `.map`
+  now costs one compute per request, pre-112 had none); document the plain-then-reactive limitation
+  in the reactivity docs; check that a getter that builds DOM and comes back plain retires its scope.
 - PRD-111 follow-ups (low): stale comment at `packages/cli/src/build.ts:45` (the hydrate mark now
   covers SSR too); link interception has no app-wide off switch in dev or start, only the per-link
   rules (modifier keys, `target`, `download`), decide with PRD-112 prefetch config.

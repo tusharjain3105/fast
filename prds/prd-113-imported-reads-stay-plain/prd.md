@@ -25,6 +25,7 @@ The compiler cannot tell a store from a constant across modules; the runtime can
 | Where | Every position PRD-112 wraps: children, attributes, component props | Component props only |
 | Local reads | Unchanged | |
 | Hydration | Server and client must make the same choice for the same read, so marker ids stay aligned: the choice depends only on whether a reactive source was read, which is the same on both | |
+| A read that is plain at first render but reactive later (a getter that reads a store on another branch, a store created after render) | Stays plain for that render; documented as a limitation. Write `compute()` by hand for such a value | Re-check on every render (cost on every read) |
 | Off switch | None: a bug fix | |
 
 ## Functional requirements

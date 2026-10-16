@@ -7,6 +7,6 @@
       "Step 2: Add the runtime helper and compile imported-root reads to it",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]
