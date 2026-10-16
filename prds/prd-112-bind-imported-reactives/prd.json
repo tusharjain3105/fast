@@ -7,7 +7,7 @@
       "Step 2: Emit a runtime binding for imported roots and add the core helper",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,6 +17,16 @@
       "Step 2: Replace the untransformed fallbacks with the error path",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "JSX reads of imported reactive values are reactive with no hand-written compute(), in SSR, hydration and client render",
+    "steps": [
+      "Step 1: Write compiler and e2e tests: {globalStore.search} from a stores/ module updates as the bound input changes; a non-reactive import renders once",
+      "Step 2: Wrap JSX expressions whose root is an imported binding the way local store reads are wrapped",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
   }
 ]

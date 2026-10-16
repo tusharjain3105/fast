@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**71 of 93 PRDs complete**, 336 of 399 tasks ticked.
+**72 of 93 PRDs complete**, 339 of 400 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (22)
+## Open (21)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,9 +45,8 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 112 | [bind-imported-reactives](./prd-112-bind-imported-reactives/) | bind: works on imported reactive values, and compile errors are never served | Not started |
 
-## Complete (71)
+## Complete (72)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -122,6 +121,7 @@ its own commits and solution note saying the old number.
 | 109 | [route-type](./prd-109-route-type/) | A `Route` type that lists every route export | 4 | yes |
 | 110 | [nested-layouts](./prd-110-nested-layouts/) | Nested layouts render | 2 | yes |
 | 111 | [start-hydrates-ssr](./prd-111-start-hydrates-ssr/) | fast start hydrates SSR pages | 1 | yes |
+| 112 | [bind-imported-reactives](./prd-112-bind-imported-reactives/) | bind: works on imported reactive values, and compile errors are never served | 3 | yes |
 
 ## Planned, with no folder yet
 

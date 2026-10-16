@@ -24,7 +24,9 @@ the error with no message. The browser then shows a runtime error ("Got string")
 |---|---|---|
 | Imported sources | A member chain or identifier whose root is imported compiles to a runtime binding: if the target is already a writable box (a `state()`, a `form()` field) it is used as is, otherwise the member is wrapped in a get/set box | Follow imports and analyse the exporting module (slow, breaks on re-exports and barrels) |
 | Locally declared sources | Unchanged: the compile time rules and errors stay | |
-| Not writable at runtime (a plain const, a Computed) | The existing runtime error, naming the file and line the compiler recorded | |
+| Not writable at runtime (a plain const or a plain object's member, a Computed, `computed.value`) | The existing runtime error, naming the file and line the compiler recorded. A member is wrapped only when its root object is a `store()` proxy (core marks store proxies) | Wrap any member (silently writes into plain objects) |
+| Reads of imported values in JSX (`{globalStore.search}`) | Reactive, like a local store read: an expression whose root is an imported binding is wrapped so its reads are tracked; a non-reactive import costs one compute that never re-runs | Document `compute()` for imported stores |
+| Browser module with a compile error in dev | A module that throws the message, which the dev overlay shows (a browser cannot render an HTML page for an import); the page request itself gets the dev error page | |
 | Compile errors in dev | Never served untransformed: the request answers with Fast's dev error page naming the file, line and message; the terminal says the same | Keep the untransformed fallback |
 | Compile errors in `fast build` and `fast start` | The build fails with the message | |
 | Off switch | None: a bug fix | |
@@ -35,7 +37,9 @@ the error with no message. The browser then shows a runtime error ("Got string")
 imported `form()` field, in SSR, hydration and client render, two way.
 **FR2** Local sources compile exactly as before (golden output unchanged).
 **FR3** A compiler error in dev shows the dev error page with file, line and message, in both server
-plugins; no file is ever served untransformed. `fast build` exits non-zero with the message.
+plugins; no file is ever served untransformed or unstripped (`toClientSource` included). `fast build` exits non-zero with the message.
+**FR4** JSX reads of an imported store member, `state()` or `compute()` update when the value changes,
+in SSR output, hydration and client render, with no `compute()` written by hand.
 
 ## Testing
 
