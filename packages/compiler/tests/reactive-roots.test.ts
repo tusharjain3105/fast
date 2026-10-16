@@ -72,6 +72,7 @@ const NOT_FACTORIES = new Set([
   "_resetEventRegistry",
   "_setSSR",
   "_readImported",
+  "_unwrapImported",
 ]);
 
 function reactivityValueExports(entry: string): string[] {

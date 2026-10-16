@@ -18,6 +18,7 @@ import {
   runUnowned,
 } from "./owner";
 import { forEachSnapshot } from "./snapshot";
+import { isStoreProxy } from "./store";
 
 export interface Computed<T> {
   readonly value: T;
@@ -275,4 +276,19 @@ export function _readImported<T>(read: () => T): T | Computed<T> {
   const before = getReactiveReadCount();
   const value = computed.peek();
   return getReactiveReadCount() === before ? value : computed;
+}
+
+// A bare import tested in JSX (`!!preset`, `mode && ...`, `mode === "x"`): the
+// compiler cannot tell a state() or compute() from a constant, and a signal
+// object is always truthy. Only a state() or compute() has value, peek and
+// subscribe together; a store proxy may hold members by those names, so it is
+// excluded. Reading .value counts as a reactive read, so the enclosing
+// _readImported() returns a Computed exactly when a signal was unwrapped (PRD-114).
+export function _unwrapImported(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || isStoreProxy(value)) return value;
+  const candidate = value as { value?: unknown; peek?: unknown; subscribe?: unknown };
+  if (typeof candidate.peek !== "function" || typeof candidate.subscribe !== "function") {
+    return value;
+  }
+  return "value" in candidate ? candidate.value : value;
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { _readImported, compute } from "../../src/reactivity/compute";
+import { _readImported, _unwrapImported, compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
@@ -74,5 +74,58 @@ describe("_readImported() — SSR", () => {
     const read = _readImported(() => shared.search) as unknown as { value: string };
     expect(isComputed(read)).toBe(true);
     expect(read.value).toBe("a");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-114: a bare imported signal tested for truthiness reads its value
+// ---------------------------------------------------------------------------
+
+describe("_unwrapImported() — browser", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("a state() or compute() comes back as its value", () => {
+    const mode = state<string | null>(null);
+    const preset = compute(() => (mode.value === null ? null : { heading: mode.value }));
+    expect(_unwrapImported(mode)).toBe(null);
+    expect(_unwrapImported(preset)).toBe(null);
+    mode.value = "login";
+    expect(_unwrapImported(mode)).toBe("login");
+    expect(_unwrapImported(preset)).toEqual({ heading: "login" });
+  });
+
+  it("anything else comes back as itself", () => {
+    const config = { value: 1 };
+    const shared = store({ value: 2, subscribe: 3 });
+    const fn = (): number => 1;
+    expect(_unwrapImported(config)).toBe(config);
+    expect(_unwrapImported(shared)).toBe(shared);
+    expect(_unwrapImported(fn)).toBe(fn);
+    expect(_unwrapImported(null)).toBe(null);
+    expect(_unwrapImported(0)).toBe(0);
+    expect(_unwrapImported("")).toBe("");
+  });
+
+  it("!!signal inside _readImported() is a Computed that toggles", () => {
+    const mode = state<string | null>(null);
+    const preset = compute(() => (mode.value === null ? null : { heading: mode.value }));
+    const read = _readImported(() => !!_unwrapImported(preset)) as unknown as {
+      value: boolean;
+      subscribe(cb: (v: boolean) => void): void;
+    };
+    expect(isComputed(read)).toBe(true);
+    const seen: boolean[] = [];
+    read.subscribe((v) => seen.push(v));
+    expect(read.value).toBe(false);
+    mode.value = "login";
+    expect(read.value).toBe(true);
+    expect(seen).toEqual([true]);
+  });
+
+  it("!!constant inside _readImported() stays a plain value", () => {
+    const config = { heading: "x" };
+    expect(_readImported(() => !!_unwrapImported(config))).toBe(true);
+    expect(_readImported(() => !_unwrapImported(null))).toBe(true);
   });
 });

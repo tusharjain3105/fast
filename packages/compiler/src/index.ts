@@ -74,6 +74,10 @@ function containsValueAccess(node: Expression): boolean {
     case "AwaitExpression":
       return containsValueAccess((node as UnaryExpression).argument as Expression);
 
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return containsValueAccess(wrappedExpression(node));
+
     case "TemplateLiteral":
       return ((node as TemplateLiteral).expressions as Expression[]).some(containsValueAccess);
 
@@ -182,6 +186,80 @@ function isComputeCall(node: Expression): boolean {
   if (node.type !== "CallExpression") return false;
   const callee = (node as CallExpression).callee;
   return callee?.type === "Identifier" && (callee as IdentifierReference).name === "compute";
+}
+
+// `a?.b` parses as a ChainExpression around the member or call, and `(a)` as a
+// ParenthesizedExpression; both read exactly what the wrapped expression reads.
+function wrappedExpression(node: Expression): Expression {
+  return (node as unknown as { expression: Expression }).expression;
+}
+
+// typeof, void and delete do not read a value the way !x or -x does.
+function readsOperand(node: UnaryExpression): boolean {
+  return node.operator !== "typeof" && node.operator !== "void" && node.operator !== "delete";
+}
+
+const COMPARISON_OPERATORS: ReadonlySet<string> = new Set([
+  "==",
+  "!=",
+  "===",
+  "!==",
+  "<",
+  "<=",
+  ">",
+  ">=",
+]);
+
+// The bare imported identifiers an expression tests: the operand of !, either
+// side of && || ??, a conditional's test, a comparison's operands. A signal
+// object there is always truthy, so the runtime unwraps it (PRD-114). Calls,
+// members and markup are not entered: an import passed along keeps its identity.
+function collectImportedTests(
+  node: Expression,
+  roots: Set<string>,
+  tested: boolean,
+  out: IdentifierReference[],
+): void {
+  switch (node.type) {
+    case "Identifier":
+      if (tested && roots.has((node as IdentifierReference).name)) {
+        out.push(node as IdentifierReference);
+      }
+      return;
+    case "ParenthesizedExpression":
+      collectImportedTests(wrappedExpression(node), roots, tested, out);
+      return;
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      collectImportedTests(u.argument as Expression, roots, u.operator === "!", out);
+      return;
+    }
+    case "LogicalExpression": {
+      const l = node as LogicalExpression;
+      collectImportedTests(l.left as Expression, roots, true, out);
+      collectImportedTests(l.right as Expression, roots, true, out);
+      return;
+    }
+    case "ConditionalExpression": {
+      const c = node as ConditionalExpression;
+      collectImportedTests(c.test as Expression, roots, true, out);
+      collectImportedTests(c.consequent as Expression, roots, false, out);
+      collectImportedTests(c.alternate as Expression, roots, false, out);
+      return;
+    }
+    case "BinaryExpression": {
+      const b = node as BinaryExpression;
+      const compares = COMPARISON_OPERATORS.has(b.operator);
+      collectImportedTests(b.left as Expression, roots, compares, out);
+      collectImportedTests(b.right as Expression, roots, compares, out);
+      return;
+    }
+    case "TemplateLiteral":
+      for (const e of (node as TemplateLiteral).expressions as Expression[]) {
+        collectImportedTests(e, roots, false, out);
+      }
+      return;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -466,6 +544,15 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       );
     }
 
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      return readsOperand(u) && containsReactiveIdentifier(u.argument as Expression, ids);
+    }
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return containsReactiveIdentifier(wrappedExpression(node), ids);
+
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
       return (
@@ -542,6 +629,15 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
         containsStoreAccess(b.right as Expression, storeIds)
       );
     }
+
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      return readsOperand(u) && containsStoreAccess(u.argument as Expression, storeIds);
+    }
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return containsStoreAccess(wrappedExpression(node), storeIds);
 
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
@@ -639,6 +735,17 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       rewriteReactiveIdentifiers(b.right, ids, s);
       break;
     }
+
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      if (readsOperand(u)) rewriteReactiveIdentifiers(u.argument as Expression, ids, s);
+      break;
+    }
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      rewriteReactiveIdentifiers(wrappedExpression(node), ids, s);
+      break;
 
     case "ConditionalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
@@ -1057,6 +1164,7 @@ export function transform(
   );
   let hasComputeWraps = false;
   let hasImportedReads = false;
+  let hasImportedUnwraps = false;
   let hasEventRouting = false;
   let hasDevNames = false;
 
@@ -1211,6 +1319,15 @@ export function transform(
   });
   controlFlowVisitor.visit(program);
 
+  // Runs before the wrapper is added at the same offsets, so the wrapper ends up outside.
+  function unwrapImportedTests(identifiers: IdentifierReference[]): void {
+    for (const id of identifiers) {
+      s.prependLeft(id.start as number, "_unwrapImported(");
+      s.appendRight(id.end as number, ")");
+      hasImportedUnwraps = true;
+    }
+  }
+
   // Pass 3 — transform JSX expression containers (reactive wrapping)
   const visitor = new Visitor({
     JSXExpressionContainer(node: JSXExpressionContainer) {
@@ -1232,9 +1349,12 @@ export function transform(
       const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
       const hasLocalStoreAccess = containsStoreAccess(expr as Expression, storeIds);
       const hasImportedAccess = containsStoreAccess(expr as Expression, importedRoots);
+      const importedTests: IdentifierReference[] = [];
+      collectImportedTests(expr as Expression, importedRoots, false, importedTests);
 
       if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasLocalStoreAccess) {
-        if (!hasImportedAccess) return;
+        if (!hasImportedAccess && importedTests.length === 0) return;
+        unwrapImportedTests(importedTests);
         const needsParens = expr.type === "ObjectExpression";
         s.prependLeft(expr.start, `_readImported(() => ${needsParens ? "(" : ""}`);
         s.appendRight(expr.end, `${needsParens ? ")" : ""})`);
@@ -1248,6 +1368,7 @@ export function transform(
       if (hasBareReactive) {
         rewriteReactiveIdentifiers(expr as Expression, reactiveIds, s);
       }
+      unwrapImportedTests(importedTests);
 
       const needsParens = expr.type === "ObjectExpression";
       s.prependLeft(expr.start, `compute(() => ${needsParens ? "(" : ""}`);
@@ -1270,10 +1391,18 @@ export function transform(
 
   // Auto-inject 'import { compute, registerEvent, ... } from "@fast/core"' when the
   // compiler added wraps and the import is not already present in the source.
-  if (hasComputeWraps || hasImportedReads || hasEventRouting || hasDevNames || usesBindSource) {
+  if (
+    hasComputeWraps ||
+    hasImportedReads ||
+    hasImportedUnwraps ||
+    hasEventRouting ||
+    hasDevNames ||
+    usesBindSource
+  ) {
     const symbols = [];
     if (hasComputeWraps) symbols.push("compute");
     if (hasImportedReads) symbols.push("_readImported");
+    if (hasImportedUnwraps) symbols.push("_unwrapImported");
     if (usesBindSource) symbols.push("_bindSource");
     if (hasDevNames) symbols.push("__fastDevName");
     if (hasEventRouting) {
