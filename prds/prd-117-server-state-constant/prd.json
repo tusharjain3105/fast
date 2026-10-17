@@ -7,7 +7,7 @@
       "Step 2: Make server writes no-ops with the dev warning, replace the PRD-116 warning path, wire the config switch",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -17,7 +17,7 @@
       "Step 2: Drop the cross-request compute cache on the server and run module queries per request",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -27,7 +27,7 @@
       "Step 2: Correct control-flow mismatches at hydration and warn in dev",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -37,6 +37,6 @@
       "Step 2: Measure the ssr server route before and after, interleaved, on the same machine",
       "Step 3: Run bun run check"
     ],
-    "passes": false
+    "passes": true
   }
 ]

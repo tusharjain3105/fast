@@ -36,8 +36,8 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
    (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then, from the user's
    `apps/sample` auth UI: PRD-114 optional-chain reads reactive (done 2026-10-17), PRD-115 route groups `(name)` (done 2026-10-17), PRD-116
    dev warning for module-level state written during a server render (done 2026-10-17). Server-state guide rewritten with tests (2026-10-17, `c129ee2`); it found four
-   framework bugs. Next PRD-117: on the server `state`/`store` are constants and writes are ignored;
-   reactivity is browser-only (the user's model; absorbs those bugs). Then reactive aliases, `state()` in-place mutation, a dev
+   framework bugs. PRD-117 done (2026-10-17): on the server `state`/`store` are constants and writes are
+   ignored; reactivity is browser-only. Seven open questions in its solution note. Then reactive aliases, `state()` in-place mutation, a dev
    hydration-mismatch warning, then smart prefetching. Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
@@ -143,7 +143,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
-- Server state bugs found by the server-state guide (2026-10-17), pinned by skipped tests, now PRD-117:
+- Server state bugs found by the server-state guide (2026-10-17), fixed by PRD-117:
   a module-level `compute()` keeps its first server value for the process (and `url` read outside a
   page scope), so `compute(() => url.pathname ...)` in `stores/` renders the first visitor's value for
   everyone (`packages/core/tests/ssr/server-state-lifetime.test.ts`); a `<Show>` branch the server got
