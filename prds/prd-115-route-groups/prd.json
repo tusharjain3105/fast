@@ -7,6 +7,6 @@
       "Step 2: Drop group folders in the scanner and layout chain, add the clash check, update typed routes and Studio",
       "Step 3: Document route groups in docs/routing with the auth example, run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]
