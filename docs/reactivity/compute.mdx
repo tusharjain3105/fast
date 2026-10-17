@@ -48,7 +48,7 @@ Use `compute()` when a value is derived and read more than once, or when it is e
 
 Keep getters pure. The getter runs on read and on invalidation, at times you do not control, so side effects inside one are a source of surprise.
 
-On the server a `compute()` does not track its reads, so it is evaluated once and keeps that value. Made inside a component, that is one render and is what you want. Made at module level, it keeps the first request's value for the life of the process, so a module-level compute over `url` or a store the server writes shows one visitor's value to the next. Make those inside the component. See [server and shared state](server-and-shared-state.mdx).
+On the server a `compute()` does not track its reads, and it keeps no value across requests: it is evaluated at most once per request, on its first read in that request. A module-level `compute(() => url.pathname ...)` is therefore right for every request, concurrent ones included, and the browser evaluates its own over the same initial state. See [server and shared state](server-and-shared-state.mdx).
 
 ## Compared with
 

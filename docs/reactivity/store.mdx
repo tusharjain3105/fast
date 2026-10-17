@@ -59,7 +59,7 @@ batch(() => {
 
 Class instances, `Map`, `Set` and `Date` are not proxied. Store plain objects and arrays, and keep the exotic types behind a `state()` holding an immutable value.
 
-A store made at module level is one object per server process, shared by every request. Write it from the browser, not during a server render: `fast dev` warns when a render does. See [server and shared state](server-and-shared-state.mdx).
+On the server a store is a constant: member writes, nested writes and array mutations (`push`, `splice`, `delete`) are ignored and it keeps its initial value, so one visitor's value never reaches another's page. Writes take effect in the browser; `fast dev` warns at each line that writes one on the server, naming the member. See [server and shared state](server-and-shared-state.mdx).
 
 ## Compared with
 

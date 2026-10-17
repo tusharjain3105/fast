@@ -65,9 +65,9 @@ export default function Contact() {
 }
 ```
 
-On the server a module-level state is one value shared by every request, so only write it from
-the browser (event handlers, effects). Never put per-user data in it during a server render;
-`fast dev` warns when a render writes one. See [server and shared state](server-and-shared-state.mdx)
+On the server a `state()` is a constant: it holds its initial value and ignores writes, wherever it
+was made, so one visitor's value never reaches another's page. Writes take effect in the browser
+(event handlers, `onMount`); `fast dev` warns at each line that writes one on the server. See [server and shared state](server-and-shared-state.mdx)
 for where each kind of state lives on the server and the safe patterns.
 
 For objects, reach for `store()` instead. `state({ a: 1 })` is legal, but only replacing the whole object notifies; mutating `a` does nothing.
