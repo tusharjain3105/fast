@@ -7,6 +7,7 @@ import { query } from "../../src/reactivity/query";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
 import { _setSSRUrl, url } from "../../src/router/url";
+import { withRequestContext } from "../../src/rpc/context";
 import { renderToString } from "../../src/ssr/render";
 import { runWithServerUrl } from "../../src/ssr/server-url";
 
@@ -156,6 +157,34 @@ describe("server state - module level is constant on the server (PRD-117)", () =
     expect(runs).toBe(1);
     await inRequest("/b", async () => path.value);
     expect(runs).toBe(2);
+  });
+
+  it("a module-level compute() does not keep the last request alive", async () => {
+    const path = compute(() => url.pathname);
+    let request: Request | null = new Request("http://localhost/gone");
+    const ref = new WeakRef(request);
+    await runWithServerUrl(request, "/gone", async () => path.value);
+    request = null;
+    for (let i = 0; i < 5 && ref.deref() !== undefined; i++) {
+      await Bun.sleep(0);
+      Bun.gc(true);
+    }
+    expect(ref.deref()).toBeUndefined();
+  });
+
+  it("url in a non-page request scope is that request's own, not the last page's", async () => {
+    _setSSRUrl("/page/last?who=page", "/page/:id");
+    const read = (path: string, delay: number): Promise<string[]> =>
+      withRequestContext(new Request(`http://localhost${path}`), async () => {
+        await Bun.sleep(delay);
+        return [url.pathname, url.query.who ?? "", url.href];
+      });
+    const [slow, quick] = await Promise.all([
+      read("/api/a?who=ann", 20),
+      read("/api/b?who=bob", 0),
+    ]);
+    expect(slow).toEqual(["/api/a", "ann", "/api/a?who=ann"]);
+    expect(quick).toEqual(["/api/b", "bob", "/api/b?who=bob"]);
   });
 
   it("url outside a page scope follows each _setSSRUrl()", () => {

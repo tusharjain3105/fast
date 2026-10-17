@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { h } from "../../src/dom/h";
+import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
 import {
   _resetServerWriteWarnings,
@@ -191,6 +192,35 @@ describe("store() on the server - nested members and arrays", () => {
     expect(Reflect.get(prefs, "theme")).toBe("dark");
   });
 
+  it("SSR mode - Object.defineProperty is ignored, top level and nested, and warns", () => {
+    _setServerWriteWarning(true);
+    const settings = store({ a: 1, nested: { b: 1 } });
+    Object.defineProperty(settings, "a", { value: 2 });
+    Object.defineProperty(settings, "added", { value: 3, configurable: true });
+    Object.defineProperty(settings.nested, "b", { value: 2 });
+    expect(settings.a).toBe(1);
+    expect("added" in settings).toBe(false);
+    expect(settings.nested.b).toBe(1);
+    expect(warnings().some((w) => w.includes('"nested.b"'))).toBe(true);
+  });
+
+  it("SSR mode - a non-configurable defineProperty is refused, and the store is unchanged", () => {
+    const settings = store({ a: 1 });
+    expect(() => Object.defineProperty(settings, "a", { value: 2, configurable: false })).toThrow(
+      TypeError,
+    );
+    expect(settings.a).toBe(1);
+  });
+
+  it("SSR mode - Object.setPrototypeOf is ignored, top level and nested", () => {
+    const settings = store({ nested: { b: 1 } });
+    const proto = { injected: true };
+    Object.setPrototypeOf(settings, proto);
+    Object.setPrototypeOf(settings.nested, proto);
+    expect(Object.getPrototypeOf(settings)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(settings.nested)).toBe(Object.prototype);
+  });
+
   it("SSR mode - a shallow store ignores writes too", () => {
     const flags = store({ on: false }, { shallow: true });
     flags.on = true;
@@ -324,6 +354,20 @@ describe("server: { constantState: false } - process-wide mutable server state",
     await render(Page("signup"));
     expect(previous).toEqual(["unset", "login"]);
     expect(count.value).toBe(2);
+  });
+
+  it("SSR mode - a write in a request makes a module compute read it in that request", async () => {
+    const mode = state("a");
+    const cart = store({ n: 0 });
+    const both = compute(() => `${mode.value}:${cart.n}`);
+    const seen = await inRequest("/", async () => {
+      const before = both.value;
+      mode.value = "b";
+      const afterState = both.value;
+      cart.n = 1;
+      return [before, afterState, both.value];
+    });
+    expect(seen).toEqual(["a:0", "b:0", "b:1"]);
   });
 
   it("SSR mode - does not print the ignored-write warning", () => {

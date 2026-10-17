@@ -185,6 +185,30 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         }
         return Reflect.deleteProperty(obj, key);
       },
+
+      // Object.defineProperty and Object.setPrototypeOf reach the target past
+      // the set trap, so a server store refuses them too.
+      defineProperty(obj, key, descriptor) {
+        if (isSSR && constantState && !serverWritable) {
+          ignoredServerWrite("store", memberPath(key));
+          // Reporting success is refused by the Proxy invariants for a
+          // non-configurable or new member on a sealed target; false makes
+          // Object.defineProperty throw, and the store is untouched either way.
+          return (
+            descriptor.configurable !== false &&
+            (Reflect.isExtensible(obj) || Object.hasOwn(obj, key))
+          );
+        }
+        return Reflect.defineProperty(obj, key, descriptor);
+      },
+
+      setPrototypeOf(obj, prototype) {
+        if (isSSR && constantState && !serverWritable) {
+          ignoredServerWrite("store", path === "" ? "[[Prototype]]" : `${path}.[[Prototype]]`);
+          return Reflect.isExtensible(obj) || Reflect.getPrototypeOf(obj) === prototype;
+        }
+        return Reflect.setPrototypeOf(obj, prototype);
+      },
     });
 
     function memberPath(key: string | symbol): string {

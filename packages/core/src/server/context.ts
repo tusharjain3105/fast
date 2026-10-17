@@ -19,6 +19,21 @@ export interface FastServerContext {
   routeUrl?: RouteUrl;
 }
 
+// Requests a scope was opened for (withRequestContext, a page, a middleware),
+// as opposed to the placeholder a bare renderToString() makes. `url` on the
+// server answers from these when no page route is set (PRD-117).
+const incomingRequests = new WeakSet<Request>();
+
+export function _markIncomingRequest(request: Request): void {
+  incomingRequests.add(request);
+}
+
+export function _isIncomingRequest(request: unknown): request is Request {
+  return (
+    typeof request === "object" && request !== null && incomingRequests.has(request as Request)
+  );
+}
+
 // One AsyncLocalStorage instance per process — never recreated.
 // Each SSR request runs its context inside serverStorage.run(ctx, fn).
 export const serverStorage = new AsyncLocalStorage<FastServerContext>();

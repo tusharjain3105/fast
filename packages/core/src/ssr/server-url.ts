@@ -1,8 +1,35 @@
 import { _setServerUrlSource } from "../router/url";
 import { lazyRequestContext } from "../rpc/context";
-import { type FastServerContext, serverStorage } from "../server/context";
+import {
+  _isIncomingRequest,
+  type FastServerContext,
+  type RouteUrl,
+  serverStorage,
+} from "../server/context";
 
-_setServerUrlSource(() => serverStorage.getStore()?.routeUrl ?? null);
+// A page scope names its route; any other request scope (an API handler, an
+// rpc() call, a socket, a middleware) still answers with its own request's URL,
+// never the process-wide one the last page render set (PRD-117).
+const routeUrlOf = new WeakMap<Request, RouteUrl>();
+
+function serverUrl(): RouteUrl | null {
+  const scope = serverStorage.getStore();
+  if (scope === undefined) return null;
+  if (scope.routeUrl !== undefined) return scope.routeUrl;
+  // A bare renderToString() (a build, a test) has a placeholder request and
+  // follows _setSSRUrl, as before.
+  const request: unknown = scope.request;
+  if (!_isIncomingRequest(request)) return null;
+  let routeUrl = routeUrlOf.get(request);
+  if (routeUrl === undefined) {
+    const target = new URL(request.url);
+    routeUrl = { href: target.pathname + target.search, pattern: "" };
+    routeUrlOf.set(request, routeUrl);
+  }
+  return routeUrl;
+}
+
+_setServerUrlSource(serverUrl);
 
 // A scope opened here belongs to one page request alone, so a render inside it
 // can use it as is instead of opening a second scope.

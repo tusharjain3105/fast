@@ -19,7 +19,7 @@ import {
   retireScope,
   runUnowned,
 } from "./owner";
-import { currentRequestKey } from "./request-scope";
+import { currentRequestKey, serverWriteGeneration } from "./request-scope";
 import { forEachSnapshot } from "./snapshot";
 
 export interface Computed<T> {
@@ -63,7 +63,11 @@ export function compute<T>(getter: () => T): Computed<T> {
   // The request the last server run belonged to (PRD-117). A server run tracks
   // nothing, so its value is reused only within that request: a module-level
   // compute over url is right for every request. Null after a browser run.
-  let _serverKey: object | null = null;
+  // Weak, so a module-level compute does not keep the last request alive.
+  let _serverKey: WeakRef<object> | null = null;
+  // serverWriteGeneration at the last server run: a later accepted write
+  // (Fast's own, or the app's under constantState: false) makes it run again.
+  let _serverGeneration = 0;
 
   // Effects registered by an outer compute() via the tracking context.
   // When this compute's cache is invalidated, we propagate to outer computes
@@ -157,13 +161,23 @@ export function compute<T>(getter: () => T): Computed<T> {
 
     _stale = false;
     _tracked = !isSSR;
-    _serverKey = isSSR ? currentRequestKey() : null;
+    if (isSSR) {
+      const key = currentRequestKey();
+      if (_serverKey?.deref() !== key) _serverKey = new WeakRef(key);
+      _serverGeneration = serverWriteGeneration;
+    } else {
+      _serverKey = null;
+    }
   }
 
-  // On the server: stale unless the last run was for this same request.
+  // On the server: stale unless the last run was for this same request, with
+  // no server write accepted since.
   function needsRun(): boolean {
     if (_stale) return true;
-    return isSSR && _serverKey !== currentRequestKey();
+    if (!isSSR) return false;
+    return (
+      _serverGeneration !== serverWriteGeneration || _serverKey?.deref() !== currentRequestKey()
+    );
   }
 
   // Stable reference — used as the batch queue key so N dep changes inside

@@ -5,11 +5,12 @@
 // different inside a server function than inside a page, every authentication
 // check would have two versions, and the second is the one nobody audits.
 
-import { type FastServerContext, serverStorage } from "../server/context";
+import { _markIncomingRequest, type FastServerContext, serverStorage } from "../server/context";
 import { type CookieAPI, createCookieAPIFromHeader } from "../server/cookie";
 
 /** The context withRequestContext runs in, for a caller that opens the scope itself. */
 export function createRequestContext(request: Request): FastServerContext {
+  _markIncomingRequest(request);
   return {
     cookies: createCookieAPIFromHeader(request.headers.get("cookie") ?? ""),
     headers: Object.fromEntries(request.headers),
@@ -33,6 +34,7 @@ const unreadHeaders = new WeakSet<FastServerContext>();
  * have changed the request's headers in between, so the values are the same.
  */
 export function lazyRequestContext(request: Request): FastServerContext {
+  _markIncomingRequest(request);
   let headers: { value: Record<string, string> } | undefined;
   let cookies: { value: CookieAPI } | undefined;
   const context: FastServerContext = {

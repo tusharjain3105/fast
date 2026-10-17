@@ -35,6 +35,8 @@ Per-request output comes from the request: `url`, loader data, `query()`, `Fast.
   Silence it with dev: { warnSharedState: false } in fast.config.ts.
 ```
 
+What a store ignores is a write through the store: assignment, `delete`, array mutators, `Object.defineProperty` and `Object.setPrototypeOf`. A raw value inside it that the store does not proxy (a `Map`, a `Set`, a `Date`, a class instance) is not covered: `store.cache.set(k, v)` changes the one shared `Map` on the server. Keep such data in plain JavaScript or an external store (see "Server-only shared data").
+
 The page still renders, with the initial value. A write that leaves the value as it was warns too: it is still a server write. An array mutation names the index it touched (`push` on `items` writes `items.3`).
 
 | Setting | Default | Behaviour |
@@ -60,7 +62,7 @@ export default {
 };
 ```
 
-`constantState: false` restores process-wide mutable server state: a server write applies and is seen by every later request in the process. `fast dev` then warns, once per signal, when a server render writes a `state()` or `store()` made outside any render, naming the line that made it and the line that wrote it. `compute()` stays per request and `query()` stays per request either way. Use it only to migrate an app that relies on server writes, and see "Why" for what it costs.
+`constantState: false` restores process-wide mutable server state: a server write applies and is seen by every later request in the process. `fast dev` then warns, once per signal, when a server render writes a `state()` or `store()` made outside any render, naming the line that made it and the line that wrote it. `compute()` stays per request, and a write runs it again on its next read in that request; `query()` stays per request either way. Use it only to migrate an app that relies on server writes, and see "Why" for what it costs.
 
 ## Why
 
