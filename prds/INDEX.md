@@ -4,9 +4,9 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**76 of 99 PRDs complete**, 344 of 414 tasks ticked.
+**76 of 98 PRDs complete**, 344 of 409 tasks ticked.
 
-## Duplicate numbers (4)
+## Duplicate numbers (3)
 
 Two workstreams reached for the same number. The directory slugs are unique, so
 refer to these by slug ("PRD-38-unified-routes") rather than by number alone.
@@ -19,9 +19,8 @@ its own commits and solution note saying the old number.
 | 05 | `prd-05-blog`, `prd-05-control-flow` |
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
-| 117 | `prd-117-request-scoped-state`, `prd-117-server-state-constant` |
 
-## Open (23)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -46,7 +45,6 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 117 | [request-scoped-state](./prd-117-request-scoped-state/) | Module-level state is per request on the server; `shared()` opts in to sharing | Not started |
 | 117 | [server-state-constant](./prd-117-server-state-constant/) | On the server, state and store are constants; reactivity is browser-only | Not started |
 
 ## Complete (76)
