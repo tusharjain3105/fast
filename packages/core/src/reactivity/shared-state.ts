@@ -48,15 +48,23 @@ function displayPath(file: string): string {
   return cwd !== "/" && file.startsWith(cwd) ? file.slice(cwd.length) : file;
 }
 
-function callerLocation(stack: string | undefined): string | null {
+/**
+ * The first frame outside Fast. With `preferApp`, the first one outside
+ * node_modules when there is one: a library writing shared state for the app is
+ * not where the app can fix it.
+ */
+export function _callerLocation(stack: string | undefined, preferApp = false): string | null {
+  let first: string | null = null;
   for (const line of (stack ?? "").split("\n").slice(1)) {
     const match = /\(?((?:file:\/\/)?\/[^()]*?):(\d+):(\d+)\)?\s*$/.exec(line);
     if (match === null) continue;
     const file = match[1].replace(/^file:\/\//, "").replace(/\?.*$/, "");
     if (isFrameworkFrame(file)) continue;
-    return `${displayPath(file)}:${match[2]}:${match[3]}`;
+    const location = `${displayPath(file)}:${match[2]}:${match[3]}`;
+    if (!preferApp || !file.includes("/node_modules/")) return location;
+    first ??= location;
   }
-  return null;
+  return first;
 }
 
 function message(kind: Kind, created: string | null, written: string | null): string {
@@ -77,7 +85,7 @@ function message(kind: Kind, created: string | null, written: string | null): st
  */
 export function sharedStateGuard(kind: Kind): (() => void) | null {
   if (!enabled || !isSSR || inServerRender()) return null;
-  const created = callerLocation(new Error().stack);
+  const created = _callerLocation(new Error().stack);
   let done = false;
   return () => {
     checks++;
@@ -87,6 +95,6 @@ export function sharedStateGuard(kind: Kind): (() => void) | null {
       if (warned.has(created)) return;
       warned.add(created);
     }
-    console.warn(message(kind, created, callerLocation(new Error().stack)));
+    console.warn(message(kind, created, _callerLocation(new Error().stack, true)));
   };
 }

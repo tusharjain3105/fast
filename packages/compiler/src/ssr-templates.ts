@@ -25,6 +25,17 @@ import { parseSync } from "oxc-parser";
 // The runtime's escapers, copied, so static markup is escaped as rendered markup is.
 import { escapeAttr, escapeHtml } from "./escape";
 
+/**
+ * Adds `text` at the top with no newline, so every original line keeps its number
+ * (the server runs compiled code with no source map). A shebang must stay first,
+ * so then it goes at the start of the second line.
+ */
+export function prependInLine(s: MagicString, source: string, text: string): void {
+  const shebangEnd = source.startsWith("#!") ? source.indexOf("\n") : -1;
+  if (shebangEnd === -1) s.prepend(text);
+  else s.prependLeft(shebangEnd + 1, text);
+}
+
 // Local aliases, so the emitted names cannot meet the module's own.
 const ELEMENT_HELPER = "__fastSsrEl";
 const STATIC_HELPER = "__fastSsrStatic";
@@ -460,7 +471,10 @@ export function compileSSRTemplates(filename: string, code: string): string {
   if (usesElement) imports.push(`_ssrElement as ${ELEMENT_HELPER}`);
   if (usesStatic) imports.push(`_ssrStatic as ${STATIC_HELPER}`);
   if (usesRenderer) imports.push(...RENDERER_HELPERS);
-  // One line, ahead of the first, so every original line keeps its number.
-  s.prepend(`import { ${imports.join(", ")} } from "@fast/core/jsx-runtime";${templates.join("")}`);
+  prependInLine(
+    s,
+    code,
+    `import { ${imports.join(", ")} } from "@fast/core/jsx-runtime";${templates.join("")}`,
+  );
   return s.toString();
 }

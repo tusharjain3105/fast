@@ -18,7 +18,7 @@ import type {
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
-import { compileSSRTemplates } from "./ssr-templates";
+import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
 export { compileSSRTemplates } from "./ssr-templates";
@@ -1433,8 +1433,7 @@ export function transform(
         s.appendLeft(lastSymbolIndex, `, ${symbolsToInject.join(", ")}`);
       }
     } else {
-      // No newline: the source keeps its own line numbers, so a stack trace names the right line.
-      s.prepend(`import { ${symbolsToInject.join(", ")} } from "@fast/core";`);
+      prependInLine(s, source, `import { ${symbolsToInject.join(", ")} } from "@fast/core";`);
     }
   }
 

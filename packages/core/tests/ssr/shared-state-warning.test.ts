@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { h } from "../../src/dom/h";
 import { _setSSR } from "../../src/reactivity/env";
 import {
+  _callerLocation,
   _resetSharedStateWarnings,
   _setSharedStateWarning,
   _sharedStateChecks,
@@ -180,5 +181,32 @@ describe("shared state - off switch and production", () => {
       return h("p", null, "x");
     });
     expect(_sharedStateChecks()).toBe(before + 1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1: which frame the warning names
+// ---------------------------------------------------------------------------
+
+describe("_callerLocation() - the frame a warning names", () => {
+  const stack = [
+    "Error",
+    "    at guard (/repo/packages/core/src/reactivity/shared-state.ts:90:5)",
+    "    at set (/app/node_modules/@fast/core/src/reactivity/state.ts:12:3)",
+    "    at setMode (/app/node_modules/auth-kit/index.js:7:9)",
+    "    at Login (/app/routes/login.tsx:4:3)",
+  ].join("\n");
+
+  it("skips Fast's own frames", () => {
+    expect(_callerLocation(stack)).toBe("/app/node_modules/auth-kit/index.js:7:9");
+  });
+
+  it("prefers the app's first frame over a library's for the write", () => {
+    expect(_callerLocation(stack, true)).toBe("/app/routes/login.tsx:4:3");
+  });
+
+  it("names the library frame when no app frame is on the stack", () => {
+    const libraryOnly = stack.split("\n").slice(0, 4).join("\n");
+    expect(_callerLocation(libraryOnly, true)).toBe("/app/node_modules/auth-kit/index.js:7:9");
   });
 });
