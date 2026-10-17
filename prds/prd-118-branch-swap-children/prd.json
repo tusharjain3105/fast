@@ -7,6 +7,6 @@
       "Step 2: Render swapped branches fresh, record the source location in the compiler output, link the ignored server write in the warning",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]
