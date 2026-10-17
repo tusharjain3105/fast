@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**77 of 98 PRDs complete**, 348 of 409 tasks ticked.
+**77 of 99 PRDs complete**, 348 of 410 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,6 +45,7 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
+| 118 | [branch-swap-children](./prd-118-branch-swap-children/) | A branch swapped in at hydration renders its children; mismatch warnings say where and why | Not started |
 
 ## Complete (77)
 
