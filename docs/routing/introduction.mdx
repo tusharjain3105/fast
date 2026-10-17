@@ -14,6 +14,7 @@ File conventions:
 | `routes/riff/[id].tsx` | `/riff/:id` |
 | `routes/docs/[...slug].tsx` | Catch-all. Must be the last segment |
 | `routes/_layout.tsx` | Wraps every route in that directory and below |
+| `routes/(auth)/login.tsx` | `/login`. A folder named `(name)` is a route group: it adds no URL segment, but its `_layout.tsx` and `_middleware.ts` apply |
 | `routes/api/riffs.ts` | API route at `/api/riffs` |
 | `routes/live.tsx` | A page at `/live`; a `socket` export also upgrades WebSocket connections there |
 | `routes/anything.tsx` | A route at `/anything`, classified by its exports |
@@ -82,6 +83,45 @@ routes/
   live.tsx              /live            (page and WebSocket)
 ```
 
+### Route groups
+
+Pages that share a layout do not always share a URL prefix. Sign-in and sign-up want one
+centred card, but they live at `/login` and `/signup`, not `/auth/login`. Put them in a
+folder whose whole name is in parentheses:
+
+```
+routes/
+  _layout.tsx           wraps everything
+  (auth)/
+    _layout.tsx         the centred card, for /login and /signup only
+    _middleware.ts      runs for /login and /signup only
+    login.tsx           /login
+    signup.tsx          /signup
+  (app)/
+    _layout.tsx         the signed-in shell
+    index.tsx           /
+    settings.tsx        /settings
+```
+
+The rules:
+
+- The group folder is dropped from the URL, and from the route map key: `Route<"/login">`,
+  not `Route<"/(auth)/login">`. Groups nest and sit under normal folders:
+  `routes/shop/(auth)/login.tsx` is `/shop/login`, `routes/(shop)/(cart)/index.tsx` is `/`.
+- Layouts follow the folder, so `/login` renders in `routes/_layout.tsx`, then
+  `routes/(auth)/_layout.tsx`. Navigating from `/login` to `/` swaps the `(auth)` layout for
+  the `(app)` one and keeps the root layout and its state.
+- A group's `_middleware.ts` covers exactly the routes filed under the group (an
+  `export const path` file included), not a URL prefix, since the group has none. A URL no
+  file in the group serves, such as a 404, does not run it. Middleware in a normal folder
+  still covers by URL and runs before any group middleware.
+- One URL served from two groups, or from a group and a plain file, stops `fast dev`,
+  `fast build` and `fast start` with an error naming both files.
+- `export const path` inside a group still wins over the file path, and the group's layouts
+  and middleware still apply.
+- Only a whole name in parentheses is a group. To serve a literal `/(auth)` URL, give a
+  normally named file `export const path`.
+
 Read dynamic segments from the url store:
 
 ```tsx
@@ -113,6 +153,7 @@ export async function GET({ params }: RouteHandlerContext) {
 | Both from one file | Yes | No | No | No |
 | Dynamic segment | `[id]` | `[id]` | `[id]` | `$id` |
 | Catch-all | `[...slug]` | `[...slug]` | `[...slug]` | `$` |
+| Layout without a URL segment | `(name)` folder | `(name)` folder | No | `_name` pathless layout |
 | Typed params | No | No | No | Yes, fully |
 
 Astro's flat naming is the closest to Fast's: `src/pages/about.astro` serves `/about` with no ceremony, and nesting is optional. The difference is that Astro decides page-versus-endpoint by file type, so a page and its API cannot share a file.
@@ -147,6 +188,34 @@ Nested dynamic routes:
 routes/u/[handle].tsx          /u/:handle
 routes/u/[handle]/riffs.tsx    /u/:handle/riffs
 routes/riff/[id].tsx           /riff/:id
+```
+
+An auth section whose pages share a layout and a middleware but no URL prefix:
+
+```tsx
+// routes/(auth)/_layout.tsx wraps /login and /signup
+export default function AuthLayout({ children }: { children?: Node }) {
+  return <main class="auth-card">{children}</main>;
+}
+```
+
+```ts
+// routes/(auth)/_middleware.ts: a signed-in visitor has no business on /login or /signup
+import { redirectResponse, type Middleware } from "@fast/core/server";
+
+const middleware: Middleware = (ctx, next) =>
+  ctx.session === null ? next() : redirectResponse("/");
+
+export default middleware;
+```
+
+```tsx
+// routes/(auth)/login.tsx serves /login
+export const title = "Sign in";
+
+export default function Login() {
+  return <LoginForm />;
+}
 ```
 
 A catch-all for docs:

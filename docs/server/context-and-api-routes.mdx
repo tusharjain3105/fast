@@ -142,7 +142,7 @@ const middleware: Middleware = async (ctx, next) => {
 export default middleware;
 ```
 
-One function per file, composed by directory depth with the root outermost. `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500 with the error logged and not exposed. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
+One function per file, composed by directory depth with the root outermost. A `_middleware.ts` inside a `(name)` route group covers the routes filed under that group rather than a URL prefix, and runs after the URL middleware above it; see [route groups](../routing/introduction.mdx#route-groups). `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500 with the error logged and not exposed. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
 
 Cookies:
 

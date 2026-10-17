@@ -4,7 +4,7 @@ import { basename, join, relative, sep } from "node:path";
 import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
 import { LAYOUT_FILE } from "./layout-chain";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
-import { convertSegment } from "./segments";
+import { convertSegment, isGroupSegment } from "./segments";
 
 export { convertSegment } from "./segments";
 
@@ -141,12 +141,22 @@ function routePrefixFor(dir: string, currentDir: string): string {
   if (rel === "") return "";
   return rel
     .split(sep)
+    .filter((part) => !isGroupSegment(part))
     .map((part) => `/${convertSegment(part)}`)
     .join("");
 }
 
-function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
+/** The routes-relative folder of the innermost `(name)` group holding `filePath`, or "" outside any. */
+function groupOf(dir: string, filePath: string): string {
+  const parts = relative(dir, filePath).split(sep).slice(0, -1);
+  let last = -1;
+  for (let i = 0; i < parts.length; i++) if (isGroupSegment(parts[i])) last = i;
+  return parts.slice(0, last + 1).join("/");
+}
+
+function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry[] {
   const byPath = new Map<string, ScannedRouteEntry>();
+  const groupByPath = new Map<string, string>();
   const ordered = [...files].sort((a, b) => a.filePath.localeCompare(b.filePath));
 
   for (const info of ordered) {
@@ -159,7 +169,9 @@ function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
 
     const shape = shapeOf(info.routePath);
     const existing = byPath.get(shape);
+    const group = groupOf(dir, info.filePath);
     if (existing === undefined) {
+      groupByPath.set(shape, group);
       byPath.set(shape, {
         path: info.routePath,
         id: info.id,
@@ -180,6 +192,13 @@ function mergeRouteFiles(files: RouteFileInfo[]): ScannedRouteEntry[] {
       );
     }
 
+    // Each group brings its own layouts and middleware, so one URL cannot be split across groups.
+    if (groupByPath.get(shape) !== group) {
+      throw new RouteTableError(
+        `${existing.filePath} and ${info.filePath} both serve ${info.routePath} from different ` +
+          `route groups. Move one of them, or give it export const path.`,
+      );
+    }
     // Several files may serve one path only while their capabilities are disjoint.
     if (hasPage && existing.hasPage) {
       throw new RouteTableError(
@@ -251,7 +270,9 @@ export function validatePathOverride(value: string, filePath: string): string {
 }
 
 function routeIdFor(dir: string, filePath: string): string {
-  const parts = relative(dir, filePath).split(sep);
+  const parts = relative(dir, filePath)
+    .split(sep)
+    .filter((part, index, all) => index === all.length - 1 || !isGroupSegment(part));
   const file = (parts.pop() ?? "").replace(/\.(tsx|ts|jsx|js)$/, "");
   if (convertSegment(file) !== "") parts.push(file);
   return `/${parts.join("/")}`;
@@ -463,7 +484,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
 
   function entries(): ScannedRouteEntry[] {
     for (const error of broken.values()) throw error;
-    return mergeRouteFiles([...byFile.values()]);
+    return mergeRouteFiles(dir, [...byFile.values()]);
   }
 
   walk(dir);

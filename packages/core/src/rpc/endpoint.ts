@@ -11,8 +11,7 @@
 // stack trace describes the shape of the server: its paths, its dependencies,
 // and which line is reachable from outside.
 
-import { resolveChain } from "../middleware/resolve";
-import { pathnameForModule } from "../middleware/rpc-chain";
+import { resolveModuleChain } from "../middleware/rpc-chain";
 import { runChain } from "../middleware/run";
 import type { MiddlewareEntry } from "../middleware/types";
 import { serverStorage } from "../server/context";
@@ -123,9 +122,10 @@ export async function handleRpcRequest(
   const chain =
     options.middleware === undefined
       ? []
-      : resolveChain(
+      : resolveModuleChain(
           options.middleware.entries,
-          pathnameForModule(entry.modulePath, options.middleware.routesDir),
+          entry.modulePath,
+          options.middleware.routesDir,
         );
 
   if (chain.length === 0) {

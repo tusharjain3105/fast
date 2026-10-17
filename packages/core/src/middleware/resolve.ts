@@ -4,7 +4,13 @@
 // so a pathname that matches no route still resolves — which is what lets a
 // middleware cover a 404 under a protected prefix.
 
+import { matchPath } from "../router/match-path";
+import { hasGroupSegment } from "../router/segments";
 import type { MiddlewareEntry } from "./types";
+
+// Marks a shipped prefix that covers one exact route pattern, which is how a
+// group middleware reaches the client: a group adds no URL prefix to cover.
+const EXACT = "=";
 
 /** `/admin/users` -> `["admin", "users"]`; `""` and `/` -> `[]`. */
 function segmentsOf(path: string): string[] {
@@ -45,6 +51,24 @@ function depthOf(entry: MiddlewareEntry): number {
   return segmentsOf(entry.prefix).length;
 }
 
+/** A group middleware (PRD-115) covers exactly the routes filed under it. */
+function coversEntry(entry: MiddlewareEntry, pathname: string): boolean {
+  if (!hasGroupSegment(entry.prefix)) return covers(entry.prefix, pathname);
+  return (entry.routes ?? []).some((route) => matchPath(route, pathname) !== null);
+}
+
+// URL middleware runs before group middleware: it covers by URL, so it sits outside any group.
+function chainOrder(left: MiddlewareEntry, right: MiddlewareEntry): number {
+  const grouped = Number(hasGroupSegment(left.prefix)) - Number(hasGroupSegment(right.prefix));
+  if (grouped !== 0) return grouped;
+  return depthOf(left) - depthOf(right);
+}
+
+/** `entries` in the order they run, outermost first. Shared with the rpc chain. */
+export function orderChain(entries: readonly MiddlewareEntry[]): MiddlewareEntry[] {
+  return [...entries].sort(chainOrder);
+}
+
 /**
  * Every entry covering `pathname`, outermost first.
  *
@@ -56,9 +80,7 @@ export function resolveChain(
   entries: readonly MiddlewareEntry[],
   pathname: string,
 ): MiddlewareEntry[] {
-  return entries
-    .filter((entry) => covers(entry.prefix, pathname))
-    .sort((left, right) => depthOf(left) - depthOf(right));
+  return orderChain(entries.filter((entry) => coversEntry(entry, pathname)));
 }
 
 /**
@@ -68,8 +90,16 @@ export function resolveChain(
  * server. It carries prefixes and never the middleware themselves.
  */
 export function coveredPrefixes(entries: readonly MiddlewareEntry[]): string[] {
-  const seen = new Set(entries.map((entry) => entry.prefix));
-  return [...seen].sort((left, right) => segmentsOf(left).length - segmentsOf(right).length);
+  const seen = new Set(entries.filter((e) => !hasGroupSegment(e.prefix)).map((e) => e.prefix));
+  const prefixes = [...seen].sort(
+    (left, right) => segmentsOf(left).length - segmentsOf(right).length,
+  );
+  const exact = new Set(
+    entries.flatMap((entry) =>
+      hasGroupSegment(entry.prefix) ? (entry.routes ?? []).map((route) => `${EXACT}${route}`) : [],
+    ),
+  );
+  return [...prefixes, ...[...exact].sort()];
 }
 
 /**
@@ -81,5 +111,9 @@ export function coveredPrefixes(entries: readonly MiddlewareEntry[]): string[] {
  * symptom would be a protected page rendering before its redirect.
  */
 export function isCoveredPath(prefixes: readonly string[], pathname: string): boolean {
-  return prefixes.some((prefix) => covers(prefix, pathname));
+  return prefixes.some((prefix) =>
+    prefix.startsWith(EXACT)
+      ? matchPath(prefix.slice(EXACT.length), pathname) !== null
+      : covers(prefix, pathname),
+  );
 }

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { DbInstance } from "./db";
 import { scanMiddleware } from "./middleware/scan";
 import type { MiddlewareEntry } from "./middleware/types";
+import { createRouteIndex } from "./router/scanner";
 import { decode, encode } from "./rpc/codec";
 import { withRequestContext } from "./rpc/context";
 import { handleRpcRequest, RPC_PATH } from "./rpc/endpoint";
@@ -70,7 +71,9 @@ export function createRpcTester(options: RpcTesterOptions): RpcTester {
     if (lookupRpc(id) === undefined) {
       throw new Error(`${module} has no rpc() export named ${name}.`);
     }
-    middleware ??= scanMiddleware(join(options.root, routesDir));
+    middleware ??= scanMiddleware(join(options.root, routesDir), {
+      routeFiles: () => createRouteIndex(join(options.root, routesDir)).files(),
+    });
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (cookie !== undefined) headers.cookie = cookie;
     return handleRpcRequest(

@@ -1460,18 +1460,27 @@ ${ERROR_OVERLAY_SCRIPT}`
     async function loadMiddleware(): Promise<MiddlewareEntry[]> {
       const fromManifest = (
         manifest as unknown as {
-          middleware?: { prefix: string; file: string; load: () => unknown }[];
+          middleware?: {
+            prefix: string;
+            file: string;
+            routes?: string[];
+            load: () => unknown;
+          }[];
         } | null
       )?.middleware;
       if (!isDev && fromManifest !== undefined) {
         const sources: MiddlewareSource[] = fromManifest.map((item) => ({
           filePath: item.file,
           prefix: item.prefix,
+          ...(item.routes === undefined ? {} : { routes: item.routes }),
           load: item.load,
         }));
         return loadMiddlewareEntries(sources);
       }
-      return scanMiddleware(routesDir, { bustCache: isDev });
+      return scanMiddleware(routesDir, {
+        bustCache: isDev,
+        routeFiles: () => (routeIndex ?? createRouteIndex(routesDir, routesName)).files(),
+      });
     }
 
     let middlewareEntries: MiddlewareEntry[] = [];
@@ -3985,13 +3994,18 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
     // server without a source tree would otherwise find none and serve every
     // protected path unguarded.
     const { findMiddlewareFiles } = await import("../../core/src/middleware/scan");
-    const manifestMiddlewareEntries = findMiddlewareFiles(routesDir).map((location) => {
-      const file = relative(projectPath, location.filePath);
-      return (
-        `{ prefix: ${JSON.stringify(location.prefix)}, file: ${JSON.stringify(file)}, ` +
-        `load: () => ${idFor(file)} }`
-      );
-    });
+    const manifestMiddlewareEntries = findMiddlewareFiles(routesDir, () => routeIndex.files()).map(
+      (location) => {
+        const file = relative(projectPath, location.filePath);
+        // A group middleware covers its routes rather than a prefix (PRD-115).
+        const routes =
+          location.routes === undefined ? "" : `routes: ${JSON.stringify(location.routes)}, `;
+        return (
+          `{ prefix: ${JSON.stringify(location.prefix)}, file: ${JSON.stringify(file)}, ` +
+          `${routes}load: () => ${idFor(file)} }`
+        );
+      },
+    );
 
     // Keyed by project-relative file, which fast start resolves each page's chain against.
     const manifestLayoutEntries = layoutFiles.map((file) => {

@@ -18,3 +18,16 @@ export function convertSegment(segment: string): string {
   }
   return segment;
 }
+
+/**
+ * A folder named `(name)` groups files without adding a URL segment (PRD-115).
+ * Only a whole name in parentheses counts, so `(a)(b)` or `x(a)` stay literal.
+ */
+export function isGroupSegment(segment: string): boolean {
+  return /^\([^()/\\]+\)$/.test(segment);
+}
+
+/** True for a router-form path that passes through a `(name)` group folder. */
+export function hasGroupSegment(path: string): boolean {
+  return path.split("/").some(isGroupSegment);
+}
