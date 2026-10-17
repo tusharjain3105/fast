@@ -7,7 +7,7 @@
       "Step 2: Track signal creation scope and SSR render scope in dev, warn on write, wire the config option",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -17,6 +17,6 @@
       "Step 2: Link it from state.mdx, store.mdx and the warning",
       "Step 3: Run bun run check"
     ],
-    "passes": false
+    "passes": true
   }
 ]

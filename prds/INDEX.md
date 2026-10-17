@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**75 of 97 PRDs complete**, 342 of 405 tasks ticked.
+**76 of 97 PRDs complete**, 344 of 405 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (22)
+## Open (21)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,9 +45,8 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 116 | [shared-state-warning](./prd-116-shared-state-warning/) | Warn when module-level state is written during a server render | Not started |
 
-## Complete (75)
+## Complete (76)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -126,6 +125,7 @@ its own commits and solution note saying the old number.
 | 113 | [imported-reads-stay-plain](./prd-113-imported-reads-stay-plain/) | Imported reads that are not reactive stay plain values | 1 | yes |
 | 114 | [optional-chain-reactivity](./prd-114-optional-chain-reactivity/) | Optional-chain reads and signal truthiness are reactive | 1 | yes |
 | 115 | [route-groups](./prd-115-route-groups/) | Route groups: a `(name)` folder adds no URL segment | 1 | yes |
+| 116 | [shared-state-warning](./prd-116-shared-state-warning/) | Warn when module-level state is written during a server render | 2 | yes |
 
 ## Planned, with no folder yet
 
