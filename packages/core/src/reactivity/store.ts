@@ -3,6 +3,8 @@ import { getActiveEffect, getActiveOwnerId, noteReactiveRead } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, runUnowned } from "./owner";
+import { _serverSignalWritten } from "./request-scope";
+import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
 import { forEachSnapshot } from "./snapshot";
 
@@ -39,6 +41,8 @@ export function isStoreProxy(value: unknown): boolean {
 // cases where property-level granularity on nested objects is not needed.
 export function store<T extends object>(initial: T, options?: StoreOptions): T {
   const shallow = options?.shallow ?? false;
+  // PRD-117: on the server a store is a constant; only Fast's own stores take writes.
+  const serverWritable = _makingServerWritable();
 
   // Per-property subscriber sets. Key is the full dot-separated path from root.
   // e.g. "address.city" for user.address.city
@@ -171,7 +175,21 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
 
       // An unguarded store keeps setMember itself, with no check in its write path.
       set: guard === null ? setMember : guardedSetMember,
+
+      // Array mutators (shift, splice) delete trailing indexes: a server store
+      // refuses those too, or its array is left half mutated.
+      deleteProperty(obj, key) {
+        if (isSSR && constantState && !serverWritable) {
+          ignoredServerWrite("store", memberPath(key));
+          return true;
+        }
+        return Reflect.deleteProperty(obj, key);
+      },
     });
+
+    function memberPath(key: string | symbol): string {
+      return path ? `${path}.${String(key)}` : String(key);
+    }
 
     function guardedSetMember(obj: O, key: string | symbol, value: unknown): boolean {
       guard?.();
@@ -179,6 +197,10 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
     }
 
     function setMember(obj: O, key: string | symbol, value: unknown): boolean {
+      if (isSSR && constantState && !serverWritable) {
+        ignoredServerWrite("store", memberPath(key));
+        return true;
+      }
       const oldValue = Reflect.get(obj, key, obj);
 
       // Skip notification if value is identical — avoids unnecessary re-runs.
@@ -192,6 +214,8 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
       const oldLength = isArray ? (obj as unknown[]).length : -1;
 
       const result = Reflect.set(obj, key, value);
+      // Server computes track nothing: a new epoch makes them re-read this write.
+      if (isSSR) _serverSignalWritten();
 
       if (typeof key !== "symbol") {
         const fullPath = path ? `${path}.${String(key)}` : String(key);

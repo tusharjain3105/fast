@@ -7,6 +7,7 @@
 // one, so `fast start` pays one boolean test per signal and nothing per write.
 
 import { isSSR } from "./env";
+import { constantState } from "./server-writes";
 
 type Kind = "state" | "store";
 
@@ -84,7 +85,9 @@ function message(kind: Kind, created: string | null, written: string | null): st
  * signal made outside any render.
  */
 export function sharedStateGuard(kind: Kind): (() => void) | null {
-  if (!enabled || !isSSR || inServerRender()) return null;
+  // Under PRD-117's constant server state a write cannot leak; this guard is the
+  // warning for the `server: { constantState: false }` off switch only.
+  if (!enabled || constantState || !isSSR || inServerRender()) return null;
   const created = _callerLocation(new Error().stack);
   let done = false;
   return () => {

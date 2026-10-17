@@ -1,4 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { _setSSR } from "@fast/core";
 
 import { createAuth } from "../src/create-auth";
 import { ConfigError } from "../src/errors";
@@ -61,6 +63,10 @@ describe("createAuth() — config validation", () => {
 });
 
 describe("createAuth() — returned API shape", () => {
+  // The .value setters are browser writes; on the server state() is constant (PRD-117).
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
   it("returns an object with plugin, user, session, signedIn, and loading", () => {
     const auth = createAuth(baseConfig());
 

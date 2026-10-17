@@ -435,7 +435,8 @@ describe("store() — proxy cache", () => {
     expect(ref1).toBe(ref2);
   });
 
-  it("SSR mode — mutations work but effects are not registered", () => {
+  // PRD-117: on the server a store() is a constant.
+  it("SSR mode — mutations are ignored and effects are not registered", () => {
     _setSSR(true);
     const user = store({ first: "John" });
     let runs = 0;
@@ -448,7 +449,7 @@ describe("store() — proxy cache", () => {
     );
     user.first = "Jane";
 
-    expect(user.first).toBe("Jane"); // mutation works
+    expect(user.first).toBe("John"); // mutation ignored
     expect(runs).toBe(0); // no effect registered in SSR
     _setSSR(false);
   });

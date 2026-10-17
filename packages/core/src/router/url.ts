@@ -1,5 +1,6 @@
 import { compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
+import { _serverWritable } from "../reactivity/server-writes";
 import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
@@ -33,7 +34,8 @@ export interface InternalUrlState {
 }
 
 // Global active route pattern, set by the router component (PRD-09)
-export const _activePattern = state("");
+// Written by Fast while it answers a request, so it is not a server constant (PRD-117).
+export const _activePattern = _serverWritable(() => state(""));
 
 let _navigationId = 0;
 
@@ -59,12 +61,15 @@ export function createUrlStore(
       : "http://localhost/";
 
   // Core state stored in a reactive object
-  const stateStore = store<InternalUrlState>({
-    href: initialHref,
-    pending: false,
-    from: null,
-    to: null,
-  });
+  // The server sets href per page (_setSSRUrl), so it is not a server constant (PRD-117).
+  const stateStore = _serverWritable(() =>
+    store<InternalUrlState>({
+      href: initialHref,
+      pending: false,
+      from: null,
+      to: null,
+    }),
+  );
 
   // Derived computed properties
   const pathnameNode = compute(() => {

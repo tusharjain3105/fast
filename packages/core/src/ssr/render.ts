@@ -20,6 +20,7 @@ import {
   _ssrStringMode,
   isSSR,
 } from "../reactivity/env";
+import { _setRequestKeyProbe } from "../reactivity/request-scope";
 import { _setRenderScopeProbe } from "../reactivity/shared-state";
 import { hasHeadersRecord } from "../rpc/context";
 import type { FastServerContext } from "../server/context";
@@ -221,6 +222,13 @@ const renderScopes = new WeakSet<FastServerContext>();
 _setRenderScopeProbe(() => {
   const scope = serverStorage.getStore();
   return scope !== undefined && renderScopes.has(scope);
+});
+
+// The request rather than the scope object: a render may run in a copy of the
+// request's scope, and both must see the same per-request values.
+_setRequestKeyProbe(() => {
+  const scope = serverStorage.getStore();
+  return scope === undefined ? undefined : (scope.request ?? scope);
 });
 
 export async function renderToString(

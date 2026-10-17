@@ -4,6 +4,8 @@ import { getActiveEffect, getActiveOwnerId, markSignal, noteReactiveRead } from 
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
+import { _serverSignalWritten } from "./request-scope";
+import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
 import { forEachSnapshot } from "./snapshot";
 
@@ -18,10 +20,11 @@ export interface State<T> {
 // - Reading .value inside a withTracking() scope registers the active effect
 //   as a dependency so it re-runs when the value changes.
 // - Writing .value triggers all registered effects and external subscribers.
-// - In SSR mode subscribe() is a no-op — value get/set still work for data
-//   passing during server rendering.
+// - In SSR mode subscribe() is a no-op, and a write is ignored (PRD-117): on the
+//   server a state() is a constant holding its initial value.
 export function state<T>(initial: T): State<T> {
   let _value = initial;
+  const serverWritable = _makingServerWritable();
 
   // Effects registered via the tracking context (used by compute()).
   // Stored separately so re-run functions receive no argument.
@@ -100,9 +103,15 @@ export function state<T>(initial: T): State<T> {
     },
 
     set value(next: T) {
+      if (isSSR && constantState && !serverWritable) {
+        ignoredServerWrite("state");
+        return;
+      }
       // Skip notification when value has not changed (same reference).
       if (Object.is(_value, next)) return;
       _value = next;
+      // Server computes track nothing: a new epoch makes them re-read this write.
+      if (isSSR) _serverSignalWritten();
       queueNotification(notify);
     },
 

@@ -1,5 +1,5 @@
-// An ISR page that renders module-level state another request wrote. Reading
-// it is not a request read, so the fill is cached with whatever it held.
+// An ISR page that renders module-level state other requests try to write. On
+// the server that state keeps its initial value, so the fill caches that (PRD-117).
 import { url } from "@fast/core";
 
 import { shared } from "../../stores/server-state.store";

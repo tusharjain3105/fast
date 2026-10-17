@@ -164,6 +164,8 @@ function LiveLayout({ children }: { children?: Node }): Node {
 
 describe("depth-0 layout hydration", () => {
   beforeEach(() => {
+    // Reset as the browser: on the server state() ignores writes (PRD-117).
+    _setSSR(false);
     menuOpen.value = false;
   });
 

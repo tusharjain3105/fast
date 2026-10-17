@@ -1,5 +1,5 @@
 import { queueNotification } from "./batch";
-import { withTracking } from "./context";
+import { markSignal, withTracking } from "./context";
 import {
   getDevtoolsHooks,
   nextDevId,
@@ -7,6 +7,8 @@ import {
   withDevtoolsSuppressed,
 } from "./devtools-hooks";
 import { _readBootState, isSSR } from "./env";
+import { currentRequestKey, insideRequest } from "./request-scope";
+import { _serverWritable } from "./server-writes";
 import type { State } from "./state";
 import { state } from "./state";
 
@@ -54,12 +56,8 @@ export function query<T>(
   options?: QueryOptions,
 ): QueryResult<T> {
   const ssrKey = options?.key;
-  // Internal state signals are suppressed from the devtools graph — query() is a
-  // single node, not four. The query node itself is registered below.
-  const _data = withDevtoolsSuppressed(() => state<T | null>(null));
-  const _loading = withDevtoolsSuppressed(() => state<boolean>(true));
-  const _error = withDevtoolsSuppressed(() => state<Error | null>(null));
-  const _status = withDevtoolsSuppressed(() => state<QueryStatus>("loading"));
+  const base = makeSignals<T>();
+  const { data: _data, loading: _loading, error: _error, status: _status } = base;
 
   const __devId = getDevtoolsHooks() ? nextDevId("query") : "";
   getDevtoolsHooks()?.register({
@@ -83,21 +81,32 @@ export function query<T>(
     }
   }
 
-  // SSR: kick off the fetch now and expose the promise so callers can await it.
-  let _ssrPromise: Promise<void> | null = null;
-  if (isSSR) {
-    _ssrPromise = getter(new AbortController().signal)
-      .then((res) => {
-        _data.value = res;
-        _loading.value = false;
-        _status.value = "success";
-      })
-      .catch((err: unknown) => {
-        _error.value = err instanceof Error ? err : new Error(String(err));
-        _loading.value = false;
-        _status.value = "error";
-      });
+  // Server (PRD-117): one run per request, held apart from every other
+  // request's, so a module-level query is per request in `fast start` as it is
+  // in `fast dev`. Made inside a request it starts at once; made outside one
+  // (a module imported at startup) it waits until a request awaits it.
+  const madeOnServer = isSSR;
+  const runs = new WeakMap<object, ServerRun<T>>();
+  let baseRun = false;
+
+  function serverRun(): ServerRun<T> {
+    const key = currentRequestKey();
+    let run = runs.get(key);
+    if (run === undefined) {
+      // The first run outside a request writes the query's own signals.
+      const signals = insideRequest() || baseRun ? makeSignals<T>() : base;
+      baseRun ||= signals === base;
+      run = { signals, promise: startServerRun(getter, signals) };
+      runs.set(key, run);
+    }
+    return run;
   }
+
+  function current(): QuerySignals<T> {
+    return runs.get(currentRequestKey())?.signals ?? base;
+  }
+
+  if (madeOnServer && insideRequest()) serverRun();
 
   let _runId = 0;
   let _controller: AbortController | null = null;
@@ -159,11 +168,13 @@ export function query<T>(
   if (!_hydratedFromServer) _run();
 
   return {
-    data: _data,
-    loading: _loading,
-    error: _error,
-    status: _status,
-    _ssrPromise,
+    data: madeOnServer ? perRequest(() => current().data) : _data,
+    loading: madeOnServer ? perRequest(() => current().loading) : _loading,
+    error: madeOnServer ? perRequest(() => current().error) : _error,
+    status: madeOnServer ? perRequest(() => current().status) : _status,
+    get _ssrPromise(): Promise<void> | null {
+      return isSSR ? serverRun().promise : null;
+    },
     _ssrKey: ssrKey,
 
     refetch(): void {
@@ -202,4 +213,64 @@ export function query<T>(
         });
     },
   };
+}
+
+interface QuerySignals<T> {
+  data: State<T | null>;
+  loading: State<boolean>;
+  error: State<Error | null>;
+  status: State<QueryStatus>;
+}
+
+interface ServerRun<T> {
+  signals: QuerySignals<T>;
+  promise: Promise<void>;
+}
+
+// Fast writes these itself, on the server too, so they are not server
+// constants. Suppressed from the devtools graph: query() is one node, not four.
+function makeSignals<T>(): QuerySignals<T> {
+  return _serverWritable(() =>
+    withDevtoolsSuppressed(() => ({
+      data: state<T | null>(null),
+      loading: state<boolean>(true),
+      error: state<Error | null>(null),
+      status: state<QueryStatus>("loading"),
+    })),
+  );
+}
+
+function startServerRun<T>(
+  getter: (signal: AbortSignal) => Promise<T>,
+  signals: QuerySignals<T>,
+): Promise<void> {
+  return getter(new AbortController().signal)
+    .then((res) => {
+      signals.data.value = res;
+      signals.loading.value = false;
+      signals.status.value = "success";
+    })
+    .catch((err: unknown) => {
+      signals.error.value = err instanceof Error ? err : new Error(String(err));
+      signals.loading.value = false;
+      signals.status.value = "error";
+    });
+}
+
+// A server query's signal: reads the current request's run.
+function perRequest<V>(pick: () => State<V>): State<V> {
+  return markSignal({
+    get value(): V {
+      return pick().value;
+    },
+    set value(next: V) {
+      pick().value = next;
+    },
+    peek(): V {
+      return pick().peek();
+    },
+    subscribe(cb: (value: V) => void): () => void {
+      return pick().subscribe(cb);
+    },
+  });
 }

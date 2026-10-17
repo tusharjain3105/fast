@@ -79,6 +79,57 @@ interface CfAnchors {
   end: Comment;
 }
 
+// A branching region (<Show>, conditional(), <Switch>) closes with the branch
+// the server rendered and the id counters after it: <!--/show:cfN:B:E.S.C-->.
+// Hydration compares the branch with the browser's; on a mismatch it skips the
+// server's ids instead of binding the wrong branch, and swaps the branch after.
+interface BranchAnchors extends CfAnchors {
+  // Null for markup written before the branch was recorded.
+  branch: string | null;
+  endCounters: IdCounters | null;
+}
+
+function findBranchMarkers(type: string, id: string): BranchAnchors | null {
+  const found = findCfMarkers(type, id);
+  if (found === null) return null;
+  const close = `/${type}:${id}:`;
+  const value = found.end.nodeValue ?? "";
+  if (!value.startsWith(close)) return { ...found, branch: null, endCounters: null };
+  const rest = value.slice(close.length);
+  const at = rest.indexOf(":");
+  if (at === -1) return { ...found, branch: null, endCounters: null };
+  return { ...found, branch: rest.slice(0, at), endCounters: parseCounters(rest.slice(at + 1)) };
+}
+
+function wrapBranchMarkers(type: string, id: string, branch: string, innerHtml: string): SafeHtml {
+  const counters = _getIdCounters().join(".");
+  return new SafeHtml(
+    `<!--${type}:${id}-->${innerHtml}<!--/${type}:${id}:${branch}:${counters}-->`,
+  );
+}
+
+/**
+ * When the server rendered another branch than the browser would: jump the id
+ * counters past the server's branch, warn in dev, and return true so the caller
+ * swaps the branch once hydration ends.
+ */
+function skipMismatchedBranch(
+  anchors: BranchAnchors | null,
+  clientBranch: string,
+  describe: (branch: string) => string,
+  what: string,
+): boolean {
+  if (anchors === null || anchors.branch === null || anchors.endCounters === null) return false;
+  if (anchors.branch === clientBranch) return false;
+  _setIdCounters(anchors.endCounters);
+  if (_isDev()) {
+    console.warn(
+      `[fast] hydration mismatch (${what}): server: ${describe(anchors.branch)}, browser: ${describe(clientBranch)}; showing the browser's branch`,
+    );
+  }
+  return true;
+}
+
 // Locate the server-rendered <!--type:id-->/<!--/type:id--> comment pair.
 function findCfMarkers(type: string, id: string): CfAnchors | null {
   if (typeof document === "undefined") return null;
@@ -96,7 +147,7 @@ function findCfMarkers(type: string, id: string): CfAnchors | null {
     const value = node.nodeValue;
     if (!start && value === open) {
       start = node as Comment;
-    } else if (start && value === close) {
+    } else if (start && (value === close || value?.startsWith(`${close}:`))) {
       return { start, end: node as Comment };
     }
     node = walker.nextNode();
@@ -175,11 +226,11 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
         ? toNodeArray(fallbackThunk())
         : [];
     const html = nodes.map(serializeChild).join("");
-    return wrapCfMarkers("show", id, html) as unknown as Node;
+    return wrapBranchMarkers("show", id, val ? "1" : "0", html) as unknown as Node;
   }
 
   const id = _nextControlFlowId();
-  const adopted = isHydrating ? findCfMarkers("show", id) : null;
+  const adopted = isHydrating ? findBranchMarkers("show", id) : null;
 
   let start: Comment;
   let end: Comment;
@@ -253,7 +304,17 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
   }
 
   const initialVal = readValue(when);
-  if (isHydrating) {
+  const describeShow = (branch: string): string => (branch === "1" ? "true" : "false");
+  if (
+    isHydrating &&
+    skipMismatchedBranch(adopted, initialVal ? "1" : "0", describeShow, `<Show> ${id}`)
+  ) {
+    // What the server left between the anchors, so update() clears it.
+    showing = adopted?.branch === "1" ? "children" : fallbackThunk ? "fallback" : "none";
+    queueMicrotask(() => {
+      if (start.isConnected) update(readValue(when));
+    });
+  } else if (isHydrating) {
     // Re-run the shown branch so nested h() collects event/text ids (bound to
     // the existing server DOM); discard the produced nodes and adopt the
     // server-rendered region in place.
@@ -679,11 +740,16 @@ export function Switch({ children }: SwitchProps): Node {
     const id = _nextControlFlowId();
     const matched = firstTruthyMatch(matches);
     const html = matched ? serializeChild(matched.childrenThunk()) : "";
-    return wrapCfMarkers("switch", id, html) as unknown as Node;
+    return wrapBranchMarkers(
+      "switch",
+      id,
+      String(matches.indexOf(matched as MatchDescriptor)),
+      html,
+    ) as unknown as Node;
   }
 
   const id = _nextControlFlowId();
-  const adopted = isHydrating ? findCfMarkers("switch", id) : null;
+  const adopted = isHydrating ? findBranchMarkers("switch", id) : null;
 
   let start: Comment;
   let end: Comment;
@@ -735,12 +801,25 @@ export function Switch({ children }: SwitchProps): Node {
     activeMatch = matched;
   }
 
-  if (isHydrating) {
+  const hydrateMatch = isHydrating ? firstTruthyMatch(matches) : null;
+  const describeCase = (branch: string): string => (branch === "-1" ? "no case" : `case ${branch}`);
+  if (
+    isHydrating &&
+    skipMismatchedBranch(
+      adopted,
+      String(matches.indexOf(hydrateMatch as MatchDescriptor)),
+      describeCase,
+      `<Switch> ${id}`,
+    )
+  ) {
+    // What the server left between the anchors, so evaluate() replaces it.
+    activeMatch = matches[Number(adopted?.branch)] ?? null;
+    queueMicrotask(evaluate);
+  } else if (isHydrating) {
     // Re-run the active case so nested h() collects event/text ids (bound to
     // the existing server DOM); adopt the server-rendered region in place.
-    const matched = firstTruthyMatch(matches);
-    if (matched) buildCase(matched);
-    activeMatch = matched;
+    if (hydrateMatch) buildCase(hydrateMatch);
+    activeMatch = hydrateMatch;
   } else if (!adopted) {
     evaluate();
   }
@@ -983,11 +1062,11 @@ export function conditional(
     const id = _nextControlFlowId();
     const val = readValue(condition);
     const n = val ? renderThen() : renderElse ? renderElse() : null;
-    return wrapCfMarkers("if", id, serializeChild(n)) as unknown as Node;
+    return wrapBranchMarkers("if", id, val ? "1" : "0", serializeChild(n)) as unknown as Node;
   }
 
   const id = _nextControlFlowId();
-  const adopted = isHydrating ? findCfMarkers("if", id) : null;
+  const adopted = isHydrating ? findBranchMarkers("if", id) : null;
 
   let start: Comment;
   let end: Comment;
@@ -1027,7 +1106,13 @@ export function conditional(
   }
 
   const initialVal = readValue(condition);
-  if (isHydrating) {
+  const describeIf = (branch: string): string => (branch === "1" ? "true" : "false");
+  if (
+    isHydrating &&
+    skipMismatchedBranch(adopted, initialVal ? "1" : "0", describeIf, `conditional ${id}`)
+  ) {
+    queueMicrotask(() => update(readValue(condition)));
+  } else if (isHydrating) {
     // Re-run the active branch so nested h() collects event/text ids (bound to
     // the existing server DOM by hydrateApp); the produced node is discarded.
     buildBranch(initialVal);

@@ -1,6 +1,6 @@
 // The reported auth pages: each page writes a module-level store() during its
-// render and the layout reads a compute() over it. On the server that store is
-// one value for every request.
+// render and the layout reads a compute() over it. On the server the write is
+// ignored (PRD-117), so the server renders the initial value.
 import { compute, store, url } from "@fast/core";
 
 type Preset = { heading: string; switchLabel: string; switchHref: string };

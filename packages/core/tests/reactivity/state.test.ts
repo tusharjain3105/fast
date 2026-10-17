@@ -284,10 +284,11 @@ describe("SSR compatibility", () => {
     expect(count.value).toBe(42);
   });
 
-  it("value setter works in SSR environment", () => {
+  // PRD-117: on the server a state() is a constant.
+  it("value setter is ignored in SSR environment", () => {
     const count = state(0);
     count.value = 99;
-    expect(count.value).toBe(99);
+    expect(count.value).toBe(0);
   });
 
   it("subscribe() is a no-op in SSR — returns unsubscribe without registering", () => {

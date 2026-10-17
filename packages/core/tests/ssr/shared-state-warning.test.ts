@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 import { h } from "../../src/dom/h";
 import { _setSSR } from "../../src/reactivity/env";
+import { _setConstantState } from "../../src/reactivity/server-writes";
 import {
   _callerLocation,
   _resetSharedStateWarnings,
@@ -40,7 +41,10 @@ function render(component: () => Node): Promise<string> {
   );
 }
 
+// PRD-117 made server state constant; this warning now belongs to the
+// `server: { constantState: false }` off switch, so every test here runs under it.
 beforeEach(() => {
+  _setConstantState(false);
   _setSharedStateWarning(true);
   _resetSharedStateWarnings();
   warn = spyOn(console, "warn").mockImplementation(() => {});
@@ -49,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   warn.mockRestore();
   _setSharedStateWarning(false);
+  _setConstantState(true);
   _setSSR(true);
 });
 

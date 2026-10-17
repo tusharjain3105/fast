@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
+import { query } from "../../src/reactivity/query";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
 import { _setSSRUrl, url } from "../../src/router/url";
@@ -10,7 +11,8 @@ import { renderToString } from "../../src/ssr/render";
 import { runWithServerUrl } from "../../src/ssr/server-url";
 
 // What docs/reactivity/server-and-shared-state.mdx tells users about state on the
-// server: which values are per request and which are one per process.
+// server: state() and store() are constants (PRD-117), compute() and query() are
+// per request.
 
 function inRequest<T>(path: string, fn: () => Promise<T>): Promise<T> {
   return runWithServerUrl(new Request(`http://localhost${path}`), path, fn);
@@ -69,14 +71,14 @@ describe("server state - per request", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Per process: module-level state()/store()/compute()
+// Module level: state()/store() are constants, compute() is per request
 // ---------------------------------------------------------------------------
 
-describe("server state - module level is one value per process", () => {
+describe("server state - module level is constant on the server (PRD-117)", () => {
   beforeEach(() => _setSSR(true));
   afterEach(() => _setSSR(true));
 
-  it("a module-level store() written in one request's render is read by the next", async () => {
+  it("a module-level store() written in one request's render is not read by the next", async () => {
     const authStore = store({ mode: "unset" });
     const previous: string[] = [];
     const Page = (mode: string) => (): Node => {
@@ -86,10 +88,10 @@ describe("server state - module level is one value per process", () => {
     };
     await renderAt("/login", 0, Page("login"));
     await renderAt("/signup", 0, Page("signup"));
-    expect(previous).toEqual(["unset", "login"]);
+    expect(previous).toEqual(["unset", "unset"]);
   });
 
-  it("a module-level state() written before an await is overwritten by a concurrent request", async () => {
+  it("a module-level state() written before an await is not overwritten by a concurrent request", async () => {
     const mode = state("unset");
     async function loader(value: string, delay: number): Promise<string> {
       mode.value = value;
@@ -100,26 +102,19 @@ describe("server state - module level is one value per process", () => {
       inRequest("/login", () => loader("login", 20)),
       inRequest("/signup", () => loader("signup", 0)),
     ]);
-    expect(slow).toBe("signup");
-    expect(fast).toBe("signup");
+    expect(slow).toBe("unset");
+    expect(fast).toBe("unset");
   });
 
-  it("a module-level compute() over a store keeps its first value on the server", async () => {
+  it("a module-level compute() over a store reads the store's initial value", async () => {
     const authStore = store({ mode: "login" });
     const heading = compute(() => (authStore.mode === "login" ? "Log in" : "Sign up"));
     expect(heading.value).toBe("Log in");
     authStore.mode = "signup";
-    // Dependencies are not tracked under SSR, so nothing marks the compute stale.
-    expect(heading.value).toBe("Log in");
+    expect(await inRequest("/signup", async () => heading.value)).toBe("Log in");
   });
 
-  // FRAMEWORK BUG: a module-level compute() over url is the pattern the PRD-116
-  // page recommended. Under SSR a compute's dependencies are never tracked, so
-  // it is evaluated on its first read and keeps that value for the life of the
-  // process: every later request renders the first request's path. Observed in
-  // both `fast dev` (stores/ modules load once) and `fast start`. Unskip once a
-  // server compute re-evaluates per request (or is not cached under SSR).
-  it.skip("a module-level compute() over url gives each request its own value", async () => {
+  it("a module-level compute() over url gives each request its own value", async () => {
     const mode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
     const first = await inRequest("/login", async () => mode.value);
     const second = await inRequest("/signup", async () => mode.value);
@@ -127,12 +122,43 @@ describe("server state - module level is one value per process", () => {
     expect(second).toBe("signup");
   });
 
-  // FRAMEWORK BUG: outside a page scope (a route module evaluated by `fast dev`
-  // before its render, a module-level query() getter) `url` falls back to the
-  // process singleton. Its href follows _setSSRUrl, but pathname, query and
-  // params are compute()s that froze on their first read, so a module-level
-  // query() reading url.query in dev sees the first request's query forever.
-  it.skip("url outside a page scope follows each _setSSRUrl()", () => {
+  it("a module-level compute() over url is right for each concurrent request, across an await", async () => {
+    const mode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
+    const read = (path: string, delay: number): Promise<string[]> =>
+      inRequest(path, async () => {
+        const before = mode.value;
+        await Bun.sleep(delay);
+        return [before, mode.value];
+      });
+    const [slow, quick] = await Promise.all([read("/login", 20), read("/signup", 0)]);
+    expect(slow).toEqual(["login", "login"]);
+    expect(quick).toEqual(["signup", "signup"]);
+  });
+
+  it("a module-level compute() over url renders each concurrent request's own value", async () => {
+    const mode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
+    const Page = (): Node => h("p", null, mode.value) as Node;
+    const [slow, fast] = await Promise.all([
+      renderAt("/login", 20, Page),
+      renderAt("/signup", 0, Page),
+    ]);
+    expect(slow).toContain(">login<");
+    expect(fast).toContain(">signup<");
+  });
+
+  it("a compute() is evaluated once per request, however often it is read", async () => {
+    let runs = 0;
+    const path = compute(() => {
+      runs++;
+      return url.pathname;
+    });
+    await inRequest("/a", async () => [path.value, path.peek(), path.value]);
+    expect(runs).toBe(1);
+    await inRequest("/b", async () => path.value);
+    expect(runs).toBe(2);
+  });
+
+  it("url outside a page scope follows each _setSSRUrl()", () => {
     _setSSRUrl("/a/1?who=ann", "/a/:id");
     expect([url.pathname, url.query.who, url.params.id]).toEqual(["/a/1", "ann", "1"]);
     _setSSRUrl("/b/2?who=bob", "/b/:id");
@@ -140,5 +166,56 @@ describe("server state - module level is one value per process", () => {
     expect(url.pathname).toBe("/b/2");
     expect(url.query.who).toBe("bob");
     expect(url.params.id).toBe("2");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Module-level query(): one run per request
+// ---------------------------------------------------------------------------
+
+describe("server state - a module-level query() runs per request (PRD-117)", () => {
+  beforeEach(() => _setSSR(true));
+  afterEach(() => _setSSR(true));
+
+  it("made once, outside any request, it runs per request with that request's url", async () => {
+    let fetches = 0;
+    const who = query(async () => {
+      fetches++;
+      await Bun.sleep(url.query.who === "ann" ? 20 : 0);
+      return url.query.who ?? "nobody";
+    });
+    expect(fetches).toBe(0);
+    const Page = (): Node => h("p", null, who.data.value ?? "none") as Node;
+    const visit = (path: string): Promise<string> =>
+      inRequest(path, async () => {
+        await who._ssrPromise;
+        return renderToString(Page);
+      });
+    const [ann, bob] = await Promise.all([visit("/q?who=ann"), visit("/q?who=bob")]);
+    expect(ann).toContain(">ann<");
+    expect(bob).toContain(">bob<");
+    expect(fetches).toBe(2);
+  });
+
+  it("awaited twice in one request, it runs once", async () => {
+    let fetches = 0;
+    const q = query(async () => ++fetches);
+    await inRequest("/q", async () => {
+      await q._ssrPromise;
+      await q._ssrPromise;
+      expect(q.data.peek()).toBe(1);
+    });
+    expect(fetches).toBe(1);
+  });
+
+  it("made inside a request, it runs at once for that request", async () => {
+    let fetches = 0;
+    await inRequest("/q", async () => {
+      const q = query(async () => ++fetches);
+      expect(fetches).toBe(1);
+      await q._ssrPromise;
+      expect(q.data.peek()).toBe(1);
+    });
+    expect(fetches).toBe(1);
   });
 });

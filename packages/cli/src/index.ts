@@ -744,11 +744,23 @@ export default function Page() {
     } catch (e) {
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
-    // PRD-116: before any route or store module loads, since the check is decided
-    // when each state() or store() is made. `fast start` never turns it on.
-    if (isDev) {
-      const { sharedStateWarningEnabled } = await import("./dev-config");
-      if (sharedStateWarningEnabled(fastConfig)) {
+    // PRD-117 and PRD-116: before any route or store module loads, since the
+    // shared-state check is decided when each state() or store() is made.
+    // `fast start` never warns.
+    {
+      const { constantStateEnabled, sharedStateWarningEnabled } = await import("./dev-config");
+      let constant = true;
+      try {
+        constant = constantStateEnabled(fastConfig);
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
+      const { _setConstantState, _setServerWriteWarning } =
+        await import("../../core/src/reactivity/server-writes");
+      _setConstantState(constant);
+      if (isDev && sharedStateWarningEnabled(fastConfig)) {
+        _setServerWriteWarning(true);
         const { _setSharedStateWarning } = await import("../../core/src/reactivity/shared-state");
         _setSharedStateWarning(true);
       }
@@ -3822,6 +3834,17 @@ export default undefined;
       fastConfig = await loadFastConfig(projectPath);
     } catch (e) {
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
+    }
+    // Pre-rendered pages render as `fast start` would (PRD-117).
+    {
+      const { constantStateEnabled } = await import("./dev-config");
+      const { _setConstantState } = await import("../../core/src/reactivity/server-writes");
+      try {
+        _setConstantState(constantStateEnabled(fastConfig));
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
     }
     let routesDir: string;
     let routesName: string;

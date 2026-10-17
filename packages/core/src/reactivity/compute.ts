@@ -19,6 +19,7 @@ import {
   retireScope,
   runUnowned,
 } from "./owner";
+import { currentRequestKey } from "./request-scope";
 import { forEachSnapshot } from "./snapshot";
 
 export interface Computed<T> {
@@ -58,6 +59,11 @@ export function compute<T>(getter: () => T): Computed<T> {
   // Whether the last run registered its deps. A run during SSR does not, so a
   // client subscribe has to run it again even though it is fresh.
   let _tracked = false;
+
+  // The request the last server run belonged to (PRD-117). A server run tracks
+  // nothing, so its value is reused only within that request: a module-level
+  // compute over url is right for every request. Null after a browser run.
+  let _serverKey: object | null = null;
 
   // Effects registered by an outer compute() via the tracking context.
   // When this compute's cache is invalidated, we propagate to outer computes
@@ -151,6 +157,13 @@ export function compute<T>(getter: () => T): Computed<T> {
 
     _stale = false;
     _tracked = !isSSR;
+    _serverKey = isSSR ? currentRequestKey() : null;
+  }
+
+  // On the server: stale unless the last run was for this same request.
+  function needsRun(): boolean {
+    if (_stale) return true;
+    return isSSR && _serverKey !== currentRequestKey();
   }
 
   // Stable reference — used as the batch queue key so N dep changes inside
@@ -221,7 +234,7 @@ export function compute<T>(getter: () => T): Computed<T> {
         }
       }
 
-      if (_stale) evaluate();
+      if (needsRun()) evaluate();
       return _cache;
     },
 
@@ -230,7 +243,7 @@ export function compute<T>(getter: () => T): Computed<T> {
     // the getter again: during SSR a second run re-allocates event ids (PRD-84).
     // evaluate() tracks under this compute's own scoped effect, never the caller's.
     peek(): T {
-      if (_stale) evaluate();
+      if (needsRun()) evaluate();
       return _cache;
     },
 
