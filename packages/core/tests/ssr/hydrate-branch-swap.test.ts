@@ -12,6 +12,7 @@ import {
   _resetServerWriteWarnings,
   _setServerWriteWarning,
 } from "../../src/reactivity/server-writes";
+import { _resetBootLoaderData, LOADER_STATE_KEY } from "../../src/router/loader";
 import { _routes, registerRoutes } from "../../src/router/routes";
 import { _reinitUrlStore } from "../../src/router/url";
 import { hydrateApp } from "../../src/ssr/hydrate";
@@ -174,6 +175,67 @@ describe("hydrate() — a layout branch swapped in renders the page", () => {
     registerRoutes([{ path: "/login", page: LoginPage, layouts: [IfLayout] }]);
     await ssrThenHydrateOutlet([IfLayout]);
     expect(byTestId("page")?.textContent).toBe("Login page");
+  });
+});
+
+describe("hydrate() — a loader page and an Outlet left out of the document", () => {
+  afterEach(() => {
+    _resetBootLoaderData();
+  });
+
+  it("a loader page inside a swapped branch shows the server's data without fetching", async () => {
+    _resetBootLoaderData();
+    function LoaderPage({ data }: { data?: { name: string } }): Node {
+      return h("p", { "data-testid": "loaded" }, data?.name ?? "none") as Node;
+    }
+    registerRoutes([{ path: "/login", page: LoaderPage, layouts: [ShowLayout], loader: true }]);
+    const fetchSpy = spyOn(globalThis, "fetch");
+    try {
+      _setSSR(true);
+      const html = await renderToString(
+        () =>
+          _renderOutletSSR({
+            layouts: [ShowLayout] as never,
+            page: LoaderPage as never,
+            params: {},
+            data: { name: "ann" },
+          }),
+        { state: { [LOADER_STATE_KEY]: { href: "/login", data: { name: "ann" } } } },
+      );
+      _setSSR(false);
+      document.body.innerHTML = `<div id="root">${html}</div>`;
+      hydrateApp(Outlet);
+      await flush();
+      expect(byTestId("loaded")?.textContent).toBe("ann");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("an Outlet built while hydrating but never inserted does not render its page", async () => {
+    let pageRuns = 0;
+    function CountedPage(): Node {
+      pageRuns += 1;
+      return h("p", { "data-testid": "counted" }, "counted") as Node;
+    }
+    // Takes {children} and never puts it in the document.
+    function DropsChildren(_props: { children?: Node }): Node {
+      return h("div", { "data-testid": "dropping-layout" }, "no page here") as Node;
+    }
+    registerRoutes([{ path: "/login", page: CountedPage, layouts: [DropsChildren] }]);
+    _setSSR(true);
+    const html = await renderToString(() =>
+      _renderOutletSSR({ layouts: [DropsChildren] as never, page: CountedPage, params: {} }),
+    );
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    pageRuns = 0;
+    hydrateApp(Outlet);
+    const hydrationRuns = pageRuns;
+    await flush();
+    expect(pageRuns).toBe(hydrationRuns);
+    expect(byTestId("counted")).toBeNull();
   });
 });
 

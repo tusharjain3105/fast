@@ -198,6 +198,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     busy,
   });
 
+  // Loader data a hydration run without server markers took for its page (PRD-118).
+  let deferredBoot: { href: string; data: unknown } | null = null;
+
   // Track the currently rendered component to detect layout / page changes.
   let currentComponent: AnyComponent | undefined;
 
@@ -449,6 +452,16 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       // The first render uses what the server rendered with, hydrating or not
       // (production mounts client-side over the same state).
       const boot = takeBootLoaderData(href);
+      // A hydration run outside the server's DOM took the boot data; its real
+      // render after hydration uses the same data instead of fetching again.
+      if (boot.found && isHydrating && !adopted) deferredBoot = { href, data: boot.data };
+      else if (!boot.found && !isHydrating && deferredBoot?.href === href) {
+        const kept = deferredBoot;
+        deferredBoot = null;
+        clearContent();
+        mount(nextComponent, pageProps(params, kept.data), true);
+        return;
+      }
       if (boot.found) {
         if (!isHydrating) clearContent();
         mount(nextComponent, pageProps(params, boot.data), true);
@@ -489,16 +502,19 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // No server anchors while hydrating: this Outlet sits in a branch the server did
   // not render, which is swapped in once hydration ends. Hydration only ran the
   // page to number ids as the server did, so the page is built for real now (PRD-118).
+  // Two hops: the swaps are queued as microtasks during hydration too, after this
+  // Outlet was made, and one of them inserts it. An Outlet no swap inserted never
+  // renders its page, so a page off screen runs no effects.
   if (isHydrating && !adopted) {
-    queueMicrotask(() => {
-      if (disposed) return;
-      currentComponent = undefined;
-      currentKey = null;
-      // Mount fires here only on a connected Outlet; otherwise the swap that
-      // inserts it fires mount for the whole branch.
-      isFirstRender = !start.isConnected;
-      update();
-    });
+    queueMicrotask(() =>
+      queueMicrotask(() => {
+        if (disposed || !start.isConnected) return;
+        currentComponent = undefined;
+        currentKey = null;
+        isFirstRender = false;
+        update();
+      }),
+    );
   }
 
   // When adopting server DOM the anchors already live in the document, so
