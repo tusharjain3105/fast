@@ -4,6 +4,7 @@ import { getActiveEffect, getActiveOwnerId, markSignal, noteReactiveRead } from 
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
+import { sharedStateGuard } from "./shared-state";
 import { forEachSnapshot } from "./snapshot";
 
 export interface State<T> {
@@ -129,5 +130,23 @@ export function state<T>(initial: T): State<T> {
   // flag is off, and when the signal is created outside a component run.
   recordSignal(signal as unknown as RecordedSignal);
 
+  // Dev-only (PRD-116): a guarded signal gets its own setter, so an unguarded one
+  // keeps the plain setter above with no check in it.
+  const guard = sharedStateGuard("state");
+  if (guard !== null) guardWrites(signal, guard);
+
   return markSignal(signal);
+}
+
+function guardWrites<T>(signal: State<T>, guard: () => void): void {
+  const plain = Object.getOwnPropertyDescriptor(signal, "value");
+  const plainSet = plain?.set;
+  if (plain === undefined || plainSet === undefined) return;
+  Object.defineProperty(signal, "value", {
+    ...plain,
+    set(next: T): void {
+      guard();
+      plainSet.call(signal, next);
+    },
+  });
 }

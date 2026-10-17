@@ -20,6 +20,7 @@ import {
   _ssrStringMode,
   isSSR,
 } from "../reactivity/env";
+import { _setRenderScopeProbe } from "../reactivity/shared-state";
 import { hasHeadersRecord } from "../rpc/context";
 import type { FastServerContext } from "../server/context";
 import { serverStorage } from "../server/context";
@@ -213,6 +214,15 @@ function copyContext(
   };
 }
 
+// The request scopes a render runs in, so the dev shared-state warning (PRD-116)
+// can tell a write during a render from one in an API handler or at import.
+const renderScopes = new WeakSet<FastServerContext>();
+
+_setRenderScopeProbe(() => {
+  const scope = serverStorage.getStore();
+  return scope !== undefined && renderScopes.has(scope);
+});
+
 export async function renderToString(
   factory: () => Node | Promise<Node>,
   ctx?: RenderOptions,
@@ -306,6 +316,7 @@ function renderMaybeSync(
   const ambient = serverStorage.getStore();
   const reuseAmbient = ambient !== undefined && canReuseScope(ambient, ctx);
   const context = reuseAmbient ? ambient : copyContext(ambient, ctx);
+  renderScopes.add(context);
 
   // Keep the backward-compat let binding in sync for sequential callers.
   server = context;

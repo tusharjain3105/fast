@@ -1433,8 +1433,8 @@ export function transform(
         s.appendLeft(lastSymbolIndex, `, ${symbolsToInject.join(", ")}`);
       }
     } else {
-      // Create new import
-      s.prepend(`import { ${symbolsToInject.join(", ")} } from "@fast/core";\n`);
+      // No newline: the source keeps its own line numbers, so a stack trace names the right line.
+      s.prepend(`import { ${symbolsToInject.join(", ")} } from "@fast/core";`);
     }
   }
 

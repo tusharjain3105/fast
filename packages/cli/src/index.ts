@@ -744,6 +744,15 @@ export default function Page() {
     } catch (e) {
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-116: before any route or store module loads, since the check is decided
+    // when each state() or store() is made. `fast start` never turns it on.
+    if (isDev) {
+      const { sharedStateWarningEnabled } = await import("./dev-config");
+      if (sharedStateWarningEnabled(fastConfig)) {
+        const { _setSharedStateWarning } = await import("../../core/src/reactivity/shared-state");
+        _setSharedStateWarning(true);
+      }
+    }
     let routesDirInfo: import("./routes-dir").RoutesDir;
     try {
       routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);

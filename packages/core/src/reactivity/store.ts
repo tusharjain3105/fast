@@ -3,6 +3,7 @@ import { getActiveEffect, getActiveOwnerId, noteReactiveRead } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, runUnowned } from "./owner";
+import { sharedStateGuard } from "./shared-state";
 import { forEachSnapshot } from "./snapshot";
 
 // Resolve a dot-separated path against a raw object for devtools peek().
@@ -49,6 +50,9 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
   // WeakMap cache: raw object → its Proxy. Ensures user.address === user.address.
   // Scoped to this store instance so different stores are independent.
   const proxyCache = new WeakMap<object, object>();
+
+  // Dev-only (PRD-116): null unless this is a server store made outside a render.
+  const guard = sharedStateGuard("store");
 
   // Devtools: each tracked property path is its own graph node (e.g.
   // "store#2:address.city"), matching the store's property-level reactivity.
@@ -165,40 +169,48 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         return value;
       },
 
-      set(obj, key, value) {
-        const oldValue = Reflect.get(obj, key, obj);
+      // An unguarded store keeps setMember itself, with no check in its write path.
+      set: guard === null ? setMember : guardedSetMember,
+    });
 
-        // Skip notification if value is identical — avoids unnecessary re-runs.
-        if (Object.is(oldValue, value)) return true;
+    function guardedSetMember(obj: O, key: string | symbol, value: unknown): boolean {
+      guard?.();
+      return setMember(obj, key, value);
+    }
 
-        // For arrays, capture length before mutation. Setting an index beyond
-        // the current length (e.g. via push) implicitly updates the raw array's
-        // length before any explicit length assignment. We detect this and also
-        // notify length subscribers so effects tracking .length re-run correctly.
-        const isArray = Array.isArray(obj);
-        const oldLength = isArray ? (obj as unknown[]).length : -1;
+    function setMember(obj: O, key: string | symbol, value: unknown): boolean {
+      const oldValue = Reflect.get(obj, key, obj);
 
-        const result = Reflect.set(obj, key, value);
+      // Skip notification if value is identical — avoids unnecessary re-runs.
+      if (Object.is(oldValue, value)) return true;
 
-        if (typeof key !== "symbol") {
-          const fullPath = path ? `${path}.${String(key)}` : String(key);
-          notify(fullPath);
+      // For arrays, capture length before mutation. Setting an index beyond
+      // the current length (e.g. via push) implicitly updates the raw array's
+      // length before any explicit length assignment. We detect this and also
+      // notify length subscribers so effects tracking .length re-run correctly.
+      const isArray = Array.isArray(obj);
+      const oldLength = isArray ? (obj as unknown[]).length : -1;
 
-          // Implicit length change: notify length subscribers when an index write
-          // caused the raw array length to change (e.g. list[3] = 'x' on a
-          // 3-element array). Skipped if we already notified length directly.
-          if (isArray) {
-            const newLength = (obj as unknown[]).length;
-            const lengthPath = path ? `${path}.length` : "length";
-            if (newLength !== oldLength && fullPath !== lengthPath) {
-              notify(lengthPath);
-            }
+      const result = Reflect.set(obj, key, value);
+
+      if (typeof key !== "symbol") {
+        const fullPath = path ? `${path}.${String(key)}` : String(key);
+        notify(fullPath);
+
+        // Implicit length change: notify length subscribers when an index write
+        // caused the raw array length to change (e.g. list[3] = 'x' on a
+        // 3-element array). Skipped if we already notified length directly.
+        if (isArray) {
+          const newLength = (obj as unknown[]).length;
+          const lengthPath = path ? `${path}.length` : "length";
+          if (newLength !== oldLength && fullPath !== lengthPath) {
+            notify(lengthPath);
           }
         }
+      }
 
-        return result;
-      },
-    });
+      return result;
+    }
 
     proxyCache.set(target, proxy);
     storeProxies.add(proxy);

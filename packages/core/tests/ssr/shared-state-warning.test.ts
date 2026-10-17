@@ -1,0 +1,184 @@
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { readFileSync } from "node:fs";
+
+import { h } from "../../src/dom/h";
+import { _setSSR } from "../../src/reactivity/env";
+import {
+  _resetSharedStateWarnings,
+  _setSharedStateWarning,
+  _sharedStateChecks,
+} from "../../src/reactivity/shared-state";
+import { state } from "../../src/reactivity/state";
+import { store } from "../../src/reactivity/store";
+import { renderToString } from "../../src/ssr/render";
+import { runWithServerUrl } from "../../src/ssr/server-url";
+
+// PRD-116: in fast dev, a write during a server render to a state() or store()
+// created outside any render warns once, naming both lines.
+
+const SOURCE = readFileSync(import.meta.path, "utf8").split("\n");
+
+/** The 1-based line holding `marker`, so the expected locations follow edits to this file. */
+function lineOf(marker: string): number {
+  const index = SOURCE.findIndex((line) => line.includes(`// ${marker}`));
+  if (index === -1) throw new Error(`no marker ${marker}`);
+  return index + 1;
+}
+
+const DOCS = "docs/reactivity/server-and-shared-state.mdx";
+
+let warn: ReturnType<typeof spyOn>;
+
+function warnings(): string[] {
+  return warn.mock.calls.map((call: unknown[]) => call.map(String).join(" "));
+}
+
+function render(component: () => Node): Promise<string> {
+  return runWithServerUrl(new Request("http://localhost/login"), "/login", () =>
+    renderToString(component),
+  );
+}
+
+beforeEach(() => {
+  _setSharedStateWarning(true);
+  _resetSharedStateWarnings();
+  warn = spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  warn.mockRestore();
+  _setSharedStateWarning(false);
+  _setSSR(true);
+});
+
+// ---------------------------------------------------------------------------
+// Task 1: module-level state written during a server render
+// ---------------------------------------------------------------------------
+
+describe("state() - shared state written during a server render", () => {
+  it("SSR mode - warns once, naming where it was made and written, and still renders", async () => {
+    const authMode = state("signup"); // CREATE-STATE
+    function Login(): Node {
+      authMode.value = "login"; // WRITE-STATE
+      return h("p", null, authMode.value);
+    }
+
+    const first = await render(Login);
+    const second = await render(Login);
+
+    expect(first).toContain("<p>login</p>");
+    expect(second).toContain("<p>login</p>");
+    const logged = warnings();
+    expect(logged).toHaveLength(1);
+    const file = "shared-state-warning.test.ts";
+    expect(logged[0]).toContain(`state() created at`);
+    expect(logged[0]).toContain(`${file}:${lineOf("CREATE-STATE")}:`);
+    expect(logged[0]).toContain(`written at`);
+    expect(logged[0]).toContain(`${file}:${lineOf("WRITE-STATE")}:`);
+    expect(logged[0]).toContain(DOCS);
+    expect(logged[0]).toContain("warnSharedState: false");
+  });
+
+  it("SSR mode - warns for a write that leaves the value unchanged", async () => {
+    const mode = state("login");
+    await render(() => {
+      mode.value = "login";
+      return h("p", null, "x");
+    });
+    expect(warnings()).toHaveLength(1);
+  });
+
+  it("SSR mode - warns once per state, not once in all", async () => {
+    const a = state(0);
+    const b = state(0);
+    await render(() => {
+      a.value = 1;
+      b.value = 1;
+      return h("p", null, "x");
+    });
+    expect(warnings()).toHaveLength(2);
+  });
+});
+
+describe("store() - shared store written during a server render", () => {
+  it("SSR mode - warns once for a member write, naming both lines", async () => {
+    const cart = store({ items: [] as string[], owner: { name: "" } }); // CREATE-STORE
+    function Page(): Node {
+      cart.owner.name = "ada"; // WRITE-STORE
+      cart.items.push("hat");
+      return h("p", null, cart.owner.name);
+    }
+
+    expect(await render(Page)).toContain("<p>ada</p>");
+    const logged = warnings();
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("store() created at");
+    expect(logged[0]).toContain(`shared-state-warning.test.ts:${lineOf("CREATE-STORE")}:`);
+    expect(logged[0]).toContain(`shared-state-warning.test.ts:${lineOf("WRITE-STORE")}:`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1: what does not warn
+// ---------------------------------------------------------------------------
+
+describe("shared state - writes that do not warn", () => {
+  it("SSR mode - a state or store created inside the component is the render's own", async () => {
+    await render(() => {
+      const open = state(false);
+      const form = store({ email: "" });
+      open.value = true;
+      form.email = "a@b.c";
+      return h("p", null, "x");
+    });
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it("SSR mode - a server write outside any render, as a module initialiser makes", () => {
+    const counter = state(0);
+    const settings = store({ theme: "light" });
+    counter.value = 1;
+    settings.theme = "dark";
+    expect(warnings()).toHaveLength(0);
+  });
+
+  it("writes in the browser do not warn", () => {
+    _setSSR(false);
+    const theme = state("light");
+    const prefs = store({ open: false });
+    theme.value = "dark";
+    prefs.open = true;
+    expect(warnings()).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1: off switch and the production write path
+// ---------------------------------------------------------------------------
+
+describe("shared state - off switch and production", () => {
+  it("SSR mode - off, a write during a render neither warns nor runs a check", async () => {
+    _setSharedStateWarning(false);
+    const mode = state("signup");
+    const cart = store({ n: 0 });
+    _setSharedStateWarning(true);
+    const before = _sharedStateChecks();
+    await render(() => {
+      mode.value = "login";
+      cart.n = 1;
+      return h("p", null, "x");
+    });
+    expect(warnings()).toHaveLength(0);
+    expect(_sharedStateChecks()).toBe(before);
+  });
+
+  it("SSR mode - on, the same write runs the check", async () => {
+    const mode = state("signup");
+    const before = _sharedStateChecks();
+    await render(() => {
+      mode.value = "login";
+      return h("p", null, "x");
+    });
+    expect(_sharedStateChecks()).toBe(before + 1);
+  });
+});
