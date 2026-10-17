@@ -65,6 +65,20 @@ function message(kind: Kind, member: string | undefined, site: string | null): s
   );
 }
 
+/**
+ * A `fast dev` warning printed once per call site: the first frame outside Fast.
+ * Shares the server-write warning's switch.
+ */
+export function devWarnOnce(message: (site: string | null) => string): void {
+  if (!warnEnabled) return;
+  const site = _callerLocation(new Error().stack, true);
+  // By line: `{ href: url.href, query: url.query }` is one call site to a reader.
+  const key = `site:${site?.replace(/:\d+$/, "") ?? message(null)}`;
+  if (warnedSites.has(key)) return;
+  warnedSites.add(key);
+  console.warn(message(site));
+}
+
 /** Called by a setter that dropped a server write. Warns once per write site in `fast dev`. */
 export function ignoredServerWrite(kind: Kind, member?: string): void {
   if (!warnEnabled) return;

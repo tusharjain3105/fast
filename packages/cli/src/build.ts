@@ -19,6 +19,7 @@ import type { RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
 import { _setSSRUrl } from "../../core/src/router/url";
 import { renderToString } from "../../core/src/ssr/render";
+import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import { runLoader } from "./route-loader";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
@@ -248,10 +249,13 @@ export async function prerenderStaticRoutes(
       const url = new URL(urlPath, "http://localhost");
       let loaded: Awaited<ReturnType<typeof runLoader>>;
       try {
-        loaded = await runLoader(
-          { loader: route.loader },
-          { url, params, query: {}, request: new Request(url), locals: {} },
-          route.path,
+        const request = new Request(url);
+        loaded = await runWithServerUrl(request, route.path, () =>
+          runLoader(
+            { loader: route.loader },
+            { url, params, query: {}, request, locals: {} },
+            route.path,
+          ),
         );
       } catch (failure) {
         skip(urlPath, failure instanceof Error ? failure.message : String(failure));
@@ -268,16 +272,20 @@ export async function prerenderStaticRoutes(
           : {};
       // As the server renders a page: inside its layouts, between the Outlet
       // anchors the client adopts when it hydrates, with `url` set to the path.
+      // A page scope, as a request has: outside one, `url` on the server is the
+      // neutral default (PRD-117).
       _setSSRUrl(urlPath, route.path);
-      const content = await renderToString(
-        () =>
-          _renderOutletSSR({
-            layouts: (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
-            page: route.page as PrerenderComponent,
-            params,
-            data: loaded.data,
-          }),
-        { state },
+      const content = await runWithServerUrl(new Request(url), route.path, () =>
+        renderToString(
+          () =>
+            _renderOutletSSR({
+              layouts: (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
+              page: route.page as PrerenderComponent,
+              params,
+              data: loaded.data,
+            }),
+          { state },
+        ),
       );
       const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
       const html = injectStylesheets(wrapDocument(content, bootScript), entry);

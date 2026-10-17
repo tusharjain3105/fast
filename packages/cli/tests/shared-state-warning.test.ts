@@ -50,6 +50,16 @@ export default function AreaLayout({ children }: { children?: unknown }) {
 }
 `,
   "routes/area/index.tsx": `export default function Area() { return <p>area</p>; }\n`,
+  "routes/a.tsx": `import { url } from "@fast/core";
+
+export default function A() { return <p>at {url.href}</p>; }
+`,
+  "routes/api/whereami.ts": `import { url } from "@fast/core";
+
+export function GET() {
+  return { href: url.href, query: url.query };
+}
+`,
 };
 
 function writeApp(files: Record<string, string>): string {
@@ -208,6 +218,22 @@ describe("fast dev - a page writing module-level state during a render (PRD-117)
     await settle();
     const out = dev.output();
     expect(count(out, "written at routes/area/_layout.tsx:6:")).toBe(1);
+  });
+
+  it("an API handler with no middleware never reads the last page's url, and dev warns once", async () => {
+    expect(await (await fetch(`${dev.origin}/a?token=secret`)).text()).toContain("/a?token=secret");
+    for (let i = 0; i < 2; i++) {
+      const reply = (await (await fetch(`${dev.origin}/api/whereami`)).json()) as {
+        href: string;
+        query: Record<string, string>;
+      };
+      expect(reply).toEqual({ href: "http://localhost/", query: {} });
+    }
+    await settle();
+    const out = dev.output();
+    expect(count(out, "url read on the server outside a page request")).toBe(1);
+    expect(out).toMatch(/read at routes\/api\/whereami\.ts:4:\d+/);
+    expect(out).toContain("ctx.url");
   });
 
   it("ignores a write to state the page creates itself, and warns", async () => {

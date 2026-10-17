@@ -1,6 +1,6 @@
 import { compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
-import { _serverWritable } from "../reactivity/server-writes";
+import { _serverWritable, devWarnOnce } from "../reactivity/server-writes";
 import { state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
@@ -120,7 +120,7 @@ export function createUrlStore(
   // Define the public facade mixing state and readonly computeds
   const publicStore: UrlStore = {
     get href() {
-      return scopedUrl()?.href ?? stateStore.href;
+      return scopedUrl(isSingleton)?.href ?? stateStore.href;
     },
     set href(val: string) {
       // Direct mutation triggers synchronous navigation without guards
@@ -136,22 +136,22 @@ export function createUrlStore(
       return stateStore.to;
     },
     get pathname() {
-      const scoped = scopedUrl();
+      const scoped = scopedUrl(isSingleton);
       return scoped === null
         ? pathnameNode.value
         : new URL(scoped.href, "http://localhost").pathname;
     },
     get hash() {
-      const scoped = scopedUrl();
+      const scoped = scopedUrl(isSingleton);
       return scoped === null ? hashNode.value : new URL(scoped.href, "http://localhost").hash;
     },
     get query() {
-      const scoped = scopedUrl();
+      const scoped = scopedUrl(isSingleton);
       if (scoped === null) return queryNode.value;
       return Object.fromEntries(new URL(scoped.href, "http://localhost").searchParams.entries());
     },
     get params() {
-      const scoped = scopedUrl();
+      const scoped = scopedUrl(isSingleton);
       if (scoped === null) return paramsNode.value;
       return paramsFor(scoped.pattern, new URL(scoped.href, "http://localhost").pathname);
     },
@@ -216,9 +216,24 @@ export function _setServerUrlSource(source: (() => RouteUrl | null) | null): voi
   serverUrlSource = source;
 }
 
-function scopedUrl(): RouteUrl | null {
+// What `url` reads on the server outside any request scope (an API handler with
+// no middleware, a socket, module init in `fast start`, a bare renderToString):
+// never the singleton, which holds whatever page request ran last (PRD-117).
+const NO_REQUEST_URL: RouteUrl = { href: "http://localhost/", pattern: "" };
+
+function scopedUrl(neutralOutsideRequest: boolean): RouteUrl | null {
   if (!isSSR || serverUrlSource === null) return null;
-  return serverUrlSource();
+  const scoped = serverUrlSource();
+  // A store made with its own href (createUrlStore) is that href; only the
+  // process-wide `url` must not answer with another request's.
+  if (scoped !== null || !neutralOutsideRequest) return scoped;
+  devWarnOnce(
+    (site) =>
+      `[fast] url read on the server outside a page request: it is ${NO_REQUEST_URL.href} here.\n` +
+      `  read at ${site ?? "(unknown)"}\n` +
+      `  In an API handler use the handler's ctx.url; in a socket, the upgrade context's url.`,
+  );
+  return NO_REQUEST_URL;
 }
 
 /**

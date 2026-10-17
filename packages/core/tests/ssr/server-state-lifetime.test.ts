@@ -1,9 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import { h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
 import { query } from "../../src/reactivity/query";
+import {
+  _resetServerWriteWarnings,
+  _setServerWriteWarning,
+} from "../../src/reactivity/server-writes";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
 import { _setSSRUrl, url } from "../../src/router/url";
@@ -187,14 +191,47 @@ describe("server state - module level is constant on the server (PRD-117)", () =
     expect(quick).toEqual(["/api/b", "bob", "/api/b?who=bob"]);
   });
 
-  it("url outside a page scope follows each _setSSRUrl()", () => {
+  it("url outside any request scope is the neutral default, whatever _setSSRUrl wrote", () => {
     _setSSRUrl("/a/1?who=ann", "/a/:id");
-    expect([url.pathname, url.query.who, url.params.id]).toEqual(["/a/1", "ann", "1"]);
-    _setSSRUrl("/b/2?who=bob", "/b/:id");
-    expect(url.href).toBe("/b/2?who=bob");
-    expect(url.pathname).toBe("/b/2");
-    expect(url.query.who).toBe("bob");
-    expect(url.params.id).toBe("2");
+    expect([url.href, url.pathname, url.query, url.params]).toEqual([
+      "http://localhost/",
+      "/",
+      {},
+      {},
+    ]);
+  });
+
+  it("a no-scope API handler after a page request to /a?token=secret reads the default", async () => {
+    const pageSaw = await inRequest("/a?token=secret", async () => {
+      _setSSRUrl("/a?token=secret", "/a");
+      return renderToString(() => h("p", null, url.href) as Node);
+    });
+    expect(pageSaw).toContain("/a?token=secret");
+    // As an API route with no middleware runs: no request scope at all.
+    const handler = (): { href: string; query: Record<string, string> } => ({
+      href: url.href,
+      query: url.query,
+    });
+    expect(handler()).toEqual({ href: "http://localhost/", query: {} });
+  });
+
+  it("fast dev warns once per call site when url is read outside a request", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    _setServerWriteWarning(true);
+    _resetServerWriteWarnings();
+    try {
+      const read = (): string => url.href; // URL-READ
+      read();
+      read();
+      const logged = warn.mock.calls.map((call: unknown[]) => call.map(String).join(" "));
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toContain("url read on the server outside a page request");
+      expect(logged[0]).toContain("ctx.url");
+      expect(logged[0]).toContain("server-state-lifetime.test.ts:");
+    } finally {
+      _setServerWriteWarning(false);
+      warn.mockRestore();
+    }
   });
 });
 
