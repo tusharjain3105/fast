@@ -68,6 +68,8 @@ const riffs = query(() => fetch("/api/riffs").then((r) => r.json()), { key: "rif
 
 Give every query used during SSR a key. A query that only ever runs after a user interaction does not need one, because the server never rendered it.
 
+The server awaits a `query()` exported at module level from a page file. One made inside a component is started but not awaited: the server HTML shows its loading state and the browser fetches. A module-level query runs once per process under `fast start`, at startup and outside any request, so it must not depend on the visitor or the URL; per-request data belongs in a [loader](../routing/loaders.mdx). See [server and shared state](server-and-shared-state.mdx).
+
 Use the signal for anything cancellable:
 
 ```tsx

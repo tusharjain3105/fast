@@ -44,6 +44,7 @@ This is the sharpest operational edge in the framework, and it is worth understa
 
 - A `query()` without a `key` starts at `null` on the client, so the client renders a loading branch where the server rendered data. Different node counts, shifted ids, broken handlers, and the breakage appears in whatever renders last, which is the layout.
 - A component whose output depends on `typeof window`, `Date.now()`, or `Math.random()` produces the same class of drift.
+- A value the server and the browser compute differently, most often module-level state a server render wrote: a reactive text binding shows the server's value, then the browser's once hydrated (a visible flicker), while a `<Show>` keeps the server's branch until its condition next changes. See [server and shared state](../reactivity/server-and-shared-state.mdx).
 - A `<For>` whose client list differs from the server's would do the same thing, which is why the server writes a boundary comment before each row carrying the id counters and the row's `key`. Hydration skips a server row the client has no item for without shifting later ids, and rebuilds a row whose key does not match the client's item.
 
 The framework's answer to the first two is the same: make the client's first render identical to the server's, then let reactivity take over. `query({ key })` transfers the data so the first render matches. `bootstrap` reads `#fast-state` synchronously at construction, not a tick later, because a tick later is already after the hydrating render.

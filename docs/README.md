@@ -14,6 +14,7 @@ Every reference page follows the same five sections:
 - [Get started](getting-started/index.mdx): scaffold, run and break a project, with verified commands
 - [The reactivity model](concepts/reactivity-model.mdx), which the rest assumes
 - [The server/client boundary](concepts/server-client-boundary.mdx)
+- [Server and shared state](reactivity/server-and-shared-state.mdx): which state is per request and which one visitor can see of another's
 
 ## Reference
 

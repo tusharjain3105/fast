@@ -1,10 +1,30 @@
 # Server and shared state
 
-Why a `state()` or `store()` made at module level must not be written during a server render, and the four things to do instead.
+Where each kind of state lives on the server, which of it one visitor can see of another's, and how to write pages that never leak.
 
 ## API
 
-There is nothing to call. `fast dev` watches for the hazard and warns; `fast start` does not look.
+### Where does this state live
+
+On the server, "module level" means one value for the whole process, and the process answers every visitor. The table is what Fast does today, checked against `fast dev` and `fast start` (see the tests listed at the end of this page).
+
+| State | Lifetime on the server | Shared by | Reaches the browser |
+|---|---|---|---|
+| `url` (`pathname`, `query`, `params`, `href`) read in a loader or a render | One request | Nobody: each request reads its own, also across an `await` and under concurrent requests | The browser has its own live `url` |
+| Loader data (`data` prop) | One request | Nobody | Yes: serialised into the page's hydration state |
+| `Fast.server` (cookies, headers, session, user, locale, fields a middleware adds) | One request | Nobody | No. `Fast.server` is `null` in the browser |
+| `state()`, `store()`, `compute()` made inside a component | One render | Nobody | Only as the HTML it rendered. The browser makes its own fresh one when the component runs |
+| `query()` made inside a component | One render, and the server does not wait for it | Nobody | The server HTML shows its loading state; the browser fetches |
+| `state()` or `store()` at module level in `stores/`, `lib/`, `components/` or any non-route file | The process (`fast dev` and `fast start`) | Every request | Not the object itself. What a render printed from it goes into the HTML and the hydration state, so a value one visitor wrote can appear in another visitor's page |
+| `state()` or `store()` at module level in a page or layout file | `fast dev`: one request (the file is re-imported per request). `fast start`: the process | `fast start`: every request | As above |
+| `compute()` at module level | Evaluated on its first server read, then kept: it does not re-run on the server (see "Known issues"). In a page or layout file under `fast dev`, made again per request | Every request | The browser evaluates its own, so the page changes after hydration |
+| `query()` exported at module level from a page file | `fast dev`: per request. `fast start`: runs once at startup, outside any request | `fast start`: every request | Yes, with a `key`: the one result goes into every page's hydration state |
+| Plain module variables: `let`, `Map`, arrays, caches, singletons in `lib/` | The process | Every request | Only what you render from them |
+| A cached page (`static`, `isr`, the `ppr` shell) | Until revalidated | Everyone who requests that path | Yes, as served HTML |
+
+### The dev warning
+
+`fast dev` warns when a server render writes a module-level `state()` or `store()`. `fast start` does not look.
 
 | Setting | Default | Behaviour |
 |---|---|---|
@@ -17,15 +37,15 @@ export default {
 };
 ```
 
-What counts:
-
 | Case | Warns |
 |---|---|
-| `state()` or `store()` made at module level (in `stores/`, at the top of a route, layout or any module), then written while a page or layout renders on the server | Yes, once per signal |
-| `state()` or `store()` made inside the component, then written during the same render | No: it belongs to that render |
+| Module-level `state()` or `store()` written while a page or layout renders on the server | Yes, once per signal |
+| The same, made at module level in a page file (fresh per request in dev, shared in `fast start`) | Yes: the warning is about `fast start` |
+| `state()` or `store()` made inside the component and written in the same render | No: it belongs to that render |
 | Any write in the browser: an event handler, `onMount`, a `compute()` re-run | No |
-| A write on the server outside a render: a module initialiser, an API handler, a socket | No |
-| `fast start`, `fast build` | Never checked |
+| A server write outside a render: a loader, an API handler, an RPC function, a socket, a middleware | No, though it is just as shared |
+| Reading module state, or a module-level `compute()` that kept a stale value | No |
+| A cached page that renders module state | No (it is not a request read, so the cache's BYPASS rule does not see it either) |
 
 The warning names the line that made the signal, the line that wrote it, and links here:
 
@@ -42,37 +62,56 @@ The page still renders. The warning is a warning, not an error.
 
 ## Why
 
-A module runs once per process. In the browser that process is one tab, used by one person, so module-level state is a convenient place for state the whole app shares. On the server the process answers every request from every visitor, so a module-level `state()` is one value they all share.
+A module runs once per process. In the browser that process is one tab used by one person, so module-level state is a convenient home for state the whole app shares. On the server the process answers every request from every visitor, so a module-level `state()` is one value they all share.
 
-Reading it on the server is fine when it holds a constant or a default. Writing it during a render is not:
+That gives four ways for one visitor's value to reach another:
 
-```tsx
-// stores/auth.store.ts
-export const authMode = state<"login" | "signup">("signup");
+1. **Read before write.** A render that reads module state before it writes it, or a page that only reads it, shows whatever the last request left there. In `fast start`, after a visit to `/login` a store written by the login page still says `"login"` when the next visitor's header reads it.
+2. **Writes across an `await`.** A loader that writes module state, awaits, and reads it back gets whatever a concurrent request wrote in between. Two requests 100 ms apart, one waiting 300 ms in its loader, both come back with the second request's value.
+3. **Computes that keep their first value.** On the server a `compute()` does not track what it reads, so nothing ever marks it stale. A module-level one is evaluated on its first read and keeps that value for the life of the process. A compute over a module store that the first visitor's page set to `"login"` says `"login"` to everyone after.
+4. **Caches.** A `static`, `isr` or `ppr` page renders once and is served to everyone. If that render prints module state, the value the cache filled with is what everyone gets, and Fast's request-read tracking (the BYPASS rule) does not see it, because module state is not part of the request.
 
-// routes/login.tsx
-export default function Login() {
-  authMode.value = "login";        // on the server, every visitor's authMode is now "login"
-  return <AuthForm />;
-}
-```
+With a mode flag the result is a wrong heading. With a session, a cart or anything else that belongs to one person, it is one person's data in another person's page.
 
-Requests overlap: while one awaits a loader or a fetch, another renders and writes `authMode`, so what each visitor sees depends on the order requests arrive. With a mode flag the result is a wrong heading. With a session, a cart or anything else that belongs to one user, it is one user's data in another user's page.
+**Dev hides some of it.** `fast dev` re-imports page and layout files on every request, so module-level state in a route file starts fresh each time there and only leaks in `fast start`. Files those routes import (`stores/`, `lib/`) load once in both, so their state leaks in both. Test what you ship with `fast build && fast start`.
 
-Fast checks this in `fast dev` only. The check is decided when each signal is made: a signal made inside a render, in the browser, or with the warning off gets the plain write path, so `fast start` pays nothing per write. A warning rather than an error, because the per-request alternatives below are what a later version may require first.
+**The browser corrects some of it, visibly.** Hydration rebinds every reactive text node to the browser's own value. A heading the server got wrong is replaced a moment after the page appears: a flicker, and the wrong value was already in the HTML and the hydration state. A `<Show>` branch the server rendered by mistake is not replaced at hydration (see "Known issues").
 
 ## How to use
 
-Four ways out, in the order to reach for them.
+### The rules
 
-**1. Derive it from the URL.** `url` is per request on the server and reactive in the browser, so a `compute()` over it is right on both sides and needs no write at all:
+1. Per-request or per-user data never goes in module scope: not in a `state()`, a `store()`, a `let`, a `Map` or a cache keyed by nothing.
+2. On the server, only write state the current render made. Write module state from the browser only: event handlers and `onMount`, which never run on the server.
+3. Do not make a `compute()` at module level that reads `url` or per-request data. Make it inside the component.
+4. Module-level `state()` and `store()` are fine for constants, defaults and browser-only UI state (a theme, a cart badge, a search box shared by the layout and the page).
+5. A cached page renders only what is the same for everyone. Per-visitor parts go in a `<Dynamic>` hole on a `ppr` page, or the page is `ssr`.
+
+### Safe patterns, in the order to reach for them
+
+**1. Read `url` in the component, or in a `compute()` made there.** `url` is per request on the server and live in the browser. A helper that turns the URL into a value is a plain function, and the component wraps it in its own `compute()`:
 
 ```ts
 // stores/auth.store.ts
-import { compute, url } from "@fast/core";
+import { url } from "@fast/core";
 
-export const authMode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
+export function authModeFromUrl(): "login" | "signup" {
+  return url.pathname.endsWith("/login") ? "login" : "signup";
+}
 ```
+
+```tsx
+// routes/auth/_layout.tsx
+import { compute } from "@fast/core";
+import { authModeFromUrl } from "../../stores/auth.store";
+
+export default function AuthLayout({ children }: { children?: Node }) {
+  const mode = compute(authModeFromUrl); // made per render: per request on the server, live in the browser
+  return <h1>{mode.value === "login" ? "Log in" : "Sign up"}</h1>;
+}
+```
+
+Wrap the function in a `compute()` rather than calling it bare in JSX. A bare call renders the right server HTML, but in a layout, which stays mounted across client navigation, it did not update when the URL changed.
 
 **2. Read loader data.** Anything per user or per request comes from the loader, which runs per request and hands its result to the page as `data`:
 
@@ -86,7 +125,9 @@ export default function Cart({ data }: PageProps<typeof loader>) {
 }
 ```
 
-**3. Create the state inside the component.** A `state()` made in the component body is new for every render, so writing it during that render touches nobody else. In the browser it is new on every visit to the page:
+Loader data is serialised into the page, so the browser gets exactly what the server rendered. Keep secrets out of it.
+
+**3. Make the state inside the component.** A `state()` or `store()` made in the component body is new for every render, so writing it during that render touches nobody else. In the browser it is new on every visit to the page:
 
 ```tsx
 export default function Login() {
@@ -95,7 +136,7 @@ export default function Login() {
 }
 ```
 
-**4. Keep module state client-only.** Module-level state is the right home for app-wide UI state, as long as only the browser writes it: an event handler, or `onMount`, which never runs on the server:
+**4. Keep module state browser-only.** Module-level state is the right home for app-wide UI state, as long as only the browser writes it:
 
 ```tsx
 import { theme } from "../stores/theme.store";
@@ -106,49 +147,133 @@ import { theme } from "../stores/theme.store";
 <div onMount={() => (theme.value = localStorage.getItem("theme") ?? "light")} />
 ```
 
-Caveats:
+### Dev and production
 
-- The check sees writes during a render. A loader or an API handler that writes module state is just as shared, and is not flagged.
-- One warning per signal, keyed by the line that made it, for the life of the dev process. Restart `fast dev` to see it again.
-- The line numbers are the source's own: Fast's compiler adds its imports without moving any line.
+| | `fast dev` | `fast start` |
+|---|---|---|
+| Page and layout files | Re-imported per request | Imported once at startup |
+| `stores/`, `lib/` and other imported files | Imported once | Imported once |
+| Module-level `state()` in a page file | Fresh per request | Shared by every request |
+| Module-level `query()` in a page file | Runs per request, but `url.pathname` and `url.query` inside it keep the first request's values (see "Known issues") | Runs once at startup, outside any request: `url` is `http://localhost/` and every visitor gets that one result |
+| Shared-state warning | On | Off |
+
+### Caching
+
+A cached page is filled by one request and served to everyone. The BYPASS rule in [ISR, PPR and static](../rendering/isr-ppr-static.mdx) refuses to cache a fill that read cookies, headers, the session or any `Fast.server` field. It cannot see module state: a fill that prints a module store some earlier visitor wrote is cached with that visitor's value and served as `HIT`. Keep cached pages to `url`, loader data that does not depend on the visitor, and constants.
+
+### Known issues
+
+These are framework bugs, each pinned by a skipped test that should pass once fixed:
+
+- A module-level `compute()` keeps its first server value for the life of the process, `fast dev` included (`packages/core/tests/ssr/server-state-lifetime.test.ts`). Until fixed, rule 3 is mandatory.
+- `url.pathname` and `url.query` read outside a request scope (a module-level `query()` getter when `fast dev` imports the page) keep the first value read (same file).
+- A `<Show>` whose server branch differs from the browser's keeps the server's branch after hydration, until its condition next changes (`packages/core/tests/ssr/hydrate-server-mismatch.test.ts`).
+
+### Checklist before you ship
+
+- Search for `state(`, `store(`, `compute(`, `query(`, `let ` and `new Map(` at the top level of every file. For each one, is it the same for every visitor? If not, move it into the component or the loader.
+- No module-level `compute()` reads `url`, `Fast.server` or a store the server writes.
+- No loader, API handler, RPC function, socket handler or middleware writes module state with per-user data.
+- Every `static`, `isr` and `ppr` page renders the same thing for every visitor, outside its `<Dynamic>` holes.
+- Run the app with `fast build && fast start`, open two pages in two browsers, and compare the server HTML (view source), not just what you see after hydration.
+- `fast dev` printed no shared-state warning. Its silence does not cover loaders, API handlers or computes.
 
 ## Compared with
 
 | | Fast | Next.js (React) | Astro | TanStack Start |
 |---|---|---|---|---|
 | Module-level state on the server | One value per process, shared by every request | Same for a module-level variable or store (Zustand, Redux) | Same for a module-level variable or nanostore | Same |
-| Per-request state | Loader data, `url`, state made in the component | `useState`, request-scoped context, server components' props | `Astro.locals`, component props | Loader data, `useState`, router context |
+| Per-request state | Loader data, `url`, `Fast.server`, state made in the component | `useState`, request-scoped context, server components' props | `Astro.locals`, component props | Loader data, `useState`, router context |
+| Dev re-imports route modules per request | Yes, so route-file state leaks only in production | No | No | No |
 | Warns on a write during a render | Yes, in `fast dev` | No | No | No |
 
-The hazard is the same in every server-rendering framework: a module is shared by every request. React's hooks make it harder to reach by accident, because `useState` only exists inside a component, so React apps meet it through global stores instead. Fast's `state()` works anywhere, which is what makes module-level state convenient in the browser, and is why `fast dev` says so when it is used on the server.
+The hazard is the same in every server-rendering framework: a module is shared by every request. React's hooks make it harder to reach by accident, because `useState` only exists inside a component, so React apps meet it through global stores instead. Fast's `state()` and `compute()` work anywhere, which is what makes module-level state convenient in the browser, and is why it needs these rules on the server.
 
 ## Examples
 
-The auth pages, with the mode derived from the URL and the copy chosen from it:
+### The auth pages: a flicker, then the fix
+
+The reported layout reads a module store that each page writes during its render:
 
 ```ts
 // stores/auth.store.ts
-import { compute, url } from "@fast/core";
+export const authStore = store({ mode: null as "login" | "signup" | null });
+export const authPreset = compute(() =>
+  authStore.mode === "login" ? loginPreset : authStore.mode === "signup" ? signupPreset : null,
+);
+```
+
+```tsx
+// routes/auth/login.tsx
+export default function Login() {
+  authStore.mode = "login"; // fast dev warns here
+  return <LoginForm />;
+}
+
+// routes/auth/_layout.tsx
+<Show when={!!authPreset}>
+  <h1>{authPreset?.value?.heading}</h1>
+</Show>
+```
+
+What happens, on a fresh server:
+
+1. A visitor loads `/login`. The page renders before its layout, so `authStore.mode` is `"login"` when the layout reads it, and the heading is right.
+2. `authPreset` is module-level, so that first read is the one it keeps.
+3. Any visitor then loads `/signup`. The page sets `authStore.mode = "signup"`, but `authPreset` still says the login preset. The server HTML says "Log in to your account".
+4. The browser hydrates, its own `authPreset` computes the signup preset, and the heading changes a moment after the page appears.
+
+Even with step 2 fixed, the store is still one value for everyone: a page that reads `authStore.mode` without writing it shows the last visitor's mode.
+
+The fix needs no shared state at all. The mode is a function of the URL:
+
+```ts
+// stores/auth.store.ts
+import { url } from "@fast/core";
 
 const presets = {
   login: { heading: "Log in to your account", switchTo: "/signup" },
   signup: { heading: "Create a new account", switchTo: "/login" },
 };
 
-export const authMode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
-export const authPreset = compute(() => presets[authMode.value]);
-```
+export function authModeFromUrl(): "login" | "signup" {
+  return url.pathname.endsWith("/login") ? "login" : "signup";
+}
 
-```tsx
-// routes/login.tsx
-import { authPreset } from "../stores/auth.store";
-
-export default function Login() {
-  return <h1>{authPreset.value.heading}</h1>;
+export function presetFor(mode: "login" | "signup") {
+  return presets[mode];
 }
 ```
 
-A per-render form model, written during the render without warning:
+```tsx
+// routes/auth/_layout.tsx
+import { compute } from "@fast/core";
+import { authModeFromUrl, presetFor } from "../../stores/auth.store";
+
+export default function AuthLayout({ children }: { children?: Node }) {
+  const mode = compute(authModeFromUrl);
+  return (
+    <div>
+      <h1>{presetFor(mode.value).heading}</h1>
+      {children}
+      <a href={presetFor(mode.value).switchTo}>Switch</a>
+    </div>
+  );
+}
+```
+
+```tsx
+// routes/auth/login.tsx: nothing to write
+export default function Login() {
+  return <LoginForm />;
+}
+```
+
+The server HTML is right for every request, the browser has nothing to correct, and the heading follows client navigation between the two pages.
+
+### A per-render form model
+
+Written during the render without a warning, because the render made it:
 
 ```tsx
 export default function Contact() {
@@ -158,12 +283,18 @@ export default function Contact() {
 }
 ```
 
-A shared cart badge that only the browser writes:
+### A shared cart badge that only the browser writes
 
-```tsx
+```ts
 // stores/cart.store.ts
 export const cartCount = state(0);
 
 // components/add-to-cart.tsx
 <button onClick={() => cartCount.value++}>Add</button>
 ```
+
+### Tests that pin this page
+
+- `packages/core/tests/ssr/server-state-lifetime.test.ts`: `url` and render-made state per request under concurrency; module state shared; module computes keep their first value.
+- `packages/core/tests/ssr/hydrate-server-mismatch.test.ts`: the browser replaces a wrong server text value at hydration.
+- `tests/e2e/server-state.spec.ts` (`fast dev`) and `tests/e2e-prod/server-state.spec.ts` (`fast start`): module lifetimes, loader and API handler writes, a cached page serving module state, and the auth pages.

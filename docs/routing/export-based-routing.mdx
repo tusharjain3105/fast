@@ -68,7 +68,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `title` | string, or `(params) => string` | none, the title is unchanged | The document title sent with a server navigation partial. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
 
-A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. Any other export is the file's own helper.
+A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. Under `fast start` it runs once, at startup and outside any request, so every visitor gets that one result; per-request data belongs in a `loader`. See [server and shared state](../reactivity/server-and-shared-state.mdx). Any other export is the file's own helper.
 
 The `Route` type lists the same exports, each with its default and an example in its JSDoc. Annotations are opt-in, per export:
 

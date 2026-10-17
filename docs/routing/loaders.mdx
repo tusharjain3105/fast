@@ -21,7 +21,7 @@ On an SSR page the loader runs on every request, is awaited before rendering, an
 
 ## Why
 
-Data that depends on the request (the URL's params, the visitor's session) cannot live in module scope: a module is evaluated once per process, so a module-level `query()` reading `url.params` rendered the first visitor's article for everyone. A function called per request has no such ambiguity, and because it only runs on the server it can read the database directly.
+Data that depends on the request (the URL's params, the visitor's session) cannot live in module scope: a module is evaluated once per process, so a module-level `query()` reading `url.params` rendered the first visitor's article for everyone. A function called per request has no such ambiguity, and because it only runs on the server it can read the database directly. Its data is per request, but anything it writes outside itself is not: a loader that writes a module-level `state()` or `store()` shares that value with every concurrent request. See [server and shared state](../reactivity/server-and-shared-state.mdx).
 
 ## How to use
 
