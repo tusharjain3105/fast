@@ -7,6 +7,7 @@
 // The check sits in each setter behind `isSSR`, so the browser pays one false
 // boolean per write and nothing else.
 
+import { currentRequestKey, insideRequest } from "./request-scope";
 import { _callerLocation } from "./shared-state";
 
 type Kind = "state" | "store";
@@ -79,10 +80,31 @@ export function devWarnOnce(message: (site: string | null) => string): void {
   console.warn(message(site));
 }
 
+// The sites whose writes a request ignored, shipped to the browser in `fast dev`
+// so a hydration mismatch can name its likely cause (PRD-118).
+export const IGNORED_WRITES_KEY = "__fastIgnoredWrites";
+const ignoredByRequest = new WeakMap<object, string[]>();
+const MAX_IGNORED_SITES = 5;
+
+function recordIgnoredSite(site: string): void {
+  if (!insideRequest()) return;
+  const key = currentRequestKey();
+  const sites = ignoredByRequest.get(key) ?? [];
+  if (sites.length === 0) ignoredByRequest.set(key, sites);
+  if (sites.length < MAX_IGNORED_SITES && !sites.includes(site)) sites.push(site);
+}
+
+/** The write sites the current request ignored, first first. Empty outside `fast dev`. */
+export function _ignoredServerWriteSites(): readonly string[] {
+  if (!insideRequest()) return [];
+  return ignoredByRequest.get(currentRequestKey()) ?? [];
+}
+
 /** Called by a setter that dropped a server write. Warns once per write site in `fast dev`. */
 export function ignoredServerWrite(kind: Kind, member?: string): void {
   if (!warnEnabled) return;
   const site = _callerLocation(new Error().stack, true);
+  if (site !== null) recordIgnoredSite(site);
   const key = site ?? `${kind}:${member ?? ""}`;
   if (warnedSites.has(key)) return;
   warnedSites.add(key);

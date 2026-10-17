@@ -21,6 +21,7 @@ import {
   isSSR,
 } from "../reactivity/env";
 import { _setRequestKeyProbe } from "../reactivity/request-scope";
+import { _ignoredServerWriteSites, IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { _setRenderScopeProbe } from "../reactivity/shared-state";
 import { hasHeadersRecord } from "../rpc/context";
 import type { FastServerContext } from "../server/context";
@@ -296,7 +297,13 @@ function hasOwnKeys(record: Record<string, unknown> | undefined): boolean {
 // Must run before endRender: the registry belongs to this render until then.
 function stateScriptFor(ctx: RenderOptions | undefined): string {
   const prefixes = middlewarePrefixes();
-  if (prefixes.length === 0 && !hasOwnKeys(ctx?.state) && _ssrRegistryIsEmpty()) {
+  const ignoredWrites = _ignoredServerWriteSites();
+  if (
+    prefixes.length === 0 &&
+    ignoredWrites.length === 0 &&
+    !hasOwnKeys(ctx?.state) &&
+    _ssrRegistryIsEmpty()
+  ) {
     return EMPTY_STATE_SCRIPT;
   }
   // Caller-supplied state (module-level query() results, keyed by the route
@@ -306,6 +313,8 @@ function stateScriptFor(ctx: RenderOptions | undefined): string {
   // Only when something is covered, so an app without middleware ships the
   // payload it always did.
   if (prefixes.length > 0) stateData[MIDDLEWARE_PREFIXES_KEY] = prefixes;
+  // `fast dev` only: what a hydration mismatch warning names as its likely cause.
+  if (ignoredWrites.length > 0) stateData[IGNORED_WRITES_KEY] = ignoredWrites;
   // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
   const stateJson = JSON.stringify(stateData).replace(/</g, "\\u003c");
   return `<script id="fast-state" type="application/json">${stateJson}</script>`;

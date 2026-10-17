@@ -3156,6 +3156,8 @@ export default undefined;
                       // the build strips the registry, so these would be dead
                       // weight in a production bundle.
                       hmr: true,
+                      // Where a hydration mismatch happened, for its dev warning.
+                      sourceRoot: projectPath,
                     });
                     source = code;
                   } catch (error) {
@@ -3230,6 +3232,7 @@ export default undefined;
                       const { code } = compilerTransform(filePath, source, {
                         devtools: studioCfg.enabled,
                         hmr: true,
+                        sourceRoot: projectPath,
                       });
                       source = code;
                     } catch (error) {

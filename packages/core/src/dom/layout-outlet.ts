@@ -486,6 +486,21 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // Initial render.
   update();
 
+  // No server anchors while hydrating: this Outlet sits in a branch the server did
+  // not render, which is swapped in once hydration ends. Hydration only ran the
+  // page to number ids as the server did, so the page is built for real now (PRD-118).
+  if (isHydrating && !adopted) {
+    queueMicrotask(() => {
+      if (disposed) return;
+      currentComponent = undefined;
+      currentKey = null;
+      // Mount fires here only on a connected Outlet; otherwise the swap that
+      // inserts it fires mount for the whole branch.
+      isFirstRender = !start.isConnected;
+      update();
+    });
+  }
+
   // When adopting server DOM the anchors already live in the document, so
   // there is no fragment to return — the caller's insert is a no-op during
   // hydration anyway.

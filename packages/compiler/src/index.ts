@@ -970,6 +970,20 @@ export interface TransformOptions {
   // (ssr-templates.ts). The markup is byte-identical to the runtime's; the
   // output cannot render DOM in a browser that hydrates, so never for a client.
   ssr?: boolean;
+  // Dev browser modules only (PRD-118): each <Show>, <Switch> and <Match> carries
+  // its location, relative to this directory, and its `when` source, so a
+  // hydration mismatch warning can say where it happened.
+  sourceRoot?: string;
+}
+
+const CONDITION_TAGS = new Set(["Show", "Switch", "Match"]);
+
+// Long conditions are cut: the warning names the line, the text only reminds.
+const MAX_EXPR_TEXT = 80;
+
+function relativeTo(root: string, filename: string): string {
+  const prefix = root.endsWith("/") ? root : `${root}/`;
+  return filename.startsWith(prefix) ? filename.slice(prefix.length) : filename;
 }
 
 // ---------------------------------------------------------------------------
@@ -1276,12 +1290,33 @@ export function transform(
   // inside a branch stays reactive). Fallback expressions are recorded so Pass 3
   // does NOT compute-wrap them: they must stay renderable Node factories.
   const thunkWrappedExprStarts = new Set<number>();
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXElement
+  function recordSourceLocation(node: any, tag: string, root: string): void {
+    const opening = node.openingElement;
+    const attrs: string[] = [];
+    if (tag !== "Match") {
+      const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
+      attrs.push(`__loc={${JSON.stringify(at)}}`);
+    }
+    // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
+    const when = (opening.attributes ?? []).find((attr: any) => attr.name?.name === "when");
+    const expr = when?.value?.type === "JSXExpressionContainer" ? when.value.expression : null;
+    if (expr !== null && expr.type !== "JSXEmptyExpression") {
+      const text = source.slice(expr.start as number, expr.end as number).replace(/\s+/g, " ");
+      const shown = text.length > MAX_EXPR_TEXT ? `${text.slice(0, MAX_EXPR_TEXT)}...` : text;
+      attrs.push(`__expr={${JSON.stringify(shown)}}`);
+    }
+    if (attrs.length > 0) s.appendLeft(opening.name.end as number, ` ${attrs.join(" ")}`);
+  }
   const controlFlowVisitor = new Visitor({
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
     JSXElement(node: any) {
       const nameNode = node.openingElement?.name;
       if (nameNode?.type !== "JSXIdentifier") return;
       const tag = nameNode.name as string;
+      if (options.sourceRoot !== undefined && CONDITION_TAGS.has(tag)) {
+        recordSourceLocation(node, tag, options.sourceRoot);
+      }
       if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary" && tag !== "Dynamic") {
         return;
       }
@@ -1542,7 +1577,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     if (declaration != null && declaration.type === "FunctionDeclaration") {
       const name = declaration.id?.name;
       if (name !== undefined && SERVER_EXPORT_NAMES.has(name)) {
-        s.remove(node.start, node.end);
+        removeKeepingLines(s, source, node.start, node.end);
         stripped.push(name);
         changed = true;
       }
@@ -1560,7 +1595,7 @@ export function stripServerExports(filename: string, source: string): StripServe
 
       if (serverOnes.length === declarators.length) {
         // Every name on this statement is a handler, so the statement goes.
-        s.remove(node.start, node.end);
+        removeKeepingLines(s, source, node.start, node.end);
       } else {
         // Mixed statement: drop only the handler declarators, along with the
         // comma that joined them, so `export const GET = ..., title = ...`
@@ -1571,7 +1606,7 @@ export function stripServerExports(filename: string, source: string): StripServe
           const from = previous === undefined ? d.start : (previous.end as number);
           const to =
             previous === undefined ? nextDeclaratorStart(source, d, declarators, index) : d.end;
-          s.remove(from, to);
+          removeKeepingLines(s, source, from, to);
         }
       }
       // oxlint-disable-next-line typescript/no-explicit-any -- declarator
@@ -1591,7 +1626,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     if (serverSpecs.length === 0) continue;
 
     if (serverSpecs.length === specifiers.length) {
-      s.remove(node.start, node.end);
+      removeKeepingLines(s, source, node.start, node.end);
     } else {
       for (const spec of serverSpecs) {
         const index = specifiers.indexOf(spec);
@@ -1599,7 +1634,7 @@ export function stripServerExports(filename: string, source: string): StripServe
         const from = previous === undefined ? spec.start : (previous.end as number);
         const to =
           previous === undefined ? nextSpecifierStart(source, spec, specifiers, index) : spec.end;
-        s.remove(from, to);
+        removeKeepingLines(s, source, from, to);
       }
     }
     for (const spec of serverSpecs) {
@@ -1609,6 +1644,15 @@ export function stripServerExports(filename: string, source: string): StripServe
   }
 
   return { code: changed ? s.toString() : source, stripped };
+}
+
+// Keeps the removed span's line breaks, so every line after it keeps its number:
+// the browser's stack traces and the dev mismatch warning name source lines.
+function removeKeepingLines(s: MagicString, source: string, from: number, to: number): void {
+  if (from === to) return;
+  const breaks = source.slice(from, to).replace(/[^\n]/g, "");
+  if (breaks === "") s.remove(from, to);
+  else s.overwrite(from, to, breaks);
 }
 
 /**

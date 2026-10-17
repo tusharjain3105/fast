@@ -56,6 +56,18 @@ export function _getNodeKey(node: Node): unknown {
   return _nodeKeyMap.get(node);
 }
 
+// Hydration returns an empty placeholder for every h() call. A placeholder that
+// outlives hydration (a component's children, held by a branch the server did not
+// render) would insert nothing, so each one remembers how to build itself (PRD-118).
+const _placeholderBuilds = new WeakMap<Node, () => Node>();
+
+/** The node to insert for `node`: a hydration placeholder is built fresh, anything else is itself. */
+export function _freshNode(node: Node): Node {
+  if (isHydrating || node.nodeType !== 11 || node.firstChild !== null) return node;
+  const build = _placeholderBuilds.get(node);
+  return build === undefined ? node : build();
+}
+
 // Child value accepted by h() and Fragment.
 // undefined / null / false are silently skipped (like React).
 // Arrays are accepted at runtime via flat() — not reflected in the recursive
@@ -584,6 +596,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       // <For> keys adopted server rows by what the client renders, so the key
       // has to reach hydration's placeholder nodes too.
       if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
+      if (result instanceof Node) _placeholderBuilds.set(result, () => h(tag, props, ...children));
       return result;
     }
 
@@ -628,6 +641,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     // Return a dummy fragment — we don't touch the real DOM during this phase.
     const placeholder = document.createDocumentFragment();
     if (props?.key !== undefined) _nodeKeyMap.set(placeholder, props.key);
+    _placeholderBuilds.set(placeholder, () => h(tag, props, ...children));
     return placeholder;
   }
 
@@ -855,7 +869,7 @@ function insertReactiveContent(
     return;
   }
   const node: ChildNode =
-    val instanceof Node ? (val as ChildNode) : document.createTextNode(stringify(val));
+    val instanceof Node ? (_freshNode(val) as ChildNode) : document.createTextNode(stringify(val));
   parent.insertBefore(node, ref);
   out.push(node);
 }
@@ -870,7 +884,7 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
   }
 
   if (child instanceof Node) {
-    parent.appendChild(child);
+    parent.appendChild(_freshNode(child));
     return;
   }
 

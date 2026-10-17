@@ -3,6 +3,7 @@ import {
   _getIdCounters,
   _isDev,
   _nextControlFlowId,
+  _readBootState,
   _setIdCounters,
   _ssrStringMode,
   type IdCounters,
@@ -17,8 +18,9 @@ import {
   type OwnerScope,
   retireScope,
 } from "../reactivity/owner";
+import { IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
-import { _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
+import { _freshNode, _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
 
 // ---------------------------------------------------------------------------
 // Reactive duck-type — matches both State<T> and Computed<T>.
@@ -108,6 +110,41 @@ function wrapBranchMarkers(type: string, id: string, branch: string, innerHtml: 
   );
 }
 
+// Which control flow a mismatch warning is about. `loc` and `expr` come from the
+// compiler (`fast dev` only): the source location and the `when` it was given.
+type BranchSite = {
+  kind: string;
+  id: string;
+  loc?: string;
+  expr?: string;
+  describe: (branch: string) => string;
+};
+
+function whenText(expr: string): string {
+  return `when={${expr}}`;
+}
+
+function mismatchMessage(site: BranchSite, server: string, browser: string): string {
+  const where =
+    site.loc === undefined
+      ? `${site.kind} ${site.id}`
+      : `${site.kind} at ${site.loc}${site.expr === undefined ? "" : `, ${whenText(site.expr)}`}`;
+  const lines = [
+    `[fast] hydration mismatch: ${where}`,
+    `  server: ${site.describe(server)}, browser: ${site.describe(browser)}; showing the browser's branch.`,
+  ];
+  const ignored = _readBootState(IGNORED_WRITES_KEY);
+  if (Array.isArray(ignored) && ignored.length > 0) {
+    lines.push(
+      `  Likely cause: the server ignored a write at ${ignored.join(", ")} (state() and store() keep their initial value on the server).`,
+    );
+  }
+  lines.push(
+    "  Fix: render the same value on both sides: derive it from url, loader data or a query(), or change it in the browser (onMount, an event handler).",
+  );
+  return lines.join("\n");
+}
+
 /**
  * When the server rendered another branch than the browser would: jump the id
  * counters past the server's branch, warn in dev, and return true so the caller
@@ -116,17 +153,12 @@ function wrapBranchMarkers(type: string, id: string, branch: string, innerHtml: 
 function skipMismatchedBranch(
   anchors: BranchAnchors | null,
   clientBranch: string,
-  describe: (branch: string) => string,
-  what: string,
+  site: BranchSite,
 ): boolean {
   if (anchors === null || anchors.branch === null || anchors.endCounters === null) return false;
   if (anchors.branch === clientBranch) return false;
   _setIdCounters(anchors.endCounters);
-  if (_isDev()) {
-    console.warn(
-      `[fast] hydration mismatch (${what}): server: ${describe(anchors.branch)}, browser: ${describe(clientBranch)}; showing the browser's branch`,
-    );
-  }
+  if (_isDev()) console.warn(mismatchMessage(site, anchors.branch, clientBranch));
   return true;
 }
 
@@ -204,6 +236,9 @@ export interface ShowProps {
   // JSX passes a single Node or an array when multiple children are present;
   // the compiler wraps them in a thunk for lazy/hydration-safe rebuilding.
   children?: Node | Node[] | (() => Node | Node[]);
+  // Compiler-recorded in `fast dev` for the hydration mismatch warning.
+  __loc?: string;
+  __expr?: string;
 }
 
 // Normalise ShowProps.children to an array for uniform handling.
@@ -212,7 +247,7 @@ function toNodeArray(children: Node | Node[] | undefined | null): Node[] {
   return Array.isArray(children) ? children : [children];
 }
 
-export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
+export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowProps): Node {
   const when = flattenReactive(rawWhen);
   const childThunk = asThunk(children);
   const fallbackThunk = fallback != null ? asThunk(fallback) : null;
@@ -259,7 +294,7 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
   }
 
   function showChildren(): void {
-    const nodes = toNodeArray(buildBranch(childThunk));
+    const nodes = buildBranch(() => toNodeArray(childThunk()).map(_freshNode));
     const rootEl = nodes.find((n) => n instanceof Element) ?? null;
     for (const n of nodes) insertBefore(end, n);
     showing = "children";
@@ -271,7 +306,10 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
       showing = "none";
       return;
     }
-    insertBefore(end, buildBranch(fallbackThunk));
+    insertBefore(
+      end,
+      buildBranch(() => _freshNode(fallbackThunk())),
+    );
     showing = "fallback";
   }
 
@@ -307,7 +345,13 @@ export function Show({ when: rawWhen, fallback, children }: ShowProps): Node {
   const describeShow = (branch: string): string => (branch === "1" ? "true" : "false");
   if (
     isHydrating &&
-    skipMismatchedBranch(adopted, initialVal ? "1" : "0", describeShow, `<Show> ${id}`)
+    skipMismatchedBranch(adopted, initialVal ? "1" : "0", {
+      kind: "<Show>",
+      id,
+      loc: __loc,
+      expr: __expr,
+      describe: describeShow,
+    })
   ) {
     // What the server left between the anchors, so update() clears it.
     showing = adopted?.branch === "1" ? "children" : fallbackThunk ? "fallback" : "none";
@@ -672,6 +716,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
 interface MatchDescriptor {
   when: Reactive<unknown> | boolean;
   childrenThunk: () => Node;
+  expr?: string;
 }
 
 // Match returns a comment node tagged in this registry so Switch can detect it.
@@ -682,9 +727,11 @@ export interface MatchProps {
   // Eager Node for direct callers; thunk when emitted by the compiler so the
   // case can be (re)built lazily as real DOM after hydration.
   children?: Node | (() => Node);
+  // Compiler-recorded in `fast dev` for the hydration mismatch warning.
+  __expr?: string;
 }
 
-export function Match({ when: rawWhen, children }: MatchProps): Node {
+export function Match({ when: rawWhen, children, __expr }: MatchProps): Node {
   const when = flattenReactive(rawWhen);
   const childrenThunk = asThunk<Node>(
     children ??
@@ -696,18 +743,20 @@ export function Match({ when: rawWhen, children }: MatchProps): Node {
     // key type is satisfied. SafeHtml is cast through Comment only for registry
     // bookkeeping — the actual HTML is produced by Switch, not this anchor.
     const anchor = new SafeHtml("") as unknown as Comment;
-    _matchRegistry.set(anchor, { when, childrenThunk });
+    _matchRegistry.set(anchor, { when, childrenThunk, expr: __expr });
     return anchor as unknown as Node;
   }
   // Return a lightweight comment as a descriptor placeholder.
   // Switch reads back the `when` condition and children thunk from the registry.
   const anchor = document.createComment("match");
-  _matchRegistry.set(anchor, { when, childrenThunk });
+  _matchRegistry.set(anchor, { when, childrenThunk, expr: __expr });
   return anchor;
 }
 
 export interface SwitchProps {
   children?: Node | Node[];
+  // Compiler-recorded in `fast dev` for the hydration mismatch warning.
+  __loc?: string;
 }
 
 // Resolve the first truthy Match descriptor, or null.
@@ -718,7 +767,7 @@ function firstTruthyMatch(matches: MatchDescriptor[]): MatchDescriptor | null {
   return null;
 }
 
-export function Switch({ children }: SwitchProps): Node {
+export function Switch({ children, __loc }: SwitchProps): Node {
   if (_ssrStringMode) {
     // Cast through Comment so the WeakMap key type is satisfied — the same
     // sentinel trick used in Match's SSR path above.
@@ -786,7 +835,7 @@ export function Switch({ children }: SwitchProps): Node {
   let caseScope: OwnerScope | null = null;
   function buildCase(match: MatchDescriptor): Node {
     caseScope = childScope(owner);
-    return buildInScope(caseScope, match.childrenThunk);
+    return buildInScope(caseScope, () => _freshNode(match.childrenThunk()));
   }
 
   function evaluate(): void {
@@ -802,15 +851,19 @@ export function Switch({ children }: SwitchProps): Node {
   }
 
   const hydrateMatch = isHydrating ? firstTruthyMatch(matches) : null;
-  const describeCase = (branch: string): string => (branch === "-1" ? "no case" : `case ${branch}`);
+  const describeCase = (branch: string): string => {
+    if (branch === "-1") return "no case";
+    const expr = matches[Number(branch)]?.expr;
+    return expr === undefined ? `case ${branch}` : `case ${branch} (${whenText(expr)})`;
+  };
   if (
     isHydrating &&
-    skipMismatchedBranch(
-      adopted,
-      String(matches.indexOf(hydrateMatch as MatchDescriptor)),
-      describeCase,
-      `<Switch> ${id}`,
-    )
+    skipMismatchedBranch(adopted, String(matches.indexOf(hydrateMatch as MatchDescriptor)), {
+      kind: "<Switch>",
+      id,
+      loc: __loc,
+      describe: describeCase,
+    })
   ) {
     // What the server left between the anchors, so evaluate() replaces it.
     activeMatch = matches[Number(adopted?.branch)] ?? null;
@@ -1091,7 +1144,10 @@ export function conditional(
     const render = val ? renderThen : renderElse;
     if (!render) return null;
     branchScope = childScope(owner);
-    return buildInScope(branchScope, render);
+    return buildInScope(branchScope, () => {
+      const node = render();
+      return node === null ? null : _freshNode(node);
+    });
   }
 
   // Rebuild the active branch as real DOM between the anchors (post-hydration /
@@ -1109,7 +1165,11 @@ export function conditional(
   const describeIf = (branch: string): string => (branch === "1" ? "true" : "false");
   if (
     isHydrating &&
-    skipMismatchedBranch(adopted, initialVal ? "1" : "0", describeIf, `conditional ${id}`)
+    skipMismatchedBranch(adopted, initialVal ? "1" : "0", {
+      kind: "conditional",
+      id,
+      describe: describeIf,
+    })
   ) {
     queueMicrotask(() => update(readValue(condition)));
   } else if (isHydrating) {
