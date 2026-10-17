@@ -35,8 +35,9 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts and PRD-111 `fast start` hydrates SSR pages done
    (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then, from the user's
    `apps/sample` auth UI: PRD-114 optional-chain reads reactive (done 2026-10-17), PRD-115 route groups `(name)` (done 2026-10-17), PRD-116
-   dev warning for module-level state written during a server render (done 2026-10-17). Then
-   smart prefetching (PRD-117, to be written). Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
+   dev warning for module-level state written during a server render (done 2026-10-17). Server-state guide rewritten with tests (2026-10-17, `c129ee2`); it found four
+   framework bugs, next as PRD-117 (below). Then reactive aliases, `state()` in-place mutation, a dev
+   hydration-mismatch warning, then smart prefetching. Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
@@ -141,6 +142,14 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- Server state bugs found by the server-state guide (2026-10-17), pinned by skipped tests, next as PRD-117:
+  a module-level `compute()` keeps its first server value for the process (and `url` read outside a
+  page scope), so `compute(() => url.pathname ...)` in `stores/` renders the first visitor's value for
+  everyone (`packages/core/tests/ssr/server-state-lifetime.test.ts`); a `<Show>` branch the server got
+  wrong survives hydration (`packages/core/tests/ssr/hydrate-server-mismatch.test.ts`,
+  `tests/e2e/server-state.spec.ts` fixme); a module-level `query()` in `fast start` runs once at
+  startup with `url` = `http://localhost/`; an ISR page that renders module state another request wrote
+  is cached and served as HIT (PRD-105 read tracking misses it).
 - PRD-113 follow-ups: measure the `ssr` bench route against PRD-68's numbers (an imported `.map`
   now costs one compute per request, pre-112 had none); document the plain-then-reactive limitation
   in the reactivity docs; check that a getter that builds DOM and comes back plain retires its scope.
