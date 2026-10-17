@@ -1,0 +1,169 @@
+# Server and shared state
+
+Why a `state()` or `store()` made at module level must not be written during a server render, and the four things to do instead.
+
+## API
+
+There is nothing to call. `fast dev` watches for the hazard and warns; `fast start` does not look.
+
+| Setting | Default | Behaviour |
+|---|---|---|
+| `dev.warnSharedState` in `fast.config.ts` | `true` | In `fast dev`, a write during a server render to a `state()` or `store()` made outside any render prints one warning per signal. `false` silences it. |
+
+```ts
+// fast.config.ts
+export default {
+  dev: { warnSharedState: false },
+};
+```
+
+What counts:
+
+| Case | Warns |
+|---|---|
+| `state()` or `store()` made at module level (in `stores/`, at the top of a route, layout or any module), then written while a page or layout renders on the server | Yes, once per signal |
+| `state()` or `store()` made inside the component, then written during the same render | No: it belongs to that render |
+| Any write in the browser: an event handler, `onMount`, a `compute()` re-run | No |
+| A write on the server outside a render: a module initialiser, an API handler, a socket | No |
+| `fast start`, `fast build` | Never checked |
+
+The warning names the line that made the signal, the line that wrote it, and links here:
+
+```text
+[fast] Shared state() written during a server render.
+  state() created at stores/auth.store.ts:3:25 is module-level: one value shared by every request.
+  written at routes/login.tsx:4:3 while rendering, so this value leaks into other visitors' pages.
+  Derive it from the URL or loader data, create it inside the component, or write it only in the browser.
+  See https://github.com/tusharjain3105/fast/blob/main/docs/reactivity/server-and-shared-state.mdx
+  Silence it with dev: { warnSharedState: false } in fast.config.ts.
+```
+
+The page still renders. The warning is a warning, not an error.
+
+## Why
+
+A module runs once per process. In the browser that process is one tab, used by one person, so module-level state is a convenient place for state the whole app shares. On the server the process answers every request from every visitor, so a module-level `state()` is one value they all share.
+
+Reading it on the server is fine when it holds a constant or a default. Writing it during a render is not:
+
+```tsx
+// stores/auth.store.ts
+export const authMode = state<"login" | "signup">("signup");
+
+// routes/login.tsx
+export default function Login() {
+  authMode.value = "login";        // on the server, every visitor's authMode is now "login"
+  return <AuthForm />;
+}
+```
+
+Requests overlap: while one awaits a loader or a fetch, another renders and writes `authMode`, so what each visitor sees depends on the order requests arrive. With a mode flag the result is a wrong heading. With a session, a cart or anything else that belongs to one user, it is one user's data in another user's page.
+
+Fast checks this in `fast dev` only. The check is decided when each signal is made: a signal made inside a render, in the browser, or with the warning off gets the plain write path, so `fast start` pays nothing per write. A warning rather than an error, because the per-request alternatives below are what a later version may require first.
+
+## How to use
+
+Four ways out, in the order to reach for them.
+
+**1. Derive it from the URL.** `url` is per request on the server and reactive in the browser, so a `compute()` over it is right on both sides and needs no write at all:
+
+```ts
+// stores/auth.store.ts
+import { compute, url } from "@fast/core";
+
+export const authMode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
+```
+
+**2. Read loader data.** Anything per user or per request comes from the loader, which runs per request and hands its result to the page as `data`:
+
+```tsx
+export async function loader({ request }: LoaderArgs<"/cart">) {
+  return { items: await cartFor(request) };
+}
+
+export default function Cart({ data }: PageProps<typeof loader>) {
+  return <CartList items={data.items} />;
+}
+```
+
+**3. Create the state inside the component.** A `state()` made in the component body is new for every render, so writing it during that render touches nobody else. In the browser it is new on every visit to the page:
+
+```tsx
+export default function Login() {
+  const mode = state<"login" | "signup">("login");
+  return <AuthForm mode={mode} />;
+}
+```
+
+**4. Keep module state client-only.** Module-level state is the right home for app-wide UI state, as long as only the browser writes it: an event handler, or `onMount`, which never runs on the server:
+
+```tsx
+import { theme } from "../stores/theme.store";
+
+<button onClick={() => (theme.value = theme.value === "light" ? "dark" : "light")}>
+  {theme.value}
+</button>
+<div onMount={() => (theme.value = localStorage.getItem("theme") ?? "light")} />
+```
+
+Caveats:
+
+- The check sees writes during a render. A loader or an API handler that writes module state is just as shared, and is not flagged.
+- One warning per signal, keyed by the line that made it, for the life of the dev process. Restart `fast dev` to see it again.
+- The line numbers are the source's own: Fast's compiler adds its imports without moving any line.
+
+## Compared with
+
+| | Fast | Next.js (React) | Astro | TanStack Start |
+|---|---|---|---|---|
+| Module-level state on the server | One value per process, shared by every request | Same for a module-level variable or store (Zustand, Redux) | Same for a module-level variable or nanostore | Same |
+| Per-request state | Loader data, `url`, state made in the component | `useState`, request-scoped context, server components' props | `Astro.locals`, component props | Loader data, `useState`, router context |
+| Warns on a write during a render | Yes, in `fast dev` | No | No | No |
+
+The hazard is the same in every server-rendering framework: a module is shared by every request. React's hooks make it harder to reach by accident, because `useState` only exists inside a component, so React apps meet it through global stores instead. Fast's `state()` works anywhere, which is what makes module-level state convenient in the browser, and is why `fast dev` says so when it is used on the server.
+
+## Examples
+
+The auth pages, with the mode derived from the URL and the copy chosen from it:
+
+```ts
+// stores/auth.store.ts
+import { compute, url } from "@fast/core";
+
+const presets = {
+  login: { heading: "Log in to your account", switchTo: "/signup" },
+  signup: { heading: "Create a new account", switchTo: "/login" },
+};
+
+export const authMode = compute(() => (url.pathname === "/login" ? "login" : "signup"));
+export const authPreset = compute(() => presets[authMode.value]);
+```
+
+```tsx
+// routes/login.tsx
+import { authPreset } from "../stores/auth.store";
+
+export default function Login() {
+  return <h1>{authPreset.value.heading}</h1>;
+}
+```
+
+A per-render form model, written during the render without warning:
+
+```tsx
+export default function Contact() {
+  const form = store({ name: "", sent: false });
+  form.name = "Guest";
+  return <input bind:value={form.name} />;
+}
+```
+
+A shared cart badge that only the browser writes:
+
+```tsx
+// stores/cart.store.ts
+export const cartCount = state(0);
+
+// components/add-to-cart.tsx
+<button onClick={() => cartCount.value++}>Add</button>
+```

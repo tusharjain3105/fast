@@ -20,7 +20,7 @@ Every reference page follows the same five sections:
 | Area | Pages |
 |---|---|
 | Concepts | [reactivity model](concepts/reactivity-model.mdx), [server/client boundary](concepts/server-client-boundary.mdx) |
-| Reactivity | [state](reactivity/state.mdx), [store](reactivity/store.mdx), [compute](reactivity/compute.mdx), [batch](reactivity/batch.mdx), [query](reactivity/query.mdx), [form](reactivity/form.mdx) |
+| Reactivity | [state](reactivity/state.mdx), [store](reactivity/store.mdx), [compute](reactivity/compute.mdx), [batch](reactivity/batch.mdx), [query](reactivity/query.mdx), [form](reactivity/form.mdx), [server and shared state](reactivity/server-and-shared-state.mdx) |
 | Components | [control flow](components/control-flow.mdx), [Lazy, Portal and Dynamic](components/composition.mdx), [ErrorBoundary](components/error-boundary.mdx) |
 | Events | [events, lifecycle and synthetic events](events/events.mdx) |
 | Routing | [introduction](routing/introduction.mdx), [export-based routing](routing/export-based-routing.mdx), [loaders](routing/loaders.mdx), [layouts and outlets](routing/layouts-outlets.mdx), [navigation, guards and prefetching](routing/navigation.mdx), [the public folder](routing/public-folder.mdx) |
