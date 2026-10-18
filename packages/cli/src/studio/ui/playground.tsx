@@ -39,7 +39,7 @@ interface RpcFunction {
   id: string;
   name: string;
   module: string;
-  signature: { params: Param[]; returns: string | null } | null;
+  signature: { params: readonly Param[]; returns: string | null } | null;
 }
 interface RouteEndpoint {
   kind: "route";
@@ -51,7 +51,7 @@ interface PageEndpoint {
   kind: "page";
   path: string;
   file: string;
-  params: string[];
+  params: readonly string[];
 }
 interface SocketEndpoint {
   kind: "ws";
@@ -61,10 +61,10 @@ interface SocketEndpoint {
 type Endpoint = RpcFunction | RouteEndpoint | PageEndpoint | SocketEndpoint;
 
 interface Catalog {
-  functions: { module: string; items: RpcFunction[] }[];
-  routes: RouteEndpoint[];
-  pages: PageEndpoint[];
-  sockets: SocketEndpoint[];
+  functions: { module: string; items: readonly RpcFunction[] }[];
+  routes: readonly RouteEndpoint[];
+  pages: readonly PageEndpoint[];
+  sockets: readonly SocketEndpoint[];
 }
 
 interface CallResult {
@@ -72,7 +72,7 @@ interface CallResult {
   ok: boolean;
   durationMs: number;
   sizeBytes: number;
-  headers: [string, string][];
+  headers: readonly (readonly [string, string])[];
   body: string;
   traceId: string | null;
   dryRun?: { rolledBack: boolean; isolated: boolean };
@@ -220,7 +220,7 @@ const selected = compute(
     null,
 );
 
-function paramsOf(e: Endpoint | null): Param[] | null {
+function paramsOf(e: Endpoint | null): readonly Param[] | null {
   return e?.kind === "rpc" ? (e.signature?.params ?? null) : null;
 }
 

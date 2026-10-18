@@ -39,7 +39,7 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
   const slug = String(params.slug);
   const current = state<ArticleData>(data);
   const article = compute<ArticleRow | null>(() => current.value.article);
-  const comments = compute<CommentRow[]>(() => current.value.comments);
+  const comments = compute<readonly CommentRow[]>(() => current.value.comments);
   const likes = compute(() => current.value.article?.likes ?? 0);
 
   async function refresh(): Promise<void> {

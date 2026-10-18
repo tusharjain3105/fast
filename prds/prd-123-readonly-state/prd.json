@@ -7,6 +7,6 @@
       "Step 2: Add DeepReadonly and the overload; fix internals, apps, templates, docs and tests that mutated state values",
       "Step 3: Docs (state vs store table), run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

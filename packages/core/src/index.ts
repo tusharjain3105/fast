@@ -80,7 +80,7 @@ export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivit
 export { bind, form } from "./reactivity/form";
 export type { QueryResult } from "./reactivity/query";
 export { query } from "./reactivity/query";
-export type { State } from "./reactivity/state";
+export type { DeepReadonly, MutableState, State, StateOptions } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export type { StoreOptions } from "./reactivity/store";
 export { store } from "./reactivity/store";

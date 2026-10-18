@@ -32,5 +32,5 @@ export interface Trace {
   status: number;
   durationMs: number;
   attrs: Record<string, string | number | boolean>;
-  spans: TraceSpan[];
+  spans: readonly TraceSpan[];
 }

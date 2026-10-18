@@ -28,7 +28,7 @@ export function loadArticles(status: "published" | "draft"): Promise<{ articles:
 export const articlesQuery = query(() => loadArticles("published"));
 
 export default function Home() {
-  const articles = compute<Article[]>(() => articlesQuery.data.value?.articles ?? []);
+  const articles = compute<readonly Article[]>(() => articlesQuery.data.value?.articles ?? []);
 
   return (
     <div className="space-y-6">

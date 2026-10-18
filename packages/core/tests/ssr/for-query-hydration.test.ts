@@ -34,7 +34,7 @@ function loadDrafts(): DraftsQuery {
 }
 
 function Drafts(draftsQuery: DraftsQuery): Node {
-  const drafts = compute<Draft[]>(() => draftsQuery.data.value?.articles ?? []);
+  const drafts = compute<readonly Draft[]>(() => draftsQuery.data.value?.articles ?? []);
   return h(
     "div",
     null,

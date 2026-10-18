@@ -18,12 +18,16 @@ export interface RequestDetails {
   request: {
     method: string;
     url: string;
-    headers: [string, string][];
-    cookies: [string, string][];
+    headers: readonly (readonly [string, string])[];
+    cookies: readonly (readonly [string, string])[];
     body: CapturedBody | null;
   };
-  response: { status: number; headers: [string, string][]; body: CapturedBody | null };
-  rpc?: { args?: unknown[]; value?: unknown; error?: string };
+  response: {
+    status: number;
+    headers: readonly (readonly [string, string])[];
+    body: CapturedBody | null;
+  };
+  rpc?: { args?: readonly unknown[]; value?: unknown; error?: string };
 }
 
 type Tab = { id: string; label: string; render: () => Node };
@@ -112,7 +116,13 @@ function BodyView({ body, label }: { body: CapturedBody | null; label: string })
   ) as Node;
 }
 
-function HeaderList({ headers, empty }: { headers: [string, string][]; empty: string }): Node {
+function HeaderList({
+  headers,
+  empty,
+}: {
+  headers: readonly (readonly [string, string])[];
+  empty: string;
+}): Node {
   if (headers.length === 0) return (<p className="prose exchange-empty">{empty}</p>) as Node;
   return (
     <div className="exchange-kv">

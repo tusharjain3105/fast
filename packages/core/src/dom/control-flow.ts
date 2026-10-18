@@ -383,7 +383,8 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
 // ---------------------------------------------------------------------------
 
 export interface ForProps<T> {
-  each: Reactive<T[]> | T[];
+  // Read-only, so a state() array (typed ReadonlyArray, PRD-123) is accepted.
+  each: Reactive<readonly T[]> | readonly T[];
   // children is the render function; h() passes it through as a Child.
   // oxlint-disable-next-line typescript/no-explicit-any -- children is the render function; h() passes it through as a Child.
   children: ((item: T, index: number) => Node) | any;

@@ -27,6 +27,7 @@ export { compute } from "./reactivity/compute";
 export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
 export { live } from "./reactivity/live";
 // Re-export core primitives for client-side use
+export type { DeepReadonly, MutableState, State, StateOptions } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
 export { registerRoutes } from "./router/routes";

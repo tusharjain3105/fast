@@ -9,7 +9,7 @@ import {
 import { _readBootState, isSSR } from "./env";
 import { currentRequestKey, insideRequest } from "./request-scope";
 import { _serverWritable } from "./server-writes";
-import type { State } from "./state";
+import type { DeepReadonly, State } from "./state";
 import { state } from "./state";
 
 type QueryStatus = "loading" | "success" | "error";
@@ -260,16 +260,16 @@ function startServerRun<T>(
 // A server query's signal: reads the current request's run.
 function perRequest<V>(pick: () => State<V>): State<V> {
   return markSignal({
-    get value(): V {
+    get value(): DeepReadonly<V> {
       return pick().value;
     },
-    set value(next: V) {
+    set value(next: V | DeepReadonly<V>) {
       pick().value = next;
     },
-    peek(): V {
+    peek(): DeepReadonly<V> {
       return pick().peek();
     },
-    subscribe(cb: (value: V) => void): () => void {
+    subscribe(cb: (value: DeepReadonly<V>) => void): () => void {
       return pick().subscribe(cb);
     },
   });

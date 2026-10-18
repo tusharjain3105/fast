@@ -9,20 +9,67 @@ import { _makingServerWritable, constantState, ignoredServerWrite } from "./serv
 import { sharedStateGuard } from "./shared-state";
 import { forEachSnapshot } from "./snapshot";
 
+// Left as they are: their methods are the API, and a mapped type would strip them.
+type KeptAsIs =
+  | ((...args: never[]) => unknown)
+  | Date
+  | RegExp
+  | Error
+  | Promise<unknown>
+  | WeakMap<object, unknown>
+  | WeakSet<object>
+  | { readonly value: unknown; subscribe(cb: never): unknown };
+
+/**
+ * `T` with every member read-only, all the way down: arrays become
+ * `ReadonlyArray`, Map and Set their read-only views. Functions, Date, RegExp,
+ * Error, Promise and signals are left as they are.
+ */
+export type DeepReadonly<T> = T extends KeptAsIs
+  ? T
+  : T extends ReadonlyMap<infer K, infer V>
+    ? ReadonlyMap<DeepReadonly<K>, DeepReadonly<V>>
+    : T extends ReadonlySet<infer V>
+      ? ReadonlySet<DeepReadonly<V>>
+      : T extends object
+        ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+        : T;
+
+// PRD-123: a state() holds a value you replace, never one you edit, so reads are
+// typed read-only and an in-place edit (which would notify nobody) is a type error.
+// The setter also takes the read-only form, so `{ ...s.value, a: 1 }` and
+// `s.value.filter(...)` can be written back.
 export interface State<T> {
+  get value(): DeepReadonly<T>;
+  set value(next: T | DeepReadonly<T>);
+  peek(): DeepReadonly<T>;
+  subscribe(cb: (value: DeepReadonly<T>) => void): () => void;
+}
+
+/** A state() made with `{ readonly: false }`: its value is typed mutable, as before PRD-123. */
+export interface MutableState<T> {
   value: T;
   peek(): T;
   subscribe(cb: (value: T) => void): () => void;
 }
 
-// state<T>(initial) — shallow reactive primitive.
+export type StateOptions = {
+  /** false types `.value` as mutable. Runtime is identical either way. */
+  readonly?: boolean;
+};
+
+// state<T>(initial, options?) — reactive value you replace.
 //
 // - Reading .value inside a withTracking() scope registers the active effect
 //   as a dependency so it re-runs when the value changes.
 // - Writing .value triggers all registered effects and external subscribers.
+// - Only replacing .value notifies; editing inside the object does not, which
+//   is why the value is typed read-only. store() is the primitive to edit in place.
 // - In SSR mode subscribe() is a no-op, and a write is ignored (PRD-117): on the
 //   server a state() is a constant holding its initial value.
-export function state<T>(initial: T): State<T> {
+export function state<T>(initial: T, options: StateOptions & { readonly: false }): MutableState<T>;
+export function state<T>(initial: T, options?: StateOptions): State<T>;
+export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
   let _value = initial;
   const serverWritable = _makingServerWritable();
 
@@ -78,7 +125,7 @@ export function state<T>(initial: T): State<T> {
     getDevtoolsHooks()?.recordChange(__devId);
   }
 
-  const signal: State<T> = {
+  const signal: MutableState<T> = {
     get value(): T {
       noteReactiveRead();
       // Register the active effect as a dependency if inside a tracking scope.
@@ -147,7 +194,7 @@ export function state<T>(initial: T): State<T> {
   return markSignal(signal);
 }
 
-function guardWrites<T>(signal: State<T>, guard: () => void): void {
+function guardWrites<T>(signal: MutableState<T>, guard: () => void): void {
   const plain = Object.getOwnPropertyDescriptor(signal, "value");
   const plainSet = plain?.set;
   if (plain === undefined || plainSet === undefined) return;
