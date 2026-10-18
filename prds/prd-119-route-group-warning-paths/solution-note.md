@@ -16,5 +16,5 @@
 - New fixture route `routes/server-auth-group/(auth)/` adds three keys to the SSR golden fixture.
 - Plain `bun test packages/` (no `--parallel`) shows about 50 header/Request failures from cross-file
   global pollution; they pass in isolation and under `bun run test`, and are unrelated to this change.
-- Tests: unit `bun run test` 3306 pass 0 fail (6 new `_callerLocation` cases), check clean, e2e root
+- Tests: unit `bun run test` 3309 pass 0 fail (9 new `_callerLocation` cases; an eval frame, which nests one location in another, is skipped), check clean, e2e root
   183, prod 70, start 20.

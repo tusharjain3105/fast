@@ -274,4 +274,23 @@ describe("_callerLocation() - paths with route-group folders", () => {
     ].join("\n");
     expect(_callerLocation(stack, true)).toBe("/x/routes/(auth)/_layout.tsx:5:23");
   });
+
+  it("eval frame — skipped, so the next real frame is named", () => {
+    const evalFrame = "    at eval (eval at <anonymous> (/p/a.ts:1:2), <anonymous>:1:1)";
+    expect(_callerLocation(frame(evalFrame))).toBeNull();
+    const stack = ["Error", evalFrame, "    at Layout (/x/routes/(auth)/_layout.tsx:5:23)"].join(
+      "\n",
+    );
+    expect(_callerLocation(stack)).toBe("/x/routes/(auth)/_layout.tsx:5:23");
+  });
+
+  it("keeps spaces in a path, in named and anonymous frames", () => {
+    const path = "/Users/x/My Projects/routes/(auth)/_layout.tsx";
+    expect(_callerLocation(frame(`    at Layout (${path}:5:23)`))).toBe(`${path}:5:23`);
+    expect(_callerLocation(frame(`    at ${path}:5:23`))).toBe(`${path}:5:23`);
+  });
+
+  it("parses a fn@path frame with a group folder", () => {
+    expect(_callerLocation(frame("fn@/p/routes/(a)/x.ts:1:2"))).toBe("/p/routes/(a)/x.ts:1:2");
+  });
 });
