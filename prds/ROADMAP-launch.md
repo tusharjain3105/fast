@@ -38,7 +38,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
    dev warning for module-level state written during a server render (done 2026-10-17). Server-state guide rewritten with tests (2026-10-17, `c129ee2`); it found four
    framework bugs. PRD-117 done (2026-10-17): on the server `state`/`store` are constants and writes are
    ignored; reactivity is browser-only. Seven open questions in its solution note.
-   PRD-118 done (2026-10-17): a branch swapped in at hydration renders its children. PRD-119 done (2026-10-18): dev warnings keep route-group folders in paths. Then reactive aliases, `state()` in-place mutation, a dev
+   PRD-118 done (2026-10-17): a branch swapped in at hydration renders its children. PRD-119 done (2026-10-18): dev warnings keep route-group folders in paths. PRD-120 done (2026-10-18): `class` is typed and joins with `className`. PRD-121 (`LayoutProps`) next. Then reactive aliases, `state()` in-place mutation, a dev
    hydration-mismatch warning, then smart prefetching. Next the hydration and reactivity track: PRD-87 task 2 (`For` rows fire `onUnmount`), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
@@ -144,6 +144,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- PRD-120 review nits (low): unmerged `class={false}` renders "false"; a reactive `class` set to null removes the attribute where `className` sets "".
 - Server state bugs found by the server-state guide (2026-10-17), fixed by PRD-117:
   a module-level `compute()` keeps its first server value for the process (and `url` read outside a
   page scope), so `compute(() => url.pathname ...)` in `stores/` renders the first visitor's value for
