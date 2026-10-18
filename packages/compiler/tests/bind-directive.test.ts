@@ -290,3 +290,37 @@ describe("transform() - bind: on a local source is unchanged", () => {
     ).toThrow(/bind:value needs/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-132 Task 3: a searchParam() is a signal, so bind: takes it as it takes a state()
+// ---------------------------------------------------------------------------
+
+describe("transform() - searchParam() sources", () => {
+  function compileWith(decl: string, jsx: string): string {
+    return transform("test.tsx", `${decl}\nfunction Foo() { return ${jsx}; }`).code;
+  }
+
+  it("bind:value={q} passes a searchParam() through unwrapped", () => {
+    const code = compileWith(`const q = searchParam("q");`, `<input bind:value={q} />`);
+    expect(code).toContain("bind:value={q}");
+    expect(code).not.toContain("compute(() => q");
+  });
+
+  it("bind:value passes a searchParam.array() through to a multiple select", () => {
+    const code = compileWith(
+      `const tags = searchParam.array("tag");`,
+      `<select multiple bind:value={tags}><option>a</option></select>`,
+    );
+    expect(code).toContain("bind:value={tags}");
+  });
+
+  it("{q} in JSX reads q.value like a state()", () => {
+    const code = compileWith(`const q = searchParam("q");`, `<p>{q}</p>`);
+    expect(code).toContain("q.value");
+  });
+
+  it("{tags} from searchParam.array() reads tags.value", () => {
+    const code = compileWith(`const tags = searchParam.array("tag");`, `<p>{tags.length}</p>`);
+    expect(code).toContain("tags.value.length");
+  });
+});

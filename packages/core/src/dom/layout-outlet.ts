@@ -26,7 +26,7 @@ import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from
 import type { RouteParams } from "../router/match-path";
 import { navigationUrl } from "../router/nav-url";
 import { matchRoute, type RouteConfig } from "../router/routes";
-import { navigate, setActivePattern, url } from "../router/url";
+import { _routeKey, navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _registerSpaLinkHandler, SafeHtml } from "./h";
@@ -325,14 +325,6 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // ---------------------------------------------------------------------------
   // update - called on initial render and on each href change.
   // ---------------------------------------------------------------------------
-  function currentHrefKey(): string {
-    try {
-      const parsed = new URL(url.href, "http://localhost");
-      return parsed.pathname + parsed.search;
-    } catch {
-      return url.pathname;
-    }
-  }
 
   /** Builds `component` with `props` between the anchors, or adopts the server DOM while hydrating. */
   function mount(component: AnyComponent, props: Record<string, unknown>, isPage: boolean): void {
@@ -376,7 +368,8 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
 
   function update(): void {
     const match = matchRoute(url.pathname);
-    const href = currentHrefKey();
+    // A searchParam() write moves the URL but not this key (PRD-132).
+    const href = _routeKey();
     // Server-driven navigation, forced for middleware-covered paths (PRD-48).
     const serverNav =
       match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));

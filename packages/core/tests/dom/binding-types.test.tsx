@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { form } from "../../src/reactivity/form";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
+import { searchParam } from "../../src/router/search-param";
 
 // ---------------------------------------------------------------------------
 // PRD-59 Task 5: bind:value and bind:checked typecheck in user .tsx
@@ -38,6 +39,9 @@ function accepted(): unknown[] {
     <textarea bind:value={name} />,
     <select multiple bind:value={picked} />,
     <input value={name} />,
+    <input bind:value={searchParam("q")} />,
+    <input type="number" bind:value={searchParam("page", { default: 1 })} />,
+    <select multiple bind:value={searchParam.array("tag")} />,
   ];
 }
 

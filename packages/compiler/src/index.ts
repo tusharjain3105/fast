@@ -286,7 +286,27 @@ interface ReactiveIdentifiers {
 }
 
 // Factories whose result is read through .value: a bare identifier gets .value appended.
-export const SIGNAL_FACTORIES: ReadonlySet<string> = new Set(["state", "compute"]);
+export const SIGNAL_FACTORIES: ReadonlySet<string> = new Set([
+  "state",
+  "compute",
+  "searchParam",
+  "searchParam.array",
+]);
+// Signals bind: may write to.
+const WRITABLE_SIGNAL_FACTORIES: ReadonlySet<string> = new Set([
+  "state",
+  "searchParam",
+  "searchParam.array",
+]);
+
+// `state` for state(...), `searchParam.array` for searchParam.array(...); null for any other callee.
+function factoryName(callee: Expression): string | null {
+  if (callee?.type === "Identifier") return (callee as IdentifierReference).name;
+  if (callee?.type !== "MemberExpression") return null;
+  const member = callee as MemberExpression;
+  if (member.computed || member.object.type !== "Identifier") return null;
+  return `${(member.object as IdentifierReference).name}.${(member.property as IdentifierName).name}`;
+}
 // Factories whose result is read through its members, like a store proxy: members
 // are reactive reads on their own, so nothing is appended.
 export const STORE_FACTORIES: ReadonlySet<string> = new Set([
@@ -316,19 +336,17 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
       }
     },
     VariableDeclarator(node: VariableDeclarator) {
-      if (
-        node.id?.type === "Identifier" &&
-        node.init?.type === "CallExpression" &&
-        (node.init as CallExpression).callee?.type === "Identifier"
-      ) {
-        const calleeName = ((node.init as CallExpression).callee as IdentifierReference).name;
+      if (node.id?.type === "Identifier" && node.init?.type === "CallExpression") {
+        const calleeName = factoryName((node.init as CallExpression).callee as Expression);
+        if (calleeName === null) return;
         const varName = (node.id as BindingIdentifier).name;
         if (SIGNAL_FACTORIES.has(calleeName)) {
           signalIds.add(varName);
         } else if (STORE_FACTORIES.has(calleeName)) {
           storeIds.add(varName);
         }
-        if (calleeName === "state") stateIds.add(varName);
+        // A searchParam() is a writable signal like a state() (PRD-132).
+        if (WRITABLE_SIGNAL_FACTORIES.has(calleeName)) stateIds.add(varName);
         if (calleeName === "form") formIds.add(varName);
         if (calleeName === "store") storeRootIds.add(varName);
       }

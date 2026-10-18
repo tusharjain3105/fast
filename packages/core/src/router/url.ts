@@ -39,6 +39,16 @@ export const _activePattern = _serverWritable(() => state(""));
 
 let _navigationId = 0;
 
+// The pathname + search a page is rendered for, which its loader ran with, is
+// the "route key". A shallow write moves the URL but not the route key, so the
+// Outlet keeps the page. Held with the pathname + search it applies to: any
+// other URL (a navigation, a Back to a different entry) falls back to its own.
+let shallowKey: { at: string; key: string } | null = null;
+
+// PRD-132: the history update a shallow write owes, made once per tick.
+const ROUTE_KEY_STATE = "__fastRouteKey";
+let pendingHistory: { push: boolean } | null = null;
+
 /**
  * Creates a reactive URL store.
  * On the client, this is a singleton that syncs with window.location and popstate.
@@ -107,7 +117,10 @@ export function createUrlStore(
     // The browser scrolls for history moves and same-page hash links, so a hash
     // scroll still owed to an earlier navigation must not run after them.
     window.addEventListener("popstate", () => {
+      // A store an earlier _reinitUrlStore() replaced (tests) still listens; only the live one follows.
+      if (stateStore !== _singletonState) return;
       _cancelHashScroll();
+      keepRouteKeyForEntry(window.location.href, window.history.state);
       stateStore.href = window.location.href; // Sync from browser back/prev
     });
     // A same-page hash link is left to the browser, which reports it here.
@@ -179,6 +192,8 @@ export const url = new Proxy({} as UrlStore, {
 
 // Internal mutable re-init for tests and module setup
 export function _reinitUrlStore() {
+  shallowKey = null;
+  pendingHistory = null;
   const newStore = createUrlStore(undefined, true);
   _singletonStore = newStore.store;
   _singletonState = newStore._state;
@@ -294,6 +309,7 @@ export function navigate(targetHref: string): void {
     if (_navigationId !== currentId) return;
 
     window.history.pushState({}, "", targetHref);
+    shallowKey = null;
     // Armed before the href write: a client page renders inside it and settles at once.
     _armHashScroll();
     const hrefChanged = !Object.is(s.href, targetHref);
@@ -303,6 +319,74 @@ export function navigate(targetHref: string): void {
     s.pending = false;
     _settleAfterWrite(hrefChanged);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Shallow writes (PRD-132): searchParam() changes the query without navigating.
+// ---------------------------------------------------------------------------
+
+function pathAndSearch(href: string): string {
+  try {
+    const parsed = new URL(href, "http://localhost");
+    return parsed.pathname + parsed.search;
+  } catch {
+    return href;
+  }
+}
+
+/** What the Outlet keys a loader or server-nav page by: the URL its data was rendered for. */
+export function _routeKey(): string {
+  const current = pathAndSearch(url.href);
+  if (isSSR || shallowKey === null || shallowKey.at !== current) return current;
+  return shallowKey.key;
+}
+
+// A Back or Forward onto an entry rendered for the route key on screen moves
+// no data, so the page stays; any other entry renders for its own URL.
+function keepRouteKeyForEntry(href: string, entryState: unknown): void {
+  const recorded =
+    entryState !== null && typeof entryState === "object"
+      ? Reflect.get(entryState, ROUTE_KEY_STATE)
+      : undefined;
+  const target = pathAndSearch(href);
+  const entryKey = typeof recorded === "string" ? recorded : target;
+  shallowKey = entryKey === _routeKey() ? { at: target, key: entryKey } : null;
+}
+
+/**
+ * Moves the URL without a navigation: every url and searchParam() reader updates,
+ * the Outlet keeps its page, and the history entry is written once per tick.
+ * `reload` makes the new URL the route key, so a loader page re-runs its loader.
+ */
+export function _writeShallowHref(href: string, options: { push: boolean; reload: boolean }): void {
+  if (isSSR || typeof window === "undefined") return;
+  const s = _singletonState;
+  if (Object.is(s.href, href)) return;
+  const at = pathAndSearch(href);
+  shallowKey = options.reload ? null : { at, key: _routeKey() };
+  if (pendingHistory === null) {
+    pendingHistory = { push: options.push };
+    queueMicrotask(flushHistory);
+  } else if (options.push) {
+    pendingHistory.push = true;
+  }
+  s.href = href;
+}
+
+function flushHistory(): void {
+  const pending = pendingHistory;
+  pendingHistory = null;
+  if (pending === null) return;
+  const href = _singletonState.href;
+  if (href === window.location.href) return;
+  const entry = { [ROUTE_KEY_STATE]: _routeKey() };
+  if (pending.push) {
+    window.history.pushState(entry, "", href);
+    return;
+  }
+  const kept: unknown = window.history.state;
+  const merged = kept !== null && typeof kept === "object" ? { ...kept, ...entry } : entry;
+  window.history.replaceState(merged, "", href);
 }
 
 // The same matcher that fills the page's params prop, so the two never disagree.

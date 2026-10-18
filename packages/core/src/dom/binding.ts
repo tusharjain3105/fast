@@ -16,6 +16,18 @@ export interface WritableBox {
   value: unknown;
 }
 
+/**
+ * A box may write bind: input its own way: searchParam() debounces typing
+ * (PRD-132). Any other box takes `.value =` at once.
+ */
+export const BIND_WRITE: unique symbol = Symbol("fast.bindWrite");
+
+function writeBound(box: WritableBox, value: unknown): void {
+  const own = (box as { [BIND_WRITE]?: unknown })[BIND_WRITE];
+  if (typeof own === "function") own.call(box, value);
+  else box.value = value;
+}
+
 type ControlKind = "text" | "number" | "checkbox" | "radio" | "select" | "select-multiple";
 
 type BindingProps = Record<string, unknown> | null;
@@ -255,23 +267,26 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     const current = reader.peek();
     switch (kind) {
       case "checkbox":
-        box.value = input.checked;
+        writeBound(box, input.checked);
         break;
       case "radio":
         if (!input.checked) return;
-        box.value = optionValue;
+        writeBound(box, optionValue);
         break;
       case "select-multiple":
-        box.value = Array.from(select.selectedOptions).map((o) => o.value);
+        writeBound(
+          box,
+          Array.from(select.selectedOptions).map((o) => o.value),
+        );
         break;
       case "select":
-        box.value = coerceSelect(select.value, current);
+        writeBound(box, coerceSelect(select.value, current));
         break;
       case "number":
-        box.value = coerceNumber(input.value, current);
+        writeBound(box, coerceNumber(input.value, current));
         break;
       default:
-        box.value = input.value;
+        writeBound(box, input.value);
     }
     markTouched();
   }

@@ -119,6 +119,13 @@ export {
 } from "./router/loader";
 export type { InternalUrlState, UrlStore } from "./router/url";
 export { _reinitUrlStore, createUrlStore, navigate, setActivePattern, url } from "./router/url";
+export type {
+  SearchParam,
+  SearchParamArrayOptions,
+  SearchParamOptions,
+  SearchParamWriteOptions,
+} from "./router/search-param";
+export { searchParam } from "./router/search-param";
 export { Fast } from "./server/context";
 export { getRequestType, type RequestType } from "./server/request-type";
 export { hydrate } from "./ssr/hydrate";

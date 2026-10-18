@@ -11,6 +11,7 @@ import {
   ProgressBar,
   registerLifecycle,
   registerRoutes,
+  searchParam,
   setActivePattern,
   url,
 } from "@fast/core";
@@ -911,6 +912,104 @@ describe("Outlet - loader routes", () => {
     await settle();
     expect(container.querySelectorAll(".page-item")).toHaveLength(1);
     expect(container.querySelector(".page-item")?.textContent).toBe("tabbed");
+    cleanup(container);
+  });
+
+  // PRD-132: a searchParam() write is not a navigation.
+  it("keeps the page and fetches nothing when a searchParam() writes the query", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    const page = container.querySelector(".page-item");
+
+    const tab = searchParam("tab");
+    tab.value = "x";
+    await settle();
+
+    expect(url.query.tab).toBe("x");
+    expect(window.location.search).toBe("?tab=x");
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBe(page);
+    cleanup(container);
+  });
+
+  it("re-runs the loader with the new query for a reload: true write", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+
+    const tab = searchParam("tab", { reload: true });
+    tab.value = "x";
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
+    pending.get("/items/1?tab=x")?.({ data: { name: "tabbed" } });
+    await settle();
+    expect(container.querySelector(".page-item")?.textContent).toBe("tabbed");
+    cleanup(container);
+  });
+
+  it("Back and Forward over pushed searchParam() writes restore the query without a fetch", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    const page = container.querySelector(".page-item");
+    const moveHistory = async (step: () => void): Promise<void> => {
+      step();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settle();
+    };
+
+    const tab = searchParam("tab", { history: "push" });
+    tab.value = "x";
+    await settle();
+    tab.value = "y";
+    await settle();
+    await moveHistory(() => window.history.back());
+    expect(tab.value).toBe("x");
+    await moveHistory(() => window.history.back());
+    expect(tab.value).toBeNull();
+    await moveHistory(() => window.history.forward());
+    expect(tab.value).toBe("x");
+
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBe(page);
+    cleanup(container);
+  });
+
+  it("a navigation after a searchParam() write runs the loader for its own URL", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+
+    searchParam("tab").value = "x";
+    await settle();
+    navigate("http://localhost/items/2?tab=x");
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/2?tab=x"]);
     cleanup(container);
   });
 
