@@ -50,6 +50,11 @@ test("icons hydrate, follow currentColor and update a reactive class", async ({ 
   await expect(house).toHaveAttribute("class", "big");
   await expect(page.locator('[data-testid="icon-house"]')).toHaveCount(1);
   await expect(page.getByTestId("icon-logo")).toHaveAttribute("class", "logo");
+  // The file's script, foreignObject iframe, <set onclick>, data: <use> and link are gone.
+  await page.getByTestId("icon-logo").click();
+  // What remains: the circle, and a <use> with its data: href dropped.
+  await expect(page.locator('[data-testid="icon-logo"] *')).toHaveCount(2);
+  await expect(page.locator('[data-testid="icon-logo"] use')).not.toHaveAttribute("href", /.+/);
   expect(await page.evaluate(() => (window as { __svgScriptRan?: boolean }).__svgScriptRan)).toBe(
     undefined,
   );

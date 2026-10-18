@@ -2,7 +2,7 @@
 // .fast/routes.d.ts. Each installed icon is its own module, so a misspelt icon
 // is a "cannot find module" error and an editor completes the names.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { ICON_PREFIX, type IconSet, listIconNames, loadIconSet } from "../../compiler/src/icons";
@@ -86,4 +86,33 @@ export function writeIconTypes(projectRoot: string, config: IconTypesConfig): bo
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, next);
   return true;
+}
+
+// What `bun add` and `bun remove` rewrite in the app, beside node_modules.
+const INSTALL_FILES = new Set(["package.json", "bun.lock", "bun.lockb"]);
+
+/**
+ * For `fast dev`: rewrites `.fast/icons.d.ts` after an install adds or removes a set.
+ * Watches the app folder itself, not node_modules, so it costs one directory watch.
+ * Returns the function that stops it.
+ */
+export function watchIconSets(
+  projectRoot: string,
+  config: IconTypesConfig,
+  onChange?: () => void,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const watcher = watch(projectRoot, { recursive: false }, (_event, filename) => {
+    if (filename === null || !INSTALL_FILES.has(String(filename))) return;
+    // An install writes the manifest and the lockfile in quick succession.
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      if (writeIconTypes(projectRoot, config)) onChange?.();
+    }, 50);
+  });
+  return (): void => {
+    if (timer !== null) clearTimeout(timer);
+    watcher.close();
+  };
 }

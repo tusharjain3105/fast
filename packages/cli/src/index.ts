@@ -3956,6 +3956,13 @@ export default undefined;
       });
       devWatchers.push(coreWatcher);
 
+      // PRD-131: `bun add -d @iconify-json/<set>` while dev runs types the new set.
+      const { watchIconSets } = await import("./icon-types");
+      const stopIconSets = watchIconSets(projectPath, { sets: iconSets }, () => {
+        console.log(kleur.dim("[icons] installed sets changed: .fast/icons.d.ts rewritten"));
+      });
+      devWatchers.push({ close: stopIconSets });
+
       if (fastUpdateNoticeEnabled(fastConfig)) {
         const stopFastUpdates = watchFastUpdates(
           fastPackageRoots(pkgCliDir, projectPath),

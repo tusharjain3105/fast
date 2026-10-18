@@ -91,19 +91,42 @@ fix:
 ```
 
 **SVG files as components.** `import Logo from "./logo.svg?component"` inlines the file with
-the same props. The file's root attributes are kept, its own `width` and `height` too; a
+the same props. The file's root attributes on the allowlist below are kept, its own `width` and `height` too; a
 file without them gets `1em`. A plain `import url from "./logo.svg"` is still a URL.
 
-The file is parsed into data, never run. On top of that the parser drops what could
-execute if the markup were written out: `<script>` elements and their content, every
-`on*` attribute (`onload`, `onclick`), and `href` or `xlink:href` values that are
-`javascript:` URLs. Anything else in the file, including `<style>`, is kept. A file that
-is not one root `<svg>`, or does not parse, is a compile error naming it.
+The file is parsed into data and sanitized against an allowlist; nothing in it runs, and
+nothing in it can make the browser load anything. Element and attribute names are checked
+after their namespace prefix is stripped and their case normalised, so `svg:script` or
+`<SCRIPT>` are caught like `<script>`.
+
+| Kept | |
+|---|---|
+| Elements | `svg`, `g`, `path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `defs`, `symbol`, `use`, `title`, `desc`, `linearGradient`, `radialGradient`, `stop`, `pattern`, `clipPath`, `mask`, `marker`, `filter`, the `fe*` filter primitives (`feGaussianBlur`, `feColorMatrix`, `feOffset`...), `text`, `tspan`, `textPath` |
+| Attributes | Geometry (`viewBox`, `x`, `cx`, `r`, `d`, `points`, `transform`...), presentation (`fill`, `stroke`, `stroke-width`, `opacity`, `font-size`...), gradient, pattern, clip, mask, marker and filter parameters, `id`, `class`, `role`, `aria-*`, `data-*` |
+| `href`, `xlink:href` | Only a same-document reference: `#id` |
+| `url(...)` in any value | Only `url(#id)`; otherwise the attribute is dropped |
+
+| Dropped | |
+|---|---|
+| Elements, with everything inside them | Everything not kept, including `script`, `style`, `foreignObject` (and any HTML in it: `iframe`, `form`, `button`, `object`, `embed`), `a`, `image`, and the SMIL animation elements `animate`, `set`, `animateTransform`, `animateMotion` |
+| Attributes | Everything not kept, including every `on*` handler, `style`, `formaction`, and namespace declarations |
+| URLs | `javascript:`, `data:`, and any other URL that leaves the document |
+
+Iconify set data, which comes from an installed package rather than a file in the app,
+passes the same lists with one addition: SMIL animation is kept (animated spinner sets
+use it), and an animation's `attributeName` must name a kept drawing attribute, never a
+handler or `href`.
+
+A file that is not one root `<svg>`, does not parse, or holds an invalid character
+reference such as `&#x110000;` is a compile error naming the file, the line and the
+column.
 
 Caveats:
 
 - Types come from `.fast/icons.d.ts`, so run `fast dev` or `fast build` once after
-  installing a set and before `tsc`. A fresh clone has no `.fast/` folder until then.
+  installing a set and before `tsc`. A fresh clone has no `.fast/` folder until then. A
+  running `fast dev` rewrites the file when `bun add` or `bun remove` changes the app's
+  `package.json` or lockfile.
 - `title` is read once, when the icon renders; a reactive `title` does not update.
 - Editing a `?component` SVG file does not hot-reload the page that imports it; save the
   page, or reload.

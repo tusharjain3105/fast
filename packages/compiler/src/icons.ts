@@ -12,7 +12,13 @@ import { dirname, join } from "node:path";
 import MagicString from "magic-string";
 import { parseSync } from "oxc-parser";
 
-import { parseSvgDocument, parseSvgMarkup, type SvgChild, type SvgNode } from "./svg";
+import {
+  parseSvgDocument,
+  parseSvgMarkup,
+  type SvgChild,
+  type SvgNode,
+  svgErrorLocation,
+} from "./svg";
 
 export const ICON_PREFIX = "~icons/";
 const HELPER = "__fastIcon";
@@ -214,7 +220,7 @@ export function iconTree(icon: ResolvedIcon, options: IconCompileOptions = {}): 
   if (options.defaultClass !== undefined && options.defaultClass !== "") {
     attributes.class = options.defaultClass;
   }
-  return ["svg", attributes, parseSvgMarkup(icon.body)];
+  return ["svg", attributes, parseSvgMarkup(icon.body, { animation: true })];
 }
 
 /** A `?component` file's root: its own attributes, sized like an icon when it has no size. */
@@ -231,6 +237,13 @@ export function svgFileTree(markup: string, options: IconCompileOptions = {}): S
         : `${options.defaultClass} ${attributes.class}`;
   }
   return ["svg", attributes, children];
+}
+
+// The parser's reason and where in the markup, for a located compile error.
+function describeParseError(markup: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const offset = (error as { offset?: unknown }).offset;
+  return typeof offset === "number" ? `${message} at ${svgErrorLocation(markup, offset)}` : message;
 }
 
 function lineAndColumn(source: string, offset: number): string {
@@ -342,7 +355,9 @@ export function compileIconImports(
       try {
         tree = svgFileTree(markup, options);
       } catch (error) {
-        throw failure(`${file} is not an SVG file Fast can inline (${(error as Error).message})`);
+        throw failure(
+          `${file} is not an SVG file Fast can inline (${describeParseError(markup, error)})`,
+        );
       }
       for (const spec of statement.specifiers) {
         if (spec.type !== "ImportDefaultSpecifier")
@@ -365,7 +380,15 @@ export function compileIconImports(
             `the ${prefix} set has no icon "${name}" (from "${iconSet.source}").${suggestion(name, names)}`,
           );
         }
-        declarations.push(iconCall(local, iconTree(icon, options)));
+        let tree: SvgNode;
+        try {
+          tree = iconTree(icon, options);
+        } catch (error) {
+          throw failure(
+            `the data of "${name}" in "${iconSet.source}" is not valid SVG (${describeParseError(icon.body, error)})`,
+          );
+        }
+        declarations.push(iconCall(local, tree));
       };
 
       if (path.length === 2) {

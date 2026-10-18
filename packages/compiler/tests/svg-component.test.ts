@@ -58,15 +58,126 @@ describe("parseSvgMarkup(): nothing in the file can run", () => {
     ]);
   });
 
-  it("drops javascript: links, however they are spelt", () => {
+  it("keeps only same-document #id references in href and xlink:href", () => {
     const tree = parseSvgMarkup(
-      '<a href="javascript:x()"/><a xlink:href=" JaVa\tScRiPt:y()"/><a href="/ok"/>',
+      '<use href="javascript:x()"/><use xlink:href=" JaVa\tScRiPt:y()"/>' +
+        '<use href="data:image/svg+xml,&lt;svg onload=alert(1)&gt;"/><use href="/sprite.svg#a"/>' +
+        '<use XLINK:HREF="#ok"/>',
     );
     expect(tree).toEqual([
-      ["a", {}, []],
-      ["a", {}, []],
-      ["a", { href: "/ok" }, []],
+      ["use", {}, []],
+      ["use", {}, []],
+      ["use", {}, []],
+      ["use", {}, []],
+      ["use", { href: "#ok" }, []],
     ]);
+  });
+
+  it("drops style attributes and url() values that leave the document", () => {
+    const tree = parseSvgMarkup(
+      '<rect style="fill:url(https://x.test/a)" fill="url(https://x.test/a#b)" ' +
+        'stroke="url(\'#grad\')" filter="url(javascript:x)" mask="url(\\#m)"/>',
+    );
+    expect(tree).toEqual([["rect", { stroke: "url('#grad')" }, []]]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-131 review: the allowlist
+// ---------------------------------------------------------------------------
+
+describe("parseSvgMarkup(): only allowlisted elements and attributes", () => {
+  it("keeps static drawing elements, normalising prefix and case", () => {
+    const tree = parseSvgMarkup(
+      '<svg:defs><LINEARGRADIENT id="g"><stop offset="0" stop-color="red"/></LINEARGRADIENT>' +
+        '<filter id="f"><feGaussianBlur stdDeviation="2"/></filter></svg:defs>' +
+        '<text x="1">Hi<tspan>!</tspan></text><title>Logo</title>',
+    );
+    expect(tree).toEqual([
+      [
+        "defs",
+        {},
+        [
+          ["linearGradient", { id: "g" }, [["stop", { offset: "0", "stop-color": "red" }, []]]],
+          ["filter", { id: "f" }, [["feGaussianBlur", { stdDeviation: "2" }, []]]],
+        ],
+      ],
+      ["text", { x: "1" }, ["Hi", ["tspan", {}, ["!"]]]],
+      ["title", {}, ["Logo"]],
+    ]);
+  });
+
+  it("drops attributes off the list, keeping aria-* and data-*", () => {
+    expect(
+      parseSvgMarkup('<path d="M0 0" formaction="x" aria-label="a" data-k="v" xmlns:x="u"/>'),
+    ).toEqual([["path", { d: "M0 0", "aria-label": "a", "data-k": "v" }, []]]);
+  });
+
+  // Every vector from the review: each element is dropped with its content.
+  const VECTORS: Record<string, string> = {
+    "foreignObject with an iframe":
+      '<foreignObject><iframe src="javascript:alert(1)"></iframe></foreignObject>',
+    "a form action and a button formaction":
+      '<form action="javascript:alert(1)"><button formaction="javascript:alert(1)">x</button></form>',
+    "object data": '<object data="javascript:alert(1)"></object>',
+    "embed src": '<embed src="javascript:alert(1)"/>',
+    "a link": '<a href="javascript:alert(1)"><rect/></a>',
+    "an image": '<image href="data:image/svg+xml,x"/>',
+    "set onclick": '<set attributeName="onclick" to="alert(1)"/>',
+    "animate href": '<animate attributeName="href" values="javascript:alert(1)"/>',
+    "animateTransform and animateMotion": "<animateTransform/><animateMotion/>",
+    "svg:script": "<svg:script>alert(1)</svg:script>",
+    "a script with a namespace and odd case": "<X:ScRiPt>alert(1)</X:ScRiPt>",
+    "a style element": "<style>@import url(https://x.test/a.css);</style>",
+  };
+  for (const [name, markup] of Object.entries(VECTORS)) {
+    it(`drops ${name} entirely`, () => {
+      expect(parseSvgMarkup(`<g>${markup}<path d="M0 0"/></g>`)).toEqual([
+        ["g", {}, [["path", { d: "M0 0" }, []]]],
+      ]);
+    });
+  }
+
+  it("Iconify data keeps animation, held to drawing attributes", () => {
+    const tree = parseSvgMarkup(
+      '<circle r="2"><animate attributeName="r" values="2;4" dur="1s"/>' +
+        '<set attributeName="onclick" to="alert(1)"/>' +
+        '<animate attributeName="xlink:href" values="javascript:alert(1)"/></circle>',
+      { animation: true },
+    );
+    expect(tree).toEqual([
+      [
+        "circle",
+        { r: "2" },
+        [
+          ["animate", { attributeName: "r", values: "2;4", dur: "1s" }, []],
+          ["set", { to: "alert(1)" }, []],
+          ["animate", { values: "javascript:alert(1)" }, []],
+        ],
+      ],
+    ]);
+  });
+});
+
+describe("parseSvgMarkup(): character references", () => {
+  it("an out-of-range or invalid code point is a located parse error", () => {
+    for (const reference of ["&#x110000;", "&#0;", "&#xD800;", "&#99999999999;"]) {
+      let error: unknown;
+      try {
+        parseSvgMarkup(`<text>ok ${reference}</text>`);
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(`invalid character reference ${reference}`);
+      expect((error as { offset: number }).offset).toBe(9);
+    }
+  });
+
+  it("in an attribute too", () => {
+    expect(() => parseSvgMarkup('<path d="&#x110000;"/>')).toThrow(
+      "invalid character reference &#x110000;",
+    );
   });
 });
 
@@ -140,7 +251,16 @@ describe("compileIconImports(): ?component", () => {
   it("a file that is not SVG names the file and the problem", () => {
     expect(() =>
       compileIconImports(join(dir, "page.tsx"), `import Bad from "./broken.svg?component";\n`),
-    ).toThrow(/broken\.svg is not an SVG file Fast can inline \(unexpected <\/svg>\)/);
+    ).toThrow(/broken\.svg is not an SVG file Fast can inline \(unexpected <\/svg> at 1:9\)/);
+  });
+
+  it("an invalid code point names the file, line and column", () => {
+    writeFileSync(join(dir, "range.svg"), "<svg>\n  <text>&#x110000;</text>\n</svg>");
+    expect(() =>
+      compileIconImports(join(dir, "page.tsx"), `import Bad from "./range.svg?component";\n`),
+    ).toThrow(
+      /range\.svg is not an SVG file Fast can inline \(invalid character reference &#x110000; at 2:9\)/,
+    );
   });
 
   it("compiles through transform() with the JSX that uses it", () => {

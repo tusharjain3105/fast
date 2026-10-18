@@ -15,6 +15,7 @@ import {
   findTypedIconSets,
   iconTypesPath,
   renderIconTypes,
+  watchIconSets,
   writeIconTypes,
 } from "../src/icon-types";
 import { fixtureDir, typecheck, writeFixture } from "./helpers/typecheck";
@@ -135,6 +136,49 @@ export default function Page() { return <Hosue />; }
     expect(result.exitCode).not.toBe(0);
     expect(result.output).toContain("Hosue");
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// PRD-131 review: fast dev keeps the types current
+// ---------------------------------------------------------------------------
+
+describe("watchIconSets(): a set added or removed under fast dev", () => {
+  async function until(check: () => boolean): Promise<void> {
+    for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(30);
+  }
+
+  it("rewrites .fast/icons.d.ts when bun add or bun remove changes package.json", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-icon-watch-")));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "app" }));
+    const types = (): string =>
+      existsSync(iconTypesPath(dir)) ? readFileSync(iconTypesPath(dir), "utf8") : "";
+    const stop = watchIconSets(dir, {});
+    // macOS starts delivering a new watch's events a moment after it is opened.
+    await Bun.sleep(300);
+    try {
+      const setDir = join(dir, "node_modules", "@iconify-json", "added");
+      mkdirSync(setDir, { recursive: true });
+      writeFileSync(
+        join(setDir, "icons.json"),
+        JSON.stringify({ prefix: "added", icons: { dot: { body: "<circle r='1'/>" } } }),
+      );
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "app", devDependencies: { "@iconify-json/added": "1" } }),
+      );
+      await until(() => types().includes('"~icons/added/dot"'));
+      expect(types()).toContain('declare module "~icons/added" {');
+
+      await Bun.sleep(100);
+      rmSync(setDir, { recursive: true, force: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "app" }));
+      await until(() => !types().includes("~icons/added"));
+      expect(types()).not.toContain("~icons/added");
+    } finally {
+      stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("assets.d.ts: ?component imports in tsc", () => {
