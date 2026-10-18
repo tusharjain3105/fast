@@ -21,6 +21,12 @@ import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src
 import { _setSSRUrl } from "../../core/src/router/url";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import {
+  DEFAULT_DOCUMENT_CONFIG,
+  type DocumentConfig,
+  htmlOpenTag,
+  viewportTag,
+} from "./document-config";
 import { runLoader } from "./route-loader";
 import { titleTag } from "./title-config";
 
@@ -183,6 +189,8 @@ export interface PrerenderOptions {
   bootScript?: string;
   /** fast.config.ts `title` and `titleTemplate`, already validated. */
   titleConfig?: TitleConfig;
+  /** fast.config.ts `lang` and `viewport`; their defaults when absent. */
+  document?: DocumentConfig;
 }
 
 export interface StaticBuildResult {
@@ -193,12 +201,18 @@ export interface StaticBuildResult {
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
 // script is already embedded inside `content` by renderToString. `title` is the
 // raw resolved title; undefined keeps "Fast App".
-function wrapDocument(content: string, bootScript: string, title: string | undefined): string {
+function wrapDocument(
+  content: string,
+  bootScript: string,
+  title: string | undefined,
+  document: DocumentConfig,
+): string {
   const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
-<html>
+${htmlOpenTag(document)}
 <head>
     <meta charset="UTF-8">
+    ${viewportTag(document)}
     ${titleTag(title)}
 </head>
 <body style="margin:0">
@@ -308,7 +322,10 @@ export async function prerenderStaticRoutes(
         data: loaded.data,
         config: options.titleConfig,
       });
-      const html = injectStylesheets(wrapDocument(content, bootScript, title), entry);
+      const html = injectStylesheets(
+        wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+        entry,
+      );
 
       const file = pathToFile(urlPath, options.outputDir);
       mkdirSync(path.dirname(file), { recursive: true });
