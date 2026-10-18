@@ -15,7 +15,7 @@
       "Step 1: Write CLI tests for config validation errors and the title in dev, build and start output",
       "Step 2: Pass the resolved title into documentShell() and wrapDocument() instead of the hardcoded string"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
