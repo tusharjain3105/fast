@@ -5,6 +5,30 @@ import type { RenderMode, RouteHandlerContext } from "./routes";
 
 type ParamsFor<P> = P extends string ? ParamsOf<P> : Record<string, string | string[]>;
 
+/**
+ * The second argument of a `title` function: the loader result as `data`.
+ *
+ * @example export const title = (p: { id: string }, { data }: TitleContext<typeof loader>) => data.name;
+ */
+export interface TitleContext<L extends (...args: never[]) => unknown> {
+  data: Awaited<ReturnType<L>>;
+}
+
+/**
+ * What a `_layout.tsx` may export to shape titles. It is not on `Route<P>` because only
+ * layouts read it. A layout's own `title` is the default for pages beneath it that export none.
+ *
+ * @example export const titleTemplate = "%s | Riffline";
+ */
+export interface LayoutTitleExports {
+  /** Wraps the titles of the pages beneath the layout; exactly one `%s` marks where the title goes. Nested layouts chain inner to outer, then the config `titleTemplate`. */
+  titleTemplate?: string;
+  title?: string | ((params: Record<string, string | string[]>, context: TitleSlot) => string);
+}
+
+// `never` so a title function that types `data` as its loader's result is assignable.
+type TitleSlot = { data: never };
+
 type StaticParams<P> = { [K in keyof ParamsFor<P>]: string };
 
 /**
@@ -196,13 +220,17 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   params?(): ReadonlyArray<StaticParams<P>> | Promise<ReadonlyArray<StaticParams<P>>>;
 
   /**
-   * The document title sent with a server navigation partial, or a function of the params.
+   * The document title: written into the served HTML, sent with server navigation partials
+   * and set on client navigation. A function gets the params and, second, the loader result
+   * as `{ data }`; type it with `TitleContext<typeof loader>`. Wrapped by the layouts'
+   * `titleTemplate`s and the config one.
    *
    * Default: none, the title is unchanged
    *
    * @example export const title = "About";
+   * @example export const title = (params: { id: string }, { data }: TitleContext<typeof loader>) => data.name;
    */
-  title?: string | ((params: ParamsFor<P>) => string);
+  title?: string | ((params: ParamsFor<P>, context: TitleSlot) => string);
 
   /**
    * @deprecated Studio shows it, but file routes never run it. Use a `_middleware.ts`,

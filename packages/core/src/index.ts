@@ -13,7 +13,8 @@
 export interface RouteMap {}
 
 export type { Ctx, LoaderArgs, ParamsOf, RoutePath } from "./router/route-types";
-export type { _RouteModule, Route } from "./router/route-type";
+export type { _RouteModule, LayoutTitleExports, Route, TitleContext } from "./router/route-type";
+export type { TitleTemplateFor } from "./router/title";
 export { matchPath, type RouteParams } from "./router/match-path";
 
 export { invokeRouteHandler } from "./adapters/handler";
