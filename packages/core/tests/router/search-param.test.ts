@@ -428,7 +428,7 @@ describe("searchParam() — bind:value", () => {
     expect(search()).toBe("?page=5");
   });
 
-  it("an array param binds a multiple select", async () => {
+  it("an array param binds a multiple select, written at once", () => {
     at("http://localhost/list?tag=a");
     const tags = searchParam.array("tag");
     const el = h(
@@ -440,7 +440,6 @@ describe("searchParam() — bind:value", () => {
     expect(Array.from(el.options).map((o) => o.selected)).toEqual([true, false]);
     for (const option of Array.from(el.options)) option.selected = true;
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    await Bun.sleep(350);
     expect(tags.value).toEqual(["a", "b"]);
   });
 });

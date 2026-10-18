@@ -82,6 +82,8 @@
     "routes/reactive-aliases/index.tsx [anon] in layouts",
     "routes/rpc/index.tsx [anon]",
     "routes/rpc/index.tsx [anon] in layouts",
+    "routes/search-params/index.tsx [anon]",
+    "routes/search-params/index.tsx [anon] in layouts",
     "routes/server-auth/_layout.tsx [anon]",
     "routes/server-auth/login.tsx [anon]",
     "routes/server-auth/login.tsx [anon] in layouts",

@@ -17,14 +17,15 @@ export interface WritableBox {
 }
 
 /**
- * A box may write bind: input its own way: searchParam() debounces typing
- * (PRD-132). Any other box takes `.value =` at once.
+ * A box may take bind: writes its own way: searchParam() waits for typing to
+ * stop (PRD-132). Called with the value and whether it came from typing (an
+ * input event on a text or number control). Any other box takes `.value =`.
  */
 export const BIND_WRITE: unique symbol = Symbol("fast.bindWrite");
 
-function writeBound(box: WritableBox, value: unknown): void {
+function writeBound(box: WritableBox, value: unknown, typing: boolean): void {
   const own = (box as { [BIND_WRITE]?: unknown })[BIND_WRITE];
-  if (typeof own === "function") own.call(box, value);
+  if (typeof own === "function") own.call(box, value, typing);
   else box.value = value;
 }
 
@@ -263,30 +264,33 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     if (touchable) Reflect.set(box, "touched", true);
   }
 
+  const typing = kind === "text" || kind === "number";
+
   function write(): void {
     const current = reader.peek();
     switch (kind) {
       case "checkbox":
-        writeBound(box, input.checked);
+        writeBound(box, input.checked, typing);
         break;
       case "radio":
         if (!input.checked) return;
-        writeBound(box, optionValue);
+        writeBound(box, optionValue, typing);
         break;
       case "select-multiple":
         writeBound(
           box,
           Array.from(select.selectedOptions).map((o) => o.value),
+          typing,
         );
         break;
       case "select":
-        writeBound(box, coerceSelect(select.value, current));
+        writeBound(box, coerceSelect(select.value, current), typing);
         break;
       case "number":
-        writeBound(box, coerceNumber(input.value, current));
+        writeBound(box, coerceNumber(input.value, current), typing);
         break;
       default:
-        writeBound(box, input.value);
+        writeBound(box, input.value, typing);
     }
     markTouched();
   }
@@ -294,7 +298,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
   apply(reader.value);
   reader.subscribe(apply);
 
-  const writeEvent = kind === "text" || kind === "number" ? "input" : "change";
+  const writeEvent = typing ? "input" : "change";
   el.addEventListener(writeEvent, write);
   el.addEventListener("blur", markTouched);
 }

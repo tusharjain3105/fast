@@ -23,7 +23,7 @@ export interface SearchParamWriteOptions {
   history?: "replace" | "push";
   /** Re-run the current route's loader with the new query. Off by default: a write never navigates. */
   reload?: boolean;
-  /** Milliseconds a `bind:` write waits for typing to stop; 0 writes at once. Direct writes never wait. */
+  /** Milliseconds a `bind:` text or number input waits for typing to stop; 0 writes at once. Other writes never wait. */
   debounce?: number;
 }
 
@@ -201,8 +201,8 @@ function createSearchParam<T>(
   }
 
   // bind: types a character per event; the URL and history follow once typing stops.
-  function bindWrite(next: T): void {
-    if (debounceMs <= 0 || isSSR) {
+  function bindWrite(next: T, typing: boolean): void {
+    if (!typing || debounceMs <= 0 || isSSR) {
       write(next);
       return;
     }
