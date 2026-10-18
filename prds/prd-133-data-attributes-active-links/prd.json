@@ -1,0 +1,4 @@
+[
+  {"category": "functional", "description": "data-* attributes are never reserved: typed string|number|boolean on every element, rendered as written in SSR, hydration and client, reactive; the old data-active class feature is removed from data-active", "steps": ["Step 1: Type, unit and e2e tests with the user's pattern; see them fail", "Step 2: Implement in h.ts, SSR, compiler templates and jsx-runtime", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "Internal links matching url.pathname get aria-current=\"page\" on the server and on navigation; activeClass adds/removes one class; user aria-current wins; routes.ariaCurrent false turns it off; website and docs migrated; dev hint for old data-active usage", "steps": ["Step 1: Tests; see them fail", "Step 2: Implement, migrate website and docs", "Step 3: Run every suite"], "passes": false}
+]
