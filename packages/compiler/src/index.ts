@@ -1478,7 +1478,9 @@ export function transform(
         // Append to existing import
         const lastSymbolIndex =
           (existingImportMatch.index ?? 0) + existingImportMatch[0].indexOf("}");
-        s.appendLeft(lastSymbolIndex, `, ${symbolsToInject.join(", ")}`);
+        // A multi-line list may already end in a comma; a second one is a syntax error.
+        const separator = existingImportMatch[1].trimEnd().endsWith(",") ? " " : ", ";
+        s.appendLeft(lastSymbolIndex, `${separator}${symbolsToInject.join(", ")}`);
       }
     } else {
       prependInLine(s, source, `import { ${symbolsToInject.join(", ")} } from "@fast/core";`);

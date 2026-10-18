@@ -222,6 +222,16 @@ describe("transform() - bind: on an imported root", () => {
     expect(code.match(/from "@fast\/core"/g)).toHaveLength(1);
   });
 
+  it("adds to a multi-line @fast/core import that ends in a trailing comma (PRD-125)", () => {
+    const code = transform(
+      "page.tsx",
+      `import {\n  state,\n  type LayoutProps,\n} from "@fast/core";\nimport { s } from "./s";\nfunction Foo() { return <input bind:value={s.x} />; }`,
+    ).code;
+    expect(code).not.toMatch(/,\s*,/);
+    expect(() => new Bun.Transpiler({ loader: "tsx" }).transformSync(code)).not.toThrow();
+    expect(code).toMatch(/import \{[^}]*_bindSource[^}]*\} from "@fast\/core"/);
+  });
+
   it("an expression that is not a member chain is still a compile error", () => {
     expect(() => compileImported(`<input bind:value={globalStore.search + "!"} />`)).toThrow(
       /routes\/page\.tsx:13:\d+.*bind:value/,
