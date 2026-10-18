@@ -18,9 +18,9 @@ same five files and four tags by hand.
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | Wanted | Yes, a manifest and icon set in new-app defaults (user, 2026-10-18) | Leave to the developer |
-| Where it is configured | An `app` block in `fast.config.ts`: `name`, `shortName`, `themeColor`, `backgroundColor`, `icons` (PM, 2026-10-18) | A hand-written `public/manifest.webmanifest` only |
-| Icon generation | None: the template ships ready-made icons and the config lists them; Fast checks each listed file exists. No image-processing dependency (PM, 2026-10-18) | Rasterize sizes from one SVG at build time (adds a native dependency) |
-| A hand-written manifest | `public/manifest.webmanifest` wins over the generated one, with one dev notice (PM, 2026-10-18) | Error |
+| Where it is configured | An `app` block in `fast.config.ts`: `name`, `shortName`, `themeColor`, `backgroundColor`, `icons` (PM, 2026-10-18; user approved 2026-10-18) | A hand-written `public/manifest.webmanifest` only |
+| Icon generation | None: the template ships ready-made icons and the config lists them; Fast checks each listed file exists. No image-processing dependency (PM, 2026-10-18; user approved 2026-10-18) | Rasterize sizes from one SVG at build time (adds a native dependency) |
+| A hand-written manifest | `public/manifest.webmanifest` wins over the generated one, with one dev notice (PM, 2026-10-18; user approved 2026-10-18) | Error |
 | Off switch | Opt-in: no `app` block means no manifest and no new tags. The scaffold writes the block; deleting it turns the feature off | None |
 
 ## The shape

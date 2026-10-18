@@ -19,11 +19,11 @@ being read in a component and shipped to the browser.
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | Wanted | Yes: `.env.example` and validation in new-app defaults (user, 2026-10-18) | Leave to the developer |
-| Where variables are declared | `env.ts` at the app root: `export const env = defineEnv({ server: {...}, client: {...} })` from `@fast/core/env`. App code imports `env` from it (PM, 2026-10-18) | A key in `fast.config.ts`; reading `process.env` directly |
-| Validators | Built-in `string()`, `number()`, `boolean()`, `url()`, `oneOf([...])`, each with `.optional()` and `.default(v)`; any Standard Schema validator (zod, valibot) is accepted too, matching PRD-71 (PM, 2026-10-18) | Zod only; strings only |
-| When it is checked | At `fast dev` and `fast start` startup, before any route loads. All problems are listed at once, then the process exits 1 (PM, 2026-10-18) | On first read |
-| Client variables | Only `client` keys reach the browser, inlined at build. Each must start with `PUBLIC_`. Importing a `server` key in code that ships to the browser fails the build, naming the file and key (PM, 2026-10-18) | Expose everything; a runtime check only |
-| `.env.example` | `fast env example` writes it from `env.ts`: each key, commented with its type and whether it is required, with no values. create-fast writes one (PM, 2026-10-18) | Hand-maintained |
+| Where variables are declared | `env.ts` at the app root: `export const env = defineEnv({ server: {...}, client: {...} })` from `@fast/core/env`. App code imports `env` from it (PM, 2026-10-18; user approved 2026-10-18) | A key in `fast.config.ts`; reading `process.env` directly |
+| Validators | Built-in `string()`, `number()`, `boolean()`, `url()`, `oneOf([...])`, each with `.optional()` and `.default(v)`; any Standard Schema validator (zod, valibot) is accepted too, matching PRD-71 (PM, 2026-10-18; user approved 2026-10-18) | Zod only; strings only |
+| When it is checked | At `fast dev` and `fast start` startup, before any route loads. All problems are listed at once, then the process exits 1 (PM, 2026-10-18; user approved 2026-10-18) | On first read |
+| Client variables | Only `client` keys reach the browser, inlined at build. Each must start with `PUBLIC_`. Importing a `server` key in code that ships to the browser fails the build, naming the file and key (PM, 2026-10-18; user approved 2026-10-18) | Expose everything; a runtime check only |
+| `.env.example` | `fast env example` writes it from `env.ts`: each key, commented with its type and whether it is required, with no values. create-fast writes one (PM, 2026-10-18; user approved 2026-10-18) | Hand-maintained |
 | Off switch | Opt-in: with no `env.ts`, nothing is checked or inlined, and `process.env` works as today | None |
 
 ## The shape

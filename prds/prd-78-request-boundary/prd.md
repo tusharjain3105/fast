@@ -27,7 +27,7 @@ PRD-70 defers the body cap and hidden errors to this PRD (PRD-70 Review log, 202
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | Wanted in new-app defaults | Yes (user, 2026-10-18: "Security headers and body-size cap") | Opt-in only |
-| Body cap default | 1 MiB for route handlers and RPC, over it is a 413 refused before buffering; configurable per app (PM, 2026-10-18) | 10 MiB; no default |
+| Body cap default | 1 MiB for route handlers and RPC, over it is a 413 refused before buffering; configurable per app (PM, 2026-10-18; user approved 2026-10-18) | 10 MiB; no default |
 | Production errors | The client gets a generic 500 body; the server log gets the full error. Development is unchanged and reaches the overlay (roadmap) | Send the message |
 | Cookie defaults | `HttpOnly` on and `Secure` in production, `SameSite=Lax`; a cookie that must be readable from JavaScript says `httpOnly: false` (roadmap) | Today's lax-only default |
 | CSRF | Form-encoded and `text/plain` POSTs need a token issued with the form, bound to the session, checked on submit (roadmap) | Origin check only |

@@ -18,10 +18,10 @@ shutdown itself is PRD-72's (PRD-70 roadmap); this PRD only reports it.
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | Wanted | Yes: Dockerfile, health route and CI in new-app defaults (user, 2026-10-18) | Leave to the developer |
-| Asked at creation | create-fast asks "Add deployment files (Dockerfile, CI)?", default yes, flags `--deploy` / `--no-deploy` (PM, 2026-10-18) | Always written |
-| Image | Multi-stage on the official `oven/bun` image: install with a frozen lockfile, `fast build`, then a slim runtime stage running `fast start` as a non-root user, with a `HEALTHCHECK` against the health route (PM, 2026-10-18) | Single stage; distroless (no shell for the health check) |
-| Health route | Built in but opt-in: `server.health: "/healthz"` serves `200 {"status":"ok"}`, and `503 {"status":"stopping"}` once shutdown begins. It runs before middleware and never touches the cache, auth or Studio. The scaffold sets it (PM, 2026-10-18) | Always on at a reserved path; a scaffolded route file |
-| CI provider | GitHub Actions: `bun install --frozen-lockfile`, `bun run lint`, `bunx tsc --noEmit`, `bun test` when tests exist, `fast build` (PM, 2026-10-18) | Several providers; none |
+| Asked at creation | create-fast asks "Add deployment files (Dockerfile, CI)?", default yes, flags `--deploy` / `--no-deploy` (PM, 2026-10-18; user approved 2026-10-18) | Always written |
+| Image | Multi-stage on the official `oven/bun` image: install with a frozen lockfile, `fast build`, then a slim runtime stage running `fast start` as a non-root user, with a `HEALTHCHECK` against the health route (PM, 2026-10-18; user approved 2026-10-18) | Single stage; distroless (no shell for the health check) |
+| Health route | Built in but opt-in: `server.health: "/healthz"` serves `200 {"status":"ok"}`, and `503 {"status":"stopping"}` once shutdown begins. It runs before middleware and never touches the cache, auth or Studio. The scaffold sets it (PM, 2026-10-18; user approved 2026-10-18) | Always on at a reserved path; a scaffolded route file |
+| CI provider | GitHub Actions: `bun install --frozen-lockfile`, `bun run lint`, `bunx tsc --noEmit`, `bun test` when tests exist, `fast build` (PM, 2026-10-18; user approved 2026-10-18) | Several providers; none |
 | Off switch | Opt-in: no `server.health` means no route. Answering no at creation writes none of the files. Every file is the app's own to delete or edit | None |
 
 ## The shape

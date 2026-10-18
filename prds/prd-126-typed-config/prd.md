@@ -31,11 +31,11 @@ default, and the resolved config can be printed.
 |---|---|---|
 | Where defaults live | Framework defaults, plus a scaffolded file that sets the keys most apps change (user, 2026-10-18: approach B) | Scaffold only; a separate package |
 | Config file shape | Like Next's typed config, extended, everything typed (user, 2026-10-18: "Something similar to next but enhanced with higher capabilities we discussed all typed"): `export default defineConfig({ ... })`, `defineConfig` and `FastConfig` from `@fast/core/config`. `defineConfig` is an identity function that exists for types | A bare object with a `satisfies FastConfig` annotation (still accepted, since the type is exported) |
-| Typing (PM, 2026-10-18) | One `FastConfig` interface covers every key the framework reads today, each with a doc comment that ends `Default: ...`, like `route-type.ts` | Types per package, merged by declaration |
-| Validation (PM, 2026-10-18) | One validator built from the same key list. An unknown key fails at load: `fast.config.ts: unknown key "publicdir". Did you mean "publicDir"?`. The existing per-key checks move behind it with their messages unchanged | Keep per-module checks, warn on unknown keys |
-| The scaffolded file (PM, 2026-10-18) | Sets `title`, `lang`, `titleTemplate` and the keys a new app is most likely to change, each with a one-line comment; every other key is discoverable through completion | Every key with its default value; no file |
-| `lang` and viewport (PM, 2026-10-18) | Always emitted. `lang` defaults to `"en"`, viewport to `width=device-width, initial-scale=1`; both set in config | Off unless configured |
-| Seeing the result (PM, 2026-10-18) | `fast config` prints the resolved config, marking each value as from the file or a default | None |
+| Typing (PM, 2026-10-18; user approved 2026-10-18) | One `FastConfig` interface covers every key the framework reads today, each with a doc comment that ends `Default: ...`, like `route-type.ts` | Types per package, merged by declaration |
+| Validation (PM, 2026-10-18; user approved 2026-10-18) | One validator built from the same key list. An unknown key fails at load: `fast.config.ts: unknown key "publicdir". Did you mean "publicDir"?`. The existing per-key checks move behind it with their messages unchanged | Keep per-module checks, warn on unknown keys |
+| The scaffolded file (PM, 2026-10-18; user approved 2026-10-18) | Sets `title`, `lang`, `titleTemplate` and the keys a new app is most likely to change, each with a one-line comment; every other key is discoverable through completion | Every key with its default value; no file |
+| `lang` and viewport (PM, 2026-10-18; user approved 2026-10-18) | Always emitted. `lang` defaults to `"en"`, viewport to `width=device-width, initial-scale=1`; both set in config | Off unless configured |
+| Seeing the result (PM, 2026-10-18; user approved 2026-10-18) | `fast config` prints the resolved config, marking each value as from the file or a default | None |
 | Off switch | Every key is optional and the file itself is optional. `lang: false` and `viewport: false` drop the attribute or tag for apps that write their own | None |
 
 ## The shape

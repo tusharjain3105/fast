@@ -29,11 +29,11 @@ creation if seo is required or not. If yes, let's include reasonable defaults."
 | Where SEO is configured | Framework support behind a `seo` block in `fast.config.ts`, which the scaffold writes (user, 2026-10-18: approach B) | Scaffold-only files; a separate `@fast/seo` package |
 | Ask at creation | create-fast asks one yes/no question, "Set up SEO?" (user, 2026-10-18) | Always on; never asked |
 | What the yes answer asks | Nothing more: it writes placeholder values (user, 2026-10-18: option C) | Ask for the site URL and description; ask for those plus social image and Twitter handle |
-| Placeholders are not forgotten | `fast build` warns, naming the key and file, while `server.origin` is `https://example.com` or `seo.description` starts with `TODO` (PM, 2026-10-18) | No check; refuse to build |
-| Site URL | `server.origin`, the existing key; no second URL setting (PM, 2026-10-18) | A new `seo.siteUrl` |
-| Per-page values | Pages export `description` and `image`, string or `(params, { data })`, resolved like PRD-125's `title`; layouts may export defaults (PM, 2026-10-18) | Config only; a `<Head>` component |
-| A hand-written public file | A `public/robots.txt` or `public/sitemap.xml` wins over the generated one, with one dev notice saying so (PM, 2026-10-18) | Generated always wins; error |
-| Sitemap contents | Every static page, plus each dynamic page's `params()` sets. A dynamic page with no `params()` is left out. `export const sitemap = false` leaves a page out (PM, 2026-10-18) | Every route; a hand-listed file |
+| Placeholders are not forgotten | `fast build` warns, naming the key and file, while `server.origin` is `https://example.com` or `seo.description` starts with `TODO` (PM, 2026-10-18; user approved 2026-10-18) | No check; refuse to build |
+| Site URL | `server.origin`, the existing key; no second URL setting (PM, 2026-10-18; user approved 2026-10-18) | A new `seo.siteUrl` |
+| Per-page values | Pages export `description` and `image`, string or `(params, { data })`, resolved like PRD-125's `title`; layouts may export defaults (PM, 2026-10-18; user approved 2026-10-18) | Config only; a `<Head>` component |
+| A hand-written public file | A `public/robots.txt` or `public/sitemap.xml` wins over the generated one, with one dev notice saying so (PM, 2026-10-18; user approved 2026-10-18) | Generated always wins; error |
+| Sitemap contents | Every static page, plus each dynamic page's `params()` sets. A dynamic page with no `params()` is left out. `export const sitemap = false` leaves a page out (PM, 2026-10-18; user approved 2026-10-18) | Every route; a hand-listed file |
 | Off switch | Opt-in: no `seo` block means no new tags or files, byte-for-byte today. Inside it, `sitemap: false` and `robots: false` turn each file off | None |
 
 ## The shape
