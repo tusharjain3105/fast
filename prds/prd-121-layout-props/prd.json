@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Export LayoutProps { children: Node } from @fast/core and use it in docs, starters and the scanner hint; PageProps is unchanged",
+    "steps": [
+      "Step 1: Write a type test using LayoutProps; see it fail",
+      "Step 2: Add and export LayoutProps; switch docs, starter and in-repo layouts and the scanner hint to it",
+      "Step 3: Run every suite"
+    ],
+    "passes": false
+  }
+]
