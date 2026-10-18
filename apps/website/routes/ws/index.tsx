@@ -15,6 +15,8 @@ export const socket = defineSocket({
   },
 });
 
+export const title = "WebSockets";
+
 export default function WsPage() {
   const messages = state<{ text: string; userId: string }[]>([]);
   const input = state("");

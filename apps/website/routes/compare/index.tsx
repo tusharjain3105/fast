@@ -146,6 +146,8 @@ const FEATURE_MATRIX = [
   { feature: "Runtime", react18: "Node.js / Edge", react19: "Node.js / Edge", fast: "Bun" },
 ];
 
+export const title = "Comparison";
+
 export default function ComparePage() {
   return (
     <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "4rem 1.5rem" }}>

@@ -93,7 +93,43 @@ Without any annotation, `.fast/routes.d.ts` still checks each route file against
 [routes] routes/blog.tsx exports renderMod, which Fast does not read. Did you mean renderMode?
 ```
 
-Exports starting with `_`, type-only exports and `query()` exports never warn. `routes: { warnUnknownExports: false }` in `fast.config.ts` turns the warning off.
+Exports starting with `_`, type-only exports and `query()` exports never warn. A page that exports `titleTemplate` warns too, since only a `_layout`'s is read:
+
+```
+[routes] routes/about.tsx exports titleTemplate, which only applies in a _layout. Move it to a _layout.tsx, or export title instead.
+```
+
+`routes: { warnUnknownExports: false }` in `fast.config.ts` turns both warnings off.
+
+### Page titles
+
+`title` is the document title wherever the page is shown: in the HTML of a direct load or a refresh, in a server navigation partial, and on every client navigation. Layouts and `fast.config.ts` shape it:
+
+```ts
+// fast.config.ts
+export default {
+  title: "Riffline",                // the fallback when nothing else sets one; never templated
+  titleTemplate: "%s | Riffline",   // the outermost wrapper; false turns every template off
+};
+```
+
+```tsx
+// routes/account/_layout.tsx
+export const titleTemplate = "%s - Account";   // wraps every page beneath it
+export const title = "Overview";               // default for pages that export none
+
+// routes/account/orders/[id].tsx
+export const title = (params: { id: string }, { data }: TitleContext<typeof loader>) =>
+  `Order ${data.order.number}`;
+```
+
+`/account/orders/42` is titled `Order 42 - Account | Riffline`; a page under that layout with no `title` of its own is `Overview - Account | Riffline`; a page outside it with none is `Riffline`. With no config, no layout export and no page `title`, every page says `Fast App`, as before.
+
+The precedence is the page `title`, the nearest layout `title`, the config `title`, then `"Fast App"`. Templates wrap inner layouts first, then the config one. The text is escaped where it is written, so a title from loader data cannot add markup. A `title` function that throws is logged and the next level down is used, so the request still succeeds.
+
+Hydration keeps the title the server wrote. Each client navigation resolves it again in the browser with the same resolver, from the page and layout modules it already has, so a page with no title gets the fallback rather than keeping the last page's.
+
+A `titleTemplate` must contain exactly one `%s`. A literal without one stops `fast dev` and `fast build`, naming the layout, and a computed one stops `fast start`. A computed one that `fast dev` only meets while rendering fails that request, naming the file.
 
 ## Why
 

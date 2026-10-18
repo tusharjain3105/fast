@@ -83,6 +83,8 @@ function Counter() {
 
 let mountCount = 0;
 
+export const title = "Counter example";
+
 export default function CounterExample() {
   mountCount++;
 

@@ -2,6 +2,10 @@
 // inside update; the layout shell itself never re-renders.
 import type { LayoutProps } from "@fast/core";
 
+// Wraps every page's title: "About" shows as "About | Fast App". create-fast puts
+// your app's name here.
+export const titleTemplate = "%s | Fast App";
+
 export default function RootLayout({ children }: LayoutProps) {
   return (
     <div

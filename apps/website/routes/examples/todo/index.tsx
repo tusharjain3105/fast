@@ -155,6 +155,8 @@ function TodoApp() {
   );
 }`;
 
+export const title = "Todo list example";
+
 export default function TodoExample() {
   const todos = store([
     { id: 1, text: "Learn Fast framework", done: true },

@@ -29,6 +29,16 @@ test.describe("Fast Blog - reading", () => {
     await expect(page.getByTestId("comment")).toContainText("love that it's just the platform");
   });
 
+  test("each page's title is wrapped by the layout template (PRD-125)", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveTitle("Articles | Blog");
+    await page.getByTestId("article-link").filter({ hasText: "Hello, Fast" }).click();
+    await expect(page.getByTestId("article-title")).toHaveText("Hello, Fast");
+    await expect(page).toHaveTitle("Hello, Fast | Blog");
+    await page.goto("/articles/hello-fast");
+    await expect(page).toHaveTitle("Hello, Fast | Blog");
+  });
+
   test("liking an article increments the counter", async ({ page }) => {
     await page.goto("/articles/hello-fast");
     const btn = page.getByTestId("like-btn");

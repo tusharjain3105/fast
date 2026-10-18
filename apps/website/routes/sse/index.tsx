@@ -6,6 +6,8 @@ interface Message {
   count: number;
 }
 
+export const title = "Server-sent events";
+
 export default function SSEPage() {
   const messages = store<{ messages: Message[] }>({ messages: [] });
   const status = state("Connecting...");

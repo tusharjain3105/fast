@@ -4,6 +4,8 @@ import { state } from "@fast/core";
 // `name` update. `bind:value={name}` binds the input both ways: typing writes the signal.
 // State created in here starts fresh on each visit; create it above the component to keep
 // its value when you navigate away and back.
+export const title = "Home";
+
 export default function Page() {
   const count = state(0);
   const name = state("World");

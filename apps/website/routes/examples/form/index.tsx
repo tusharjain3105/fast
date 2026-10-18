@@ -133,6 +133,8 @@ const loginForm = form({
 </button>`;
 
 // Manual form implementation using state() since form() may have SSR issues
+export const title = "Form example";
+
 export default function FormExample() {
   const email = state("");
   const password = state("");

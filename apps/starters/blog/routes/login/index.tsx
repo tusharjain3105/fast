@@ -3,6 +3,8 @@ import { state } from "@fast/core";
 import { Button } from "../_ui/button";
 import { Input } from "../_ui/input";
 
+export const title = "Sign in";
+
 export default function Login() {
   const email = state("");
   const password = state("");

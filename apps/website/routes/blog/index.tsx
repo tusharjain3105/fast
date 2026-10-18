@@ -9,6 +9,8 @@ import { CATEGORY_COLORS, CATEGORY_LABELS, formatDate, getAllPosts } from "./dat
 
 const ALL_CATEGORIES = ["all", "release", "deep-dive", "announcement", "tutorial"] as const;
 
+export const title = "Blog";
+
 export default function BlogPage() {
   const searchQuery = state("");
   const activeCategory = state<string>("all");

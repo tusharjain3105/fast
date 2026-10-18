@@ -354,6 +354,20 @@ RootLayout     → mounts once, never unmounts
 ```
 `<Outlet>` is a reactive compute() on `Fast.url` — only the changed level updates.
 
+### Page titles
+```ts
+// fast.config.ts
+export default { title: "Riffline", titleTemplate: "%s | Riffline" };
+
+// routes/account/_layout.tsx
+export const titleTemplate = "%s - Account";   // wraps the titles of pages beneath it
+export const title = "Overview";               // default for pages that export none
+
+// routes/account/orders/[id].tsx
+export const title = (params, { data }: TitleContext<typeof loader>) => `Order ${data.order.number}`;
+```
+One resolver, `resolveTitle()` in `@fast/core`, answers for the served HTML (dev, `fast start`, the static build), the server-navigation partial and client navigation. Precedence: page `title`, nearest layout `title`, config `title`, then "Fast App". Layout templates wrap inner to outer, then the config template; the config fallback is never templated, and `titleTemplate: false` turns templating off. Hydration keeps the title the server wrote; every client navigation sets it, so a tab never keeps the last page's title.
+
 ### Route guards
 ```ts
 guard: auth.required          // built-in

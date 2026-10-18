@@ -1,4 +1,12 @@
-import { compute, For, type LoaderArgs, type PageProps, Show, state } from "@fast/core";
+import {
+  compute,
+  For,
+  type LoaderArgs,
+  type PageProps,
+  Show,
+  state,
+  type TitleContext,
+} from "@fast/core";
 
 import { articleForRequest } from "../../../lib/articles.server";
 import { Button } from "../../_ui/button";
@@ -34,6 +42,9 @@ export async function loader({
   const found = await articleForRequest(params.slug, request);
   return { article: found.article as ArticleRow | null, comments: found.comments as CommentRow[] };
 }
+
+export const title = (_params: { slug: string }, { data }: TitleContext<typeof loader>): string =>
+  data.article?.title ?? "Article not found";
 
 export default function ArticlePage({ params, data }: PageProps<typeof loader>) {
   const slug = String(params.slug);

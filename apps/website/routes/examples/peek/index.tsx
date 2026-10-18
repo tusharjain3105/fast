@@ -17,6 +17,8 @@ const peeked = compute(() => count.value * multiplier.peek());
 // Use peek() when you need the current value
 // but don't want to create a reactive dependency.`;
 
+export const title = "peek() example";
+
 export default function PeekExample() {
   const count = state(0);
   const multiplier = state(2);

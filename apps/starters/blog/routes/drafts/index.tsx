@@ -9,6 +9,8 @@ export async function loader({ request }: LoaderArgs<"/drafts">): Promise<{ arti
   return { articles: (await draftsForRequest(request)) as Article[] };
 }
 
+export const title = "Drafts";
+
 export default function Drafts({ data }: PageProps<typeof loader>) {
   const drafts = state<Article[]>(data.articles);
 

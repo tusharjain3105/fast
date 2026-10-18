@@ -63,6 +63,8 @@ const EXAMPLES = [
   },
 ];
 
+export const title = "Examples";
+
 export default function ExamplesPage() {
   return (
     <div style={{ maxWidth: "72rem", margin: "0 auto", padding: "4rem 1.5rem" }}>

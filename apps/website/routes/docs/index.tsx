@@ -251,6 +251,8 @@ function PropTable({ rows }: { rows: Array<{ name: string; type: string; desc: s
 // Documentation page
 // ---------------------------------------------------------------------------
 
+export const title = "Documentation";
+
 export default function DocsPage() {
   const activeSection = state("overview");
   const sectionsOpen = state(false);

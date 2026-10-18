@@ -46,6 +46,8 @@ function IndependentSignals() {
   );
 }`;
 
+export const title = "Independent signals example";
+
 export default function IndependentSignalsExample() {
   const temperature = state(72);
   const unit = state("F");

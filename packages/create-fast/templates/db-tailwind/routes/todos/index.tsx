@@ -8,6 +8,8 @@ import { inputClass } from "../_ui/input";
 // Reads and writes the database through rpc(). On the server the calls run
 // directly; in the browser each one is a POST to /__fast/rpc. The `key` hands
 // the server's result to the browser so the page does not fetch it twice.
+export const title = "Todos";
+
 export default function TodosPage() {
   const todos = query(() => listTodos(), { key: "todos" });
   const draft = state("");

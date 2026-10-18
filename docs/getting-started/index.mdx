@@ -94,7 +94,7 @@ bun run dev -- --port 3999
 Three things to check, and all three answer 200:
 
 ```bash
-curl -s -H 'Sec-Fetch-Dest: document' localhost:3999/ | grep '<title>'   # <title>Fast App</title>
+curl -s -H 'Sec-Fetch-Dest: document' localhost:3999/ | grep '<title>'   # <title>Home | my-fast-app</title>
 curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/about            # 200
 curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/__studio         # 200
 ```

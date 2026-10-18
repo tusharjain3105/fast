@@ -40,6 +40,8 @@ const RANDOM_ID = Math.random().toString(36).slice(2, 10);
 const MOUNT_TIME = new Date().toLocaleTimeString();
 let renderCount = 0;
 
+export const title = "Fine-grained updates example";
+
 export default function FineGrainedExample() {
   renderCount++;
 

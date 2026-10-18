@@ -4,6 +4,9 @@ import { CATEGORY_COLORS, CATEGORY_LABELS, formatDate, getPostBySlug } from "../
 // Blog detail page — /blog/:slug
 // ---------------------------------------------------------------------------
 
+export const title = (params: { slug: string }): string =>
+  getPostBySlug(params.slug)?.title ?? "Post not found";
+
 export default function BlogPostPage({ slug }: { slug: string }) {
   const post = getPostBySlug(slug);
 

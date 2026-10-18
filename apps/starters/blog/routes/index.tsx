@@ -27,6 +27,8 @@ export function loadArticles(status: "published" | "draft"): Promise<{ articles:
 // hydration - without this the client For double-renders the list.
 export const articlesQuery = query(() => loadArticles("published"));
 
+export const title = "Articles";
+
 export default function Home() {
   const articles = compute<readonly Article[]>(() => articlesQuery.data.value?.articles ?? []);
 

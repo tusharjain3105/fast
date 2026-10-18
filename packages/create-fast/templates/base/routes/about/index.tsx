@@ -1,4 +1,6 @@
 // About page — a minimal second route, reached via SPA navigation from Home.
+export const title = "About";
+
 export default function About() {
   return (
     <main

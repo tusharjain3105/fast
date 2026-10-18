@@ -157,6 +157,16 @@ describe("create-fast — base project", () => {
     expect(pkg.scripts.build).toBe("fast build");
   });
 
+  it("titles the app by its name: a config fallback and a layout titleTemplate (PRD-125)", () => {
+    expect(readFileSync(join(appDir, "fast.config.ts"), "utf8")).toContain('title: "my-app",');
+    const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
+    expect(layout).toContain('export const titleTemplate = "%s | my-app";');
+    expect(layout).not.toContain("Fast App");
+    expect(readFileSync(join(appDir, "routes/about/index.tsx"), "utf8")).toContain(
+      'export const title = "About";',
+    );
+  });
+
   it("home page demonstrates state() and links to the second page", () => {
     const page = readFileSync(join(appDir, "routes/index.tsx"), "utf8");
     expect(page).toContain("state(");
@@ -404,6 +414,7 @@ describe("create-fast — fast dev serves the scaffold", () => {
       }
       expect(html).toContain("⚡ Fast");
       expect(html).toContain("Count:");
+      expect(html).toContain(`<title>Home | ${app.name}</title>`);
       // PRD-106: the template's public/ folder is served at the site root.
       const favicon = await fetch(`http://localhost:${port}/favicon.ico`);
       expect(favicon.status).toBe(200);
@@ -1130,6 +1141,8 @@ describe("create-fast - blank file lists are unchanged", () => {
     ".oxfmtrc.json",
     ".oxlintrc.json",
     "README.md",
+    // PRD-125: the app's name as its fallback title.
+    "fast.config.ts",
     "package.json",
     "public/favicon.ico",
     "public/robots.txt",

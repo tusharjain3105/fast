@@ -3,6 +3,8 @@ import { state } from "@fast/core";
 import { Button } from "../_ui/button";
 import { Input } from "../_ui/input";
 
+export const title = "New article";
+
 export default function NewArticle() {
   const title = state("");
   const body = state("");

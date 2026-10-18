@@ -10,6 +10,8 @@ export function POST(): Response {
   });
 }
 
+export const title = "Sign in";
+
 export default function Login() {
   return (
     <Card>

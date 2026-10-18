@@ -26,12 +26,14 @@ export default function RootLayout({ children }: LayoutProps) {
 | `<Outlet />` | Internal. The router's child slot, which Fast passes to each layout as `children`. Do not render it inside a `_layout.tsx` |
 | `<ProgressBar />` | A navigation progress indicator driven by `url.pending` |
 | `_renderOutletSSR` | Internal. The server-side counterpart, called by the render pipeline |
+| `export const titleTemplate` | Wraps the title of every page beneath the layout: `"%s | Admin"`. Exactly one `%s` |
+| `export const title` | The title of pages beneath the layout that export none, wrapped by its own template |
 
 Layouts nest by directory. `routes/_layout.tsx` wraps everything; `routes/admin/_layout.tsx` wraps `/admin/*` inside the root layout. A page under `routes/a/b/` renders inside every `_layout.tsx` from `routes/` down to `routes/a/b/`, outermost first, skipping directories that have none. This holds in `fast dev`, `fast start` and the static pre-render, for SSR, static, ISR and PPR pages alike. The page's directory decides, not its URL: a file with `export const path` keeps the layouts of the folder it sits in.
 
 On a client navigation, the layouts the old and new page share keep their DOM and state. Only the layouts below the first one that differs are rendered again, so going from `/admin/users` to `/admin/settings` keeps the admin sidebar mounted, and leaving `/admin` removes it. A nav partial (`navigation = "server"`) holds the page alone; the layouts around it stay on the client.
 
-A `_layout.tsx` must have a default export. One without stops `fast dev` and `fast build`, naming the file.
+A `_layout.tsx` must have a default export. One without stops `fast dev` and `fast build`, naming the file, and so does a `titleTemplate` literal without exactly one `%s`. Nested templates chain inner to outer: `/admin/users` under `"%s | Admin"` inside `"%s | Riffline"` is titled `Users | Admin | Riffline`. See [page titles](./export-based-routing.mdx#page-titles).
 
 ## Why
 

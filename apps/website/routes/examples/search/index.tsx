@@ -175,6 +175,8 @@ const MOCK_DATA = [
   },
 ];
 
+export const title = "Search example";
+
 export default function SearchExample() {
   const searchTerm = state("");
   const loading = state(false);

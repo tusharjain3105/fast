@@ -99,6 +99,8 @@ const SOURCE_PLAIN = `// Ternary — Conditional Rendering
       ? <ErrorMessage />
       : null}`;
 
+export const title = "Control flow example";
+
 export default function ControlFlowExample() {
   // Show demo
   const visible = state(true);
