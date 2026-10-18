@@ -326,9 +326,8 @@ export function compileIconImports(
     const statementText = source.slice(statement.start, statement.end);
     const shownStatement = statementText.replace(/;\s*$/, "");
     const where = `${filename}:${lineAndColumn(source, statement.start)}`;
-    const fail = (reason: string): never => {
-      throw new Error(`[Fast compiler] ${where}: ${shownStatement}: ${reason}`);
-    };
+    const failure = (reason: string): Error =>
+      new Error(`[Fast compiler] ${where}: ${shownStatement}: ${reason}`);
 
     const declarations: string[] = [];
     if (isSvgFile) {
@@ -337,42 +336,43 @@ export function compileIconImports(
       try {
         markup = readFileSync(file, "utf8");
       } catch {
-        fail(`cannot read ${file}`);
+        throw failure(`cannot read ${file}`);
       }
       let tree: SvgNode;
       try {
-        tree = svgFileTree(markup!, options);
+        tree = svgFileTree(markup, options);
       } catch (error) {
-        fail(`${file} is not an SVG file Fast can inline (${(error as Error).message})`);
+        throw failure(`${file} is not an SVG file Fast can inline (${(error as Error).message})`);
       }
       for (const spec of statement.specifiers) {
-        if (spec.type !== "ImportDefaultSpecifier") fail("import the SVG as its default export");
-        declarations.push(iconCall(spec.local.name, tree!));
+        if (spec.type !== "ImportDefaultSpecifier")
+          throw failure("import the SVG as its default export");
+        declarations.push(iconCall(spec.local.name, tree));
       }
     } else {
       const path = specifier.slice(ICON_PREFIX.length).split("/");
       const prefix = path[0] ?? "";
       const set = loadIconSet(prefix, fromDir);
       if (set === null) {
-        fail(`the icon set "${prefix}" is not installed. Run: ${installCommand(prefix)}`);
+        throw failure(`the icon set "${prefix}" is not installed. Run: ${installCommand(prefix)}`);
       }
-      const iconSet = set!;
+      const iconSet = set;
       const emit = (local: string, name: string): void => {
         const icon = resolveIcon(iconSet, name);
         if (icon === undefined) {
           const names = Object.keys(iconSet.icons).concat(Object.keys(iconSet.aliases));
-          fail(
+          throw failure(
             `the ${prefix} set has no icon "${name}" (from "${iconSet.source}").${suggestion(name, names)}`,
           );
         }
-        declarations.push(iconCall(local, iconTree(icon!, options)));
+        declarations.push(iconCall(local, iconTree(icon, options)));
       };
 
       if (path.length === 2) {
         for (const spec of statement.specifiers) {
           const imported = spec.imported?.name ?? spec.imported?.value;
           if (spec.type !== "ImportDefaultSpecifier" && imported !== "default") {
-            fail("an icon path has one export, its default: import Name from it");
+            throw failure("an icon path has one export, its default: import Name from it");
           }
           emit(spec.local.name, path[1] as string);
         }
@@ -381,20 +381,22 @@ export function compileIconImports(
         for (const spec of statement.specifiers) {
           if (spec.type !== "ImportSpecifier") {
             const example = names.keys().next().value ?? "Icon";
-            fail(`import named icons: import { ${example} } from "${ICON_PREFIX}${prefix}"`);
+            throw failure(
+              `import named icons: import { ${example} } from "${ICON_PREFIX}${prefix}"`,
+            );
           }
           if (spec.importKind === "type") continue;
           const imported = spec.imported?.name ?? spec.imported?.value ?? "";
           const name = names.get(imported);
           if (name === undefined) {
-            fail(
+            throw failure(
               `the ${prefix} set has no icon named ${imported} (from "${iconSet.source}").${suggestion(imported, names.keys())}`,
             );
           }
-          emit(spec.local.name, name!);
+          emit(spec.local.name, name);
         }
       } else {
-        fail(`expected "${ICON_PREFIX}<set>/<icon>" or "${ICON_PREFIX}<set>"`);
+        throw failure(`expected "${ICON_PREFIX}<set>/<icon>" or "${ICON_PREFIX}<set>"`);
       }
     }
 
