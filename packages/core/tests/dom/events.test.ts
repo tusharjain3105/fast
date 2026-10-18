@@ -40,7 +40,7 @@ function cleanup(container: HTMLElement): void {
 // ---------------------------------------------------------------------------
 // PRD Item 1: Root-level event delegation
 // ---------------------------------------------------------------------------
-describe("event delegation — single document listener dispatches to multiple elements", () => {
+describe("event delegation: single document listener dispatches to multiple elements", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -62,7 +62,7 @@ describe("event delegation — single document listener dispatches to multiple e
     cleanup(container);
   });
 
-  it("unregisterEvent removes handler — clicks no longer fire", () => {
+  it("unregisterEvent removes handler: clicks no longer fire", () => {
     let count = 0;
     const btn = document.createElement("button");
     registerEvent(btn, "click", () => count++);
@@ -98,7 +98,7 @@ describe("event delegation — single document listener dispatches to multiple e
 // ---------------------------------------------------------------------------
 // PRD Item 2: Event name normalization
 // ---------------------------------------------------------------------------
-describe("event name normalization — camelCase and native casing", () => {
+describe("event name normalization: camelCase and native casing", () => {
   it("normalizeEventName('onClick') → 'click'", () => {
     expect(normalizeEventName("onClick")).toBe("click");
   });
@@ -172,7 +172,7 @@ describe("event name normalization — camelCase and native casing", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 3: Lifecycle events (onMount, onUnmount)
 // ---------------------------------------------------------------------------
-describe("lifecycle events — onMount fires after DOM insertion", () => {
+describe("lifecycle events: onMount fires after DOM insertion", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -192,7 +192,7 @@ describe("lifecycle events — onMount fires after DOM insertion", () => {
     cleanup(container);
   });
 
-  it("onUnmount fires before the element is detached — element.isConnected is true", () => {
+  it("onUnmount fires before the element is detached: element.isConnected is true", () => {
     let wasConnectedDuringUnmount = false;
     const el = h("div", {
       onUnmount: () => {
@@ -209,7 +209,7 @@ describe("lifecycle events — onMount fires after DOM insertion", () => {
     cleanup(container);
   });
 
-  it("onMount fires in bottom-up order — children before parents", () => {
+  it("onMount fires in bottom-up order: children before parents", () => {
     const order: string[] = [];
 
     const child = h("span", {
@@ -230,7 +230,7 @@ describe("lifecycle events — onMount fires after DOM insertion", () => {
     cleanup(container);
   });
 
-  it("onUnmount fires in bottom-up order — children before parents", () => {
+  it("onUnmount fires in bottom-up order: children before parents", () => {
     const order: string[] = [];
 
     const child = h("span", {
@@ -264,7 +264,7 @@ describe("lifecycle events — onMount fires after DOM insertion", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 4: onRender / onBeforeRender — guarded DOM patch
 // ---------------------------------------------------------------------------
-describe("onRender / onBeforeRender — guarded DOM patch", () => {
+describe("onRender / onBeforeRender: guarded DOM patch", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -299,7 +299,7 @@ describe("onRender / onBeforeRender — guarded DOM patch", () => {
     expect(el.textContent).toBe("updated");
   });
 
-  it("onRender receives updated DOM state — textContent reflects new value", () => {
+  it("onRender receives updated DOM state: textContent reflects new value", () => {
     const el = document.createElement("div");
     el.textContent = "original";
 
@@ -316,7 +316,7 @@ describe("onRender / onBeforeRender — guarded DOM patch", () => {
     expect(capturedContent).toBe("updated");
   });
 
-  it("onBeforeRender + onRender work together — both fire in correct order", () => {
+  it("onBeforeRender + onRender work together: both fire in correct order", () => {
     const el = document.createElement("div");
     el.textContent = "start";
     const log: string[] = [];
@@ -389,11 +389,11 @@ describe("onRender / onBeforeRender — guarded DOM patch", () => {
 // ---------------------------------------------------------------------------
 // PRD-96 Task 1: handlers know their element
 // ---------------------------------------------------------------------------
-describe("registerEvent() — this, the element argument and currentTarget", () => {
+describe("registerEvent(): this, the element argument and currentTarget", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it("delegated handler — this and the last argument are the element", () => {
+  it("delegated handler: this and the last argument are the element", () => {
     const btn = document.createElement("button");
     const seen: { self?: unknown; el?: unknown; event?: unknown } = {};
     registerEvent(btn, "click", function (this: Element, event: Event, el: Element) {
@@ -409,7 +409,7 @@ describe("registerEvent() — this, the element argument and currentTarget", () 
     cleanup(container);
   });
 
-  it("delegated handler — event.currentTarget reads as the element during the call", () => {
+  it("delegated handler: event.currentTarget reads as the element during the call", () => {
     const outer = document.createElement("div");
     const inner = document.createElement("span");
     outer.appendChild(inner);
@@ -423,7 +423,7 @@ describe("registerEvent() — this, the element argument and currentTarget", () 
     cleanup(container);
   });
 
-  it("delegated handler — currentTarget is restored for later document listeners", () => {
+  it("delegated handler: currentTarget is restored for later document listeners", () => {
     const btn = document.createElement("button");
     registerEvent(btn, "click", () => {});
     let later: unknown = null;
@@ -438,7 +438,7 @@ describe("registerEvent() — this, the element argument and currentTarget", () 
     cleanup(container);
   });
 
-  it("non-bubbling direct handler — this and the last argument are the element", () => {
+  it("non-bubbling direct handler: this and the last argument are the element", () => {
     const input = document.createElement("input");
     const seen: { self?: unknown; el?: unknown; current?: unknown } = {};
     registerEvent(input, "focus", function (this: Element, event: Event, el: Element) {
@@ -454,7 +454,7 @@ describe("registerEvent() — this, the element argument and currentTarget", () 
     cleanup(container);
   });
 
-  it("h() onClick — this and the last argument are the element", () => {
+  it("h() onClick: this and the last argument are the element", () => {
     const seen: { self?: unknown; el?: unknown } = {};
     const btn = h("button", {
       onClick(this: Element, _event: Event, el: Element) {
@@ -473,7 +473,7 @@ describe("registerEvent() — this, the element argument and currentTarget", () 
 // ---------------------------------------------------------------------------
 // PRD-96 Task 2: delegated events bubble through every matching handler
 // ---------------------------------------------------------------------------
-describe("registerEvent() — delegated bubbling", () => {
+describe("registerEvent(): delegated bubbling", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -518,7 +518,7 @@ describe("registerEvent() — delegated bubbling", () => {
     cleanup(container);
   });
 
-  it("stopPropagation() — stops the outer handlers", () => {
+  it("stopPropagation(): stops the outer handlers", () => {
     const { outer, middle, inner } = nest();
     const log: string[] = [];
     registerEvent(outer, "click", () => log.push("outer"));
@@ -533,7 +533,7 @@ describe("registerEvent() — delegated bubbling", () => {
     cleanup(container);
   });
 
-  it("stopImmediatePropagation() — stops the outer handlers", () => {
+  it("stopImmediatePropagation(): stops the outer handlers", () => {
     const { outer, middle, inner } = nest();
     const log: string[] = [];
     registerEvent(outer, "click", () => log.push("outer"));
@@ -548,7 +548,7 @@ describe("registerEvent() — delegated bubbling", () => {
     cleanup(container);
   });
 
-  it("cancelBubble = true — stops the outer handlers", () => {
+  it("cancelBubble = true: stops the outer handlers", () => {
     const { outer, middle, inner } = nest();
     const log: string[] = [];
     registerEvent(outer, "click", () => log.push("outer"));
@@ -631,7 +631,7 @@ describe("registerEvent() — delegated bubbling", () => {
     cleanup(container);
   });
 
-  it("h() nested onClick — both fire", () => {
+  it("h() nested onClick: both fire", () => {
     const log: string[] = [];
     const btn = h("button", { onClick: () => log.push("button") });
     const card = h("div", { onClick: () => log.push("card") }, btn) as HTMLElement;

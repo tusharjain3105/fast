@@ -47,7 +47,7 @@ afterAll(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-describe("scanMiddleware() — discovery", () => {
+describe("scanMiddleware(): discovery", () => {
   it("finds one entry per _middleware file, with its prefix", async () => {
     const entries = await scanMiddleware(join(root, "ok"));
     expect(entries.map((e) => e.prefix).sort()).toEqual(["", "/admin"]);
@@ -68,7 +68,7 @@ describe("scanMiddleware() — discovery", () => {
   });
 });
 
-describe("scanMiddleware() — failing closed", () => {
+describe("scanMiddleware(): failing closed", () => {
   it("raises rather than skipping a module that throws at import", async () => {
     const attempt = scanMiddleware(join(root, "throws"));
     await expect(attempt).rejects.toBeInstanceOf(MiddlewareError);

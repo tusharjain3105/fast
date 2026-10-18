@@ -19,7 +19,7 @@ import { renderToString } from "../../src/ssr/render";
 // ---------------------------------------------------------------------------
 // Task 1: <Portal> — target resolution and basic rendering
 // ---------------------------------------------------------------------------
-describe("Portal — target resolution", () => {
+describe("Portal: target resolution", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
@@ -93,7 +93,7 @@ describe("Portal — target resolution", () => {
 // ---------------------------------------------------------------------------
 // Task 2: <PortalTarget> — named slot registry
 // ---------------------------------------------------------------------------
-describe("PortalTarget — named slots", () => {
+describe("PortalTarget: named slots", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -163,7 +163,7 @@ describe("PortalTarget — named slots", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Logical event bubbling
 // ---------------------------------------------------------------------------
-describe("Portal — logical event bubbling", () => {
+describe("Portal: logical event bubbling", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -227,7 +227,7 @@ describe("Portal — logical event bubbling", () => {
 // ---------------------------------------------------------------------------
 // Task 4: SSR handling
 // ---------------------------------------------------------------------------
-describe("Portal — SSR rendering", () => {
+describe("Portal: SSR rendering", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -304,7 +304,7 @@ describe("Portal — SSR rendering", () => {
 // ---------------------------------------------------------------------------
 // Task 5: Automatic cleanup on unmount
 // ---------------------------------------------------------------------------
-describe("Portal — cleanup on unmount", () => {
+describe("Portal: cleanup on unmount", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -350,7 +350,7 @@ describe("Portal — cleanup on unmount", () => {
     container.remove();
   });
 
-  it("event listeners are removed on unmount — no double-fire after cleanup", () => {
+  it("event listeners are removed on unmount: no double-fire after cleanup", () => {
     let clickCount = 0;
     const button = h("button", null, "click") as Node;
     const logicalParent = h(

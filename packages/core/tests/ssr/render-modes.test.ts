@@ -113,7 +113,7 @@ describe("ISR mode", () => {
     expect(renderCount).toBe(1);
   });
 
-  it("second request within revalidate window is a cache hit — no re-render", async () => {
+  it("second request within revalidate window is a cache hit: no re-render", async () => {
     let renderCount = 0;
     const render = async () => {
       renderCount++;
@@ -241,7 +241,7 @@ describe("Dynamic component", () => {
 // ---------------------------------------------------------------------------
 // PRD-101: Dynamic builds its children only for the per-request render
 // ---------------------------------------------------------------------------
-describe("Dynamic() — lazy children", () => {
+describe("Dynamic(): lazy children", () => {
   let bodyRuns = 0;
 
   function Reviews(): Node {
@@ -270,20 +270,20 @@ describe("Dynamic() — lazy children", () => {
   });
   afterEach(() => _setSSR(true));
 
-  it("PPR shell — the child's body never runs and the fallback thunk renders", async () => {
+  it("PPR shell: the child's body never runs and the fallback thunk renders", async () => {
     const shell = await renderPPRShell(page);
     expect(bodyRuns).toBe(0);
     expect(shell).toContain('<div data-dynamic-id="d0"><span>Spinner</span></div>');
     expect(shell).not.toContain("=>");
   });
 
-  it("PPR holes — the child's body runs", async () => {
+  it("PPR holes: the child's body runs", async () => {
     const holes = await renderPPRHoles(page);
     expect(bodyRuns).toBe(1);
     expect([...holes.values()][0]).toContain("Reviews");
   });
 
-  it("normal SSR — the child's body runs", async () => {
+  it("normal SSR: the child's body runs", async () => {
     const { renderToString } = await import("../../src/ssr/render");
     const html = await renderToString(page);
     expect(bodyRuns).toBe(1);
@@ -291,7 +291,7 @@ describe("Dynamic() — lazy children", () => {
     expect(html).not.toContain("Spinner");
   });
 
-  it("client render — the child's body runs", () => {
+  it("client render: the child's body runs", () => {
     const root = page() as HTMLElement;
     expect(bodyRuns).toBe(1);
     expect(root.textContent).toBe("Reviews");
@@ -407,7 +407,7 @@ describe("PPR mode", () => {
 // ---------------------------------------------------------------------------
 // Task 5: Auto-detection
 // ---------------------------------------------------------------------------
-describe("detectRenderMode — auto-detection", () => {
+describe("detectRenderMode: auto-detection", () => {
   it("detects 'static' for pages with no reactive deps", () => {
     const source = `function About() { return h('h1', null, 'About Us'); }`;
     expect(detectRenderMode(source)).toBe("static");

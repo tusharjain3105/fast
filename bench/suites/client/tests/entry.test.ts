@@ -10,7 +10,7 @@ const repoRoot = join(import.meta.dir, "..", "..", "..", "..");
 
 // js-framework-benchmark's own driver checks this in Chromium (`isKeyed`, the smoke
 // run). This is the quick version: the built bundle, in happy-dom, does each operation.
-describe("client — Fast keyed entry", () => {
+describe("client: Fast keyed entry", () => {
   let dir = "";
 
   function rows(): HTMLTableRowElement[] {

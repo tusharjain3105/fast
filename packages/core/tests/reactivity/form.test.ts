@@ -9,7 +9,7 @@ afterEach(() => _setSSR(true));
 // ---------------------------------------------------------------------------
 // Task 1: form() factory — field initialization and dirty tracking
 // ---------------------------------------------------------------------------
-describe("form() — factory and field initialization", () => {
+describe("form(): factory and field initialization", () => {
   it("initializes field.value from config", () => {
     const f = form({ fields: { name: { value: "alice" } } });
     expect(f.name.value).toBe("alice");
@@ -58,7 +58,7 @@ describe("form() — factory and field initialization", () => {
     expect(f.submitError).toBeNull();
   });
 
-  it("field.value is reactive — changing it is observable", () => {
+  it("field.value is reactive: changing it is observable", () => {
     const f = form({ fields: { count: { value: 0 } } });
     expect(f.count.value).toBe(0);
     f.count.value = 42;
@@ -91,7 +91,7 @@ describe("form() — factory and field initialization", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Validation — validateOn modes
 // ---------------------------------------------------------------------------
-describe("form() — validateOn: 'change'", () => {
+describe("form(): validateOn: 'change'", () => {
   it("validates on value change", () => {
     const f = form({
       fields: {
@@ -126,7 +126,7 @@ describe("form() — validateOn: 'change'", () => {
   });
 });
 
-describe("form() — validateOn: 'blur'", () => {
+describe("form(): validateOn: 'blur'", () => {
   it("validates on first touch (blur)", () => {
     const f = form({
       fields: {
@@ -183,7 +183,7 @@ describe("form() — validateOn: 'blur'", () => {
   });
 });
 
-describe("form() — validateOn: 'blur+change'", () => {
+describe("form(): validateOn: 'blur+change'", () => {
   it("validates on blur", () => {
     const f = form({
       fields: {
@@ -236,7 +236,7 @@ describe("form() — validateOn: 'blur+change'", () => {
   });
 });
 
-describe("form() — validateOn: 'submit'", () => {
+describe("form(): validateOn: 'submit'", () => {
   it("does NOT validate on value change", () => {
     const f = form({
       fields: {
@@ -269,7 +269,7 @@ describe("form() — validateOn: 'submit'", () => {
   });
 });
 
-describe("form() — global and field-level validateOn", () => {
+describe("form(): global and field-level validateOn", () => {
   it("global validateOn applies to all fields without field-level override", () => {
     const f = form({
       fields: {
@@ -328,7 +328,7 @@ describe("form() — global and field-level validateOn", () => {
   });
 });
 
-describe("form() — valid derived field", () => {
+describe("form(): valid derived field", () => {
   it("valid is false when any field has an error", () => {
     const f = form({
       fields: {
@@ -387,7 +387,7 @@ describe("form() — valid derived field", () => {
 // ---------------------------------------------------------------------------
 // Task 3: submit() — validation, submitting state, clean values, error handling
 // ---------------------------------------------------------------------------
-describe("form() — submit()", () => {
+describe("form(): submit()", () => {
   it("submit() validates all fields before calling onSubmit", async () => {
     let submitted = false;
     const f = form({
@@ -502,7 +502,7 @@ describe("form() — submit()", () => {
     expect(f.submitting).toBe(false);
   });
 
-  it("submit() while submitting is a no-op — prevents double submission", async () => {
+  it("submit() while submitting is a no-op: prevents double submission", async () => {
     let callCount = 0;
     let resolve!: () => void;
 
@@ -533,7 +533,7 @@ describe("form() — submit()", () => {
 // ---------------------------------------------------------------------------
 // Task 4: reset() — restore initial values, clear state
 // ---------------------------------------------------------------------------
-describe("form() — reset()", () => {
+describe("form(): reset()", () => {
   it("restores all field values to initial", () => {
     const f = form({ fields: { name: { value: "alice" } } });
     f.name.value = "bob";

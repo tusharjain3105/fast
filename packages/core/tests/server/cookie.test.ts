@@ -10,7 +10,7 @@ import {
 // ---------------------------------------------------------------------------
 // Task 1: parseCookieHeader — parse a Cookie header string
 // ---------------------------------------------------------------------------
-describe("parseCookieHeader — parsing", () => {
+describe("parseCookieHeader: parsing", () => {
   it("returns empty object for empty string", () => {
     expect(parseCookieHeader("")).toEqual({});
   });
@@ -41,7 +41,7 @@ describe("parseCookieHeader — parsing", () => {
 // ---------------------------------------------------------------------------
 // Task 1: createCookieAPI — in-memory CookieAPI for SSR
 // ---------------------------------------------------------------------------
-describe("createCookieAPI — get/set/delete", () => {
+describe("createCookieAPI: get/set/delete", () => {
   it("get returns undefined for a missing cookie", () => {
     const api = createCookieAPI();
     expect(api.get("theme")).toBeUndefined();
@@ -82,7 +82,7 @@ describe("createCookieAPI — get/set/delete", () => {
 // ---------------------------------------------------------------------------
 // Task 1: createCookieAPIFromHeader — construct from Cookie request header
 // ---------------------------------------------------------------------------
-describe("createCookieAPIFromHeader — round-trip", () => {
+describe("createCookieAPIFromHeader: round-trip", () => {
   it("parses cookies from header string and makes them readable", () => {
     const api = createCookieAPIFromHeader("session=xyz123; theme=dark");
     expect(api.get("session")).toBe("xyz123");
@@ -98,7 +98,7 @@ describe("createCookieAPIFromHeader — round-trip", () => {
 // ---------------------------------------------------------------------------
 // Task 1: createElysiaCookieAPI — wraps Elysia's native cookie jar
 // ---------------------------------------------------------------------------
-describe("createElysiaCookieAPI — Elysia jar wrapper", () => {
+describe("createElysiaCookieAPI: Elysia jar wrapper", () => {
   it("get reads .value from cookie jar entry", () => {
     const jar = { theme: { value: "dark", remove: () => {} } };
     const api = createElysiaCookieAPI(jar);

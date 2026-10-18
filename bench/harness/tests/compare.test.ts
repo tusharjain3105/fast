@@ -58,20 +58,20 @@ function run(
 // Task 1: regression detection
 // ---------------------------------------------------------------------------
 
-describe("compare — compareRuns", () => {
-  it("a slower median beyond the spread — regression", () => {
+describe("compare: compareRuns", () => {
+  it("a slower median beyond the spread: regression", () => {
     const [change] = compareRuns(run({ time: metric() }), run({ time: metric({ median: 12 }) }));
     expect(change?.status).toBe("regression");
     expect(change?.delta).toBe(2);
     expect(change?.threshold).toBe(1);
   });
 
-  it("a slower median within the spread — unchanged, that is noise", () => {
+  it("a slower median within the spread: unchanged, that is noise", () => {
     const [change] = compareRuns(run({ time: metric() }), run({ time: metric({ median: 10.8 }) }));
     expect(change?.status).toBe("unchanged");
   });
 
-  it("a faster median beyond the spread — improvement, not a regression", () => {
+  it("a faster median beyond the spread: improvement, not a regression", () => {
     const [change] = compareRuns(run({ time: metric() }), run({ time: metric({ median: 7 }) }));
     expect(change?.status).toBe("improvement");
   });
@@ -84,7 +84,7 @@ describe("compare — compareRuns", () => {
     expect(compareRuns(previous, rose)[0]?.status).toBe("improvement");
   });
 
-  it("threshold is the wider of the two runs' spreads — a noisy run cannot flag a regression", () => {
+  it("threshold is the wider of the two runs' spreads: a noisy run cannot flag a regression", () => {
     const [change] = compareRuns(
       run({ time: metric({ spread: 0.5 }) }),
       run({ time: metric({ median: 12, spread: 3 }) }),
@@ -102,7 +102,7 @@ describe("compare — compareRuns", () => {
     expect(change?.status).toBe("regression");
   });
 
-  it("beyond the spread but within the tolerance — drift, not unchanged", () => {
+  it("beyond the spread but within the tolerance: drift, not unchanged", () => {
     const previous = run({ time: metric({ median: 10, spread: 0.2, tolerance: 0.1 }) });
     const slower = run({ time: metric({ median: 10.9, spread: 0.2, tolerance: 0.1 }) });
     const faster = run({ time: metric({ median: 9.3, spread: 0.2, tolerance: 0.1 }) });
@@ -111,7 +111,7 @@ describe("compare — compareRuns", () => {
     expect(compareRuns(previous, slower)[0]?.spreadThreshold).toBeCloseTo(0.2);
   });
 
-  it("within the spread — unchanged, even with a tolerance", () => {
+  it("within the spread: unchanged, even with a tolerance", () => {
     const previous = run({ time: metric({ median: 10, spread: 0.5, tolerance: 0.1 }) });
     const current = run({ time: metric({ median: 10.4, spread: 0.5, tolerance: 0.1 }) });
     expect(compareRuns(previous, current)[0]?.status).toBe("unchanged");
@@ -133,13 +133,13 @@ describe("compare — compareRuns", () => {
     expect(change?.thresholdSource).toBe("spread");
   });
 
-  it("zero spread on both sides (bundle bytes) — any worse value is a regression", () => {
+  it("zero spread on both sides (bundle bytes): any worse value is a regression", () => {
     const previous = run({ bytes: metric({ unit: "B", median: 4096, spread: 0 }) });
     const current = run({ bytes: metric({ unit: "B", median: 4097, spread: 0 }) });
     expect(compareRuns(previous, current)[0]?.status).toBe("regression");
   });
 
-  it("matches by scenario, framework, runtime and metric — a new one is reported as new", () => {
+  it("matches by scenario, framework, runtime and metric: a new one is reported as new", () => {
     const previous = run({ time: metric() });
     const current = run({ time: metric(), memory: metric({ unit: "B" }) });
     const changes = compareRuns(previous, current);
@@ -179,7 +179,7 @@ function medianOf(
     ?.median;
 }
 
-describe("compare — findBaseline", () => {
+describe("compare: findBaseline", () => {
   let dir = "";
 
   beforeEach(() => {
@@ -190,11 +190,11 @@ describe("compare — findBaseline", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("no saved runs — null", () => {
+  it("no saved runs: null", () => {
     expect(findBaseline(dir, selfOnA)).toBeNull();
   });
 
-  it("missing directory — null", () => {
+  it("missing directory: null", () => {
     expect(findBaseline(join(dir, "absent"), selfOnA)).toBeNull();
   });
 
@@ -265,7 +265,7 @@ describe("compare — findBaseline", () => {
     ).toBe(4);
   });
 
-  it("an invalid saved file — warns naming the file and why, once per file", () => {
+  it("an invalid saved file: warns naming the file and why, once per file", () => {
     writeFileSync(join(dir, "broken.json"), "{ not json");
     writeFileSync(join(dir, "wrong-shape.json"), JSON.stringify({ suite: "self" }));
     saveResult(dir, run({ time: metric({ median: 4 }) }));
@@ -278,14 +278,14 @@ describe("compare — findBaseline", () => {
     );
   });
 
-  it("a valid file from another suite or machine — no warning", () => {
+  it("a valid file from another suite or machine: no warning", () => {
     saveResult(dir, run({ time: metric() }, { suite: "server" }));
     const warnings: string[] = [];
     findBaseline(dir, selfOnA, (line) => warnings.push(line));
     expect(warnings).toEqual([]);
   });
 
-  it("a run with overrides (a fixture core) — never a baseline", () => {
+  it("a run with overrides (a fixture core): never a baseline", () => {
     saveResult(
       dir,
       run({ time: metric({ median: 1 }) }, { startedAt: "2026-10-01T00:00:00.000Z" }),
@@ -316,7 +316,7 @@ describe("compare — findBaseline", () => {
     expect(medianOf(findBaseline(dir, { ...selfOnA, mode: "quick" }), "fast")).toBe(2);
   });
 
-  it("saveResult with an invalid result — throws naming the field, writes nothing", () => {
+  it("saveResult with an invalid result: throws naming the field, writes nothing", () => {
     const bad = run({ time: metric({ median: Number.NaN }) });
     expect(() => saveResult(dir, bad)).toThrow(/scenarios\[0\]\.metrics\.time\.median/);
     expect(readdirSync(dir)).toEqual([]);

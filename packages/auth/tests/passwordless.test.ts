@@ -32,7 +32,7 @@ async function status(app: Elysia, path: string, method = "GET", body?: unknown)
 // ---------------------------------------------------------------------------
 // Task 2: magic link + OTP provider factories
 // ---------------------------------------------------------------------------
-describe("magicLink() / otp() — factory shape", () => {
+describe("magicLink() / otp(): factory shape", () => {
   it("magicLink() returns a typed provider carrying the transport", () => {
     const send = async () => {};
     const p = magicLink({ sendMagicLink: send });
@@ -54,7 +54,7 @@ describe("magicLink() / otp() — factory shape", () => {
   });
 });
 
-describe("magicLink() / otp() — route registration", () => {
+describe("magicLink() / otp(): route registration", () => {
   it("registers the magic-link sign-in route (not 404)", async () => {
     const { app } = makeApp([magicLink({ sendMagicLink: async () => {} })]);
     const s = await status(app, "/auth/sign-in/magic-link", "POST", { email: "a@example.com" });
@@ -71,7 +71,7 @@ describe("magicLink() / otp() — route registration", () => {
   });
 });
 
-describe("magicLink() / otp() — transport invocation", () => {
+describe("magicLink() / otp(): transport invocation", () => {
   it("invokes the supplied magic-link transport with the email", async () => {
     let captured: { email: string; url: string } | null = null;
     const { app } = makeApp([
@@ -111,7 +111,7 @@ describe("magicLink() / otp() — transport invocation", () => {
 // ---------------------------------------------------------------------------
 // Task 2: production guard for missing transport
 // ---------------------------------------------------------------------------
-describe("passwordless — transport config validation", () => {
+describe("passwordless: transport config validation", () => {
   const prev = Bun.env.NODE_ENV;
   beforeEach(() => {
     Bun.env.NODE_ENV = prev;

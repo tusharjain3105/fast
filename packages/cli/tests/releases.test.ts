@@ -22,7 +22,7 @@ import {
 // ---------------------------------------------------------------------------
 // Versions
 // ---------------------------------------------------------------------------
-describe("releases — versions", () => {
+describe("releases: versions", () => {
   it("compares numerically, not as strings", () => {
     expect(compareVersions("0.10.0", "0.9.0")).toBeGreaterThan(0);
     expect(compareVersions("1.0.0", "1.0.0")).toBe(0);
@@ -136,7 +136,7 @@ describe("releases: nextChangelog()", () => {
 // ---------------------------------------------------------------------------
 // The notice
 // ---------------------------------------------------------------------------
-describe("releases — update notice", () => {
+describe("releases: update notice", () => {
   let home: string;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "fast-home-"));
@@ -187,7 +187,7 @@ describe("releases — update notice", () => {
 // ---------------------------------------------------------------------------
 // fast upgrade
 // ---------------------------------------------------------------------------
-describe("releases — upgradeManifest()", () => {
+describe("releases: upgradeManifest()", () => {
   const release = {
     version: "0.2.0",
     tarballs: {
@@ -228,7 +228,7 @@ describe("releases — upgradeManifest()", () => {
 // ---------------------------------------------------------------------------
 // The release itself, against a throwaway repo
 // ---------------------------------------------------------------------------
-describe("releases — runRelease()", () => {
+describe("releases: runRelease()", () => {
   let root: string;
   let repo: string;
   let home: string;
@@ -464,7 +464,7 @@ describe("releases — runRelease()", () => {
 // ---------------------------------------------------------------------------
 // The CLI surface
 // ---------------------------------------------------------------------------
-describe("fast CLI — version, notice and upgrade", () => {
+describe("fast CLI: version, notice and upgrade", () => {
   const CLI = join(import.meta.dir, "..", "src", "index.ts");
   const version = (
     JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as {

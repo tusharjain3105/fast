@@ -11,7 +11,7 @@ import { deriveSession } from "../src/derive-session";
 
 const SECRET = "a".repeat(32);
 
-describe("deriveSession() — Elysia context integration", () => {
+describe("deriveSession(): Elysia context integration", () => {
   it("attaches session.data to context after set()", async () => {
     const sessionInstance = createSession({ adapter: "cookie", secret: SECRET });
 

@@ -25,7 +25,7 @@ function trace(spans: TraceSpan[], durationMs = 10): Trace {
 // ---------------------------------------------------------------------------
 // Task 3: the waterfall puts every span on one axis, in tree order
 // ---------------------------------------------------------------------------
-describe("waterfall() — layout", () => {
+describe("waterfall(): layout", () => {
   it("orders each parent before its children, by start time", () => {
     const rows = waterfall(
       trace([
@@ -100,7 +100,7 @@ describe("waterfall() — layout", () => {
   });
 });
 
-describe("format — the numbers Studio prints", () => {
+describe("format: the numbers Studio prints", () => {
   it("formats durations, sizes and ages", () => {
     expect([ms(0.01), ms(0.43), ms(12.4), ms(240), ms(1530)]).toEqual([
       "<0.1ms",

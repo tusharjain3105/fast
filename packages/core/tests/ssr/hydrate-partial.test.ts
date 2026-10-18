@@ -46,7 +46,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("_hydrateInto — nav-fetch partial hydration", () => {
+describe("_hydrateInto: nav-fetch partial hydration", () => {
   it("wires events and reactive text on a scoped fragment, then swaps it in", async () => {
     const { html, state } = await renderPartial(Detail);
     expect(html).toContain("Count: 0");

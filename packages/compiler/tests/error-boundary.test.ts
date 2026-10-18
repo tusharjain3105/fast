@@ -5,7 +5,7 @@ import { transform } from "../src/index";
 // ---------------------------------------------------------------------------
 // PRD-95 Task 1: <ErrorBoundary> children and fallback become thunks
 // ---------------------------------------------------------------------------
-describe("transform() — <ErrorBoundary> thunking", () => {
+describe("transform(): <ErrorBoundary> thunking", () => {
   it("wraps children in a fragment thunk so they build inside the boundary", () => {
     const src = `function P() { return <ErrorBoundary fallback={<p>x</p>}><Risky /></ErrorBoundary>; }`;
     const { code } = transform("test.tsx", src);

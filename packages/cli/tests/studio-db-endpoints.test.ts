@@ -48,7 +48,7 @@ function fakeProvider(): { provider: StudioDbProvider; calls: string[] } {
 // ---------------------------------------------------------------------------
 // PRD-30 Task 2 + 3: DB endpoints
 // ---------------------------------------------------------------------------
-describe("Studio handler — database endpoints", () => {
+describe("Studio handler: database endpoints", () => {
   it("serves GET /api/db, /schema, /migrations as JSON", async () => {
     const { provider } = fakeProvider();
     const handler = createStudioHandler({ enabled: true, dbProvider: provider });

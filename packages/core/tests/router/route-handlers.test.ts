@@ -15,7 +15,7 @@ function write(relPath: string, content: string): void {
 // ---------------------------------------------------------------------------
 // Task 1: file-based route handler discovery + method-export extraction
 // ---------------------------------------------------------------------------
-describe("scanRouteHandlers() — file-based route handler discovery", () => {
+describe("scanRouteHandlers(): file-based route handler discovery", () => {
   beforeAll(() => {
     mkdirSync(DIR, { recursive: true });
     write("index.ts", "export const GET = async () => ({ root: true });");

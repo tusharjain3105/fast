@@ -22,7 +22,7 @@ function write(relPath: string, content: string): void {
 // oxlint-disable-next-line typescript/no-explicit-any -- test stub page component
 const page = () => null as any;
 
-describe("API routes — end-to-end (scan -> register -> serve)", () => {
+describe("API routes: end-to-end (scan -> register -> serve)", () => {
   beforeAll(() => {
     mkdirSync(DIR, { recursive: true });
     // Co-located with a /users page: GET returns a list, POST creates.

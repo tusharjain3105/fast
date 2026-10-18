@@ -132,7 +132,7 @@ async function startServer(command: "dev" | "start"): Promise<StartedServer> {
 const MODULE_SCRIPT = /<script type="module"/;
 
 function describeHydration(command: "dev" | "start"): void {
-  describe(`fast ${command} — cached pages hydrate`, () => {
+  describe(`fast ${command}: cached pages hydrate`, () => {
     let server: StartedServer;
 
     beforeAll(async () => {
@@ -150,7 +150,7 @@ function describeHydration(command: "dev" | "start"): void {
     });
 
     for (const path of ["/static", "/isr", "/ppr"]) {
-      it(`${path} — sends the script that hydrates the page`, async () => {
+      it(`${path}: sends the script that hydrates the page`, async () => {
         const html = await server.html(path);
         if (command === "dev") {
           expect(html).toContain("hydrateApp(Outlet)");
@@ -164,7 +164,7 @@ function describeHydration(command: "dev" | "start"): void {
 
     // PRD-111: an SSR page hydrates in start as in dev, on the plain-page fast path and off it.
     for (const path of ["/ssr", "/ssr-loader"]) {
-      it(`${path} — an SSR page is marked for hydration`, async () => {
+      it(`${path}: an SSR page is marked for hydration`, async () => {
         const html = await server.html(path);
         if (command === "dev") {
           expect(html).toContain("hydrateApp(Outlet)");
@@ -176,7 +176,7 @@ function describeHydration(command: "dev" | "start"): void {
     }
 
     for (const path of ["/quiet", "/quiet-ssr", "/quiet-ppr"]) {
-      it(`${path} — hydrate = false sends no module script`, async () => {
+      it(`${path}: hydrate = false sends no module script`, async () => {
         const html = await server.html(path);
         expect(html).not.toMatch(MODULE_SCRIPT);
         expect(html).not.toContain("importmap");
@@ -184,7 +184,7 @@ function describeHydration(command: "dev" | "start"): void {
       });
     }
 
-    it("/quiet-ppr — hydrate = false still patches the holes in", async () => {
+    it("/quiet-ppr: hydrate = false still patches the holes in", async () => {
       const html = await server.html("/quiet-ppr");
       expect(html).toContain("in the hole");
       expect(html).toContain('data-dynamic-id="d0"');

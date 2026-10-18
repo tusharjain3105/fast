@@ -14,7 +14,7 @@ function both(cache: Map<string, CachedPage>): PageCaches {
 // ---------------------------------------------------------------------------
 // Task 2: static caching
 // ---------------------------------------------------------------------------
-describe("renderForMode() — static", () => {
+describe("renderForMode(): static", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -77,7 +77,7 @@ describe("renderForMode() — static", () => {
 // ---------------------------------------------------------------------------
 // Task 3: PPR — shell + holes
 // ---------------------------------------------------------------------------
-describe("renderForMode() — ppr", () => {
+describe("renderForMode(): ppr", () => {
   beforeEach(() => {
     _setSSR(false);
     _resetDynamicIds();
@@ -152,7 +152,7 @@ describe("renderForMode() — ppr", () => {
     expect(shellPart).toContain("Static Title");
   });
 
-  it("fromCache is always false — holes are always fresh", async () => {
+  it("fromCache is always false: holes are always fresh", async () => {
     const cache = new Map<string, CachedPage>();
     const factory = () =>
       h(
@@ -247,7 +247,7 @@ describe("renderForMode() — ppr", () => {
   });
 
   // PRD-103: the hydrated page adopts a hole once the script says it is in.
-  it("patch script — patches the hole, marks it ready and tells the page", async () => {
+  it("patch script: patches the hole, marks it ready and tells the page", async () => {
     const factory = () =>
       h(
         "div",
@@ -286,14 +286,14 @@ describe("renderForMode() — ppr", () => {
 // ---------------------------------------------------------------------------
 // Task 4: ISR — stale-while-revalidate
 // ---------------------------------------------------------------------------
-describe("renderForMode() — isr", () => {
+describe("renderForMode(): isr", () => {
   beforeEach(() => {
     _clearISRCache();
     _setSSR(false);
   });
   afterEach(() => _setSSR(true));
 
-  it("first request is a cache miss — fromCache false", async () => {
+  it("first request is a cache miss: fromCache false", async () => {
     const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr-content") as Node;
 
@@ -306,7 +306,7 @@ describe("renderForMode() — isr", () => {
     expect(fromCache).toBe(false);
   });
 
-  it("second request within revalidate window is a cache hit — fromCache true", async () => {
+  it("second request within revalidate window is a cache hit: fromCache true", async () => {
     const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr-content") as Node;
 
@@ -339,7 +339,7 @@ describe("renderForMode() — isr", () => {
     expect(html1).toBe(html2);
   });
 
-  it("stale request — returns old content immediately and triggers background regen", async () => {
+  it("stale request: returns old content immediately and triggers background regen", async () => {
     const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => h("p", null, `render-${++counter}`) as Node;
@@ -364,7 +364,7 @@ describe("renderForMode() — isr", () => {
     expect(fromCache).toBe(true);
   });
 
-  it("does not store anything in the staticCache map — ISR has its own cache", async () => {
+  it("does not store anything in the staticCache map: ISR has its own cache", async () => {
     const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr") as Node;
 
@@ -378,11 +378,11 @@ describe("renderForMode() — isr", () => {
 // ---------------------------------------------------------------------------
 // Task 6: SSR — factory re-invoked every call
 // ---------------------------------------------------------------------------
-describe("renderForMode() — ssr", () => {
+describe("renderForMode(): ssr", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it("re-invokes the factory on every call — HTML differs", async () => {
+  it("re-invokes the factory on every call: HTML differs", async () => {
     const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => {
@@ -434,7 +434,7 @@ describe("renderForMode() — ssr", () => {
 // ---------------------------------------------------------------------------
 // PRD-125 task 3: the title is resolved with the render and cached with it
 // ---------------------------------------------------------------------------
-describe("renderForMode() — title", () => {
+describe("renderForMode(): title", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearISRCache();
@@ -442,7 +442,7 @@ describe("renderForMode() — title", () => {
   afterEach(() => _setSSR(true));
 
   for (const mode of ["static", "isr", "ppr", "ssr"] as const) {
-    it(`${mode} — resolves the title from the loader data and keeps it on a hit`, async () => {
+    it(`${mode}: resolves the title from the loader data and keeps it on a hit`, async () => {
       const cache = new Map<string, CachedPage>();
       let loads = 0;
       let titles = 0;
@@ -469,7 +469,7 @@ describe("renderForMode() — title", () => {
     });
   }
 
-  it("no title option — the result carries no title", async () => {
+  it("no title option: the result carries no title", async () => {
     const result = await renderForMode(() => h("p", null, "x") as Node, "ssr", {
       caches: both(new Map()),
       cacheKey: "/none",

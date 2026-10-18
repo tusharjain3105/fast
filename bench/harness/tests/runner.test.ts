@@ -11,7 +11,7 @@ import { validateResult } from "../src/schema";
 // Task 1: runner, warmup, CLI arguments and the bun run bench entry point
 // ---------------------------------------------------------------------------
 
-describe("runner — runScenario", () => {
+describe("runner: runScenario", () => {
   it("does the warmup runs before the measured runs and keeps only the measured samples", async () => {
     const calls: number[] = [];
     let call = 0;
@@ -50,7 +50,7 @@ describe("runner — runScenario", () => {
     expect(result.metrics.bytes?.tolerance).toBe(0);
   });
 
-  it("a run that omits a declared metric — throws naming it", async () => {
+  it("a run that omits a declared metric: throws naming it", async () => {
     await expect(
       runScenario({
         name: "partial",
@@ -75,7 +75,7 @@ describe("runner — runScenario", () => {
     expect(result.runtime).toEqual({ name: "bun", version: Bun.version });
   });
 
-  it("iterations: 0 — throws naming the scenario, instead of a bare 'no samples'", async () => {
+  it("iterations: 0: throws naming the scenario, instead of a bare 'no samples'", async () => {
     await expect(
       runScenario({
         name: "empty",
@@ -93,7 +93,7 @@ describe("runner — runScenario", () => {
 // Task 3: imported samples, and setup/teardown around a scenario
 // ---------------------------------------------------------------------------
 
-describe("runner — imported and hosted scenarios", () => {
+describe("runner: imported and hosted scenarios", () => {
   it("an imported scenario keeps its samples and records the warmup the outside tool did", async () => {
     const result = await runScenario({
       name: "jfb/01_run1k",
@@ -110,7 +110,7 @@ describe("runner — imported and hosted scenarios", () => {
     expect(result.metrics.total?.tolerance).toBe(0.2);
   });
 
-  it("an imported scenario missing a declared metric — throws naming it", async () => {
+  it("an imported scenario missing a declared metric: throws naming it", async () => {
     await expect(
       runScenario({
         name: "imported",
@@ -144,7 +144,7 @@ describe("runner — imported and hosted scenarios", () => {
     expect(events).toEqual(["setup", "run", "run", "run", "teardown"]);
   });
 
-  it("a run that throws — teardown still runs, so no server is left behind", async () => {
+  it("a run that throws: teardown still runs, so no server is left behind", async () => {
     let tornDown = false;
     await expect(
       runScenario({
@@ -165,7 +165,7 @@ describe("runner — imported and hosted scenarios", () => {
   });
 });
 
-describe("runner — captureCommit", () => {
+describe("runner: captureCommit", () => {
   let repo = "";
 
   beforeEach(() => {
@@ -187,7 +187,7 @@ describe("runner — captureCommit", () => {
     return proc.stdout.toString().trim();
   }
 
-  it("not a git checkout — null sha, not dirty", () => {
+  it("not a git checkout: null sha, not dirty", () => {
     expect(captureCommit(repo)).toEqual({ sha: null, dirty: false });
   });
 
@@ -202,7 +202,7 @@ describe("runner — captureCommit", () => {
     expect(captureCommit(repo)).toEqual({ sha, dirty: true });
   });
 
-  it("GIT_DIR from a surrounding hook — still reads the repository at cwd", () => {
+  it("GIT_DIR from a surrounding hook: still reads the repository at cwd", () => {
     git("init", "-q");
     writeFileSync(join(repo, "a.txt"), "one\n");
     git("add", "a.txt");
@@ -219,7 +219,7 @@ describe("runner — captureCommit", () => {
   });
 });
 
-describe("bench — kept out of the root workspaces", () => {
+describe("bench: kept out of the root workspaces", () => {
   it("no root workspace glob matches bench/, so its dependencies never reach bun.lock", () => {
     const repoRoot = join(import.meta.dir, "..", "..", "..");
     const root = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
@@ -235,8 +235,8 @@ describe("bench — kept out of the root workspaces", () => {
   });
 });
 
-describe("runner — parseBenchArgs", () => {
-  it("no arguments — every suite, no filters", () => {
+describe("runner: parseBenchArgs", () => {
+  it("no arguments: every suite, no filters", () => {
     expect(parseBenchArgs([])).toEqual({ suites: [], only: [], runtime: null });
   });
 
@@ -248,12 +248,12 @@ describe("runner — parseBenchArgs", () => {
     });
   });
 
-  it("an unknown runtime — throws", () => {
+  it("an unknown runtime: throws", () => {
     expect(() => parseBenchArgs(["--runtime", "deno"])).toThrow(/node or bun/);
   });
 });
 
-describe("runner — runBench", () => {
+describe("runner: runBench", () => {
   let dir = "";
   let lines: string[] = [];
   const log = (line: string): void => {
@@ -285,14 +285,14 @@ describe("runner — runBench", () => {
     };
   }
 
-  it("no suites registered — clear message, exit 0, nothing written", async () => {
+  it("no suites registered: clear message, exit 0, nothing written", async () => {
     const code = await runBench({ argv: [], suites: [], resultsDir: dir, log });
     expect(code).toBe(0);
     expect(lines.join("\n")).toMatch(/No benchmark suites are registered yet/);
     expect(readdirSync(dir)).toEqual([]);
   });
 
-  it("an unknown suite name with none registered — exits 1, not the empty-registry 0", async () => {
+  it("an unknown suite name with none registered: exits 1, not the empty-registry 0", async () => {
     const code = await runBench({ argv: ["bogus"], suites: [], resultsDir: dir, log });
     expect(code).toBe(1);
     expect(lines.join("\n")).toMatch(/Unknown suite\(s\): bogus\. Registered: none\./);
@@ -325,7 +325,7 @@ describe("runner — runBench", () => {
     expect(lines.join("\n")).toContain("REGRESSION");
   });
 
-  it("a filtered run does not become the baseline — the next full run still catches a Fast regression", async () => {
+  it("a filtered run does not become the baseline: the next full run still catches a Fast regression", async () => {
     const samples: Record<string, number> = { fast: 10, next: 10 };
     const suite: Suite = {
       name: "pair",
@@ -413,7 +413,7 @@ describe("runner — runBench", () => {
     };
   }
 
-  it("beyond the spread but within the tolerance — printed as drift, naming the tolerance", async () => {
+  it("beyond the spread but within the tolerance: printed as drift, naming the tolerance", async () => {
     let sample = 10;
     const suite = toleratedSuite(() => sample);
     await runBench({ argv: ["tolerated"], suites: [suite], resultsDir: dir, log });
@@ -450,7 +450,7 @@ describe("runner — runBench", () => {
     );
   });
 
-  it("a baseline from another environment — warns on every affected scenario, naming both", async () => {
+  it("a baseline from another environment: warns on every affected scenario, naming both", async () => {
     let version = "20.8.9";
     const suite: Suite = {
       name: "envs",
@@ -483,7 +483,7 @@ describe("runner — runBench", () => {
     }
   });
 
-  it("an unknown suite name — lists the registered ones and exits 1", async () => {
+  it("an unknown suite name: lists the registered ones and exits 1", async () => {
     const code = await runBench({
       argv: ["nope"],
       suites: [fixtureSuite(() => 1)],
@@ -559,7 +559,7 @@ describe("runner — runBench", () => {
     expect(frameworksOfLatest()).toEqual(["fast", "next"]);
   });
 
-  it("a run the load guard flagged — printed with the threshold, not saved, exit 1", async () => {
+  it("a run the load guard flagged: printed with the threshold, not saved, exit 1", async () => {
     const suite: Suite = {
       name: "noisy",
       scenarios: () => [
@@ -585,7 +585,7 @@ describe("runner — runBench", () => {
     expect(out).toMatch(/not saved: the machine was busy \(load guard threshold 5\.00\)/);
   });
 
-  it("a guarded run that stayed quiet — saved with its load records", async () => {
+  it("a guarded run that stayed quiet: saved with its load records", async () => {
     const suite: Suite = {
       name: "quiet",
       scenarios: () => [],
@@ -642,7 +642,7 @@ describe("runner — runBench", () => {
   });
 });
 
-describe("bun run bench — entry point", () => {
+describe("bun run bench: entry point", () => {
   const repoRoot = join(import.meta.dir, "..", "..", "..");
   const repoResults = join(repoRoot, "bench", "results");
   let dir = "";
@@ -661,7 +661,7 @@ describe("bun run bench — entry point", () => {
 
   // Never a real run from `bun test`: an unknown suite exits before any scenario,
   // and FAST_BENCH_RESULTS_DIR keeps even that away from bench/results/.
-  it("an unknown suite — lists the registered suites (self, client, server), exits 1, writes nothing", () => {
+  it("an unknown suite: lists the registered suites (self, client, server), exits 1, writes nothing", () => {
     const before = repoResultFiles();
     const proc = Bun.spawnSync(["bun", "run", "bench", "no-such-suite"], {
       cwd: repoRoot,

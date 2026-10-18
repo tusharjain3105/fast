@@ -47,7 +47,7 @@ function validResult(): BenchResult {
 // Task 1: result schema validation
 // ---------------------------------------------------------------------------
 
-describe("schema — validateResult", () => {
+describe("schema: validateResult", () => {
   it("accepts a complete result", () => {
     const outcome = validateResult(validResult());
     expect(outcome.errors).toEqual([]);
@@ -59,7 +59,7 @@ describe("schema — validateResult", () => {
     expect(outcome.ok).toBe(true);
   });
 
-  it("an optional load record — accepted when well formed, each bad field named", () => {
+  it("an optional load record: accepted when well formed, each bad field named", () => {
     const good = {
       ...validResult(),
       load: { threshold: 5, records: [{ label: "fast", before: 2, after: 3 }] },
@@ -72,19 +72,19 @@ describe("schema — validateResult", () => {
     expect(message).toContain("load.records[0].after");
   });
 
-  it("not an object — rejected", () => {
+  it("not an object: rejected", () => {
     expect(validateResult(null).ok).toBe(false);
     expect(validateResult("result").ok).toBe(false);
     expect(validateResult([]).ok).toBe(false);
   });
 
-  it("wrong schema version — rejected with the version in the message", () => {
+  it("wrong schema version: rejected with the version in the message", () => {
     const outcome = validateResult({ ...validResult(), schemaVersion: 99 });
     expect(outcome.ok).toBe(false);
     expect(outcome.errors.join("\n")).toContain("schemaVersion");
   });
 
-  it("missing machine fields — each one named", () => {
+  it("missing machine fields: each one named", () => {
     const result = validResult() as unknown as Record<string, unknown>;
     result.machine = { key: "abc123", cores: 12 };
     const outcome = validateResult(result);
@@ -95,7 +95,7 @@ describe("schema — validateResult", () => {
     expect(message).toContain("machine.os");
   });
 
-  it("missing framework or runtime version — rejected, results must record versions", () => {
+  it("missing framework or runtime version: rejected, results must record versions", () => {
     const result = validResult();
     const scenario = result.scenarios[0] as unknown as Record<string, unknown>;
     scenario.framework = { name: "fast" };
@@ -107,7 +107,7 @@ describe("schema — validateResult", () => {
     expect(message).toContain("scenarios[0].runtime.name");
   });
 
-  it("metric without a statistic — names the metric path", () => {
+  it("metric without a statistic: names the metric path", () => {
     const result = validResult();
     const metric = result.scenarios[0]?.metrics.time as unknown as Record<string, unknown>;
     delete metric.p95;
@@ -116,14 +116,14 @@ describe("schema — validateResult", () => {
     expect(outcome.errors.join("\n")).toContain("scenarios[0].metrics.time.p95");
   });
 
-  it("metric direction other than lower or higher — rejected", () => {
+  it("metric direction other than lower or higher: rejected", () => {
     const result = validResult();
     const metric = result.scenarios[0]?.metrics.time as unknown as Record<string, unknown>;
     metric.better = "faster";
     expect(validateResult(result).ok).toBe(false);
   });
 
-  it("non-integer or zero sample count — rejected", () => {
+  it("non-integer or zero sample count: rejected", () => {
     const result = validResult();
     const metric = result.scenarios[0]?.metrics.time as unknown as Record<string, unknown>;
     metric.samples = 0;
@@ -132,7 +132,7 @@ describe("schema — validateResult", () => {
     expect(validateResult(result).ok).toBe(false);
   });
 
-  it("startedAt that is not a date — rejected", () => {
+  it("startedAt that is not a date: rejected", () => {
     expect(validateResult({ ...validResult(), startedAt: "yesterday" }).ok).toBe(false);
   });
 
@@ -141,7 +141,7 @@ describe("schema — validateResult", () => {
     expect(outcome.ok).toBe(true);
   });
 
-  it("mode other than standard or quick — rejected", () => {
+  it("mode other than standard or quick: rejected", () => {
     const outcome = validateResult({ ...validResult(), mode: "fast" });
     expect(outcome.ok).toBe(false);
     expect(outcome.errors.join("\n")).toContain("mode");
@@ -159,7 +159,7 @@ describe("schema — validateResult", () => {
     expect(message).toContain("environment.happy-dom");
   });
 
-  it("a result without mode, overrides or environment — each one named", () => {
+  it("a result without mode, overrides or environment: each one named", () => {
     const result = validResult() as unknown as Record<string, unknown>;
     delete result.mode;
     delete result.overrides;
@@ -170,7 +170,7 @@ describe("schema — validateResult", () => {
     expect(message).toContain("environment");
   });
 
-  it("a negative or missing metric tolerance — rejected", () => {
+  it("a negative or missing metric tolerance: rejected", () => {
     const result = validResult();
     const metric = result.scenarios[0]?.metrics.time as unknown as Record<string, unknown>;
     metric.tolerance = -0.1;

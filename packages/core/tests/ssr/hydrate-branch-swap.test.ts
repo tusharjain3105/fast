@@ -105,7 +105,7 @@ afterEach(() => {
 // Task 1: the swapped branch renders its children
 // ---------------------------------------------------------------------------
 
-describe("hydrate() — a layout branch swapped in renders the page", () => {
+describe("hydrate(): a layout branch swapped in renders the page", () => {
   it("a <Show> false on the server shows the layout's {children} after hydration", async () => {
     registerRoutes([{ path: "/login", page: LoginPage, layouts: [ShowLayout] }]);
     await ssrThenHydrateOutlet([ShowLayout]);
@@ -178,7 +178,7 @@ describe("hydrate() — a layout branch swapped in renders the page", () => {
   });
 });
 
-describe("hydrate() — a loader page and an Outlet left out of the document", () => {
+describe("hydrate(): a loader page and an Outlet left out of the document", () => {
   afterEach(() => {
     _resetBootLoaderData();
   });
@@ -239,7 +239,7 @@ describe("hydrate() — a loader page and an Outlet left out of the document", (
   });
 });
 
-describe("hydrate() — a component's children inside a swapped branch", () => {
+describe("hydrate(): a component's children inside a swapped branch", () => {
   it("children passed to a component render fresh, with their events", async () => {
     function Card({ children }: { children?: Node }): Node {
       return h(
@@ -282,7 +282,7 @@ describe("hydrate() — a component's children inside a swapped branch", () => {
 // Task 2: the warning says where and why
 // ---------------------------------------------------------------------------
 
-describe("hydrate() — the mismatch warning", () => {
+describe("hydrate(): the mismatch warning", () => {
   afterEach(() => {
     _setServerWriteWarning(false);
     _resetServerWriteWarnings();

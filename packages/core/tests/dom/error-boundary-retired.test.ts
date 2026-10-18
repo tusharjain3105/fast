@@ -217,7 +217,7 @@ export function Page() {
 // ---------------------------------------------------------------------------
 // Task 2: retired content is disposed
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary() — retired content", () => {
+describe("ErrorBoundary(): retired content", () => {
   let page: Controls;
 
   beforeEach(async () => {
@@ -230,7 +230,7 @@ describe("ErrorBoundary() — retired content", () => {
     document.body.innerHTML = "";
   });
 
-  it("a hidden Show branch that throws later — swaps nothing and does not reach the write", () => {
+  it("a hidden Show branch that throws later: swaps nothing and does not reach the write", () => {
     page.set("showVisible", false);
     expect(testId("show-bomb")).toBeNull();
     expect(() => page.set("showBad", -1)).not.toThrow();
@@ -238,14 +238,14 @@ describe("ErrorBoundary() — retired content", () => {
     expect(testId("show-healthy")).not.toBeNull();
   });
 
-  it("a shown Show branch built after mount — is still caught", () => {
+  it("a shown Show branch built after mount: is still caught", () => {
     page.set("showVisible", false);
     page.set("showVisible", true);
     page.set("showBad", -1);
     expect(testId("show-fallback")?.textContent).toBe("showBad broke");
   });
 
-  it("a removed For row that throws later — swaps nothing, a live row still does", () => {
+  it("a removed For row that throws later: swaps nothing, a live row still does", () => {
     page.set("rows", [1, 3]);
     expect(testId("row-2")).toBeNull();
     expect(() => page.set("poison", 2)).not.toThrow();
@@ -256,21 +256,21 @@ describe("ErrorBoundary() — retired content", () => {
     expect(testId("for-fallback")?.textContent).toBe("row 3 broke");
   });
 
-  it("an inactive Switch case that throws later — swaps nothing", () => {
+  it("an inactive Switch case that throws later: swaps nothing", () => {
     page.set("switchCase", "b");
     expect(() => page.set("switchBad", -1)).not.toThrow();
     expect(testId("switch-fallback")).toBeNull();
     expect(testId("switch-b")).not.toBeNull();
   });
 
-  it("a hidden conditional branch that throws later — swaps nothing", () => {
+  it("a hidden conditional branch that throws later: swaps nothing", () => {
     page.set("condVisible", false);
     expect(() => page.set("condBad", -1)).not.toThrow();
     expect(testId("cond-fallback")).toBeNull();
     expect(testId("cond-healthy")).not.toBeNull();
   });
 
-  it("a fallback discarded by reset() that throws later — swaps neither boundary", () => {
+  it("a fallback discarded by reset() that throws later: swaps neither boundary", () => {
     page.set("resetBad", -1);
     expect(testId("reset-fallback")).not.toBeNull();
     page.set("resetBad", 1);
@@ -287,7 +287,7 @@ describe("ErrorBoundary() — retired content", () => {
 // ---------------------------------------------------------------------------
 // Task 2: the owner does not leak
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary() — owner scope", () => {
+describe("ErrorBoundary(): owner scope", () => {
   let page: Controls;
 
   beforeEach(async () => {
@@ -300,7 +300,7 @@ describe("ErrorBoundary() — owner scope", () => {
     document.body.innerHTML = "";
   });
 
-  it("a Show outside every boundary, built from a callback inside one — is not owned by it", () => {
+  it("a Show outside every boundary, built from a callback inside one: is not owned by it", () => {
     page.set("trigger", 1);
     expect(testId("outside-bomb")).not.toBeNull();
     expect(() => page.set("boom", -1)).toThrow("boom broke");
@@ -308,24 +308,24 @@ describe("ErrorBoundary() — owner scope", () => {
     expect(testId("leaker")).not.toBeNull();
   });
 
-  it("a compute created in boundary A and shown in B — is caught by A", () => {
+  it("a compute created in boundary A and shown in B: is caught by A", () => {
     expect(testId("consumer")?.textContent).toBe("shared ok");
     page.set("sharedBad", -1);
     expect(testId("producer-fallback")?.textContent).toBe("shared broke");
     expect(testId("consumer-fallback")).toBeNull();
   });
 
-  it("the same callback subscribed twice inside a boundary — runs once per write", () => {
+  it("the same callback subscribed twice inside a boundary: runs once per write", () => {
     page.set("twice", 1);
     expect(page.calls()).toBe(1);
   });
 
-  it("an onRender throw — is caught", () => {
+  it("an onRender throw: is caught", () => {
     page.set("renderBad", -1);
     expect(testId("render-fallback")?.textContent).toBe("onRender broke");
   });
 
-  it("a form validator throw — is caught", () => {
+  it("a form validator throw: is caught", () => {
     click("validated-set");
     expect(testId("validator-fallback")?.textContent).toBe("validator broke");
   });

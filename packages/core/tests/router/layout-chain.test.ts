@@ -29,7 +29,7 @@ afterEach(() => {
 // Task 1: the layout chain resolver
 // ---------------------------------------------------------------------------
 
-describe("layoutChain() — which layouts wrap a page", () => {
+describe("layoutChain(): which layouts wrap a page", () => {
   it("lists every _layout.tsx from the routes root to the page's directory, outermost first", () => {
     fixture({
       "_layout.tsx": LAYOUT,
@@ -44,12 +44,12 @@ describe("layoutChain() — which layouts wrap a page", () => {
     ]);
   });
 
-  it("missing levels — skips a directory without a layout", () => {
+  it("missing levels: skips a directory without a layout", () => {
     fixture({ "a/b/_layout.tsx": LAYOUT, "a/b/c/page.tsx": PAGE });
     expect(layoutChain(DIR, join(DIR, "a/b/c/page.tsx"))).toEqual([join(DIR, "a/b/_layout.tsx")]);
   });
 
-  it("no layouts — an empty chain", () => {
+  it("no layouts: an empty chain", () => {
     fixture({ "a/page.tsx": PAGE });
     expect(layoutChain(DIR, join(DIR, "a/page.tsx"))).toEqual([]);
   });
@@ -64,7 +64,7 @@ describe("layoutChain() — which layouts wrap a page", () => {
     expect(layoutChain(DIR, join(DIR, "ab/page.tsx"))).toEqual([]);
   });
 
-  it("dynamic segment directories — [id] and [...rest] layouts wrap their pages", () => {
+  it("dynamic segment directories: [id] and [...rest] layouts wrap their pages", () => {
     fixture({
       "users/[id]/_layout.tsx": LAYOUT,
       "users/[id]/posts/[...rest]/_layout.tsx": LAYOUT,
@@ -92,12 +92,12 @@ describe("layoutChain() — which layouts wrap a page", () => {
     ]);
   });
 
-  it("a page outside the routes directory — an empty chain", () => {
+  it("a page outside the routes directory: an empty chain", () => {
     expect(layoutChain("/app/routes", "/app/other/x.tsx", () => true)).toEqual([]);
   });
 });
 
-describe("createRouteIndex() — layout files", () => {
+describe("createRouteIndex(): layout files", () => {
   it("lists every _layout.tsx under the routes directory", () => {
     fixture({
       "_layout.tsx": LAYOUT,
@@ -114,7 +114,7 @@ describe("createRouteIndex() — layout files", () => {
     expect(index.entries().map((entry) => entry.path)).toEqual(["/a"]);
   });
 
-  it("a layout with no default export — the table fails naming the file", () => {
+  it("a layout with no default export: the table fails naming the file", () => {
     fixture({
       "a/_layout.tsx": `export function Layout({ children }) { return children; }`,
       "a/index.tsx": PAGE,

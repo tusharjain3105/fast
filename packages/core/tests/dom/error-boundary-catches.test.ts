@@ -146,7 +146,7 @@ export function Page() {
 // ---------------------------------------------------------------------------
 // Task 2: errors after mount, client render
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary() — errors after mount", () => {
+describe("ErrorBoundary(): errors after mount", () => {
   let page: Controls;
 
   beforeEach(async () => {
@@ -159,27 +159,27 @@ describe("ErrorBoundary() — errors after mount", () => {
     document.body.innerHTML = "";
   });
 
-  it("a compute throw after a state change — shows the fallback, the write does not throw", () => {
+  it("a compute throw after a state change: shows the fallback, the write does not throw", () => {
     expect(testId("age")?.textContent).toBe("age 40");
     expect(() => page.set("age", 12)).not.toThrow();
     expect(testId("age")).toBeNull();
     expect(testId("age-fallback")?.textContent).toBe("Caught: too young: 12");
   });
 
-  it("a fallback is swapped in once — a later throw from the gone subtree is swallowed", () => {
+  it("a fallback is swapped in once: a later throw from the gone subtree is swallowed", () => {
     page.set("age", 12);
     expect(() => page.set("age", 5)).not.toThrow();
     expect(document.querySelectorAll('[data-testid="age-fallback"]').length).toBe(1);
     expect(testId("age-fallback")?.textContent).toBe("Caught: too young: 12");
   });
 
-  it("an effect throw — shows the fallback", () => {
+  it("an effect throw: shows the fallback", () => {
     expect(() => page.set("effect", -1)).not.toThrow();
     expect(testId("effect")).toBeNull();
     expect(testId("effect-fallback")?.textContent).toBe("negative effect");
   });
 
-  it("nested boundaries — the innermost catches, the outer subtree stays", () => {
+  it("nested boundaries: the innermost catches, the outer subtree stays", () => {
     page.set("inner", -1);
     expect(testId("inner-fallback")?.textContent).toBe("inner: inner broke");
     expect(testId("outer")?.textContent).toBe("outer 1");
@@ -207,14 +207,14 @@ describe("ErrorBoundary() — errors after mount", () => {
     expect(testId("reset-fallback")?.textContent).toContain("under 18");
   });
 
-  it("reset() while the children still throw — shows the fallback again", () => {
+  it("reset() while the children still throw: shows the fallback again", () => {
     page.set("resettable", 3);
     click("reset");
     expect(testId("resettable")).toBeNull();
     expect(testId("reset-fallback")?.textContent).toContain("under 18");
   });
 
-  it("a fallback that throws — goes to the next outer boundary", () => {
+  it("a fallback that throws: goes to the next outer boundary", () => {
     expect(() => page.set("fbInner", -1)).not.toThrow();
     expect(testId("fb-outer-fallback")?.textContent).toBe(
       "outer got: fallback broke after fbInner broke",
@@ -222,7 +222,7 @@ describe("ErrorBoundary() — errors after mount", () => {
     expect(testId("fbInner")).toBeNull();
   });
 
-  it("a handler throw — is not caught, the subtree stays", () => {
+  it("a handler throw: is not caught, the subtree stays", () => {
     // Handler errors go to reportError, which is where the browser sends them too.
     const seen: unknown[] = [];
     const report = globalThis.reportError;
@@ -243,14 +243,14 @@ describe("ErrorBoundary() — errors after mount", () => {
 // ---------------------------------------------------------------------------
 // Task 2: errors with no boundary still reach the trigger
 // ---------------------------------------------------------------------------
-describe("compute() — with no boundary", () => {
+describe("compute(): with no boundary", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
     document.body.innerHTML = "";
   });
 
-  it("a throw outside any boundary — rethrows to the write", async () => {
+  it("a throw outside any boundary: rethrows to the write", async () => {
     const page = await compile<{ Page: () => Node; set: (n: number) => void }>(`
       import { compute, state } from "@fast/core";
       const v = state(1);
@@ -315,7 +315,7 @@ export function Page() {
 
 const flushMicrotasks = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe("ErrorBoundary() — errors after hydration", () => {
+describe("ErrorBoundary(): errors after hydration", () => {
   const warn = console.warn;
 
   beforeEach(() => {
@@ -340,7 +340,7 @@ describe("ErrorBoundary() — errors after hydration", () => {
     return page;
   }
 
-  it("a compute throw after hydration — swaps the server subtree for the fallback", async () => {
+  it("a compute throw after hydration: swaps the server subtree for the fallback", async () => {
     const page = await hydrated();
     expect(testId("h-age")?.textContent).toBe("age 40");
     expect(() => page.set(10)).not.toThrow();
@@ -348,7 +348,7 @@ describe("ErrorBoundary() — errors after hydration", () => {
     expect(testId("h-age-fallback")?.textContent).toBe("too young");
   });
 
-  it("a client-only throw whose fallback throws — goes to the next outer boundary", async () => {
+  it("a client-only throw whose fallback throws: goes to the next outer boundary", async () => {
     const page = await compile<{ Page: () => Node }>(hydrationSource);
     _setSSR(true);
     const html = await renderToString(page.Page);

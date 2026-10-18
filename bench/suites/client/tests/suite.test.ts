@@ -12,7 +12,7 @@ import { checkoutCommit, JFB_COMMIT, JFB_FRAMEWORKS, frameworksFor } from "../sr
 // Task 3: the client suite is registered, pinned, and runs what it is asked for
 // ---------------------------------------------------------------------------
 
-describe("client suite — registration and pins", () => {
+describe("client suite: registration and pins", () => {
   it("is registered with the harness, after self", () => {
     expect(suites.map((suite) => suite.name)).toEqual(["self", "client", "server"]);
   });
@@ -38,7 +38,7 @@ describe("client suite — registration and pins", () => {
   });
 });
 
-describe("client suite — the vendored checkout", () => {
+describe("client suite: the vendored checkout", () => {
   let repo = "";
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
@@ -58,7 +58,7 @@ describe("client suite — the vendored checkout", () => {
     rmSync(repo, { recursive: true, force: true });
   });
 
-  it("no checkout — null, so the suite clones it", () => {
+  it("no checkout: null, so the suite clones it", () => {
     expect(checkoutCommit(join(repo, "absent"))).toBeNull();
   });
 
@@ -79,7 +79,7 @@ describe("client suite — the vendored checkout", () => {
   });
 });
 
-describe("client suite — load guard", () => {
+describe("client suite: load guard", () => {
   it("runs the driver once per framework, each between two load readings", async () => {
     const lines: string[] = [];
     const guard = createLoadGuard({
@@ -101,7 +101,7 @@ describe("client suite — load guard", () => {
     ]);
   });
 
-  it("a busy machine during one framework — a violation naming it", async () => {
+  it("a busy machine during one framework: a violation naming it", async () => {
     let load = 2;
     const guard = createLoadGuard({
       log: () => {},

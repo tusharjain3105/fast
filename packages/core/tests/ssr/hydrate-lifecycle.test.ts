@@ -83,7 +83,7 @@ afterEach(() => {
 // Task 1: onMount fires after hydration
 // ---------------------------------------------------------------------------
 
-describe("hydrateApp() — onMount after hydration", () => {
+describe("hydrateApp(): onMount after hydration", () => {
   it("fires nested onMount once each, innermost first, after bindings are attached", async () => {
     document.body.innerHTML = `<div id="root">${await ssr(Nested)}</div>`;
 
@@ -124,7 +124,7 @@ describe("hydrateApp() — onMount after hydration", () => {
   });
 });
 
-describe("_hydrateInto() — onMount after a nav partial", () => {
+describe("_hydrateInto(): onMount after a nav partial", () => {
   it("fires after the partial is inserted into the document", async () => {
     const connected: boolean[] = [];
     function Partial(): Node {
@@ -155,7 +155,7 @@ describe("_hydrateInto() — onMount after a nav partial", () => {
   });
 });
 
-describe("onMount — no double firing", () => {
+describe("onMount: no double firing", () => {
   beforeEach(() => {
     globalThis.location.href = "http://localhost/";
     _routes.length = 0;
@@ -204,7 +204,7 @@ describe("onMount — no double firing", () => {
   });
 });
 
-describe("hydrateApp() — onMount on first load inside control flow and components", () => {
+describe("hydrateApp(): onMount on first load inside control flow and components", () => {
   it("fires for a For row, a Show branch and a component, once each", async () => {
     function Card(): Node {
       return h("article", { onMount: () => calls.push("component") }, "card") as Node;
@@ -241,7 +241,7 @@ describe("hydrateApp() — onMount on first load inside control flow and compone
   });
 });
 
-describe("Outlet — server-nav fetch failure fallback", () => {
+describe("Outlet: server-nav fetch failure fallback", () => {
   const originalFetch = globalThis.fetch;
   beforeEach(() => {
     globalThis.location.href = "http://localhost/";

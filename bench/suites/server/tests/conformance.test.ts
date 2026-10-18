@@ -27,7 +27,7 @@ import type { RunningServer, ServerTarget } from "../src/servers";
 // Task 3: every server returns identical bodies for the five routes
 // ---------------------------------------------------------------------------
 
-describe("server conformance — the seven routes", () => {
+describe("server conformance: the seven routes", () => {
   it("covers plaintext, JSON, params, a POST body, an SSR page and two static files", () => {
     expect(ROUTES.map((route) => route.name)).toEqual([
       "plaintext",
@@ -65,7 +65,7 @@ describe("server conformance — the seven routes", () => {
 // Batteries: the same routes with every common server feature on
 // ---------------------------------------------------------------------------
 
-describe("server conformance — the batteries profile", () => {
+describe("server conformance: the batteries profile", () => {
   it("loads the five routes plus /me, not the static files, and checks the error, auth, CORS and id answers", () => {
     expect(BATTERIES_ROUTES.map((route) => route.name)).toEqual([
       ...ROUTES.filter((route) => !route.name.startsWith("static-")).map((route) => route.name),
@@ -88,7 +88,7 @@ describe("server conformance — the batteries profile", () => {
     ]);
   });
 
-  it("verifySession() — accepts the signed cookie, refuses a forged, empty or unknown one", () => {
+  it("verifySession(): accepts the signed cookie, refuses a forged, empty or unknown one", () => {
     const value = SESSION_COOKIE.slice(SESSION_COOKIE.indexOf("=") + 1);
     expect(verifySession(value)).toEqual(ME_BODY);
     expect(verifySession(`${value.slice(0, -1)}x`)).toBeNull();
@@ -98,7 +98,7 @@ describe("server conformance — the batteries profile", () => {
     expect(verifySession(signSession("8"))).toBeNull();
   });
 
-  it("isEchoBody() — the one shape check every app runs", () => {
+  it("isEchoBody(): the one shape check every app runs", () => {
     expect(isEchoBody(ECHO_BODY)).toBe(true);
     expect(isEchoBody({ ...ECHO_BODY, tags: [1] })).toBe(false);
     expect(isEchoBody({ ...ECHO_BODY, id: "42" })).toBe(false);
@@ -106,7 +106,7 @@ describe("server conformance — the batteries profile", () => {
   });
 });
 
-describe("server conformance — every implementation", () => {
+describe("server conformance: every implementation", () => {
   const bodies = new Map<string, Record<string, string>>();
   const headerNames = new Map<string, Record<string, string[]>>();
   const problems = new Map<string, string[]>();
@@ -127,7 +127,7 @@ describe("server conformance — every implementation", () => {
   }, 300_000);
 
   for (const target of SERVER_TARGETS) {
-    it(`${target.id} — passes conformance`, () => {
+    it(`${target.id}: passes conformance`, () => {
       expect(problems.get(target.id)).toEqual([]);
     });
   }
@@ -181,7 +181,7 @@ describe("server conformance — every implementation", () => {
   });
 });
 
-describe("server conformance — a broken implementation", () => {
+describe("server conformance: a broken implementation", () => {
   const broken: ServerTarget = {
     id: "broken",
     framework: { name: "broken", version: "0.0.0" },

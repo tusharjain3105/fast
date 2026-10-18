@@ -14,7 +14,7 @@ function isComputed(value: unknown): boolean {
   return typeof value === "object" && value !== null && "peek" in value && "subscribe" in value;
 }
 
-describe("_readImported() — browser", () => {
+describe("_readImported(): browser", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -66,8 +66,8 @@ describe("_readImported() — browser", () => {
   });
 });
 
-describe("_readImported() — SSR", () => {
-  it("SSR mode — makes the same choice as the browser", () => {
+describe("_readImported(): SSR", () => {
+  it("SSR mode: makes the same choice as the browser", () => {
     _setSSR(true);
     const config = { items: [1] };
     const shared = store({ search: "a" });
@@ -82,7 +82,7 @@ describe("_readImported() — SSR", () => {
 // PRD-114: a bare imported signal tested for truthiness reads its value
 // ---------------------------------------------------------------------------
 
-describe("_unwrapImported() — browser", () => {
+describe("_unwrapImported(): browser", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 

@@ -57,7 +57,7 @@ function page(overrides: Partial<SpeedPage> = {}): SpeedPage {
 // ---------------------------------------------------------------------------
 // Task 4: percentiles
 // ---------------------------------------------------------------------------
-describe("percentile() — nearest rank", () => {
+describe("percentile(): nearest rank", () => {
   it("returns the value at the rank, and 0 for no samples", () => {
     expect(percentile([], 50)).toBe(0);
     expect(percentile([4], 75)).toBe(4);
@@ -69,7 +69,7 @@ describe("percentile() — nearest rank", () => {
 // ---------------------------------------------------------------------------
 // Task 4: suggestions are only ever honest
 // ---------------------------------------------------------------------------
-describe("suggestRenderMode() — conservative", () => {
+describe("suggestRenderMode(): conservative", () => {
   const strip = stripServerExports;
 
   it("suggests static for an ssr page that reads nothing per request", () => {
@@ -134,7 +134,7 @@ export default function Thread() { void api("/api/riffs/1"); return <p>thread</p
 // ---------------------------------------------------------------------------
 // Following a page's local imports
 // ---------------------------------------------------------------------------
-describe("localImportSources() — what a page pulls in", () => {
+describe("localImportSources(): what a page pulls in", () => {
   const files: Record<string, string> = {
     "/app/routes/riff/page.tsx": `import { api } from "../_ui/api";
 import type { RiffView } from "../_ui/types";
@@ -174,7 +174,7 @@ import { state } from "@fast/core";`,
 // ---------------------------------------------------------------------------
 // Task 4: the per-page report
 // ---------------------------------------------------------------------------
-describe("buildSpeedReport() — per page", () => {
+describe("buildSpeedReport(): per page", () => {
   it("aggregates server time without compile, from that page's traces only", () => {
     const traces = [
       pageTrace("/about", 30, [span("render", 25), span("compile", 20)]),

@@ -50,7 +50,7 @@ afterEach(() => {
   _routes.length = 0;
 });
 
-describe("hydrateApp(Outlet) — dev boot path", () => {
+describe("hydrateApp(Outlet): dev boot path", () => {
   it("wires page interactivity when hydrating via the router Outlet", async () => {
     registerRoutes([{ path: "/", page: CounterPage, layout: Layout }]);
 
@@ -84,7 +84,7 @@ function AboutPage(): Node {
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe("Outlet adoption — SPA navigation after hydration", () => {
+describe("Outlet adoption: SPA navigation after hydration", () => {
   it("adopts server anchors and swaps the page on navigate() without re-rendering the layout", async () => {
     registerRoutes([
       { path: "/", page: CounterPage, layout: Layout },

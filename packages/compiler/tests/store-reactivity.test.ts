@@ -7,7 +7,7 @@ import { transform } from "../src/index";
 // without appending .value (unlike state/compute identifiers).
 // ---------------------------------------------------------------------------
 
-describe("transform() — store property access auto-wrapping", () => {
+describe("transform(): store property access auto-wrapping", () => {
   it("{user.name} wraps in compute() without .value", () => {
     const src = `
       const user = store({ name: "Tushar" });
@@ -101,7 +101,7 @@ describe("transform() — store property access auto-wrapping", () => {
 // ---------------------------------------------------------------------------
 // Mixed state + store in same file
 // ---------------------------------------------------------------------------
-describe("transform() — mixed state and store identifiers", () => {
+describe("transform(): mixed state and store identifiers", () => {
   it("state gets .value, store does not", () => {
     const src = `
       const count = state(0);
@@ -131,7 +131,7 @@ describe("transform() — mixed state and store identifiers", () => {
 // ---------------------------------------------------------------------------
 // Store outside JSX — should NOT be affected
 // ---------------------------------------------------------------------------
-describe("transform() — store access outside JSX is untouched", () => {
+describe("transform(): store access outside JSX is untouched", () => {
   it("store property in variable assignment is not wrapped", () => {
     const src = `
       const user = store({ name: "Tushar" });

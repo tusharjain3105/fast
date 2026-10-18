@@ -40,7 +40,7 @@ async function notFound(app: Elysia, path: string, method = "GET"): Promise<bool
 // ---------------------------------------------------------------------------
 // Task 5: integration — all features configured together
 // ---------------------------------------------------------------------------
-describe("auth integration — combined provider config", () => {
+describe("auth integration: combined provider config", () => {
   let app: Elysia;
   // oxlint-disable-next-line typescript/no-explicit-any -- auth instance type is broad here
   let auth: any;

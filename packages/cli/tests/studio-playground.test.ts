@@ -32,7 +32,7 @@ const RPCS = [
 // ---------------------------------------------------------------------------
 // Task 5: the endpoint list is built from the app, never declared
 // ---------------------------------------------------------------------------
-describe("buildCatalog() — endpoints from routes and the rpc registry", () => {
+describe("buildCatalog(): endpoints from routes and the rpc registry", () => {
   const catalog = buildCatalog(ROUTES, RPCS, "/app");
 
   it("groups server functions by module, sorted by name", () => {
@@ -105,7 +105,7 @@ describe("buildCatalog() — endpoints from routes and the rpc registry", () => 
 // ---------------------------------------------------------------------------
 // Task 5: a Playground call uses the real endpoint and the real codec
 // ---------------------------------------------------------------------------
-describe("callRpc() — through the app's rpc endpoint", () => {
+describe("callRpc(): through the app's rpc endpoint", () => {
   it("encodes the arguments, forwards the caller's cookies, and decodes the value", async () => {
     const seen: { url: string; body: unknown; cookie: string | null }[] = [];
     const fakeFetch = async (url: string, init: RequestInit): Promise<Response> => {
@@ -145,7 +145,7 @@ describe("callRpc() — through the app's rpc endpoint", () => {
 // ---------------------------------------------------------------------------
 // PRD-82 Task 1: every Playground request goes through Studio, with a profile's cookies
 // ---------------------------------------------------------------------------
-describe("sendRequest() — forwarded to the app", () => {
+describe("sendRequest(): forwarded to the app", () => {
   type Seen = { url: string; method: string; headers: Headers; body: string | null };
 
   function recorder(response: Response): {
@@ -224,7 +224,7 @@ describe("sendRequest() — forwarded to the app", () => {
   });
 });
 
-describe("resolveCookie() — which cookies a profile sends", () => {
+describe("resolveCookie(): which cookies a profile sends", () => {
   it("uses the tab's own cookies, none, or the profile's", () => {
     expect(resolveCookie({ mode: "tab" }, "fast.session=s")).toBe("fast.session=s");
     expect(resolveCookie({ mode: "tab" }, null)).toBeNull();

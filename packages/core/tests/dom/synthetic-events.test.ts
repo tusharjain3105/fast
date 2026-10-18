@@ -37,7 +37,7 @@ function cleanup(container: HTMLElement): void {
 // ---------------------------------------------------------------------------
 // PRD Item 1: onValueChange
 // ---------------------------------------------------------------------------
-describe("onValueChange — value diff event", () => {
+describe("onValueChange: value diff event", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -111,7 +111,7 @@ describe("onValueChange — value diff event", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 2: onDebouncedChange
 // ---------------------------------------------------------------------------
-describe("onDebouncedChange — debounced input", () => {
+describe("onDebouncedChange: debounced input", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -161,7 +161,7 @@ describe("onDebouncedChange — debounced input", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 3: onClickOutside
 // ---------------------------------------------------------------------------
-describe("onClickOutside — click outside detection", () => {
+describe("onClickOutside: click outside detection", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -245,7 +245,7 @@ describe("onClickOutside — click outside detection", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 4: onVisible / onHidden / onResize (observer-backed)
 // ---------------------------------------------------------------------------
-describe("observer-backed events — onVisible / onHidden / onResize", () => {
+describe("observer-backed events: onVisible / onHidden / onResize", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -368,7 +368,7 @@ describe("observer-backed events — onVisible / onHidden / onResize", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 5: onFocusWithin / onBlurWithin
 // ---------------------------------------------------------------------------
-describe("onFocusWithin / onBlurWithin — subtree focus tracking", () => {
+describe("onFocusWithin / onBlurWithin: subtree focus tracking", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -464,7 +464,7 @@ describe("onFocusWithin / onBlurWithin — subtree focus tracking", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 6: onDebouncedClick
 // ---------------------------------------------------------------------------
-describe("onDebouncedClick — debounced click", () => {
+describe("onDebouncedClick: debounced click", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -572,11 +572,11 @@ function recorder<A>(seen: Seen): (this: Element, arg: A, el: Element) => void {
   };
 }
 
-describe("synthetic events — this and the element argument", () => {
+describe("synthetic events: this and the element argument", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it("onValueChange — (value, el) with this as the element", () => {
+  it("onValueChange: (value, el) with this as the element", () => {
     const seen: Seen = { calls: 0 };
     const input = document.createElement("input");
     registerValueChange(input, recorder<string>(seen));
@@ -587,7 +587,7 @@ describe("synthetic events — this and the element argument", () => {
     cleanup(container);
   });
 
-  it("onDebouncedChange — (value, el) with this as the element", async () => {
+  it("onDebouncedChange: (value, el) with this as the element", async () => {
     const seen: Seen = { calls: 0 };
     const input = document.createElement("input");
     registerDebouncedChange(input, recorder<string>(seen), 10);
@@ -599,7 +599,7 @@ describe("synthetic events — this and the element argument", () => {
     cleanup(container);
   });
 
-  it("onDebouncedClick — (event, el) with this as the element, function and tuple forms", async () => {
+  it("onDebouncedClick: (event, el) with this as the element, function and tuple forms", async () => {
     const seen: Seen = { calls: 0 };
     const tupleSeen: Seen = { calls: 0 };
     const btn = document.createElement("button");
@@ -619,7 +619,7 @@ describe("synthetic events — this and the element argument", () => {
     cleanup(container);
   });
 
-  it("onClickOutside — (event, el) with this as the element, not the clicked one", () => {
+  it("onClickOutside: (event, el) with this as the element, not the clicked one", () => {
     const seen: Seen = { calls: 0 };
     const menu = document.createElement("div");
     const outside = document.createElement("div");
@@ -634,7 +634,7 @@ describe("synthetic events — this and the element argument", () => {
     cleanup(container);
   });
 
-  it("onFocusWithin / onBlurWithin — (event, el) with this as the element", () => {
+  it("onFocusWithin / onBlurWithin: (event, el) with this as the element", () => {
     const focusSeen: Seen = { calls: 0 };
     const blurSeen: Seen = { calls: 0 };
     const form = document.createElement("form");
@@ -653,7 +653,7 @@ describe("synthetic events — this and the element argument", () => {
     cleanup(container);
   });
 
-  it("onVisible / onHidden / onResize — (entry, el) with this as the element", () => {
+  it("onVisible / onHidden / onResize: (entry, el) with this as the element", () => {
     const ioCallbacks: Array<(entries: IntersectionObserverEntry[]) => void> = [];
     const roCallbacks: Array<(entries: ResizeObserverEntry[]) => void> = [];
     _resetObserverPoolForTesting();

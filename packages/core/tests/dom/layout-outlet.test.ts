@@ -79,7 +79,7 @@ function UserPage({ id }: { id?: string }): Node {
 // ---------------------------------------------------------------------------
 // PRD Item 1: Outlet — basic rendering
 // ---------------------------------------------------------------------------
-describe("Outlet — basic rendering", () => {
+describe("Outlet: basic rendering", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -127,7 +127,7 @@ describe("Outlet — basic rendering", () => {
     cleanup(container);
   });
 
-  it("Outlet inserts no wrapper element — content adjacent to anchors", () => {
+  it("Outlet inserts no wrapper element: content adjacent to anchors", () => {
     registerRoutes([{ path: "/about", page: AboutPage }]);
     navigate("http://localhost/about");
 
@@ -168,7 +168,7 @@ describe("Outlet — basic rendering", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 2: Layout persistence
 // ---------------------------------------------------------------------------
-describe("Outlet — layout persistence", () => {
+describe("Outlet: layout persistence", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -291,7 +291,7 @@ describe("Outlet — layout persistence", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 3: Navigation scenarios
 // ---------------------------------------------------------------------------
-describe("Outlet — navigation scenarios", () => {
+describe("Outlet: navigation scenarios", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -354,7 +354,7 @@ describe("Outlet — navigation scenarios", () => {
     cleanup(container);
   });
 
-  it("scenario 2: same-layout page change — swaps page, keeps layout", async () => {
+  it("scenario 2: same-layout page change: swaps page, keeps layout", async () => {
     let layoutRenderCount = 0;
 
     function CountedLayout({ children }: { children?: Node }): Node {
@@ -388,7 +388,7 @@ describe("Outlet — navigation scenarios", () => {
     cleanup(container);
   });
 
-  it("scenario 3: different layout — unmounts old layout subtree, mounts new", async () => {
+  it("scenario 3: different layout: unmounts old layout subtree, mounts new", async () => {
     function LayoutA({ children }: { children?: Node }): Node {
       const el = document.createElement("div");
       el.className = "layout-a";
@@ -429,7 +429,7 @@ describe("Outlet — navigation scenarios", () => {
 // ---------------------------------------------------------------------------
 // PRD-110 Task 2: nested layout chains across client navigation
 // ---------------------------------------------------------------------------
-describe("Outlet — nested layout chains", () => {
+describe("Outlet: nested layout chains", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -516,7 +516,7 @@ describe("Outlet — nested layout chains", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 4: <a> tag interception
 // ---------------------------------------------------------------------------
-describe("h() — <a> tag interception", () => {
+describe("h(): <a> tag interception", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -610,7 +610,7 @@ describe("h() — <a> tag interception", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 5: ProgressBar
 // ---------------------------------------------------------------------------
-describe("ProgressBar — pending state indicator", () => {
+describe("ProgressBar: pending state indicator", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();

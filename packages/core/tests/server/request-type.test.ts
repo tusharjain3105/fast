@@ -9,7 +9,7 @@ function req(headers: Record<string, string>): Request {
 // ---------------------------------------------------------------------------
 // Task 3: getRequestType() — html | nav | api detection
 // ---------------------------------------------------------------------------
-describe("getRequestType() — request type detection", () => {
+describe("getRequestType(): request type detection", () => {
   it("returns 'nav' when X-Fast-Nav is '1'", () => {
     expect(getRequestType(req({ "X-Fast-Nav": "1" }))).toBe("nav");
   });

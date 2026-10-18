@@ -99,7 +99,7 @@ function testId(id: string): Element | null {
 // ---------------------------------------------------------------------------
 // Task 1: client render
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary() — compiled JSX, client render", () => {
+describe("ErrorBoundary(): compiled JSX, client render", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
@@ -116,13 +116,13 @@ describe("ErrorBoundary() — compiled JSX, client render", () => {
 // ---------------------------------------------------------------------------
 // Task 1: SSR, string and DOM
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary() — compiled JSX, SSR", () => {
+describe("ErrorBoundary(): compiled JSX, SSR", () => {
   afterEach(() => {
     _setSSR(true);
     document.body.innerHTML = "";
   });
 
-  it("SSR string mode — renders the fallback HTML", async () => {
+  it("SSR string mode: renders the fallback HTML", async () => {
     const { Page } = await compilePage();
     _setSSR(true);
     const html = await renderToString(Page);
@@ -131,7 +131,7 @@ describe("ErrorBoundary() — compiled JSX, SSR", () => {
     expectEveryForm();
   });
 
-  it("SSR DOM mode — renders the fallback node", async () => {
+  it("SSR DOM mode: renders the fallback node", async () => {
     const { Page } = await compilePage();
     _setSSR(true);
     document.body.appendChild(Page());
@@ -151,7 +151,7 @@ async function serverRender(Page: () => Node): Promise<void> {
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe("ErrorBoundary() — compiled JSX, hydration", () => {
+describe("ErrorBoundary(): compiled JSX, hydration", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
@@ -209,7 +209,7 @@ export function Page() {
 }
 `;
 
-describe("ErrorBoundary() — hydration mismatch", () => {
+describe("ErrorBoundary(): hydration mismatch", () => {
   const warn = console.warn;
   let warnings: string[] = [];
 
@@ -227,7 +227,7 @@ describe("ErrorBoundary() — hydration mismatch", () => {
     document.body.innerHTML = "";
   });
 
-  it("server threw, client would not — adopts the server fallback, ids after it stay aligned", async () => {
+  it("server threw, client would not: adopts the server fallback, ids after it stay aligned", async () => {
     const { Page, clicks } = await compilePage(mismatchSource);
     flags.__ebThrow = true;
     await serverRender(Page);
@@ -249,7 +249,7 @@ describe("ErrorBoundary() — hydration mismatch", () => {
     expect(testId("after-inc")?.textContent).toBe("2");
   });
 
-  it("client threw, server did not — swaps to the fallback with a warning, siblings stay live", async () => {
+  it("client threw, server did not: swaps to the fallback with a warning, siblings stay live", async () => {
     const { Page, clicks } = await compilePage(mismatchSource);
     flags.__ebThrow = false;
     await serverRender(Page);

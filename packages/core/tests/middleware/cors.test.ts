@@ -53,8 +53,8 @@ async function run(
 // Task 1: origin matching and the headers on an ordinary response
 // ---------------------------------------------------------------------------
 
-describe("cors() — origin matching", () => {
-  it("a string origin — echoes a match, ignores anything else", async () => {
+describe("cors(): origin matching", () => {
+  it("a string origin: echoes a match, ignores anything else", async () => {
     const middleware = cors({ origin: "http://app.test" });
     const allowed = await run(middleware, contextFor());
     expect(allowed.response.headers.get("access-control-allow-origin")).toBe("http://app.test");
@@ -63,7 +63,7 @@ describe("cors() — origin matching", () => {
     expect(await refused.response.text()).toBe("ok");
   });
 
-  it("a list — echoes the one origin that matched, never the list", async () => {
+  it("a list: echoes the one origin that matched, never the list", async () => {
     const middleware = cors({ origin: ["http://one.test", "http://app.test"] });
     const { response } = await run(middleware, contextFor());
     expect(response.headers.get("access-control-allow-origin")).toBe("http://app.test");
@@ -75,7 +75,7 @@ describe("cors() — origin matching", () => {
     expect(response.headers.get("access-control-allow-origin")).toBe("http://a.app.test");
   });
 
-  it("a RegExp — matches against the whole Origin header", async () => {
+  it("a RegExp: matches against the whole Origin header", async () => {
     const middleware = cors({ origin: /^http:\/\/localhost:\d+$/ });
     const allowed = await run(middleware, contextFor(undefined, {}, "http://localhost:5173"));
     expect(allowed.response.headers.get("access-control-allow-origin")).toBe(
@@ -85,7 +85,7 @@ describe("cors() — origin matching", () => {
     expect(refused.response.headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it("a function — decides per origin", async () => {
+  it("a function: decides per origin", async () => {
     const seen: string[] = [];
     const middleware = cors({
       origin: (origin) => {
@@ -98,13 +98,13 @@ describe("cors() — origin matching", () => {
     expect(seen).toEqual(["http://app.test"]);
   });
 
-  it("a request with no Origin header — gets no CORS headers from a named origin", async () => {
+  it("a request with no Origin header: gets no CORS headers from a named origin", async () => {
     const middleware = cors({ origin: "http://app.test" });
     const { response } = await run(middleware, contextFor(undefined, {}, null));
     expect(response.headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it('"*" — answers every caller with *, with or without an Origin, and no Vary', async () => {
+  it('"*": answers every caller with *, with or without an Origin, and no Vary', async () => {
     const middleware = cors({ origin: "*" });
     for (const origin of ["http://app.test", null]) {
       const { response } = await run(middleware, contextFor(undefined, {}, origin));
@@ -114,7 +114,7 @@ describe("cors() — origin matching", () => {
   });
 });
 
-describe("cors() — response headers", () => {
+describe("cors(): response headers", () => {
   it("adds Vary: Origin to every answer that depends on the origin, matched or not", async () => {
     const middleware = cors({ origin: "http://app.test" });
     const allowed = await run(middleware, contextFor());
@@ -214,7 +214,7 @@ describe("cors() — response headers", () => {
 // Task 2: preflight, disallowed origins, startup refusals and the rpc endpoint
 // ---------------------------------------------------------------------------
 
-describe("cors() — preflight", () => {
+describe("cors(): preflight", () => {
   it("answers 204 with the decision table's headers, without reaching the route", async () => {
     const middleware = cors({ origin: "http://app.test", headers: ["content-type"] });
     const { response, reached } = await run(middleware, preflightContext());
@@ -250,7 +250,7 @@ describe("cors() — preflight", () => {
     expect(response.headers.get("access-control-allow-credentials")).toBe("true");
   });
 
-  it('"*" — the same prebuilt answer for every caller', async () => {
+  it('"*": the same prebuilt answer for every caller', async () => {
     const middleware = cors({ origin: "*", headers: ["content-type"] });
     const first = await run(middleware, preflightContext("http://one.test"));
     const second = await run(middleware, preflightContext("http://two.test"));
@@ -258,7 +258,7 @@ describe("cors() — preflight", () => {
     expect(first.response.headers.get("access-control-allow-origin")).toBe("*");
   });
 
-  it("a disallowed origin — 204 with no CORS headers", async () => {
+  it("a disallowed origin: 204 with no CORS headers", async () => {
     const middleware = cors({ origin: "http://app.test" });
     const { response, reached } = await run(middleware, preflightContext("http://evil.test"));
     expect(reached).toBe(false);
@@ -266,7 +266,7 @@ describe("cors() — preflight", () => {
     for (const name of response.headers.keys()) expect(name).not.toStartWith("access-control-");
   });
 
-  it("an OPTIONS that is not a preflight — reaches the route, which gets the headers", async () => {
+  it("an OPTIONS that is not a preflight: reaches the route, which gets the headers", async () => {
     const middleware = cors({ origin: "http://app.test" });
     const { response, reached } = await run(
       middleware,
@@ -279,21 +279,21 @@ describe("cors() — preflight", () => {
   });
 });
 
-describe("cors() — refused at startup", () => {
-  it('credentials with "*" — throws, naming the fix', () => {
+describe("cors(): refused at startup", () => {
+  it('credentials with "*": throws, naming the fix', () => {
     expect(() => cors({ origin: "*", credentials: true })).toThrow(/credentials.*"\*"/);
   });
 
-  it('"*" inside a list — throws, since it would match nothing', () => {
+  it('"*" inside a list: throws, since it would match nothing', () => {
     expect(() => cors({ origin: ["http://app.test", "*"] })).toThrow(/"\*"/);
   });
 
-  it("a missing origin — throws", () => {
+  it("a missing origin: throws", () => {
     expect(() => cors({} as Parameters<typeof cors>[0])).toThrow(/origin/);
   });
 });
 
-describe("cors() — the rpc endpoint", () => {
+describe("cors(): the rpc endpoint", () => {
   it("never adds CORS headers to /__fast/rpc, and never answers its preflight", async () => {
     const middleware = cors({ origin: "*" });
     const call = await run(
@@ -317,8 +317,8 @@ describe("cors() — the rpc endpoint", () => {
 // Review fixes: RegExp state, anchoring, route-set headers, origin spelling, maxAge
 // ---------------------------------------------------------------------------
 
-describe("cors() — review fixes", () => {
-  it("a RegExp with g or y — the same origin passes twice in a row", async () => {
+describe("cors(): review fixes", () => {
+  it("a RegExp with g or y: the same origin passes twice in a row", async () => {
     for (const pattern of [/^http:\/\/app\.test$/g, /^http:\/\/app\.test$/y]) {
       for (const middleware of [cors({ origin: pattern }), cors({ origin: [pattern] })]) {
         for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -329,14 +329,14 @@ describe("cors() — review fixes", () => {
     }
   });
 
-  it("an unanchored RegExp — refused at startup, suggesting the anchored form", () => {
+  it("an unanchored RegExp: refused at startup, suggesting the anchored form", () => {
     expect(() => cors({ origin: /^https:\/\/app\.test/ })).toThrow(
       /\/\^https:\\\/\\\/app\\\.test\$\//,
     );
     expect(() => cors({ origin: ["http://a.test", /app\.test/] })).toThrow(/end with \$/);
   });
 
-  it("a suffix pattern ending in $ — allowed", () => {
+  it("a suffix pattern ending in $: allowed", () => {
     expect(() => cors({ origin: /\.app\.test$/ })).not.toThrow();
   });
 
@@ -365,21 +365,21 @@ describe("cors() — review fixes", () => {
     for (const [name, value] of Object.entries(own)) expect(response.headers.get(name)).toBe(value);
   });
 
-  it("a string origin not spelled as an origin — refused at startup", () => {
+  it("a string origin not spelled as an origin: refused at startup", () => {
     for (const bad of ["http://App.test", "http://app.test/", "http://app.test/path", "app.test"]) {
       expect(() => cors({ origin: bad })).toThrow(/origin/);
       expect(() => cors({ origin: ["http://ok.test", bad] })).toThrow(/origin/);
     }
   });
 
-  it('"null" and "*" — accepted as written', async () => {
+  it('"null" and "*": accepted as written', async () => {
     expect(() => cors({ origin: "*" })).not.toThrow();
     const middleware = cors({ origin: ["null"] });
     const { response } = await run(middleware, contextFor(undefined, {}, "null"));
     expect(response.headers.get("access-control-allow-origin")).toBe("null");
   });
 
-  it("maxAge — refused unless a finite non-negative integer", () => {
+  it("maxAge: refused unless a finite non-negative integer", () => {
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => cors({ origin: "*", maxAge: bad })).toThrow(/maxAge/);
     }
@@ -396,15 +396,15 @@ async function allowOf(middleware: Middleware, origin: string): Promise<string |
   return response.headers.get("access-control-allow-origin");
 }
 
-describe("cors() — re-review fixes", () => {
-  it("a top-level | — refused, suggesting ^(?:...)$", () => {
+describe("cors(): re-review fixes", () => {
+  it("a top-level |: refused, suggesting ^(?:...)$", () => {
     expect(() => cors({ origin: /^https:\/\/a\.test|evil$/ })).toThrow(
       "/^(?:^https:\\/\\/a\\.test|evil$)$/",
     );
     expect(() => cors({ origin: [/^http:\/\/a\.test$|^http:\/\/b\.test$/] })).toThrow(/\|/);
   });
 
-  it("a | inside a group or a class — allowed", async () => {
+  it("a | inside a group or a class: allowed", async () => {
     const grouped = cors({ origin: /^https:\/\/(?:a|b)\.test$/ });
     expect(await allowOf(grouped, "https://b.test")).toBe("https://b.test");
     expect(() => cors({ origin: /^(https:\/\/a\.test|https:\/\/b\.test)$/ })).not.toThrow();
@@ -412,12 +412,12 @@ describe("cors() — re-review fixes", () => {
     expect(() => cors({ origin: /^https:\/\/a\|b\.test$/ })).not.toThrow();
   });
 
-  it("an escaped $ at the end — not an anchor", () => {
+  it("an escaped $ at the end: not an anchor", () => {
     expect(() => cors({ origin: /x\.com\$/ })).toThrow(/does not end with \$/);
     expect(() => cors({ origin: /x\\$/ })).not.toThrow();
   });
 
-  it("custom schemes — accepted as written, and matched", async () => {
+  it("custom schemes: accepted as written, and matched", async () => {
     for (const origin of [
       "chrome-extension://abcdefghijklmnop",
       "capacitor://localhost",
@@ -429,39 +429,39 @@ describe("cors() — re-review fixes", () => {
     }
   });
 
-  it("a string with no scheme — still refused", () => {
+  it("a string with no scheme: still refused", () => {
     expect(() => cors({ origin: "localhost:3000" })).toThrow(/origin/);
   });
 
-  it("a port — kept and matched exactly", async () => {
+  it("a port: kept and matched exactly", async () => {
     const middleware = cors({ origin: "http://localhost:5173" });
     expect(await allowOf(middleware, "http://localhost:5173")).toBe("http://localhost:5173");
     expect(await allowOf(middleware, "http://localhost:5174")).toBeNull();
   });
 
-  it("a default port — refused, with the spelling a browser sends", () => {
+  it("a default port: refused, with the spelling a browser sends", () => {
     expect(() => cors({ origin: "https://app.test:443" })).toThrow('Use "https://app.test"');
     expect(() => cors({ origin: "http://app.test:80" })).toThrow('Use "http://app.test"');
   });
 
-  it("IPv6 — accepted in brackets, and matched", async () => {
+  it("IPv6: accepted in brackets, and matched", async () => {
     const middleware = cors({ origin: "http://[::1]:3000" });
     expect(await allowOf(middleware, "http://[::1]:3000")).toBe("http://[::1]:3000");
   });
 
-  it("punycode — accepted; the Unicode spelling is refused with the punycode hint", () => {
+  it("punycode: accepted; the Unicode spelling is refused with the punycode hint", () => {
     expect(() => cors({ origin: "https://xn--bcher-kva.example" })).not.toThrow();
     expect(() => cors({ origin: "https://bücher.example" })).toThrow(
       'Use "https://xn--bcher-kva.example"',
     );
   });
 
-  it("the i flag — kept", async () => {
+  it("the i flag: kept", async () => {
     const middleware = cors({ origin: /^HTTPS:\/\/APP\.TEST$/i });
     expect(await allowOf(middleware, "https://app.test")).toBe("https://app.test");
   });
 
-  it("a route that exposes * — left as *", async () => {
+  it("a route that exposes *: left as *", async () => {
     const middleware = cors({ origin: "http://app.test", exposeHeaders: ["x-total"] });
     const { response } = await run(
       middleware,

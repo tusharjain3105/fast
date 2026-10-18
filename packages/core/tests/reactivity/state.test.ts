@@ -64,7 +64,7 @@ describe("state() factory", () => {
     expect(calls).toBe(0);
   });
 
-  it("works with string type — infers T without annotation", () => {
+  it("works with string type: infers T without annotation", () => {
     const name = state("John");
     // TypeScript compile-time check: name.value should be string
     const v: string = name.value;
@@ -133,7 +133,7 @@ describe("reactive tracking context", () => {
     expect(calls).toEqual(["second"]);
   });
 
-  it("nested tracking contexts are isolated — inner effect does not pollute outer", () => {
+  it("nested tracking contexts are isolated: inner effect does not pollute outer", () => {
     const a = state(1);
     const b = state(2);
     const outerCalls: number[] = [];
@@ -291,7 +291,7 @@ describe("SSR compatibility", () => {
     expect(count.value).toBe(0);
   });
 
-  it("subscribe() is a no-op in SSR — returns unsubscribe without registering", () => {
+  it("subscribe() is a no-op in SSR: returns unsubscribe without registering", () => {
     const count = state(0);
     const unsubscribe = count.subscribe(() => {
       throw new Error("Should not be called in SSR");
@@ -374,7 +374,7 @@ describe("unsubscribe", () => {
 // ---------------------------------------------------------------------------
 // Task 6: peek() — untracked read
 // ---------------------------------------------------------------------------
-describe("state() — peek()", () => {
+describe("state(): peek()", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 

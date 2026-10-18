@@ -115,7 +115,7 @@ function repoApp(prefix: string): { cwd: string; name: string; dir: string } {
 // ---------------------------------------------------------------------------
 // Base scaffold (no options)
 // ---------------------------------------------------------------------------
-describe("create-fast — base project", () => {
+describe("create-fast: base project", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -177,7 +177,7 @@ describe("create-fast — base project", () => {
 // ---------------------------------------------------------------------------
 // Tailwind + shadcn-style UI overlay
 // ---------------------------------------------------------------------------
-describe("create-fast — --tailwind", () => {
+describe("create-fast: --tailwind", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -217,7 +217,7 @@ describe("create-fast — --tailwind", () => {
 // ---------------------------------------------------------------------------
 // Database overlay
 // ---------------------------------------------------------------------------
-describe("create-fast — --db", () => {
+describe("create-fast: --db", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -247,7 +247,7 @@ describe("create-fast — --db", () => {
 // ---------------------------------------------------------------------------
 // Two-way binding: the home pages show the idiom PRD-59 made possible
 // ---------------------------------------------------------------------------
-describe("create-fast — home page binds an input two way", () => {
+describe("create-fast: home page binds an input two way", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-bind-"));
@@ -281,7 +281,7 @@ describe("create-fast — home page binds an input two way", () => {
 // ---------------------------------------------------------------------------
 // --db: a page that reads the database through rpc()
 // ---------------------------------------------------------------------------
-describe("create-fast — --db wires a todos page to the database", () => {
+describe("create-fast: --db wires a todos page to the database", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-todos-"));
@@ -289,7 +289,7 @@ describe("create-fast — --db wires a todos page to the database", () => {
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   for (const styling of ["--no-tailwind", "--tailwind"]) {
-    it(`${styling} — adds server functions, a todos page, and a nav link`, async () => {
+    it(`${styling}: adds server functions, a todos page, and a nav link`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
       const appDir = join(tmpDir, "app");
       const server = readFileSync(join(appDir, "server/todos.server.ts"), "utf8");
@@ -320,7 +320,7 @@ describe("create-fast — --db wires a todos page to the database", () => {
 // ---------------------------------------------------------------------------
 // --auth: a protected directory guarded by _middleware.ts
 // ---------------------------------------------------------------------------
-describe("create-fast — --auth adds a protected admin area", () => {
+describe("create-fast: --auth adds a protected admin area", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-auth-"));
@@ -328,7 +328,7 @@ describe("create-fast — --auth adds a protected admin area", () => {
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   for (const styling of ["--no-tailwind", "--tailwind"]) {
-    it(`${styling} — adds middleware, admin, login and logout, and a nav link`, async () => {
+    it(`${styling}: adds middleware, admin, login and logout, and a nav link`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--no-db", "--auth", "--no-git", "--no-install"]);
       const appDir = join(tmpDir, "app");
       const middleware = readFileSync(join(appDir, "routes/admin/_middleware.ts"), "utf8");
@@ -358,7 +358,7 @@ describe("create-fast — --auth adds a protected admin area", () => {
 // ---------------------------------------------------------------------------
 // Interactive name prompt
 // ---------------------------------------------------------------------------
-describe("create-fast — prompts for a name when none is given", () => {
+describe("create-fast: prompts for a name when none is given", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-prompt-"));
@@ -378,7 +378,7 @@ describe("create-fast — prompts for a name when none is given", () => {
 // ---------------------------------------------------------------------------
 // Live serve — fast dev responds with SSR HTML
 // ---------------------------------------------------------------------------
-describe("create-fast — fast dev serves the scaffold", () => {
+describe("create-fast: fast dev serves the scaffold", () => {
   let app: { cwd: string; name: string; dir: string };
 
   beforeEach(() => {
@@ -438,7 +438,7 @@ describe("create-fast — fast dev serves the scaffold", () => {
 // the generated package.json depended on "fast", which is an unrelated package
 // on the public registry.
 // ---------------------------------------------------------------------------
-describe("create-fast — the generated manifest is installable", () => {
+describe("create-fast: the generated manifest is installable", () => {
   // The other tests symlink @fast/* into node_modules by hand and never run
   // `bun install`, so they cannot see a manifest that resolves to nothing.
   // These assert on the manifest itself.
@@ -495,7 +495,7 @@ describe("create-fast — the generated manifest is installable", () => {
   });
 });
 
-describe("create-fast — the scaffold type-checks", () => {
+describe("create-fast: the scaffold type-checks", () => {
   // The tailwind UI kit typed its components as `children?: Node`, which rejects
   // `<Button>Save</Button>` even though that is exactly how the generated
   // routes/index.tsx calls it. Nothing caught it: no test ran tsc over a scaffold, so a
@@ -531,7 +531,7 @@ describe("create-fast — the scaffold type-checks", () => {
 // ---------------------------------------------------------------------------
 // Live serve with every option: the guard and the database page actually work
 // ---------------------------------------------------------------------------
-describe("create-fast — fast dev serves the db and auth overlays", () => {
+describe("create-fast: fast dev serves the db and auth overlays", () => {
   let app: { cwd: string; name: string; dir: string };
   beforeEach(() => {
     app = repoApp("create-fast-full");
@@ -690,7 +690,7 @@ describe("template integrity", () => {
 // ---------------------------------------------------------------------------
 // PRD-61: release mode outside the repo, and the two warnings
 // ---------------------------------------------------------------------------
-describe("create-fast — outside the repo it installs from a local release", () => {
+describe("create-fast: outside the repo it installs from a local release", () => {
   let dir: string;
   let home: string;
   beforeEach(() => {
@@ -778,7 +778,7 @@ function git(cwd: string, ...args: string[]): string {
   return proc.stdout.toString().trim();
 }
 
-describe("create-fast — --git ignores a git hook's environment", () => {
+describe("create-fast: --git ignores a git hook's environment", () => {
   let dir: string;
   let outer: string;
   beforeEach(() => {
@@ -822,7 +822,7 @@ describe("create-fast — --git ignores a git hook's environment", () => {
   });
 });
 
-describe("create-fast — inside the repo but outside apps/", () => {
+describe("create-fast: inside the repo but outside apps/", () => {
   // `bunx create-fast` at the repo root used to write workspace:* deps into a
   // folder no workspace glob covers, so nothing linked and db:seed failed.
   it("refuses, creating nothing, and says where to scaffold instead", async () => {
@@ -846,7 +846,7 @@ describe("create-fast — inside the repo but outside apps/", () => {
   });
 });
 
-describe("create-fast — template sync notice", () => {
+describe("create-fast: template sync notice", () => {
   it("names the synced version and the skill when the framework has moved on", async () => {
     const { templatesLagNotice } = await import("../releases");
     const notice = templatesLagNotice("0.3.0", "0.2.0");
@@ -872,7 +872,7 @@ describe("create-fast — template sync notice", () => {
 // is not on PATH in a new project, so bare `fast db:migrate` failed, and the
 // natural guess, `bunx db:migrate`, asked Bun to install a package by that name.
 // ---------------------------------------------------------------------------
-describe("create-fast — the commands it prints are runnable", () => {
+describe("create-fast: the commands it prints are runnable", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "create-fast-cmds-"));

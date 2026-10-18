@@ -118,7 +118,7 @@ export function Page() {
 // ---------------------------------------------------------------------------
 // Task 2: ownership after mount
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary() — ownership after mount", () => {
+describe("ErrorBoundary(): ownership after mount", () => {
   let page: Controls;
 
   beforeEach(async () => {
@@ -131,13 +131,13 @@ describe("ErrorBoundary() — ownership after mount", () => {
     document.body.innerHTML = "";
   });
 
-  it("a widget built by a compute on first mount — its later throw is caught", () => {
+  it("a widget built by a compute on first mount: its later throw is caught", () => {
     expect(testId("x")).not.toBeNull();
     expect(() => page.set("cbad", 1)).not.toThrow();
     expect(testId("x-fallback")?.textContent).toBe("x 1 broke");
   });
 
-  it("a subscriber outside every boundary of a compute from A — does not run under A", () => {
+  it("a subscriber outside every boundary of a compute from A: does not run under A", () => {
     page.set("flag", true);
     expect(testId("widget")?.textContent).toBe("widget");
     expect(() => page.set("wbad", -1)).toThrow("widget broke");
@@ -145,7 +145,7 @@ describe("ErrorBoundary() — ownership after mount", () => {
     expect(testId("producer")).not.toBeNull();
   });
 
-  it("an old unsubscribe called again after re-subscribing — keeps subscribe-once", () => {
+  it("an old unsubscribe called again after re-subscribing: keeps subscribe-once", () => {
     page.resubscribe();
     page.set("counted", 1);
     expect(page.calls()).toBe(1);

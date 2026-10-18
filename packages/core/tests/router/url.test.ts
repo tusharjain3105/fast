@@ -15,7 +15,7 @@ import {
 
 import { _setSSR } from "../../src/reactivity/env";
 
-describe("Router Core — Fast.url", () => {
+describe("Router Core: Fast.url", () => {
   // Reset SSR state and pattern before each test
   beforeEach(() => {
     _setSSR(false);

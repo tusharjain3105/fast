@@ -12,7 +12,7 @@ import { state } from "../../src/reactivity/state";
 // ---------------------------------------------------------------------------
 // Task 1: h() — creates real DOM elements with props and children
 // ---------------------------------------------------------------------------
-describe("h() — element creation", () => {
+describe("h(): element creation", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
   it("creates an HTMLElement of the correct tag", () => {
@@ -93,7 +93,7 @@ describe("h() — element creation", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Non-reactive component execution — runs exactly once
 // ---------------------------------------------------------------------------
-describe("h() — component function execution", () => {
+describe("h(): component function execution", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
   it("calls a function component once and uses its return value", () => {
@@ -147,7 +147,7 @@ describe("h() — component function execution", () => {
     expect(childCalls).toBe(1);
   });
 
-  it("component receives plain values — props are not signals", () => {
+  it("component receives plain values: props are not signals", () => {
     let received: unknown;
     function Inspect({ value }: { value: unknown }) {
       received = value;
@@ -162,7 +162,7 @@ describe("h() — component function execution", () => {
 // ---------------------------------------------------------------------------
 // Task 1 (continued): reactive compute() children update the DOM in place
 // ---------------------------------------------------------------------------
-describe("h() — reactive compute() children", () => {
+describe("h(): reactive compute() children", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
   it("compute() child renders initial value", () => {
@@ -209,7 +209,7 @@ describe("h() — reactive compute() children", () => {
 // ---------------------------------------------------------------------------
 // Task 1 (PRD-37): string style in SSR mode
 // ---------------------------------------------------------------------------
-describe("h() — string style prop (SSR mode)", () => {
+describe("h(): string style prop (SSR mode)", () => {
   beforeEach(() => {
     _setSSR(true);
     _setSSRStringMode(true);
@@ -236,7 +236,7 @@ describe("h() — string style prop (SSR mode)", () => {
     expect(String(result)).toContain("&quot;");
   });
 
-  it("object style still works — no regression", () => {
+  it("object style still works: no regression", () => {
     const result = h("div", { style: { color: "red" } }) as unknown as string;
     expect(String(result)).toContain('style="color:red"');
   });
@@ -245,7 +245,7 @@ describe("h() — string style prop (SSR mode)", () => {
 // ---------------------------------------------------------------------------
 // Task 2 (PRD-37): string style in browser mode
 // ---------------------------------------------------------------------------
-describe("h() — string style prop (browser mode)", () => {
+describe("h(): string style prop (browser mode)", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -259,7 +259,7 @@ describe("h() — string style prop (browser mode)", () => {
     expect(el.getAttribute("style")).toBe("");
   });
 
-  it("object style still works — no regression", () => {
+  it("object style still works: no regression", () => {
     const el = h("div", { style: { color: "red" } }) as HTMLElement;
     expect(el.style.color).toBe("red");
   });
@@ -268,7 +268,7 @@ describe("h() — string style prop (browser mode)", () => {
 // ---------------------------------------------------------------------------
 // Task 4 (PRD-37): reactive string styles update via setAttribute
 // ---------------------------------------------------------------------------
-describe("h() — reactive string style prop", () => {
+describe("h(): reactive string style prop", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -294,7 +294,7 @@ describe("h() — reactive string style prop", () => {
 // ---------------------------------------------------------------------------
 // SVG — inline icons only draw when every element is in the SVG namespace
 // ---------------------------------------------------------------------------
-describe("h() — SVG elements", () => {
+describe("h(): SVG elements", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 

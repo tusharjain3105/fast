@@ -19,7 +19,7 @@ function compile(body: string, jsx: string): string {
 // PRD-124 FR1: an alias of a reactive member chain reads the chain
 // ---------------------------------------------------------------------------
 
-describe("transform() — reactive aliases in JSX", () => {
+describe("transform(): reactive aliases in JSX", () => {
   it("an imported store chain alias reads through _readImported", () => {
     const code = compile(`const link = authStore.preset.link;`, `<a href={link}>x</a>`);
     expect(code).toContain("href={_readImported(() => authStore.preset.link)}");
@@ -84,7 +84,7 @@ describe("transform() — reactive aliases in JSX", () => {
 // PRD-124 FR2: handlers and effects read the current value
 // ---------------------------------------------------------------------------
 
-describe("transform() — reactive aliases in handlers and effects", () => {
+describe("transform(): reactive aliases in handlers and effects", () => {
   it("an event handler reads the chain", () => {
     const code = compile(
       `const link = ui.preset.link;`,
@@ -123,7 +123,7 @@ describe("transform() — reactive aliases in handlers and effects", () => {
 // PRD-124: what is never rewritten
 // ---------------------------------------------------------------------------
 
-describe("transform() — reactive aliases leave non-reads alone", () => {
+describe("transform(): reactive aliases leave non-reads alone", () => {
   it("the declaration itself is kept", () => {
     const code = compile(`const link = ui.preset.link;`, `<p>{link}</p>`);
     expect(code).toContain("const link = ui.preset.link;");
@@ -187,7 +187,7 @@ describe("transform() — reactive aliases leave non-reads alone", () => {
 // PRD-124: destructuring
 // ---------------------------------------------------------------------------
 
-describe("transform() — reactive aliases from destructuring", () => {
+describe("transform(): reactive aliases from destructuring", () => {
   it("an object pattern on a chain aliases each name", () => {
     const code = compile(`const { link, label: name } = ui.preset;`, `<a href={link}>{name}</a>`);
     expect(code).toContain("href={compute(() => ui.preset.link)}");
@@ -224,7 +224,7 @@ describe("transform() — reactive aliases from destructuring", () => {
 // PRD-124 FR3 and FR4: snapshots and non-aliased code compile as before
 // ---------------------------------------------------------------------------
 
-describe("transform() — what is not an alias", () => {
+describe("transform(): what is not an alias", () => {
   function unchanged(body: string, jsx: string): void {
     const code = compile(body, jsx);
     expect(code).toContain(body);

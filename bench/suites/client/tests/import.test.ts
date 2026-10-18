@@ -23,8 +23,8 @@ function find(scenarios: ImportedScenario[], name: string, framework: string): I
 // Task 3: js-framework-benchmark results imported into the FR1 schema
 // ---------------------------------------------------------------------------
 
-describe("client import — js-framework-benchmark result files", () => {
-  it("a CPU benchmark — total, script and paint in ms, with jfb's warmup count and every sample", () => {
+describe("client import: js-framework-benchmark result files", () => {
+  it("a CPU benchmark: total, script and paint in ms, with jfb's warmup count and every sample", () => {
     const { scenarios } = importResults(fixtures, { frameworks: ALL, browser: chromium });
     const run1k = find(scenarios, "jfb/01_run1k", "fast");
     expect(run1k.framework).toEqual({ name: "fast", version: "0.2.2" });
@@ -73,7 +73,7 @@ describe("client import — js-framework-benchmark result files", () => {
   });
 });
 
-describe("client import — failures are named", () => {
+describe("client import: failures are named", () => {
   let dir = "";
 
   beforeEach(() => {
@@ -84,7 +84,7 @@ describe("client import — failures are named", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("a framework asked for with no result files — reported as missing, not silently dropped", () => {
+  it("a framework asked for with no result files: reported as missing, not silently dropped", () => {
     copyFileSync(
       join(fixtures, "fast-v0.2.2-keyed_01_run1k.json"),
       join(dir, "fast-v0.2.2-keyed_01_run1k.json"),
@@ -93,14 +93,14 @@ describe("client import — failures are named", () => {
     expect(missing).toEqual(["solid"]);
   });
 
-  it("a malformed result file — throws naming the file", () => {
+  it("a malformed result file: throws naming the file", () => {
     writeFileSync(join(dir, "solid-v1.9.3-keyed_01_run1k.json"), "{not json");
     expect(() => importResults(dir, { frameworks: ["solid"], browser: chromium })).toThrow(
       "solid-v1.9.3-keyed_01_run1k.json",
     );
   });
 
-  it("a benchmark the importer does not know — throws naming it, so a new jfb id is not mislabelled", () => {
+  it("a benchmark the importer does not know: throws naming it, so a new jfb id is not mislabelled", () => {
     writeFileSync(
       join(dir, "solid-v1.9.3-keyed_99_new.json"),
       JSON.stringify({

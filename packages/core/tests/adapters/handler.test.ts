@@ -14,7 +14,7 @@ const ctx = (): RouteHandlerContext => ({
 // ---------------------------------------------------------------------------
 // Task 2: handler return-value normalization
 // ---------------------------------------------------------------------------
-describe("invokeRouteHandler() — return normalization", () => {
+describe("invokeRouteHandler(): return normalization", () => {
   it("serializes a plain object to JSON with status 200", async () => {
     const res = await invokeRouteHandler(async () => ({ ok: true }), ctx());
     expect(res.status).toBe(200);

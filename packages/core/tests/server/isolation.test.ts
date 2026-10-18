@@ -8,7 +8,7 @@ import { renderToString } from "../../src/ssr/render";
 // Task 5: Fast.server — concurrent request isolation
 // ---------------------------------------------------------------------------
 
-describe("Fast.server — concurrent request isolation", () => {
+describe("Fast.server: concurrent request isolation", () => {
   it("50 concurrent renderToString calls each see only their own userId cookie", async () => {
     const CONCURRENCY = 50;
 

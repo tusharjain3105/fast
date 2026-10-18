@@ -35,7 +35,7 @@ async function run(
 // Task 1: compose()
 // ---------------------------------------------------------------------------
 
-describe("compose() — the onion", () => {
+describe("compose(): the onion", () => {
   it("runs the middleware first to last on the way in, last to first on the way out", async () => {
     const order: string[] = [];
     const named =
@@ -53,7 +53,7 @@ describe("compose() — the onion", () => {
     expect(order).toEqual(["a in", "b in", "handler", "b out", "a out"]);
   });
 
-  it("with nothing to compose — calls next", async () => {
+  it("with nothing to compose: calls next", async () => {
     const response = await run(compose());
     expect(await response.text()).toBe("handler");
   });
@@ -101,7 +101,7 @@ describe("compose() — the onion", () => {
   });
 });
 
-describe("compose() — misuse is loud", () => {
+describe("compose(): misuse is loud", () => {
   it("refuses a second next()", async () => {
     const twice = compose(async (_ctx, next) => {
       await next();
@@ -125,7 +125,7 @@ describe("compose() — misuse is loud", () => {
     ).rejects.toThrow(/position 2 of compose\(\)/);
   });
 
-  it("inside the server's chain — its errors become the chain's 500", async () => {
+  it("inside the server's chain: its errors become the chain's 500", async () => {
     const entry = {
       prefix: "",
       filePath: "routes/_middleware.ts",
@@ -140,8 +140,8 @@ describe("compose() — misuse is loud", () => {
 // Review fixes: a synchronous throw is a rejection
 // ---------------------------------------------------------------------------
 
-describe("compose() — synchronous throws", () => {
-  it("a middleware that throws synchronously — next().catch() above it sees the error", async () => {
+describe("compose(): synchronous throws", () => {
+  it("a middleware that throws synchronously: next().catch() above it sees the error", async () => {
     let caught: unknown = null;
     const outer: Middleware = (_ctx, next) =>
       next().catch((error: unknown) => {
@@ -156,7 +156,7 @@ describe("compose() — synchronous throws", () => {
     expect((caught as Error).message).toBe("sync boom");
   });
 
-  it("a retry after a synchronous throw — the second next() is refused, not run again", async () => {
+  it("a retry after a synchronous throw: the second next() is refused, not run again", async () => {
     let throws = 0;
     let second: unknown = null;
     const retrying: Middleware = async (_ctx, next) => {
@@ -173,7 +173,7 @@ describe("compose() — synchronous throws", () => {
     expect(second).toBeInstanceOf(MiddlewareError);
   });
 
-  it("the first middleware throwing synchronously — compose() itself rejects", async () => {
+  it("the first middleware throwing synchronously: compose() itself rejects", async () => {
     const composed = compose(() => {
       throw new Error("first");
     });
@@ -182,7 +182,7 @@ describe("compose() — synchronous throws", () => {
     await expect(result).rejects.toThrow("first");
   });
 
-  it("a sync throw after next() — the unawaited downstream rejection is not left unhandled", async () => {
+  it("a sync throw after next(): the unawaited downstream rejection is not left unhandled", async () => {
     const unhandled: unknown[] = [];
     const listener = (reason: unknown): void => {
       unhandled.push(reason);

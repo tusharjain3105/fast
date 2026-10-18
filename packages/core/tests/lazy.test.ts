@@ -7,7 +7,7 @@ import { lazy } from "../src/lazy";
 // ---------------------------------------------------------------------------
 // Task 1: lazy() — descriptor shape and deferred invocation
 // ---------------------------------------------------------------------------
-describe("lazy() — descriptor shape", () => {
+describe("lazy(): descriptor shape", () => {
   it("returns an object with _lazy flag set to true", () => {
     const loader = () =>
       Promise.resolve({ default: (() => document.createTextNode("")) as FastComponent });

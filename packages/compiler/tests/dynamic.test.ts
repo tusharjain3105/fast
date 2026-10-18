@@ -5,7 +5,7 @@ import { transform } from "../src/index";
 // ---------------------------------------------------------------------------
 // PRD-101 Task 1: <Dynamic> children and fallback become thunks
 // ---------------------------------------------------------------------------
-describe("transform() — <Dynamic> thunking", () => {
+describe("transform(): <Dynamic> thunking", () => {
   it("wraps children in a fragment thunk so the PPR shell never builds them", () => {
     const src = `function P() { return <Dynamic fallback={<p>x</p>}><Reviews /></Dynamic>; }`;
     const { code } = transform("test.tsx", src);

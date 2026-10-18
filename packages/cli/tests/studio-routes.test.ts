@@ -5,7 +5,7 @@ import { collectRoutes, paramNamesFromPath } from "../src/studio/routes";
 // ---------------------------------------------------------------------------
 // Task 2: Route Explorer data collection
 // ---------------------------------------------------------------------------
-describe("paramNamesFromPath() — param extraction", () => {
+describe("paramNamesFromPath(): param extraction", () => {
   it("extracts named params and the catch-all slug", () => {
     expect(paramNamesFromPath("/users/:id")).toEqual(["id"]);
     expect(paramNamesFromPath("/users/:id/posts/:postId")).toEqual(["id", "postId"]);
@@ -14,7 +14,7 @@ describe("paramNamesFromPath() — param extraction", () => {
   });
 });
 
-describe("collectRoutes() — normalization", () => {
+describe("collectRoutes(): normalization", () => {
   it("normalizes a page route with render mode, params, guard, and navigation flag", () => {
     const routes = collectRoutes({
       pages: [{ path: "/users/:id", filePath: "/app/routes/users/[id]/page.tsx" }],

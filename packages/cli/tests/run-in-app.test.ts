@@ -12,7 +12,7 @@ function plan(args: string[], cwd: string, env: Record<string, string | undefine
 // ---------------------------------------------------------------------------
 // dev, build and start always run from the app's own directory
 // ---------------------------------------------------------------------------
-describe("rerunInApp() — when the CLI re-runs itself in the app", () => {
+describe("rerunInApp(): when the CLI re-runs itself in the app", () => {
   it("re-runs from the app, with the path made absolute, when started elsewhere", () => {
     expect(plan(["build", "apps/site", "--no-audit"], "/work/repo")).toEqual({
       cwd: APP,

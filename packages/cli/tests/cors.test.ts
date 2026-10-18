@@ -119,7 +119,7 @@ function corsHeaderNames(response: Response): string[] {
 }
 
 for (const command of ["dev", "start"] as const) {
-  describe(`cors() — under fast ${command}`, () => {
+  describe(`cors(): under fast ${command}`, () => {
     let api: StartedApp;
     let root: StartedApp;
 
@@ -134,7 +134,7 @@ for (const command of ["dev", "start"] as const) {
       await Promise.all([api?.stop(), root?.stop()]);
     });
 
-    it("a cross-origin GET — echoed origin, Vary added to the route's own, headers kept", async () => {
+    it("a cross-origin GET: echoed origin, Vary added to the route's own, headers kept", async () => {
       const res = await fetch(`${api.origin}/api/items`, { headers: { origin: ALLOWED } });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual([1, 2]);
@@ -144,7 +144,7 @@ for (const command of ["dev", "start"] as const) {
       expect(res.headers.get("vary")).toBe("Accept, Origin");
     });
 
-    it("a cross-origin POST — the route answers, with the headers", async () => {
+    it("a cross-origin POST: the route answers, with the headers", async () => {
       const res = await fetch(`${api.origin}/api/items`, {
         method: "POST",
         headers: { origin: ALLOWED, "content-type": "application/json" },
@@ -154,7 +154,7 @@ for (const command of ["dev", "start"] as const) {
       expect(res.headers.get("access-control-allow-origin")).toBe(ALLOWED);
     });
 
-    it("a preflight on a route with no OPTIONS export — 204 from cors(), not the Allow answer", async () => {
+    it("a preflight on a route with no OPTIONS export: 204 from cors(), not the Allow answer", async () => {
       const res = await fetch(`${api.origin}/api/items`, preflightInit(ALLOWED));
       expect(res.status).toBe(204);
       expect(res.headers.get("access-control-allow-origin")).toBe(ALLOWED);
@@ -166,7 +166,7 @@ for (const command of ["dev", "start"] as const) {
       expect(res.headers.get("allow")).toBeNull();
     });
 
-    it("a disallowed origin — no CORS headers, the request otherwise served", async () => {
+    it("a disallowed origin: no CORS headers, the request otherwise served", async () => {
       const get = await fetch(`${api.origin}/api/items`, {
         headers: { origin: "http://evil.test" },
       });
@@ -186,7 +186,7 @@ for (const command of ["dev", "start"] as const) {
       expect(missing.headers.get("access-control-allow-origin")).toBe(ALLOWED);
     });
 
-    it("folder scoping — a route outside /api gets nothing", async () => {
+    it("folder scoping: a route outside /api gets nothing", async () => {
       const res = await fetch(`${api.origin}/open`, { headers: { origin: ALLOWED } });
       expect(await res.json()).toEqual({ open: true });
       expect(corsHeaderNames(res)).toEqual([]);
@@ -211,7 +211,7 @@ for (const command of ["dev", "start"] as const) {
   });
 }
 
-describe('cors() — credentials with "*" fails at startup', () => {
+describe('cors(): credentials with "*" fails at startup', () => {
   const files = {
     "routes/_middleware.ts":
       `import { cors } from "@fast/core/server";\n` +
@@ -219,7 +219,7 @@ describe('cors() — credentials with "*" fails at startup', () => {
     "routes/index.ts": `export function GET() { return { ok: true }; }\n`,
   };
 
-  it("fast start — exits non-zero and names the problem", async () => {
+  it("fast start: exits non-zero and names the problem", async () => {
     const dir = writeApp("cors-star-start", files);
     try {
       build(dir);
@@ -238,7 +238,7 @@ describe('cors() — credentials with "*" fails at startup', () => {
     }
   }, 60_000);
 
-  it("fast dev — logs the problem and refuses to serve the app", async () => {
+  it("fast dev: logs the problem and refuses to serve the app", async () => {
     const app = await startApp("cors-star-dev", files, "dev");
     try {
       const res = await fetch(`${app.origin}/`);

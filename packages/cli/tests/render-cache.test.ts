@@ -80,7 +80,7 @@ async function render(
 // ---------------------------------------------------------------------------
 // Task 1: the loader is part of the cached unit
 // ---------------------------------------------------------------------------
-describe("renderForMode() — loader on a cache hit", () => {
+describe("renderForMode(): loader on a cache hit", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearISRCache();
@@ -89,7 +89,7 @@ describe("renderForMode() — loader on a cache hit", () => {
   afterEach(() => _setSSR(true));
 
   for (const mode of ["static", "isr"] as const) {
-    it(`${mode} — a hit runs neither the loader nor the render, and still carries the data`, async () => {
+    it(`${mode}: a hit runs neither the loader nor the render, and still carries the data`, async () => {
       const c = caches();
       const probe = loaderProbe();
       const first = await render(mode, c, probe);
@@ -103,7 +103,7 @@ describe("renderForMode() — loader on a cache hit", () => {
     });
   }
 
-  it("ppr — a shell hit does not run the loader, and the holes render from the cached data", async () => {
+  it("ppr: a shell hit does not run the loader, and the holes render from the cached data", async () => {
     const c = caches();
     const probe = loaderProbe();
     const pprPage = (data: unknown): Node =>
@@ -126,7 +126,7 @@ describe("renderForMode() — loader on a cache hit", () => {
     expect(second.content).toContain('"fast:loader"');
   });
 
-  it("ssr — the loader runs on every request", async () => {
+  it("ssr: the loader runs on every request", async () => {
     const c = caches();
     const probe = loaderProbe();
     await render("ssr", c, probe);
@@ -135,7 +135,7 @@ describe("renderForMode() — loader on a cache hit", () => {
     expect(second.content).toContain('loaded {"n":2}');
   });
 
-  it("isr with revalidate 0 — the loader runs on every request", async () => {
+  it("isr with revalidate 0: the loader runs on every request", async () => {
     const c = caches();
     const probe = loaderProbe();
     await render("isr", c, probe, "/p", 0);
@@ -147,7 +147,7 @@ describe("renderForMode() — loader on a cache hit", () => {
 // ---------------------------------------------------------------------------
 // Review fix 1 and 2: a fill that read the request is never cached
 // ---------------------------------------------------------------------------
-describe("renderForMode() — a fill that reads the request", () => {
+describe("renderForMode(): a fill that reads the request", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearISRCache();
@@ -198,7 +198,7 @@ describe("renderForMode() — a fill that reads the request", () => {
   }
 
   for (const mode of ["static", "isr", "ppr"] as const) {
-    it(`${mode} — served as BYPASS, private, no-store, and never cached`, async () => {
+    it(`${mode}: served as BYPASS, private, no-store, and never cached`, async () => {
       const c = caches();
       let user = "ada";
       const loader = userLoader(() => user);
@@ -227,7 +227,7 @@ describe("renderForMode() — a fill that reads the request", () => {
       expect(seen[0]).toEqual({ reads: ['header "cookie"'], phase: "fill" });
     });
 
-    it(`${mode} — the fill's loader and render run inside the tracker, which is sealed after`, async () => {
+    it(`${mode}: the fill's loader and render run inside the tracker, which is sealed after`, async () => {
       const c = caches();
       const tracker = fakeTracker(() => []);
       let loadedInside = false;
@@ -253,7 +253,7 @@ describe("renderForMode() — a fill that reads the request", () => {
     });
   }
 
-  it("ppr — a hole fed by a cookie-reading loader never shows one user's data to another", async () => {
+  it("ppr: a hole fed by a cookie-reading loader never shows one user's data to another", async () => {
     const c = caches();
     let user = "user-a";
     const loader = userLoader(() => user);
@@ -284,7 +284,7 @@ describe("renderForMode() — a fill that reads the request", () => {
     expect(forB.content).not.toContain("user-a");
   });
 
-  it("isr — a regeneration that reads the request drops the entry and reports it", async () => {
+  it("isr: a regeneration that reads the request drops the entry and reports it", async () => {
     const c = caches();
     let reads: readonly string[] = [];
     let calls = 0;
@@ -319,7 +319,7 @@ describe("renderForMode() — a fill that reads the request", () => {
 // ---------------------------------------------------------------------------
 // Task 3: response headers
 // ---------------------------------------------------------------------------
-describe("renderForMode() — cache headers", () => {
+describe("renderForMode(): cache headers", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearISRCache();
@@ -327,7 +327,7 @@ describe("renderForMode() — cache headers", () => {
   });
   afterEach(() => _setSSR(true));
 
-  it("static — MISS then HIT, with the static Cache-Control", async () => {
+  it("static: MISS then HIT, with the static Cache-Control", async () => {
     const c = caches();
     const probe = loaderProbe();
     const miss = await render("static", c, probe);
@@ -338,7 +338,7 @@ describe("renderForMode() — cache headers", () => {
     expect(STATIC_CACHE_CONTROL).toBe("public, max-age=0, must-revalidate");
   });
 
-  it("isr — MISS, HIT, then STALE, with s-maxage from revalidate", async () => {
+  it("isr: MISS, HIT, then STALE, with s-maxage from revalidate", async () => {
     const c = caches();
     const probe = loaderProbe();
     const miss = await render("isr", c, probe, "/p", 0.01);
@@ -351,13 +351,13 @@ describe("renderForMode() — cache headers", () => {
     expect(miss.headers["Cache-Control"]).toBe("public, s-maxage=1, stale-while-revalidate=86400");
   });
 
-  it("ssr — no cache headers", async () => {
+  it("ssr: no cache headers", async () => {
     const result = await render("ssr", caches(), loaderProbe());
     expect(result.headers).toEqual({});
   });
 });
 
-describe("privateIfCookie() — Set-Cookie on a cacheable response", () => {
+describe("privateIfCookie(): Set-Cookie on a cacheable response", () => {
   it("a public response that sets a cookie becomes private, no-store", () => {
     const response = new Response("x", {
       status: 200,
@@ -388,7 +388,7 @@ describe("privateIfCookie() — Set-Cookie on a cacheable response", () => {
 // ---------------------------------------------------------------------------
 // Task 4: failures are never cached
 // ---------------------------------------------------------------------------
-describe("renderForMode() — failures", () => {
+describe("renderForMode(): failures", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearISRCache();
@@ -397,7 +397,7 @@ describe("renderForMode() — failures", () => {
   afterEach(() => _setSSR(true));
 
   for (const mode of ["static", "isr", "ppr"] as const) {
-    it(`${mode} — a throwing render propagates and the next request renders again`, async () => {
+    it(`${mode}: a throwing render propagates and the next request renders again`, async () => {
       const c = caches();
       let fail = true;
       let renders = 0;
@@ -416,7 +416,7 @@ describe("renderForMode() — failures", () => {
       expect(renders).toBeGreaterThan(1);
     });
 
-    it(`${mode} — a throwing loader propagates and caches nothing`, async () => {
+    it(`${mode}: a throwing loader propagates and caches nothing`, async () => {
       const c = caches();
       let fail = true;
       const load = async (): Promise<PageLoad> => {
@@ -432,7 +432,7 @@ describe("renderForMode() — failures", () => {
       expect(next.headers["X-Fast-Cache"]).toBe("MISS");
     });
 
-    it(`${mode} — a loader that answers with a Response is returned, not rendered or cached`, async () => {
+    it(`${mode}: a loader that answers with a Response is returned, not rendered or cached`, async () => {
       const c = caches();
       const redirect = new Response(null, { status: 302, headers: { Location: "/login" } });
       const probe = loaderProbe(redirect);
@@ -445,7 +445,7 @@ describe("renderForMode() — failures", () => {
     });
   }
 
-  it("isr — a regeneration whose loader returns 404 drops the entry, and the next request gets the 404", async () => {
+  it("isr: a regeneration whose loader returns 404 drops the entry, and the next request gets the 404", async () => {
     const c = caches();
     let gone = false;
     const notFound = new Response("Not Found", { status: 404 });
@@ -467,7 +467,7 @@ describe("renderForMode() — failures", () => {
 // ---------------------------------------------------------------------------
 // Review fix 10: static pages and PPR shells are bounded apart
 // ---------------------------------------------------------------------------
-describe("renderForMode() — static and PPR bounds", () => {
+describe("renderForMode(): static and PPR bounds", () => {
   beforeEach(() => {
     _setSSR(false);
     _resetDynamicIds();
@@ -498,7 +498,7 @@ describe("renderForMode() — static and PPR bounds", () => {
 // ---------------------------------------------------------------------------
 // Task 2: cache.maxEntries
 // ---------------------------------------------------------------------------
-describe("readCacheConfig() — cache.maxEntries", () => {
+describe("readCacheConfig(): cache.maxEntries", () => {
   it("defaults when the block or the field is absent", () => {
     expect(readCacheConfig(undefined, DEFAULT_CACHE_MAX_ENTRIES)).toEqual({ maxEntries: 1000 });
     expect(readCacheConfig({}, DEFAULT_CACHE_MAX_ENTRIES)).toEqual({ maxEntries: 1000 });
@@ -517,7 +517,7 @@ describe("readCacheConfig() — cache.maxEntries", () => {
   });
 });
 
-describe("readFillOrigin() — server.origin", () => {
+describe("readFillOrigin(): server.origin", () => {
   it("is null when the block or the field is absent, for the listen origin to stand in", () => {
     expect(readFillOrigin(undefined)).toBeNull();
     expect(readFillOrigin({})).toBeNull();

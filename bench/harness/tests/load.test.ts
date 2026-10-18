@@ -23,7 +23,7 @@ function fakeMachine(loads: number[]): {
   };
 }
 
-describe("load guard — threshold", () => {
+describe("load guard: threshold", () => {
   it("defaults to half the cores, PRD-68's rule", () => {
     expect(defaultLoadThreshold(10)).toBe(5);
     expect(defaultLoadThreshold(8)).toBe(4);
@@ -35,8 +35,8 @@ describe("load guard — threshold", () => {
   });
 });
 
-describe("load guard — around a run", () => {
-  it("a quiet machine — records before and after, no violation", async () => {
+describe("load guard: around a run", () => {
+  it("a quiet machine: records before and after, no violation", async () => {
     const machine = fakeMachine([2, 2]);
     const lines: string[] = [];
     const guard = createLoadGuard({
@@ -68,7 +68,7 @@ describe("load guard — around a run", () => {
     expect(guard.violations()).toEqual([]);
   });
 
-  it("load that stays above the threshold through the cooldown — a violation naming run, load and threshold", async () => {
+  it("load that stays above the threshold through the cooldown: a violation naming run, load and threshold", async () => {
     const machine = fakeMachine([9]);
     const guard = createLoadGuard({
       threshold: 5,
@@ -86,7 +86,7 @@ describe("load guard — around a run", () => {
     expect(machine.slept()).toBe(40_000);
   });
 
-  it("a run that throws — still recorded as far as it got, and the error passes through", async () => {
+  it("a run that throws: still recorded as far as it got, and the error passes through", async () => {
     const guard = createLoadGuard({ threshold: 5, cores: 10, log: () => {}, ...fakeMachine([1]) });
     await expect(
       guard.around("broken", async () => {

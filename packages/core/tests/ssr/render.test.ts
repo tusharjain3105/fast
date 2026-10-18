@@ -14,7 +14,7 @@ import { registerSSRRoute, renderToString, server, ssrFetch } from "../../src/ss
 // ---------------------------------------------------------------------------
 // Task 1: renderToString — basic rendering
 // ---------------------------------------------------------------------------
-describe("renderToString — basic rendering", () => {
+describe("renderToString: basic rendering", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -61,7 +61,7 @@ describe("renderToString — basic rendering", () => {
     expect(callCount).toBe(1);
   });
 
-  it("does not trigger DOM APIs — no event registration", async () => {
+  it("does not trigger DOM APIs: no event registration", async () => {
     let listenerAdded = false;
     const origAdd = EventTarget.prototype.addEventListener;
     // oxlint-disable-next-line typescript/no-explicit-any -- patching prototype for spy
@@ -99,7 +99,7 @@ describe("renderToString — basic rendering", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Reactive boundary markers
 // ---------------------------------------------------------------------------
-describe("renderToString — reactive boundary markers", () => {
+describe("renderToString: reactive boundary markers", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -159,7 +159,7 @@ describe("renderToString — reactive boundary markers", () => {
     expect(html).toContain('<script id="fast-state" type="application/json">{}');
   });
 
-  it("IDs are stable and deterministic — reset between renderToString calls", async () => {
+  it("IDs are stable and deterministic: reset between renderToString calls", async () => {
     const name = state("A");
     const html1 = await renderToString(
       () =>
@@ -188,11 +188,11 @@ describe("renderToString — reactive boundary markers", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Client-side hydration
 // ---------------------------------------------------------------------------
-describe("hydrate — client-side hydration", () => {
+describe("hydrate: client-side hydration", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it("does not modify DOM structure — element count identical before and after", async () => {
+  it("does not modify DOM structure: element count identical before and after", async () => {
     const name = state("World");
     const sig = compute(() => name.value);
     const html = await renderToString(() => h("div", null, h("span", null, sig) as Node) as Node);

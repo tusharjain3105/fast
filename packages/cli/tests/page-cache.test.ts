@@ -279,7 +279,7 @@ async function startServer(command: "dev" | "start"): Promise<StartedServer> {
 }
 
 function describeCachedPages(command: "dev" | "start"): void {
-  describe(`fast ${command} — cached pages`, () => {
+  describe(`fast ${command}: cached pages`, () => {
     let server: StartedServer;
 
     beforeAll(async () => {
@@ -296,7 +296,7 @@ function describeCachedPages(command: "dev" | "start"): void {
       await server.stop();
     });
 
-    it("isr — MISS then HIT, the loader runs once, and the hit still carries its data", async () => {
+    it("isr: MISS then HIT, the loader runs once, and the hit still carries its data", async () => {
       const miss = await server.get("/isr");
       const hit = await server.get("/isr");
       expect(miss.headers.get("x-fast-cache")).toBe("MISS");
@@ -310,7 +310,7 @@ function describeCachedPages(command: "dev" | "start"): void {
       expect((await server.calls()).isr).toBe(1);
     });
 
-    it("isr — the query string is part of the key, in any parameter order", async () => {
+    it("isr: the query string is part of the key, in any parameter order", async () => {
       const a = await server.get("/isr?q=a&z=1");
       const sameA = await server.get("/isr?z=1&q=a");
       const b = await server.get("/isr?q=b");
@@ -319,14 +319,14 @@ function describeCachedPages(command: "dev" | "start"): void {
       expect(b.headers.get("x-fast-cache")).toBe("MISS");
     });
 
-    it("revalidate = 0 — the loader and the render run on every request", async () => {
+    it("revalidate = 0: the loader and the render run on every request", async () => {
       await server.get("/zero");
       const second = await server.get("/zero");
       expect(await second.text()).toContain("zero n=2");
       expect(second.headers.get("cache-control")).toBeNull();
     });
 
-    it("static — the loader runs once, the query is ignored, with the static Cache-Control", async () => {
+    it("static: the loader runs once, the query is ignored, with the static Cache-Control", async () => {
       await server.get("/fixed");
       const hit = await server.get("/fixed?ignored=1");
       expect(hit.headers.get("x-fast-cache")).toBe("HIT");
@@ -372,7 +372,7 @@ function describeCachedPages(command: "dev" | "start"): void {
       }
     });
 
-    it("ppr — a hole fed by a cookie-reading loader never shows user A's data to user B", async () => {
+    it("ppr: a hole fed by a cookie-reading loader never shows user A's data to user B", async () => {
       const a = await fetch(`${server.origin}/greet`, { headers: { cookie: "u=user-a" } });
       const b = await fetch(`${server.origin}/greet`, { headers: { cookie: "u=user-b" } });
       expect(a.headers.get("x-fast-cache")).toBe("BYPASS");
@@ -412,20 +412,20 @@ function describeCachedPages(command: "dev" | "start"): void {
       expect(await next.text()).toContain("regen n=3");
     });
 
-    it("static — filled from a URL with a query, neither the loader nor a component sees it", async () => {
+    it("static: filled from a URL with a query, neither the loader nor a component sees it", async () => {
       const response = await server.get("/bare?ref=x");
       const html = await response.text();
       expect(html).toContain("loader=[] component=[]");
       expect(response.headers.get("x-fast-cache")).not.toBe("BYPASS");
     });
 
-    it("static — the loader sees no query, and the data is recorded for the path alone", async () => {
+    it("static: the loader sees no query, and the data is recorded for the path alone", async () => {
       const html = await (await server.get("/plain?q=1")).text();
       expect(html).toContain("search=[] keys=0");
       expect(html).toContain('"fast:loader":{"href":"/plain"');
     });
 
-    it("isr — the hydration href is the cache key's form of the URL", async () => {
+    it("isr: the hydration href is the cache key's form of the URL", async () => {
       const html = await (await server.get("/isr?z=9&c=3")).text();
       expect(html).toContain('"fast:loader":{"href":"/isr?c=3&z=9"');
     });

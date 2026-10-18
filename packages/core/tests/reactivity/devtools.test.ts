@@ -39,7 +39,7 @@ function makeRecorder() {
 // ---------------------------------------------------------------------------
 // Task 1: Engine instrumentation hooks
 // ---------------------------------------------------------------------------
-describe("reactivity devtools hooks — instrumentation", () => {
+describe("reactivity devtools hooks: instrumentation", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _resetDevtools();
@@ -166,7 +166,7 @@ describe("reactivity devtools hooks — instrumentation", () => {
 // ---------------------------------------------------------------------------
 // Stability guarantees: zero calls when disabled, no behavioural change
 // ---------------------------------------------------------------------------
-describe("reactivity devtools hooks — stability", () => {
+describe("reactivity devtools hooks: stability", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _resetDevtools();

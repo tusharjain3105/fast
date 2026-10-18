@@ -275,7 +275,7 @@ describe("_callerLocation() - paths with route-group folders", () => {
     expect(_callerLocation(stack, true)).toBe("/x/routes/(auth)/_layout.tsx:5:23");
   });
 
-  it("eval frame — skipped, so the next real frame is named", () => {
+  it("eval frame: skipped, so the next real frame is named", () => {
     const evalFrame = "    at eval (eval at <anonymous> (/p/a.ts:1:2), <anonymous>:1:1)";
     expect(_callerLocation(frame(evalFrame))).toBeNull();
     const stack = ["Error", evalFrame, "    at Layout (/x/routes/(auth)/_layout.tsx:5:23)"].join(

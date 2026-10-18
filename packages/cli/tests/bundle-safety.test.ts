@@ -152,7 +152,7 @@ describe("the stubbing mechanism actually ran", () => {
 // In this file because every build here writes the same .fast/ directory, and
 // test files run in parallel.
 // ---------------------------------------------------------------------------
-describe("fast build — output layout", () => {
+describe("fast build: output layout", () => {
   // Where the page's boot script asks for it: /.fast/dist/client-entry.js,
   // served from the client output directory.
   const ENTRY = join(DIST, "client", ".fast", "dist", "client-entry.js");

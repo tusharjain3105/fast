@@ -23,7 +23,7 @@ beforeEach(() => {
   });
 });
 
-describe("database adapter — set() / get()", () => {
+describe("database adapter: set() / get()", () => {
   it("set() creates a DB row and sets a session ID cookie", async () => {
     const response = new Response("ok");
     await session.set(response, { userId: "db-u1" });
@@ -80,7 +80,7 @@ describe("database adapter — set() / get()", () => {
   });
 });
 
-describe("database adapter — destroy()", () => {
+describe("database adapter: destroy()", () => {
   it("destroy() removes the DB row and clears the cookie", async () => {
     const setResponse = new Response("ok");
     await session.set(setResponse, { userId: "db-u3" });

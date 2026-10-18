@@ -22,7 +22,7 @@ function call(over: Partial<SavedCall> = {}): SavedCall {
 // ---------------------------------------------------------------------------
 // PRD-82 Task 4: a Playground call becomes a bun test
 // ---------------------------------------------------------------------------
-describe("generateTest() — the source", () => {
+describe("generateTest(): the source", () => {
   it("names the test by condition and outcome", () => {
     expect(generateTest(call()).title).toBe("addTodo as ada: answers 200");
     expect(generateTest(call({ profile: "Anonymous", cookie: null, status: 401 })).title).toBe(
@@ -67,7 +67,7 @@ describe("generateTest() — the source", () => {
   });
 });
 
-describe("writeTest() — into the app's tests/", () => {
+describe("writeTest(): into the app's tests/", () => {
   let root: string;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "fast-studio-test-"));

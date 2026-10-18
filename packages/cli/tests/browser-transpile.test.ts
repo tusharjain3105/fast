@@ -30,7 +30,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Task 1: dev transpile drops imports used only as types
 // ---------------------------------------------------------------------------
-describe("transpileForBrowser() — imports", () => {
+describe("transpileForBrowser(): imports", () => {
   it("drops a binding used only as a type", async () => {
     const js = await transpileForBrowser(source, "ts");
     expect(js).not.toContain("Ctx");
@@ -56,7 +56,7 @@ describe("transpileForBrowser() — imports", () => {
     expect(js).not.toContain("./types");
   });
 
-  it("verbatimModuleSyntax — keeps imports as written", async () => {
+  it("verbatimModuleSyntax: keeps imports as written", async () => {
     const js = await transpileForBrowser(source, "ts", { verbatimModuleSyntax: true });
     expect(js).toContain("Ctx");
     expect(js).toContain("./unused");
@@ -72,7 +72,7 @@ describe("transpileForBrowser() — imports", () => {
   });
 });
 
-describe("readVerbatimModuleSyntax() — the app's tsconfig", () => {
+describe("readVerbatimModuleSyntax(): the app's tsconfig", () => {
   it("is false with no tsconfig", () => {
     expect(readVerbatimModuleSyntax(tmpDir)).toBe(false);
   });
@@ -118,7 +118,7 @@ describe("readVerbatimModuleSyntax() — the app's tsconfig", () => {
   });
 });
 
-describe("dev server — every browser transpile goes through transpileForBrowser()", () => {
+describe("dev server: every browser transpile goes through transpileForBrowser()", () => {
   it("constructs no browser Bun.Transpiler of its own", () => {
     const cli = readFileSync(join(import.meta.dir, "../src/index.ts"), "utf8");
     const own = cli.match(/new Bun\.Transpiler\(\{[^}]*target:\s*"browser"/g) ?? [];
@@ -129,7 +129,7 @@ describe("dev server — every browser transpile goes through transpileForBrowse
 // ---------------------------------------------------------------------------
 // Task 1: fast build output drops them too
 // ---------------------------------------------------------------------------
-describe("Bun.build — client bundle", () => {
+describe("Bun.build: client bundle", () => {
   it("bundles a module that imports a type-only export without type", async () => {
     writeFileSync(
       join(tmpDir, "lib.ts"),

@@ -8,7 +8,7 @@ import { k6Args, parseK6Summary, runK6 } from "../src/k6";
 // Task 3: k6 drives each route and reports rps, p50, p99 and error rate
 // ---------------------------------------------------------------------------
 
-describe("k6 — summary parsing", () => {
+describe("k6: summary parsing", () => {
   function fixture(): { metrics: Record<string, Record<string, number>> } {
     return JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "k6-summary.json"), "utf8"));
   }
@@ -24,14 +24,14 @@ describe("k6 — summary parsing", () => {
     });
   });
 
-  it("no successful response at all — latency falls back to every request, error rate says why", () => {
+  it("no successful response at all: latency falls back to every request, error rate says why", () => {
     const summary = fixture();
     delete summary.metrics["http_req_duration{expected_response:true}"];
     summary.metrics.http_req_failed = { passes: 10, fails: 0, value: 1 };
     expect(parseK6Summary(summary)).toMatchObject({ rps: 0, p50: 0.09, p99: 0.5, errorRate: 1 });
   });
 
-  it("a summary without a metric — throws naming it", () => {
+  it("a summary without a metric: throws naming it", () => {
     expect(() => parseK6Summary({ metrics: { http_reqs: { rate: 1 } } })).toThrow(
       "http_req_duration",
     );
@@ -72,7 +72,7 @@ describe("k6 — summary parsing", () => {
   });
 });
 
-describe("k6 — a real run", () => {
+describe("k6: a real run", () => {
   let server: ReturnType<typeof Bun.serve> | null = null;
 
   beforeAll(() => {
@@ -99,7 +99,7 @@ describe("k6 — a real run", () => {
     expect(result.errorRate).toBe(0);
   }, 30_000);
 
-  it("a route answering 500 — error rate 1", async () => {
+  it("a route answering 500: error rate 1", async () => {
     const result = await runK6({
       url: `http://127.0.0.1:${server?.port}/bad`,
       method: "GET",

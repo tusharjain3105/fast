@@ -46,7 +46,7 @@ function makeApp(): Elysia {
 // ---------------------------------------------------------------------------
 // Task 4: route.ts registration + dual-response GET
 // ---------------------------------------------------------------------------
-describe("fastElysiaPlugin — API route registration", () => {
+describe("fastElysiaPlugin: API route registration", () => {
   it("registers a GET route handler and serializes the result", async () => {
     const res = await makeApp().handle(new Request("http://localhost/items"));
     expect(res.status).toBe(200);
@@ -73,7 +73,7 @@ describe("fastElysiaPlugin — API route registration", () => {
   });
 });
 
-describe("fastElysiaPlugin — dual-response GET (co-located page + route.ts)", () => {
+describe("fastElysiaPlugin: dual-response GET (co-located page + route.ts)", () => {
   it("serves full SSR HTML for an html request", async () => {
     const res = await makeApp().handle(
       new Request("http://localhost/users", { headers: { Accept: "text/html" } }),
@@ -101,7 +101,7 @@ describe("fastElysiaPlugin — dual-response GET (co-located page + route.ts)", 
   });
 });
 
-describe("fastElysiaPlugin — non-co-located pages unaffected", () => {
+describe("fastElysiaPlugin: non-co-located pages unaffected", () => {
   it("a page with no route.ts still renders HTML normally", async () => {
     const app = new Elysia().use(fastElysiaPlugin([{ path: "/about", page }], [], apiHandlers));
     const res = await app.handle(

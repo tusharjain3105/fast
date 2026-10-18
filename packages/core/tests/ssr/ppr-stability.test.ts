@@ -28,7 +28,7 @@ afterEach(() => _setSSR(true));
 // ---------------------------------------------------------------------------
 // Task 1: concurrent render isolation
 // ---------------------------------------------------------------------------
-describe("PPR — concurrent render isolation", () => {
+describe("PPR: concurrent render isolation", () => {
   const oneHole = () =>
     h(
       "div",
@@ -84,7 +84,7 @@ describe("PPR — concurrent render isolation", () => {
 // PPR (outer d0 / inner d1, both fallbacks visible) would require lazy children,
 // a source change out of scope for this tests-only PRD. These tests pin the
 // current behaviour so a future lazy-children change is a deliberate decision.
-describe("PPR — nested Dynamic (eager-eval behaviour)", () => {
+describe("PPR: nested Dynamic (eager-eval behaviour)", () => {
   const nested = () =>
     h(
       "div",
@@ -121,7 +121,7 @@ describe("PPR — nested Dynamic (eager-eval behaviour)", () => {
 // ---------------------------------------------------------------------------
 // Task 3: edge cases — missing props
 // ---------------------------------------------------------------------------
-describe("PPR — Dynamic edge cases", () => {
+describe("PPR: Dynamic edge cases", () => {
   it("shell with no fallback → marker with empty inner, no crash", async () => {
     const shell = await renderPPRShell(() => h(Dynamic, null, h("p", null, "X") as Node) as Node);
     expect(shell).toContain('data-dynamic-id="d0"></div>');
@@ -156,7 +156,7 @@ describe("PPR — Dynamic edge cases", () => {
 // ---------------------------------------------------------------------------
 // Task 4: multi-hole deterministic id consistency
 // ---------------------------------------------------------------------------
-describe("PPR — multi-hole id determinism", () => {
+describe("PPR: multi-hole id determinism", () => {
   const three = () =>
     h(
       "div",
@@ -202,7 +202,7 @@ describe("PPR — multi-hole id determinism", () => {
 // ---------------------------------------------------------------------------
 // Task 5: state-leak prevention
 // ---------------------------------------------------------------------------
-describe("PPR — state-leak prevention", () => {
+describe("PPR: state-leak prevention", () => {
   it("shell mode resets to false after a throwing renderPPRShell", async () => {
     await expect(
       renderPPRShell(() => {

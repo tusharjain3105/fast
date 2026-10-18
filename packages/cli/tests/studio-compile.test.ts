@@ -5,7 +5,7 @@ import { injectFastImports } from "../src/studio/compile";
 // ---------------------------------------------------------------------------
 // Task 4: Studio client compilation — import injection
 // ---------------------------------------------------------------------------
-describe("injectFastImports() — transpiler import re-injection", () => {
+describe("injectFastImports(): transpiler import re-injection", () => {
   it("injects the JSX dev-runtime import for a mangled jsxDEV reference", () => {
     const js = "const a = jsxDEV_7x81h0kn('div', {});";
     const out = injectFastImports(js);

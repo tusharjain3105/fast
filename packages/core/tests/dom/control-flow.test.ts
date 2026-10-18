@@ -23,7 +23,7 @@ function mount(node: Node): HTMLDivElement {
 // ---------------------------------------------------------------------------
 // Task 1: Show — conditional mounting
 // ---------------------------------------------------------------------------
-describe("Show — conditional mounting", () => {
+describe("Show: conditional mounting", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -140,7 +140,7 @@ describe("Show — conditional mounting", () => {
 // ---------------------------------------------------------------------------
 // Task 2: For — keyed list rendering
 // ---------------------------------------------------------------------------
-describe("For — keyed list rendering", () => {
+describe("For: keyed list rendering", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -236,7 +236,7 @@ describe("For — keyed list rendering", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Switch / Match — reactive case matching
 // ---------------------------------------------------------------------------
-describe("Switch — reactive case matching", () => {
+describe("Switch: reactive case matching", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -339,7 +339,7 @@ describe("Switch — reactive case matching", () => {
 // ---------------------------------------------------------------------------
 // Task 4: ErrorBoundary — error catching
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary — error handling", () => {
+describe("ErrorBoundary: error handling", () => {
   // ErrorBoundary catches synchronous render errors — no browser mode required
   // for the error catching itself, but we need DOM for element creation.
   beforeEach(() => _setSSR(false));
@@ -415,7 +415,7 @@ describe("ErrorBoundary — error handling", () => {
 // ---------------------------------------------------------------------------
 // Task 5: conditional() — compiler runtime anchor pattern
 // ---------------------------------------------------------------------------
-describe("conditional — reactive anchor pattern", () => {
+describe("conditional: reactive anchor pattern", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -461,7 +461,7 @@ describe("conditional — reactive anchor pattern", () => {
     expect(container.querySelector("span")).toBeNull();
   });
 
-  it("handles ternary — shows then-branch or else-branch", () => {
+  it("handles ternary: shows then-branch or else-branch", () => {
     const cond = state(true);
     const container = mount(
       conditional(
@@ -480,7 +480,7 @@ describe("conditional — reactive anchor pattern", () => {
     expect(container.textContent).toBe("then");
   });
 
-  it("parent element is not re-created — only anchor's sibling changes", () => {
+  it("parent element is not re-created: only anchor's sibling changes", () => {
     const cond = state(true);
     const frag = conditional(cond, () => h("span", null, "a"));
     const container = mount(frag);

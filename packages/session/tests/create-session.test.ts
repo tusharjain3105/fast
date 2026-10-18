@@ -9,7 +9,7 @@ import { ConfigError } from "../src/errors";
 
 const VALID_SECRET = "a".repeat(32);
 
-describe("createSession() — config validation", () => {
+describe("createSession(): config validation", () => {
   it("throws ConfigError when secret is shorter than 32 characters", () => {
     expect(() => createSession({ adapter: "cookie", secret: "short" })).toThrow(ConfigError);
     expect(() => createSession({ adapter: "cookie", secret: "short" })).toThrow(
@@ -26,7 +26,7 @@ describe("createSession() — config validation", () => {
   });
 });
 
-describe("createSession() — defaults", () => {
+describe("createSession(): defaults", () => {
   it("applies default maxAge of 604800", () => {
     const session = createSession({ adapter: "cookie", secret: VALID_SECRET });
     expect(session.config.maxAge).toBe(604800);
@@ -64,7 +64,7 @@ describe("createSession() — defaults", () => {
   });
 });
 
-describe("createSession() — returned API", () => {
+describe("createSession(): returned API", () => {
   it("returns object with get, set, and destroy methods", () => {
     const session = createSession({ adapter: "cookie", secret: VALID_SECRET });
     expect(typeof session.get).toBe("function");

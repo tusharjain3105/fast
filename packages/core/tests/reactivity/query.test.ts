@@ -11,7 +11,7 @@ import { query } from "../../src/reactivity/query";
 // ---------------------------------------------------------------------------
 // Task 1: query() factory — initial state, success, error transitions
 // ---------------------------------------------------------------------------
-describe("query() — basic state transitions", () => {
+describe("query(): basic state transitions", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -79,7 +79,7 @@ describe("query() — basic state transitions", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Discriminated union type state machine
 // ---------------------------------------------------------------------------
-describe("query() — state machine / discriminated types", () => {
+describe("query(): state machine / discriminated types", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -129,7 +129,7 @@ describe("query() — state machine / discriminated types", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Stale-while-revalidate
 // ---------------------------------------------------------------------------
-describe("query() — stale-while-revalidate", () => {
+describe("query(): stale-while-revalidate", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -193,7 +193,7 @@ describe("query() — stale-while-revalidate", () => {
 // ---------------------------------------------------------------------------
 // Task 4: AbortController cancellation
 // ---------------------------------------------------------------------------
-describe("query() — AbortController cancellation", () => {
+describe("query(): AbortController cancellation", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -260,7 +260,7 @@ describe("query() — AbortController cancellation", () => {
 // ---------------------------------------------------------------------------
 // Task 5: refetch() and mutate()
 // ---------------------------------------------------------------------------
-describe("query() — refetch() and mutate()", () => {
+describe("query(): refetch() and mutate()", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 

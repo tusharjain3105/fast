@@ -54,7 +54,7 @@ async function clashMessage(): Promise<string> {
 // Task 1: the scanner drops group folders
 // ---------------------------------------------------------------------------
 
-describe("isGroupSegment() — what counts as a group", () => {
+describe("isGroupSegment(): what counts as a group", () => {
   it("is a whole folder name in parentheses", () => {
     expect(isGroupSegment("(auth)")).toBe(true);
     expect(isGroupSegment("(a-b_c)")).toBe(true);
@@ -67,7 +67,7 @@ describe("isGroupSegment() — what counts as a group", () => {
   });
 });
 
-describe("scanRoutes() — route groups", () => {
+describe("scanRoutes(): route groups", () => {
   it("a group folder adds no segment", async () => {
     fixture({
       "(auth)/login.tsx": PAGE,
@@ -115,7 +115,7 @@ describe("scanRoutes() — route groups", () => {
   });
 });
 
-describe("scanRoutes() — URL clashes across groups", () => {
+describe("scanRoutes(): URL clashes across groups", () => {
   it("two groups serving one page fail naming both files", async () => {
     fixture({ "(a)/x.tsx": PAGE, "(b)/x.tsx": PAGE });
     const message = await clashMessage();
@@ -150,7 +150,7 @@ describe("scanRoutes() — URL clashes across groups", () => {
 // Task 2: group layouts and middleware
 // ---------------------------------------------------------------------------
 
-describe("layoutChain() — group layouts", () => {
+describe("layoutChain(): group layouts", () => {
   it("wraps a group page in the root layout then the group's", () => {
     fixture({
       "_layout.tsx": LAYOUT,
@@ -190,7 +190,7 @@ function chainFor(pathname: string): string[] {
   return resolveChain(loaded(), pathname).map((entry) => entry.filePath.slice(DIR.length + 1));
 }
 
-describe("findMiddlewareFiles() — group middleware", () => {
+describe("findMiddlewareFiles(): group middleware", () => {
   it("refuses a group middleware when no route table is given, rather than cover nothing", () => {
     fixture({ "(auth)/_middleware.ts": MIDDLEWARE, "(auth)/login.tsx": PAGE });
     expect(() => findMiddlewareFiles(DIR)).toThrow(/route group/);

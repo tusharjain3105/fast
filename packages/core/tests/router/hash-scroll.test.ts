@@ -134,7 +134,7 @@ async function addLateTarget(
 // ---------------------------------------------------------------------------
 // FR1: same-page hash links are left to the browser
 // ---------------------------------------------------------------------------
-describe("initRouter() — same-page hash links", () => {
+describe("initRouter(): same-page hash links", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter("http://localhost/docs");
@@ -154,23 +154,23 @@ describe("initRouter() — same-page hash links", () => {
     return event.defaultPrevented;
   }
 
-  it("a bare #id link — not intercepted", () => {
+  it("a bare #id link: not intercepted", () => {
     expect(clickAnchor("#store")).toBe(false);
   });
 
-  it("a /same-path#id link — not intercepted", () => {
+  it("a /same-path#id link: not intercepted", () => {
     expect(clickAnchor("/docs#store")).toBe(false);
   });
 
-  it("a link to another page with a hash — still intercepted", () => {
+  it("a link to another page with a hash: still intercepted", () => {
     expect(clickAnchor("/other#target")).toBe(true);
   });
 
-  it("a same-path link with a different query and a hash — still intercepted", () => {
+  it("a same-path link with a different query and a hash: still intercepted", () => {
     expect(clickAnchor("/docs?tab=2#store")).toBe(true);
   });
 
-  it("a same-path link without a hash — still intercepted", () => {
+  it("a same-path link without a hash: still intercepted", () => {
     expect(clickAnchor("/docs")).toBe(true);
   });
 });
@@ -178,7 +178,7 @@ describe("initRouter() — same-page hash links", () => {
 // ---------------------------------------------------------------------------
 // FR1 + FR3: url.hash follows the browser's hash changes
 // ---------------------------------------------------------------------------
-describe("url — hashchange", () => {
+describe("url: hashchange", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter("http://localhost/docs");
@@ -216,7 +216,7 @@ describe("url — hashchange", () => {
 // ---------------------------------------------------------------------------
 // FR2: a navigation with a hash scrolls once the new page is in the DOM
 // ---------------------------------------------------------------------------
-describe("navigate() — hash scroll on a client route", () => {
+describe("navigate(): hash scroll on a client route", () => {
   let container: HTMLDivElement;
   let scroll: ScrollLog;
   let unpin: () => void;
@@ -262,21 +262,21 @@ describe("navigate() — hash scroll on a client route", () => {
     heading.remove();
   });
 
-  it("a hash with no matching element — scrolls to the top once the page mounts", async () => {
+  it("a hash with no matching element: scrolls to the top once the page mounts", async () => {
     navigate("/new#missing");
     await flush();
     expect(scroll.toTop).toBe(1);
     expect(scroll.intoView).toEqual([]);
   });
 
-  it("a navigation without a hash — does not scroll", async () => {
+  it("a navigation without a hash: does not scroll", async () => {
     navigate("/new");
     await flush();
     expect(scroll.intoView).toEqual([]);
     expect(scroll.toTop).toBe(0);
   });
 
-  it("a hash-only navigate() on the same page — scrolls without a remount", async () => {
+  it("a hash-only navigate() on the same page: scrolls without a remount", async () => {
     navigate("/docs");
     await flush();
     const page = container.querySelector(".page-docs");
@@ -309,7 +309,7 @@ describe("navigate() — hash scroll on a client route", () => {
       },
     ],
   ] as const) {
-    it(`a ${name} during the wait — drops the late scroll`, async () => {
+    it(`a ${name} during the wait: drops the late scroll`, async () => {
       navigate("/late#late");
       await flush();
       fire();
@@ -318,7 +318,7 @@ describe("navigate() — hash scroll on a client route", () => {
     });
   }
 
-  it("a later navigation during the wait — drops the late scroll", async () => {
+  it("a later navigation during the wait: drops the late scroll", async () => {
     navigate("/late#late");
     await flush();
     navigate("/docs");
@@ -332,7 +332,7 @@ describe("navigate() — hash scroll on a client route", () => {
 // ---------------------------------------------------------------------------
 // FR2: server-rendered and loader pages arrive after a fetch
 // ---------------------------------------------------------------------------
-describe("navigate() — hash scroll on fetched pages", () => {
+describe("navigate(): hash scroll on fetched pages", () => {
   const originalFetch = globalThis.fetch;
   // Outlets left by earlier tests stay subscribed, so every pending fetch for a
   // path is answered, not just the latest.
@@ -407,7 +407,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     _setSSR(true);
   });
 
-  it("a server-nav page — no scroll while the partial is in flight, then its own target", async () => {
+  it("a server-nav page: no scroll while the partial is in flight, then its own target", async () => {
     navigate("/server#shared");
     await flush();
     expect(container.querySelector(".page-old")).not.toBeNull();
@@ -421,7 +421,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(scroll.toTop).toBe(0);
   });
 
-  it("a loader page — no scroll while the data is in flight, then its own target", async () => {
+  it("a loader page: no scroll while the data is in flight, then its own target", async () => {
     navigate("/loaded#shared");
     await flush();
     expect(container.querySelector(".page-old")).not.toBeNull();
@@ -443,7 +443,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     ["/loaded", "pointerdown"],
     ["/server", "wheel"],
   ] as const) {
-    it(`a ${type} while ${route} is in flight — no scroll when the page arrives`, async () => {
+    it(`a ${type} while ${route} is in flight: no scroll when the page arrives`, async () => {
       navigate(`${route}#shared`);
       await flush();
       window.dispatchEvent(new Event(type));
@@ -455,7 +455,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     });
   }
 
-  it("input before a navigation starts — does not cancel its scroll", async () => {
+  it("input before a navigation starts: does not cancel its scroll", async () => {
     window.dispatchEvent(new Event("wheel"));
     navigate("/loaded#shared");
     await flush();
@@ -464,7 +464,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(scroll.intoView).toEqual(["page-new#shared"]);
   });
 
-  it("input while an async route guard runs — cancels the scroll", async () => {
+  it("input while an async route guard runs: cancels the scroll", async () => {
     navigate("/guarded#shared");
     await flush();
     window.dispatchEvent(new Event("wheel"));
@@ -474,7 +474,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(scroll.intoView).toEqual([]);
   });
 
-  it("a failed server-nav fetch — the client fallback page gets the scroll", async () => {
+  it("a failed server-nav fetch: the client fallback page gets the scroll", async () => {
     navigate("/server#shared");
     await flush();
     fail();
@@ -483,7 +483,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(scroll.intoView).toEqual(["page-new#shared"]);
   });
 
-  it("a fetched page overtaken by a client page — only the client page scrolls", async () => {
+  it("a fetched page overtaken by a client page: only the client page scrolls", async () => {
     navigate("/loaded#shared");
     await flush();
     navigate("/client#other");
@@ -495,7 +495,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
     expect(scroll.intoView).toEqual(["page-client#other"]);
   });
 
-  it("two overlapping fetched pages — the stale answer neither renders nor scrolls", async () => {
+  it("two overlapping fetched pages: the stale answer neither renders nor scrolls", async () => {
     navigate("/loaded#shared");
     await flush();
     navigate("/server#shared");
@@ -511,7 +511,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
 
   // Mid-fetch the address bar already shows the new URL over the old page, so a
   // second click on the same link must not be left to the browser.
-  it("a click on the loading page's own hash link mid-fetch — intercepted", async () => {
+  it("a click on the loading page's own hash link mid-fetch: intercepted", async () => {
     navigate("/loaded#shared");
     await flush();
     const anchor = document.createElement("a");
@@ -534,7 +534,7 @@ describe("navigate() — hash scroll on fetched pages", () => {
 // ---------------------------------------------------------------------------
 // FR2: nested layouts, and apps that render without an Outlet
 // ---------------------------------------------------------------------------
-describe("navigate() — hash scroll under a nested layout", () => {
+describe("navigate(): hash scroll under a nested layout", () => {
   let container: HTMLDivElement;
   let scroll: ScrollLog;
 
@@ -565,14 +565,14 @@ describe("navigate() — hash scroll under a nested layout", () => {
     _setSSR(true);
   });
 
-  it("into a layout from outside it — scrolls to the page inside the new layout", async () => {
+  it("into a layout from outside it: scrolls to the page inside the new layout", async () => {
     navigate("/a#shared");
     await flush();
     expect(container.querySelector(".shell .page-a")).not.toBeNull();
     expect(scroll.intoView).toEqual(["page-a#shared"]);
   });
 
-  it("between pages of one layout — scrolls to the new page's target", async () => {
+  it("between pages of one layout: scrolls to the new page's target", async () => {
     navigate("/a");
     await flush();
     navigate("/b#shared");
@@ -582,7 +582,7 @@ describe("navigate() — hash scroll under a nested layout", () => {
   });
 });
 
-describe("navigate() — hash scroll without an Outlet", () => {
+describe("navigate(): hash scroll without an Outlet", () => {
   let scroll: ScrollLog;
 
   beforeEach(() => {
@@ -605,7 +605,7 @@ describe("navigate() — hash scroll without an Outlet", () => {
     expect(scroll.intoView).toEqual(["page-solo#solo"]);
   });
 
-  it("a missing target — scrolls to the top", async () => {
+  it("a missing target: scrolls to the top", async () => {
     navigate("/anywhere#missing");
     await flush();
     expect(scroll.toTop).toBe(1);

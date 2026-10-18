@@ -31,7 +31,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Task 1: db:push — schema apply with production guard
 // ---------------------------------------------------------------------------
-describe("db:push — production guard", () => {
+describe("db:push: production guard", () => {
   it("throws CLIError when NODE_ENV is 'production'", async () => {
     const original = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
@@ -73,7 +73,7 @@ describe("db:push — production guard", () => {
   });
 });
 
-describe("db:push — schema application", () => {
+describe("db:push: schema application", () => {
   it("creates a new table from schema definition", async () => {
     const dbPath = join(tmpDir, "test.db");
     const dbInstance = createDb({
@@ -153,7 +153,7 @@ describe("db:push — schema application", () => {
 // ---------------------------------------------------------------------------
 // Task 2: db:migrate — apply SQL files with tracking
 // ---------------------------------------------------------------------------
-describe("db:migrate — pending migration application", () => {
+describe("db:migrate: pending migration application", () => {
   let dbPath: string;
   let migrationsDir: string;
 
@@ -251,7 +251,7 @@ describe("db:migrate — pending migration application", () => {
 // ---------------------------------------------------------------------------
 // Task 3: db:rollback — revert the most recent migration
 // ---------------------------------------------------------------------------
-describe("db:rollback — revert last migration", () => {
+describe("db:rollback: revert last migration", () => {
   let dbPath: string;
   let migrationsDir: string;
 
@@ -319,7 +319,7 @@ describe("db:rollback — revert last migration", () => {
 // ---------------------------------------------------------------------------
 // Task 4: db:seed — run seed file with --reset
 // ---------------------------------------------------------------------------
-describe("db:seed — seed file discovery and execution", () => {
+describe("db:seed: seed file discovery and execution", () => {
   let dbPath: string;
 
   beforeEach(() => {

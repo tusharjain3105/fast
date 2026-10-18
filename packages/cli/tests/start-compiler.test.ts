@@ -79,7 +79,7 @@ async function startServer(): Promise<StartedServer> {
   return { origin, output: () => out, stop };
 }
 
-describe("fast start — the Fast compiler runs on the server (PRD-104)", () => {
+describe("fast start: the Fast compiler runs on the server (PRD-104)", () => {
   const routeFile = (): string => join(app, "routes", "index.tsx");
 
   it("registers the SSR compiler plugin before the first route import", async () => {

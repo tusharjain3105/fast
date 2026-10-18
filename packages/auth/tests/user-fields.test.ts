@@ -41,7 +41,7 @@ async function appFetch(app: Elysia, path: string, body: unknown) {
 // ---------------------------------------------------------------------------
 // Task 4: user-model extension (custom fields)
 // ---------------------------------------------------------------------------
-describe("user.fields — migration", () => {
+describe("user.fields: migration", () => {
   let client: Database;
   beforeAll(async () => {
     const made = makeApp();
@@ -66,7 +66,7 @@ describe("user.fields — migration", () => {
   });
 });
 
-describe("user.fields — persistence on sign-up", () => {
+describe("user.fields: persistence on sign-up", () => {
   it("persists a custom field provided at sign-up", async () => {
     const { app, client } = makeApp();
     const status = await appFetch(app, "/auth/sign-up/email", {

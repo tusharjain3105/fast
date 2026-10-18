@@ -53,7 +53,7 @@ async function appFetch(
 // Route registration
 // ---------------------------------------------------------------------------
 
-describe("auth.plugin — route registration", () => {
+describe("auth.plugin: route registration", () => {
   let app: Elysia;
 
   beforeAll(() => {
@@ -92,7 +92,7 @@ describe("auth.plugin — route registration", () => {
 // End-to-end flow through Elysia plugin
 // ---------------------------------------------------------------------------
 
-describe("auth.plugin — end-to-end sign-up + sign-in", () => {
+describe("auth.plugin: end-to-end sign-up + sign-in", () => {
   let app: Elysia;
 
   beforeAll(() => {

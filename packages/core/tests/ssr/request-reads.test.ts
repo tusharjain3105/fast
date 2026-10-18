@@ -28,7 +28,7 @@ function context(req: Request): FastServerContext {
 // ---------------------------------------------------------------------------
 // Review fix 1: request reads during a cache fill
 // ---------------------------------------------------------------------------
-describe("trackRequestReads() — the request", () => {
+describe("trackRequestReads(): the request", () => {
   it("records nothing for the URL and the method", () => {
     const tracked = trackRequestReads(request(), undefined);
     expect(tracked.request.url).toBe("http://x/page?q=1");
@@ -93,7 +93,7 @@ describe("trackRequestReads() — the request", () => {
   });
 });
 
-describe("trackRequestReads() — the server context", () => {
+describe("trackRequestReads(): the server context", () => {
   it("records cookies, headers, the session and the user", () => {
     const req = request();
     const tracked = trackRequestReads(req, context(req));
@@ -157,7 +157,7 @@ describe("trackRequestReads() — the server context", () => {
 // ---------------------------------------------------------------------------
 // Review fix C: platform APIs handed the tracked request
 // ---------------------------------------------------------------------------
-describe("trackRequestReads() — fetch, Request and Headers", () => {
+describe("trackRequestReads(): fetch, Request and Headers", () => {
   let server: ReturnType<typeof Bun.serve>;
   let base: string;
 
@@ -200,7 +200,7 @@ describe("trackRequestReads() — fetch, Request and Headers", () => {
 // ---------------------------------------------------------------------------
 // Review fix F: a render inside the tracked context
 // ---------------------------------------------------------------------------
-describe("trackRequestReads() — a render inside the fill", () => {
+describe("trackRequestReads(): a render inside the fill", () => {
   it("a render that reads nothing records nothing", async () => {
     const req = request();
     const tracked = trackRequestReads(req, context(req));
@@ -228,7 +228,7 @@ describe("trackRequestReads() — a render inside the fill", () => {
 // ---------------------------------------------------------------------------
 // Review fix G: reads after the fill has finished
 // ---------------------------------------------------------------------------
-describe("trackRequestReads() — seal", () => {
+describe("trackRequestReads(): seal", () => {
   it("a read after seal() is reported and not added to the fill's reads", () => {
     const tracked = trackRequestReads(request(), undefined);
     const late: string[] = [];
@@ -242,7 +242,7 @@ describe("trackRequestReads() — seal", () => {
 // ---------------------------------------------------------------------------
 // Follow-ups: more ways to read, and what is not a read
 // ---------------------------------------------------------------------------
-describe("trackRequestReads() — follow-ups", () => {
+describe("trackRequestReads(): follow-ups", () => {
   it("records `in`, Object.hasOwn and getOwnPropertyDescriptor on the headers record", () => {
     const req = request();
     const tracked = trackRequestReads(req, context(req));
@@ -346,7 +346,7 @@ describe("trackRequestReads() — follow-ups", () => {
   });
 });
 
-describe("renderToString() — untracked scopes", () => {
+describe("renderToString(): untracked scopes", () => {
   it("copies the scope's session, user and locale as plain data properties", async () => {
     const req = request();
     let seen: PropertyDescriptor | undefined;

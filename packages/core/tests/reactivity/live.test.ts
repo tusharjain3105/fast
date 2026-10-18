@@ -76,7 +76,7 @@ function latestInstance(): MockEventSource {
 // ---------------------------------------------------------------------------
 // Task 1: live() client primitive — state transitions and data updates
 // ---------------------------------------------------------------------------
-describe("live() — state transitions", () => {
+describe("live(): state transitions", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockEventSource();
@@ -155,7 +155,7 @@ describe("live() — state transitions", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Named event channels — on() subscribes to specific event types
 // ---------------------------------------------------------------------------
-describe("live() — named event channels (on())", () => {
+describe("live(): named event channels (on())", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockEventSource();
@@ -239,7 +239,7 @@ describe("live() — named event channels (on())", () => {
 // ---------------------------------------------------------------------------
 // Task 5: calcDelay() — unit tests for exponential backoff math
 // ---------------------------------------------------------------------------
-describe("calcDelay() — exponential backoff math", () => {
+describe("calcDelay(): exponential backoff math", () => {
   const base: ReconnectOptions = {
     maxAttempts: 10,
     initialDelay: 1000,
@@ -276,7 +276,7 @@ describe("calcDelay() — exponential backoff math", () => {
 // ---------------------------------------------------------------------------
 // Task 5: live() reconnection state machine — real short timers
 // ---------------------------------------------------------------------------
-describe("live() — exponential backoff reconnection", () => {
+describe("live(): exponential backoff reconnection", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockEventSource();

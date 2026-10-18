@@ -36,7 +36,7 @@ function makeRequest(opts: { lastEventId?: string } = {}): Request {
 // ---------------------------------------------------------------------------
 // Task 3: Server-side sse() handler
 // ---------------------------------------------------------------------------
-describe("sse() — response headers", () => {
+describe("sse(): response headers", () => {
   it("sets Content-Type: text/event-stream", async () => {
     const handler = sse(async (_emit) => () => {});
     const response = await handler({ request: makeRequest() });
@@ -60,7 +60,7 @@ describe("sse() — response headers", () => {
   });
 });
 
-describe("sse() — emit() output format", () => {
+describe("sse(): emit() output format", () => {
   it("writes event:\\ndata:\\n\\n format for named events", async () => {
     const handler = sse(async (emit) => {
       emit("user-joined", { id: 1 });
@@ -112,7 +112,7 @@ describe("sse() — emit() output format", () => {
   });
 });
 
-describe("sse() — Last-Event-ID replay (Task 4)", () => {
+describe("sse(): Last-Event-ID replay (Task 4)", () => {
   it("passes null lastEventId when header is absent", async () => {
     let receivedId: string | null = "not-set";
 
@@ -140,7 +140,7 @@ describe("sse() — Last-Event-ID replay (Task 4)", () => {
   });
 });
 
-describe("sse() — cleanup on disconnect (Task 3)", () => {
+describe("sse(): cleanup on disconnect (Task 3)", () => {
   it("calls cleanup function when request is aborted", async () => {
     let cleanupCalled = false;
 
@@ -175,7 +175,7 @@ describe("sse() — cleanup on disconnect (Task 3)", () => {
 // Heartbeat is tested via a configurable interval factory in sse.ts.
 // The 25-second production interval is too long for unit tests; we verify
 // the heartbeat mechanism using a short interval via the injectable option.
-describe("sse() — heartbeat (Task 4)", () => {
+describe("sse(): heartbeat (Task 4)", () => {
   it("sends : heartbeat comment after the configured interval elapses", async () => {
     const handler = sse(async (_emit) => () => {}, { heartbeatMs: 20 });
     const response = await handler({ request: makeRequest() });

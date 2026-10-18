@@ -22,7 +22,7 @@ export default function Layout({ children }) {
 }
 `;
 
-describe("transform() — source locations", () => {
+describe("transform(): source locations", () => {
   it("records the file, line and condition of a <Show> relative to sourceRoot", () => {
     const { code } = transform("/app/routes/auth/_layout.tsx", SOURCE, { sourceRoot: "/app" });
     expect(code).toContain('__loc={"routes/auth/_layout.tsx:7:7"}');
@@ -50,7 +50,7 @@ describe("transform() — source locations", () => {
   });
 });
 
-describe("stripServerExports() — line numbers", () => {
+describe("stripServerExports(): line numbers", () => {
   it("a stripped handler keeps the lines after it where they were", () => {
     const source = `export async function GET() {\n  return new Response("x");\n}\n\nexport default function Page() {\n  return <p>page</p>;\n}\n`;
     const { code } = stripServerExports("/app/routes/page.tsx", source);

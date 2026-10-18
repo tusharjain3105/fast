@@ -37,7 +37,7 @@ async function status(app: Elysia, path: string, method = "GET", body?: unknown)
 // ---------------------------------------------------------------------------
 // Task 1: OAuth / social provider factories
 // ---------------------------------------------------------------------------
-describe("oauth providers — factory shape", () => {
+describe("oauth providers: factory shape", () => {
   it("google() returns a typed oauth provider config", () => {
     const p = google({ clientId: "id", clientSecret: "secret" });
     expect(p).toEqual({
@@ -56,7 +56,7 @@ describe("oauth providers — factory shape", () => {
   });
 });
 
-describe("oauth providers — route registration", () => {
+describe("oauth providers: route registration", () => {
   let app: Elysia;
   beforeAll(() => {
     ({ app } = makeApp());

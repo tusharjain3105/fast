@@ -9,7 +9,7 @@ afterEach(() => _setSSR(true));
 // ---------------------------------------------------------------------------
 // Diamond / glitch — a → b, a → c, b+c → d
 // ---------------------------------------------------------------------------
-describe("edge-cases — diamond dependency", () => {
+describe("edge-cases: diamond dependency", () => {
   it("subscriber fires exactly once after single state change", () => {
     const a = state(0);
     const b = compute(() => a.value * 2);
@@ -50,7 +50,7 @@ describe("edge-cases — diamond dependency", () => {
 // ---------------------------------------------------------------------------
 // Long dependency chain — propagation through 5 levels
 // ---------------------------------------------------------------------------
-describe("edge-cases — long dependency chains", () => {
+describe("edge-cases: long dependency chains", () => {
   it("value propagates correctly through 5-level chain", () => {
     const s = state(1);
     const c1 = compute(() => s.value + 1);
@@ -86,7 +86,7 @@ describe("edge-cases — long dependency chains", () => {
 // ---------------------------------------------------------------------------
 // Conditional / dynamic dependencies
 // ---------------------------------------------------------------------------
-describe("edge-cases — conditional dependencies", () => {
+describe("edge-cases: conditional dependencies", () => {
   it("switching branches does not fire subscriber for old branch changes", () => {
     const flag = state(true);
     const a = state(1);
@@ -143,7 +143,7 @@ describe("edge-cases — conditional dependencies", () => {
 // ---------------------------------------------------------------------------
 // Nested compute() — outer is invalidated when inner dep changes
 // ---------------------------------------------------------------------------
-describe("edge-cases — nested compute", () => {
+describe("edge-cases: nested compute", () => {
   it("outer compute re-evaluates when inner compute's dep changes", () => {
     const s = state(1);
     const inner = compute(() => s.value * 10);
@@ -171,7 +171,7 @@ describe("edge-cases — nested compute", () => {
 // ---------------------------------------------------------------------------
 // Subscribe / unsubscribe lifecycle
 // ---------------------------------------------------------------------------
-describe("edge-cases — subscribe / unsubscribe", () => {
+describe("edge-cases: subscribe / unsubscribe", () => {
   it("unsubscribing mid-notification does not cause errors", () => {
     const s = state(0);
     let count = 0;
@@ -230,7 +230,7 @@ describe("edge-cases — subscribe / unsubscribe", () => {
 // ---------------------------------------------------------------------------
 // store() — array mutations and path isolation
 // ---------------------------------------------------------------------------
-describe("edge-cases — store() array mutations", () => {
+describe("edge-cases: store() array mutations", () => {
   it("push() notifies length subscribers", () => {
     const list = store<number[]>([1, 2, 3]);
     const lengthC = compute(() => list.length);
@@ -303,7 +303,7 @@ describe("edge-cases — store() array mutations", () => {
 // ---------------------------------------------------------------------------
 // Subscriber triggering state write (potential infinite loop)
 // ---------------------------------------------------------------------------
-describe("edge-cases — subscriber side effects", () => {
+describe("edge-cases: subscriber side effects", () => {
   it("subscriber writing to a different state does not cause infinite loop", () => {
     const a = state(0);
     const b = state(0);

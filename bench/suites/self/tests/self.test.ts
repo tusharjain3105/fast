@@ -30,7 +30,7 @@ function installedVersion(name: string): string {
 // Task 2: the five self scenarios
 // ---------------------------------------------------------------------------
 
-describe("self suite — scenarios", () => {
+describe("self suite: scenarios", () => {
   it("covers update, hydration, cold start, bundle and SSR, all for fast with warmups", async () => {
     const scenarios = await createSelfSuite({ quick: true }).scenarios(context);
     const names = scenarios.map((scenario) => scenario.name);
@@ -73,7 +73,7 @@ describe("self suite — scenarios", () => {
     });
   });
 
-  it("a core override that does not exist — the error names its path", async () => {
+  it("a core override that does not exist: the error names its path", async () => {
     const missing = join(import.meta.dir, "fixtures", "no-such-core.ts");
     await expect(createSelfSuite({ corePath: missing }).scenarios(context)).rejects.toThrow(
       missing,
@@ -85,7 +85,7 @@ describe("self suite — scenarios", () => {
 // Task 2: the bundle scenario measures the real fast build output
 // ---------------------------------------------------------------------------
 
-describe("self suite — bundle through fast build", () => {
+describe("self suite: bundle through fast build", () => {
   let dir = "";
 
   beforeEach(() => {
@@ -126,7 +126,7 @@ describe("self suite — bundle through fast build", () => {
 // Task 2: a deliberate regression is flagged by bun run bench self
 // ---------------------------------------------------------------------------
 
-describe("bun run bench self — deliberate regression", () => {
+describe("bun run bench self: deliberate regression", () => {
   let dir = "";
 
   beforeEach(() => {

@@ -33,7 +33,7 @@ function measured(scenario: Scenario | undefined): MeasuredScenario {
 // Task 3: the server suite's scenarios, exclusion and machine load
 // ---------------------------------------------------------------------------
 
-describe("server suite — scenarios", () => {
+describe("server suite: scenarios", () => {
   it("drives 50 and 200 connections; 1000 only when asked, on a machine with a raised backlog", () => {
     expect(connectionLevels({})).toEqual([50, 200]);
     expect(connectionLevels({ with1000: true })).toEqual([50, 200, 1000]);
@@ -130,7 +130,7 @@ describe("server suite — scenarios", () => {
     });
   }, 60_000);
 
-  it("a busy machine — the run is marked invalid, naming the framework's run", async () => {
+  it("a busy machine: the run is marked invalid, naming the framework's run", async () => {
     const suite = createServerSuite({
       quick: true,
       loadGuard: quietGuard(8),

@@ -52,7 +52,7 @@ function warnings(): string[] {
   return warn.mock.calls.map((call: unknown[]) => call.map(String).join(" "));
 }
 
-describe("hydrate() — server and browser disagree", () => {
+describe("hydrate(): server and browser disagree", () => {
   beforeEach(() => {
     _setSSR(false);
     warn = spyOn(console, "warn").mockImplementation(() => {});

@@ -15,7 +15,7 @@ import { renderToString } from "../../src/ssr/render";
 // PRD-113: plain imported reads render without markers; hydration stays aligned
 // ---------------------------------------------------------------------------
 
-describe("_readImported() — SSR and hydration", () => {
+describe("_readImported(): SSR and hydration", () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="root"></div>';
   });

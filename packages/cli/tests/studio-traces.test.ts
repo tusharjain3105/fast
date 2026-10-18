@@ -28,7 +28,7 @@ function trace(overrides: Partial<Trace> = {}): Trace {
 // ---------------------------------------------------------------------------
 // PRD-81 Task 1: traces over HTTP, the one shape every consumer reads
 // ---------------------------------------------------------------------------
-describe("createStudioHandler() — trace endpoints", () => {
+describe("createStudioHandler(): trace endpoints", () => {
   afterEach(() => disableTracing());
 
   it("serves traces from /api/traces and one by id", async () => {
@@ -99,7 +99,7 @@ describe("createStudioHandler() — trace endpoints", () => {
 // ---------------------------------------------------------------------------
 // PRD-81 Task 2: the Studio 2 shell
 // ---------------------------------------------------------------------------
-describe("createStudioHandler() — Studio 2 shell", () => {
+describe("createStudioHandler(): Studio 2 shell", () => {
   async function shell(appName?: string): Promise<string> {
     const handler = createStudioHandler({ enabled: true, appName });
     const res = (await handler(new Request("http://localhost/__studio"))) as Response;

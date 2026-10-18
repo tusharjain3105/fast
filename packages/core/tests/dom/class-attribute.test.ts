@@ -15,7 +15,7 @@ import { renderToString } from "../../src/ssr/render";
 // PRD-120: class renders like className on the client
 // ---------------------------------------------------------------------------
 
-describe("h() — class on the client", () => {
+describe("h(): class on the client", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -32,7 +32,7 @@ describe("h() — class on the client", () => {
     expect(el.className).toBe("b");
   });
 
-  it("reactive class that becomes null — same result as className", () => {
+  it("reactive class that becomes null: same result as className", () => {
     const cls = state<string | null>("a");
     const viaClass = h("div", { class: compute(() => cls.value) }) as HTMLElement;
     const viaClassName = h("div", { className: compute(() => cls.value) }) as HTMLElement;
@@ -50,14 +50,14 @@ describe("h() — class on the client", () => {
     expect(path.getAttribute("class")).toBe("b");
   });
 
-  it("class and className together — joined, class first, in either prop order", () => {
+  it("class and className together: joined, class first, in either prop order", () => {
     const a = h("div", { class: "x", className: "y" }) as HTMLElement;
     const b = h("div", { className: "y", class: "x" }) as HTMLElement;
     expect(a.className).toBe("x y");
     expect(b.className).toBe("x y");
   });
 
-  it("class and className together — both reactive, both keep updating", () => {
+  it("class and className together: both reactive, both keep updating", () => {
     const one = state("x");
     const two = state("y");
     const el = h("div", {
@@ -71,7 +71,7 @@ describe("h() — class on the client", () => {
     expect(el.className).toBe("p q");
   });
 
-  it("class and className together on SVG — joined and updating", () => {
+  it("class and className together on SVG: joined and updating", () => {
     const flag = state("on");
     const svg = h("svg", { class: compute(() => flag.value), className: "icon" }) as Element;
     expect(svg.getAttribute("class")).toBe("on icon");
@@ -79,7 +79,7 @@ describe("h() — class on the client", () => {
     expect(svg.getAttribute("class")).toBe("off icon");
   });
 
-  it("class and className together — an empty or missing side adds no stray space", () => {
+  it("class and className together: an empty or missing side adds no stray space", () => {
     expect((h("div", { class: "", className: "y" }) as HTMLElement).className).toBe("y");
     expect((h("div", { class: "x", className: undefined }) as HTMLElement).className).toBe("x");
   });
@@ -89,7 +89,7 @@ describe("h() — class on the client", () => {
 // PRD-120: class in SSR string mode
 // ---------------------------------------------------------------------------
 
-describe("h() — class in SSR", () => {
+describe("h(): class in SSR", () => {
   beforeEach(() => _setSSRStringMode(true));
   afterEach(() => _setSSRStringMode(false));
 
@@ -98,12 +98,12 @@ describe("h() — class in SSR", () => {
     expect(String(h("div", { class: compute(() => "b") }))).toContain('class="b"');
   });
 
-  it("class and className together — one class attribute, class first", () => {
+  it("class and className together: one class attribute, class first", () => {
     const html = String(h("div", { className: "y", class: "x" }));
     expect(html).toBe('<div class="x y"></div>');
   });
 
-  it("class and className together on SVG — one class attribute", () => {
+  it("class and className together on SVG: one class attribute", () => {
     const html = String(h("svg", { class: compute(() => "on"), className: "icon" }));
     expect(html).toContain('class="on icon"');
     expect(html.match(/class=/g)?.length).toBe(1);
@@ -114,7 +114,7 @@ describe("h() — class in SSR", () => {
 // PRD-120: class hydrates and updates
 // ---------------------------------------------------------------------------
 
-describe("hydrateApp() — class", () => {
+describe("hydrateApp(): class", () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="root"></div>';
   });

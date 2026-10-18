@@ -17,7 +17,7 @@ import { state } from "../../src/reactivity/state";
 // ---------------------------------------------------------------------------
 // Task 1: Show plus sibling
 // ---------------------------------------------------------------------------
-describe("compute() — shared between a Show branch and a sibling", () => {
+describe("compute(): shared between a Show branch and a sibling", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -47,11 +47,11 @@ describe("compute() — shared between a Show branch and a sibling", () => {
 // ---------------------------------------------------------------------------
 // Task 1: Early readers during a flush
 // ---------------------------------------------------------------------------
-describe("compute() — early reader during a flush", () => {
+describe("compute(): early reader during a flush", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it(".value as the early reader — subscriber still receives the new value", () => {
+  it(".value as the early reader: subscriber still receives the new value", () => {
     const s = state(1);
     const trigger = compute(() => s.value);
     const label = compute(() => "n=" + s.value);
@@ -65,7 +65,7 @@ describe("compute() — early reader during a flush", () => {
     expect(seen).toEqual(["n=2"]);
   });
 
-  it("peek() as the early reader — subscriber still receives the new value", () => {
+  it("peek() as the early reader: subscriber still receives the new value", () => {
     const s = state(1);
     const trigger = compute(() => s.value);
     const label = compute(() => "n=" + s.value);
@@ -77,7 +77,7 @@ describe("compute() — early reader during a flush", () => {
     expect(seen).toEqual(["n=2"]);
   });
 
-  it("subscribe() as the early reader — old subscriber updates, new one is not re-notified", () => {
+  it("subscribe() as the early reader: old subscriber updates, new one is not re-notified", () => {
     const s = state(1);
     const trigger = compute(() => s.value);
     const label = compute(() => "n=" + s.value);
@@ -94,7 +94,7 @@ describe("compute() — early reader during a flush", () => {
     expect(late).toEqual([]);
   });
 
-  it("chain of three computes — every subscriber in the chain receives the new value", () => {
+  it("chain of three computes: every subscriber in the chain receives the new value", () => {
     const s = state(1);
     const trigger = compute(() => s.value);
     const a = compute(() => s.value + 1);
@@ -114,7 +114,7 @@ describe("compute() — early reader during a flush", () => {
     expect(seenC).toEqual(["c=6"]);
   });
 
-  it("inside batch() — subscriber receives only the final value, once", () => {
+  it("inside batch(): subscriber receives only the final value, once", () => {
     const s = state(1);
     const trigger = compute(() => s.value);
     const label = compute(() => "n=" + s.value);
@@ -133,7 +133,7 @@ describe("compute() — early reader during a flush", () => {
 // ---------------------------------------------------------------------------
 // Task 1: Notification count per subscriber
 // ---------------------------------------------------------------------------
-describe("compute() — notification count per subscriber", () => {
+describe("compute(): notification count per subscriber", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -153,7 +153,7 @@ describe("compute() — notification count per subscriber", () => {
     expect([first, second]).toEqual([2, 2]);
   });
 
-  it("same callback subscribed twice — called once per change, one unsubscribe removes it", () => {
+  it("same callback subscribed twice: called once per change, one unsubscribe removes it", () => {
     const s = state(1);
     const label = compute(() => "n=" + s.value);
     const seen: string[] = [];
@@ -171,7 +171,7 @@ describe("compute() — notification count per subscriber", () => {
     expect(seen).toEqual(["n=2"]);
   });
 
-  it("does not notify when the value is unchanged by Object.is — even after an early read", () => {
+  it("does not notify when the value is unchanged by Object.is: even after an early read", () => {
     const s = state(2);
     const trigger = compute(() => s.value);
     const parity = compute(() => s.value % 2);
@@ -183,7 +183,7 @@ describe("compute() — notification count per subscriber", () => {
     expect(calls).toBe(0);
   });
 
-  it("NaN result is unchanged by Object.is — no notification", () => {
+  it("NaN result is unchanged by Object.is: no notification", () => {
     const s = state(1);
     const trigger = compute(() => s.value);
     const nan = compute(() => (s.value > 0 ? Number.NaN : 0));
@@ -199,7 +199,7 @@ describe("compute() — notification count per subscriber", () => {
 // ---------------------------------------------------------------------------
 // Task 1: Re-entrant write inside a subscriber
 // ---------------------------------------------------------------------------
-describe("compute() — re-entrant write inside a subscriber", () => {
+describe("compute(): re-entrant write inside a subscriber", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -221,7 +221,7 @@ describe("compute() — re-entrant write inside a subscriber", () => {
     expect(seen).toEqual([3]);
   });
 
-  it("write inside batch() in a subscriber — later subscribers get the newest value once", () => {
+  it("write inside batch() in a subscriber: later subscribers get the newest value once", () => {
     const s = state(1);
     const other = state(0);
     const label = compute(() => s.value + other.value);

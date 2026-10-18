@@ -29,7 +29,7 @@ function tarballName(pkg: string): string {
   return `fast-${pkg}-${version}.tgz`;
 }
 
-describe("portable install — tarballs outside the monorepo", () => {
+describe("portable install: tarballs outside the monorepo", () => {
   let root: string;
   let releaseDir: string;
   let appDir: string;

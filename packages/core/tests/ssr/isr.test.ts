@@ -23,10 +23,10 @@ function counter(): { render: () => Promise<string>; count: () => number } {
 // ---------------------------------------------------------------------------
 // Task 2: revalidate
 // ---------------------------------------------------------------------------
-describe("handleISRRequest() — revalidate", () => {
+describe("handleISRRequest(): revalidate", () => {
   beforeEach(() => _clearISRCache());
 
-  it("revalidate 0 — renders on every request and caches nothing", async () => {
+  it("revalidate 0: renders on every request and caches nothing", async () => {
     const page = counter();
     const first = await handleISRRequest("/zero", 0, page.render);
     const second = await handleISRRequest("/zero", 0, page.render);
@@ -37,7 +37,7 @@ describe("handleISRRequest() — revalidate", () => {
     expect(_isrCacheSize()).toBe(0);
   });
 
-  it("revalidate 0 — sends no shared Cache-Control, like SSR", async () => {
+  it("revalidate 0: sends no shared Cache-Control, like SSR", async () => {
     const result = await handleISRRequest("/zero", 0, async () => "<p>x</p>");
     expect(result.headers["Cache-Control"]).toBeUndefined();
     expect(result.headers["X-Fast-Cache"]).toBe("MISS");
@@ -55,7 +55,7 @@ describe("handleISRRequest() — revalidate", () => {
 // ---------------------------------------------------------------------------
 // Task 2: cache keys
 // ---------------------------------------------------------------------------
-describe("pageCacheKey() — path plus sorted query", () => {
+describe("pageCacheKey(): path plus sorted query", () => {
   it("is the path alone when there is no query", () => {
     expect(pageCacheKey(new URL("http://x/search"))).toBe("/search");
     expect(pageCacheKey(new URL("http://x/search?"))).toBe("/search");
@@ -78,7 +78,7 @@ describe("pageCacheKey() — path plus sorted query", () => {
 // ---------------------------------------------------------------------------
 // Task 2: LRU bound
 // ---------------------------------------------------------------------------
-describe("handleISRRequest() — LRU bound", () => {
+describe("handleISRRequest(): LRU bound", () => {
   beforeEach(() => _clearISRCache());
   afterEach(() => setISRCacheLimit(DEFAULT_CACHE_MAX_ENTRIES));
 
@@ -105,7 +105,7 @@ describe("handleISRRequest() — LRU bound", () => {
 // ---------------------------------------------------------------------------
 // Task 3: headers
 // ---------------------------------------------------------------------------
-describe("handleISRRequest() — headers", () => {
+describe("handleISRRequest(): headers", () => {
   beforeEach(() => _clearISRCache());
 
   it("MISS, then HIT, with the mode's Cache-Control", async () => {
@@ -132,7 +132,7 @@ describe("handleISRRequest() — headers", () => {
 // ---------------------------------------------------------------------------
 // Task 4: failures
 // ---------------------------------------------------------------------------
-describe("handleISRRequest() — failures", () => {
+describe("handleISRRequest(): failures", () => {
   beforeEach(() => _clearISRCache());
 
   it("a throwing first render propagates and caches nothing", async () => {
@@ -189,7 +189,7 @@ describe("handleISRRequest() — failures", () => {
 // ---------------------------------------------------------------------------
 // Review fixes: header clamp, repeated keys, uncacheable fills, loader answers
 // ---------------------------------------------------------------------------
-describe("handleISRRequest() — s-maxage clamp", () => {
+describe("handleISRRequest(): s-maxage clamp", () => {
   beforeEach(() => _clearISRCache());
 
   it("revalidate = Infinity or above a year is sent as one year", async () => {
@@ -202,7 +202,7 @@ describe("handleISRRequest() — s-maxage clamp", () => {
   });
 });
 
-describe("pageCacheKey() — repeated keys", () => {
+describe("pageCacheKey(): repeated keys", () => {
   it("keeps a repeated key's values in order, and sorts around them", () => {
     const one = pageCacheKey(new URL("http://x/s?t=x&b=1&t=y"));
     const two = pageCacheKey(new URL("http://x/s?b=1&t=x&t=y"));
@@ -211,7 +211,7 @@ describe("pageCacheKey() — repeated keys", () => {
   });
 });
 
-describe("_handleISRPage() — fills that must not be cached", () => {
+describe("_handleISRPage(): fills that must not be cached", () => {
   beforeEach(() => _clearISRCache());
 
   it("an uncacheable fill is served as BYPASS and nothing is stored", async () => {

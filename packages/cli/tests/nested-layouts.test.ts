@@ -124,7 +124,7 @@ function testIds(html: string): string[] {
 const CHAIN = ["root-layout", "a-layout", "b-layout"];
 
 function describeNesting(command: "dev" | "start"): void {
-  describe(`fast ${command} — nested layouts`, () => {
+  describe(`fast ${command}: nested layouts`, () => {
     let server: StartedServer;
 
     beforeAll(async () => {
@@ -147,7 +147,7 @@ function describeNesting(command: "dev" | "start"): void {
       ["/a/b/isr", "page-isr"],
       ["/a/b/ppr", "page-ppr"],
     ] as const) {
-      it(`${path} — the page renders inside every layout above it, outermost first`, async () => {
+      it(`${path}: the page renders inside every layout above it, outermost first`, async () => {
         const html = await server.get(path);
         expect(testIds(html)).toEqual([...CHAIN, testId]);
         // One Outlet anchor pair per layout plus the page's, so hydration lines up.
@@ -156,15 +156,15 @@ function describeNesting(command: "dev" | "start"): void {
       });
     }
 
-    it("/a — a page above the deepest layout gets only the layouts above it", async () => {
+    it("/a: a page above the deepest layout gets only the layouts above it", async () => {
       expect(testIds(await server.get("/a"))).toEqual(["root-layout", "a-layout", "page-a"]);
     });
 
-    it("/outside — a sibling outside a/ gets only the root layout", async () => {
+    it("/outside: a sibling outside a/ gets only the root layout", async () => {
       expect(testIds(await server.get("/outside"))).toEqual(["root-layout", "page-outside"]);
     });
 
-    it("/u/7 — a layout in a dynamic segment directory wraps its page", async () => {
+    it("/u/7: a layout in a dynamic segment directory wraps its page", async () => {
       expect(testIds(await server.get("/u/7"))).toEqual([
         "root-layout",
         "user-layout",

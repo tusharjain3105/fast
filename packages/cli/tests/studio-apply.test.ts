@@ -8,7 +8,7 @@ import { applyRenderMode, renderModeEdit } from "../src/studio/apply";
 // ---------------------------------------------------------------------------
 // PRD-82 Task 5: Speed's Apply writes one line into the page
 // ---------------------------------------------------------------------------
-describe("renderModeEdit() — where the line goes", () => {
+describe("renderModeEdit(): where the line goes", () => {
   it("goes after the last import, with a blank line either side", () => {
     const source = `import { state } from "@fast/core";
 import {
@@ -69,7 +69,7 @@ export default function About() {
   });
 });
 
-describe("applyRenderMode() — the file", () => {
+describe("applyRenderMode(): the file", () => {
   let root: string;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "fast-apply-"));

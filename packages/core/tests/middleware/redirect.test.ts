@@ -11,7 +11,7 @@ import { describe, expect, it } from "bun:test";
 
 import { isRedirectResponse, redirectResponse, toNavRedirect } from "../../src/middleware/redirect";
 
-describe("redirectResponse() — the helper", () => {
+describe("redirectResponse(): the helper", () => {
   it("defaults to 302 and carries the location", () => {
     const response = redirectResponse("/login");
     expect(response.status).toBe(302);
@@ -23,7 +23,7 @@ describe("redirectResponse() — the helper", () => {
   });
 });
 
-describe("isRedirectResponse() — recognising by shape", () => {
+describe("isRedirectResponse(): recognising by shape", () => {
   it("recognises a redirect built without the helper", () => {
     const plain = new Response(null, { status: 302, headers: { location: "/login" } });
     expect(isRedirectResponse(plain)).toBe(true);
@@ -45,7 +45,7 @@ describe("isRedirectResponse() — recognising by shape", () => {
   });
 });
 
-describe("toNavRedirect() — what a Fast navigation gets instead", () => {
+describe("toNavRedirect(): what a Fast navigation gets instead", () => {
   it("answers 200 with the target in a redirect field", async () => {
     const response = toNavRedirect(redirectResponse("/login?redirect_to=%2Fadmin"));
     expect(response.status).toBe(200);

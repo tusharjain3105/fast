@@ -9,7 +9,7 @@ import {
 // ---------------------------------------------------------------------------
 // Task 5: manifest generator — source code generation and idempotency
 // ---------------------------------------------------------------------------
-describe("buildManifestSource() — manifest source code generation", () => {
+describe("buildManifestSource(): manifest source code generation", () => {
   it("produces a TypeScript export of the manifest constant", () => {
     const manifest: RouteManifest = { "/": "index.js" };
     const src = buildManifestSource(manifest);
@@ -44,7 +44,7 @@ describe("buildManifestSource() — manifest source code generation", () => {
   });
 });
 
-describe("buildManifestSource() — idempotency", () => {
+describe("buildManifestSource(): idempotency", () => {
   it("produces identical output when called twice with the same manifest", () => {
     const manifest: RouteManifest = {
       "/": "index-ABC.js",
@@ -62,7 +62,7 @@ describe("buildManifestSource() — idempotency", () => {
   });
 });
 
-describe("parseManifestSource() — round-trip", () => {
+describe("parseManifestSource(): round-trip", () => {
   it("parses back the original manifest from generated source", () => {
     const original: RouteManifest = {
       "/": "index.js",
@@ -74,7 +74,7 @@ describe("parseManifestSource() — round-trip", () => {
   });
 });
 
-describe("buildManifestFromChunks() — chunk discovery", () => {
+describe("buildManifestFromChunks(): chunk discovery", () => {
   it("maps route scanned files to their expected chunk names", async () => {
     // Import here so we don't shadow the other describes
     const { buildManifestFromChunks } = await import("../../src/router/manifest-gen");

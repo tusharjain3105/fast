@@ -15,7 +15,7 @@ function entry(prefix: string): MiddlewareEntry {
   return { prefix, filePath: `routes${prefix}/_middleware.ts`, middleware: noop };
 }
 
-describe("resolveChain() — depth composition", () => {
+describe("resolveChain(): depth composition", () => {
   const entries = [entry(""), entry("/admin")];
 
   it("returns root then admin for a path beneath both", () => {
@@ -44,7 +44,7 @@ describe("resolveChain() — depth composition", () => {
   });
 });
 
-describe("resolveChain() — dynamic segments", () => {
+describe("resolveChain(): dynamic segments", () => {
   // ":id" comes from convertSegment("[id]"), so the matching rule here is the
   // router's own. A second rule would drift from it.
   const entries = [entry("/users/:id")];
@@ -78,7 +78,7 @@ describe("resolveChain() — dynamic segments", () => {
   });
 });
 
-describe("coveredPrefixes() — what the client is told", () => {
+describe("coveredPrefixes(): what the client is told", () => {
   it("lists every prefix once, shortest first", () => {
     expect(coveredPrefixes([entry("/admin/users"), entry(""), entry("/admin")])).toEqual([
       "",

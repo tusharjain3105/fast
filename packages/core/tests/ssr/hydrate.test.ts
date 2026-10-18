@@ -60,7 +60,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Task 1-3: landed hydration lifecycle (state restore + events + reactive text)
 // ---------------------------------------------------------------------------
-describe("hydrateApp — event + reactive-text hydration", () => {
+describe("hydrateApp: event + reactive-text hydration", () => {
   it("attaches the click handler and updates reactive text after hydration", async () => {
     await renderAndMount(Counter);
     expect(document.body.textContent).toContain("Count: 0");
@@ -85,7 +85,7 @@ describe("hydrateApp — event + reactive-text hydration", () => {
 // ---------------------------------------------------------------------------
 // PRD-96: onDebouncedClick survives SSR then hydration
 // ---------------------------------------------------------------------------
-describe("hydrateApp — onDebouncedClick", () => {
+describe("hydrateApp: onDebouncedClick", () => {
   it("fires once after rapid clicks on a server-rendered button", async () => {
     const clicks: unknown[] = [];
     function Debounced(): Node {
@@ -108,7 +108,7 @@ describe("hydrateApp — onDebouncedClick", () => {
 // ---------------------------------------------------------------------------
 // Task 3: low-level hydrate() reactive text reattachment
 // ---------------------------------------------------------------------------
-describe("hydrate() — reactive text reattachment", () => {
+describe("hydrate(): reactive text reattachment", () => {
   it("swaps text between markers when the bound signal changes", () => {
     const host = document.createElement("div");
     host.innerHTML = `<div data-fast-hydratable="true"><!--fast:s1-->old<!--/fast--></div>`;

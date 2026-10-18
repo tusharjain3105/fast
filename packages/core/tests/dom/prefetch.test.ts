@@ -15,7 +15,7 @@ import {
 // ---------------------------------------------------------------------------
 // Task 4: prefetch registry — triggerPrefetch deduplication
 // ---------------------------------------------------------------------------
-describe("prefetch registry — deduplication", () => {
+describe("prefetch registry: deduplication", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearPrefetchRegistry();
@@ -89,7 +89,7 @@ describe("prefetch registry — deduplication", () => {
 // ---------------------------------------------------------------------------
 // Task 4: <a prefetch> — pointerenter and focus trigger prefetch
 // ---------------------------------------------------------------------------
-describe("<a prefetch> — DOM interaction", () => {
+describe("<a prefetch>: DOM interaction", () => {
   beforeEach(() => {
     _setSSR(false);
     _clearPrefetchRegistry();

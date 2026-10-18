@@ -24,7 +24,7 @@ function columnNames(db: Database, table: string): string[] {
   return rows.map((row) => row.name);
 }
 
-describe("migrateAuth() — table creation", () => {
+describe("migrateAuth(): table creation", () => {
   it("creates the user, session, account and verification tables", async () => {
     const db = new Database(":memory:");
     await migrateAuth(db);
@@ -60,7 +60,7 @@ describe("migrateAuth() — table creation", () => {
   });
 });
 
-describe("migrateAuth() — idempotency", () => {
+describe("migrateAuth(): idempotency", () => {
   it("does not throw when called twice on the same database", async () => {
     const db = new Database(":memory:");
     await migrateAuth(db);

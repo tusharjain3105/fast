@@ -12,7 +12,7 @@ afterEach(() => _setSSR(true));
 // ---------------------------------------------------------------------------
 // Task 1: Shallow Proxy — property-level get/set tracking
 // ---------------------------------------------------------------------------
-describe("store() — property-level tracking", () => {
+describe("store(): property-level tracking", () => {
   it("returns direct property access without .value wrapper", () => {
     const user = store({ first: "John", last: "Doe" });
     expect(user.first).toBe("John");
@@ -80,14 +80,14 @@ describe("store() — property-level tracking", () => {
     expect(runs).toBe(0);
   });
 
-  it("TypeScript type is preserved — no Proxy type leakage", () => {
+  it("TypeScript type is preserved: no Proxy type leakage", () => {
     const user = store({ age: 30 });
     // TypeScript compile-time check: age should be number
     const age: number = user.age;
     expect(age).toBe(30);
   });
 
-  it("supports batch() — multiple writes to same property notify once", () => {
+  it("supports batch(): multiple writes to same property notify once", () => {
     const user = store({ count: 0 });
     let runs = 0;
     withTracking(
@@ -111,7 +111,7 @@ describe("store() — property-level tracking", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Deep recursive proxying
 // ---------------------------------------------------------------------------
-describe("store() — deep recursive proxying", () => {
+describe("store(): deep recursive proxying", () => {
   it("tracks nested property access with full path", () => {
     const user = store({ address: { city: "NYC", zip: "10001" } });
     let runs = 0;
@@ -164,7 +164,7 @@ describe("store() — deep recursive proxying", () => {
     expect(data.a.b.c).toBe(99);
   });
 
-  it("lazy proxying — child proxy is only created when property is accessed", () => {
+  it("lazy proxying: child proxy is only created when property is accessed", () => {
     const user = store({ address: { city: "NYC" }, profile: { bio: "dev" } });
     let profileRuns = 0;
 
@@ -204,7 +204,7 @@ describe("store() — deep recursive proxying", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Array-specific Proxy handling
 // ---------------------------------------------------------------------------
-describe("store() — array tracking", () => {
+describe("store(): array tracking", () => {
   it("tracks array index access", () => {
     const list = store(["a", "b", "c"]);
     let runs = 0;
@@ -335,7 +335,7 @@ describe("store() — array tracking", () => {
 // ---------------------------------------------------------------------------
 // Task 4: { shallow: true } option
 // ---------------------------------------------------------------------------
-describe("store() — shallow option", () => {
+describe("store(): shallow option", () => {
   it("shallow store tracks top-level property mutations", () => {
     const user = store({ first: "John" }, { shallow: true });
     let runs = 0;
@@ -394,7 +394,7 @@ describe("store() — shallow option", () => {
 // ---------------------------------------------------------------------------
 // Task 5: Proxy cache — same Proxy instance on repeated access
 // ---------------------------------------------------------------------------
-describe("store() — proxy cache", () => {
+describe("store(): proxy cache", () => {
   it("accessing nested object twice returns same Proxy reference", () => {
     const user = store({ address: { city: "NYC" } });
     const ref1 = user.address;
@@ -436,7 +436,7 @@ describe("store() — proxy cache", () => {
   });
 
   // PRD-117: on the server a store() is a constant.
-  it("SSR mode — mutations are ignored and effects are not registered", () => {
+  it("SSR mode: mutations are ignored and effects are not registered", () => {
     _setSSR(true);
     const user = store({ first: "John" });
     let runs = 0;

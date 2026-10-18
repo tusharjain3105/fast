@@ -24,8 +24,8 @@ function noop(): void {}
 // ---------------------------------------------------------------------------
 // Task 1: one getter run per reactive child during server rendering
 // ---------------------------------------------------------------------------
-describe("renderToString() — single evaluation of reactive children", () => {
-  it("string mode — a reactive child's getter runs once", async () => {
+describe("renderToString(): single evaluation of reactive children", () => {
+  it("string mode: a reactive child's getter runs once", async () => {
     const items = state(["a", "b"]);
     let runs = 0;
     await renderToString(() =>
@@ -41,7 +41,7 @@ describe("renderToString() — single evaluation of reactive children", () => {
     expect(runs).toBe(1);
   });
 
-  it("string mode — a nested reactive child's getters each run once", async () => {
+  it("string mode: a nested reactive child's getters each run once", async () => {
     let outerRuns = 0;
     let innerRuns = 0;
     const inner = compute(() => {
@@ -62,7 +62,7 @@ describe("renderToString() — single evaluation of reactive children", () => {
     expect(innerRuns).toBe(1);
   });
 
-  it("string mode — event ids are contiguous from e0", async () => {
+  it("string mode: event ids are contiguous from e0", async () => {
     const items = state(["a", "b"]);
     const html = await renderToString(() =>
       h(
@@ -81,7 +81,7 @@ describe("renderToString() — single evaluation of reactive children", () => {
     expect(ids.toSorted()).toEqual(["e0", "e1", "e2"]);
   });
 
-  it("DOM mode — a reactive child's getter runs once", () => {
+  it("DOM mode: a reactive child's getter runs once", () => {
     const previousStringMode = _ssrStringMode;
     _setSSR(true);
     _setSSRStringMode(false);
@@ -110,7 +110,7 @@ describe("renderToString() — single evaluation of reactive children", () => {
 // ---------------------------------------------------------------------------
 // Task 1: hydration attaches each list item's handler to its own element
 // ---------------------------------------------------------------------------
-describe("hydrateApp() — reactive list with handlers", () => {
+describe("hydrateApp(): reactive list with handlers", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
@@ -159,7 +159,7 @@ describe("hydrateApp() — reactive list with handlers", () => {
 // ---------------------------------------------------------------------------
 // Task 1: FR3, peek() keeps its contract once it caches
 // ---------------------------------------------------------------------------
-describe("compute() — peek() after SSR", () => {
+describe("compute(): peek() after SSR", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 

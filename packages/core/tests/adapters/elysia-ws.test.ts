@@ -8,7 +8,7 @@ import { fastElysiaPlugin } from "../../src/adapters/elysia";
 
 const TEST_PAGES_DIR = join(process.cwd(), "temp-pages-ws");
 
-describe("fastElysiaPlugin — WebSocket registration", () => {
+describe("fastElysiaPlugin: WebSocket registration", () => {
   beforeAll(() => {
     mkdirSync(TEST_PAGES_DIR, { recursive: true });
     // Create a mock ws.ts file

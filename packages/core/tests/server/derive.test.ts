@@ -7,7 +7,7 @@ import { deriveLocale, deriveUser } from "../../src/server/derive";
 // ---------------------------------------------------------------------------
 // Task 4: deriveUser — Elysia plugin
 // ---------------------------------------------------------------------------
-describe("deriveUser — unauthenticated request", () => {
+describe("deriveUser: unauthenticated request", () => {
   it("attaches null user when no session cookie is present", async () => {
     const app = new Elysia()
       .use(deriveUser(async () => null))
@@ -20,7 +20,7 @@ describe("deriveUser — unauthenticated request", () => {
   });
 });
 
-describe("deriveUser — authenticated request", () => {
+describe("deriveUser: authenticated request", () => {
   it("attaches populated user when session cookie contains valid JSON", async () => {
     const getUser = async (session: Record<string, unknown>) => ({
       id: session.userId,
@@ -63,7 +63,7 @@ describe("deriveUser — authenticated request", () => {
 // ---------------------------------------------------------------------------
 // Task 4: deriveLocale — Elysia plugin
 // ---------------------------------------------------------------------------
-describe("deriveLocale — Accept-Language parsing", () => {
+describe("deriveLocale: Accept-Language parsing", () => {
   it("defaults to 'en' when Accept-Language header is absent", async () => {
     const app = new Elysia()
       .use(deriveLocale())

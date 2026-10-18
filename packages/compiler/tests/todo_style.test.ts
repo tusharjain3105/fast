@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { transform } from "../src/index";
 
-describe("Todo Example — style reactivity", () => {
+describe("Todo Example: style reactivity", () => {
   test("wraps style object containing .value and local map variable", () => {
     const source = `
       const filter = state("all");

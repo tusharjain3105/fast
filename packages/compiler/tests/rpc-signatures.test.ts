@@ -5,7 +5,7 @@ import { rpcSignatures } from "../src/signatures";
 // ---------------------------------------------------------------------------
 // PRD-82 Task 3: a server function's parameters, read from its source
 // ---------------------------------------------------------------------------
-describe("rpcSignatures() — parameters and return type", () => {
+describe("rpcSignatures(): parameters and return type", () => {
   it("reads names, types and optionality", () => {
     const source = `import { rpc } from "@fast/core/server";
 export const addTodo = rpc(async (title: string, done?: boolean, priority = 1): Promise<Todo> => {

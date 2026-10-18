@@ -11,7 +11,7 @@ function syncGraph() {
 // ---------------------------------------------------------------------------
 // Task 2: Graph collector
 // ---------------------------------------------------------------------------
-describe("createReactivityGraph() — nodes & edges", () => {
+describe("createReactivityGraph(): nodes & edges", () => {
   it("registers nodes and surfaces their current value via peek in the snapshot", () => {
     const g = syncGraph();
     let v = 10;
@@ -59,7 +59,7 @@ describe("createReactivityGraph() — nodes & edges", () => {
   });
 });
 
-describe("createReactivityGraph() — change batching", () => {
+describe("createReactivityGraph(): change batching", () => {
   it("coalesces multiple changes per node into one diff at flush", () => {
     const g = syncGraph();
     let v = 0;
@@ -79,7 +79,7 @@ describe("createReactivityGraph() — change batching", () => {
   });
 });
 
-describe("createReactivityGraph() — cycle detection", () => {
+describe("createReactivityGraph(): cycle detection", () => {
   it("returns no cycles for an acyclic graph", () => {
     const g = syncGraph();
     g.register({ id: "a", type: "state", peek: () => 1 });

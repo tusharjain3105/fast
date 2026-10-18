@@ -10,7 +10,7 @@ import { store } from "../../src/reactivity/store";
 // PRD-124: snapshot(fn) reads without subscribing
 // ---------------------------------------------------------------------------
 
-describe("snapshot() — reads without tracking", () => {
+describe("snapshot(): reads without tracking", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -19,7 +19,7 @@ describe("snapshot() — reads without tracking", () => {
     expect(snapshot(() => count.value * 2)).toBe(6);
   });
 
-  it("inside withTracking — records no dependency", () => {
+  it("inside withTracking: records no dependency", () => {
     const count = state(0);
     const ui = store({ preset: { link: "/a" } });
     let runs = 0;
@@ -32,7 +32,7 @@ describe("snapshot() — reads without tracking", () => {
     expect(runs).toBe(0);
   });
 
-  it("inside compute() — the computed does not depend on the snapshot read", () => {
+  it("inside compute(): the computed does not depend on the snapshot read", () => {
     const tracked = state(1);
     const untracked = state(10);
     let runs = 0;
@@ -77,7 +77,7 @@ describe("snapshot() — reads without tracking", () => {
     expect(getActiveEffect()).toBeNull();
   });
 
-  it("nested — an inner withTracking() tracks, and the outer snapshot resumes after", () => {
+  it("nested: an inner withTracking() tracks, and the outer snapshot resumes after", () => {
     const inner = state(0);
     const outer = state(0);
     let innerRuns = 0;
@@ -93,7 +93,7 @@ describe("snapshot() — reads without tracking", () => {
     expect(innerRuns).toBe(1);
   });
 
-  it("SSR mode — returns the value", () => {
+  it("SSR mode: returns the value", () => {
     _setSSR(true);
     const count = state(5);
     expect(snapshot(() => count.value)).toBe(5);

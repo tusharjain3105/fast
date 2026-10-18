@@ -5,7 +5,7 @@ import { createLruCache } from "../../src/ssr/lru";
 // ---------------------------------------------------------------------------
 // Task 2: LRU bound
 // ---------------------------------------------------------------------------
-describe("createLruCache() — bound and recency", () => {
+describe("createLruCache(): bound and recency", () => {
   it("keeps at most maxEntries, evicting the oldest", () => {
     const cache = createLruCache<string>(2);
     cache.set("a", "1");

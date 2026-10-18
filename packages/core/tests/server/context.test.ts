@@ -7,13 +7,13 @@ import { createCookieAPI } from "../../src/server/cookie";
 // ---------------------------------------------------------------------------
 // Task 3: Fast.server — AsyncLocalStorage-backed request-scoped context
 // ---------------------------------------------------------------------------
-describe("Fast.server — outside storage scope", () => {
+describe("Fast.server: outside storage scope", () => {
   it("is null when no storage scope is active", () => {
     expect(Fast.server).toBeNull();
   });
 });
 
-describe("Fast.server — inside storage scope", () => {
+describe("Fast.server: inside storage scope", () => {
   it("returns the context set via serverStorage.run()", () => {
     const ctx: FastServerContext = {
       cookies: createCookieAPI({ session: "s1" }),
@@ -96,7 +96,7 @@ describe("Fast.server — inside storage scope", () => {
   });
 });
 
-describe("Fast.server — client-side guard", () => {
+describe("Fast.server: client-side guard", () => {
   it("returns null when accessed outside AsyncLocalStorage (no window check needed in Node/Bun)", () => {
     // In Bun test env there is no window, so Fast.server simply reads getStore() ?? null.
     // The real client-side guard (typeof window) activates only in browser bundles.

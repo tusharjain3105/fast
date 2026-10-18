@@ -28,7 +28,7 @@ function Page(): Node {
 // ---------------------------------------------------------------------------
 // Task 1: client entry selection
 // ---------------------------------------------------------------------------
-describe("bootstrap() — entry selection", () => {
+describe("bootstrap(): entry selection", () => {
   it("client-mounts and appends the page when no server state is present", () => {
     document.body.innerHTML = "";
     const mode = bootstrap(Page);
@@ -48,7 +48,7 @@ describe("bootstrap() — entry selection", () => {
 // ---------------------------------------------------------------------------
 // Task 2: SPA link interception (popstate already handled by the url store)
 // ---------------------------------------------------------------------------
-describe("initRouter() — link interception", () => {
+describe("initRouter(): link interception", () => {
   function clickAnchor(attrs: Record<string, string>): boolean {
     const a = document.createElement("a");
     for (const [k, v] of Object.entries(attrs)) a.setAttribute(k, v);

@@ -92,7 +92,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Task 1: server ids inside a hole are scoped to the hole
 // ---------------------------------------------------------------------------
-describe("Dynamic() — hole ids", () => {
+describe("Dynamic(): hole ids", () => {
   it("the shell numbers the content after a hole as if the hole were not there", async () => {
     _setSSR(true);
     const shell = await renderPPRShell(Page);
@@ -115,7 +115,7 @@ describe("Dynamic() — hole ids", () => {
 // ---------------------------------------------------------------------------
 // Task 2: hydrating a PPR page and its holes
 // ---------------------------------------------------------------------------
-describe("hydrateApp() — PPR holes", () => {
+describe("hydrateApp(): PPR holes", () => {
   it("a hole patched before boot is hydrated, and the shell around it too", async () => {
     const { root, holes } = await serveShell();
     patchDynamicHoles(root, holes);

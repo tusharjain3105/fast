@@ -55,7 +55,7 @@ function titles(): string[] {
 // ---------------------------------------------------------------------------
 // Task 2: a server-rendered <For> over query() after hydration
 // ---------------------------------------------------------------------------
-describe("For() — hydrated list over query()", () => {
+describe("For(): hydrated list over query()", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
@@ -267,7 +267,7 @@ const COUNTS: { name: string; server: Draft[]; client: Draft[] }[] = [
 ];
 
 for (const kind of ROW_KINDS) {
-  describe(`For() — hydration with ${kind.name}`, () => {
+  describe(`For(): hydration with ${kind.name}`, () => {
     beforeEach(() => _setSSR(false));
     afterEach(() => {
       _setSSR(true);
@@ -275,7 +275,7 @@ for (const kind of ROW_KINDS) {
     });
 
     for (const count of COUNTS) {
-      it(`${count.name} — shows the client list, then one copy of each update`, async () => {
+      it(`${count.name}: shows the client list, then one copy of each update`, async () => {
         const { items, clicks } = await hydratePage(kind, count.server, count.client);
         expect(titles()).toEqual(expected(kind, count.client));
         clickEveryItem();
@@ -291,7 +291,7 @@ for (const kind of ROW_KINDS) {
         }
       });
 
-      it(`${count.name} — a later sibling's onClick and Show still work`, async () => {
+      it(`${count.name}: a later sibling's onClick and Show still work`, async () => {
         await hydratePage(kind, count.server, count.client);
         expect(document.querySelector('[data-testid="shown"]')).toBeNull();
         (document.querySelector('[data-testid="after"]') as HTMLElement).click();
@@ -302,14 +302,14 @@ for (const kind of ROW_KINDS) {
   });
 }
 
-describe("For() — hydration adoption", () => {
+describe("For(): hydration adoption", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
     document.body.innerHTML = "";
   });
 
-  it("the same keyed items — every server row is adopted in place", async () => {
+  it("the same keyed items: every server row is adopted in place", async () => {
     const kind = ROW_KINDS[0] as RowKind;
     _setSSR(true);
     const html = await renderToString(() => Page(state(drafts("a", "b")), kind, []));
@@ -330,7 +330,7 @@ describe("For() — hydration adoption", () => {
   });
 
   for (const kind of ROW_KINDS.filter((k) => k.keyed)) {
-    it(`${kind.name} — a server row keyed differently from the client item is rebuilt`, async () => {
+    it(`${kind.name}: a server row keyed differently from the client item is rebuilt`, async () => {
       const { clicks } = await hydratePage(kind, drafts("a", "b"), drafts("b"));
       expect(titles()).toEqual(expected(kind, drafts("b")));
       clickEveryItem();
@@ -341,7 +341,7 @@ describe("For() — hydration adoption", () => {
     });
   }
 
-  it("markup without boundaries — an update before the rebuild keeps whole fragment rows", async () => {
+  it("markup without boundaries: an update before the rebuild keeps whole fragment rows", async () => {
     const kind = ROW_KINDS.find((k) => k.name === "keyed fragment rows") as RowKind;
     _setSSR(true);
     const html = await renderToString(() => Page(state(drafts("a", "b")), kind, []));
@@ -355,7 +355,7 @@ describe("For() — hydration adoption", () => {
     expect(texts("detail")).toEqual(["A detail", "B detail", "C detail"]);
   });
 
-  it("a key with a lone surrogate — the row renders, its boundary carries no key", async () => {
+  it("a key with a lone surrogate: the row renders, its boundary carries no key", async () => {
     const kind = ROW_KINDS[0] as RowKind;
     const broken = { slug: "cut\uD800", title: "CUT" };
     _setSSR(true);
@@ -531,7 +531,7 @@ async function hydrateRows(
   return { items, log };
 }
 
-describe("For() — hydration and what follows the list", () => {
+describe("For(): hydration and what follows the list", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);
@@ -546,7 +546,7 @@ describe("For() — hydration and what follows the list", () => {
   ];
 
   for (const c of cases) {
-    it(`${c.name} — reactive text, events and Show after the list all bind`, async () => {
+    it(`${c.name}: reactive text, events and Show after the list all bind`, async () => {
       const { log } = await hydrateRows(DeepPage, await serverHtml(DeepPage, c.server), c.client);
       const keys = c.client.map((r) => r.k);
       expect(texts("row")).toEqual(keys);
@@ -563,7 +563,7 @@ describe("For() — hydration and what follows the list", () => {
     });
   }
 
-  it("a list inside a Show — later events bind and the Show still toggles", async () => {
+  it("a list inside a Show: later events bind and the Show still toggles", async () => {
     const html = await serverHtml(ShownListPage, rows("a", "b", "c"));
     const { items, log } = await hydrateRows(ShownListPage, html, rows("a"));
     expect(texts("row")).toEqual(["a"]);
@@ -580,7 +580,7 @@ describe("For() — hydration and what follows the list", () => {
     expect(texts("row")).toEqual(["x", "a"]);
   });
 
-  it("a client item keyed differently from its server row — the server row is not reused", async () => {
+  it("a client item keyed differently from its server row: the server row is not reused", async () => {
     const html = await serverHtml(ShownListPage, rows("a", "b", "c"));
     const { items, log } = await hydrateRows(ShownListPage, html, rows("b"));
     expect(texts("row")).toEqual(["b"]);
@@ -608,7 +608,7 @@ describe("For() — hydration and what follows the list", () => {
     expect(texts("text")).toEqual(["n=1"]);
   });
 
-  it("markup without row boundaries — rows rebuild and ids after the list still match", async () => {
+  it("markup without row boundaries: rows rebuild and ids after the list still match", async () => {
     // Cached HTML from before boundaries existed.
     const html = (await serverHtml(DeepPage, rows("a", "b", "c"))).replace(/<!--r:[^>]*-->/g, "");
     const { log } = await hydrateRows(DeepPage, html, rows("a", "b", "c"));
@@ -620,7 +620,7 @@ describe("For() — hydration and what follows the list", () => {
   });
 });
 
-describe("_hydrateInto() — a page list beside a live layout list", () => {
+describe("_hydrateInto(): a page list beside a live layout list", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => {
     _setSSR(true);

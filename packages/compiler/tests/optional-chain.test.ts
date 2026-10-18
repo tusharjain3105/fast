@@ -25,7 +25,7 @@ function imported(jsx: string): string {
 // PRD-114 FR1: optional chains over a local reactive root
 // ---------------------------------------------------------------------------
 
-describe("transform() — optional chains over a local reactive root", () => {
+describe("transform(): optional chains over a local reactive root", () => {
   it("{a.value?.b} is wrapped in compute()", () => {
     expect(local(`<p>{a.value?.b}</p>`)).toContain("<p>{compute(() => a.value?.b)}</p>");
   });
@@ -81,7 +81,7 @@ describe("transform() — optional chains over a local reactive root", () => {
 // PRD-114 FR1: optional chains over an imported root
 // ---------------------------------------------------------------------------
 
-describe("transform() — optional chains over an imported root", () => {
+describe("transform(): optional chains over an imported root", () => {
   it("{authPreset?.value?.heading} is wrapped in compute(), as .value on an import is", () => {
     expect(imported(`<div>{authPreset?.value?.heading}</div>`)).toContain(
       "<div>{compute(() => authPreset?.value?.heading)}</div>",
@@ -125,7 +125,7 @@ describe("transform() — optional chains over an imported root", () => {
 // PRD-114 FR2: a bare local signal tested for truthiness reads .value
 // ---------------------------------------------------------------------------
 
-describe("transform() — bare local signals inside an expression", () => {
+describe("transform(): bare local signals inside an expression", () => {
   it("<Show when={!!a}> reads a.value", () => {
     expect(local(`<Show when={!!a}>x</Show>`)).toContain("when={compute(() => !!a.value)}");
   });
@@ -165,7 +165,7 @@ describe("transform() — bare local signals inside an expression", () => {
 // PRD-114 FR3: a bare imported value tested for truthiness is unwrapped at runtime
 // ---------------------------------------------------------------------------
 
-describe("transform() — bare imported values inside an expression", () => {
+describe("transform(): bare imported values inside an expression", () => {
   it("<Show when={!!authPreset}> unwraps the import at runtime", () => {
     expect(imported(`<Show when={!!authPreset}>x</Show>`)).toContain(
       "when={_readImported(() => !!_unwrapImported(authPreset))}",
@@ -223,7 +223,7 @@ describe("transform() — bare imported values inside an expression", () => {
 // PRD-114 FR4: no reactive root, no change
 // ---------------------------------------------------------------------------
 
-describe("transform() — expressions with no reactive root are unchanged", () => {
+describe("transform(): expressions with no reactive root are unchanged", () => {
   const cases = [
     `<p>{obj?.x}</p>`,
     `<p>{obj?.x?.[0]}</p>`,

@@ -40,7 +40,7 @@ function artifact(
 // ---------------------------------------------------------------------------
 // Task 4: Asset manifest generation
 // ---------------------------------------------------------------------------
-describe("generateAssetManifest() — source → hashed output mapping", () => {
+describe("generateAssetManifest(): source → hashed output mapping", () => {
   const projectRoot = "/app";
 
   it("maps each route's source path to its content-hashed entry file", () => {
@@ -162,7 +162,7 @@ describe("generateAssetManifest() — source → hashed output mapping", () => {
 // ---------------------------------------------------------------------------
 // Task 4: Script/link tag injection from manifest
 // ---------------------------------------------------------------------------
-describe("injectAssetTags() — manifest-driven tag injection", () => {
+describe("injectAssetTags(): manifest-driven tag injection", () => {
   it("injects a module script for the entry file before </body>", () => {
     const html = '<!DOCTYPE html><html><head></head><body><div id="root"></div></body></html>';
     const out = injectAssetTags(html, { file: "index-a1b2c3.js", css: [], imports: [] });
@@ -193,7 +193,7 @@ describe("injectAssetTags() — manifest-driven tag injection", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Static pre-rendering
 // ---------------------------------------------------------------------------
-describe("prerenderStaticRoutes() — render static routes to HTML files", () => {
+describe("prerenderStaticRoutes(): render static routes to HTML files", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -397,7 +397,7 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
 // ---------------------------------------------------------------------------
 // Task 5: start — static file resolution + immutable cache
 // ---------------------------------------------------------------------------
-describe("staticFilePath() — request path → pre-rendered file", () => {
+describe("staticFilePath(): request path → pre-rendered file", () => {
   it("maps / to index.html", () => {
     expect(staticFilePath("/", "/dist/static")).toBe(join("/dist/static", "index.html"));
   });
@@ -423,7 +423,7 @@ describe("IMMUTABLE_CACHE_CONTROL", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Server bundle
 // ---------------------------------------------------------------------------
-describe("buildServerBundle() — bundle the server entry for production", () => {
+describe("buildServerBundle(): bundle the server entry for production", () => {
   it("bundles a Bun-target server entry to a single runnable file", async () => {
     const entry = join(tmpDir, "server-entry.ts");
     writeFileSync(
