@@ -155,3 +155,17 @@ export interface PageProps<L = undefined> {
   data: LoaderData<L>;
   params: RouteParams;
 }
+
+/**
+ * What a layout (`_layout.tsx`) is called with: the page or nested layout it wraps.
+ *
+ * @example
+ * import type { LayoutProps } from "@fast/core";
+ *
+ * export default function Layout({ children }: LayoutProps) {
+ *   return <main>{children}</main>;
+ * }
+ */
+export interface LayoutProps {
+  children: Node;
+}

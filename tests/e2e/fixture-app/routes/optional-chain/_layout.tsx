@@ -1,10 +1,10 @@
 // PRD-114: the layout the user reported, reading an imported compute() with ?.
 // and showing its body only while !!authPreset holds.
-import { Show } from "@fast/core";
+import { Show, type LayoutProps } from "@fast/core";
 
 import authMode, { authPreset } from "../../stores/auth-preset.store";
 
-export default function OptionalChainLayout({ children }: { children?: Node }) {
+export default function OptionalChainLayout({ children }: LayoutProps) {
   return (
     <div data-testid="optional-chain-layout">
       <button data-testid="mode-login" onClick={() => (authMode.value = "login")}>

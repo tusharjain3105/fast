@@ -316,7 +316,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
         filePath,
         new RouteTableError(
           `${filePath} is a layout but has no default export. ` +
-            `Export the layout component as default: export default function Layout({ children }).`,
+            `Export the layout component as default: export default function Layout({ children }: LayoutProps).`,
         ),
       );
       return;

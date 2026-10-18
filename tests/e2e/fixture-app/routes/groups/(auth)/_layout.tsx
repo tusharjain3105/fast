@@ -1,8 +1,8 @@
 // PRD-115: a group's layout. groups/(auth)/ adds no URL segment, so it wraps
 // /groups/login and /groups/signup inside routes/_layout.tsx.
-import { state } from "@fast/core";
+import { state, type LayoutProps } from "@fast/core";
 
-export default function AuthLayout({ children }: { children?: Node }) {
+export default function AuthLayout({ children }: LayoutProps) {
   const clicks = state(0);
   return (
     <div data-testid="auth-layout">

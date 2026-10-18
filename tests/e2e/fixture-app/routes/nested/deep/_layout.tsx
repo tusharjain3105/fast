@@ -1,9 +1,9 @@
 // PRD-110: the innermost layout, inside nested/_layout.tsx.
-import { state } from "@fast/core";
+import { state, type LayoutProps } from "@fast/core";
 
 const renderedOn = typeof window === "undefined" ? "server" : "browser";
 
-export default function DeepLayout({ children }: { children?: Node }) {
+export default function DeepLayout({ children }: LayoutProps) {
   const clicks = state(0);
   return (
     <div data-testid="deep-layout">

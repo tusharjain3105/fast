@@ -1,6 +1,8 @@
 // Root layout — mounts once and wraps every page. Only reactive expressions
 // inside update; the layout shell itself never re-renders.
-export default function RootLayout({ children }: { children?: Node }) {
+import type { LayoutProps } from "@fast/core";
+
+export default function RootLayout({ children }: LayoutProps) {
   return (
     <div
       style={{

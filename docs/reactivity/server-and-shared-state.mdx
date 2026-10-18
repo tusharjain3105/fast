@@ -204,9 +204,11 @@ export const authPreset = compute(() => presets[authMode.value]);
 
 ```tsx
 // routes/auth/_layout.tsx
+import type { LayoutProps } from "@fast/core";
+
 import { authPreset } from "../../stores/auth.store";
 
-export default function AuthLayout({ children }: { children?: Node }) {
+export default function AuthLayout({ children }: LayoutProps) {
   return (
     <div>
       <h1>{authPreset.value.heading}</h1>

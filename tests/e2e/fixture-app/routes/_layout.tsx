@@ -1,11 +1,11 @@
-import { state } from "@fast/core";
+import { state, type LayoutProps } from "@fast/core";
 
 import "./global.css";
 
 // E2E fixture layout — mounts once and must STAY mounted across SPA navigation.
 // The stateful layout-counter proves the layout is neither re-rendered nor reset
 // when navigating between pages within the same layout group (PRD-32.5 / -36).
-export default function RootLayout({ children }: { children?: Node }) {
+export default function RootLayout({ children }: LayoutProps) {
   const layoutCounter = state(0);
   return (
     <div data-testid="layout" style={{ fontFamily: "system-ui, sans-serif" }}>

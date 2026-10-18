@@ -194,7 +194,9 @@ An auth section whose pages share a layout and a middleware but no URL prefix:
 
 ```tsx
 // routes/(auth)/_layout.tsx wraps /login and /signup
-export default function AuthLayout({ children }: { children?: Node }) {
+import type { LayoutProps } from "@fast/core";
+
+export default function AuthLayout({ children }: LayoutProps) {
   return <main class="auth-card">{children}</main>;
 }
 ```

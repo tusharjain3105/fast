@@ -1,5 +1,6 @@
 // Root layout - mounts once and wraps every page. Imports the Tailwind stylesheet.
 import "./global.css";
+import type { LayoutProps } from "@fast/core";
 
 // NOTE: reactive bindings inside a depth-0 layout don't currently update after
 // hydration (page-level bindings do - see the article/like reactivity). Until that
@@ -35,7 +36,7 @@ if (typeof window !== "undefined") {
   else document.addEventListener("DOMContentLoaded", init);
 }
 
-export default function RootLayout({ children }: { children?: Node }) {
+export default function RootLayout({ children }: LayoutProps) {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <nav className="flex items-center gap-4 border-b border-border px-6 py-3 text-sm">

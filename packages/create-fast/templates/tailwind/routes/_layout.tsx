@@ -1,7 +1,8 @@
 // Root layout — mounts once and wraps every page. Imports the Tailwind stylesheet.
 import "./global.css";
+import type { LayoutProps } from "@fast/core";
 
-export default function RootLayout({ children }: { children?: Node }) {
+export default function RootLayout({ children }: LayoutProps) {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <nav className="flex items-center gap-4 border-b border-border px-6 py-3">

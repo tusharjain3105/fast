@@ -1,4 +1,4 @@
-import { compute, Show, url } from "@fast/core";
+import { compute, Show, url, type LayoutProps } from "@fast/core";
 
 import {
   authModeFromUrl,
@@ -12,7 +12,7 @@ const layoutModuleId = Math.random().toString(36).slice(2, 8);
 
 // The unsafe reads (a module store written by the pages, a module-level compute)
 // next to the safe ones (a compute made here, url read directly).
-export default function ServerAuthLayout({ children }: { children?: Node }) {
+export default function ServerAuthLayout({ children }: LayoutProps) {
   const localMode = compute(authModeFromUrl);
   return (
     <div data-testid="server-auth-layout">

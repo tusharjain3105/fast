@@ -1,4 +1,4 @@
-import { compute, state } from "@fast/core";
+import { compute, state, type LayoutProps } from "@fast/core";
 
 import "./global.css";
 import { themeStore } from "./theme";
@@ -169,7 +169,7 @@ const SEARCH_ITEMS = [
 // Root Layout
 // ---------------------------------------------------------------------------
 
-export default function RootLayout({ children }: { children?: Node }) {
+export default function RootLayout({ children }: LayoutProps) {
   const menuOpen = state(false);
   const searchOpen = state(false);
   const searchQuery = state("");

@@ -6,9 +6,9 @@
 
 ```tsx
 // routes/_layout.tsx
-import { ProgressBar } from "@fast/core";
+import { ProgressBar, type LayoutProps } from "@fast/core";
 
-export default function RootLayout({ children }: { children?: Node }) {
+export default function RootLayout({ children }: LayoutProps) {
   return (
     <>
       <Nav />
@@ -22,6 +22,7 @@ export default function RootLayout({ children }: { children?: Node }) {
 | Export | Purpose |
 |---|---|
 | `children` | The layout's prop holding the matched child route: the next layout down, or the page |
+| `LayoutProps` | The type of a layout's props, `{ children: Node }`. A page gets `PageProps` instead and never receives `children` |
 | `<Outlet />` | Internal. The router's child slot, which Fast passes to each layout as `children`. Do not render it inside a `_layout.tsx` |
 | `<ProgressBar />` | A navigation progress indicator driven by `url.pending` |
 | `_renderOutletSSR` | Internal. The server-side counterpart, called by the render pipeline |
@@ -42,7 +43,9 @@ The ordering detail that matters: layouts render last in the SSR pass, after the
 
 ```tsx
 // routes/_layout.tsx
-export default function RootLayout({ children }: { children?: Node }) {
+import { ProgressBar, state, type LayoutProps } from "@fast/core";
+
+export default function RootLayout({ children }: LayoutProps) {
   const theme = state<"light" | "dark">("light");
   return (
     <div data-theme={theme.value}>
@@ -61,7 +64,9 @@ export default function RootLayout({ children }: { children?: Node }) {
 
 ```tsx
 // routes/admin/_layout.tsx  — nested inside the root layout
-export default function AdminLayout({ children }: { children?: Node }) {
+import type { LayoutProps } from "@fast/core";
+
+export default function AdminLayout({ children }: LayoutProps) {
   return (
     <div className="admin">
       <AdminSidebar />
@@ -98,7 +103,7 @@ Next's `loading.tsx` is more granular than `<ProgressBar />`: it gives each rout
 A layout with a sidebar whose scroll position survives navigation, needing no code to do so:
 
 ```tsx
-export default function DocsLayout({ children }: { children?: Node }) {
+export default function DocsLayout({ children }: LayoutProps) {
   return (
     <div className="docs">
       <nav className="docs-sidebar"><TableOfContents /></nav>
@@ -111,7 +116,7 @@ export default function DocsLayout({ children }: { children?: Node }) {
 Conditional chrome, without re-mounting on every route change:
 
 ```tsx
-export default function RootLayout({ children }: { children?: Node }) {
+export default function RootLayout({ children }: LayoutProps) {
   return (
     <>
       <Show when={compute(() => url.pathname !== "/login")}>

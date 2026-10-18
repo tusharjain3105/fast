@@ -7,6 +7,6 @@
       "Step 2: Add and export LayoutProps; switch docs, starter and in-repo layouts and the scanner hint to it",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

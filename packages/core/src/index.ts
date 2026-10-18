@@ -107,7 +107,13 @@ export {
   type RouteHandlerContext,
   registerRoutes,
 } from "./router/routes";
-export { LOADER_STATE_KEY, type LoaderData, type PageProps, pageProps } from "./router/loader";
+export {
+  type LayoutProps,
+  LOADER_STATE_KEY,
+  type LoaderData,
+  type PageProps,
+  pageProps,
+} from "./router/loader";
 export type { InternalUrlState, UrlStore } from "./router/url";
 export { _reinitUrlStore, createUrlStore, navigate, setActivePattern, url } from "./router/url";
 export { Fast } from "./server/context";
