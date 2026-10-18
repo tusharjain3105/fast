@@ -1,0 +1,47 @@
+[
+  {
+    "category": "functional",
+    "description": "Title resolver in core: precedence, nested layout templates, config fallback, escaping",
+    "steps": [
+      "Step 1: Write resolver tests for precedence, nested titleTemplate chaining, titleTemplate false, fallback not templated, a throwing title, and %s validation",
+      "Step 2: Implement the pure resolver and the TitleContext, title and titleTemplate types in route-type.ts"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "fast.config.ts title and titleTemplate feed the dev shell, build output and fast start",
+    "steps": [
+      "Step 1: Write CLI tests for config validation errors and the title in dev, build and start output",
+      "Step 2: Pass the resolved title into documentShell() and wrapDocument() instead of the hardcoded string"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "SSR and the server-nav partial send the resolved title, including loader data",
+    "steps": [
+      "Step 1: Write tests for a direct load, a refresh and a nav partial with a title(params, { data }) page under two nested layouts",
+      "Step 2: Resolve after the loader runs in the SSR path and the partial path, and cover cached and static pages"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Client navigation sets document.title in every navigation mode",
+    "steps": [
+      "Step 1: Write e2e specs for client-mode and server-mode navigation and for hydration leaving the server title alone",
+      "Step 2: Call the shared resolver from the router on each route change"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs, starters and the other apps use the new title model; output unchanged when unused",
+    "steps": [
+      "Step 1: Write a test that an app with no config, layout export or page title still serves Fast App",
+      "Step 2: Update docs, PRODUCT.md, starters, website and riffline, then run verify:scaffold"
+    ],
+    "passes": false
+  }
+]
