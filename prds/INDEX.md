@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**86 of 115 PRDs complete**, 365 of 456 tasks ticked.
+**87 of 115 PRDs complete**, 368 of 456 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (29)
+## Open (28)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -51,10 +51,9 @@ its own commits and solution note saying the old number.
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
-| 131 | [icons](./prd-131-icons/) | Icons from any Iconify set, compiled to inline SVG, with IntelliSense | Not started |
 | 132 | [search-params](./prd-132-search-params/) | `searchParam()`: writable, typed query-string state | Not started |
 
-## Complete (86)
+## Complete (87)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -144,6 +143,7 @@ its own commits and solution note saying the old number.
 | 124 | [reactive-aliases](./prd-124-reactive-aliases/) | A `const` taken from a store stays reactive | 1 | yes |
 | 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | 5 | yes |
 | 126 | [typed-config](./prd-126-typed-config/) | A new app starts with a typed fast.config.ts and a production-ready document | 5 | yes |
+| 131 | [icons](./prd-131-icons/) | Icons from any Iconify set, compiled to inline SVG, with IntelliSense | 3 | yes |
 
 ## Planned, with no folder yet
 

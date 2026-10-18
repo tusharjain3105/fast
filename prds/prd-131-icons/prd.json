@@ -3,18 +3,18 @@
     "category": "functional",
     "description": "~icons/<set>/<name> and named ~icons/<set> imports compile to inline SVG components from installed Iconify sets, with props and a11y defaults; only imported icons ship",
     "steps": ["Step 1: Compiler and e2e tests for both forms, errors, props, a11y, bundle; see them fail", "Step 2: Resolve icon data and emit components in the compiler for dev, build and start", "Step 3: Run every suite"],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
     "description": "fast dev and build write .fast/icons.d.ts for installed sets (or icons.sets with the full @iconify/json), giving completion and type errors for unknown icons",
     "steps": ["Step 1: Type test with an unknown icon; see it fail", "Step 2: Generate the declarations and include them in the scaffolded tsconfig", "Step 3: Run every suite"],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
     "description": "./file.svg?component imports render inline with the same props; icons config block typed via FastConfig; create-fast UI option ships Lucide; docs page",
     "steps": ["Step 1: Tests for ?component and config; see them fail", "Step 2: Implement, update create-fast and docs", "Step 3: Run every suite and verify:scaffold"],
-    "passes": false
+    "passes": true
   }
 ]
