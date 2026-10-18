@@ -9,7 +9,7 @@ One file can serve an HTML page and a JSON API at the same URL. The request deci
 import type { Ctx, RouteHandlerContext } from "@fast/core";
 
 export default function Page() {}   // the page: a default export
-export const title = "…";           // title sent with a server navigation partial
+export const title = "…";           // the document title, on every load
 
 export async function GET({ params }: Ctx<"/users/[id]">) {}   // params.id: string
 export async function POST(ctx: RouteHandlerContext) {}
@@ -65,7 +65,8 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `pprPatchDelay` | number, milliseconds | `0` | PPR: the delay before the dynamic holes are patched in. |
 | `hydrate` | boolean | `true`, the page boots the client and hydrates | `false`: the page is sent with no client script, so nothing in it is interactive. |
 | `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
-| `title` | string, or `(params) => string` | none, the title is unchanged | The document title sent with a server navigation partial. |
+| `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and in a server navigation partial. A function gets the loader result as `data`. |
+| `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
 
 A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. It runs once per request, under `fast dev` and `fast start` alike, with that request's `url`. See [server and shared state](../reactivity/server-and-shared-state.mdx). Any other export is the file's own helper.

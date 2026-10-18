@@ -21,7 +21,7 @@ export interface ISRResult {
 
 /** What one fill of an ISR page produced. `answer`: the loader answered (a redirect, a 404). */
 export type ISRFill =
-  | { kind: "page"; html: string; data: unknown; cacheable: boolean }
+  | { kind: "page"; html: string; data: unknown; cacheable: boolean; title?: string }
   | { kind: "answer" };
 
 export type ISRPageResult =
@@ -30,12 +30,15 @@ export type ISRPageResult =
       html: string;
       status: "MISS" | "HIT" | "STALE" | "BYPASS";
       headers: Record<string, string>;
+      /** The document title resolved with the HTML, cached with it (PRD-125). */
+      title?: string;
     }
   | { kind: "answer" };
 
 interface ISRCacheEntry {
   html: string;
   data: unknown;
+  title?: string;
   generatedAt: number;
   regenerating: boolean;
 }
@@ -114,7 +117,13 @@ export async function _handleISRPage(
   if (!(revalidate > 0)) {
     const result = await fill("fill");
     if (result.kind === "answer") return result;
-    return { kind: "page", html: result.html, status: "MISS", headers: { "X-Fast-Cache": "MISS" } };
+    return {
+      kind: "page",
+      html: result.html,
+      status: "MISS",
+      headers: { "X-Fast-Cache": "MISS" },
+      title: result.title,
+    };
   }
 
   const now = Date.now();
@@ -124,11 +133,18 @@ export async function _handleISRPage(
     const result = await fill("fill");
     if (result.kind === "answer") return result;
     if (!result.cacheable) {
-      return { kind: "page", html: result.html, status: "BYPASS", headers: { ...BYPASS_HEADERS } };
+      return {
+        kind: "page",
+        html: result.html,
+        status: "BYPASS",
+        headers: { ...BYPASS_HEADERS },
+        title: result.title,
+      };
     }
     isrCache.set(cacheKey, {
       html: result.html,
       data: result.data,
+      title: result.title,
       generatedAt: now,
       regenerating: false,
     });
@@ -137,6 +153,7 @@ export async function _handleISRPage(
       html: result.html,
       status: "MISS",
       headers: cacheHeaders(revalidate, "MISS"),
+      title: result.title,
     };
   }
 
@@ -148,6 +165,7 @@ export async function _handleISRPage(
       html: cached.html,
       status: "HIT",
       headers: cacheHeaders(revalidate, "HIT"),
+      title: cached.title,
     };
   }
 
@@ -164,6 +182,7 @@ export async function _handleISRPage(
         isrCache.set(cacheKey, {
           html: result.html,
           data: result.data,
+          title: result.title,
           generatedAt: Date.now(),
           regenerating: false,
         });
@@ -180,6 +199,7 @@ export async function _handleISRPage(
     html: cached.html,
     status: "STALE",
     headers: cacheHeaders(revalidate, "STALE"),
+    title: cached.title,
   };
 }
 

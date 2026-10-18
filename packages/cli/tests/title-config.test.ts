@@ -288,3 +288,189 @@ describe("a bad title config — dev, start and build refuse to run", () => {
     expect(run.output).toContain("fast.config.ts title must be a string");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 3: SSR and the nav partial resolve the page title, layouts and loader data included
+// ---------------------------------------------------------------------------
+
+const SHOP_LAYOUT = `export const titleTemplate = "%s - Shop";
+export const title = "Catalog";
+
+export default function Shop(props: { children: unknown }) { return <section>{props.children}</section>; }
+`;
+
+const ITEM_TITLE = `export const title = (params: { id: string }, { data }: { data: { name: string } }) =>
+  \`\${data.name} #\${params.id}\`;
+`;
+
+function itemPage(extra: string): string {
+  return `export function loader({ params }: { params: { id: string } }) {
+  return { name: \`Item \${params.id} & Co\` };
+}
+${ITEM_TITLE}${extra}
+export default function Item() { return <p>item</p>; }
+`;
+}
+
+const TITLE_APP: Record<string, string> = {
+  ...configFile(JSON.stringify({ title: "Fallback", titleTemplate: "%s (App)" })),
+  "routes/_layout.tsx": `export const titleTemplate = "%s | Site";
+
+export default function Root(props: { children: unknown }) { return <main>{props.children}</main>; }
+`,
+  "routes/shop/_layout.tsx": SHOP_LAYOUT,
+  "routes/shop/index.tsx": `export default function Shop() { return <p>shop</p>; }\n`,
+  "routes/shop/items/[id].tsx": itemPage(`export const navigation = "server";\n`),
+  "routes/shop/cached/[id].tsx": itemPage(`export const renderMode = "isr";\n`),
+  "routes/shop/partial/[id].tsx": itemPage(`export const renderMode = "ppr";\n`),
+  "routes/shop/fixed/[id].tsx": itemPage(`export const renderMode = "static";
+export function params() { return [{ id: "9" }]; }
+`),
+  "routes/shop/broken.tsx": `export const title = () => { throw new Error("title broke"); };
+
+export default function Broken() { return <p>broken</p>; }
+`,
+};
+
+const ITEM_7 = "<title>Item 7 &amp; Co #7 - Shop | Site (App)</title>";
+
+async function navTitle(origin: string, path: string): Promise<unknown> {
+  const res = await fetch(`${origin}/__fast/nav${path}`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toContain("application/json");
+  return ((await res.json()) as { head: { title?: unknown } }).head.title;
+}
+
+for (const command of ["dev", "start"] as const) {
+  describe(`fast ${command} — the resolved page title`, () => {
+    let dir: string;
+    let server: Server;
+
+    beforeAll(async () => {
+      dir = writeApp(`title-pages-${command}`, TITLE_APP);
+      if (command === "start") {
+        const built = build(dir);
+        if (built.exitCode !== 0) throw new Error(`fast build failed:\n${built.output}`);
+      }
+      server = await serve(dir, command);
+    });
+
+    afterAll(async () => {
+      await server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("a direct load and a refresh — title(params, { data }) wrapped by both layouts, then the config", async () => {
+      expect(await titleOf(server.origin, "/shop/items/7")).toBe(ITEM_7);
+      expect(await titleOf(server.origin, "/shop/items/7")).toBe(ITEM_7);
+    });
+
+    it("a nav partial — the same resolved title, raw", async () => {
+      expect(await navTitle(server.origin, "/shop/items/7")).toBe(
+        "Item 7 & Co #7 - Shop | Site (App)",
+      );
+    });
+
+    it("no page title — the layout's own default, wrapped by its template and the ones above", async () => {
+      expect(await titleOf(server.origin, "/shop")).toBe(
+        "<title>Catalog - Shop | Site (App)</title>",
+      );
+    });
+
+    it("no title anywhere — the config fallback, untemplated", async () => {
+      expect(await titleOf(server.origin, "/")).toBe("<title>Fallback</title>");
+    });
+
+    it("an isr page — the title on the fill and on the cached hit", async () => {
+      const tag = "<title>Item 3 &amp; Co #3 - Shop | Site (App)</title>";
+      expect(await titleOf(server.origin, "/shop/cached/3")).toBe(tag);
+      const hit = await fetch(`${server.origin}/shop/cached/3`);
+      expect(hit.headers.get("x-fast-cache")).toBe("HIT");
+      expect(/<title>[^]*?<\/title>/.exec(await hit.text())?.[0]).toBe(tag);
+    });
+
+    it("a ppr page — the title on the shell fill and on the cached shell", async () => {
+      const tag = "<title>Item 4 &amp; Co #4 - Shop | Site (App)</title>";
+      expect(await titleOf(server.origin, "/shop/partial/4")).toBe(tag);
+      expect(await titleOf(server.origin, "/shop/partial/4")).toBe(tag);
+    });
+
+    it("a static page — the title from its params and loader data", async () => {
+      const tag = "<title>Item 9 &amp; Co #9 - Shop | Site (App)</title>";
+      expect(await titleOf(server.origin, "/shop/fixed/9")).toBe(tag);
+      if (command === "start") {
+        const file = join(dir, ".fast", "dist", "static", "shop", "fixed", "9", "index.html");
+        expect(readFileSync(file, "utf8")).toContain(tag);
+      }
+    });
+
+    it("a throwing title — the request succeeds with the next title down", async () => {
+      expect(await titleOf(server.origin, "/shop/broken")).toBe(
+        "<title>Catalog - Shop | Site (App)</title>",
+      );
+    });
+  });
+}
+
+describe("titleTemplate false — no template runs, layouts included", () => {
+  let dir: string;
+  let dev: Server;
+  let start: Server;
+
+  beforeAll(async () => {
+    dir = writeApp("title-off", {
+      ...configFile(`{ title: "Fallback", titleTemplate: false }`),
+      "routes/shop/_layout.tsx": SHOP_LAYOUT,
+      "routes/shop/index.tsx": `export const title = "Deals";\n\nexport default function Shop() { return <p>shop</p>; }\n`,
+      "routes/shop/fixed.tsx": `export const renderMode = "static";
+export const title = "Fixed";
+
+export default function Fixed() { return <p>fixed</p>; }
+`,
+    });
+    const built = build(dir);
+    if (built.exitCode !== 0) throw new Error(`fast build failed:\n${built.output}`);
+    start = await serve(dir, "start");
+    dev = await serve(dir, "dev");
+  });
+
+  afterAll(async () => {
+    await dev.stop();
+    await start.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("dev, start and the static file all serve the bare title", async () => {
+    const file = join(dir, ".fast", "dist", "static", "shop", "fixed", "index.html");
+    expect(readFileSync(file, "utf8")).toContain("<title>Fixed</title>");
+    for (const origin of [dev.origin, start.origin]) {
+      expect(await titleOf(origin, "/shop")).toBe("<title>Deals</title>");
+      expect(await titleOf(origin, "/shop/fixed")).toBe("<title>Fixed</title>");
+      expect(await titleOf(origin, "/")).toBe("<title>Fallback</title>");
+    }
+  });
+});
+
+describe("a non-string config title — build and start refuse too", () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = writeApp("title-bad-title", configFile(`{ title: 42 }`));
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fast build exits 1 naming title", () => {
+    const built = build(dir);
+    expect(built.exitCode).toBe(1);
+    expect(built.output).toContain("fast.config.ts title must be a string");
+  });
+
+  it("fast start exits 1 naming title", async () => {
+    const run = await refused(dir, "start");
+    expect(run.exitCode).toBe(1);
+    expect(run.output).toContain("fast.config.ts title must be a string");
+  });
+});

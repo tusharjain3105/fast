@@ -51,6 +51,8 @@ export interface CachedPage {
   html: string;
   /** The loader data the HTML was rendered with; PPR holes render from it on a hit. */
   data: unknown;
+  /** The document title resolved from that data (PRD-125). */
+  title?: string;
 }
 
 export interface PageCache {
@@ -84,6 +86,11 @@ export interface RenderModeOptions {
    * the fill tracker's request during a cache fill.
    */
   load?: (request?: Request) => Promise<PageLoad>;
+  /**
+   * Resolves the document title from the loader data, during the fill, so a cached
+   * page keeps the title it was rendered with.
+   */
+  title?: (data: unknown) => string | undefined | Promise<string | undefined>;
   /** Starts watching a cache fill. Without it nothing is recorded and every fill is cacheable. */
   track?: () => FillTracker;
   /** A cache fill read the request, so its result was not cached. */
@@ -97,6 +104,8 @@ export interface RenderResult {
   headers: Record<string, string>;
   /** Set when the loader answered for the page (a redirect, a 404): nothing was rendered or cached. */
   answer?: Response;
+  /** The resolved document title, fresh or from the cache entry; undefined without a `title` option. */
+  title?: string;
 }
 
 export const STATIC_CACHE_CONTROL = "public, max-age=0, must-revalidate";
@@ -107,7 +116,7 @@ const BYPASS_HEADERS: Readonly<Record<string, string>> = {
 };
 
 type Filled =
-  | { kind: "page"; html: string; data: unknown; reads: readonly string[] }
+  | { kind: "page"; html: string; data: unknown; title?: string; reads: readonly string[] }
   | { kind: "answer"; response: Response };
 
 export async function renderForMode(
@@ -116,6 +125,10 @@ export async function renderForMode(
   options: RenderModeOptions,
 ): Promise<RenderResult> {
   const { caches, cacheKey, styles, hydrationState, load, onRequestRead, track } = options;
+
+  async function titleFor(data: unknown): Promise<string | undefined> {
+    return options.title === undefined ? undefined : await options.title(data);
+  }
 
   async function runLoad(request?: Request): Promise<PageLoad> {
     if (load === undefined) return { kind: "data", data: undefined };
@@ -128,7 +141,14 @@ export async function renderForMode(
     async function work(): Promise<Filled> {
       const loaded = await runLoad(tracker?.request);
       if (loaded.kind === "answer") return loaded;
-      return { kind: "page", html: await render(loaded.data), data: loaded.data, reads: [] };
+      const html = await render(loaded.data);
+      return {
+        kind: "page",
+        html,
+        data: loaded.data,
+        title: await titleFor(loaded.data),
+        reads: [],
+      };
     }
     if (tracker === undefined) return work();
     try {
@@ -150,16 +170,31 @@ export async function renderForMode(
   if (mode === "static") {
     const cached = caches.pages.get(cacheKey);
     if (cached !== undefined) {
-      return { content: cached.html, fromCache: true, headers: staticHeaders("HIT") };
+      return {
+        content: cached.html,
+        fromCache: true,
+        headers: staticHeaders("HIT"),
+        title: cached.title,
+      };
     }
     const filled = await fill(renderPage);
     if (filled.kind === "answer") return answered(filled.response);
     if (filled.reads.length > 0) {
       onRequestRead?.(filled.reads, "fill");
-      return { content: filled.html, fromCache: false, headers: { ...BYPASS_HEADERS } };
+      return {
+        content: filled.html,
+        fromCache: false,
+        headers: { ...BYPASS_HEADERS },
+        title: filled.title,
+      };
     }
-    caches.pages.set(cacheKey, { html: filled.html, data: filled.data });
-    return { content: filled.html, fromCache: false, headers: staticHeaders("MISS") };
+    caches.pages.set(cacheKey, { html: filled.html, data: filled.data, title: filled.title });
+    return {
+      content: filled.html,
+      fromCache: false,
+      headers: staticHeaders("MISS"),
+      title: filled.title,
+    };
   }
 
   if (mode === "ppr") {
@@ -171,7 +206,7 @@ export async function renderForMode(
         renderPPRShell(() => factory(data), { styles, state: hydrationState }),
       );
       if (filled.kind === "answer") return answered(filled.response);
-      entry = { html: filled.html, data: filled.data };
+      entry = { html: filled.html, data: filled.data, title: filled.title };
       // A per-user fill makes the whole page per-user: shell and holes are this request's alone.
       if (filled.reads.length > 0) {
         onRequestRead?.(filled.reads, "fill");
@@ -199,6 +234,7 @@ export async function renderForMode(
       content: entry.html + buildPatchScript(holesObj, options.patchDelay ?? 0),
       fromCache: false,
       headers,
+      title: entry.title,
     };
   }
 
@@ -212,18 +248,19 @@ export async function renderForMode(
       }
       const cacheable = filled.reads.length === 0;
       if (!cacheable) onRequestRead?.(filled.reads, phase);
-      return { kind: "page", html: filled.html, data: filled.data, cacheable };
+      return { kind: "page", html: filled.html, data: filled.data, title: filled.title, cacheable };
     });
     if (result.kind === "answer") return answered(answer ?? new Response(null, { status: 500 }));
     // "MISS" is a fresh render. "HIT" and "STALE" both serve cached HTML.
     const fromCache = result.status === "HIT" || result.status === "STALE";
-    return { content: result.html, fromCache, headers: result.headers };
+    return { content: result.html, fromCache, headers: result.headers, title: result.title };
   }
 
   // SSR: fresh render on every call, nothing watched.
   const loaded = await runLoad();
   if (loaded.kind === "answer") return answered(loaded.response);
-  return { content: await renderPage(loaded.data), fromCache: false, headers: {} };
+  const content = await renderPage(loaded.data);
+  return { content, fromCache: false, headers: {}, title: await titleFor(loaded.data) };
 }
 
 function staticHeaders(status: "HIT" | "MISS"): Record<string, string> {

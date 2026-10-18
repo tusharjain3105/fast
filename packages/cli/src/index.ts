@@ -17,7 +17,7 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
-import type { TitleConfig } from "../../core/src/router/title";
+import { resolveTitle, type TitleConfig } from "../../core/src/router/title";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
@@ -1693,6 +1693,28 @@ ${ERROR_OVERLAY_SCRIPT}`
       return Layout as LayoutComponent;
     }
 
+    /**
+     * The page's document title (PRD-125), from its own `title`, its layouts' `title` and
+     * `titleTemplate` (outermost first), the params, the loader data and the config.
+     */
+    function pageTitle(
+      pageModule: PageModule,
+      layoutModules: readonly PageModule[],
+      params: RouteParams,
+      data: unknown,
+    ): string | undefined {
+      return resolveTitle({
+        page: { title: pageModule.title },
+        layouts: layoutModules.map((layoutModule) => ({
+          title: layoutModule.title,
+          titleTemplate: layoutModule.titleTemplate,
+        })),
+        params,
+        data,
+        config: titleConfig,
+      });
+    }
+
     const prodApiHook = !isDev && existsSync(apiHookPath);
     const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
@@ -2245,23 +2267,22 @@ ${ERROR_OVERLAY_SCRIPT}`
     /**
      * The document a page's markup goes into: everything before it, and everything after.
      * `hydrate` marks the root so the built client entry hydrates it instead of mounting.
-     * `title` is the page's resolved raw title; undefined falls back to the config
-     * `title`, then "Fast App".
+     * `title` is the page's resolved raw title; undefined is "Fast App".
      */
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
-      hydrate = false,
-      title: string | undefined = undefined,
+      options: { hydrate?: boolean; title?: string } = {},
     ): DocumentShell {
+      const { hydrate = false, title } = options;
       return {
         head: `
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
-    ${titleTag(title ?? titleConfig.title)}
+    ${titleTag(title)}
     ${ssrStyles}
 ${prodCssLinks}    <style>
       a.active { color: #fbbf24 !important; }
@@ -2295,6 +2316,23 @@ ${prodCssLinks}    <style>
 
           // SSR: render every layout above the matched Page around it
           const layoutFiles = layoutFilesFor(route);
+          // Loaded once per request: the render and the title both read them.
+          let layoutModulesLoad: Promise<PageModule[]> | undefined;
+          const loadLayoutModules = (): Promise<PageModule[]> => {
+            layoutModulesLoad ??= (async () => {
+              const modules: PageModule[] = [];
+              for (const file of layoutFiles) {
+                const loadLayout = async (): Promise<PageModule> => await loadLayoutModule(file);
+                modules.push(
+                  tracing
+                    ? await span(relative(projectPath, file), "compile", loadLayout)
+                    : await loadLayout(),
+                );
+              }
+              return modules;
+            })();
+            return layoutModulesLoad;
+          };
 
           if (isDev) {
             await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
@@ -2428,13 +2466,16 @@ ${prodCssLinks}    <style>
               }
               const partialHtml = full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
 
-              const titleExport = metaModule.title;
-              const title =
-                typeof titleExport === "function" ? titleExport(routeParams) : titleExport;
+              const title = pageTitle(
+                metaModule,
+                await loadLayoutModules(),
+                routeParams,
+                navLoad.kind === "data" ? navLoad.data : undefined,
+              );
 
               return navPartialReply({
                 html: partialHtml,
-                head: title ? { title } : {},
+                head: title === undefined ? {} : { title },
                 state: navState,
               });
             }
@@ -2531,14 +2572,10 @@ ${prodCssLinks}    <style>
               hydrationState[`q:${q.key}`] = q.peek();
             }
 
-            const layouts: LayoutComponent[] = [];
-            for (const file of layoutFiles) {
-              const loadLayout = async (): Promise<PageModule> => await loadLayoutModule(file);
-              const layoutModule = tracing
-                ? await span(relative(projectPath, file), "compile", loadLayout)
-                : await loadLayout();
-              layouts.push(layoutComponent(layoutModule, file));
-            }
+            const layoutModules = await loadLayoutModules();
+            const layouts = layoutModules.map((layoutModule, i) =>
+              layoutComponent(layoutModule, layoutFiles[i] as string),
+            );
             tCompile += performance.now() - tCompStart;
 
             // Render through the Outlet's SSR helper so the server HTML
@@ -2565,6 +2602,8 @@ ${prodCssLinks}    <style>
               hydrationState,
               load: loadPage,
               track: isCachedPage ? trackFill : undefined,
+              title: async (data) =>
+                pageTitle(metaModule, await loadLayoutModules(), routeParams, data),
               onRequestRead: (reads, phase) =>
                 warnRequestRead(pageFile, pageRenderMode, reads, phase),
             });
@@ -2736,12 +2775,10 @@ ${prodCssLinks}    <style>
               .join("\n");
           }
 
-          const shell = documentShell(
-            ssrStyles,
-            importMap,
-            spaBootScript,
-            hydratePage && (pageRenderMode === "ssr" || isCachedPage),
-          );
+          const shell = documentShell(ssrStyles, importMap, spaBootScript, {
+            hydrate: hydratePage && (pageRenderMode === "ssr" || isCachedPage),
+            title: rendered.title,
+          });
           const html = shell.head + ssrContent + shell.tail;
 
           if (logRenders) {
@@ -3558,17 +3595,27 @@ export default undefined;
         const pageModule = loadedNow(route.load?.());
         if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
         const layouts: LayoutComponent[] = [];
+        const layoutModules: PageModule[] = [];
         for (const file of layoutFilesFor(route)) {
           const layoutModule = loadedNow(loadLayoutModule(file));
           if (layoutModule === null) return null;
           layouts.push(layoutComponent(layoutModule, file));
+          layoutModules.push(layoutModule);
         }
         const Page = pageModule.default as PageComponent;
+        // A static path with no loader: the title is the same on every request.
+        let title: string | undefined;
+        try {
+          title = pageTitle(pageModule, layoutModules, freshParams(params), undefined);
+        } catch {
+          // A malformed layout titleTemplate: the general path reports it per request.
+          return null;
+        }
         const { head, tail } = documentShell(
           "",
           null,
           pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
-          pageModule.hydrate !== false,
+          { hydrate: pageModule.hydrate !== false, title },
         );
         const planned = routeFor(plan);
 
@@ -4318,14 +4365,16 @@ export const layouts = {
         hydrate: boolean;
         // oxlint-disable-next-line typescript/no-explicit-any -- layouts take children
         layouts: Array<(props: any) => Node>;
+        title: unknown;
+        layoutTitles: import("../../core/src/router/title").TitleModule[];
       }> = [];
       for (const [i, r] of routes.entries()) {
         try {
           const mod = await import(r.filePath);
           if ((mod.renderMode ?? "ssr") !== "static") continue;
           if (typeof mod.default !== "function") continue;
-          const layouts = await Promise.all(
-            (layoutChains[i] ?? []).map(async (file) => (await import(file)).default),
+          const layoutModules: Record<string, unknown>[] = await Promise.all(
+            (layoutChains[i] ?? []).map(async (file) => await import(file)),
           );
           staticRoutes.push({
             path: r.path,
@@ -4335,7 +4384,14 @@ export const layouts = {
             params: mod.params,
             loader: mod.loader,
             hydrate: mod.hydrate !== false,
-            layouts,
+            layouts: layoutModules.map(
+              (layoutModule) => layoutModule.default as (typeof staticRoutes)[number]["layouts"][0],
+            ),
+            title: mod.title,
+            layoutTitles: layoutModules.map((layoutModule) => ({
+              title: layoutModule.title,
+              titleTemplate: layoutModule.titleTemplate,
+            })),
           });
         } catch (err) {
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));

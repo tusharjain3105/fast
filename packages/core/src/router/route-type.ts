@@ -15,13 +15,19 @@ export interface TitleContext<L extends (...args: never[]) => unknown> {
 }
 
 /**
- * What a `_layout.tsx` may export to shape titles. It is not on `Route<P>` because only
- * layouts read it. A layout's own `title` is the default for pages beneath it that export none.
+ * What a `_layout.tsx` may export to shape titles. `Route<P>` lists `titleTemplate` too, as
+ * the one list of exports Fast reads, but only a layout's is used. A layout's own `title` is
+ * the default for pages beneath it that export none.
  *
  * @example export const titleTemplate = "%s | Riffline";
  */
 export interface LayoutTitleExports {
-  /** Wraps the titles of the pages beneath the layout; exactly one `%s` marks where the title goes. Nested layouts chain inner to outer, then the config `titleTemplate`. */
+  /**
+   * Wraps the titles of the pages beneath the layout; exactly one `%s` marks where the title
+   * goes. Nested layouts chain inner to outer, then the config `titleTemplate`.
+   *
+   * Default: none, titles are not wrapped
+   */
   titleTemplate?: string;
   title?: string | ((params: Record<string, string | string[]>, context: TitleSlot) => string);
 }
@@ -225,12 +231,23 @@ export interface Route<P extends RoutePath | undefined = undefined> {
    * as `{ data }`; type it with `TitleContext<typeof loader>`. Wrapped by the layouts'
    * `titleTemplate`s and the config one.
    *
-   * Default: none, the title is unchanged
+   * Default: the nearest layout `title`, then the config `title`, then `"Fast App"`
    *
    * @example export const title = "About";
    * @example export const title = (params: { id: string }, { data }: TitleContext<typeof loader>) => data.name;
    */
   title?: string | ((params: ParamsFor<P>, context: TitleSlot) => string);
+
+  /**
+   * Read from a `_layout.tsx` only: wraps the title of every page beneath it, exactly one
+   * `%s` marking where the title goes. Nested layouts chain inner to outer, then the config
+   * `titleTemplate`. A page's own is ignored.
+   *
+   * Default: none, titles are not wrapped
+   *
+   * @example export const titleTemplate = "%s | Riffline";
+   */
+  titleTemplate?: string;
 
   /**
    * @deprecated Studio shows it, but file routes never run it. Use a `_middleware.ts`,

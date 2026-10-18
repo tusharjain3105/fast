@@ -430,3 +430,50 @@ describe("renderForMode() — ssr", () => {
     expect(cache.size).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-125 task 3: the title is resolved with the render and cached with it
+// ---------------------------------------------------------------------------
+describe("renderForMode() — title", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    _clearISRCache();
+  });
+  afterEach(() => _setSSR(true));
+
+  for (const mode of ["static", "isr", "ppr", "ssr"] as const) {
+    it(`${mode} — resolves the title from the loader data and keeps it on a hit`, async () => {
+      const cache = new Map<string, CachedPage>();
+      let loads = 0;
+      let titles = 0;
+      const options = {
+        caches: both(cache),
+        cacheKey: `/title-${mode}`,
+        revalidate: 60,
+        load: async () => ({ kind: "data" as const, data: { name: `n${++loads}` } }),
+        title: (data: unknown) => {
+          titles++;
+          return `Post ${(data as { name: string }).name}`;
+        },
+      };
+      const first = await renderForMode(() => h("p", null, "x") as Node, mode, options);
+      const second = await renderForMode(() => h("p", null, "x") as Node, mode, options);
+      expect(first.title).toBe("Post n1");
+      if (mode === "ssr") {
+        expect(second.title).toBe("Post n2");
+        expect(titles).toBe(2);
+      } else {
+        expect(second.title).toBe("Post n1");
+        expect(titles).toBe(1);
+      }
+    });
+  }
+
+  it("no title option — the result carries no title", async () => {
+    const result = await renderForMode(() => h("p", null, "x") as Node, "ssr", {
+      caches: both(new Map()),
+      cacheKey: "/none",
+    });
+    expect(result.title).toBeUndefined();
+  });
+});

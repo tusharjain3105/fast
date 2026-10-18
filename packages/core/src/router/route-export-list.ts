@@ -112,9 +112,18 @@ export const ROUTE_EXPORTS = [
   {
     name: "title",
     kind: "config",
-    type: "string, or `(params) => string`",
-    defaultValue: "none, the title is unchanged",
-    summary: "The document title sent with a server navigation partial.",
+    type: "string, or `(params, { data }) => string`",
+    defaultValue: 'the nearest layout `title`, then the config `title`, then `"Fast App"`',
+    summary:
+      "The document title, in the served HTML on every load and in a server navigation partial. A function gets the loader result as `data`.",
+  },
+  {
+    name: "titleTemplate",
+    kind: "config",
+    type: "string with exactly one `%s`",
+    defaultValue: "none, titles are not wrapped",
+    summary:
+      "Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`.",
   },
   {
     name: "guard",

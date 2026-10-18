@@ -17,7 +17,7 @@ import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
 import { LOADER_STATE_KEY } from "../../core/src/router/loader";
 import type { RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
-import type { TitleConfig } from "../../core/src/router/title";
+import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
@@ -226,7 +226,15 @@ function fillParams(template: string, params: Record<string, string>): string {
 // path, with that path's params, and its data rides in the hydration state.
 export async function prerenderStaticRoutes(
   routes: Array<
-    Omit<RouteConfig, "loader"> & { filePath?: string; loader?: unknown; hydrate?: boolean }
+    Omit<RouteConfig, "loader"> & {
+      filePath?: string;
+      loader?: unknown;
+      hydrate?: boolean;
+      /** The page module's `title` export. */
+      title?: unknown;
+      /** The layouts' title exports, outermost first, as `layouts` lists their components. */
+      layoutTitles?: readonly TitleModule[];
+    }
   >,
   options: PrerenderOptions,
 ): Promise<StaticBuildResult[]> {
@@ -293,10 +301,14 @@ export async function prerenderStaticRoutes(
         ),
       );
       const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
-      const html = injectStylesheets(
-        wrapDocument(content, bootScript, options.titleConfig?.title),
-        entry,
-      );
+      const title = resolveTitle({
+        page: { title: route.title },
+        layouts: route.layoutTitles ?? [],
+        params,
+        data: loaded.data,
+        config: options.titleConfig,
+      });
+      const html = injectStylesheets(wrapDocument(content, bootScript, title), entry);
 
       const file = pathToFile(urlPath, options.outputDir);
       mkdirSync(path.dirname(file), { recursive: true });
