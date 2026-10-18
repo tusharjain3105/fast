@@ -309,6 +309,15 @@ async function serveAndCheck(
         String(favicon?.status ?? "no response"),
       );
     }
+    // PRD-131: the UI option's home page renders its Lucide icon as inline SVG.
+    if (combo.starter === undefined && combo.tailwind) {
+      const home = await (await fetch(`${base}/`)).text().catch(() => "");
+      record(
+        app,
+        `${label} renders the Lucide icon inline`,
+        /<svg [^>]*viewBox="0 0 24 24"[^>]*aria-hidden="true"/.test(home),
+      );
+    }
     await browserFlow(app, label, base, combo);
   } finally {
     server.kill();
@@ -398,7 +407,6 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       return;
     const installDir = mode === "repo" ? REPO : appDir;
     if (!(await expectCommand(app, "install", ["bun", "install"], installDir, env))) return;
-    await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
     await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
     await checkConfig(app, appDir, fast, combo.starter === undefined ? name : "Blog", env);
@@ -407,6 +415,9 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);
     }
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
+    // After the first `fast dev`, as in the README: it writes .fast/icons.d.ts, which types
+    // the UI option's `~icons/lucide` imports (PRD-131).
+    await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
     if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
       // `fast start` runs in production, where the blog template requires a real secret.
       const startEnv = {

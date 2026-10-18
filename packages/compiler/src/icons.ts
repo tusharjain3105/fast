@@ -242,16 +242,18 @@ function iconCall(local: string, tree: SvgChild): string {
   return `const ${local} = /* @__PURE__ */ ${HELPER}(${JSON.stringify(tree)});`;
 }
 
-// Close names for a misspelt icon: the same start, or one edit away.
+// A close name for a misspelt icon: another case, then the shortest name it starts,
+// then one edit or swap away.
 function suggestion(wanted: string, names: Iterable<string>): string {
   const lower = wanted.toLowerCase();
-  for (const name of names) {
-    if (name.toLowerCase() === lower) return ` Did you mean ${name}?`;
-  }
-  for (const name of names) {
-    if (withinOneEdit(name.toLowerCase(), lower)) return ` Did you mean ${name}?`;
-  }
-  return "";
+  const all = [...names];
+  const found =
+    all.find((name) => name.toLowerCase() === lower) ??
+    all
+      .filter((name) => lower.length >= 3 && name.toLowerCase().startsWith(lower))
+      .sort((a, b) => a.length - b.length)[0] ??
+    all.find((name) => withinOneEdit(name.toLowerCase(), lower));
+  return found === undefined ? "" : ` Did you mean ${found}?`;
 }
 
 function withinOneEdit(a: string, b: string): boolean {

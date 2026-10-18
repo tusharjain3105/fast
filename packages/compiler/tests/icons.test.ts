@@ -224,6 +224,16 @@ describe("compileIconImports(): errors", () => {
     );
   });
 
+  it("suggests a close name: swapped letters, a prefix, another case", () => {
+    expect(() => compiled(`import { Hosue } from "~icons/lucide";\n`)).toThrow(
+      "Did you mean House?",
+    );
+    expect(() => compiled(`import Hom from "~icons/lucide/hom";\n`)).toThrow("Did you mean home?");
+    expect(() => compiled(`import { house } from "~icons/lucide";\n`)).toThrow(
+      "Did you mean House?",
+    );
+  });
+
   it("a default or namespace import of a whole set is an error", () => {
     expect(() => compiled(`import * as all from "~icons/lucide";\n`)).toThrow(
       /import named icons: import \{ \w+ \} from "~icons\/lucide"/,

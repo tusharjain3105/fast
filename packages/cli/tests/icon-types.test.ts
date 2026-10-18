@@ -136,3 +136,22 @@ export default function Page() { return <Hosue />; }
     expect(result.output).toContain("Hosue");
   }, 60_000);
 });
+
+describe("assets.d.ts: ?component imports in tsc", () => {
+  it("an SVG file imported with ?component is an icon component", () => {
+    const assets = join(REPO_ROOT, "packages", "core", "src", "assets.d.ts");
+    writeFixture(DIR, {
+      "routes/index.tsx": `import Logo from "./logo.svg?component";
+import url from "./logo.svg";
+
+export default function Page() {
+  return <p><Logo class="logo" aria-label="Logo" /><img src={url} /></p>;
+}
+`,
+      "client/assets.d.ts": `/// <reference path=${JSON.stringify(assets)} />\n`,
+    });
+    const result = typecheck(DIR);
+    expect(result.output).toBe("");
+    expect(result.exitCode).toBe(0);
+  }, 60_000);
+});

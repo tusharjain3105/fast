@@ -23,6 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { writeIconTypes } from "../../cli/src/icon-types";
 import { writeStarter } from "./starter-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -228,6 +229,28 @@ describe("create-fast: --tailwind", () => {
     expect(pkg.devDependencies.tailwindcss).toBeDefined();
     expect(pkg.devDependencies["@tailwindcss/postcss"]).toBeDefined();
     expect(pkg.devDependencies.postcss).toBeDefined();
+  });
+
+  // PRD-131: the UI option ships Lucide, and the home page uses one icon.
+  it("adds @iconify-json/lucide and an icon on the home page", () => {
+    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+    expect(pkg.devDependencies["@iconify-json/lucide"]).toBeDefined();
+    expect(readFileSync(join(appDir, "routes/index.tsx"), "utf8")).toMatch(
+      /import \{ \w+ \} from "~icons\/lucide";/,
+    );
+  });
+});
+
+describe("create-fast: --no-tailwind", () => {
+  it("ships no icon set", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "fast-create-plain-"));
+    try {
+      await runScaffold(tmpDir, "plain-app", BASE);
+      const pkg = JSON.parse(readFileSync(join(tmpDir, "plain-app", "package.json"), "utf8"));
+      expect(pkg.devDependencies?.["@iconify-json/lucide"]).toBeUndefined();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -531,6 +554,13 @@ describe("create-fast: the scaffold type-checks", () => {
       await runScaffold(dir, "app", ["--no-git", "--no-install", "--auth", styling, "--db"]);
       const appDir = join(dir, "app");
       linkWorkspacePackages(appDir);
+      // What the first `fast dev` does: .fast/icons.d.ts types the installed sets (PRD-131).
+      mkdirSync(join(appDir, "node_modules", "@iconify-json"), { recursive: true });
+      symlinkSync(
+        join(REPO_ROOT, "node_modules", "@iconify-json", "lucide"),
+        join(appDir, "node_modules", "@iconify-json", "lucide"),
+      );
+      writeIconTypes(appDir, {});
 
       const proc = Bun.spawn(
         ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],

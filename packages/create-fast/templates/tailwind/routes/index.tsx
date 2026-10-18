@@ -1,4 +1,5 @@
 import { state } from "@fast/core";
+import { Zap } from "~icons/lucide";
 
 import { Button } from "./_ui/button";
 import { Card, CardBody, CardTitle } from "./_ui/card";
@@ -24,7 +25,12 @@ export default function Page() {
       </div>
 
       <Card>
-        <CardTitle>Fine-grained reactivity</CardTitle>
+        <CardTitle>
+          <span className="flex items-center gap-2">
+            <Zap className="size-5 text-primary" />
+            Fine-grained reactivity
+          </span>
+        </CardTitle>
         <CardBody>
           <div className="flex items-center gap-3">
             <Button onClick={() => count.value++}>Count: {count}</Button>

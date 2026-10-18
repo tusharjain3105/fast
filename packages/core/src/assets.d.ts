@@ -15,6 +15,12 @@ declare module "*.svg" {
   export default src;
 }
 
+// PRD-131: the compiler inlines the file as a component (packages/compiler/src/icons.ts).
+declare module "*.svg?component" {
+  const Component: import("./dom/icon").IconComponent;
+  export default Component;
+}
+
 declare module "*.png" {
   const src: string;
   export default src;

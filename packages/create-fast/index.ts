@@ -297,6 +297,8 @@ async function scaffoldBlank(): Promise<void> {
     pkg.devDependencies = {
       ...pkg.devDependencies,
       "@tailwindcss/postcss": "^4.2.1",
+      // PRD-131: icons for the UI kit, compiled to inline SVG (`~icons/lucide`).
+      "@iconify-json/lucide": "^1.2.146",
       postcss: "^8.5.8",
       tailwindcss: "^4.2.1",
     };
@@ -468,7 +470,7 @@ function readme(
   }
   if (o.useTailwind) {
     sections.push(
-      "## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.",
+      '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run dev` and `bun run build` write their types to `.fast/icons.d.ts`, so run one before type-checking.',
     );
   }
   if (o.fromRelease) {
