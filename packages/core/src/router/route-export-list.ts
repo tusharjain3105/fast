@@ -115,7 +115,7 @@ export const ROUTE_EXPORTS = [
     type: "string, or `(params, { data }) => string`",
     defaultValue: 'the nearest layout `title`, then the config `title`, then `"Fast App"`',
     summary:
-      "The document title, in the served HTML on every load and in a server navigation partial. A function gets the loader result as `data`.",
+      "The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`.",
   },
   {
     name: "titleTemplate",

@@ -183,7 +183,7 @@ function describeNesting(command: "dev" | "start"): void {
         expect(html).toContain('"/routes/a/_layout.tsx"');
         expect(html).toContain('"/routes/a/b/_layout.tsx"');
         expect(html).toMatch(
-          /path: "\/a\/b", page: Route\d+\.default, layouts: \[Layout0, Layout\d+, Layout\d+\]/,
+          /path: "\/a\/b", page: Route\d+\.default, title: Route\d+\.title, layouts: \[Layout0, Layout\d+, Layout\d+\]/,
         );
       });
     }

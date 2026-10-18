@@ -65,7 +65,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `pprPatchDelay` | number, milliseconds | `0` | PPR: the delay before the dynamic holes are patched in. |
 | `hydrate` | boolean | `true`, the page boots the client and hydrates | `false`: the page is sent with no client script, so nothing in it is interactive. |
 | `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
-| `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and in a server navigation partial. A function gets the loader result as `data`. |
+| `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`. |
 | `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
 

@@ -38,3 +38,14 @@ export function readTitleConfig(config: Record<string, unknown> | undefined): Ti
 export function titleTag(title: string | undefined): string {
   return `<title>${escapeHtml(title ?? DEFAULT_TITLE)}</title>`;
 }
+
+/**
+ * The client entry lines that hand the config's title keys to client navigation; none when
+ * the config sets neither, so an app that does not use them ships nothing.
+ */
+export function titleConfigStatements(config: TitleConfig): string[] {
+  if (config.title === undefined && config.titleTemplate === undefined) return [];
+  // `<` escaped: the dev boot script is inline, where a "</script>" in a title would end it.
+  const json = JSON.stringify(config).replace(/</g, "\\u003c");
+  return [`import { setTitleConfig } from "@fast/core/client";`, `setTitleConfig(${json});`];
+}

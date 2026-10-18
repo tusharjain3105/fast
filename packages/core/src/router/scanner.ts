@@ -112,6 +112,8 @@ export interface RouteIndex {
   helperFiles(): RouteFileInfo[];
   /** Every `_layout.tsx` outside an underscore directory, absolute. */
   layoutFiles(): string[];
+  /** A layout file's export names, read without running it; empty for an unknown file. */
+  layoutExports(file: string): readonly string[];
   /** The merged table; throws the first parse or conflict error. */
   entries(): ScannedRouteEntry[];
   /** Re-reads one changed path: an edit, an addition, a deletion or a directory. */
@@ -299,7 +301,8 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
   const broken = new Map<string, RouteTableError>();
   const legacy = new Map<string, RouteFileInfo>();
   const helpers = new Map<string, RouteFileInfo>();
-  const layouts = new Set<string>();
+  // Layout file to its export names.
+  const layouts = new Map<string, readonly string[]>();
 
   // A layout is not a route, but one without a default export would wrap
   // every page below it in nothing, so it fails the table like a route error.
@@ -335,7 +338,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       );
       return;
     }
-    layouts.add(filePath);
+    layouts.set(filePath, exports.names);
   }
 
   function readOne(filePath: string): void {
@@ -467,7 +470,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
 
   function forget(path: string): void {
     const known = [...byFile.keys(), ...broken.keys(), ...legacy.keys(), ...helpers.keys()];
-    for (const key of [...known, ...layouts]) {
+    for (const key of [...known, ...layouts.keys()]) {
       if (key === path || key.startsWith(`${path}${sep}`)) {
         byFile.delete(key);
         broken.delete(key);
@@ -506,7 +509,8 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
     files: () => [...byFile.values()],
     legacyFiles: () => [...legacy.values()],
     helperFiles: () => [...helpers.values()],
-    layoutFiles: () => [...layouts],
+    layoutFiles: () => [...layouts.keys()],
+    layoutExports: (file) => layouts.get(file) ?? [],
     entries,
     update,
   };

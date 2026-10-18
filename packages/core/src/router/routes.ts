@@ -1,6 +1,7 @@
 import type { FastComponent } from "../dom/h";
 import type { GuardFn } from "./guards";
 import { matchPath } from "./match-path";
+import type { TitleModule } from "./title";
 
 export type RenderMode = "static" | "isr" | "ppr" | "ssr";
 
@@ -37,6 +38,10 @@ export interface RouteConfig<P extends string = string> {
   serverNav?: boolean;
   // The page exports a loader (PRD-74): client navigation fetches its data before rendering.
   loader?: boolean;
+  // The page's `title` export (PRD-125), resolved on client navigation.
+  title?: unknown;
+  // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`.
+  layoutTitles?: readonly TitleModule[];
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }

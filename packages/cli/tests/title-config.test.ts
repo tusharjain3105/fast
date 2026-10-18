@@ -245,6 +245,12 @@ describe("no config title: output unchanged", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it("the client entry sets no title config", () => {
+    expect(readFileSync(join(dir, ".fast", "dist", "client-entry.ts"), "utf8")).not.toContain(
+      "setTitleConfig",
+    );
+  });
+
   it("dev, start and the static file all say Fast App", async () => {
     const file = join(dir, ".fast", "dist", "static", "fixed", "index.html");
     expect(readFileSync(file, "utf8")).toContain("<title>Fast App</title>");
@@ -402,6 +408,20 @@ for (const command of ["dev", "start"] as const) {
         const file = join(dir, ".fast", "dist", "static", "shop", "fixed", "9", "index.html");
         expect(readFileSync(file, "utf8")).toContain(tag);
       }
+    });
+
+    it("the client entry registers the title exports and the config (task 4)", async () => {
+      const entry =
+        command === "start"
+          ? readFileSync(join(dir, ".fast", "dist", "client-entry.ts"), "utf8")
+          : await (await fetch(`${server.origin}/shop/items/7`)).text();
+      expect(entry).toContain('setTitleConfig({"title":"Fallback","titleTemplate":"%s (App)"})');
+      expect(entry).toContain(
+        "Layout1Titles = { title: Layout1Title, titleTemplate: Layout1TitleTemplate }",
+      );
+      expect(entry).toMatch(
+        command === "start" ? /title as Route\d+Title/ : /title: Route\d+\.title/,
+      );
     });
 
     it("a throwing title: the request succeeds with the next title down", async () => {

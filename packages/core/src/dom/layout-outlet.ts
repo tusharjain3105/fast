@@ -20,11 +20,12 @@ import { MIDDLEWARE_PREFIXES_KEY } from "../middleware/prefixes";
 import { isCoveredPath } from "../middleware/resolve";
 import { compute } from "../reactivity/compute";
 import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
+import { applyRouteTitle } from "../router/client-title";
 import { _pageSettled, _registerOutletAnchor, _setPageLoading } from "../router/hash-scroll";
 import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
 import type { RouteParams } from "../router/match-path";
 import { navigationUrl } from "../router/nav-url";
-import { matchRoute } from "../router/routes";
+import { matchRoute, type RouteConfig } from "../router/routes";
 import { navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
@@ -251,11 +252,12 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // ---------------------------------------------------------------------------
   async function applyServerNav(
     href: string,
-    page: AnyComponent,
+    route: RouteConfig,
     params: RouteParams,
     token: number,
-    hasLoader: boolean,
   ): Promise<void> {
+    const page = route.page as AnyComponent;
+    const hasLoader = route.loader === true;
     if (!start.parentNode) return;
     const covered = isCoveredByMiddleware(url.pathname);
     try {
@@ -315,6 +317,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       }
       // Fallback: render the page client-side so navigation never dead-ends.
       clearContent();
+      applyRouteTitle(route, params, undefined);
       mount(page, pageProps(params, undefined), true);
     }
   }
@@ -405,13 +408,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const token = ++renderToken;
       setActivePattern(match.route.path);
       setPageInFlight(true);
-      void applyServerNav(
-        href,
-        nextComponent as AnyComponent,
-        match.params as RouteParams,
-        token,
-        match.route.loader === true,
-      );
+      void applyServerNav(href, match.route, match.params as RouteParams, token);
       return;
     }
 
@@ -448,6 +445,10 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     }
 
     const params = match ? (match.params as RouteParams) : {};
+    // Hydration leaves the title the server wrote; every other page render sets it.
+    const setTitle = (data: unknown): void => {
+      if (match !== null && !isHydrating && !isSSR) applyRouteTitle(match.route, params, data);
+    };
     if (match?.route.loader === true && !isSSR) {
       // The first render uses what the server rendered with, hydrating or not
       // (production mounts client-side over the same state).
@@ -459,11 +460,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         const kept = deferredBoot;
         deferredBoot = null;
         clearContent();
+        setTitle(kept.data);
         mount(nextComponent, pageProps(params, kept.data), true);
         return;
       }
       if (boot.found) {
         if (!isHydrating) clearContent();
+        setTitle(boot.data);
         mount(nextComponent, pageProps(params, boot.data), true);
         return;
       }
@@ -477,12 +480,14 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         if (!outcome.ok || token !== renderToken) return;
         setPageInFlight(false);
         clearContent();
+        setTitle(outcome.data);
         mount(page, pageProps(params, outcome.data), true);
       });
       return;
     }
 
     if (!isHydrating) clearContent();
+    setTitle(undefined);
     mount(nextComponent, pageProps(params, undefined), true);
   }
 

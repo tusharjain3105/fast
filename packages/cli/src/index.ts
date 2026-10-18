@@ -779,7 +779,7 @@ export default function Page() {
       }
     }
     // PRD-125: a bad title or titleTemplate stops the server before it serves a page.
-    const { readTitleConfig, titleTag } = await import("./title-config");
+    const { readTitleConfig, titleConfigStatements, titleTag } = await import("./title-config");
     let titleConfig: TitleConfig = {};
     try {
       titleConfig = readTitleConfig(fastConfig);
@@ -2650,17 +2650,21 @@ ${prodCssLinks}    <style>
           const layoutsByRoute = layoutRegistrations(
             isDev ? routes.map((r) => layoutFilesFor(r)) : [],
             browserPath,
+            (file) => routeIndex?.layoutExports(file) ?? [],
           );
           for (let i = 0; isDev && i < routes.length; i++) {
             const r = routes[i];
             routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
+              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
             );
           }
 
-          const layoutImport = layoutsByRoute.imports.join("\n        ");
+          const layoutImport = [
+            ...layoutsByRoute.imports,
+            ...titleConfigStatements(titleConfig),
+          ].join("\n        ");
 
           // Static, ISR and PPR pages hydrate like SSR pages: hydration adopts
           // the cached HTML instead of re-rendering it (PRD-103). A page that
@@ -3973,7 +3977,7 @@ export default undefined;
         process.exit(1);
       }
     }
-    const { readTitleConfig } = await import("./title-config");
+    const { readTitleConfig, titleConfigStatements } = await import("./title-config");
     let titleConfig: TitleConfig = {};
     try {
       titleConfig = readTitleConfig(fastConfig);
@@ -4038,12 +4042,23 @@ export default undefined;
     const routeImports: string[] = [];
     const routeEntries: string[] = [];
     // Absolute paths for import resolution in the generated temp file.
-    const layoutsByRoute = layoutRegistrations(layoutChains, (file) => file);
+    const layoutsByRoute = layoutRegistrations(
+      layoutChains,
+      (file) => file,
+      (file) => routeIndex.layoutExports(file),
+    );
+    const pageExports = new Map(routeIndex.files().map((f) => [f.filePath, f.exports.names]));
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
-      routeImports.push(`import Route${i} from ${JSON.stringify(r.filePath)};`);
+      // Named only when exported, so the bundler has no missing name to warn about.
+      const hasTitle = pageExports.get(r.filePath)?.includes("title") === true;
+      routeImports.push(
+        hasTitle
+          ? `import Route${i}, { title as Route${i}Title } from ${JSON.stringify(r.filePath)};`
+          : `import Route${i} from ${JSON.stringify(r.filePath)};`,
+      );
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader} }`,
+        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader} }`,
       );
     }
 
@@ -4051,7 +4066,7 @@ export default undefined;
 // Auto-generated SPA Boot Script
 import { registerRoutes, Outlet } from "@fast/core";
 import { hydrateApp, initRouter } from "@fast/core/client";
-${layoutsByRoute.imports.join("\n")}
+${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig)].join("\n")}
 ${routeImports.join("\n")}
 
 registerRoutes([

@@ -31,7 +31,10 @@ export { live } from "./reactivity/live";
 export type { DeepReadonly, MutableState, State, StateOptions } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
+export { setTitleConfig } from "./router/client-title";
 export { registerRoutes } from "./router/routes";
+export { resolveTitle } from "./router/title";
+export type { ResolveTitleInput, TitleConfig, TitleModule } from "./router/title";
 export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
 
