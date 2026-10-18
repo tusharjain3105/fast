@@ -149,8 +149,9 @@ These patterns are enforced across the entire codebase. Follow them exactly — 
 
 ### Test Files
 
-- Describe block naming: `describe("primitive() — topic")`.
-- Test naming: `it("verb phrase")` or `it("condition — expected outcome")`.
+- Describe block naming: `describe("primitive(): topic")`.
+- Test naming: `it("verb phrase")` or `it("condition: expected outcome")`.
+- No em dashes in test names, comments or docs; use a colon, comma or hyphen.
 - Section dividers between `describe` blocks:
   ```ts
   // ---------------------------------------------------------------------------
@@ -164,7 +165,7 @@ These patterns are enforced across the entire codebase. Follow them exactly — 
   ```
 - SSR-specific tests rely on the default Bun environment — no override needed, but restore at the end:
   ```ts
-  it("SSR mode — ...", () => {
+  it("SSR mode: ...", () => {
     _setSSR(true);
     // ... test body ...
     _setSSR(false);
