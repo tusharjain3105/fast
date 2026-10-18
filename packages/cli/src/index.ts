@@ -17,7 +17,12 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
-import { resolveTitle, type TitleConfig } from "../../core/src/router/title";
+import {
+  assertTitleTemplate,
+  DEFAULT_TITLE,
+  resolveTitle,
+  type TitleConfig,
+} from "../../core/src/router/title";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
@@ -1643,6 +1648,23 @@ ${ERROR_OVERLAY_SCRIPT}`
           }
         }
       }
+      // PRD-125: the build checks a literal titleTemplate; a computed one is checked here,
+      // once, rather than failing every request under the layout.
+      for (const [file, layout] of Object.entries(manifest?.layouts ?? {})) {
+        let layoutModule: PageModule;
+        try {
+          layoutModule = await layout.load();
+        } catch {
+          continue;
+        }
+        if (layoutModule.titleTemplate === undefined) continue;
+        try {
+          assertTitleTemplate(layoutModule.titleTemplate, `${file} titleTemplate`);
+        } catch (e) {
+          console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+          process.exit(1);
+        }
+      }
     }
 
     async function routeTableFor(): Promise<RouteEntry[]> {
@@ -1700,14 +1722,16 @@ ${ERROR_OVERLAY_SCRIPT}`
     function pageTitle(
       pageModule: PageModule,
       layoutModules: readonly PageModule[],
+      layoutFiles: readonly string[],
       params: RouteParams,
       data: unknown,
     ): string | undefined {
       return resolveTitle({
         page: { title: pageModule.title },
-        layouts: layoutModules.map((layoutModule) => ({
+        layouts: layoutModules.map((layoutModule, i) => ({
           title: layoutModule.title,
           titleTemplate: layoutModule.titleTemplate,
+          file: relative(projectPath, layoutFiles[i] ?? ""),
         })),
         params,
         data,
@@ -2469,13 +2493,15 @@ ${prodCssLinks}    <style>
               const title = pageTitle(
                 metaModule,
                 await loadLayoutModules(),
+                layoutFiles,
                 routeParams,
                 navLoad.kind === "data" ? navLoad.data : undefined,
               );
 
               return navPartialReply({
                 html: partialHtml,
-                head: title === undefined ? {} : { title },
+                // The default too, so a client navigation never keeps the last page's title.
+                head: { title: title ?? DEFAULT_TITLE },
                 state: navState,
               });
             }
@@ -2603,7 +2629,7 @@ ${prodCssLinks}    <style>
               load: loadPage,
               track: isCachedPage ? trackFill : undefined,
               title: async (data) =>
-                pageTitle(metaModule, await loadLayoutModules(), routeParams, data),
+                pageTitle(metaModule, await loadLayoutModules(), layoutFiles, routeParams, data),
               onRequestRead: (reads, phase) =>
                 warnRequestRead(pageFile, pageRenderMode, reads, phase),
             });
@@ -3596,7 +3622,8 @@ export default undefined;
         if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
         const layouts: LayoutComponent[] = [];
         const layoutModules: PageModule[] = [];
-        for (const file of layoutFilesFor(route)) {
+        const layoutFiles = layoutFilesFor(route);
+        for (const file of layoutFiles) {
           const layoutModule = loadedNow(loadLayoutModule(file));
           if (layoutModule === null) return null;
           layouts.push(layoutComponent(layoutModule, file));
@@ -3606,7 +3633,7 @@ export default undefined;
         // A static path with no loader: the title is the same on every request.
         let title: string | undefined;
         try {
-          title = pageTitle(pageModule, layoutModules, freshParams(params), undefined);
+          title = pageTitle(pageModule, layoutModules, layoutFiles, freshParams(params), undefined);
         } catch {
           // A malformed layout titleTemplate: the general path reports it per request.
           return null;

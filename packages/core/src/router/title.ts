@@ -8,7 +8,12 @@ import type { TitleContext } from "./route-type";
 export interface TitleModule {
   title?: unknown;
   titleTemplate?: unknown;
+  /** The module's file, app-relative, so a bad `titleTemplate` error can name it. */
+  file?: string;
 }
+
+/** What every shell and client navigation shows when nothing sets a title. */
+export const DEFAULT_TITLE = "Fast App";
 
 export interface TitleConfig {
   /** The fallback when no page or layout sets a title. Never run through a template. */
@@ -37,8 +42,14 @@ export type TitleTemplateFor<T extends string> = T extends `${string}%s${string}
     ? T
     : never;
 
-function assertTemplate(template: unknown, field: string): asserts template is string {
-  if (typeof template === "string" && template.split("%s").length === 2) return;
+/** True for a string holding exactly one `%s`, the only shape a `titleTemplate` may take. */
+export function isTitleTemplate(template: unknown): template is string {
+  return typeof template === "string" && template.split("%s").length === 2;
+}
+
+/** Throws naming `field` unless `template` holds exactly one `%s`. */
+export function assertTitleTemplate(template: unknown, field: string): asserts template is string {
+  if (isTitleTemplate(template)) return;
   throw new Error(
     `${field} must be a string containing exactly one "%s" (got ${JSON.stringify(template)})`,
   );
@@ -95,13 +106,14 @@ export function resolveTitle(input: ResolveTitleInput): string | undefined {
 
   if (config?.titleTemplate === false) return title;
   for (let i = layouts.length - 1; i >= 0; i--) {
-    const template = layouts[i]?.titleTemplate;
+    const layout = layouts[i];
+    const template = layout?.titleTemplate;
     if (template === undefined) continue;
-    assertTemplate(template, "layout titleTemplate");
+    assertTitleTemplate(template, `${layout?.file ?? "layout"} titleTemplate`);
     title = applyTemplate(template, title);
   }
   const outer = config?.titleTemplate;
   if (outer === undefined) return title;
-  assertTemplate(outer, "config titleTemplate");
+  assertTitleTemplate(outer, "config titleTemplate");
   return applyTemplate(outer, title);
 }

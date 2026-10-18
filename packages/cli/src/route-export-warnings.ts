@@ -92,8 +92,20 @@ export function noteUnknownExports(
   label: string = basename(dir),
 ): void {
   for (const file of files) {
+    const rel = relative(dir, file.filePath).split(sep).join("/");
     for (const name of file.exports.names) {
       if (name.startsWith("_")) continue;
+      if (name === "titleTemplate") {
+        const key = `${file.filePath}\0${name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        // Route<P> lists it so one type covers every export, but only a layout's is read.
+        log(
+          `[routes] ${label}/${rel} exports titleTemplate, which only applies in a _layout. ` +
+            `Move it to a _layout.tsx, or export title instead.`,
+        );
+        continue;
+      }
       // A module-level query() is awaited during SSR under any name.
       if (Object.is(file.exports.calls[name], "query")) continue;
       const suggestion = nearMissExport(name);
@@ -101,7 +113,6 @@ export function noteUnknownExports(
       const key = `${file.filePath}\0${name}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const rel = relative(dir, file.filePath).split(sep).join("/");
       log(
         `[routes] ${label}/${rel} exports ${name}, which Fast does not read. ` +
           `Did you mean ${suggestion}?`,

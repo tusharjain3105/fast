@@ -144,3 +144,41 @@ describe("createRouteIndex() — layout files", () => {
     expect(index.layoutFiles()).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-125: a layout titleTemplate is checked when the routes are scanned
+// ---------------------------------------------------------------------------
+
+describe("createRouteIndex(): a layout titleTemplate", () => {
+  function layoutWith(template: string): string {
+    return `export const titleTemplate = ${template};\n${LAYOUT}`;
+  }
+
+  it("a literal without exactly one %s fails the table naming the file", () => {
+    for (const bad of [`"Site"`, `"%s | %s"`]) {
+      fixture({ "a/_layout.tsx": layoutWith(bad), "a/index.tsx": PAGE });
+      const index = createRouteIndex(DIR);
+      expect(() => index.entries()).toThrow(join(DIR, "a/_layout.tsx"));
+      expect(() => index.entries()).toThrow(/titleTemplate .*exactly one "%s"/);
+    }
+  });
+
+  it("a literal with one %s, or a computed value, passes", () => {
+    fixture({
+      "_layout.tsx": layoutWith(`"%s | Site"`),
+      "a/_layout.tsx": layoutWith(`["Site", "only"].join(" ")`),
+      "a/index.tsx": PAGE,
+    });
+    expect(createRouteIndex(DIR).entries().length).toBe(1);
+  });
+
+  it("update() clears the error once the template is fixed", () => {
+    fixture({ "a/_layout.tsx": layoutWith(`"Site"`), "a/index.tsx": PAGE });
+    const index = createRouteIndex(DIR);
+    expect(() => index.entries()).toThrow(/titleTemplate/);
+    const file = join(DIR, "a/_layout.tsx");
+    writeFileSync(file, layoutWith(`"%s | Site"`));
+    index.update(file);
+    expect(index.entries().length).toBe(1);
+  });
+});

@@ -2,9 +2,7 @@
 // (fast dev, fast start, fast build) writes, so the three cannot disagree.
 
 import { escapeHtml } from "../../core/src/dom/escape";
-import type { TitleConfig } from "../../core/src/router/title";
-
-const DEFAULT_TITLE = "Fast App";
+import { DEFAULT_TITLE, isTitleTemplate, type TitleConfig } from "../../core/src/router/title";
 
 function shown(value: unknown): string {
   return typeof value === "string" ? JSON.stringify(value) : String(value);
@@ -25,9 +23,7 @@ export function readTitleConfig(config: Record<string, unknown> | undefined): Ti
   }
   const template = config?.titleTemplate;
   if (template !== undefined) {
-    const valid =
-      Object.is(template, false) ||
-      (typeof template === "string" && template.split("%s").length === 2);
+    const valid = Object.is(template, false) || isTitleTemplate(template);
     if (!valid) {
       throw new Error(
         `fast.config.ts titleTemplate must be a string containing exactly one "%s", or false, not ${shown(template)}.`,

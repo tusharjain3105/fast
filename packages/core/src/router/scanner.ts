@@ -5,6 +5,7 @@ import { readRouteExports, type RouteExports } from "../../../compiler/src/route
 import { LAYOUT_FILE } from "./layout-chain";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
 import { convertSegment, isGroupSegment } from "./segments";
+import { isTitleTemplate } from "./title";
 
 export { convertSegment } from "./segments";
 
@@ -317,6 +318,19 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
         new RouteTableError(
           `${filePath} is a layout but has no default export. ` +
             `Export the layout component as default: export default function Layout({ children }: LayoutProps).`,
+        ),
+      );
+      return;
+    }
+    // Checked here so a bad literal stops the server at startup instead of failing every
+    // request under the layout; a computed value is left to the per-request check.
+    const template = exports.literals.titleTemplate;
+    if (template !== undefined && !isTitleTemplate(template)) {
+      broken.set(
+        filePath,
+        new RouteTableError(
+          `${filePath} exports titleTemplate = ${JSON.stringify(template)}, which must contain ` +
+            `exactly one "%s" where the page title goes: export const titleTemplate = "%s | Site".`,
         ),
       );
       return;

@@ -37,6 +37,9 @@ navigation partial", which is the gap stated as a feature.
 | Fallback and templates | the config `title` fallback is not run through any template, so an app does not get "Site | Site" | Template it like any other title |
 | Layout default and its own template | A layout's `titleTemplate` wraps its own `title` default too, like any title from below it (user, 2026-10-18: option A) | Leave the layout's own default unwrapped |
 | Precedence | Page `title`, then nearest layout `title`, then config `title`, then "Fast App" | None |
+| A page exporting `titleTemplate` | A one-time dev warning naming the file: `titleTemplate` only applies in a `_layout`. `fast build` shares the check, and `routes.warnUnknownExports: false` turns it off (PM, 2026-10-18) | Silently ignore it; apply a page's own template |
+| Nav partial with no title anywhere | Sends the same default a full load shows ("Fast App", or the config `title`), so client navigation never keeps a stale tab title (PM, 2026-10-18) | Send no title and leave the tab as it was |
+| Malformed layout `titleTemplate` | Caught at startup with an error naming the file: a literal by the route scan (`fast dev`, `fast build`), a computed value by `fast start` when it loads the built layouts. The per-request check stays as the fallback (a computed value in dev), and its 500 names the file (PM, 2026-10-18) | A 500 on every request under the layout |
 | Off switch | Opt-in throughout: with no config, no layout export and no page `title`, the output is byte-for-byte today's "Fast App". `titleTemplate: false` in config disables templating app-wide, layouts included | None |
 
 ## The shape

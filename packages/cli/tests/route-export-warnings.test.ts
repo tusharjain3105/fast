@@ -114,6 +114,23 @@ export default function Blog() { return null; }
     ]);
   });
 
+  it("warns once that a page's titleTemplate only applies in a _layout (PRD-125)", () => {
+    const routes = appWith({
+      "_layout.tsx": `export const titleTemplate = "%s | Site";
+export default function Root(props: { children: unknown }) { return props.children; }
+`,
+      "about.tsx": `export const titleTemplate = "%s | About";
+export default function About() { return null; }
+`,
+    });
+    const seen = new Set<string>();
+    expect(warningsFor(routes, seen)).toEqual([
+      "[routes] routes/about.tsx exports titleTemplate, which only applies in a _layout. " +
+        "Move it to a _layout.tsx, or export title instead.",
+    ]);
+    expect(warningsFor(routes, seen)).toEqual([]);
+  });
+
   it("warns for a file whose only exports are misspelled methods", () => {
     const routes = appWith({
       "api/x.ts": `export function get() { return 1; }

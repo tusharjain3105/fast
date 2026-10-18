@@ -8,7 +8,7 @@ const noop = { params: {}, data: undefined };
 // Task 1: precedence
 // ---------------------------------------------------------------------------
 
-describe("resolveTitle() — precedence", () => {
+describe("resolveTitle(): precedence", () => {
   it("returns undefined when nothing sets a title", () => {
     expect(resolveTitle({ page: {}, layouts: [{}], config: {}, ...noop })).toBeUndefined();
   });
@@ -65,7 +65,7 @@ describe("resolveTitle() — precedence", () => {
 // Task 1: templates
 // ---------------------------------------------------------------------------
 
-describe("resolveTitle() — titleTemplate", () => {
+describe("resolveTitle(): titleTemplate", () => {
   it("wraps the page title in a layout template", () => {
     expect(
       resolveTitle({
@@ -134,7 +134,7 @@ describe("resolveTitle() — titleTemplate", () => {
 // Task 1: %s validation
 // ---------------------------------------------------------------------------
 
-describe("resolveTitle() — %s validation", () => {
+describe("resolveTitle(): %s validation", () => {
   it("throws naming a layout titleTemplate with no %s", () => {
     expect(() =>
       resolveTitle({ page: { title: "A" }, layouts: [{ titleTemplate: "Site" }], ...noop }),
@@ -150,6 +150,16 @@ describe("resolveTitle() — %s validation", () => {
         ...noop,
       }),
     ).toThrow(/config titleTemplate.*exactly one "%s"/);
+  });
+
+  it("names the layout file when the caller passes it", () => {
+    expect(() =>
+      resolveTitle({
+        page: { title: "A" },
+        layouts: [{ titleTemplate: "Site", file: "routes/shop/_layout.tsx" }],
+        ...noop,
+      }),
+    ).toThrow('routes/shop/_layout.tsx titleTemplate must be a string containing exactly one "%s"');
   });
 
   it("throws on a non-string, non-false template", () => {
@@ -176,7 +186,7 @@ describe("resolveTitle() — %s validation", () => {
 // Task 1: a throwing title
 // ---------------------------------------------------------------------------
 
-describe("resolveTitle() — a throwing title", () => {
+describe("resolveTitle(): a throwing title", () => {
   let errorSpy: ReturnType<typeof spyOn>;
   beforeEach(() => {
     errorSpy = spyOn(console, "error").mockImplementation(() => {});
