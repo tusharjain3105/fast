@@ -1,0 +1,47 @@
+[
+  {
+    "category": "functional",
+    "description": "FastConfig type and defineConfig in @fast/core/config, guarded against keys the CLI reads but the type lacks",
+    "steps": [
+      "Step 1: Write tests for defineConfig identity and a guard that fails when the CLI reads a config key missing from FastConfig",
+      "Step 2: Implement FastConfig with doc comments ending Default: for every key read today plus lang and viewport"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "One validator: unknown keys fail with a suggestion, wrong types name the key path, existing messages unchanged",
+    "steps": [
+      "Step 1: Write CLI tests for an unknown top-level key, a nested unknown key, a wrong type, and each existing per-key message",
+      "Step 2: Implement the validator from the key list and route loadFastConfig through it"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The document shell writes html lang and the viewport meta, configurable or off",
+    "steps": [
+      "Step 1: Write tests for the defaults, configured values and false in dev, fast start and build output",
+      "Step 2: Pass lang and viewport into documentShell() and wrapDocument()"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "fast config prints the resolved config and where each value came from",
+    "steps": [
+      "Step 1: Write CLI tests for the text output, --json and an invalid file",
+      "Step 2: Implement the command"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "create-fast, starters and apps ship the typed fast.config.ts; docs get a config reference",
+    "steps": [
+      "Step 1: Extend verify:scaffold to type-check the generated config in every option combination",
+      "Step 2: Update templates, starters, apps and docs, then run sync-create-fast"
+    ],
+    "passes": false
+  }
+]

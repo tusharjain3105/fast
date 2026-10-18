@@ -1,0 +1,29 @@
+[
+  {
+    "category": "functional",
+    "description": "app config block, validated, with icon files checked",
+    "steps": [
+      "Step 1: Write CLI tests for a valid block, a bad color and a missing icon file",
+      "Step 2: Add app to FastConfig and its checks"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "manifest.webmanifest served and built, and the shell tags",
+    "steps": [
+      "Step 1: Write CLI tests for the manifest in dev, start and build, the tags, a public manifest winning, and unchanged output with no block",
+      "Step 2: Generate the manifest and emit the tags"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "create-fast ships the block and icon set; docs",
+    "steps": [
+      "Step 1: Extend verify:scaffold to check the icons and manifest in every combination",
+      "Step 2: Add the files to the templates and starters, write the docs, run sync-create-fast"
+    ],
+    "passes": false
+  }
+]

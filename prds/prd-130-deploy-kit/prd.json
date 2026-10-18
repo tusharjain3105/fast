@@ -1,0 +1,29 @@
+[
+  {
+    "category": "functional",
+    "description": "Opt-in server.health route: 200 while serving, 503 once shutting down",
+    "steps": [
+      "Step 1: Write CLI tests for 200, HEAD, no-store, 503 during shutdown, the route-file conflict, and absence when unset",
+      "Step 2: Add server.health to FastConfig and serve it ahead of middleware"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "create-fast writes Dockerfile and .dockerignore that build and pass the health check",
+    "steps": [
+      "Step 1: Extend verify:scaffold with --deploy to build the image and poll the health check (skip with a notice without Docker)",
+      "Step 2: Add the files and the prompt and flags"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "create-fast writes a GitHub Actions CI workflow",
+    "steps": [
+      "Step 1: Extend verify:scaffold to lint the workflow with actionlint",
+      "Step 2: Add the workflow, write the Deploying docs page, run sync-create-fast"
+    ],
+    "passes": false
+  }
+]
