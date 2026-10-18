@@ -19,6 +19,7 @@ import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
 import { expandReactiveAliases } from "./aliases";
+import { compileIconImports, type IconCompileOptions } from "./icons";
 import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
@@ -975,6 +976,8 @@ export interface TransformOptions {
   // its location, relative to this directory, and its `when` source, so a
   // hydration mismatch warning can say where it happened.
   sourceRoot?: string;
+  // PRD-131: `icons` from fast.config.ts (size and default class of icon components).
+  icons?: IconCompileOptions;
 }
 
 const CONDITION_TAGS = new Set(["Show", "Switch", "Match"]);
@@ -1156,9 +1159,12 @@ function parseComponentSource(filename: string, source: string): Program {
 
 export function transform(
   filename: string,
-  input: string,
+  rawInput: string,
   options: TransformOptions = {},
 ): TransformResult {
+  // PRD-131: icon and `?component` imports become components before anything
+  // else reads the module, so every later pass sees ordinary declarations.
+  const input = compileIconImports(filename, rawInput, options.icons) ?? rawInput;
   const parsed = parseComponentSource(filename, input);
 
   // Pass 1 — discover reactive identifiers in this file

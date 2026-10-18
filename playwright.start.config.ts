@@ -18,6 +18,7 @@ export default defineConfig({
     "http-error.spec.ts",
     "cors.spec.ts",
     "page-titles.spec.ts",
+    "icons.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

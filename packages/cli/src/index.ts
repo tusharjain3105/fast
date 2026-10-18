@@ -308,6 +308,8 @@ const _nodeStubPlugin: import("bun").BunPlugin = {
 // target) unless fast.config.ts or FAST_SSR_TEMPLATES turns it off. Each command
 // sets it from ssr-templates-config.ts before the first server module loads.
 let ssrTemplates = true;
+// PRD-131: `icons` from fast.config.ts, for every compile of an app module.
+let iconOptions: import("../../compiler/src/icons").IconCompileOptions = {};
 
 // The page still renders correctly, through the JSX runtime, so this is a
 // warning; it names the file so the template compiler's gap can be reported.
@@ -384,6 +386,7 @@ function ensureSsrPlugin(
             const { code, ssrFallback } = transform(filePathOnly, source, {
               devtools: devtoolsEnabled,
               ssr: ssrTemplates,
+              icons: iconOptions,
             });
             warnSsrFallback(filePathOnly, ssrFallback);
             return { contents: code, loader: "tsx" };
@@ -411,7 +414,10 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
       const source = await Bun.file(args.path).text();
       try {
         const { transform } = await import("../../compiler/src/index");
-        const { code, ssrFallback } = transform(args.path, source, { ssr: ssrTemplates });
+        const { code, ssrFallback } = transform(args.path, source, {
+          ssr: ssrTemplates,
+          icons: iconOptions,
+        });
         warnSsrFallback(args.path, ssrFallback);
         return { contents: code, loader: "tsx" };
       } catch (error) {
@@ -3268,6 +3274,7 @@ export default undefined;
                       hmr: true,
                       // Where a hydration mismatch happened, for its dev warning.
                       sourceRoot: projectPath,
+                      icons: iconOptions,
                     });
                     source = code;
                   } catch (error) {
@@ -3343,6 +3350,7 @@ export default undefined;
                         devtools: studioCfg.enabled,
                         hmr: true,
                         sourceRoot: projectPath,
+                        icons: iconOptions,
                       });
                       source = code;
                     } catch (error) {
@@ -4323,7 +4331,7 @@ export const layouts = {
             const source = args.path.startsWith(routesDir)
               ? stripServerExports(args.path, raw).code
               : raw;
-            const { code } = transform(args.path, source);
+            const { code } = transform(args.path, source, { icons: iconOptions });
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
           } catch (error) {
