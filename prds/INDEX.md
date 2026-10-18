@@ -46,7 +46,7 @@ its own commits and solution note saying the old number.
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
 | 122 | [stale-dev-server-notice](./prd-122-stale-dev-server-notice/) | `fast dev` says when Fast itself changed | Not started |
-| 123 | [deep-state](./prd-123-deep-state/) | `state()` tracks changes inside its object | Not started |
+| 123 | [readonly-state](./prd-123-readonly-state/) | `state()` values are read-only; mutate with `store()` | Not started |
 | 124 | [reactive-aliases](./prd-124-reactive-aliases/) | A `const` taken from a store stays reactive | Not started |
 
 ## Complete (81)

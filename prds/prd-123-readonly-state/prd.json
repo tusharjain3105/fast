@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "state().value and peek() are typed DeepReadonly<T>; mutation is a type error, replacement and store() are the ways to change data; state(x, { readonly: false }) opts out; no runtime change",
+    "steps": [
+      "Step 1: Write type tests for each mutation form, replacement and the opt-out; see them fail",
+      "Step 2: Add DeepReadonly and the overload; fix internals, apps, templates, docs and tests that mutated state values",
+      "Step 3: Docs (state vs store table), run every suite"
+    ],
+    "passes": false
+  }
+]
