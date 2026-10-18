@@ -35,6 +35,7 @@ navigation partial", which is the gap stated as a feature.
 | Dynamic titles | `title(params, { data })`, `data` being the loader result | `title(params)` only, loader-driven titles as a follow-up |
 | Signature compatibility | `data` is a second argument, so every existing `title(params)` keeps working unchanged | A single context object, breaking the current signature |
 | Fallback and templates | the config `title` fallback is not run through any template, so an app does not get "Site | Site" | Template it like any other title |
+| Layout default and its own template | A layout's `titleTemplate` wraps its own `title` default too, like any title from below it (user, 2026-10-18: option A) | Leave the layout's own default unwrapped |
 | Precedence | Page `title`, then nearest layout `title`, then config `title`, then "Fast App" | None |
 | Off switch | Opt-in throughout: with no config, no layout export and no page `title`, the output is byte-for-byte today's "Fast App". `titleTemplate: false` in config disables templating app-wide, layouts included | None |
 
@@ -51,7 +52,7 @@ export default {
 ```tsx
 // pages/_layout.tsx
 export const titleTemplate = "%s - Account";   // wraps titles of pages beneath it
-export const title = "Account";                // default for pages that export none
+export const title = "Overview";               // default for pages that export none
 
 // pages/account/orders/[id].tsx
 export async function loader({ params }: LoaderArgs<"/account/orders/[id]">) { ... }
@@ -60,6 +61,7 @@ export const title = (params: { id: string }, { data }: TitleContext<typeof load
 ```
 
 Resolved: `Order 42` -> layout `Order 42 - Account` -> config `Order 42 - Account | Riffline`.
+A page under that layout with no `title` of its own: `Overview - Account | Riffline`.
 
 ## Functional requirements
 
@@ -116,3 +118,10 @@ set a fallback `title` and a layout `titleTemplate`.
 - Other head tags (`meta`, `link`, Open Graph) and a `<Head>` component or `useHead`: a separate PRD, which this resolver is built to extend.
 - Reactive titles driven by client `state()` after load.
 - Per-locale titles.
+
+## Review log
+
+| Comment | Decision | Where |
+|---|---|---|
+| Does a layout's `titleTemplate` wrap its own `title` default? (2026-10-18, raised by the task 1 implementer) | Yes, option A: one rule, every title passes through every template above it; only the config fallback is exempt | Decisions, The shape |
+| Task 1 reviewer: the shape's example gave "Account - Account" for a bare page | Example changed to a layout `title = "Overview"` | The shape |
