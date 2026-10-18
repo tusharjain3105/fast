@@ -100,6 +100,8 @@ For an object you edit, reach for `store()` instead. `state({ a: 1 })` is legal 
 
 A read-only value passed to a function that takes a mutable type is a type error, because a `ReadonlyArray` is not assignable to an array: `sum(s.value)` fails when `sum(list: number[])`. Widen the parameter to `readonly number[]` (it never needed to write), or pass a copy with `[...s.value]`.
 
+The same applies to an annotated `compute()`: `compute<string[]>(() => s.value.tags)` is an error (TS4104). Annotate `compute<readonly string[]>`, or copy with `[...s.value.tags]`.
+
 ### The off switch
 
 `state(initial, { readonly: false })` types `.value` and `peek()` as plain `T`, as before. Nothing else changes: an edit inside the object still notifies nobody. Use it for a value you never render from, such as a buffer only an event handler reads, or while migrating code. A cast works too.
@@ -107,6 +109,14 @@ A read-only value passed to a function that takes a mutable type is a type error
 ```ts
 const buffer = state<number[]>([], { readonly: false });
 buffer.value.push(1);   // compiles, notifies nobody
+```
+
+Pass the options inline, or mark a variable `as const`. A plain variable widens `readonly` to `boolean` and picks the read-only overload:
+
+```ts
+const o = { readonly: false };
+state([], o);                          // State: still read-only
+state([], { readonly: false } as const); // MutableState
 ```
 
 ## Compared with
