@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true
   },
-  "include": ["**/*.ts", "**/*.tsx", ".fast/routes.d.ts"]
+  "include": ["**/*.ts", "**/*.tsx", ".fast/routes.d.ts", ".fast/icons.d.ts"]
 }

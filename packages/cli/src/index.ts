@@ -515,7 +515,7 @@ switch (command) {
               "@fast/compiler/*": ["../../packages/compiler/src/*"],
             },
           },
-          include: ["routes/**/*.tsx", "routes/**/*.ts", ".fast/routes.d.ts"],
+          include: ["routes/**/*.tsx", "routes/**/*.ts", ".fast/routes.d.ts", ".fast/icons.d.ts"],
         },
         null,
         2,
@@ -809,7 +809,10 @@ export default function Page() {
     const htmlOpen = htmlOpenTag(documentConfig);
     const viewportMeta = viewportTag(documentConfig);
     let routesDirInfo: import("./routes-dir").RoutesDir;
+    const { readIconConfig } = await import("./icon-config");
+    let iconSets: string[] | undefined;
     try {
+      ({ compile: iconOptions, sets: iconSets } = readIconConfig(fastConfig));
       routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);
       const { resolveSsrTemplates, resolveStartSsrTemplates } =
         await import("./ssr-templates-config");
@@ -900,6 +903,7 @@ export default function Page() {
       | FastManifest
       | undefined;
     const { writeRouteMap } = await import("./route-map");
+    const { writeIconTypes } = await import("./icon-types");
     const { noteLegacyAliases } = await import("./route-table");
     const aliasHintsSeen = new Set<string>();
     const { createUnknownExportNotifier } = await import("./route-export-warnings");
@@ -920,6 +924,7 @@ export default function Page() {
         process.exit(1);
       }
       writeRouteMap(projectPath, routeIndex.files());
+      writeIconTypes(projectPath, { sets: iconSets });
       noteLegacyAliases(
         [...routeIndex.files(), ...routeIndex.legacyFiles()],
         routesDir,
@@ -4018,9 +4023,12 @@ export default undefined;
     let routesDir: string;
     let routesName: string;
     const ssrConfig = await import("./ssr-templates-config");
+    const { readIconConfig } = await import("./icon-config");
+    let iconSets: string[] | undefined;
     try {
       ({ dir: routesDir, name: routesName } = resolveRoutesDir(projectPath, fastConfig?.routesDir));
       ssrTemplates = ssrConfig.resolveSsrTemplates(fastConfig, process.env, warnSsrConfig);
+      ({ compile: iconOptions, sets: iconSets } = readIconConfig(fastConfig));
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -4044,6 +4052,8 @@ export default undefined;
     const { writeRouteMap } = await import("./route-map");
     const routeIndex = createRouteIndex(routesDir, routesName);
     writeRouteMap(projectPath, routeIndex.files());
+    const { writeIconTypes } = await import("./icon-types");
+    writeIconTypes(projectPath, { sets: iconSets });
     const { createUnknownExportNotifier } = await import("./route-export-warnings");
     createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
       console.warn(kleur.yellow(line)),

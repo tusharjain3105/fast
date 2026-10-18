@@ -32,7 +32,7 @@ export function writeFixture(dir: string, files: Record<string, string>): void {
         "@fast/core/*": [join(CORE_SRC, "*")],
       },
     },
-    include: ["routes/**/*", "client/**/*", ".fast/routes.d.ts"],
+    include: ["routes/**/*", "client/**/*", ".fast/routes.d.ts", ".fast/icons.d.ts"],
   };
   writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig, null, 2));
 }

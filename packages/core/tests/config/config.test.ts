@@ -7,6 +7,7 @@ import {
   type FastCacheConfig,
   type FastConfig,
   type FastDevConfig,
+  type FastIconsConfig,
   type FastPublicMemoryConfig,
   type FastRoutesConfig,
   type FastServerConfig,
@@ -35,6 +36,7 @@ function sourceFiles(dir: string): string[] {
 const BLOCK_VARIABLES: Record<string, string> = {
   cache: "cache",
   dev: "dev",
+  icons: "icons",
   limits: "publicMaxMemoryBytes",
   routes: "routes",
   server: "server",
@@ -122,7 +124,8 @@ describe("FastConfig: one documented member per listed key", () => {
     const routes: Equal<keyof FastRoutesConfig, FieldsOf<"routes">> = true;
     const studio: Equal<keyof FastStudioConfig, FieldsOf<"studio">> = true;
     const memory: Equal<keyof FastPublicMemoryConfig, FieldsOf<"publicMaxMemoryBytes">> = true;
-    expect([top, server, cache, dev, ssr, routes, studio, memory]).not.toContain(false);
+    const icons: Equal<keyof FastIconsConfig, FieldsOf<"icons">> = true;
+    expect([top, server, cache, dev, ssr, routes, studio, memory, icons]).not.toContain(false);
   });
 
   it("documents each member with its default from the list", () => {

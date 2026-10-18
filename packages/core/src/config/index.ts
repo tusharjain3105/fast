@@ -102,6 +102,30 @@ export interface FastStudioConfig {
   path?: string;
 }
 
+/** Icon components: `~icons/<set>/<name>` imports and `.svg?component` files. */
+export interface FastIconsConfig {
+  /**
+   * The Iconify sets `fast dev` and `fast build` type in `.fast/icons.d.ts`, by name
+   * (`"lucide"`). Without it every installed `@iconify-json/*` set is typed; with only the
+   * full `@iconify/json` installed, list the sets you use here.
+   *
+   * Default: every installed @iconify-json set
+   */
+  sets?: string[];
+  /**
+   * Multiplies an icon's default size of `1em`. A `width` or `height` prop still wins.
+   *
+   * Default: 1
+   */
+  scale?: number;
+  /**
+   * A class every icon carries, before the class it is given.
+   *
+   * Default: none
+   */
+  defaultClass?: string;
+}
+
 /**
  * The default export of fast.config.ts. Write it with `defineConfig` for completion and a type
  * check; an unknown key is also refused when Fast loads the file.
@@ -198,6 +222,12 @@ export interface FastConfig {
    * Default: true, in fast dev only
    */
   studio?: boolean | FastStudioConfig;
+  /**
+   * Icon components from Iconify sets and SVG files.
+   *
+   * Default: each field's default
+   */
+  icons?: FastIconsConfig;
 }
 
 /** Returns `config` as it is. It exists for the type: completion and a check of every key. */

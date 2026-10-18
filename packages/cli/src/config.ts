@@ -6,6 +6,7 @@ import { CONFIG_KEYS, type ConfigKeyInfo, type ConfigValueKind } from "../../cor
 import { DEFAULT_CACHE_MAX_ENTRIES } from "../../core/src/ssr/isr";
 import { readConstantRoutes } from "./constant-routes";
 import { constantStateEnabled } from "./dev-config";
+import { readIconScale, readIconSets } from "./icon-config";
 import { readMemoryLimits, resolvePublicDir } from "./public-dir";
 import { readCacheConfig, readFillOrigin } from "./render-modes";
 import { editDistance } from "./route-export-warnings";
@@ -34,6 +35,8 @@ const OWN_CHECKS: Record<string, Check> = {
     readConstantRoutes(server);
   },
   "ssr.templates": (templates) => resolveSsrTemplates({ ssr: { templates } }, {}),
+  "icons.sets": (sets) => readIconSets(sets),
+  "icons.scale": (scale) => readIconScale(scale),
 };
 
 function invalid(message: string): Error {
@@ -115,6 +118,7 @@ function refuseUnknownKeys(object: Record<string, unknown>, parent: string): voi
 
 function acceptsValue(kind: ConfigValueKind, value: unknown): boolean {
   if (kind === "object") return isPlainObject(value);
+  if (kind === "array") return Array.isArray(value);
   if (kind === "false") return Object.is(value, false);
   if (kind === "number") return typeof value === "number" && Number.isFinite(value);
   return typeof value === kind;
@@ -124,7 +128,8 @@ function expected(accepts: readonly ConfigValueKind[]): string {
   const words = accepts.flatMap((kind) => {
     if (kind === "boolean") return ["true", "false"];
     if (kind === "false") return ["false"];
-    return [kind === "object" ? "an object" : `a ${kind}`];
+    if (kind === "object" || kind === "array") return [`an ${kind}`];
+    return [`a ${kind}`];
   });
   return words.length === 1
     ? (words[0] ?? "")

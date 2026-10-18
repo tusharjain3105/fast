@@ -40,6 +40,10 @@ Every key Fast reads:
 | `routes.warnUnknownExports` | boolean | true | Warn when a route file exports a near miss of a route export, such as `renderMod`. |
 | `studio` | boolean or object | true, in fast dev only | Fast Studio in `fast dev`. `false` turns it off. |
 | `studio.path` | string | "/__studio" | Where `fast dev` mounts Studio. |
+| `icons` | object | each field's default | Icon components from `~icons/` imports and `.svg?component` files. |
+| `icons.sets` | string[] | every installed @iconify-json set | The Iconify sets `.fast/icons.d.ts` types. Needed to type sets from the full `@iconify/json`. |
+| `icons.scale` | number | 1 | Multiplies an icon's default size of `1em`. |
+| `icons.defaultClass` | string | none | A class every icon carries, before the class it is given. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 

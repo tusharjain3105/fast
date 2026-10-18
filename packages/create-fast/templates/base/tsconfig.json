@@ -14,6 +14,7 @@
     "**/*.ts",
     "**/*.tsx",
     "node_modules/@fast/core/src/assets.d.ts",
-    ".fast/routes.d.ts"
+    ".fast/routes.d.ts",
+    ".fast/icons.d.ts"
   ]
 }

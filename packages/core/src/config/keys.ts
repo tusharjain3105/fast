@@ -2,7 +2,7 @@
 // `fast config` and the docs reference table are checked against it, so they cannot drift.
 
 /** A runtime shape a key accepts. `false` is the literal, for keys that turn a feature off. */
-export type ConfigValueKind = "string" | "boolean" | "false" | "number" | "object";
+export type ConfigValueKind = "string" | "boolean" | "false" | "number" | "object" | "array";
 
 export interface ConfigKeyInfo {
   /** Dotted from the top: `server.origin`. A key with fields is listed before them. */
@@ -208,6 +208,36 @@ export const CONFIG_KEYS = [
     defaultValue: "/__studio",
     defaultText: '"/__studio"',
     summary: "Where `fast dev` mounts Studio.",
+  },
+  {
+    path: "icons",
+    type: "object",
+    accepts: ["object"],
+    defaultText: BLOCK_DEFAULT,
+    summary: "Icon components from `~icons/` imports and `.svg?component` files.",
+  },
+  {
+    path: "icons.sets",
+    type: "string[]",
+    accepts: ["array"],
+    defaultText: "every installed @iconify-json set",
+    summary:
+      "The Iconify sets `.fast/icons.d.ts` types. Needed to type sets from the full `@iconify/json`.",
+  },
+  {
+    path: "icons.scale",
+    type: "number",
+    accepts: ["number"],
+    defaultValue: 1,
+    defaultText: "1",
+    summary: "Multiplies an icon's default size of `1em`.",
+  },
+  {
+    path: "icons.defaultClass",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A class every icon carries, before the class it is given.",
   },
 ] as const satisfies readonly ConfigKeyInfo[];
 
