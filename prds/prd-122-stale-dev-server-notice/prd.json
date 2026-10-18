@@ -7,6 +7,6 @@
       "Step 2: Watch the resolved @fast/* sources the dev server loaded and print a debounced notice",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

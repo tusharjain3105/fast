@@ -261,6 +261,7 @@ export function clientScript(hmrPath: string): string {
     };
     ws.onmessage = function(e){
       var data = String(e.data);
+      if (data.indexOf('notice:') === 0) { console.warn('[fast] ' + data.slice(7)); return; }
       if (data.indexOf('css:') === 0) { swapCss(data.slice(4)); return; }
       if (data.indexOf('update:') === 0) {
         var rest = data.slice(7);

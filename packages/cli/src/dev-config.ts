@@ -25,3 +25,13 @@ export function constantStateEnabled(config: Record<string, unknown> | undefined
   }
   return value;
 }
+
+/**
+ * PRD-122: on unless fast.config.ts sets `dev: { fastUpdateNotice: false }`.
+ * Says when Fast's own server code changed under a running `fast dev`.
+ */
+export function fastUpdateNoticeEnabled(config: Record<string, unknown> | undefined): boolean {
+  const dev = config?.dev;
+  if (typeof dev !== "object" || dev === null) return true;
+  return !Object.is((dev as Record<string, unknown>).fastUpdateNotice, false);
+}

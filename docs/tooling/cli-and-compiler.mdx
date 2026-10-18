@@ -53,6 +53,7 @@ With `{ ssr: true }`, `transform` also compiles the module for the server: each 
 | `routesDir` | `"routes"` | Where routes live; see [routing](../routing/introduction.mdx) |
 | `routes.warnUnknownExports` | `true` | Warn when a route file exports a near miss of a route export, such as `renderMod`; see [route exports](../routing/export-based-routing.mdx#route-exports) |
 | `ssr.templates` | `true` | Compile server modules' markup to string templates. `false` renders every element through the JSX runtime |
+| `dev.fastUpdateNotice` | `true` | `fast dev` says when Fast's own server code changed under it and a restart is needed. `false` turns it off |
 
 `FAST_SSR_TEMPLATES` overrides `ssr.templates` in either direction: `0` or `false` turns it off, `1` or `true` turns it on. Any other value is ignored with a warning.
 
@@ -87,7 +88,20 @@ bun install
 fast dev
 ```
 
-`fast dev` transforms on demand, serves the client bundle, and hot-reloads. `fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
+`fast dev` transforms on demand, serves the client bundle, and hot-reloads. It hot-reloads your app's files, not Fast's own server code, which it loaded when it started. When a `@fast/*` package changes under it (a `git pull`, an upgrade, a framework edit), it prints one notice in the terminal and the browser console:
+
+```
+[fast] Fast was updated (@fast/core/src/router/match-path.ts); restart `fast dev` to use it.
+```
+
+The browser runtime needs no restart: `fast dev` reads and compiles it from disk on every request. To turn the notice off:
+
+```ts
+// fast.config.ts
+export default { dev: { fastUpdateNotice: false } };
+```
+
+`fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
 
 `fast build --compile` does everything `fast build` does, then bundles the server
 entry and Bun-compiles it into a single executable at `.fast/dist/bin/server-entry`.

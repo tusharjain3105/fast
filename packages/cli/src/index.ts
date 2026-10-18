@@ -30,7 +30,14 @@ import {
   formatFindings,
   readAuditAllowList,
 } from "./bundle-audit";
+import { fastUpdateNoticeEnabled } from "./dev-config";
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
+import {
+  fastPackageRoots,
+  fastUpdateNotice,
+  fastUpdateNoticeScript,
+  watchFastUpdates,
+} from "./fast-update-notice";
 import {
   clientScript as hmrClientScript,
   encode as encodeHmr,
@@ -956,7 +963,10 @@ export default function Page() {
     const wsClients = new Set<import("bun").ServerWebSocket<WsData>>();
 
     function broadcastHmr(message: HmrMessage) {
-      const payload = encodeHmr(message);
+      broadcastRaw(encodeHmr(message));
+    }
+
+    function broadcastRaw(payload: string): void {
       for (const ws of wsClients) {
         if ("isHMR" in ws.data) {
           try {
@@ -982,6 +992,9 @@ export default function Page() {
         reloadTimer = null;
       }, 100);
     }
+
+    // PRD-122: set once Fast's own server code changed under this process.
+    let fastUpdateNoticeText: string | null = null;
 
     // Inline script injected into every HTML response
     const LIVE_RELOAD_SCRIPT = isDev
@@ -2248,6 +2261,7 @@ ${prodCssLinks}    <style>
         tail: `</div>
     ${spaBootScript}
     ${LIVE_RELOAD_SCRIPT}
+    ${fastUpdateNoticeScript(fastUpdateNoticeText)}
     ${studioLauncherScript}
 </body>
 </html>`,
@@ -3817,6 +3831,18 @@ export default undefined;
           scheduleHmr({ kind: "reload" });
         }
       });
+
+      if (fastUpdateNoticeEnabled(fastConfig)) {
+        watchFastUpdates(fastPackageRoots(pkgCliDir, projectPath), (label) => {
+          const notice = fastUpdateNotice(label);
+          console.log(kleur.yellow(`[fast] ${notice}`));
+          fastUpdateNoticeText = notice;
+          // A cached page carries the document it was rendered with.
+          pageCaches.pages.clear();
+          pageCaches.shells.clear();
+          broadcastRaw(`notice:${notice}`);
+        });
+      }
     }
     break;
   }
