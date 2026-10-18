@@ -18,6 +18,7 @@ import type {
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
+import { expandReactiveAliases } from "./aliases";
 import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
@@ -1138,11 +1139,7 @@ function isSingleFunctionChild(children: any[] | undefined): boolean {
   );
 }
 
-export function transform(
-  filename: string,
-  source: string,
-  options: TransformOptions = {},
-): TransformResult {
+function parseComponentSource(filename: string, source: string): Program {
   // Pre-process numeric modifiers: :300 -> _300.
   // oxc-parser (standard JSX) does not allow numeric modifiers after a colon.
   // Replacing with underscore keeps string length identical, so AST offsets
@@ -1154,9 +1151,18 @@ export function transform(
   });
 
   if (errors.length > 0) throw new Error(parseErrorMessage(filename, source, errors));
+  return program;
+}
+
+export function transform(
+  filename: string,
+  input: string,
+  options: TransformOptions = {},
+): TransformResult {
+  const parsed = parseComponentSource(filename, input);
 
   // Pass 1 — discover reactive identifiers in this file
-  const reactiveIdentifiers = collectReactiveIdentifiers(program);
+  const reactiveIdentifiers = collectReactiveIdentifiers(parsed);
   const { signalIds, storeIds } = reactiveIdentifiers;
   // An import may hold a store, so a member read on it goes through
   // _readImported(), which returns a Computed only when the read touched a
@@ -1165,6 +1171,13 @@ export function transform(
   const importedRoots = new Set(
     [...reactiveIdentifiers.importedIds].filter((name) => !reactiveIdentifiers.allIds.has(name)),
   );
+
+  // Reads of a reactive alias become the chain it names (PRD-124), so every pass
+  // below sees `authStore.preset.link` where the source wrote `link`. Declarations
+  // are untouched, so the reactive identifiers collected above still hold.
+  const expanded = expandReactiveAliases(parsed, input, { storeIds, signalIds, importedRoots });
+  const source = expanded ?? input;
+  const program = expanded === null ? parsed : parseComponentSource(filename, expanded);
   // Backwards compat alias: functions that only care about signal ids
   const reactiveIds = signalIds;
 

@@ -7,6 +7,6 @@
       "Step 2: Rewrite alias reads to the original expression in the compiler",
       "Step 3: Docs section, run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

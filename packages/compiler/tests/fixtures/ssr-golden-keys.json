@@ -74,6 +74,8 @@
     "routes/ppr/index.tsx [anon] in layouts",
     "routes/public-files/index.tsx [anon]",
     "routes/public-files/index.tsx [anon] in layouts",
+    "routes/reactive-aliases/index.tsx [anon]",
+    "routes/reactive-aliases/index.tsx [anon] in layouts",
     "routes/rpc/index.tsx [anon]",
     "routes/rpc/index.tsx [anon] in layouts",
     "routes/server-auth/_layout.tsx [anon]",

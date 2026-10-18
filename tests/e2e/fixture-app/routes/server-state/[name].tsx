@@ -27,9 +27,11 @@ export async function loader({ params, query }: LoaderArgs<"/server-state/[name]
 }
 
 export default function Page({ data }: PageProps<typeof loader>): Node {
-  const previous = shared.mode;
+  // Snapshots of the values before the writes below: a `let` and peek() are not
+  // reactive aliases, a `const` of the same reads would be (PRD-124).
+  let previous = shared.mode;
   shared.mode = data.name;
-  const routePrevious = routeState.value;
+  const routePrevious = routeState.peek();
   routeState.value = data.name;
   return (
     <section>
