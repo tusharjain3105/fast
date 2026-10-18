@@ -62,15 +62,18 @@ export function pagesIgnoredHint(projectPath: string, configured: unknown): stri
   return both ? PAGES_IGNORED_HINT : null;
 }
 
-/** The default export of the app's fast.config.ts, or undefined when it has none. */
+/**
+ * The default export of the app's fast.config.ts, validated (PRD-126); undefined when it has
+ * none. A file that throws rejects with its own error, an invalid one with an error
+ * `isInvalidConfig()` recognises, so a caller can warn on the first and stop on the second.
+ */
 export async function loadFastConfig(
   projectPath: string,
 ): Promise<Record<string, unknown> | undefined> {
   const path = resolve(projectPath, "fast.config.ts");
   if (!existsSync(path)) return undefined;
   const mod = (await import(`${path}?update=${Date.now()}`)) as { default?: unknown };
-  const config = mod.default;
-  return typeof config === "object" && config !== null
-    ? (config as Record<string, unknown>)
-    : undefined;
+  // Imported here: config.ts imports this module for resolveRoutesDir.
+  const { validateFastConfig } = await import("./config");
+  return validateFastConfig(mod.default, projectPath);
 }

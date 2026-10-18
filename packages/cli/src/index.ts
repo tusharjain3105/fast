@@ -96,6 +96,8 @@ const { positionals, values: globalValues } = parseArgs({
     // Skips the client-bundle audit that `fast build` runs before it succeeds.
     "no-audit": { type: "boolean" },
     version: { type: "boolean", short: "v" },
+    // `fast config --json` prints the resolved object instead of the table.
+    json: { type: "boolean" },
   },
 });
 
@@ -144,6 +146,7 @@ if (!command) {
   console.log("  create   Create a new Fast project");
   console.log("  dev      Start development server");
   console.log("  build    Build for production");
+  console.log("  config   Print the resolved fast.config.ts (--json for an object)");
   console.log("  db       Database management");
   console.log("  studio   Open Fast Studio");
   console.log("  upgrade  Move this app to the newest local Fast release\n");
@@ -751,10 +754,17 @@ export default function Page() {
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, pagesIgnoredHint, resolveRoutesDir } = await import("./routes-dir");
+    const { isInvalidConfig } = await import("./config");
     let fastConfig: Record<string, unknown> | undefined;
     try {
       fastConfig = await loadFastConfig(projectPath);
     } catch (e) {
+      // PRD-126: a config that loads but does not validate stops the server; one that
+      // throws while loading stays a warning, and the defaults apply.
+      if (isInvalidConfig(e)) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
     // PRD-117 and PRD-116: before any route or store module loads, since the
@@ -787,6 +797,11 @@ export default function Page() {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-126: `<html lang>` and the viewport meta in every shell.
+    const { htmlOpenTag, readDocumentConfig, viewportTag } = await import("./document-config");
+    const documentConfig = readDocumentConfig(fastConfig);
+    const htmlOpen = htmlOpenTag(documentConfig);
+    const viewportMeta = viewportTag(documentConfig);
     let routesDirInfo: import("./routes-dir").RoutesDir;
     try {
       routesDirInfo = resolveRoutesDir(projectPath, fastConfig?.routesDir);
@@ -2303,9 +2318,10 @@ ${ERROR_OVERLAY_SCRIPT}`
       return {
         head: `
 <!DOCTYPE html>
-<html>
+${htmlOpen}
 <head>
     <meta charset="UTF-8">
+    ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
 ${prodCssLinks}    <style>
@@ -3958,12 +3974,17 @@ export default undefined;
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
+    const { isInvalidConfig } = await import("./config");
     // As in dev: a fast.config.ts that fails to load is a warning and the
-    // defaults apply. Only an invalid routesDir or ssr.templates stops the build.
+    // defaults apply. One that loads but does not validate stops the build.
     let fastConfig: Record<string, unknown> | undefined;
     try {
       fastConfig = await loadFastConfig(projectPath);
     } catch (e) {
+      if (isInvalidConfig(e)) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
     // Pre-rendered pages render as `fast start` would (PRD-117).
@@ -3978,6 +3999,7 @@ export default undefined;
       }
     }
     const { readTitleConfig, titleConfigStatements } = await import("./title-config");
+    const { readDocumentConfig } = await import("./document-config");
     let titleConfig: TitleConfig = {};
     try {
       titleConfig = readTitleConfig(fastConfig);
@@ -4446,6 +4468,7 @@ export const layouts = {
           onSkip: (path) => skippedStaticPaths.push(path),
           bootScript: PROD_BOOT_SCRIPT,
           titleConfig,
+          document: readDocumentConfig(fastConfig),
         });
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
@@ -4587,6 +4610,26 @@ console.log("[binary] argv spoofed");
   // -----------------------------------------------------------------------
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
+    break;
+  }
+
+  // PRD-126: the resolved fast.config.ts, each value marked as from the file or a default.
+  case "config": {
+    const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
+    const { loadFastConfig } = await import("./routes-dir");
+    const { formatConfigRows, resolvedConfig, resolvedConfigRows } = await import("./config");
+    let fastConfig: Record<string, unknown> | undefined;
+    try {
+      fastConfig = await loadFastConfig(projectPath);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    console.log(
+      globalValues.json === true
+        ? JSON.stringify(resolvedConfig(fastConfig), null, 2)
+        : formatConfigRows(resolvedConfigRows(fastConfig)),
+    );
     break;
   }
 
