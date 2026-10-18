@@ -83,6 +83,22 @@ async function startDev(dir: string): Promise<DevServer> {
   };
 }
 
+/** Resolves once `seen` has not grown for 400ms, or after 3s. */
+async function quiet(seen: readonly string[]): Promise<void> {
+  const deadline = Date.now() + 3_000;
+  let length = -1;
+  while (length !== seen.length && Date.now() < deadline) {
+    length = seen.length;
+    await Bun.sleep(400);
+  }
+}
+
+/** Polls `done` every 25ms for up to 5s, so a slow watcher fails on the assertion, not a sleep. */
+async function until(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!done() && Date.now() < deadline) await Bun.sleep(25);
+}
+
 function count(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
@@ -147,15 +163,19 @@ describe("watchFastUpdates() - stop()", () => {
   it("reports a change while watching and nothing once stopped", async () => {
     const seen: string[] = [];
     const stop = watchFastUpdates([{ name: "@fast/fake", dir }], (label) => seen.push(label), 50);
-    await Bun.sleep(300);
-    writeFileSync(join(dir, "index.ts"), "export const version = 2;\n");
-    await Bun.sleep(500);
-    expect(seen).toEqual([`@fast/fake/${basename(dir)}/index.ts`]);
+    // macOS FSEvents can deliver the write beforeAll made just before the watcher opened,
+    // so wait for the watcher to go quiet before counting.
+    await quiet(seen);
+    const before = seen.length;
+    writeFileSync(join(dir, "changed.ts"), "export const version = 2;\n");
+    await until(() => seen.length > before);
+    expect(seen.slice(before)).toEqual([`@fast/fake/${basename(dir)}/changed.ts`]);
 
     stop();
-    writeFileSync(join(dir, "index.ts"), "export const version = 3;\n");
+    const reported = seen.length;
+    writeFileSync(join(dir, "changed.ts"), "export const version = 3;\n");
     await Bun.sleep(500);
-    expect(seen).toHaveLength(1);
+    expect(seen).toHaveLength(reported);
   });
 
   it("drops a burst still waiting on its debounce", async () => {
