@@ -2,9 +2,6 @@
 import "./global.css";
 import type { LayoutProps } from "@fast/core";
 
-// Wraps every page's title: "Drafts" shows as "Drafts | Blog".
-export const titleTemplate = "%s | Blog";
-
 // NOTE: reactive bindings inside a depth-0 layout don't currently update after
 // hydration (page-level bindings do - see the article/like reactivity). Until that
 // framework gap is closed, the auth-aware nav is toggled imperatively here: the SSR

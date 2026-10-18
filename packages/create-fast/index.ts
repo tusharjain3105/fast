@@ -403,28 +403,17 @@ async function writeNavLinks(
 }
 
 /**
- * PRD-125: the app's name as its fallback tab title in fast.config.ts, and in the root
- * layout's titleTemplate, where the template ships "Fast App".
+ * PRD-125 and PRD-126: the app's name as the title and in the titleTemplate of the
+ * template's fast.config.ts, which ships "My App".
  */
 async function writeTitles(dir: string, appName: string): Promise<void> {
-  const layoutPath = join(dir, "routes", "_layout.tsx");
-  const layout = await Bun.file(layoutPath).text();
+  const configPath = join(dir, "fast.config.ts");
+  const config = await Bun.file(configPath).text();
   await writeFile(
-    layoutPath,
-    layout
-      .replace('"%s | Fast App"', JSON.stringify(`%s | ${appName}`))
-      .replace('"About | Fast App"', JSON.stringify(`About | ${appName}`)),
-  );
-  await writeFile(
-    join(dir, "fast.config.ts"),
-    [
-      "// Every key is optional. See docs/routing/export-based-routing.mdx for titles.",
-      "export default {",
-      "  // The tab title when no page or layout sets one. Never wrapped by a titleTemplate.",
-      `  title: ${JSON.stringify(appName)},`,
-      "};",
-      "",
-    ].join("\n"),
+    configPath,
+    config
+      .replace('"My App"', JSON.stringify(appName))
+      .replace('"%s | My App"', JSON.stringify(`%s | ${appName}`)),
   );
 }
 

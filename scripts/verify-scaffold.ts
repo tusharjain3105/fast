@@ -316,6 +316,65 @@ async function serveAndCheck(
   }
 }
 
+/**
+ * PRD-126: the app ships a defineConfig fast.config.ts that the type check covers, and that
+ * `fast config` loads with the expected title. A copy with a misspelt key must fail tsc,
+ * which proves the file is typed rather than merely present.
+ */
+async function checkConfig(
+  app: string,
+  appDir: string,
+  fast: string,
+  title: string,
+  env: Record<string, string>,
+): Promise<void> {
+  const configPath = join(appDir, "fast.config.ts");
+  const source = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
+  record(
+    app,
+    "fast.config.ts uses defineConfig",
+    source.includes('import { defineConfig } from "@fast/core/config";'),
+  );
+  const listed = await sh(["bun", "x", "tsc", "--noEmit", "-p", ".", "--listFilesOnly"], appDir, env);
+  record(app, "type-check covers fast.config.ts", listed.output.includes("/fast.config.ts"));
+
+  const probe = join(appDir, "config-typo-probe.ts");
+  writeFileSync(
+    probe,
+    'import { defineConfig } from "@fast/core/config";\n\nexport default defineConfig({ publicdir: "public" });\n',
+  );
+  try {
+    const typo = await sh(["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
+    record(
+      app,
+      "type-check refuses a misspelt config key",
+      typo.code !== 0 && typo.output.includes("publicdir"),
+      typo.code === 0 ? "tsc passed" : "",
+    );
+  } finally {
+    rmSync(probe, { force: true });
+  }
+
+  const resolved = await sh(["bun", fast, "config", "--json"], appDir, env);
+  let parsed: { title?: unknown; lang?: unknown } = {};
+  try {
+    // stderr shares the output; the object is everything between the outer braces.
+    const json = resolved.output.slice(
+      resolved.output.indexOf("{"),
+      resolved.output.lastIndexOf("}") + 1,
+    );
+    parsed = JSON.parse(json) as typeof parsed;
+  } catch {
+    // Reported below with the output.
+  }
+  record(
+    app,
+    "fast config resolves the title and lang",
+    resolved.code === 0 && parsed.title === title && parsed.lang === "en",
+    resolved.code === 0 ? JSON.stringify({ title: parsed.title, lang: parsed.lang }) : resolved.output.trim(),
+  );
+}
+
 async function verify(mode: string, combo: Combo, port: number, home: string): Promise<void> {
   const app = `${mode}/${combo.name}`;
   const parent = mode === "repo" ? join(REPO, "apps") : mkdtempSync(join(tmpdir(), "fast-verify-"));
@@ -342,6 +401,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
     await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
+    await checkConfig(app, appDir, fast, combo.starter === undefined ? name : "Blog", env);
     if (combo.db) {
       await expectCommand(app, "db:migrate", ["bun", fast, "db:migrate"], appDir, env);
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);

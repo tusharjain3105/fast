@@ -1,0 +1,141 @@
+# fast.config.ts
+
+The app's settings, in one typed file at the project root. The file is optional, and so is every key in it.
+
+## API
+
+```ts
+import { defineConfig, type FastConfig } from "@fast/core/config";
+
+function defineConfig(config: FastConfig): FastConfig
+```
+
+`defineConfig` returns its argument unchanged. It exists for the type: completion for every key, a hover that states each key's default, and a type error on a key `FastConfig` does not have. A plain object works too, with or without `satisfies FastConfig`.
+
+Every key Fast reads:
+
+| Key | Type | Default | What it does |
+|---|---|---|---|
+| `title` | string | "Fast App" | The tab title when no page or layout sets one. Never wrapped by a titleTemplate. |
+| `titleTemplate` | string or false | none, titles are not wrapped | Wraps every page title; exactly one "%s" marks where the title goes. |
+| `lang` | string or false | "en" | The `<html lang>` attribute. `false` leaves it out. |
+| `viewport` | string or false | "width=device-width, initial-scale=1" | The `<meta name="viewport">` content. `false` leaves the tag out. |
+| `publicDir` | string or false | "public" | The folder of static files served at the site root. `false` serves none. |
+| `routesDir` | string | "routes" | The folder route files live in. |
+| `publicMaxMemoryBytes` | number or object | 256 KB per file, 32 MB in all | How much of the public folder `fast start` holds in memory. A number is the per-file limit. |
+| `publicMaxMemoryBytes.file` | number | 262144 | A file larger than this many bytes stays a file response. |
+| `publicMaxMemoryBytes.total` | number | 33554432 | Once this many bytes are held, the rest stay file responses. |
+| `cache` | object | each field's default | The page caches: static, ISR and PPR shells. |
+| `cache.maxEntries` | number | 1000 | Entries each page cache holds before evicting the least recently used. |
+| `server` | object | each field's default | How the server renders and answers. |
+| `server.origin` | string | none, the origin the server listens on | The http or https origin cache fills render against, in place of the Host header. |
+| `server.constantState` | boolean | true | `state()` and `store()` are constants on the server. `false` lets server code write them. |
+| `server.constantRoutes` | boolean | true | `fast start` serves handlers proven constant as static responses. |
+| `ssr` | object | each field's default | Server rendering. |
+| `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
+| `dev` | object | each field's default | `fast dev` warnings and notices. |
+| `dev.warnSharedState` | boolean | true | Warn when server code writes state every visitor would share. |
+| `dev.fastUpdateNotice` | boolean | true | Say when Fast's own server code changed under a running `fast dev`. |
+| `routes` | object | each field's default | Route file checks. |
+| `routes.warnUnknownExports` | boolean | true | Warn when a route file exports a near miss of a route export, such as `renderMod`. |
+| `studio` | boolean or object | true, in fast dev only | Fast Studio in `fast dev`. `false` turns it off. |
+| `studio.path` | string | "/__studio" | Where `fast dev` mounts Studio. |
+
+The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
+
+```bash
+fast config          # each resolved key, its value, and fast.config.ts or default
+fast config --json   # the resolved object, defaults filled in
+```
+
+## Why
+
+**Typed, like `next.config.ts`, and checked at load as well.** A type only helps in an editor that runs it. The same key list drives a validator that runs when `fast dev`, `fast start` and `fast build` load the file, so a misspelt `publicdir` stops the command and names the key it meant, instead of being ignored while `public/` quietly keeps its default.
+
+**One list, not a check per module.** Each key used to be checked where it was read, and anything unread was silently dropped. The list now carries every key's type, default and summary; the `FastConfig` type, the validator, `fast config` and the table above are all held to it. The per-key checks that existed (`routesDir` inside the app, `server.origin` an http URL, a `titleTemplate` with one `%s`) still run, behind the validator, with the same messages.
+
+**`lang` and the viewport are on by default.** A page without `<html lang>` fails the most basic accessibility audit, and one without a viewport meta renders at desktop width on a phone. Both are wrong for almost every app, so every shell writes them unless told otherwise.
+
+## How to use
+
+`bun create fast` writes this file with the app's name:
+
+```ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  // Shown in the browser tab when a page sets no title of its own.
+  title: "My App",
+  // Wraps every page title. Remove it to show page titles as they are.
+  titleTemplate: "%s | My App",
+  // The document language, for screen readers and search engines.
+  lang: "en",
+  // Static files served at the site root.
+  publicDir: "public",
+});
+```
+
+An unknown key, at any depth, stops the command:
+
+```
+✗ fast.config.ts: unknown key "publicdir". Did you mean "publicDir"?
+```
+
+A wrong type names the key path and what it accepts (`fast.config.ts: lang must be a string or false, not 42.`). A file that throws while loading is different: it is reported as a warning and the defaults apply, as before.
+
+Caveats:
+
+- `lang: false` and `viewport: false` drop the attribute and the tag entirely, for an app that writes its own. There is no per-page `lang`.
+- The config is read when a command starts. Editing it under a running `fast dev` takes a restart.
+- A layout `titleTemplate` and the config's both apply, inner to outer. Set one or the other unless you want titles wrapped twice.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| File | `fast.config.ts`, optional | `next.config.ts`, optional | `astro.config.mjs` | `vite.config.ts`, with the Start plugin |
+| Typed | `defineConfig` / `FastConfig` | `NextConfig` | `defineConfig` | Vite's `defineConfig` |
+| Checked at load | Unknown keys and wrong types fail, with a suggestion | Invalid options warn | Wrong types fail | Type only |
+| Print the resolved config | `fast config` | No | No | No |
+| `<html lang>` and viewport | Written by default, configurable | Written in your root layout | Written in your layout | Written in your root route |
+
+## Examples
+
+Turn the dev warnings off and move Studio:
+
+```ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  dev: { warnSharedState: false, fastUpdateNotice: false },
+  studio: { path: "/__panel" },
+});
+```
+
+An app that writes its own `<html>` attributes and viewport:
+
+```ts
+export default defineConfig({ lang: false, viewport: false });
+```
+
+What `fast config` prints for the scaffolded file above:
+
+```
+title                       "My App"                                fast.config.ts
+titleTemplate               "%s | My App"                           fast.config.ts
+lang                        "en"                                    fast.config.ts
+viewport                    "width=device-width, initial-scale=1"   default
+publicDir                   "public"                                fast.config.ts
+routesDir                   "routes"                                default
+publicMaxMemoryBytes.file   262144                                  default
+publicMaxMemoryBytes.total  33554432                                default
+cache.maxEntries            1000                                    default
+server.origin               none, the origin the server listens on  default
+server.constantState        true                                    default
+server.constantRoutes       true                                    default
+ssr.templates               true                                    default
+dev.warnSharedState         true                                    default
+dev.fastUpdateNotice        true                                    default
+routes.warnUnknownExports   true                                    default
+studio.path                 "/__studio"                             default
+```

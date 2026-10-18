@@ -14,6 +14,7 @@ fast build               # production build
 fast build --compile     # production build, plus a standalone binary
 fast build --no-audit    # skip the client bundle audit
 fast start               # serve a production build
+fast config [--json]     # print the resolved fast.config.ts
 fast studio              # open Fast Studio
 fast upgrade             # move the app to the newest local release
 fast --version           # print the CLI version
@@ -46,14 +47,7 @@ With `{ ssr: true }`, `transform` also compiles the module for the server: each 
 
 `stripServerExports` removes method exports by span, across every export form, which is how a `.server.ts` becomes a client stub.
 
-`fast.config.ts` keys:
-
-| Key | Default | What it does |
-|---|---|---|
-| `routesDir` | `"routes"` | Where routes live; see [routing](../routing/introduction.mdx) |
-| `routes.warnUnknownExports` | `true` | Warn when a route file exports a near miss of a route export, such as `renderMod`; see [route exports](../routing/export-based-routing.mdx#route-exports) |
-| `ssr.templates` | `true` | Compile server modules' markup to string templates. `false` renders every element through the JSX runtime |
-| `dev.fastUpdateNotice` | `true` | `fast dev` says when Fast's own server code changed under it and a restart is needed. `false` turns it off |
+`fast.config.ts` keys, with their types and defaults, are in [fast.config.ts](config.mdx). The ones this page covers: `ssr.templates` compiles server modules' markup to string templates (`false` renders every element through the JSX runtime), and `dev.fastUpdateNotice` has `fast dev` say when Fast's own server code changed under it.
 
 `FAST_SSR_TEMPLATES` overrides `ssr.templates` in either direction: `0` or `false` turns it off, `1` or `true` turns it on. Any other value is ignored with a warning.
 

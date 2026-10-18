@@ -3,10 +3,6 @@ import { compute, state, type LayoutProps } from "@fast/core";
 import "./global.css";
 import { themeStore } from "./theme";
 
-// Wraps every page's title: "Blog" shows as "Blog | Fast". The home page sets none, so it
-// shows the fast.config.ts fallback, "Fast", unwrapped.
-export const titleTemplate = "%s | Fast";
-
 // ---------------------------------------------------------------------------
 // Navigation & search data
 // ---------------------------------------------------------------------------

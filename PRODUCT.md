@@ -357,7 +357,7 @@ RootLayout     → mounts once, never unmounts
 ### Page titles
 ```ts
 // fast.config.ts
-export default { title: "Riffline", titleTemplate: "%s | Riffline" };
+export default defineConfig({ title: "Riffline", titleTemplate: "%s | Riffline" });
 
 // routes/account/_layout.tsx
 export const titleTemplate = "%s - Account";   // wraps the titles of pages beneath it
@@ -725,7 +725,21 @@ fast-app/
   auth.config.ts            → createAuth() config
   session.config.ts         → createSession() config
   server.ts                 → Elysia app entry point
+  fast.config.ts            → defineConfig(): title, lang, folders, server and dev switches
 ```
+
+### `fast.config.ts`
+```ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  title: "My App",
+  titleTemplate: "%s | My App",
+  lang: "en",
+  publicDir: "public",
+});
+```
+The file and every key are optional. `FastConfig` types every key Fast reads, each with its default in the hover docs; `defineConfig` is an identity function that exists for the type. Loading checks the file against the same key list: an unknown key at any depth stops `fast dev`, `fast start` and `fast build` with the closest known key (`unknown key "publicdir". Did you mean "publicDir"?`), and a wrong type names the key path. Every shell writes `<html lang="en">` and a `width=device-width, initial-scale=1` viewport meta unless `lang` or `viewport` says otherwise; `false` leaves either out. `fast config` prints each resolved key, its value and whether it came from the file or a default; `--json` prints the object. create-fast writes the file above with the app's name.
 
 ---
 

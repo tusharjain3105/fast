@@ -107,10 +107,12 @@ Exports starting with `_`, type-only exports and `query()` exports never warn. A
 
 ```ts
 // fast.config.ts
-export default {
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
   title: "Riffline",                // the fallback when nothing else sets one; never templated
   titleTemplate: "%s | Riffline",   // the outermost wrapper; false turns every template off
-};
+});
 ```
 
 ```tsx

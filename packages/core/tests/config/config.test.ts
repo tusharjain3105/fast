@@ -138,3 +138,30 @@ describe("FastConfig: one documented member per listed key", () => {
     expect(undocumented.map((entry) => entry.path)).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 5: the docs reference table is the list
+// ---------------------------------------------------------------------------
+
+const DOC = "docs/tooling/config.mdx";
+
+function expectedTable(): string {
+  const rows = CONFIG_KEYS.map(
+    (entry) => `| \`${entry.path}\` | ${entry.type} | ${entry.defaultText} | ${entry.summary} |`,
+  );
+  return ["| Key | Type | Default | What it does |", "|---|---|---|---|", ...rows].join("\n");
+}
+
+describe("docs: the fast.config.ts reference table", () => {
+  it("matches CONFIG_KEYS row for row", () => {
+    const text = source(DOC);
+    const start = text.indexOf("| Key | Type | Default | What it does |");
+    expect(start).toBeGreaterThan(-1);
+    const end = text.indexOf("\n\n", start);
+    expect(text.slice(start, end === -1 ? undefined : end)).toBe(expectedTable());
+  });
+
+  it("shows defineConfig from @fast/core/config", () => {
+    expect(source(DOC)).toContain('import { defineConfig } from "@fast/core/config";');
+  });
+});

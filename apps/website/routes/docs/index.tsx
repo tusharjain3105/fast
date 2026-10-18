@@ -575,7 +575,8 @@ bun fast dev`}</Code>
     index.ts           # Database config
     schema.ts          # Table definitions
   auth.config.ts       # Auth providers
-  server.ts            # Server entry point`}</Code>
+  server.ts            # Server entry point
+  fast.config.ts       # defineConfig(): title, lang, folders; every key typed`}</Code>
 
         <Callout type="info">
           Fast uses file-based routing. Drop a file with a default export into{" "}

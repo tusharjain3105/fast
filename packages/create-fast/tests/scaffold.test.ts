@@ -157,10 +157,27 @@ describe("create-fast: base project", () => {
     expect(pkg.scripts.build).toBe("fast build");
   });
 
-  it("titles the app by its name: a config fallback and a layout titleTemplate (PRD-125)", () => {
-    expect(readFileSync(join(appDir, "fast.config.ts"), "utf8")).toContain('title: "my-app",');
+  it("writes a typed fast.config.ts titled by the app's name (PRD-125, PRD-126)", () => {
+    expect(readFileSync(join(appDir, "fast.config.ts"), "utf8")).toBe(
+      [
+        'import { defineConfig } from "@fast/core/config";',
+        "",
+        "export default defineConfig({",
+        "  // Shown in the browser tab when a page sets no title of its own.",
+        '  title: "my-app",',
+        "  // Wraps every page title. Remove it to show page titles as they are.",
+        '  titleTemplate: "%s | my-app",',
+        "  // The document language, for screen readers and search engines.",
+        '  lang: "en",',
+        "  // Static files served at the site root.",
+        '  publicDir: "public",',
+        "});",
+        "",
+      ].join("\n"),
+    );
+    // The config wraps titles; a layout template as well would wrap them twice.
     const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
-    expect(layout).toContain('export const titleTemplate = "%s | my-app";');
+    expect(layout).not.toContain("titleTemplate");
     expect(layout).not.toContain("Fast App");
     expect(readFileSync(join(appDir, "routes/about/index.tsx"), "utf8")).toContain(
       'export const title = "About";',

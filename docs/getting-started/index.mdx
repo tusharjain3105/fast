@@ -33,10 +33,14 @@ What you get:
 
 ```
 apps/my-fast-app/
+  fast.config.ts
   package.json
   tsconfig.json
   README.md
   .env.example
+  public/
+    favicon.ico
+    robots.txt
   db/
     index.ts
     seed.ts
@@ -52,6 +56,25 @@ apps/my-fast-app/
     global.css
     _ui/{button,card,input}.tsx
 ```
+
+`fast.config.ts` is typed, and sets the keys a new app is most likely to change:
+
+```ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  // Shown in the browser tab when a page sets no title of its own.
+  title: "my-fast-app",
+  // Wraps every page title. Remove it to show page titles as they are.
+  titleTemplate: "%s | my-fast-app",
+  // The document language, for screen readers and search engines.
+  lang: "en",
+  // Static files served at the site root.
+  publicDir: "public",
+});
+```
+
+Every other key completes in the editor, with its default in the hover. A misspelt key fails `fast dev` with the one it meant, and `bunx fast config` prints every resolved value and where it came from. See [fast.config.ts](../tooling/config.mdx).
 
 ## Install and migrate
 
