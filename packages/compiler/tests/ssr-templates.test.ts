@@ -297,6 +297,24 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     `);
   });
 
+  it("joins class and className on one element into one class attribute, class first", async () => {
+    const { html } = await expectSameRender(`
+      export default function Page() {
+        const extra = "y";
+        return (
+          <div>
+            <p className="b" class="a">static</p>
+            <p className={extra} class="x">dynamic</p>
+            <svg class="icon" className={extra} />
+          </div>
+        );
+      }
+    `);
+    expect(html).toContain('<p class="a b">static</p>');
+    expect(html).toContain('<p class="x y">dynamic</p>');
+    expect(html).toContain('<svg class="icon y"></svg>');
+  });
+
   it("marks event handlers and reactive attributes, numbering them as the runtime does", async () => {
     const { html } = await expectSameRender(`
       import { state } from "@fast/core";

@@ -254,7 +254,9 @@ function attachCollectedBindings(root: ParentNode): void {
         const tagName = el instanceof Element ? el.tagName.toLowerCase() : "";
 
         if (key === "className") {
-          (el as HTMLElement).className = String(v ?? "");
+          // An SVG element's className is a read-only SVGAnimatedString.
+          if (el instanceof HTMLElement) el.className = String(v ?? "");
+          else el.setAttribute("class", String(v ?? ""));
         } else if (key === "style") {
           if (typeof v === "string") {
             el.setAttribute("style", v);

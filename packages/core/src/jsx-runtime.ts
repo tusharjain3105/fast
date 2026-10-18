@@ -349,6 +349,15 @@ declare global {
       key?: unknown;
       // Global HTML attributes
       id?: MaybeReactive<string>;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
+      class?: MaybeReactive<string>;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
       className?: MaybeReactive<string>;
       style?: MaybeReactive<string | CSSProperties>;
       title?: MaybeReactive<string>;
@@ -730,6 +739,15 @@ declare global {
       extends DOMEventHandlers<E>, SyntheticEventHandlers<E>, LifecycleEventHandlers {
       children?: unknown;
       key?: unknown;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
+      class?: MaybeReactive<string>;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
       className?: MaybeReactive<string>;
       style?: MaybeReactive<string | CSSProperties>;
       id?: MaybeReactive<string>;

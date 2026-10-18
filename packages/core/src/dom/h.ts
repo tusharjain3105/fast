@@ -579,7 +579,36 @@ function setClassName(el: Element, isSvg: boolean, value: string): void {
   else (el as HTMLElement).className = value;
 }
 
+function classPart(value: unknown): string {
+  const resolved = deepResolveReactive(value).value;
+  if (resolved === null || resolved === undefined || resolved === false) return "";
+  return String(resolved);
+}
+
+function joinClassParts(classValue: unknown, classNameValue: unknown): string {
+  const first = classPart(classValue);
+  const second = classPart(classNameValue);
+  if (first === "") return second;
+  if (second === "") return first;
+  return `${first} ${second}`;
+}
+
+// class and className on one element become a single className, class first, so
+// every render path (client, string mode, hydration) writes one class list.
+function mergeClassProps(props: Record<string, unknown>): Record<string, unknown> {
+  const { class: classValue, className: classNameValue, ...rest } = props;
+  rest.className =
+    isReactive(classValue) || isReactive(classNameValue)
+      ? compute(() => joinClassParts(classValue, classNameValue))
+      : joinClassParts(classValue, classNameValue);
+  return rest;
+}
+
 export function h(tag: Tag, props: Props, ...children: Child[]): Node {
+  if (typeof tag === "string" && props !== null && "class" in props && "className" in props) {
+    props = mergeClassProps(props);
+  }
+
   // In SSR string mode, delegate to the string builder instead of DOM APIs.
   if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
 

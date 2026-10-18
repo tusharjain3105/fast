@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**79 of 102 PRDs complete**, 350 of 413 tasks ticked.
+**80 of 102 PRDs complete**, 351 of 413 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (23)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,10 +45,9 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 120 | [class-attribute-types](./prd-120-class-attribute-types/) | `class` is a typed JSX attribute, same as `className` | Not started |
 | 121 | [layout-props](./prd-121-layout-props/) | `LayoutProps` types a layout's children | Not started |
 
-## Complete (79)
+## Complete (80)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -131,6 +130,7 @@ its own commits and solution note saying the old number.
 | 117 | [server-state-constant](./prd-117-server-state-constant/) | On the server, state and store are constants; reactivity is browser-only | 4 | yes |
 | 118 | [branch-swap-children](./prd-118-branch-swap-children/) | A branch swapped in at hydration renders its children; mismatch warnings say where and why | 1 | yes |
 | 119 | [route-group-warning-paths](./prd-119-route-group-warning-paths/) | Dev warnings keep route-group folders in file paths | 1 | yes |
+| 120 | [class-attribute-types](./prd-120-class-attribute-types/) | `class` is a typed JSX attribute, same as `className` | 1 | yes |
 
 ## Planned, with no folder yet
 

@@ -157,6 +157,11 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
   const names: string[] = [];
   const shapeAttrs: string[] = [];
   const seen = new Set<string>();
+  const attrNames = node.openingElement.attributes.map(
+    (attr: AstNode) => attr.name?.name as string | undefined,
+  );
+  // The runtime joins class and className into one class list.
+  if (attrNames.includes("class") && attrNames.includes("className")) return null;
 
   for (const attr of node.openingElement.attributes) {
     if (attr.type !== "JSXAttribute" || attr.name?.type !== "JSXIdentifier") return null;

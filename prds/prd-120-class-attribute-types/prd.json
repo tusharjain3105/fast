@@ -7,6 +7,6 @@
       "Step 2: Declare class in HTMLAttributes and SVGAttributes; route class through the className paths in h.ts, SSR and the compiler",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]
