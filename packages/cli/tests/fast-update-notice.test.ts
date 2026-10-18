@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { fastUpdateNoticeEnabled } from "../src/dev-config";
-import { fastPackageRoots, fastUpdateNotice } from "../src/fast-update-notice";
+import { fastPackageRoots, fastUpdateNotice, watchFastUpdates } from "../src/fast-update-notice";
 
 // PRD-122: fast dev loads Fast's own server code once, so it says when that code
 // changed underneath it instead of quietly running the old copy.
@@ -129,6 +129,44 @@ describe("fastPackageRoots() - where Fast's server code was loaded from", () => 
     expect(names).toEqual(["@fast/cli", "@fast/compiler", "@fast/core", "@fast/session"]);
     const core = roots.find((root) => root.name === "@fast/core");
     expect(core?.dir).toBe(realpathSync(join(REPO, "packages", "core", "src")));
+  });
+});
+
+describe("watchFastUpdates() - stop()", () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-update-watch-")));
+    writeFileSync(join(dir, "index.ts"), "export const version = 1;\n");
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reports a change while watching and nothing once stopped", async () => {
+    const seen: string[] = [];
+    const stop = watchFastUpdates([{ name: "@fast/fake", dir }], (label) => seen.push(label), 50);
+    await Bun.sleep(300);
+    writeFileSync(join(dir, "index.ts"), "export const version = 2;\n");
+    await Bun.sleep(500);
+    expect(seen).toEqual([`@fast/fake/${basename(dir)}/index.ts`]);
+
+    stop();
+    writeFileSync(join(dir, "index.ts"), "export const version = 3;\n");
+    await Bun.sleep(500);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("drops a burst still waiting on its debounce", async () => {
+    const seen: string[] = [];
+    const stop = watchFastUpdates([{ name: "@fast/fake", dir }], (label) => seen.push(label), 300);
+    await Bun.sleep(300);
+    writeFileSync(join(dir, "index.ts"), "export const version = 4;\n");
+    await Bun.sleep(100);
+    stop();
+    await Bun.sleep(500);
+    expect(seen).toEqual([]);
   });
 });
 

@@ -3748,7 +3748,9 @@ export default undefined;
       // or starts importing Tailwind, which is itself a stylesheet change.
       let generatedStyles = await findGeneratedStylesheets(routesDir);
 
-      watch(routesDir, { recursive: true }, (event, filename) => {
+      // Closed together on exit, so no watcher outlives the server.
+      const devWatchers: { close(): void }[] = [];
+      const appWatcher = watch(routesDir, { recursive: true }, (event, filename) => {
         // An editor's temp or backup file is not a source edit, and letting one
         // through means its non-stylesheet name queues a reload that supersedes
         // the real .css change arriving right behind it.
@@ -3823,26 +3825,35 @@ export default undefined;
           scheduleHmr(message);
         }
       });
+      devWatchers.push(appWatcher);
 
       // Watch framework core source — trigger reload on core changes
-      watch(coreSrcDir, { recursive: true }, (event, filename) => {
+      const coreWatcher = watch(coreSrcDir, { recursive: true }, (event, filename) => {
         if (filename && !shouldIgnoreChange(filename)) {
           console.log(kleur.yellow(`[hmr] core: ${event}: ${filename}`));
           scheduleHmr({ kind: "reload" });
         }
       });
+      devWatchers.push(coreWatcher);
 
       if (fastUpdateNoticeEnabled(fastConfig)) {
-        watchFastUpdates(fastPackageRoots(pkgCliDir, projectPath), (label) => {
-          const notice = fastUpdateNotice(label);
-          console.log(kleur.yellow(`[fast] ${notice}`));
-          fastUpdateNoticeText = notice;
-          // A cached page carries the document it was rendered with.
-          pageCaches.pages.clear();
-          pageCaches.shells.clear();
-          broadcastRaw(`notice:${notice}`);
-        });
+        const stopFastUpdates = watchFastUpdates(
+          fastPackageRoots(pkgCliDir, projectPath),
+          (label) => {
+            const notice = fastUpdateNotice(label);
+            console.log(kleur.yellow(`[fast] ${notice}`));
+            fastUpdateNoticeText = notice;
+            // A cached page carries the document it was rendered with.
+            pageCaches.pages.clear();
+            pageCaches.shells.clear();
+            broadcastRaw(`notice:${notice}`);
+          },
+        );
+        devWatchers.push({ close: stopFastUpdates });
       }
+      process.once("exit", () => {
+        for (const watcher of devWatchers) watcher.close();
+      });
     }
     break;
   }

@@ -30,5 +30,6 @@
   already sends a reload. Only the server side was stale.
 - Checked by hand against the monorepo: touching `packages/compiler/src/index.ts` printed the notice
   and the next page carried it.
-- Tests: `fast-update-notice.test.ts` 8 pass. Unit `bun run test` 3335 pass, 15 skip, 0 fail; e2e root
+- Watchers (app, core, notice) close together on process exit; `fast dev` has no restart path.
+- Tests: `fast-update-notice.test.ts` 10 pass. Unit `bun run test` 3337 pass, 15 skip, 0 fail; e2e root
   185, blog 21, prod 70, start 20.
