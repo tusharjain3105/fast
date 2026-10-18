@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="currentColor" onload="window.__svgScriptRan = true">
+  <script>window.__svgScriptRan = true;</script>
+  <svg:script>window.__svgScriptRan = true;</svg:script>
+  <foreignObject width="8" height="8"><iframe src="javascript:parent.__svgScriptRan = true"></iframe></foreignObject>
+  <set attributeName="onclick" to="window.__svgScriptRan = true"/>
+  <use href="data:image/svg+xml,%3Csvg onload='window.__svgScriptRan=true'/%3E"/>
+  <circle cx="16" cy="16" r="14" />
+  <a href="javascript:window.__svgScriptRan = true"><rect x="8" y="8" width="16" height="16" /></a>
+</svg>
