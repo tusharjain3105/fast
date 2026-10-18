@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Dev warnings (shared-state, ignored server write, hydration mismatch cause) keep route-group folders such as (auth) in the printed file path",
+    "steps": [
+      "Step 1: Write _callerLocation unit tests with (group) folders and an e2e mismatch fixture under a route group; see them fail",
+      "Step 2: Fix the stack-frame parser in shared-state.ts",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

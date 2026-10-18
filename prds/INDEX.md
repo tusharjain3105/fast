@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**78 of 99 PRDs complete**, 349 of 410 tasks ticked.
+**79 of 100 PRDs complete**, 350 of 411 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -46,7 +46,7 @@ its own commits and solution note saying the old number.
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
 
-## Complete (78)
+## Complete (79)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -128,6 +128,7 @@ its own commits and solution note saying the old number.
 | 116 | [shared-state-warning](./prd-116-shared-state-warning/) | Warn when module-level state is written during a server render | 2 | yes |
 | 117 | [server-state-constant](./prd-117-server-state-constant/) | On the server, state and store are constants; reactivity is browser-only | 4 | yes |
 | 118 | [branch-swap-children](./prd-118-branch-swap-children/) | A branch swapped in at hydration renders its children; mismatch warnings say where and why | 1 | yes |
+| 119 | [route-group-warning-paths](./prd-119-route-group-warning-paths/) | Dev warnings keep route-group folders in file paths | 1 | yes |
 
 ## Planned, with no folder yet
 

@@ -45,3 +45,16 @@ test("the mismatch warning names the file, line, expression and the ignored writ
   expect(mismatch).toContain("server: false, browser: true");
   expect(mismatch).toContain("server-auth-show/_layout.tsx:8");
 });
+
+// PRD-119: a route-group folder stays in the printed paths.
+test("the mismatch warning keeps a route-group folder in the ignored write's path", async ({
+  page,
+}) => {
+  const warnings = collectWarnings(page);
+  await page.goto("/server-auth-group/login");
+  await expect(page.getByTestId("group-page")).toHaveText("Grouped login page");
+  const mismatch = warnings.find((text) => text.includes("hydration mismatch"));
+  expect(mismatch).toBeDefined();
+  expect(mismatch).toContain("routes/server-auth-group/(auth)/_layout.tsx:10");
+  expect(mismatch).toMatch(/routes\/server-auth-group\/\(auth\)\/_layout\.tsx:8:\d+/);
+});

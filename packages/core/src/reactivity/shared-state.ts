@@ -57,7 +57,9 @@ function displayPath(file: string): string {
 export function _callerLocation(stack: string | undefined, preferApp = false): string | null {
   let first: string | null = null;
   for (const line of (stack ?? "").split("\n").slice(1)) {
-    const match = /\(?((?:file:\/\/)?\/[^()]*?):(\d+):(\d+)\)?\s*$/.exec(line);
+    // The path starts at the first absolute path after a space, `(` or `@` and runs to
+    // the last `:line:col`, so folders with parentheses like routes/(auth)/ stay in it.
+    const match = /(?:^|[\s(@])((?:file:\/\/)?\/.*):(\d+):(\d+)\)?\s*$/.exec(line);
     if (match === null) continue;
     const file = match[1].replace(/^file:\/\//, "").replace(/\?.*$/, "");
     if (isFrameworkFrame(file)) continue;

@@ -215,3 +215,63 @@ describe("_callerLocation() - the frame a warning names", () => {
     expect(_callerLocation(libraryOnly, true)).toBe("/app/node_modules/auth-kit/index.js:7:9");
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-119: route-group folders stay in the printed path
+// ---------------------------------------------------------------------------
+
+describe("_callerLocation() - paths with route-group folders", () => {
+  function frame(line: string): string {
+    return ["Error", line].join("\n");
+  }
+
+  it("keeps a (group) folder in a named frame", () => {
+    expect(_callerLocation(frame("    at fn (/x/routes/(auth)/_layout.tsx:5:23)"))).toBe(
+      "/x/routes/(auth)/_layout.tsx:5:23",
+    );
+  });
+
+  it("keeps a (group) folder in an anonymous frame", () => {
+    expect(_callerLocation(frame("    at /x/routes/(auth)/_layout.tsx:5:23"))).toBe(
+      "/x/routes/(auth)/_layout.tsx:5:23",
+    );
+  });
+
+  it("keeps nested groups", () => {
+    expect(_callerLocation(frame("    at Layout (/x/routes/(a)/(b)/_layout.tsx:1:2)"))).toBe(
+      "/x/routes/(a)/(b)/_layout.tsx:1:2",
+    );
+  });
+
+  it("strips file:// and a query string around a (group) folder", () => {
+    expect(
+      _callerLocation(frame("    at Layout (file:///x/routes/(auth)/_layout.tsx?t=123:5:23)")),
+    ).toBe("/x/routes/(auth)/_layout.tsx:5:23");
+    expect(_callerLocation(frame("    at file:///x/routes/(auth)/login.tsx?t=9:3:4"))).toBe(
+      "/x/routes/(auth)/login.tsx:3:4",
+    );
+  });
+
+  it("parses frames without groups as before", () => {
+    expect(_callerLocation(frame("    at /x/routes/login.tsx:4:3"))).toBe(
+      "/x/routes/login.tsx:4:3",
+    );
+    expect(_callerLocation(frame("    at async Login (/x/routes/login.tsx:4:3)"))).toBe(
+      "/x/routes/login.tsx:4:3",
+    );
+    expect(_callerLocation(frame("    at file:///x/routes/login.tsx?t=1:4:3"))).toBe(
+      "/x/routes/login.tsx:4:3",
+    );
+    expect(_callerLocation(frame("    at <anonymous>"))).toBeNull();
+    expect(_callerLocation(frame("    at native"))).toBeNull();
+  });
+
+  it("skips a Fast frame and names the app frame inside a group", () => {
+    const stack = [
+      "Error",
+      "    at set (/repo/packages/core/src/reactivity/state.ts:12:3)",
+      "    at Layout (/x/routes/(auth)/_layout.tsx:5:23)",
+    ].join("\n");
+    expect(_callerLocation(stack, true)).toBe("/x/routes/(auth)/_layout.tsx:5:23");
+  });
+});
