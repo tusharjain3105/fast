@@ -1,0 +1,5 @@
+[
+  {"category": "functional", "description": "searchParam(name) reads and writes one query key as state: typed via default/parse/serialize, default omitted from URL, replace history, no loader re-run, other keys and hash preserved, server reads request URL and ignores writes", "steps": ["Step 1: Core tests; see them fail", "Step 2: Implement on top of the url store and history", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "searchParam.array, history push with Back restoring, batched writes to one history update, reload: true re-runs the loader", "steps": ["Step 1: Tests and e2e; see them fail", "Step 2: Implement", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "bind:value works with searchParam with a 300 ms default debounce (debounce option, 0 off); docs page and navigation docs examples migrated", "steps": ["Step 1: Compiler/e2e tests for bind: and debounce; see them fail", "Step 2: Implement and document", "Step 3: Run every suite"], "passes": false}
+]
