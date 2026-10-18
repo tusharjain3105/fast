@@ -6,7 +6,7 @@
       "Step 1: Write tests for defineConfig identity and a guard that fails when the CLI reads a config key missing from FastConfig",
       "Step 2: Implement FastConfig with doc comments ending Default: for every key read today plus lang and viewport"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -15,7 +15,7 @@
       "Step 1: Write CLI tests for an unknown top-level key, a nested unknown key, a wrong type, and each existing per-key message",
       "Step 2: Implement the validator from the key list and route loadFastConfig through it"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -24,7 +24,7 @@
       "Step 1: Write tests for the defaults, configured values and false in dev, fast start and build output",
       "Step 2: Pass lang and viewport into documentShell() and wrapDocument()"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,7 +33,7 @@
       "Step 1: Write CLI tests for the text output, --json and an invalid file",
       "Step 2: Implement the command"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -42,6 +42,6 @@
       "Step 1: Extend verify:scaffold to type-check the generated config in every option combination",
       "Step 2: Update templates, starters, apps and docs, then run sync-create-fast"
     ],
-    "passes": false
+    "passes": true
   }
 ]
