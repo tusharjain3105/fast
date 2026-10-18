@@ -77,16 +77,17 @@ export default function Nav() {
 
 | Aliased | Not aliased (a one-time snapshot) |
 |---|---|
-| A `const` directly in a component body (a capitalised function, or the default export, that returns markup) | Module-level consts, `let`, consts inside handlers or helpers |
+| A `const` directly in a component body (a capitalised function, or the default export, that returns markup) | `snapshot(() => ...)`, module-level consts, `let`, consts inside handlers or helpers |
 | A member chain on a store, an imported value, or `state().value` / `compute().value`: `a.b.c`, `a?.b`, `a.b[0]`, `a.b[k]` with `k` a `const` | Calls, arithmetic, templates, a dynamic `[key]`, a bare store or signal (already live) |
 | Object destructuring of such a chain or of a store: `const { a, b: { c } } = s` | A pattern with a default, a rest element, or an array pattern |
 | An alias of an alias: `const p = s.preset; const link = p.link` | |
 
-To keep the value from the moment the component ran, use `let`, or `peek()` on a `state()` or `compute()`:
+To keep the value from the moment the component ran, wrap the read in `snapshot()` from `@fast/core`. It runs the function with tracking off and returns its value, and the compiler never aliases it. A `let` also stays a snapshot. `snapshot(fn)` is the general form of `.peek()` on a `state()` or `compute()`:
 
 ```tsx
-let before = authStore.preset.link;   // snapshot
-const was = count.peek();             // snapshot
+const before = snapshot(() => authStore.preset.link);   // snapshot
+let label = authStore.preset.label;                     // snapshot
+const was = count.peek();                               // snapshot, same idea
 ```
 
 A component here is a capitalised top-level function, or the default export, that returns markup (directly, or through `?:`, `&&` or `as`). Route handler exports (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `loader`, `middleware`, `socket`) never are. Not aliased either: a wrapped component (`memo(function P() {})`, `defineComponent(...)`), one that builds its markup only with `h()`, and a chain with a call in it (`ui.make().link`).

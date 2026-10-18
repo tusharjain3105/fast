@@ -8,7 +8,7 @@
   `_readImported()` for an imported root, `compute()` for a local store or `.value` chain, plain text
   in a handler (which then reads the current value).
 - An alias is a `const` directly in a component body (a capitalised top-level function, or the default
-  export, whose body contains markup) initialised by a member chain on a local store-like root
+  export, that returns markup) initialised by a member chain on a local store-like root
   (`store`, `form`, `query`, `channel`, `live`), a `state()`/`compute()` root through `.value`, or a
   value import. Chains: `.x`, `?.x`, literal `[0]`, `[k]` with `k` a `const` or import. An alias of an
   alias expands to the full chain.
@@ -25,9 +25,12 @@
 - Destructuring is in: an object pattern on a chain or on a store/import root (`const { label } =
   authStore.preset`, nested `{ a: { b } }`) aliases each leaf. A pattern with a default, a rest element,
   a computed key, or an array pattern stays a snapshot as a whole.
-- Off switch: no `untrack()` exists in core and none was added. The snapshot escapes are the ones the
-  PRD already excludes: `peek()` on a `state()`/`compute()` (a call), or `let`. A store member has no
-  `peek()`, so `let` is its only documented escape.
+- Off switch: `snapshot(fn)`, added to `@fast/core` (and `@fast/core/client`) in
+  `reactivity/context.ts` on the user's request (first named `peek`, renamed `snapshot`). It is
+  `withTracking(null, fn)`: no active effect, so reads subscribe nothing; nested tracking and a throw
+  restore the previous effect; it runs on the server unchanged. A `snapshot(...)` initializer is a call,
+  so the compiler never aliases it. `let` and `.peek()` also stay snapshots; the docs call
+  `snapshot(fn)` the general form of `.peek()`.
 - The chain is substituted without parentheses: `run()` becomes `s.preset.run()` (called on its owner),
   and `p.link` with `const p = s?.preset` becomes `s?.preset.link` (more lenient than the original).
   `(0, a.b)()` or `(a?.b).c` would hide the root from the wrapping passes.
@@ -50,9 +53,12 @@
   where `const isConnected = ws.connected` now reads `ws.connected.value` (same behaviour).
 - The fixture `routes/server-state/[name].tsx` took snapshots before writing (`const previous =
   shared.mode`, `const routePrevious = routeState.value`); with aliases the second would read the
-  written value. It now uses `let` and `peek()`, the documented escapes. This is the behaviour change
+  written value. It now uses `snapshot()` and `peek()`, the documented escapes. This is the behaviour change
   to expect in user code: a `const` read after a write in the same component body now sees the write.
 - Tests first: 22 of the first 43 new compiler tests failed before the change; the e2e spec failed on the
   `href` update with the expander disabled.
-- Counts: check clean; unit 3371 pass, 15 skip, 0 fail (44 new compiler tests); e2e root 187, blog 21,
-  prod 70, start 20, all passing.
+- `snapshot` tripped the PRD-59 recurrence guard (every reactivity export must be a known factory or
+  listed as not one); it is on the not-a-factory list now.
+- Counts after the review fixes, `snapshot()` and the rebase onto main (with PRD-123): check clean;
+  unit 3395 pass, 15 skip, 0 fail (50 compiler alias tests, 7 core `snapshot` tests); e2e root 187,
+  blog 21, prod 70, start 20, all passing.

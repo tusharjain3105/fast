@@ -658,7 +658,7 @@ unsub();`}</Code>
             {
               name: ".peek()",
               type: "T",
-              desc: "Read the value without registering as a dependency.",
+              desc: "Read the value without registering as a dependency. snapshot(() => expr) is the general form.",
             },
           ]}
         />

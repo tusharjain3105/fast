@@ -1,4 +1,4 @@
-import { compute, type LoaderArgs, type PageProps, state, url } from "@fast/core";
+import { compute, type LoaderArgs, type PageProps, snapshot, state, url } from "@fast/core";
 
 import {
   loaderHits,
@@ -27,9 +27,9 @@ export async function loader({ params, query }: LoaderArgs<"/server-state/[name]
 }
 
 export default function Page({ data }: PageProps<typeof loader>): Node {
-  // Snapshots of the values before the writes below: a `let` and peek() are not
+  // Snapshots of the values before the writes below: snapshot() and peek() are not
   // reactive aliases, a `const` of the same reads would be (PRD-124).
-  let previous = shared.mode;
+  const previous = snapshot(() => shared.mode);
   shared.mode = data.name;
   const routePrevious = routeState.peek();
   routeState.value = data.name;

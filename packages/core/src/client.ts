@@ -24,6 +24,7 @@ export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
 export { socket, type SocketClient, type SocketStatus } from "./socket/client";
 export { compute } from "./reactivity/compute";
+export { snapshot } from "./reactivity/context";
 export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
 export { live } from "./reactivity/live";
 // Re-export core primitives for client-side use

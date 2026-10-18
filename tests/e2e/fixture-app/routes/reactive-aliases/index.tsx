@@ -1,5 +1,6 @@
-// PRD-124: consts taken from a store or a state() stay reactive; a let stays a snapshot.
-import { state, store } from "@fast/core";
+// PRD-124: consts taken from a store or a state() stay reactive; snapshot() and a let stay
+// the value from the first render.
+import { snapshot, state, store } from "@fast/core";
 
 import { authStore } from "../../stores/alias.store";
 
@@ -12,7 +13,8 @@ export default function ReactiveAliasesPage() {
   const { label } = authStore.preset;
   const count = ui.count;
   const n = box.value.n;
-  let snapshot = authStore.preset.link;
+  const frozen = snapshot(() => authStore.preset.link);
+  let first = authStore.preset.label;
 
   return (
     <section data-testid="aliases-page">
@@ -37,7 +39,8 @@ export default function ReactiveAliasesPage() {
       </a>
       <p data-testid="count">{count}</p>
       <p data-testid="n">{n}</p>
-      <p data-testid="snapshot">{snapshot}</p>
+      <p data-testid="frozen">{frozen}</p>
+      <p data-testid="first">{first}</p>
       <p data-testid="reported">{reported}</p>
     </section>
   );

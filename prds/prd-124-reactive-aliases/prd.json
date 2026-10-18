@@ -1,7 +1,7 @@
 [
   {
     "category": "functional",
-    "description": "A component-body const whose initializer is a member chain on a reactive root compiles as a reactive alias; untrack/peek keeps a snapshot",
+    "description": "A component-body const whose initializer is a member chain on a reactive root compiles as a reactive alias; snapshot(() => expr) keeps a snapshot",
     "steps": [
       "Step 1: Write compiler and e2e tests for aliases (imported, local, optional chain, state().value) and the non-aliased cases; see them fail",
       "Step 2: Rewrite alias reads to the original expression in the compiler",

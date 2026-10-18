@@ -65,6 +65,7 @@ const NOT_FACTORIES = new Set([
   "bind",
   "getActiveEffect",
   "withTracking",
+  "snapshot",
   "__fastDevName",
   "_installDevtools",
   "_getEventHandlerMap",

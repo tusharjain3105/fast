@@ -72,7 +72,7 @@ export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
 export type { Computed } from "./reactivity/compute";
 export { _readImported, _unwrapImported, compute } from "./reactivity/compute";
-export { getActiveEffect, withTracking } from "./reactivity/context";
+export { getActiveEffect, snapshot, withTracking } from "./reactivity/context";
 export type { DevtoolsHooks, NodeType } from "./reactivity/devtools-hooks";
 export { __fastDevName, _installDevtools } from "./reactivity/devtools-hooks";
 export { _getEventHandlerMap, _nextEventId, _resetEventRegistry, _setSSR } from "./reactivity/env";

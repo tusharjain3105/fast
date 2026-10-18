@@ -31,6 +31,16 @@ export function withTracking<T>(
   }
 }
 
+/**
+ * Runs `fn` with tracking off and returns its value: reads inside subscribe
+ * nothing, so the caller keeps a one-time snapshot. The general form of
+ * `.peek()`, for any expression (a store member chain included). The compiler
+ * never treats a `const x = snapshot(...)` as a reactive alias (PRD-124).
+ */
+export function snapshot<T>(fn: () => T): T {
+  return withTracking(null, fn);
+}
+
 // Called by state() getter to retrieve the currently active effect, if any.
 export function getActiveEffect(): Effect | null {
   return activeEffect;

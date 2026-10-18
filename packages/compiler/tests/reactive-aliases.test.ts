@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { transform } from "../src/index";
 
-const LOCALS = `import { compute, state, store } from "@fast/core";
+const LOCALS = `import { compute, snapshot, state, store } from "@fast/core";
 import { authStore } from "../stores/auth.store";
 const count = state(0);
 const sig = state({ a: { b: 1 } });
@@ -231,6 +231,8 @@ describe("transform() — what is not an alias", () => {
     expect(code).toContain(`<p>{v}</p>`);
   }
 
+  it("snapshot() is a snapshot", () =>
+    unchanged(`const v = snapshot(() => ui.preset.link);`, `<p>{v}</p>`));
   it("peek() is a snapshot", () => unchanged(`const v = count.peek();`, `<p>{v}</p>`));
   it("a let is a snapshot", () => unchanged(`let v = ui.preset.link;`, `<p>{v}</p>`));
   it("a call is not aliased", () => unchanged(`const v = ui.preset.link.trim();`, `<p>{v}</p>`));

@@ -34,7 +34,7 @@ as they are. It is a type only: at runtime `.value` is your object, untouched an
 |---|---|
 | `value` (read) | Inside a tracked scope, registers the active effect as a dependency. Outside one, a plain read. |
 | `value` (write) | Notifies every registered effect and external subscriber, unless the new value is `Object.is`-equal to the current one, in which case the write is dropped. |
-| `peek()` | Reads without registering a dependency. Use in event handlers and effects that must not re-subscribe. Typed read-only like `value`. |
+| `peek()` | Reads without registering a dependency. Use in event handlers and effects that must not re-subscribe. Typed read-only like `value`. `snapshot(() => expr)` from `@fast/core` is the general form, for any expression. |
 | `subscribe(cb)` | Manual subscription, returns a disposer. In SSR mode this is a no-op, while get and set keep working so data can pass through a server render. |
 
 ## Why
