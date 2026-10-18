@@ -105,11 +105,13 @@ export {
   type HttpMethod,
   matchRoute,
   type RenderMode,
+  type RouteComponent,
   type RouteConfig,
   type RouteHandler,
   type RouteHandlerContext,
   registerRoutes,
 } from "./router/routes";
+export type { PageResult } from "./dom/page-result";
 export {
   type LayoutProps,
   LOADER_STATE_KEY,

@@ -30,6 +30,7 @@ import { _routeKey, navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _registerSpaLinkHandler, SafeHtml } from "./h";
+import { pageResultHtml, pageResultNode } from "./page-result";
 
 // ---------------------------------------------------------------------------
 // SPA <a> interception — register once at module load.
@@ -100,7 +101,7 @@ export interface OutletProps {
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- page components receive dynamic params
-type AnyComponent = (props: any) => Node;
+type AnyComponent = (props: any) => unknown;
 
 // findOutletAnchors — locate the server-rendered <!--outlet-N-start/end-->
 // comment pair so a hydrating Outlet can adopt the existing DOM region in place
@@ -334,9 +335,10 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     let hot: ReturnType<typeof buildInstance> | null = null;
     let node: Node;
     if (hotId === undefined) {
-      node = component(props);
+      node = pageResultNode(component(props));
     } else {
-      hot = buildInstance(hotId, componentSignature(component), () => component(props), props);
+      const build = (): Node => pageResultNode(component(props));
+      hot = buildInstance(hotId, componentSignature(component), build, props);
       node = hot.result;
     }
 
@@ -356,10 +358,14 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     }
     const parent = start.parentNode;
     if (!parent) return;
+    // A page returning an array or a fragment inserts several top-level nodes.
+    const inserted = node.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? [...node.childNodes] : [node];
     parent.insertBefore(node, end);
     registerHot();
     // Depth-1 skips its first render: the outer Outlet's pass covers it.
-    if (node instanceof Element && (depth === 0 || !isFirstRender)) fireMountLifecycles(node);
+    if (depth === 0 || !isFirstRender) {
+      for (const top of inserted) if (top instanceof Element) fireMountLifecycles(top);
+    }
     isFirstRender = false;
     // A layout settles too: its inner Outlet built the page while still detached.
     // One whose inner page is still fetching leaves it to that Outlet to report.
@@ -577,7 +583,7 @@ export function _renderOutletSSR(opts: {
   const { layouts, page, params, data } = opts;
   const pageDepth = layouts.length;
 
-  const pageHtml = page ? unwrapHtml(page(pageProps(params as RouteParams, data))) : "";
+  const pageHtml = page ? pageResultHtml(page(pageProps(params as RouteParams, data))) : "";
   let inner = new SafeHtml(
     `<!--outlet-${pageDepth}-start-->${pageHtml}<!--outlet-${pageDepth}-end-->`,
   );
@@ -585,13 +591,9 @@ export function _renderOutletSSR(opts: {
   // Wrap from innermost layout outward so each layout receives the already
   // anchor-wrapped inner content as its `children`.
   for (let depth = layouts.length - 1; depth >= 0; depth--) {
-    const layoutHtml = unwrapHtml(layouts[depth]({ children: inner as unknown as Node }));
+    const layoutHtml = pageResultHtml(layouts[depth]({ children: inner as unknown as Node }));
     inner = new SafeHtml(`<!--outlet-${depth}-start-->${layoutHtml}<!--outlet-${depth}-end-->`);
   }
 
   return inner as unknown as Node;
-}
-
-function unwrapHtml(node: unknown): string {
-  return node instanceof SafeHtml ? node.html : String(node);
 }

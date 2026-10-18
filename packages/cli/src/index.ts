@@ -746,6 +746,7 @@ export default function Page() {
     const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
     const { _setSSRUrl } = await import("../../core/src/router/url");
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+    const { _pageResultSSR } = await import("../../core/src/dom/page-result");
     const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
     const {
       apiResponse,
@@ -2498,10 +2499,10 @@ ${prodCssLinks}    <style>
                   data: navLoad.data,
                 };
               }
-              const full = await renderToString(() => Page(pageProps(routeParams, navLoad.data)), {
-                styles: navStyles,
-                state: navQueryState,
-              });
+              const full = await renderToString(
+                () => _pageResultSSR(Page(pageProps(routeParams, navLoad.data))),
+                { styles: navStyles, state: navQueryState },
+              );
 
               // Split the appended <script id="fast-state"> from the markup.
               let navState: Record<string, unknown> = {};

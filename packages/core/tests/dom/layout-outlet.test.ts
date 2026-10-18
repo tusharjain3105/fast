@@ -16,7 +16,7 @@ import {
   url,
 } from "@fast/core";
 
-import { _setHardNavigate } from "../../src/dom/layout-outlet";
+import { _renderOutletSSR, _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _resetBootLoaderData } from "../../src/router/loader";
 import { readNavigationPath } from "../../src/router/nav-url";
@@ -163,6 +163,52 @@ describe("Outlet: basic rendering", () => {
 
     expect(container.querySelector(".page-user")?.textContent).toBe("User 42");
     cleanup(container);
+  });
+
+  it("page returning a string or nothing: renders as text on client navigation", async () => {
+    registerRoutes([
+      { path: "/about", page: AboutPage },
+      { path: "/text", page: () => "Explore" },
+      { path: "/count", page: () => 3 },
+      { path: "/empty", page: () => null },
+    ]);
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/text");
+    await Promise.resolve();
+    expect(container.querySelector(".page-about")).toBeNull();
+    expect(container.textContent).toBe("Explore");
+
+    navigate("http://localhost/count");
+    await Promise.resolve();
+    expect(container.textContent).toBe("3");
+
+    navigate("http://localhost/empty");
+    await Promise.resolve();
+    expect(container.textContent).toBe("");
+    cleanup(container);
+  });
+});
+
+describe("Outlet: SSR page results", () => {
+  it("SSR mode: a string page is escaped and a null page renders empty", () => {
+    _setSSR(true);
+    const text = _renderOutletSSR({
+      layouts: [],
+      page: () => "<b>hi</b>",
+      params: {},
+    }) as unknown as { html: string };
+    expect(text.html).toBe("<!--outlet-0-start-->&lt;b&gt;hi&lt;/b&gt;<!--outlet-0-end-->");
+
+    const empty = _renderOutletSSR({
+      layouts: [],
+      page: () => null,
+      params: {},
+    }) as unknown as { html: string };
+    expect(empty.html).toBe("<!--outlet-0-start--><!--outlet-0-end-->");
   });
 });
 
