@@ -34,7 +34,7 @@ function search(): string {
 // Task 1: searchParam(name) reads and writes one query key as state
 // ---------------------------------------------------------------------------
 
-describe("searchParam() — reading", () => {
+describe("searchParam(): reading", () => {
   beforeEach(() => {
     _setSSR(false);
     setActivePattern("");
@@ -99,7 +99,7 @@ describe("searchParam() — reading", () => {
   });
 });
 
-describe("searchParam() — writing", () => {
+describe("searchParam(): writing", () => {
   beforeEach(() => {
     _setSSR(false);
     setActivePattern("");
@@ -191,13 +191,13 @@ describe("searchParam() — writing", () => {
   });
 });
 
-describe("searchParam() — on the server", () => {
+describe("searchParam(): on the server", () => {
   beforeEach(() => {
     _resetServerWriteWarnings();
   });
   afterEach(() => _setServerWriteWarning(false));
 
-  it("SSR mode — reads the request's query", async () => {
+  it("SSR mode: reads the request's query", async () => {
     _setSSR(true);
     const page = searchParam("page", { default: 1 });
     const read = await runWithServerUrl(
@@ -208,7 +208,7 @@ describe("searchParam() — on the server", () => {
     expect(read).toEqual([7, "hat"]);
   });
 
-  it("SSR mode — a write is ignored with the server-write warning", async () => {
+  it("SSR mode: a write is ignored with the server-write warning", async () => {
     _setSSR(true);
     _setServerWriteWarning(true);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
@@ -231,7 +231,7 @@ describe("searchParam() — on the server", () => {
 // Task 2: searchParam.array, history push, batched writes
 // ---------------------------------------------------------------------------
 
-describe("searchParam.array() — repeated keys", () => {
+describe("searchParam.array(): repeated keys", () => {
   beforeEach(() => {
     _setSSR(false);
     setActivePattern("");
@@ -283,7 +283,7 @@ describe("searchParam.array() — repeated keys", () => {
   });
 });
 
-describe("searchParam() — history and batching", () => {
+describe("searchParam(): history and batching", () => {
   beforeEach(() => {
     _setSSR(false);
     setActivePattern("");
@@ -348,7 +348,7 @@ describe("searchParam() — history and batching", () => {
 // Task 3: bind:value debounces a searchParam() write
 // ---------------------------------------------------------------------------
 
-describe("searchParam() — bind:value", () => {
+describe("searchParam(): bind:value", () => {
   beforeEach(() => {
     _setSSR(false);
     setActivePattern("");

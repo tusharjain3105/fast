@@ -48,7 +48,7 @@ function rejected(): void {
   searchParam("q", { history: "back" });
 }
 
-describe("searchParam() — types", () => {
+describe("searchParam(): types", () => {
   it("the typed fixtures exist for tsc to check", () => {
     expect(typeof typed).toBe("function");
     expect(typeof rejected).toBe("function");

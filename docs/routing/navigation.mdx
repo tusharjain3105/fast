@@ -82,6 +82,8 @@ import { url, navigate } from "@fast/core";
 
 Writing `url.href` navigates too, which is occasionally handier than calling `navigate`.
 
+To change only the query string (a search box, a page number, a filter), use [`searchParam()`](search-params.mdx) rather than `navigate()`: it writes the URL without a navigation or a loader call, types the value, and debounces typing.
+
 Guards, typically in the route config:
 
 ```ts
@@ -133,18 +135,20 @@ const riff = query(() => fetch(`/api/riffs/${url.params.id}`).then((r) => r.json
 });
 ```
 
-A tab bar driven by the query string, so tabs are linkable and survive a reload:
+A tab bar driven by the query string, so tabs are linkable and survive a reload. A [`searchParam()`](search-params.mdx) writes the key without a navigation, and `history: "push"` lets Back return to the previous tab:
 
 ```tsx
+const tab = searchParam("tab", { default: "all", history: "push" });
+
 <For each={["all", "following", "hot"]}>
-  {(tab) => (
-    <a
-      key={tab}
-      href={`/explore?tab=${tab}`}
-      className={compute(() => (url.query.tab === tab ? "tab active" : "tab"))}
+  {(name) => (
+    <button
+      key={name}
+      className={compute(() => (tab.value === name ? "tab active" : "tab"))}
+      onClick={() => (tab.value = name)}
     >
-      {tab}
-    </a>
+      {name}
+    </button>
   )}
 </For>
 ```
