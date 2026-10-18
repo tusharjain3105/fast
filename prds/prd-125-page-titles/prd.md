@@ -128,3 +128,4 @@ set a fallback `title` and a layout `titleTemplate`.
 |---|---|---|
 | Does a layout's `titleTemplate` wrap its own `title` default? (2026-10-18, raised by the task 1 implementer) | Yes, option A: one rule, every title passes through every template above it; only the config fallback is exempt | Decisions, The shape |
 | Task 1 reviewer: the shape's example gave "Account - Account" for a bare page | Example changed to a layout `title = "Overview"` | The shape |
+| Task 3 reviewer: no test that `</title><script>` in loader data stays inert, and none for a malformed layout `titleTemplate` on the full-render path (2026-10-18) | Tests added for the shell, the nav partial and the built file, and for the malformed template under dev, build and start; the 500 now names the layout file | Decisions (malformed layout `titleTemplate`) |

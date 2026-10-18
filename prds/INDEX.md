@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**84 of 113 PRDs complete**, 357 of 450 tasks ticked.
+**85 of 113 PRDs complete**, 360 of 450 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (29)
+## Open (28)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -47,14 +47,13 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | In progress (2/5) |
 | 126 | [typed-config](./prd-126-typed-config/) | A new app starts with a typed fast.config.ts and a production-ready document | Not started |
 | 127 | [seo-defaults](./prd-127-seo-defaults/) | An app that wants search traffic gets meta tags, a sitemap and robots.txt from one config block | Not started |
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 
-## Complete (84)
+## Complete (85)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -142,6 +141,7 @@ its own commits and solution note saying the old number.
 | 122 | [stale-dev-server-notice](./prd-122-stale-dev-server-notice/) | `fast dev` says when Fast itself changed | 1 | yes |
 | 123 | [readonly-state](./prd-123-readonly-state/) | `state()` values are read-only; mutate with `store()` | 1 | yes |
 | 124 | [reactive-aliases](./prd-124-reactive-aliases/) | A `const` taken from a store stays reactive | 1 | yes |
+| 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | 5 | yes |
 
 ## Planned, with no folder yet
 
