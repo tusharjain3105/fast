@@ -6,7 +6,7 @@
       "Step 1: Write resolver tests for precedence, nested titleTemplate chaining, titleTemplate false, fallback not templated, a throwing title, and %s validation",
       "Step 2: Implement the pure resolver and the TitleContext, title and titleTemplate types in route-type.ts"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

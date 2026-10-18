@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**84 of 106 PRDs complete**, 355 of 421 tasks ticked.
+**84 of 106 PRDs complete**, 356 of 421 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -45,7 +45,7 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | Not started |
+| 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | In progress (1/5) |
 
 ## Complete (84)
 
