@@ -23,6 +23,7 @@
       "default": "./src/client.ts"
     },
     "./testing": "./src/testing.ts",
+    "./config": "./src/config/index.ts",
     "./elysia": "./src/adapters/elysia.ts"
   },
   "scripts": {

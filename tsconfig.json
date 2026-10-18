@@ -13,6 +13,7 @@
       "@fast/core/client": ["./packages/core/src/client.ts"],
       "@fast/core/server": ["./packages/core/src/server.ts"],
       "@fast/core/testing": ["./packages/core/src/testing.ts"],
+      "@fast/core/config": ["./packages/core/src/config/index.ts"],
       "@fast/core/elysia": ["./packages/core/src/adapters/elysia.ts"],
       "@fast/core/jsx-runtime": ["./packages/core/src/jsx-runtime.ts"],
       "@fast/core/jsx-dev-runtime": ["./packages/core/src/jsx-dev-runtime.ts"],

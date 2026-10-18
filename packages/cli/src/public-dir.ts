@@ -65,10 +65,10 @@ function byteCount(value: unknown, fallback: number): number {
 export function readMemoryLimits(configured: unknown): MemoryLimits {
   if (Object.is(configured, undefined)) return { ...DEFAULT_MEMORY_LIMITS };
   if (typeof configured === "object" && !Object.is(configured, null)) {
-    const limits = configured as { file?: unknown; total?: unknown };
+    const limits = configured;
     return {
-      file: byteCount(limits.file, DEFAULT_MEMORY_LIMITS.file),
-      total: byteCount(limits.total, DEFAULT_MEMORY_LIMITS.total),
+      file: byteCount((limits as { file?: unknown }).file, DEFAULT_MEMORY_LIMITS.file),
+      total: byteCount((limits as { total?: unknown }).total, DEFAULT_MEMORY_LIMITS.total),
     };
   }
   return {

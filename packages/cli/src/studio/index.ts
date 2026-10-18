@@ -35,9 +35,13 @@ interface ResolvedStudioConfig {
  * Resolve the effective Studio config. Studio is dev-only: outside dev it is always
  * disabled regardless of the config value.
  */
-export function resolveStudioConfig(raw: StudioConfigInput, isDev: boolean): ResolvedStudioConfig {
-  if (!isDev || raw === false) return { enabled: false, mountPath: DEFAULT_MOUNT_PATH };
-  const mountPath = typeof raw === "object" && raw?.path ? raw.path : DEFAULT_MOUNT_PATH;
+export function resolveStudioConfig(
+  studio: StudioConfigInput,
+  isDev: boolean,
+): ResolvedStudioConfig {
+  if (!isDev || studio === false) return { enabled: false, mountPath: DEFAULT_MOUNT_PATH };
+  const path = typeof studio === "object" ? (studio as { path?: string }).path : undefined;
+  const mountPath = path ? path : DEFAULT_MOUNT_PATH;
   return { enabled: true, mountPath };
 }
 

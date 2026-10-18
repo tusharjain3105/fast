@@ -318,12 +318,12 @@ export interface CacheConfig {
 }
 
 /** Reads `cache` from fast.config.ts; an absent block or field takes the default. */
-export function readCacheConfig(value: unknown, defaultMaxEntries: number): CacheConfig {
-  if (value === undefined) return { maxEntries: defaultMaxEntries };
-  if (typeof value !== "object" || value === null) {
+export function readCacheConfig(cache: unknown, defaultMaxEntries: number): CacheConfig {
+  if (cache === undefined) return { maxEntries: defaultMaxEntries };
+  if (typeof cache !== "object" || cache === null) {
     throw new Error("fast.config.ts cache must be an object, such as { maxEntries: 1000 }.");
   }
-  const maxEntries = (value as { maxEntries?: unknown }).maxEntries;
+  const maxEntries = (cache as { maxEntries?: unknown }).maxEntries;
   if (maxEntries === undefined) return { maxEntries: defaultMaxEntries };
   if (typeof maxEntries !== "number" || !Number.isInteger(maxEntries) || maxEntries < 1) {
     throw new Error(
