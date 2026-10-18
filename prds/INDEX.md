@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**81 of 102 PRDs complete**, 352 of 413 tasks ticked.
+**81 of 105 PRDs complete**, 352 of 416 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (24)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,6 +45,9 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
+| 122 | [stale-dev-server-notice](./prd-122-stale-dev-server-notice/) | `fast dev` says when Fast itself changed | Not started |
+| 123 | [deep-state](./prd-123-deep-state/) | `state()` tracks changes inside its object | Not started |
+| 124 | [reactive-aliases](./prd-124-reactive-aliases/) | A `const` taken from a store stays reactive | Not started |
 
 ## Complete (81)
 

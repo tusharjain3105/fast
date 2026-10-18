@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "state() holding a plain object or array is deep: nested writes notify readers of that path; { shallow: true } keeps today's behavior; server writes stay ignored",
+    "steps": [
+      "Step 1: Write core and e2e tests for nested writes, arrays, shallow, SSR and whole-value writes; see them fail",
+      "Step 2: Return a deep reactive proxy from state().value for plain objects and arrays, reusing store() machinery",
+      "Step 3: Run every suite and a primitive state() microbenchmark before and after"
+    ],
+    "passes": false
+  }
+]
