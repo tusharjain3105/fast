@@ -43,6 +43,8 @@ Comments from review and what changed in this plan:
 | `getQuery`/`getBody` to make it faster? (2026-10-11) | Same API, parsed only if the handler reads `body` (found by the route scan), by Content-Type; `query` lazy | FR2, PRD-88 FR4 |
 | `path` should use `[id]` like file names (2026-10-11) | `path` takes `[id]` and `[...rest]`; `:id` refused | PRD-88 FR1 |
 | How will prerendering work? Loader should return a query (2026-10-11) | `entries()` plus build-time loaders under static, ISR and PPR; a loader may return a `query()` | PRD-89 |
+| New-app defaults: error reporting and logging hooks (user, 2026-10-18, picked from the production-defaults list) | No new PRD: FR6's optional `onError` export and FR7's request id and log line are the hooks. When this PRD ships, create-fast writes a `_middleware.ts` with a commented `onError` stub | FR6, FR7, Migration |
+| Who types `fast.config.ts` (2026-10-18) | PRD-126 owns `FastConfig` and its validator; PRD-73's server section adds its keys to that type | PRD-73 row in Roadmap |
 
 ## Code style principles
 

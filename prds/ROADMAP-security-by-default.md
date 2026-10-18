@@ -138,6 +138,8 @@ kill the dev tools.
 
 ## PRD-77: Headers and CSP
 
+Promoted to [prd-77-headers-and-csp](./prd-77-headers-and-csp/prd.md) on 2026-10-18; that file is now the spec.
+
 **Depends on:** PRD-48.
 **Size:** Large.
 
@@ -184,6 +186,8 @@ intermittently if determinism regresses. This wants a browser sweep across all
 five render modes before merge, not a happy-dom suite.
 
 ## PRD-78: The request boundary
+
+Promoted to [prd-78-request-boundary](./prd-78-request-boundary/prd.md) on 2026-10-18; that file is now the spec.
 
 **Depends on:** PRD-48. **Must land before PRD-49.**
 **Size:** Medium.
