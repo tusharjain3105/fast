@@ -168,6 +168,15 @@ describe("transform() — reactive aliases leave non-reads alone", () => {
     expect(code).toContain("const f = (ui) => link;");
   });
 
+  it("a key shadowed at one read site leaves the alias a snapshot everywhere", () => {
+    const code = compile(
+      `const k = "link";\nconst link = ui.preset[k];\nconst f = (k) => link;`,
+      `<a href={link}>x</a>`,
+    );
+    expect(code).toContain("const f = (k) => link;");
+    expect(code).toContain("href={link}");
+  });
+
   it("an assignment to the alias is not rewritten", () => {
     const code = compile(`const link = ui.preset.link;\nfunction f() { link = "b"; }`, `<p/>`);
     expect(code).toContain(`link = "b";`);
@@ -248,6 +257,47 @@ describe("transform() — what is not an alias", () => {
       `${LOCALS}export function POST() { const v = ui.preset.link; ui.preset.link = "b"; return v; }`,
     ).code;
     expect(code).toContain("return v;");
+  });
+
+  it("a handler that builds markup but does not return it is not a component", () => {
+    const code = transform(
+      "route.tsx",
+      `${LOCALS}export async function Send() { const link = ui.p.link; const html = render(<Email />); return Response.json({ link }); }`,
+    ).code;
+    expect(code).toContain("Response.json({ link })");
+  });
+
+  it("a route handler export is never a component, even returning markup", () => {
+    for (const name of ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
+      const code = transform(
+        "route.tsx",
+        `${LOCALS}export function ${name}() { const link = ui.p.link; return <a href={link} />; }`,
+      ).code;
+      expect(code).toContain("href={link}");
+    }
+  });
+
+  it("markup returned from a nested function does not make a component", () => {
+    const code = transform(
+      "page.tsx",
+      `${LOCALS}export function Build() { const link = ui.p.link; const f = () => <a />; return link; }`,
+    ).code;
+    expect(code).toContain("return link;");
+  });
+
+  it("a conditional, logical or `as` return of markup is a component", () => {
+    const cases = [
+      `return ok ? <a href={link} /> : null;`,
+      `return ok && <a href={link} />;`,
+      `return (<a href={link} />) as Node;`,
+    ];
+    for (const ret of cases) {
+      const code = transform(
+        "page.tsx",
+        `${LOCALS}export function Card() { const link = ui.p.link; ${ret} }`,
+      ).code;
+      expect(code).toContain("href={compute(() => ui.p.link)}");
+    }
   });
 
   it("a lowercase helper function is not a component", () => {

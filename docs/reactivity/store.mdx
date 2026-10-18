@@ -89,7 +89,9 @@ let before = authStore.preset.link;   // snapshot
 const was = count.peek();             // snapshot
 ```
 
-A name that is shadowed, by a parameter or an inner declaration of the same name or of the chain's root, is left alone there. A called alias, `run()`, is called as `s.run()`, so `this` is its owner. Reads past an optional link join the chain: with `const p = s?.preset`, `p.link` reads `s?.preset.link`.
+A component here is a capitalised top-level function, or the default export, that returns markup (directly, or through `?:`, `&&` or `as`). Route handler exports (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `loader`, `middleware`, `socket`) never are. Not aliased either: a wrapped component (`memo(function P() {})`, `defineComponent(...)`), one that builds its markup only with `h()`, and a chain with a call in it (`ui.make().link`).
+
+A name shadowed by a parameter or an inner declaration of the same name is left alone there. If the chain's root or a `[key]` is shadowed at any read, the const is a snapshot everywhere, never live in one place and frozen in another. A read placed before the declaration is not a temporal-dead-zone error any more: it reads the chain. A called alias, `run()`, is called as `s.run()`, so `this` is its owner. Reads past an optional link join the chain: with `const p = s?.preset`, `p.link` reads `s?.preset.link`.
 
 ## Compared with
 

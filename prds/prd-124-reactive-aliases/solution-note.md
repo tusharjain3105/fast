@@ -31,8 +31,16 @@
 - The chain is substituted without parentheses: `run()` becomes `s.preset.run()` (called on its owner),
   and `p.link` with `const p = s?.preset` becomes `s?.preset.link` (more lenient than the original).
   `(0, a.b)()` or `(a?.b).c` would hide the root from the wrapping passes.
-- A component must contain markup: the capitalised-name rule alone matched an API route's `POST`
-  handler, where aliasing would change what a server write returns.
+- A component must return markup (a return or concise body that is JSX, a fragment, or a `?:`, `&&`
+  or `as` of one; returns in nested functions do not count), and route handler exports (`GET`,
+  `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `loader`, `middleware`, `socket`) never are.
+  The capitalised-name rule alone matched an API route's `POST` handler; "contains JSX" (the first
+  fix) still matched a `POST` that renders an email body (review).
+- If the chain's root or a computed key is shadowed at any read, the alias is dropped for the whole
+  declaration, so one name is never live in one place and a snapshot in another (review).
+- Not aliased, documented: wrapped components (`memo(function P() {})`, `defineComponent(...)`),
+  components that use only `h()`, and chains with a call (`ui.make().link`). TDZ is not preserved: a
+  read before the declaration reads the chain instead of throwing.
 - Assigning to an alias stays TypeScript's const error; nothing extra is emitted.
 
 ## What running it found

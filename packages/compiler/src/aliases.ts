@@ -317,15 +317,66 @@ function collectScopes(program: Program): {
   return { references, functionScopes };
 }
 
-function containsJSX(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(containsJSX);
+// Exports the router calls as handlers, never as components.
+const HANDLER_NAMES: ReadonlySet<string> = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+  "loader",
+  "middleware",
+  "socket",
+]);
+
+function isMarkupValue(value: unknown): boolean {
   if (!isNode(value)) return false;
-  if (value.type === "JSXElement" || value.type === "JSXFragment") return true;
-  return Object.keys(value).some((key) => !SKIPPED_KEYS.has(key) && containsJSX(value[key]));
+  switch (value.type) {
+    case "JSXElement":
+    case "JSXFragment":
+      return true;
+    case "ParenthesizedExpression":
+    case "TSAsExpression":
+    case "TSSatisfiesExpression":
+    case "TSNonNullExpression":
+      return isMarkupValue(value.expression);
+    case "ConditionalExpression":
+      return isMarkupValue(value.consequent) || isMarkupValue(value.alternate);
+    case "LogicalExpression":
+      return isMarkupValue(value.left) || isMarkupValue(value.right);
+    default:
+      return false;
+  }
+}
+
+// A return statement of the function itself (not of a nested function) whose value is markup.
+function returnsMarkup(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(returnsMarkup);
+  if (!isNode(value)) return false;
+  if (value.type === "ReturnStatement") return isMarkupValue(value.argument);
+  if (
+    value.type === "FunctionDeclaration" ||
+    value.type === "FunctionExpression" ||
+    value.type === "ArrowFunctionExpression" ||
+    value.type.startsWith("JSX") ||
+    value.type.startsWith("TS")
+  ) {
+    return false;
+  }
+  return Object.keys(value).some((key) => !SKIPPED_KEYS.has(key) && returnsMarkup(value[key]));
+}
+
+function isComponentFunction(fn: AnyNode): boolean {
+  const body = fn.body;
+  if (!isNode(body)) return false;
+  return body.type === "BlockStatement" ? returnsMarkup(body.body) : isMarkupValue(body);
 }
 
 // Top-level functions with a capitalised name, or the default export, that
-// render markup. The markup rules out a `POST` handler or a capitalised helper.
+// return markup. Handler exports and functions that only build markup on the
+// way (an email body in a POST) are not components.
 function componentFunctions(program: Program): AnyNode[] {
   const found: AnyNode[] = [];
   const isFunction = (n: unknown): boolean =>
@@ -333,25 +384,21 @@ function componentFunctions(program: Program): AnyNode[] {
     (n.type === "FunctionDeclaration" ||
       n.type === "FunctionExpression" ||
       n.type === "ArrowFunctionExpression");
+  const qualifies = (name: string | undefined, isDefault: boolean): boolean =>
+    (name === undefined || !HANDLER_NAMES.has(name)) &&
+    (isDefault || (name !== undefined && isComponentName(name)));
 
   function consider(decl: unknown, isDefault: boolean): void {
     if (!isNode(decl)) return;
     if (isFunction(decl)) {
       const name = (decl.id as { name?: string } | null)?.name;
-      if ((isDefault || (name !== undefined && isComponentName(name))) && containsJSX(decl.body)) {
-        found.push(decl);
-      }
+      if (qualifies(name, isDefault) && isComponentFunction(decl)) found.push(decl);
       return;
     }
     if (decl.type !== "VariableDeclaration") return;
     for (const d of decl.declarations as AnyNode[]) {
       const name = (d.id as { name?: string }).name;
-      if (
-        isFunction(d.init) &&
-        name !== undefined &&
-        isComponentName(name) &&
-        containsJSX(d.init)
-      ) {
+      if (isFunction(d.init) && qualifies(name, false) && isComponentFunction(d.init as AnyNode)) {
         found.push(d.init as AnyNode);
       }
     }
@@ -478,15 +525,25 @@ export function expandReactiveAliases(
   }
   if (aliases.size === 0) return null;
 
-  const s = new MagicString(source);
-  let changed = false;
+  const sites: [Reference, Alias][] = [];
   for (const ref of references) {
-    const name = ref.node.name as string;
-    const alias = aliases.get(resolve(ref.scope, name) as Binding);
+    const alias = aliases.get(resolve(ref.scope, ref.node.name as string) as Binding);
     if (alias === undefined) continue;
     if (ref.node.start >= alias.declStart && ref.node.end <= alias.declEnd) continue;
-    // The chain must mean the same thing here as where the alias was declared.
-    if (alias.deps.some((dep) => resolve(ref.scope, dep.name) !== dep.binding)) continue;
+    sites.push([ref, alias]);
+  }
+  // Where the chain's root or a key means something else, the alias is dropped
+  // everywhere: one name is either live or a snapshot, never both.
+  const dropped = new Set<Alias>();
+  for (const [ref, alias] of sites) {
+    if (alias.deps.some((dep) => resolve(ref.scope, dep.name) !== dep.binding)) dropped.add(alias);
+  }
+
+  const s = new MagicString(source);
+  let changed = false;
+  for (const [ref, alias] of sites) {
+    if (dropped.has(alias)) continue;
+    const name = ref.node.name as string;
     const text = ref.shorthand ? `${name}: ${alias.text}` : alias.text;
     s.overwrite(ref.node.start, ref.node.end, text);
     changed = true;
