@@ -17,10 +17,12 @@ import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
 import { LOADER_STATE_KEY } from "../../core/src/router/loader";
 import type { RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
+import type { TitleConfig } from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import { runLoader } from "./route-loader";
+import { titleTag } from "./title-config";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
 // forever because the filename changes whenever the content changes.
@@ -179,6 +181,8 @@ export interface PrerenderOptions {
    * gets a script.
    */
   bootScript?: string;
+  /** fast.config.ts `title` and `titleTemplate`, already validated. */
+  titleConfig?: TitleConfig;
 }
 
 export interface StaticBuildResult {
@@ -187,14 +191,15 @@ export interface StaticBuildResult {
 }
 
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
-// script is already embedded inside `content` by renderToString.
-function wrapDocument(content: string, bootScript: string): string {
+// script is already embedded inside `content` by renderToString. `title` is the
+// raw resolved title; undefined keeps "Fast App".
+function wrapDocument(content: string, bootScript: string, title: string | undefined): string {
   const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Fast App</title>
+    ${titleTag(title)}
 </head>
 <body style="margin:0">
     ${root}${content}</div>
@@ -288,7 +293,10 @@ export async function prerenderStaticRoutes(
         ),
       );
       const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
-      const html = injectStylesheets(wrapDocument(content, bootScript), entry);
+      const html = injectStylesheets(
+        wrapDocument(content, bootScript, options.titleConfig?.title),
+        entry,
+      );
 
       const file = pathToFile(urlPath, options.outputDir);
       mkdirSync(path.dirname(file), { recursive: true });

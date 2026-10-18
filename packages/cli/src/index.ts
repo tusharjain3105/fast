@@ -17,6 +17,7 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import type { TitleConfig } from "../../core/src/router/title";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
@@ -771,6 +772,15 @@ export default function Page() {
         const { _setSharedStateWarning } = await import("../../core/src/reactivity/shared-state");
         _setSharedStateWarning(true);
       }
+    }
+    // PRD-125: a bad title or titleTemplate stops the server before it serves a page.
+    const { readTitleConfig, titleTag } = await import("./title-config");
+    let titleConfig: TitleConfig = {};
+    try {
+      titleConfig = readTitleConfig(fastConfig);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
     }
     let routesDirInfo: import("./routes-dir").RoutesDir;
     try {
@@ -2235,12 +2245,15 @@ ${ERROR_OVERLAY_SCRIPT}`
     /**
      * The document a page's markup goes into: everything before it, and everything after.
      * `hydrate` marks the root so the built client entry hydrates it instead of mounting.
+     * `title` is the page's resolved raw title; undefined falls back to the config
+     * `title`, then "Fast App".
      */
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
       hydrate = false,
+      title: string | undefined = undefined,
     ): DocumentShell {
       return {
         head: `
@@ -2248,7 +2261,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Fast App</title>
+    ${titleTag(title ?? titleConfig.title)}
     ${ssrStyles}
 ${prodCssLinks}    <style>
       a.active { color: #fbbf24 !important; }
@@ -3886,6 +3899,14 @@ export default undefined;
         process.exit(1);
       }
     }
+    const { readTitleConfig } = await import("./title-config");
+    let titleConfig: TitleConfig = {};
+    try {
+      titleConfig = readTitleConfig(fastConfig);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
     let routesDir: string;
     let routesName: string;
     const ssrConfig = await import("./ssr-templates-config");
@@ -4326,6 +4347,7 @@ export const layouts = {
           manifest: assetManifest,
           onSkip: (path) => skippedStaticPaths.push(path),
           bootScript: PROD_BOOT_SCRIPT,
+          titleConfig,
         });
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
