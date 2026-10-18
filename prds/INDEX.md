@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**85 of 113 PRDs complete**, 360 of 450 tasks ticked.
+**85 of 114 PRDs complete**, 360 of 453 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (28)
+## Open (29)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -52,6 +52,7 @@ its own commits and solution note saying the old number.
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
+| 131 | [icons](./prd-131-icons/) | Icons from any Iconify set, compiled to inline SVG, with IntelliSense | Not started |
 
 ## Complete (85)
 
