@@ -337,14 +337,14 @@ Only `index` adds no URL segment. Any other filename, `page` and `route` include
 
 ### Native `<a>` tag — enhanced by compiler
 ```tsx
-<a href="/dashboard" prefetch priority="high" match="exact" data-active="active">
+<a href="/dashboard" prefetch priority="high" activeClass="active">
   Dashboard
 </a>
 ```
 - Compiler intercepts clicks → SPA navigation via `Fast.url`
 - `prefetch` — preloads route chunk on hover/focus
-- `match` — controls active state matching strategy
-- `data-active` — CSS class applied when route is active
+- `activeClass`: class added while the link is the current page; Fast also sets `aria-current="page"` (PRD-133)
+- `data-*` attributes are always the app's: Fast reserves none
 
 ### Layout hierarchy
 ```

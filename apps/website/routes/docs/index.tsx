@@ -1545,9 +1545,8 @@ Fast.url.href.value = "/users/2";`}</Code>
         <Code>{`<a
   href="/dashboard"
   prefetch                // preload route chunk on hover
-  match="exact"           // active matching strategy
-  data-active="active"    // class applied when route is active
->
+  activeClass="active"    // class added while this is the current page,
+>                         // beside the aria-current="page" Fast sets
   Dashboard
 </a>`}</Code>
 
