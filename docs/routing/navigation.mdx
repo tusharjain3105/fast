@@ -51,10 +51,15 @@ Active links:
 
 | Prop or key | Type | Default | What it does |
 |---|---|---|---|
-| automatic `aria-current` | | on | An internal `<a>` (href starts with `/`) whose path is `url.pathname` gets `aria-current="page"`, on the server and after every navigation. Query and hash are ignored. Removed when it stops matching |
-| `aria-current` on the link | `boolean` or an ARIA token | | Yours always wins, `aria-current={false}` included: Fast leaves the attribute alone |
+| automatic `aria-current` | | on | A same-origin `<a href>` whose path is the current page gets `aria-current="page"`: on the server for hrefs starting with `/`, and in the browser for every same-origin href, relative ones included, after hydration and every navigation. Query and hash are ignored, `/x/` and `/x` match each other, and a hash-only href (`#top`) is never marked. A `target="_blank"` link to the current page is marked too. Removed when it stops matching |
+| `aria-current` on the link | `boolean` or an ARIA token | | Yours always wins, `aria-current={false}` included: Fast leaves the attribute alone. One exception: a server-rendered `aria-current="page"` reads the same as Fast's own, so after hydration Fast moves it on navigation |
 | `activeClass` | `MaybeReactive<string>` | none | Joined to the link's class list while it matches, removed when it does not. Other classes, reactive ones included, are untouched |
 | `routes.ariaCurrent` in `fast.config.ts` | `boolean` | `true` | `false` turns automatic marking off everywhere |
+
+Links stay plain static markup: the server marks the finished page once, and the browser keeps
+one `url.pathname` subscription that updates every link in a single pass, so 100 links cost what
+one does. `activeClass` is the exception: such a link renders through the runtime and carries a
+hydration marker, so the browser knows which class is its own.
 
 `data-*` attributes are always yours: Fast reads none of them. `data-active={true}` renders
 `data-active="true"`, a number renders as its text, and `null` or `undefined` leaves the attribute

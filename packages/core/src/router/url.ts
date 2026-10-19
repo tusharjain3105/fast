@@ -1,5 +1,6 @@
 import { batch } from "../reactivity/batch";
 import { compute } from "../reactivity/compute";
+import { noteReactiveRead } from "../reactivity/context";
 import { isSSR } from "../reactivity/env";
 import { _serverWritable, devWarnOnce } from "../reactivity/server-writes";
 import { type State, state } from "../reactivity/state";
@@ -248,6 +249,9 @@ const NO_REQUEST_URL: RouteUrl = { href: "http://localhost/", pattern: "" };
 
 function scopedUrl(neutralOutsideRequest: boolean): RouteUrl | null {
   if (!isSSR || serverUrlSource === null) return null;
+  // Counted as the browser's read of the url store is, so a compiled read of url
+  // is reactive on both sides and hydration finds the same elements (PRD-113).
+  noteReactiveRead();
   const scoped = serverUrlSource();
   // A store made with its own href (createUrlStore) is that href; only the
   // process-wide `url` must not answer with another request's.

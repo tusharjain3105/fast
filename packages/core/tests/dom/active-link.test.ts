@@ -14,7 +14,7 @@ import {
 } from "../../src/dom/active-link";
 import { h } from "../../src/dom/h";
 import { _renderOutletSSR } from "../../src/dom/layout-outlet";
-import { compute } from "../../src/reactivity/compute";
+import { _readImported, compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
 import { _routes } from "../../src/router/routes";
@@ -302,6 +302,38 @@ describe("h(): active links", () => {
     expect(links[1]?.getAttribute("aria-current")).toBe("page");
     expect(links[1]?.getAttribute("data-active")).toBe("true");
     expect(links[3]?.getAttribute("class")).toBe("base on");
+  });
+
+  it("hydration: a url-derived attribute is reactive on both sides, so later elements stay aligned", async () => {
+    // As the compiler emits data-active={String(url.pathname === "/x")}.
+    const View = (): Node => {
+      const count = state(0);
+      return h(
+        "div",
+        null,
+        h("a", { href: "/x", "data-active": _readImported(() => String(url.pathname === "/x")) }),
+        h(
+          "button",
+          { onClick: () => count.value++ },
+          compute(() => String(count.value)),
+        ),
+      ) as Node;
+    };
+    const html = await serverRender("/x", View);
+    expect(html).toContain(
+      '<a href="/x" data-active="true" data-fast-ev="e0" aria-current="page">',
+    );
+    _setSSR(false);
+    globalThis.location.href = "http://localhost/x";
+    _reinitUrlStore();
+    _resetActiveLinkUpdater();
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    hydrateApp(View as never);
+    document.querySelector("button")?.click();
+    await Promise.resolve();
+    expect(document.querySelector("button")?.textContent).toBe("1");
+    await go("/y");
+    expect(document.querySelector("a")?.getAttribute("data-active")).toBe("false");
   });
 
   it("hydration leaves an aria-current the server page authored alone", async () => {

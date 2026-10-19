@@ -331,12 +331,12 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     `);
     expect(html).toContain('<nav data-active="nav">');
     expect(html).toContain(
-      '<a href="/page" class="text-sm data-[active=true]:underline" data-active="true" aria-current="page">here</a>',
+      '<a href="/page" class="text-sm data-[active=true]:underline" data-active="true" data-fast-ev="e0" aria-current="page">here</a>',
     );
-    // Only the activeClass links carry a marker: hydration learns which class is theirs.
-    expect(html).toContain('<a href="/other" data-active="false" data-fast-ev="e0">');
+    // A url-derived attribute is reactive, and an activeClass link carries a marker.
+    expect(html).toContain('<a href="/other" data-active="false" data-fast-ev="e1">');
     expect(html).toContain(
-      '<a href="/page?q=1" class="base on" data-fast-ev="e1" aria-current="page">',
+      '<a href="/page?q=1" class="base on" data-fast-ev="e2" aria-current="page">',
     );
     expect(html).not.toContain("activeClass");
   });
