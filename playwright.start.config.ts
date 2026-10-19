@@ -20,6 +20,7 @@ export default defineConfig({
     "page-titles.spec.ts",
     "icons.spec.ts",
     "page-returns.spec.ts",
+    "active-links.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,
