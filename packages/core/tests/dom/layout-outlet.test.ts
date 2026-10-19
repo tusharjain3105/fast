@@ -610,45 +610,23 @@ describe("h(): <a> tag interception", () => {
     anchor.remove();
   });
 
-  it("data-active applies class when pathname matches href", async () => {
+  it("activeClass applies its class when pathname matches href, and data-active is plain", async () => {
     const { h } = await import("@fast/core");
 
     navigate("http://localhost/about");
     await Promise.resolve();
 
-    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
+    const anchor = h(
+      "a",
+      { href: "/about", activeClass: "active", "data-active": "true" },
+      "About",
+    ) as HTMLElement;
     document.body.appendChild(anchor);
-
     expect(anchor.className).toBe("active");
-    anchor.remove();
-  });
-
-  it("data-active removes class when pathname does not match", async () => {
-    const { h } = await import("@fast/core");
+    expect(anchor.getAttribute("data-active")).toBe("true");
 
     navigate("http://localhost/contact");
     await Promise.resolve();
-
-    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
-    document.body.appendChild(anchor);
-
-    expect(anchor.className).toBe("");
-    anchor.remove();
-  });
-
-  it("data-active updates reactively when pathname changes", async () => {
-    const { h } = await import("@fast/core");
-
-    navigate("http://localhost/about");
-    await Promise.resolve();
-
-    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
-    document.body.appendChild(anchor);
-    expect(anchor.className).toBe("active");
-
-    navigate("http://localhost/contact");
-    await Promise.resolve();
-
     expect(anchor.className).toBe("");
     anchor.remove();
   });

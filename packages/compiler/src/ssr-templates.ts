@@ -97,8 +97,7 @@ interface ElementPlan {
 }
 
 function staticAttribute(name: string, value: string | true): string {
-  // data-active is client-only, and className is the class attribute.
-  if (name === "data-active") return "";
+  // className is the class attribute.
   return ` ${name === "className" ? "class" : name}="${escapeAttr(String(value))}"`;
 }
 
@@ -162,6 +161,8 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
   );
   // The runtime joins class and className into one class list.
   if (attrNames.includes("class") && attrNames.includes("className")) return null;
+  // The runtime marks an active link (aria-current, activeClass) against the request's URL.
+  if (tag === "a" && attrNames.includes("href")) return null;
 
   for (const attr of node.openingElement.attributes) {
     if (attr.type !== "JSXAttribute" || attr.name?.type !== "JSXIdentifier") return null;
@@ -277,9 +278,7 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
 // An attribute name ssrAttribute renders as ` name="value"` for any value that
 // is not an object or a function: no rename, no client-only drop, no handler.
 function isPlainAttributeName(name: string): boolean {
-  return (
-    name !== "className" && name !== "style" && name !== "data-active" && !name.startsWith("on")
-  );
+  return name !== "className" && name !== "style" && !name.startsWith("on");
 }
 
 /**

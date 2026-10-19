@@ -36,8 +36,9 @@ Every key Fast reads:
 | `dev` | object | each field's default | `fast dev` warnings and notices. |
 | `dev.warnSharedState` | boolean | true | Warn when server code writes state every visitor would share. |
 | `dev.fastUpdateNotice` | boolean | true | Say when Fast's own server code changed under a running `fast dev`. |
-| `routes` | object | each field's default | Route file checks. |
+| `routes` | object | each field's default | Route file checks and link marking. |
 | `routes.warnUnknownExports` | boolean | true | Warn when a route file exports a near miss of a route export, such as `renderMod`. |
+| `routes.ariaCurrent` | boolean | true | Give the link to the current page `aria-current="page"`. `false` turns it off. |
 | `studio` | boolean or object | true, in fast dev only | Fast Studio in `fast dev`. `false` turns it off. |
 | `studio.path` | string | "/__studio" | Where `fast dev` mounts Studio. |
 | `icons` | object | each field's default | Icon components from `~icons/` imports and `.svg?component` files. |

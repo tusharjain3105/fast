@@ -795,6 +795,10 @@ export default function Page() {
         _setSharedStateWarning(true);
       }
     }
+    // PRD-133: the server marks active links as the client entry does.
+    const { ariaCurrentEnabled, ariaCurrentStatements } = await import("./active-link-config");
+    const { setAriaCurrent } = await import("../../core/src/dom/active-link");
+    setAriaCurrent(ariaCurrentEnabled(fastConfig));
     // PRD-125: a bad title or titleTemplate stops the server before it serves a page.
     const { readTitleConfig, titleConfigStatements, titleTag } = await import("./title-config");
     let titleConfig: TitleConfig = {};
@@ -2692,6 +2696,7 @@ ${prodCssLinks}    <style>
           const layoutImport = [
             ...layoutsByRoute.imports,
             ...titleConfigStatements(titleConfig),
+            ...ariaCurrentStatements(fastConfig),
           ].join("\n        ");
 
           // Static, ISR and PPR pages hydrate like SSR pages: hydration adopts
@@ -4021,6 +4026,10 @@ export default undefined;
     }
     const { readTitleConfig, titleConfigStatements } = await import("./title-config");
     const { readDocumentConfig } = await import("./document-config");
+    // PRD-133: static pages are marked as the client entry marks them.
+    const { ariaCurrentEnabled, ariaCurrentStatements } = await import("./active-link-config");
+    const { setAriaCurrent } = await import("../../core/src/dom/active-link");
+    setAriaCurrent(ariaCurrentEnabled(fastConfig));
     let titleConfig: TitleConfig = {};
     try {
       titleConfig = readTitleConfig(fastConfig);
@@ -4114,7 +4123,7 @@ export default undefined;
 // Auto-generated SPA Boot Script
 import { registerRoutes, Outlet } from "@fast/core";
 import { hydrateApp, initRouter } from "@fast/core/client";
-${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig)].join("\n")}
+${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...ariaCurrentStatements(fastConfig)].join("\n")}
 ${routeImports.join("\n")}
 
 registerRoutes([

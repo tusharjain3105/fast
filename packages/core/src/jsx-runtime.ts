@@ -379,7 +379,10 @@ declare global {
       >;
       translate?: MaybeReactive<"yes" | "no">;
       popover?: MaybeReactive<"auto" | "manual" | "">;
-      // Catch-all for data-* attributes and any unknown attributes
+      // data-* is always the app's: Fast reads none of them (PRD-133). A boolean or a
+      // number renders as its text; null and undefined leave the attribute out.
+      [key: `data-${string}`]: MaybeReactive<string | number | boolean | null | undefined>;
+      // Catch-all for any other attribute
       [key: string]: unknown;
     }
 
@@ -397,8 +400,12 @@ declare global {
       ping?: MaybeReactive<string>;
       type?: MaybeReactive<string>;
       referrerpolicy?: MaybeReactive<ReferrerPolicy>;
-      // Fast SPA navigation props — not written to the DOM
-      "data-active"?: string;
+      // Fast SPA navigation props, not written to the DOM
+      /**
+       * A class added while this link's path is the current page, and removed when it
+       * is not. Other classes are untouched. The link also gets `aria-current="page"`.
+       */
+      activeClass?: MaybeReactive<string>;
       prefetch?: boolean;
     }
 
@@ -799,6 +806,7 @@ declare global {
       href?: MaybeReactive<string>;
       "xlink:href"?: MaybeReactive<string>;
       xlinkHref?: MaybeReactive<string>;
+      [key: `data-${string}`]: MaybeReactive<string | number | boolean | null | undefined>;
       // Catch-all for remaining SVG attributes
       [key: string]: unknown;
     }

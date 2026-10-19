@@ -2,6 +2,7 @@
 
 export { conditional, ErrorBoundary, For, Match, Show, Switch } from "./dom/control-flow";
 export { registerEvent, registerLifecycle } from "./dom/events";
+export { setAriaCurrent } from "./dom/active-link";
 export { Fragment, h } from "./dom/h";
 export { Outlet } from "./dom/layout-outlet";
 export type { LazyProps } from "./dom/lazy-component";

@@ -315,6 +315,31 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     expect(html).toContain('<svg class="icon y"></svg>');
   });
 
+  // PRD-133: data-* renders as written; an <a href> stays on the runtime, which marks the active link.
+  it("renders data-* as written, and marks the active link as the runtime does", async () => {
+    const { html } = await expectSameRender(`
+      import { url } from "@fast/core";
+      export default function Page() {
+        return (
+          <nav data-active="nav" data-none={null}>
+            <a href="/page" class="text-sm data-[active=true]:underline" data-active={String(url.pathname === "/page")}>here</a>
+            <a href="/other" data-active={url.pathname === "/other"} activeClass="on">other</a>
+            <a href="/page?q=1" activeClass="on" class="base">query</a>
+          </nav>
+        );
+      }
+    `);
+    expect(html).toContain('<nav data-active="nav">');
+    expect(html).toContain(
+      '<a href="/page" class="text-sm data-[active=true]:underline" data-active="true" aria-current="page" data-fast-ev="e0">here</a>',
+    );
+    expect(html).toContain('<a href="/other" data-active="false" class="" data-fast-ev="e1">');
+    expect(html).toContain(
+      '<a href="/page?q=1" aria-current="page" class="base on" data-fast-ev="e2">',
+    );
+    expect(html).not.toContain("activeClass");
+  });
+
   it("marks event handlers and reactive attributes, numbering them as the runtime does", async () => {
     const { html } = await expectSameRender(`
       import { state } from "@fast/core";

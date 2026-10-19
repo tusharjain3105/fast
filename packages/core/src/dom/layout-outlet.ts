@@ -37,25 +37,12 @@ import { pageResultHtml, pageResultNode } from "./page-result";
 // h() checks !isSSR before calling this, so it only fires on the client.
 // ---------------------------------------------------------------------------
 
-_registerSpaLinkHandler((el: HTMLAnchorElement, href: string, dataActive?: string): void => {
+_registerSpaLinkHandler((el: HTMLAnchorElement, href: string): void => {
   // Prevent full page reload; delegate to Fast navigation.
   el.addEventListener("click", (e: Event) => {
     e.preventDefault();
     navigate(href);
   });
-
-  // data-active="cls" — apply cls when url.pathname matches href, remove otherwise.
-  if (dataActive !== undefined) {
-    const activeClass = dataActive;
-    const pathnameSignal = compute(() => url.pathname);
-
-    function updateActiveClass(pathname: string): void {
-      el.className = pathname === href ? activeClass : "";
-    }
-
-    pathnameSignal.subscribe(updateActiveClass);
-    updateActiveClass(pathnameSignal.value);
-  }
 });
 
 // ---------------------------------------------------------------------------
