@@ -7,9 +7,13 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { setAriaCurrent } from "../../src/dom/active-link";
+import {
+  _resetActiveLinkUpdater,
+  markActiveLinksHtml,
+  setAriaCurrent,
+} from "../../src/dom/active-link";
 import { h } from "../../src/dom/h";
-import "../../src/dom/layout-outlet";
+import { _renderOutletSSR } from "../../src/dom/layout-outlet";
 import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
@@ -28,9 +32,9 @@ async function go(path: string): Promise<void> {
 async function serverRender(path: string, view: () => Node): Promise<string> {
   _setSSR(true);
   const html = await runWithServerUrl(new Request(`http://localhost${path}`), path, () =>
-    renderToString(view),
+    renderToString(() => _renderOutletSSR({ layouts: [], page: view, params: {} })),
   );
-  return html.split("<script")[0] ?? "";
+  return (html.split("<script")[0] ?? "").replace(/<!--outlet-0-(start|end)-->/g, "");
 }
 
 // The user's pattern from apps/sample, built as the compiler builds it: every
@@ -63,6 +67,7 @@ beforeEach(() => {
   globalThis.location.href = "http://localhost/";
   _routes.length = 0;
   _reinitUrlStore();
+  _resetActiveLinkUpdater();
   setAriaCurrent(true);
 });
 
@@ -164,6 +169,35 @@ describe("h(): active links", () => {
     expect(html).toContain('class="base on"');
   });
 
+  it("SSR mode: plain links carry no hydration marker and no per-link work", async () => {
+    const html = await serverRender(
+      "/x",
+      () =>
+        h(
+          "nav",
+          null,
+          h("a", { href: "/x", class: "a" }, "x"),
+          h("a", { href: "/y" }, "y"),
+        ) as Node,
+    );
+    expect(html).toBe(
+      '<nav><a href="/x" class="a" aria-current="page">x</a><a href="/y">y</a></nav>',
+    );
+  });
+
+  it("SSR mode: a trailing slash on either side still matches; the path alone counts", () => {
+    const links =
+      '<a href="/x">a</a><a href="/x/">b</a><a href="/x?q=1#h">c</a><a href="/xy">d</a>';
+    const marked =
+      '<a href="/x" aria-current="page">a</a><a href="/x/" aria-current="page">b</a>' +
+      '<a href="/x?q=1#h" aria-current="page">c</a><a href="/xy">d</a>';
+    expect(markActiveLinksHtml(links, "/x")).toBe(marked);
+    expect(markActiveLinksHtml(links, "/x/")).toBe(marked);
+    expect(
+      markActiveLinksHtml('<link href="/x"><a class="z" href="/x" aria-current="step">', "/x"),
+    ).toBe('<link href="/x"><a class="z" href="/x" aria-current="step">');
+  });
+
   it("SSR mode: an aria-current the link sets wins, and the config switch turns marking off", async () => {
     const own = await serverRender(
       "/x",
@@ -220,6 +254,24 @@ describe("h(): active links", () => {
       expect(a.getAttribute("class")).toBe("base light");
     });
 
+    it("marks a link a client render adds later, relative and target=_blank links too", async () => {
+      await go("/dir/y");
+      const later = h("a", { href: "/dir/y" }) as Element;
+      const relative = h("a", { href: "y" }) as Element;
+      const blank = h("a", { href: "/dir/y", target: "_blank" }) as Element;
+      const hash = h("a", { href: "#top" }) as Element;
+      const external = h("a", { href: "https://example.com/dir/y" }) as Element;
+      for (const a of [later, relative, blank, hash, external]) document.body.appendChild(a);
+      expect(later.getAttribute("aria-current")).toBe("page");
+      expect(relative.getAttribute("aria-current")).toBe("page");
+      expect(blank.getAttribute("aria-current")).toBe("page");
+      expect(hash.hasAttribute("aria-current")).toBe(false);
+      expect(external.hasAttribute("aria-current")).toBe(false);
+      await go("/dir/z");
+      expect(later.hasAttribute("aria-current")).toBe(false);
+      expect(relative.hasAttribute("aria-current")).toBe(false);
+    });
+
     it("an aria-current the link sets wins; setAriaCurrent(false) turns marking off", async () => {
       await go("/x");
       const own = h("a", { href: "/x", "aria-current": "step" }) as Element;
@@ -237,6 +289,7 @@ describe("h(): active links", () => {
     _setSSR(false);
     globalThis.location.href = "http://localhost/x";
     _reinitUrlStore();
+    _resetActiveLinkUpdater();
     document.body.innerHTML = `<div id="root">${html}</div>`;
     hydrateApp(Nav as never);
     const links = Array.from(document.querySelectorAll("a"));
@@ -249,5 +302,20 @@ describe("h(): active links", () => {
     expect(links[1]?.getAttribute("aria-current")).toBe("page");
     expect(links[1]?.getAttribute("data-active")).toBe("true");
     expect(links[3]?.getAttribute("class")).toBe("base on");
+  });
+
+  it("hydration leaves an aria-current the server page authored alone", async () => {
+    const Own = (): Node =>
+      h("nav", null, h("a", { href: "/x", "aria-current": "step" }, "x")) as Node;
+    const html = await serverRender("/y", Own);
+    _setSSR(false);
+    globalThis.location.href = "http://localhost/y";
+    _reinitUrlStore();
+    _resetActiveLinkUpdater();
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    hydrateApp(Own as never);
+    await go("/x");
+    await go("/y");
+    expect(document.querySelector("a")?.getAttribute("aria-current")).toBe("step");
   });
 });

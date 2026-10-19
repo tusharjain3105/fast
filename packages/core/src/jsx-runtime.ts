@@ -6,6 +6,7 @@
 // After our compiler transform (PRD-04), all reactive expressions are already
 // wrapped in compute() before reaching the jsx-runtime.
 
+import { _markedStaticHtml, _ssrLinkEmitted } from "./dom/active-link";
 import {
   _hSSRTemplate,
   _ssrAttrText,
@@ -84,7 +85,7 @@ export function _ssrElement(template: CompiledElement, ...values: unknown[]): No
 }
 
 export function _ssrStatic(template: CompiledStatic): Node {
-  if (_ssrStringMode) return new SafeHtml(template.html) as unknown as Node;
+  if (_ssrStringMode) return new SafeHtml(_markedStaticHtml(template)) as unknown as Node;
   return buildShape(template.shape, []);
 }
 
@@ -92,7 +93,9 @@ export function _ssrStatic(template: CompiledStatic): Node {
 export { _ssrAttrText, _ssrChildText, escapeHtml as _ssrEscape, SafeHtml };
 
 // A function, not a re-exported binding, so a bundler cannot hand a renderer a stale copy.
-export function _ssrOn(): boolean {
+export function _ssrOn(writesLink?: 1): boolean {
+  // A renderer whose markup holds an <a> says so; the page render marks it (PRD-133).
+  if (writesLink !== undefined && _ssrStringMode) _ssrLinkEmitted();
   return _ssrStringMode;
 }
 

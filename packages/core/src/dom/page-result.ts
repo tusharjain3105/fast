@@ -2,6 +2,7 @@
 // The router, the server render and hot replacement all need a Node or a string
 // of markup, so every place a route component's result is used goes through here.
 
+import { markActiveLinksHtml } from "./active-link";
 import { escapeHtml, SafeHtml } from "./h";
 
 /** One value a page or layout may return. Booleans, null and undefined render nothing. */
@@ -47,7 +48,7 @@ export function pageResultHtml(value: unknown): string {
   return escapeHtml(String(value));
 }
 
-/** pageResultHtml as the rendered markup a string-mode render returns. Internal. */
+/** A server navigation partial's markup, its links marked. Internal. */
 export function _pageResultSSR(value: unknown): Node {
-  return new SafeHtml(pageResultHtml(value)) as unknown as Node;
+  return new SafeHtml(markActiveLinksHtml(pageResultHtml(value))) as unknown as Node;
 }

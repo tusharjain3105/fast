@@ -28,6 +28,7 @@ import { navigationUrl } from "../router/nav-url";
 import { matchRoute, type RouteConfig } from "../router/routes";
 import { _routeKey, navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
+import { _renderMarkingLinks } from "./active-link";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _registerSpaLinkHandler, SafeHtml } from "./h";
 import { pageResultHtml, pageResultNode } from "./page-result";
@@ -567,6 +568,16 @@ export function _renderOutletSSR(opts: {
   params: Record<string, unknown>;
   data?: unknown;
 }): Node {
+  // Links stay static markup and are marked for the request's page here (PRD-133).
+  return new SafeHtml(_renderMarkingLinks(() => renderOutletHtml(opts))) as unknown as Node;
+}
+
+function renderOutletHtml(opts: {
+  layouts: AnyComponent[];
+  page: AnyComponent | undefined;
+  params: Record<string, unknown>;
+  data?: unknown;
+}): string {
   const { layouts, page, params, data } = opts;
   const pageDepth = layouts.length;
 
@@ -582,5 +593,5 @@ export function _renderOutletSSR(opts: {
     inner = new SafeHtml(`<!--outlet-${depth}-start-->${layoutHtml}<!--outlet-${depth}-end-->`);
   }
 
-  return inner as unknown as Node;
+  return inner.html;
 }

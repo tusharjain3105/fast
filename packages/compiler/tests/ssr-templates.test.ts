@@ -331,11 +331,12 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     `);
     expect(html).toContain('<nav data-active="nav">');
     expect(html).toContain(
-      '<a href="/page" class="text-sm data-[active=true]:underline" data-active="true" aria-current="page" data-fast-ev="e0">here</a>',
+      '<a href="/page" class="text-sm data-[active=true]:underline" data-active="true" aria-current="page">here</a>',
     );
-    expect(html).toContain('<a href="/other" data-active="false" class="" data-fast-ev="e1">');
+    // Only the activeClass links carry a marker: hydration learns which class is theirs.
+    expect(html).toContain('<a href="/other" data-active="false" data-fast-ev="e0">');
     expect(html).toContain(
-      '<a href="/page?q=1" aria-current="page" class="base on" data-fast-ev="e2">',
+      '<a href="/page?q=1" class="base on" data-fast-ev="e1" aria-current="page">',
     );
     expect(html).not.toContain("activeClass");
   });

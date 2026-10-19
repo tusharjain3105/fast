@@ -16,6 +16,7 @@ import {
   url,
 } from "@fast/core";
 
+import { _resetActiveLinkUpdater } from "../../src/dom/active-link";
 import { _renderOutletSSR, _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _resetBootLoaderData } from "../../src/router/loader";
@@ -53,6 +54,8 @@ function resetRouter(): void {
     window.location.href = "http://localhost/";
   }
   _reinitUrlStore();
+  // Its one url subscription belongs to the store just replaced.
+  _resetActiveLinkUpdater();
 }
 
 // Simple page components
