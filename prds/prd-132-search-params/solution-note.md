@@ -23,6 +23,14 @@
 - No `""` special case: a search box should use `default: ""`, which leaves the key out when cleared. Documented (implementer, 2026-10-19).
 - A popstate listener from a url store that `_reinitUrlStore()` replaced (only tests do that) now does nothing; it used to write its stale store, which drove stale Outlets in the same test file (implementer, 2026-10-19).
 
+## Review fixes (2026-10-19)
+
+- A navigation to the URL a shallow write already moved to (a link to `?page=2` after `page.value = 2`) loads that URL's data. The Outlet subscribes to the route key as well as the href, the key is a signal made with each url store, and `navigate()` clears it and writes the href in one `batch()`. Unit test in `layout-outlet.test.ts`, e2e "a link to the URL a write already shows loads that URL's data".
+- `BIND_WRITE` now hands each bound element its own `BoundWriter` (`write`, `flush`, `cancel`). A pending debounced write is written at once on blur and on Enter, cancelled when the element unmounts (`_onElementUnmount`, an internal list in `events.ts` run by `fireUnmountLifecycles` beside the element's own `onUnmount`, which it never replaces), and dropped when any navigation started meanwhile (`navigate()`, Back, Forward), counted by `_navigationCount()`. A direct `.value =` write cancels every pending one.
+- `searchParam.array` with a non-empty default writes `[]` as the key with an empty value (`?tag=`) and reads that back as `[]`. With an empty default `[]` still removes the key. A lone empty value always reads as `[]` (implementer, 2026-10-19).
+- Writing `NaN` removes the key, so the param reads as its default; `NaN` items are dropped from a number array (implementer, 2026-10-19).
+- Docs: the options table and the How to use notes cover all four.
+
 ## What running it found
 
 - The PRD-131 icons fixture pages (`tests/e2e/fixture-app/routes/icons/`) were never on `main`: a global gitignore rule `Icon?` matches the directory, so the SSR golden test and the pre-commit hook failed on a clean checkout. Restored from the PRD-131 worktree and added with `-f` in its own commit.
