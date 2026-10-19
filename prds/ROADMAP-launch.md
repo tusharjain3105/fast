@@ -143,6 +143,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 
 ### Loose ends with no owner yet
 
+- PRD-131 follow-up (medium): apps made before PRD-131 have no `.fast/icons.d.ts` in tsconfig `include`, so editors report `Cannot find module '~icons/...'` while the app works (user hit it 2026-10-19). `fast dev` should warn once with the line to add, or include `.fast/*.d.ts` in the scaffold.
 - PRD-131 review (low): `?component` SVGs keep `id`, so an icon can clash with page ids and `use href="#id"` can reach them; prefix ids per file.
 - PRD-131 follow-up (low): print each icon set's license (from its JSON `info.license`) in the build output, flagging sets that require attribution.
 - PRD-125 review gaps (low): client navigation to an unmatched path keeps the previous title; no test for hash-only navigation keeping the title; client bundle size change not measured.
