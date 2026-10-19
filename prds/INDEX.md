@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**88 of 117 PRDs complete**, 371 of 459 tasks ticked.
+**89 of 117 PRDs complete**, 372 of 459 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (29)
+## Open (28)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -52,9 +52,8 @@ its own commits and solution note saying the old number.
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 133 | [data-attributes-active-links](./prd-133-data-attributes-active-links/) | `data-*` attributes are always the app's; active links get `aria-current` | Not started |
-| 134 | [page-return-values](./prd-134-page-return-values/) | A page or layout may return a string, number or nothing | Not started |
 
-## Complete (88)
+## Complete (89)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -146,6 +145,7 @@ its own commits and solution note saying the old number.
 | 126 | [typed-config](./prd-126-typed-config/) | A new app starts with a typed fast.config.ts and a production-ready document | 5 | yes |
 | 131 | [icons](./prd-131-icons/) | Icons from any Iconify set, compiled to inline SVG, with IntelliSense | 3 | yes |
 | 132 | [search-params](./prd-132-search-params/) | `searchParam()`: writable, typed query-string state | 3 | yes |
+| 134 | [page-return-values](./prd-134-page-return-values/) | A page or layout may return a string, number or nothing | 1 | yes |
 
 ## Planned, with no folder yet
 
