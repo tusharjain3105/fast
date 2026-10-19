@@ -486,7 +486,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
 
   // href rather than pathname, so a query-only change reaches a loader that reads it.
   if (!isSSR) {
-    const hrefSignal = compute(() => url.href);
+    // The route key too: a navigation to the URL a searchParam() write moved to
+    // leaves href alone but changes what the page must be rendered for.
+    const hrefSignal = compute(() => `${url.href}\n${_routeKey()}`);
     // Checked as well as unsubscribed: a dispose during this same flush may
     // come after the flush took its list of subscribers.
     unsubscribe = hrefSignal.subscribe(() => {

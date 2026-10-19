@@ -2,8 +2,10 @@ import { compute, type LoaderArgs, type PageProps, searchParam, state } from "@f
 
 // PRD-132: a debounced search box, push-history pagination and a reload filter
 // on one loader page, so a test can tell a shallow write from a navigation.
-export async function loader({ query }: LoaderArgs<"/search-params">): Promise<{ cat: string }> {
-  return { cat: query.cat ?? "all" };
+export async function loader({
+  query,
+}: LoaderArgs<"/search-params">): Promise<{ cat: string; page: string }> {
+  return { cat: query.cat ?? "all", page: query.page ?? "1" };
 }
 
 const ITEMS = ["hat", "boots", "scarf", "belt", "gloves", "socks", "shirt", "shorts"];
@@ -34,6 +36,10 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
         <option value="feet">feet</option>
       </select>
       <p data-testid="sp-cat-data">{`cat=${data.cat}`}</p>
+      <p data-testid="sp-page-data">{`page-data=${data.page}`}</p>
+      <a href="/search-params?page=2" data-testid="sp-link-page-2">
+        page 2
+      </a>
       <button type="button" data-testid="sp-bump" onClick={() => (bumps.value += 1)}>
         {compute(() => String(bumps.value))}
       </button>

@@ -4,8 +4,17 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
-import { _reinitUrlStore, batch, compute, searchParam, setActivePattern, url } from "@fast/core";
+import {
+  _reinitUrlStore,
+  batch,
+  compute,
+  navigate,
+  searchParam,
+  setActivePattern,
+  url,
+} from "@fast/core";
 
+import { fireUnmountLifecycles } from "../../src/dom/events";
 import { h } from "../../src/dom/h";
 import { _setSSR } from "../../src/reactivity/env";
 import {
@@ -132,6 +141,19 @@ describe("searchParam(): writing", () => {
     const page = searchParam("page", { default: 1 });
     page.value = 1;
     expect(page.value).toBe(1);
+    await tick();
+    expect(search()).toBe("");
+  });
+
+  it("NaN never reaches the URL: it removes the key and reads as the default", async () => {
+    at("http://localhost/list?page=3");
+    const page = searchParam("page", { default: 1 });
+    page.value = Number.NaN;
+    expect(page.value).toBe(1);
+    await tick();
+    expect(search()).toBe("");
+    const loose = searchParam("n", { parse: Number });
+    loose.value = Number.NaN;
     await tick();
     expect(search()).toBe("");
   });
@@ -276,6 +298,33 @@ describe("searchParam.array(): repeated keys", () => {
     expect(search()).toBe("");
   });
 
+  it("[] with a non-empty default writes an empty key and reads back as []", async () => {
+    at("http://localhost/list");
+    const cols = searchParam.array("col", { default: ["name", "date"] });
+    cols.value = [];
+    expect(cols.value).toEqual([]);
+    await tick();
+    expect(search()).toBe("?col=");
+    at("http://localhost/list?col=");
+    expect(searchParam.array("col", { default: ["name"] }).value).toEqual([]);
+  });
+
+  it("[] with an empty default removes the key", async () => {
+    at("http://localhost/list?tag=a");
+    const tags = searchParam.array("tag");
+    tags.value = [];
+    await tick();
+    expect(search()).toBe("");
+  });
+
+  it("NaN items are dropped from a number array", async () => {
+    at("http://localhost/list");
+    const ids = searchParam.array("id", { parse: Number });
+    ids.value = [1, Number.NaN, 2];
+    await tick();
+    expect(search()).toBe("?id=1&id=2");
+  });
+
   it("gives a reader the same array until the key changes", () => {
     at("http://localhost/list?tag=a");
     const tags = searchParam.array("tag");
@@ -405,7 +454,7 @@ describe("searchParam(): bind:value", () => {
     expect(el.value).toBe("set");
   });
 
-  it("a pending bind: write is dropped once the page's path changes", async () => {
+  it("a pending bind: write is dropped by a Back or Forward", async () => {
     at("http://localhost/list");
     const q = searchParam("q", { debounce: 20 });
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
@@ -415,6 +464,71 @@ describe("searchParam(): bind:value", () => {
     await Bun.sleep(50);
     expect(search()).toBe("");
     expect(q.value).toBe(null);
+  });
+
+  it("a pending bind: write is dropped by a navigation, even to the same path", async () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { debounce: 20 });
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "typed");
+    navigate("http://localhost/list?sort=new");
+    await Bun.sleep(50);
+    expect(q.value).toBe(null);
+    expect(search()).toBe("?sort=new");
+  });
+
+  it("a pending bind: write is cancelled when its element unmounts", async () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { debounce: 20 });
+    const form = h("form", null, h("input", { "bind:value": q })) as HTMLFormElement;
+    document.body.appendChild(form);
+    typeInto(form.querySelector("input") as HTMLInputElement, "typed");
+    fireUnmountLifecycles(form);
+    form.remove();
+    await Bun.sleep(50);
+    expect(q.value).toBe(null);
+  });
+
+  it("an element's own onUnmount still runs beside the binding's", () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { debounce: 20 });
+    let unmounted = false;
+    const el = h("input", { "bind:value": q, onUnmount: () => (unmounted = true) }) as Element;
+    fireUnmountLifecycles(el);
+    expect(unmounted).toBe(true);
+  });
+
+  it("blur writes the pending text at once", async () => {
+    at("http://localhost/list");
+    const q = searchParam("q");
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "boots");
+    el.dispatchEvent(new Event("blur"));
+    expect(q.value).toBe("boots");
+    await tick();
+    expect(search()).toBe("?q=boots");
+  });
+
+  it("Enter writes the pending text at once", () => {
+    at("http://localhost/list");
+    const q = searchParam("q");
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "hat");
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(q.value).toBe(null);
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(q.value).toBe("hat");
+  });
+
+  it("a flushed write does not run again when the wait ends", async () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { debounce: 20 });
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "hat");
+    el.dispatchEvent(new Event("blur"));
+    q.value = "other";
+    await Bun.sleep(50);
+    expect(q.value).toBe("other");
   });
 
   it("a number param binds a number input", async () => {

@@ -226,6 +226,17 @@ export function fireMountLifecycles(root: Element): void {
   }
 }
 
+// Fast's own cleanups for an element (a bind: debounce), kept apart from the
+// element's onUnmount so neither replaces the other.
+const _internalUnmountHandlers = new WeakMap<Element, (() => void)[]>();
+
+/** Runs `cleanup` when `el` leaves the document, beside any onUnmount it has. Internal. */
+export function _onElementUnmount(el: Element, cleanup: () => void): void {
+  const list = _internalUnmountHandlers.get(el);
+  if (list === undefined) _internalUnmountHandlers.set(el, [cleanup]);
+  else list.push(cleanup);
+}
+
 // Fire onUnmount synchronously before the element is removed from the DOM.
 // Walks the subtree bottom-up (children before parents) for consistency with
 // onMount ordering.
@@ -238,11 +249,12 @@ export function fireUnmountLifecycles(root: Element): void {
     }
     // Leaving the document: a later reinsertion of the same node mounts again.
     _mounted.delete(el);
-    if (_unmountHandlers.has(el)) queue.push(el);
+    if (_unmountHandlers.has(el) || _internalUnmountHandlers.has(el)) queue.push(el);
   }
 
   collect(root);
   for (const el of queue) {
+    for (const cleanup of _internalUnmountHandlers.get(el) ?? []) cleanup();
     _unmountHandlers.get(el)?.();
   }
 

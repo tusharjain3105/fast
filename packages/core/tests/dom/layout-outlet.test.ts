@@ -994,6 +994,29 @@ describe("Outlet - loader routes", () => {
     cleanup(container);
   });
 
+  // Review fix: the href does not change, but the data on screen is for another query.
+  it("navigating to the URL a searchParam() write already shows loads its data", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1?page=1");
+    await settle();
+    pending.get("/items/1?page=1")?.({ data: { name: "page one" } });
+    await settle();
+
+    searchParam("page").value = "2";
+    await settle();
+    navigate("http://localhost/items/1?page=2");
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1?page=1", "/items/1?page=2"]);
+    pending.get("/items/1?page=2")?.({ data: { name: "page two" } });
+    await settle();
+    expect(container.querySelector(".page-item")?.textContent).toBe("page two");
+    cleanup(container);
+  });
+
   it("a navigation after a searchParam() write runs the loader for its own URL", async () => {
     registerRoutes([
       { path: "/", page: ContactPage },

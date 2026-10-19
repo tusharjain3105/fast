@@ -34,13 +34,13 @@ interface SearchParam<T> {
 | Option | Default | Effect |
 |---|---|---|
 | `default` | none (`null`) | The value when the key is absent or does not parse. A value equal to it, compared by `serialize`, is removed from the URL. Its type is the param's type. |
-| `parse` | inferred | Query text to value. Inferred for a string, number or boolean `default`; any other type needs it. A value that throws or parses to `NaN` reads as the default. |
+| `parse` | inferred | Query text to value. Inferred for a string, number or boolean `default`; any other type needs it. A value that throws or parses to `NaN` reads as the default. Writing `NaN` removes the key, so it reads as the default too. |
 | `serialize` | `String(value)` | Value to query text. |
 | `history` | `"replace"` | `"push"` adds a history entry per write, so Back undoes it. |
 | `reload` | `false` | Re-runs the current route's loader with the new query. |
-| `debounce` | `300` | How long `bind:` on a text or number input waits for typing to stop. Direct `.value =` writes, selects and checkboxes are never delayed. |
+| `debounce` | `300` | How long `bind:` on a text or number input waits for typing to stop. Blur and Enter write at once. Direct `.value =` writes, selects and checkboxes are never delayed. |
 
-`searchParam.array` reads every value of a repeated key (`?tag=a&tag=b`), writes one key per item, and an empty array removes the key. A value of an array param is read-only: write a new array.
+`searchParam.array` reads every value of a repeated key (`?tag=a&tag=b`) and writes one key per item. An empty array removes the key when the default is empty too; when the default is not, `[]` is written as the key with an empty value (`?tag=`), which reads back as `[]`, since an absent key would read as the default. `NaN` items are dropped. A value of an array param is read-only: write a new array.
 
 ## Why
 
@@ -77,7 +77,7 @@ export default function Products() {
 - A `searchParam()` can be made in a component or at module level; two made for the same key read and write the same value.
 - Unrelated query keys and the hash are kept, and the written key keeps its position.
 - `navigate()` and `url.query` are unchanged. Use `navigate()` to go to another page.
-- A `bind:` write still waiting for its debounce is dropped if the path changes first, so typing never lands on the next page's URL.
+- A `bind:` write still waiting for its debounce is written at once on blur or Enter, and dropped if its element unmounts or any navigation (a link, `navigate()`, Back or Forward) starts first, so typing never lands on the next page's URL.
 
 ## Compared with
 

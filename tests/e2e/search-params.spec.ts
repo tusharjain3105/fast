@@ -95,4 +95,29 @@ test.describe("searchParam()", () => {
     // The other params survive the reload.
     await expect(page.getByTestId("sp-q")).toHaveValue("s");
   });
+
+  // Review fix: the link's URL is already in the address bar, but the data on screen is page 1's.
+  test("a link to the URL a write already shows loads that URL's data", async ({ page }) => {
+    const calls = trackServerFetches(page);
+    await page.goto("/search-params");
+    await interactive(page);
+
+    await page.getByTestId("sp-next").click();
+    await expect(page).toHaveURL(/\?page=2$/);
+    await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=1");
+    expect(calls).toEqual([]);
+
+    await page.getByTestId("sp-link-page-2").click();
+    await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=2");
+    expect(calls).toEqual(["/__fast/data/search-params?page=2"]);
+  });
+
+  test("blur writes typed text before the debounce ends", async ({ page }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    await page.getByTestId("sp-q").pressSequentially("hat", { delay: 10 });
+    await page.getByTestId("sp-q").blur();
+    // Well inside the 300 ms wait: only the blur can have written it.
+    expect(await page.evaluate(() => location.search)).toBe("?q=hat");
+  });
 });

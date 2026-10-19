@@ -1,7 +1,8 @@
+import { batch } from "../reactivity/batch";
 import { compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
 import { _serverWritable, devWarnOnce } from "../reactivity/server-writes";
-import { state } from "../reactivity/state";
+import { type State, state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
 import {
@@ -43,7 +44,13 @@ let _navigationId = 0;
 // the "route key". A shallow write moves the URL but not the route key, so the
 // Outlet keeps the page. Held with the pathname + search it applies to: any
 // other URL (a navigation, a Back to a different entry) falls back to its own.
-let shallowKey: { at: string; key: string } | null = null;
+// A signal, so the Outlet also hears a navigation that only clears it (the href
+// a write moved to is the one a link then navigates to).
+// Made with each url store (_reinitUrlStore), as its href is.
+let shallowKey: State<{ at: string; key: string } | null>;
+// Counts navigations, Back and Forward included, so a debounced write can tell
+// that the page it was typed on has gone.
+let navigationCount = 0;
 
 // PRD-132: the history update a shallow write owes, made once per tick.
 const ROUTE_KEY_STATE = "__fastRouteKey";
@@ -120,8 +127,11 @@ export function createUrlStore(
       // A store an earlier _reinitUrlStore() replaced (tests) still listens; only the live one follows.
       if (stateStore !== _singletonState) return;
       _cancelHashScroll();
-      keepRouteKeyForEntry(window.location.href, window.history.state);
-      stateStore.href = window.location.href; // Sync from browser back/prev
+      navigationCount++;
+      batch(() => {
+        keepRouteKeyForEntry(window.location.href, window.history.state);
+        stateStore.href = window.location.href; // Sync from browser back/prev
+      });
     });
     // A same-page hash link is left to the browser, which reports it here.
     window.addEventListener("hashchange", () => {
@@ -192,7 +202,7 @@ export const url = new Proxy({} as UrlStore, {
 
 // Internal mutable re-init for tests and module setup
 export function _reinitUrlStore() {
-  shallowKey = null;
+  shallowKey = _serverWritable(() => state<{ at: string; key: string } | null>(null));
   pendingHistory = null;
   const newStore = createUrlStore(undefined, true);
   _singletonStore = newStore.store;
@@ -262,6 +272,7 @@ export function navigate(targetHref: string): void {
   }
 
   const currentId = ++_navigationId;
+  navigationCount++;
   // Queued before any route guard runs, so input during a slow guard counts too.
   _queueHashScroll(targetHref);
   const s = _singletonState;
@@ -309,14 +320,18 @@ export function navigate(targetHref: string): void {
     if (_navigationId !== currentId) return;
 
     window.history.pushState({}, "", targetHref);
-    shallowKey = null;
     // Armed before the href write: a client page renders inside it and settles at once.
     _armHashScroll();
     const hrefChanged = !Object.is(s.href, targetHref);
-    s.href = targetHref;
-    s.from = null;
-    s.to = null;
-    s.pending = false;
+    // One notification: the Outlet compares the new href's own key with the
+    // rendered one, so a URL a searchParam() write already showed still loads.
+    batch(() => {
+      shallowKey.value = null;
+      s.href = targetHref;
+      s.from = null;
+      s.to = null;
+      s.pending = false;
+    });
     _settleAfterWrite(hrefChanged);
   });
 }
@@ -337,8 +352,15 @@ function pathAndSearch(href: string): string {
 /** What the Outlet keys a loader or server-nav page by: the URL its data was rendered for. */
 export function _routeKey(): string {
   const current = pathAndSearch(url.href);
-  if (isSSR || shallowKey === null || shallowKey.at !== current) return current;
-  return shallowKey.key;
+  if (isSSR) return current;
+  const shallow = shallowKey.value;
+  if (shallow === null || shallow.at !== current) return current;
+  return shallow.key;
+}
+
+/** How many navigations, Back and Forward included, have started. */
+export function _navigationCount(): number {
+  return navigationCount;
 }
 
 // A Back or Forward onto an entry rendered for the route key on screen moves
@@ -350,7 +372,7 @@ function keepRouteKeyForEntry(href: string, entryState: unknown): void {
       : undefined;
   const target = pathAndSearch(href);
   const entryKey = typeof recorded === "string" ? recorded : target;
-  shallowKey = entryKey === _routeKey() ? { at: target, key: entryKey } : null;
+  shallowKey.value = entryKey === _routeKey() ? { at: target, key: entryKey } : null;
 }
 
 /**
@@ -363,14 +385,17 @@ export function _writeShallowHref(href: string, options: { push: boolean; reload
   const s = _singletonState;
   if (Object.is(s.href, href)) return;
   const at = pathAndSearch(href);
-  shallowKey = options.reload ? null : { at, key: _routeKey() };
+  const key = options.reload ? null : { at, key: _routeKey() };
   if (pendingHistory === null) {
     pendingHistory = { push: options.push };
     queueMicrotask(flushHistory);
   } else if (options.push) {
     pendingHistory.push = true;
   }
-  s.href = href;
+  batch(() => {
+    shallowKey.value = key;
+    s.href = href;
+  });
 }
 
 function flushHistory(): void {

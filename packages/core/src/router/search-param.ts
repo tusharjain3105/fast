@@ -7,13 +7,13 @@
 // request's URL and a write is ignored, as for state() (PRD-117).
 // ---------------------------------------------------------------------------
 
-import { BIND_WRITE } from "../dom/binding";
+import { BIND_WRITE, type BoundWriter } from "../dom/binding";
 import { compute } from "../reactivity/compute";
 import { markSignal, noteReactiveRead, withTracking } from "../reactivity/context";
 import { isSSR } from "../reactivity/env";
 import { ignoredServerWrite } from "../reactivity/server-writes";
 import type { State } from "../reactivity/state";
-import { _writeShallowHref, url } from "./url";
+import { _navigationCount, _writeShallowHref, url } from "./url";
 
 const DEFAULT_BIND_DEBOUNCE_MS = 300;
 
@@ -106,12 +106,16 @@ function singleCodec<T>(name: string, options: SearchParamOptions<T>): Codec<T |
       return parsed.ok ? parsed.value : fallback;
     },
     write(value) {
-      if (value === null || value === undefined) return [];
+      // NaN has no text that reads back as a number: it is the default.
+      if (value === null || value === undefined || isNaNValue(value)) return [];
       const text = serialize(value);
       return text === defaultText ? [] : [text];
     },
   };
 }
+
+// `?tag=`: an empty array where the default is not, since an absent key reads as the default.
+const EMPTY_ARRAY_TEXT = "";
 
 function arrayCodec<T>(options: SearchParamArrayOptions<T>): Codec<readonly T[]> {
   const fallback: readonly T[] = options.default ?? [];
@@ -121,6 +125,7 @@ function arrayCodec<T>(options: SearchParamArrayOptions<T>): Codec<readonly T[]>
   return {
     read(raw) {
       if (raw.length === 0) return fallback;
+      if (raw.length === 1 && raw[0] === EMPTY_ARRAY_TEXT) return [];
       const values: T[] = [];
       for (const text of raw) {
         const parsed = safeParse(parse, text);
@@ -129,10 +134,15 @@ function arrayCodec<T>(options: SearchParamArrayOptions<T>): Codec<readonly T[]>
       return values;
     },
     write(value) {
-      const texts = (value ?? []).map(serialize);
+      const texts = (value ?? []).filter((item) => !isNaNValue(item)).map(serialize);
+      if (texts.length === 0) return defaultTexts.length === 0 ? [] : [EMPTY_ARRAY_TEXT];
       return sameTexts(texts, defaultTexts) ? [] : texts;
     },
   };
+}
+
+function isNaNValue(value: unknown): boolean {
+  return typeof value === "number" && Number.isNaN(value);
 }
 
 function sameTexts(a: readonly string[], b: readonly string[]): boolean {
@@ -174,7 +184,8 @@ function createSearchParam<T>(
   // object back until the key changes.
   let lastKey: string | null = null;
   let lastValue = undefined as T;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  // Bound elements with a write waiting for typing to stop.
+  const waiting = new Set<BoundWriter>();
 
   function read(href: string): T {
     const raw = rawValues(href, name);
@@ -191,28 +202,45 @@ function createSearchParam<T>(
       ignoredServerWrite("searchParam");
       return;
     }
-    if (debounceTimer !== null) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    // A write now is newer than any typing still waiting.
+    for (const writer of [...waiting]) writer.cancel();
     const href = hrefWith(url.href, name, codec.write(next));
     if (href === null) return;
     _writeShallowHref(href, { push, reload });
   }
 
-  // bind: types a character per event; the URL and history follow once typing stops.
-  function bindWrite(next: T, typing: boolean): void {
-    if (!typing || debounceMs <= 0 || isSSR) {
-      write(next);
-      return;
-    }
-    if (debounceTimer !== null) clearTimeout(debounceTimer);
-    const pathname = url.pathname;
-    debounceTimer = setTimeout(() => {
-      debounceTimer = null;
-      // Typed on a page the user has since left: the write belongs to that page.
-      if (url.pathname === pathname) write(next);
-    }, debounceMs);
+  // One per bound element: bind: types a character per event, and the URL and
+  // history follow once typing stops, on blur or on Enter.
+  function makeBoundWriter(): BoundWriter {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let pendingValue = undefined as T;
+    let typedDuring = 0;
+    const writer: BoundWriter = {
+      write(next, typing) {
+        if (!typing || debounceMs <= 0 || isSSR) {
+          write(next as T);
+          return;
+        }
+        if (timer !== null) clearTimeout(timer);
+        pendingValue = next as T;
+        typedDuring = _navigationCount();
+        waiting.add(writer);
+        timer = setTimeout(() => writer.flush(), debounceMs);
+      },
+      flush() {
+        if (timer === null) return;
+        writer.cancel();
+        // Typed on a page a navigation has since replaced: the write belongs to that page.
+        if (_navigationCount() !== typedDuring) return;
+        write(pendingValue);
+      },
+      cancel() {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        waiting.delete(writer);
+      },
+    };
+    return writer;
   }
 
   const signal = {
@@ -229,7 +257,7 @@ function createSearchParam<T>(
     subscribe(cb: (value: T) => void): () => void {
       return compute(() => signal.value).subscribe(cb);
     },
-    [BIND_WRITE]: bindWrite,
+    [BIND_WRITE]: makeBoundWriter,
   };
   return markSignal(signal) as unknown as SearchParam<T>;
 }
