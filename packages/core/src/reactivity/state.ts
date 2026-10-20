@@ -1,5 +1,5 @@
 import { type RecordedSignal, recordSignal } from "../hmr/registry";
-import { queueNotification, runPropagation } from "./batch";
+import { queueNotification, runPropagation, scheduleSubscriberFlush } from "./batch";
 import { getActiveEffect, getActiveOwnerId, markSignal, noteReactiveRead } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
@@ -99,13 +99,19 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
     peek: () => _value,
   });
 
+  // Set when a flush is scheduled, cleared when one runs: a write from another
+  // subscriber in the same flush already delivered this value, so a flush still
+  // queued behind it has nothing left to deliver.
+  let subscribersOwed = false;
+
   // Stable notify reference — used as the batch queue key so multiple writes
   // inside a batch deduplicate to a single notification.
   //
   // The effect cascade runs inside runPropagation() so that compute() nodes
   // downstream defer their subscriber flushes until all deps in the graph have
   // been marked stale (preventing diamond-graph glitches). External subscribers
-  // are called after the propagation scope returns.
+  // are flushed with the compute subscribers when the propagation scope ends: a
+  // batch() flush is one scope, so they run after every signal in it settled.
   function notify(): void {
     // Written from inside an owned callback: notify with no owner, so unowned
     // subscribers do not build into the writer's boundary (PRD-95).
@@ -117,12 +123,21 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
       forEachSnapshot(effects, (e) => {
         e();
       });
-    });
-    forEachSnapshot(subscribers, (s) => {
-      s(_value);
+      if (subscribers.size > 0) {
+        subscribersOwed = true;
+        scheduleSubscriberFlush(flushSubscribers);
+      }
     });
     // Devtools observer — runs after all real notification work; never alters it.
     getDevtoolsHooks()?.recordChange(__devId);
+  }
+
+  function flushSubscribers(): void {
+    if (!subscribersOwed) return;
+    subscribersOwed = false;
+    forEachSnapshot(subscribers, (s) => {
+      s(_value);
+    });
   }
 
   const signal: MutableState<T> = {
