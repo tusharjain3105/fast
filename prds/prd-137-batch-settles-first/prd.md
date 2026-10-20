@@ -3,7 +3,7 @@
 **Type:** bug fix
 **Services:** `@fast/core` (reactivity)
 **Depends on:** none
-**Approved:** 2026-10-20 (user: "a separate small PRD", PRD-135 review). Approach below is *Proposed, pending approval*.
+**Approved:** 2026-10-20 (user: "a separate small PRD", then approach approved: a)
 
 ## Overview
 
@@ -19,8 +19,8 @@ locally by ordering the writes in `url.ts`; any other code that writes two relat
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| Fix | *Proposed:* the batch flush runs inside `runPropagation`, so every pending notification marks its dependents stale first and compute subscriber flushes run once after the whole batch | Leave it; order writes by hand at each call site |
-| `url.ts` reorder from PRD-135 | *Proposed:* keep it; it is correct either way and its tests then guard the general fix | Revert it once batch is fixed |
+| Fix | The batch flush runs inside `runPropagation`, so every pending notification marks its dependents stale first and compute subscriber flushes run once after the whole batch | Leave it; order writes by hand at each call site |
+| `url.ts` reorder from PRD-135 | Keep it; it is correct either way and its tests then guard the general fix | Revert it once batch is fixed |
 | Off switch | None: a bug fix | |
 
 ## Functional requirements
