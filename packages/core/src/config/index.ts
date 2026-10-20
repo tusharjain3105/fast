@@ -82,7 +82,7 @@ export interface FastDevConfig {
   fastUpdateNotice?: boolean;
 }
 
-/** Route file checks in `fast dev` and `fast build`. */
+/** Route file checks in `fast dev` and `fast build`, and link marking. */
 export interface FastRoutesConfig {
   /**
    * Warn when a route file exports a near miss of a route export, such as `renderMod`.
@@ -90,6 +90,13 @@ export interface FastRoutesConfig {
    * Default: true
    */
   warnUnknownExports?: boolean;
+  /**
+   * Give an internal link to the current page `aria-current="page"`, on the server and on
+   * every navigation. An `aria-current` the link sets itself always wins.
+   *
+   * Default: true
+   */
+  ariaCurrent?: boolean;
 }
 
 /** Fast Studio, as an object. */
@@ -210,7 +217,7 @@ export interface FastConfig {
    */
   dev?: FastDevConfig;
   /**
-   * Route file checks.
+   * Route file checks and link marking.
    *
    * Default: each field's default
    */

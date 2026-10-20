@@ -1,4 +1,4 @@
-import type { FastComponent } from "../dom/h";
+import type { PageResult } from "../dom/page-result";
 import type { GuardFn } from "./guards";
 import { matchPath } from "./match-path";
 import type { TitleModule } from "./title";
@@ -20,15 +20,20 @@ export type ExtractParams<T extends string> = string extends T
         ? { [K in Name extends "" ? "slug" : Name]: string[] }
         : Record<string, never>;
 
+/**
+ * A page or layout component. It may return what a JSX child may be: a Node, a
+ * string, a number, nothing, or an array of these (PRD-134).
+ */
+// oxlint-disable-next-line typescript/no-explicit-any -- props are route specific
+export type RouteComponent<P = any> = (props: P) => PageResult;
+
 export interface RouteConfig<P extends string = string> {
   path: P;
-  page: FastComponent<ExtractParams<P>>;
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
-  layout?: FastComponent<any>;
+  page: RouteComponent<ExtractParams<P>>;
+  layout?: RouteComponent;
   // Nested layout chain: layouts[0] is the outermost, layouts[N] the innermost.
   // Outlet at depth N renders layouts[N], falling through to page when exhausted.
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
-  layouts?: Array<FastComponent<any>>;
+  layouts?: Array<RouteComponent>;
   guard?: GuardFn<ExtractParams<P>>;
   render?: RenderMode;
   revalidate?: number;
@@ -77,10 +82,8 @@ export interface RouteHandler {
 
 export interface CompiledRoute {
   path: string;
-  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
-  page: FastComponent<any>;
-  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
-  layout?: FastComponent<any>;
+  page: RouteComponent;
+  layout?: RouteComponent;
   // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   guard?: GuardFn<any>;
   render?: RenderMode;

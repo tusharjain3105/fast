@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { h } from "../../core/src/dom/h";
+import type { PageResult } from "../../core/src/dom/page-result";
 import { _setSSR } from "../../core/src/reactivity/env";
 import {
   type AssetManifest,
@@ -380,6 +381,38 @@ describe("prerenderStaticRoutes(): render static routes to HTML files", () => {
     expect(skipped).toEqual([{ path: "/docs/bad", reason: "database down" }]);
     expect(String(warnings[0])).toContain("/docs/bad");
     expect(existsSync(join(staticDir, "docs", "bad", "index.html"))).toBe(false);
+  });
+
+  // PRD-134: a page or layout may return what any JSX child may be.
+  it("a page returning a string, a number, nothing or an array, inside a layout returning an array", async () => {
+    const staticDir = join(tmpDir, "static");
+    const layout = (props: { children?: Node }) => [h("nav", null, "N") as Node, props.children];
+    const pages: Record<string, () => PageResult> = {
+      "/text": () => "a <b>",
+      "/count": () => 42,
+      "/empty": () => null,
+      "/list": () => [h("p", null, "first") as Node, "second"],
+    };
+    const routes = Object.entries(pages).map(([path, page]) => ({
+      path,
+      page,
+      render: "static" as const,
+    }));
+
+    await prerenderStaticRoutes(routes, { outputDir: staticDir, manifest: {}, layouts: [layout] });
+
+    const expected: Record<string, string> = {
+      text: "a &lt;b&gt;",
+      count: "42",
+      empty: "",
+      list: "<p>first</p>second",
+    };
+    for (const [dir, content] of Object.entries(expected)) {
+      const html = readFileSync(join(staticDir, dir, "index.html"), "utf8");
+      expect(html).toContain(
+        `<!--outlet-0-start--><nav>N</nav><!--outlet-1-start-->${content}<!--outlet-1-end--><!--outlet-0-end-->`,
+      );
+    }
   });
 
   it("skips non-static routes", async () => {

@@ -42,6 +42,29 @@ function redirect(url: string): RedirectResult
 
 A guard returning `undefined` allows the navigation. Returning `redirect("/login")` aborts it and navigates elsewhere.
 
+Active links:
+
+```tsx
+<a href="/explore">Explore</a>                         // aria-current="page" while on /explore
+<a href="/explore" activeClass="underline">Explore</a> // also adds "underline" while there
+```
+
+| Prop or key | Type | Default | What it does |
+|---|---|---|---|
+| automatic `aria-current` | | on | A same-origin `<a href>` whose path is the current page gets `aria-current="page"`: on the server for hrefs starting with `/`, and in the browser for every same-origin href, relative ones included, after hydration and every navigation. Query and hash are ignored, `/x/` and `/x` match each other, and a hash-only href (`#top`) is never marked. A `target="_blank"` link to the current page is marked too. Removed when it stops matching |
+| `aria-current` on the link | `boolean` or an ARIA token | | Yours always wins, `aria-current={false}` included: Fast leaves the attribute alone. One exception: a server-rendered `aria-current="page"` reads the same as Fast's own, so after hydration Fast moves it on navigation |
+| `activeClass` | `MaybeReactive<string>` | none | Joined to the link's class list while it matches, removed when it does not. Other classes, reactive ones included, are untouched |
+| `routes.ariaCurrent` in `fast.config.ts` | `boolean` | `true` | `false` turns automatic marking off everywhere |
+
+Links stay plain static markup: the server marks the finished page once, and the browser keeps
+one `url.pathname` subscription that updates every link in a single pass, so 100 links cost what
+one does. `activeClass` is the exception: such a link renders through the runtime and carries a
+hydration marker, so the browser knows which class is its own.
+
+`data-*` attributes are always yours: Fast reads none of them. `data-active={true}` renders
+`data-active="true"`, a number renders as its text, and `null` or `undefined` leaves the attribute
+out, on the server, while hydrating and on the client.
+
 Prefetching:
 
 ```ts
@@ -77,10 +100,29 @@ import { url, navigate } from "@fast/core";
 <button onClick={() => navigate("/riff/7")}>Open</button>
 
 <span>{compute(() => url.query.tab ?? "all")}</span>
-<a className={compute(() => (url.pathname === "/explore" ? "active" : ""))} href="/explore">…</a>
 ```
 
+Style the current page's link with the attribute Fast already sets, or name a class:
+
+```tsx
+// Tailwind: aria-current is set on the server, so the first paint is already right
+<a href="/explore" class="text-sm aria-[current=page]:font-bold">Explore</a>
+
+// The data-state pattern works on links too: data-active is a plain attribute
+<a href="/explore" class="text-sm data-[active=true]:underline" data-active={url.pathname === "/explore"}>
+  Explore
+</a>
+
+<a href="/explore" class="text-sm" activeClass="underline">Explore</a>
+```
+
+Before PRD-133, `data-active="cls"` on a link applied `cls` while it matched. It is a plain attribute
+now; write `activeClass="cls"`. `fast dev` prints one hint when it sees a `data-active` that is not
+`"true"` or `"false"`.
+
 Writing `url.href` navigates too, which is occasionally handier than calling `navigate`.
+
+To change only the query string (a search box, a page number, a filter), use [`searchParam()`](search-params.mdx) rather than `navigate()`: it writes the URL without a navigation or a loader call, types the value, and debounces typing.
 
 Guards, typically in the route config:
 
@@ -133,18 +175,20 @@ const riff = query(() => fetch(`/api/riffs/${url.params.id}`).then((r) => r.json
 });
 ```
 
-A tab bar driven by the query string, so tabs are linkable and survive a reload:
+A tab bar driven by the query string, so tabs are linkable and survive a reload. A [`searchParam()`](search-params.mdx) writes the key without a navigation, and `history: "push"` lets Back return to the previous tab:
 
 ```tsx
+const tab = searchParam("tab", { default: "all", history: "push" });
+
 <For each={["all", "following", "hot"]}>
-  {(tab) => (
-    <a
-      key={tab}
-      href={`/explore?tab=${tab}`}
-      className={compute(() => (url.query.tab === tab ? "tab active" : "tab"))}
+  {(name) => (
+    <button
+      key={name}
+      className={compute(() => (tab.value === name ? "tab active" : "tab"))}
+      onClick={() => (tab.value = name)}
     >
-      {tab}
-    </a>
+      {name}
+    </button>
   )}
 </For>
 ```

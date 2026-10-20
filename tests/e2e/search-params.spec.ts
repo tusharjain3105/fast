@@ -1,0 +1,123 @@
+// PRD-132: searchParam() writes the query without a navigation; reload: true re-runs the loader.
+import { expect, type Page, test } from "@playwright/test";
+
+/** Clicks until the page answers, which is when hydration is done. Leaves the counter at 1 or more. */
+async function interactive(page: Page): Promise<void> {
+  await expect(async () => {
+    await page.getByTestId("sp-bump").click();
+    await expect(page.getByTestId("sp-bump")).not.toHaveText("0", { timeout: 500 });
+  }).toPass();
+}
+
+/** Every /__fast/ data or navigation fetch the page makes. */
+function trackServerFetches(page: Page): string[] {
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    const target = new URL(request.url());
+    if (target.pathname.startsWith("/__fast/data/") || target.pathname.startsWith("/__fast/nav/")) {
+      calls.push(target.pathname + target.search);
+    }
+  });
+  return calls;
+}
+
+test.describe("searchParam()", () => {
+  test("the server renders from the request's query", async ({ request }) => {
+    const html = await (await request.get("/search-params?q=s&page=2")).text();
+    expect(html).toContain('value="s"');
+    expect(html).toContain("q=s");
+    expect(html).toContain("page=2");
+    // boots, scarf and gloves are page 1.
+    expect(html).toContain("socks,shirt,shorts");
+  });
+
+  test("a search box writes the URL once typing stops, without a navigation", async ({ page }) => {
+    const calls = trackServerFetches(page);
+    await page.goto("/search-params");
+    await interactive(page);
+    const bumps = await page.getByTestId("sp-bump").textContent();
+    const historyLength = await page.evaluate(() => history.length);
+
+    await page.getByTestId("sp-q").pressSequentially("bo", { delay: 30 });
+    // Debounced: nothing reaches the URL while typing.
+    expect(new URL(page.url()).search).toBe("");
+    await expect(page).toHaveURL(/\?q=bo$/);
+    await expect(page.getByTestId("sp-q-out")).toHaveText("q=bo");
+    await expect(page.getByTestId("sp-shown")).toHaveText("boots");
+
+    // Replace history, same page instance, no loader or partial fetch.
+    expect(await page.evaluate(() => history.length)).toBe(historyLength);
+    await expect(page.getByTestId("sp-bump")).toHaveText(bumps ?? "");
+    expect(calls).toEqual([]);
+
+    // Cleared back to the default: the key leaves the URL.
+    await page.getByTestId("sp-q").fill("");
+    await expect(page).toHaveURL(/\/search-params$/);
+  });
+
+  test("pagination pushes entries, and Back restores the page without a fetch", async ({
+    page,
+  }) => {
+    const calls = trackServerFetches(page);
+    await page.goto("/search-params");
+    await interactive(page);
+    const bumps = await page.getByTestId("sp-bump").textContent();
+
+    await page.getByTestId("sp-next").click();
+    await expect(page).toHaveURL(/\?page=2$/);
+    await page.getByTestId("sp-next").click();
+    await expect(page).toHaveURL(/\?page=3$/);
+    await expect(page.getByTestId("sp-shown")).toHaveText("shirt,shorts");
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\?page=2$/);
+    await expect(page.getByTestId("sp-page-out")).toHaveText("page=2");
+    await expect(page.getByTestId("sp-shown")).toHaveText("belt,gloves,socks");
+    await page.goBack();
+    await expect(page.getByTestId("sp-page-out")).toHaveText("page=1");
+    await page.goForward();
+    await expect(page.getByTestId("sp-page-out")).toHaveText("page=2");
+
+    await expect(page.getByTestId("sp-bump")).toHaveText(bumps ?? "");
+    expect(calls).toEqual([]);
+  });
+
+  test("a reload: true filter re-runs the loader with the new query", async ({ page }) => {
+    const calls = trackServerFetches(page);
+    await page.goto("/search-params?q=s");
+    await interactive(page);
+    await expect(page.getByTestId("sp-cat-data")).toHaveText("cat=all");
+
+    await page.getByTestId("sp-cat").selectOption("feet");
+    await expect(page).toHaveURL(/\?q=s&cat=feet$/);
+    await expect(page.getByTestId("sp-cat-data")).toHaveText("cat=feet");
+    expect(calls).toEqual(["/__fast/data/search-params?q=s&cat=feet"]);
+    // The other params survive the reload.
+    await expect(page.getByTestId("sp-q")).toHaveValue("s");
+  });
+
+  // Review fix: the link's URL is already in the address bar, but the data on screen is page 1's.
+  test("a link to the URL a write already shows loads that URL's data", async ({ page }) => {
+    const calls = trackServerFetches(page);
+    await page.goto("/search-params");
+    await interactive(page);
+
+    await page.getByTestId("sp-next").click();
+    await expect(page).toHaveURL(/\?page=2$/);
+    await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=1");
+    expect(calls).toEqual([]);
+
+    await page.getByTestId("sp-link-page-2").click();
+    await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=2");
+    expect(calls).toEqual(["/__fast/data/search-params?page=2"]);
+  });
+
+  test("blur writes typed text before the debounce ends", async ({ page }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    await page.getByTestId("sp-q").pressSequentially("hat", { delay: 10 });
+    await page.getByTestId("sp-q").blur();
+    // Well inside the 300 ms wait: only the blur can have written it.
+    expect(await page.evaluate(() => location.search)).toBe("?q=hat");
+  });
+});

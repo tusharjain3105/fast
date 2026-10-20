@@ -26,35 +26,24 @@ import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from
 import type { RouteParams } from "../router/match-path";
 import { navigationUrl } from "../router/nav-url";
 import { matchRoute, type RouteConfig } from "../router/routes";
-import { navigate, setActivePattern, url } from "../router/url";
+import { _routeKey, navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
+import { _renderMarkingLinks } from "./active-link";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _registerSpaLinkHandler, SafeHtml } from "./h";
+import { pageResultHtml, pageResultNode } from "./page-result";
 
 // ---------------------------------------------------------------------------
 // SPA <a> interception — register once at module load.
 // h() checks !isSSR before calling this, so it only fires on the client.
 // ---------------------------------------------------------------------------
 
-_registerSpaLinkHandler((el: HTMLAnchorElement, href: string, dataActive?: string): void => {
+_registerSpaLinkHandler((el: HTMLAnchorElement, href: string): void => {
   // Prevent full page reload; delegate to Fast navigation.
   el.addEventListener("click", (e: Event) => {
     e.preventDefault();
     navigate(href);
   });
-
-  // data-active="cls" — apply cls when url.pathname matches href, remove otherwise.
-  if (dataActive !== undefined) {
-    const activeClass = dataActive;
-    const pathnameSignal = compute(() => url.pathname);
-
-    function updateActiveClass(pathname: string): void {
-      el.className = pathname === href ? activeClass : "";
-    }
-
-    pathnameSignal.subscribe(updateActiveClass);
-    updateActiveClass(pathnameSignal.value);
-  }
 });
 
 // ---------------------------------------------------------------------------
@@ -100,7 +89,7 @@ export interface OutletProps {
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- page components receive dynamic params
-type AnyComponent = (props: any) => Node;
+type AnyComponent = (props: any) => unknown;
 
 // findOutletAnchors — locate the server-rendered <!--outlet-N-start/end-->
 // comment pair so a hydrating Outlet can adopt the existing DOM region in place
@@ -325,14 +314,6 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // ---------------------------------------------------------------------------
   // update - called on initial render and on each href change.
   // ---------------------------------------------------------------------------
-  function currentHrefKey(): string {
-    try {
-      const parsed = new URL(url.href, "http://localhost");
-      return parsed.pathname + parsed.search;
-    } catch {
-      return url.pathname;
-    }
-  }
 
   /** Builds `component` with `props` between the anchors, or adopts the server DOM while hydrating. */
   function mount(component: AnyComponent, props: Record<string, unknown>, isPage: boolean): void {
@@ -342,9 +323,10 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     let hot: ReturnType<typeof buildInstance> | null = null;
     let node: Node;
     if (hotId === undefined) {
-      node = component(props);
+      node = pageResultNode(component(props));
     } else {
-      hot = buildInstance(hotId, componentSignature(component), () => component(props), props);
+      const build = (): Node => pageResultNode(component(props));
+      hot = buildInstance(hotId, componentSignature(component), build, props);
       node = hot.result;
     }
 
@@ -364,10 +346,14 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     }
     const parent = start.parentNode;
     if (!parent) return;
+    // A page returning an array or a fragment inserts several top-level nodes.
+    const inserted = node.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? [...node.childNodes] : [node];
     parent.insertBefore(node, end);
     registerHot();
     // Depth-1 skips its first render: the outer Outlet's pass covers it.
-    if (node instanceof Element && (depth === 0 || !isFirstRender)) fireMountLifecycles(node);
+    if (depth === 0 || !isFirstRender) {
+      for (const top of inserted) if (top instanceof Element) fireMountLifecycles(top);
+    }
     isFirstRender = false;
     // A layout settles too: its inner Outlet built the page while still detached.
     // One whose inner page is still fetching leaves it to that Outlet to report.
@@ -376,7 +362,8 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
 
   function update(): void {
     const match = matchRoute(url.pathname);
-    const href = currentHrefKey();
+    // A searchParam() write moves the URL but not this key (PRD-132).
+    const href = _routeKey();
     // Server-driven navigation, forced for middleware-covered paths (PRD-48).
     const serverNav =
       match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
@@ -493,7 +480,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
 
   // href rather than pathname, so a query-only change reaches a loader that reads it.
   if (!isSSR) {
-    const hrefSignal = compute(() => url.href);
+    // The route key too: a navigation to the URL a searchParam() write moved to
+    // leaves href alone but changes what the page must be rendered for.
+    const hrefSignal = compute(() => `${url.href}\n${_routeKey()}`);
     // Checked as well as unsubscribed: a dispose during this same flush may
     // come after the flush took its list of subscribers.
     unsubscribe = hrefSignal.subscribe(() => {
@@ -579,10 +568,20 @@ export function _renderOutletSSR(opts: {
   params: Record<string, unknown>;
   data?: unknown;
 }): Node {
+  // Links stay static markup and are marked for the request's page here (PRD-133).
+  return new SafeHtml(_renderMarkingLinks(() => renderOutletHtml(opts))) as unknown as Node;
+}
+
+function renderOutletHtml(opts: {
+  layouts: AnyComponent[];
+  page: AnyComponent | undefined;
+  params: Record<string, unknown>;
+  data?: unknown;
+}): string {
   const { layouts, page, params, data } = opts;
   const pageDepth = layouts.length;
 
-  const pageHtml = page ? unwrapHtml(page(pageProps(params as RouteParams, data))) : "";
+  const pageHtml = page ? pageResultHtml(page(pageProps(params as RouteParams, data))) : "";
   let inner = new SafeHtml(
     `<!--outlet-${pageDepth}-start-->${pageHtml}<!--outlet-${pageDepth}-end-->`,
   );
@@ -590,13 +589,9 @@ export function _renderOutletSSR(opts: {
   // Wrap from innermost layout outward so each layout receives the already
   // anchor-wrapped inner content as its `children`.
   for (let depth = layouts.length - 1; depth >= 0; depth--) {
-    const layoutHtml = unwrapHtml(layouts[depth]({ children: inner as unknown as Node }));
+    const layoutHtml = pageResultHtml(layouts[depth]({ children: inner as unknown as Node }));
     inner = new SafeHtml(`<!--outlet-${depth}-start-->${layoutHtml}<!--outlet-${depth}-end-->`);
   }
 
-  return inner as unknown as Node;
-}
-
-function unwrapHtml(node: unknown): string {
-  return node instanceof SafeHtml ? node.html : String(node);
+  return inner.html;
 }

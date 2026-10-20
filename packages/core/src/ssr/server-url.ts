@@ -1,3 +1,4 @@
+import { _setServerPathSource } from "../dom/active-link";
 import { _setServerUrlSource } from "../router/url";
 import { lazyRequestContext } from "../rpc/context";
 import {
@@ -30,6 +31,15 @@ function serverUrl(): RouteUrl | null {
 }
 
 _setServerUrlSource(serverUrl);
+
+// The page path alone, for marking active links (PRD-133): a page render reads it
+// once, and the full url store is more than it needs.
+_setServerPathSource(() => {
+  const href = serverUrl()?.href;
+  if (href === undefined) return null;
+  const end = href.search(/[?#]/);
+  return end === -1 ? href : href.slice(0, end);
+});
 
 // A scope opened here belongs to one page request alone, so a render inside it
 // can use it as is instead of opening a second scope.

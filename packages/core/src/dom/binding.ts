@@ -11,9 +11,30 @@
 import { compute } from "../reactivity/compute";
 import { withTracking } from "../reactivity/context";
 import { isStoreProxy } from "../reactivity/store";
+import { _onElementUnmount } from "./events";
 
 export interface WritableBox {
   value: unknown;
+}
+
+/**
+ * How one bind: element writes a box that is more than a value: searchParam()
+ * waits for typing to stop (PRD-132). `typing` is true for an input event on a
+ * text or number control. The element flushes on blur and Enter, and cancels
+ * when it unmounts.
+ */
+export interface BoundWriter {
+  write(value: unknown, typing: boolean): void;
+  flush(): void;
+  cancel(): void;
+}
+
+/** A box with this method gives each bound element its own BoundWriter. Any other box takes `.value =`. */
+export const BIND_WRITE: unique symbol = Symbol("fast.bindWrite");
+
+function boundWriter(box: WritableBox): BoundWriter | null {
+  const make = (box as { [BIND_WRITE]?: unknown })[BIND_WRITE];
+  return typeof make === "function" ? (make.call(box) as BoundWriter) : null;
 }
 
 type ControlKind = "text" | "number" | "checkbox" | "radio" | "select" | "select-multiple";
@@ -251,27 +272,35 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     if (touchable) Reflect.set(box, "touched", true);
   }
 
+  const typing = kind === "text" || kind === "number";
+  const writer = boundWriter(box);
+
+  function writeBound(value: unknown): void {
+    if (writer === null) box.value = value;
+    else writer.write(value, typing);
+  }
+
   function write(): void {
     const current = reader.peek();
     switch (kind) {
       case "checkbox":
-        box.value = input.checked;
+        writeBound(input.checked);
         break;
       case "radio":
         if (!input.checked) return;
-        box.value = optionValue;
+        writeBound(optionValue);
         break;
       case "select-multiple":
-        box.value = Array.from(select.selectedOptions).map((o) => o.value);
+        writeBound(Array.from(select.selectedOptions).map((o) => o.value));
         break;
       case "select":
-        box.value = coerceSelect(select.value, current);
+        writeBound(coerceSelect(select.value, current));
         break;
       case "number":
-        box.value = coerceNumber(input.value, current);
+        writeBound(coerceNumber(input.value, current));
         break;
       default:
-        box.value = input.value;
+        writeBound(input.value);
     }
     markTouched();
   }
@@ -279,7 +308,14 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
   apply(reader.value);
   reader.subscribe(apply);
 
-  const writeEvent = kind === "text" || kind === "number" ? "input" : "change";
+  const writeEvent = typing ? "input" : "change";
   el.addEventListener(writeEvent, write);
   el.addEventListener("blur", markTouched);
+  if (writer === null) return;
+  // Leaving the field or pressing Enter means the text is final.
+  el.addEventListener("blur", () => writer.flush());
+  el.addEventListener("keydown", (event) => {
+    if ((event as KeyboardEvent).key === "Enter") writer.flush();
+  });
+  _onElementUnmount(el, () => writer.cancel());
 }

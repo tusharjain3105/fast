@@ -318,7 +318,7 @@ export default function RootLayout({ children }: LayoutProps) {
             {NAV_LINKS.map((link) => (
               <a
                 href={link.href}
-                data-active="active"
+                activeClass="active"
                 match={link.href === "/" ? "exact" : undefined}
                 style={{
                   textDecoration: "none",

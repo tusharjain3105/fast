@@ -10,6 +10,7 @@
 //      subscribes to signal changes for live updates
 // ---------------------------------------------------------------------------
 
+import { _ensureActiveLinkUpdater, _markAllLinks, _markLink } from "../dom/active-link";
 import {
   _resetDynamicIds,
   _takePendingHoles,
@@ -306,7 +307,17 @@ function attachCollectedBindings(root: ParentNode): void {
       }
       // Apply initial value + subscribe to the innermost signal.
       applyReactiveProp(signal.value);
-      signal.subscribe(applyReactiveProp);
+      // A link's new class list or href may change its active marks.
+      const isLinkProp =
+        el instanceof HTMLAnchorElement && (propName === "className" || propName === "href");
+      signal.subscribe(
+        isLinkProp
+          ? (v: unknown) => {
+              applyReactiveProp(v);
+              _markLink(el);
+            }
+          : applyReactiveProp,
+      );
     }
   }
 
@@ -408,6 +419,10 @@ export function hydrateApp(Page: FastComponent): void {
   _resetSSRRegistry();
   _resetEventRegistry();
 
+  // One pass marks every link the server rendered; navigation keeps them current.
+  _ensureActiveLinkUpdater();
+  _markAllLinks(root);
+
   // Last, so every handler sees its subtree's events and reactive props attached.
   fireMountLifecycles(root);
   hydrateHoles(holes);
@@ -462,6 +477,8 @@ export function _hydrateInto(
   // Captured before `insert` runs: inserting a DocumentFragment empties it.
   const mountRoots = container instanceof Element ? [container] : Array.from(container.children);
   insert?.();
+  // The partial's links arrive after the navigation's own pass.
+  for (const el of mountRoots) _markAllLinks(el);
   for (const el of mountRoots) fireMountLifecycles(el);
   hydrateHoles(holes);
 }

@@ -183,7 +183,7 @@ export const CONFIG_KEYS = [
     type: "object",
     accepts: ["object"],
     defaultText: BLOCK_DEFAULT,
-    summary: "Route file checks.",
+    summary: "Route file checks and link marking.",
   },
   {
     path: "routes.warnUnknownExports",
@@ -192,6 +192,14 @@ export const CONFIG_KEYS = [
     defaultValue: true,
     defaultText: "true",
     summary: "Warn when a route file exports a near miss of a route export, such as `renderMod`.",
+  },
+  {
+    path: "routes.ariaCurrent",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: 'Give the link to the current page `aria-current="page"`. `false` turns it off.',
   },
   {
     path: "studio",

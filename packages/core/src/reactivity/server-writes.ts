@@ -10,7 +10,7 @@
 import { currentRequestKey, insideRequest } from "./request-scope";
 import { _callerLocation } from "./shared-state";
 
-type Kind = "state" | "store";
+type Kind = "state" | "store" | "searchParam";
 
 const DOCS_URL =
   "https://github.com/tusharjain3105/fast/blob/main/docs/reactivity/server-and-shared-state.mdx";

@@ -97,8 +97,7 @@ interface ElementPlan {
 }
 
 function staticAttribute(name: string, value: string | true): string {
-  // data-active is client-only, and className is the class attribute.
-  if (name === "data-active") return "";
+  // className is the class attribute.
   return ` ${name === "className" ? "class" : name}="${escapeAttr(String(value))}"`;
 }
 
@@ -162,6 +161,8 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
   );
   // The runtime joins class and className into one class list.
   if (attrNames.includes("class") && attrNames.includes("className")) return null;
+  // activeClass is no attribute: the runtime joins it while the link is the current page.
+  if (tag === "a" && attrNames.includes("activeClass")) return null;
 
   for (const attr of node.openingElement.attributes) {
     if (attr.type !== "JSXAttribute" || attr.name?.type !== "JSXIdentifier") return null;
@@ -277,9 +278,7 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
 // An attribute name ssrAttribute renders as ` name="value"` for any value that
 // is not an object or a function: no rename, no client-only drop, no handler.
 function isPlainAttributeName(name: string): boolean {
-  return (
-    name !== "className" && name !== "style" && name !== "data-active" && !name.startsWith("on")
-  );
+  return name !== "className" && name !== "style" && !name.startsWith("on");
 }
 
 /**
@@ -306,6 +305,8 @@ function rendererFor(plan: ElementPlan, templateName: string, name: string): str
   }
   parts.push(current + plan.close);
 
+  // Markup with a link tells the page render to mark it (PRD-133).
+  const linkFlag = parts.some((part) => /<a[ \n]/.test(part)) ? "1" : "";
   const params = plan.holes.map((_, i) => `v${i}`);
   const terms: string[] = [];
   for (let i = 0; i < parts.length; i++) {
@@ -325,7 +326,7 @@ function rendererFor(plan: ElementPlan, templateName: string, name: string): str
   }
   const args = params.join(",");
   return (
-    `function ${name}(${args}){if(__fastSsrOn()){${body}}` +
+    `function ${name}(${args}){if(__fastSsrOn(${linkFlag})){${body}}` +
     `return ${ELEMENT_HELPER}(${templateName},${args});}`
   );
 }

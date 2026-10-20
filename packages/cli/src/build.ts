@@ -15,7 +15,7 @@ import path from "node:path";
 
 import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
 import { LOADER_STATE_KEY } from "../../core/src/router/loader";
-import type { RouteConfig } from "../../core/src/router/routes";
+import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
 import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
@@ -168,8 +168,8 @@ function injectStylesheets(html: string, entry: AssetManifestEntry | undefined):
 // Static pre-rendering
 // ---------------------------------------------------------------------------
 
-// oxlint-disable-next-line typescript/no-explicit-any -- layouts take children, pages take params
-type PrerenderComponent = (props: any) => Node;
+// Layouts take children, pages take params; either may return a string, nothing or an array.
+type PrerenderComponent = RouteComponent;
 
 export interface PrerenderOptions {
   outputDir: string;

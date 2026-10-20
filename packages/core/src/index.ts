@@ -105,11 +105,13 @@ export {
   type HttpMethod,
   matchRoute,
   type RenderMode,
+  type RouteComponent,
   type RouteConfig,
   type RouteHandler,
   type RouteHandlerContext,
   registerRoutes,
 } from "./router/routes";
+export type { PageResult } from "./dom/page-result";
 export {
   type LayoutProps,
   LOADER_STATE_KEY,
@@ -119,6 +121,13 @@ export {
 } from "./router/loader";
 export type { InternalUrlState, UrlStore } from "./router/url";
 export { _reinitUrlStore, createUrlStore, navigate, setActivePattern, url } from "./router/url";
+export type {
+  SearchParam,
+  SearchParamArrayOptions,
+  SearchParamOptions,
+  SearchParamWriteOptions,
+} from "./router/search-param";
+export { searchParam } from "./router/search-param";
 export { Fast } from "./server/context";
 export { getRequestType, type RequestType } from "./server/request-type";
 export { hydrate } from "./ssr/hydrate";

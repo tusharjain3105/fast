@@ -50,11 +50,25 @@ export const title = "Join · Riffline";    // page metadata
 
 A file exporting both a default and a method handler serves both, and the request decides which. See [export-based routing](export-based-routing.mdx).
 
+A page or a layout returns what any JSX child may be: an element, a string, a number, `null`,
+`undefined`, a boolean (which renders nothing), or an array of these. The server render, hydration,
+client navigation, a server navigation partial and a static build all render it the same way.
+
+```tsx
+export default function Status() {
+  return "All systems normal";            // text, escaped
+}
+
+export default function Layout({ children }: LayoutProps) {
+  return [<nav>...</nav>, children];      // no wrapper element
+}
+```
+
 Programmatic surface, from `@fast/core`:
 
 ```ts
 matchRoute, registerRoutes, generateRouteConfig
-type RouteConfig, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
+type RouteConfig, RouteComponent, PageResult, RouteHandler, RouteHandlerContext, HttpMethod, RenderMode
 ```
 
 `scanRouteHandlers` is on `@fast/core/elysia`, beside the adapter that registers its handlers.

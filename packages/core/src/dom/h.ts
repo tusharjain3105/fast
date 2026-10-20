@@ -1,6 +1,16 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { compute } from "../reactivity/compute";
 import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
+import {
+  _ensureActiveLinkUpdater,
+  _hasLink,
+  _hintOldDataActive,
+  _markLink,
+  _serverActiveClass,
+  _setActiveClass,
+  _setAuthoredAriaCurrent,
+  _ssrLinkEmitted,
+} from "./active-link";
 import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
 import { escapeAttr, escapeHtml } from "./escape";
 import {
@@ -29,7 +39,7 @@ import {
 // SPA link interceptor hook — registered by layout-outlet.ts on module load.
 // h() calls this for same-origin <a> elements to wire up SPA navigation.
 // ---------------------------------------------------------------------------
-type SpaLinkHandler = (el: HTMLAnchorElement, href: string, dataActive?: string) => void;
+type SpaLinkHandler = (el: HTMLAnchorElement, href: string) => void;
 let _spaLinkHandler: SpaLinkHandler | null = null;
 
 export function _registerSpaLinkHandler(fn: SpaLinkHandler): void {
@@ -260,13 +270,13 @@ function ssrAttribute(key: string, value: unknown): string {
     reactive = true;
   }
 
-  // Event handlers and data-active are client-only.
+  // Event handlers are client-only.
   if (typeof value === "function" && key.startsWith("on")) {
     _ssrFlag = true;
     return "";
   }
   _ssrFlag = reactive;
-  if (key === "data-active") return "";
+  if ((val === null || val === undefined) && omitsNullish(key)) return "";
 
   if (key === "className") return ` class="${escapeAttr(String(val))}"`;
   if (key === "style") {
@@ -283,6 +293,11 @@ function ssrAttribute(key: string, value: unknown): string {
     if (typeof val === "string") return ` style="${escapeAttr(val)}"`;
   }
   return ` ${key}="${escapeAttr(String(val))}"`;
+}
+
+// data-* and aria-* with no value are left out, as a reactive one is removed on the client.
+function omitsNullish(key: string): boolean {
+  return key.startsWith("data-") || key.startsWith("aria-");
 }
 
 function ssrReactiveChild(child: ReactiveChild): string {
@@ -387,6 +402,8 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     return new SafeHtml(String(result)) as unknown as string;
   }
 
+  if (tag === "a") _ssrLinkEmitted();
+
   // Build attribute string.
   let attrStr = "";
   let needsMarker = false;
@@ -417,6 +434,11 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         if (keyVal !== null && keyVal !== undefined) {
           attrStr += ` data-fast-key="${escapeAttr(String(keyVal))}"`;
         }
+        continue;
+      }
+      if (key === "activeClass" && tag === "a") {
+        // Never an attribute; the marker tells hydration which link owns the class.
+        needsMarker = true;
         continue;
       }
       attrStr += ssrAttribute(key, value);
@@ -463,6 +485,8 @@ export interface SSRTemplate {
   names: string[];
   kids: string[];
   close: string;
+  /** Set on first render: whether the static markup holds an `<a`. */
+  links?: boolean;
 }
 
 /**
@@ -473,6 +497,8 @@ export interface SSRTemplate {
  */
 export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
   const { open, names, kids } = template;
+  template.links ??= _hasLink(open.join("") + kids.join(""));
+  if (template.links) _ssrLinkEmitted();
   const attrCount = names.length;
   let attrStr = open[0] as string;
   let needsMarker = false;
@@ -504,6 +530,8 @@ export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
 /** A dynamic attribute value, for an attribute name ssrAttribute treats as plain. */
 export function _ssrAttrText(value: unknown): string | null {
   if (typeof value === "string") return escapeAttr(value);
+  // Nullish may leave the attribute out, which only ssrAttribute can do.
+  if (value === null || value === undefined) return null;
   // A number's text has no & and no quote.
   if (typeof value === "number") return `${value}`;
   if (typeof value === "object" ? value !== null : typeof value === "function") return null;
@@ -608,6 +636,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   if (typeof tag === "string" && props !== null && "class" in props && "className" in props) {
     props = mergeClassProps(props);
   }
+  if (tag === "a" && props !== null) {
+    _hintOldDataActive(props);
+    if (_ssrStringMode && "activeClass" in props) props = _serverActiveClass(props);
+  }
 
   // In SSR string mode, delegate to the string builder instead of DOM APIs.
   if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
@@ -636,6 +668,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
+        if (key === "activeClass" && tag === "a") {
+          binders.push((el) => _setActiveClass(el, value));
+          continue;
+        }
         const binding = boundProp(tag, key, value);
         if (binding !== null) {
           binders.push((el) => bindControl(el, binding.attribute, binding.box, props));
@@ -705,7 +741,6 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
   // Track <a>-specific props for SPA link interception and prefetch.
   let _anchorHref: string | null = null;
-  let _anchorDataActive: string | undefined;
   let _anchorPrefetch = false;
   // Bound after children exist: a <select> cannot select options it has not got yet.
   const pendingBindings: BoundProp[] = [];
@@ -723,6 +758,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         continue;
       }
 
+      if (tag === "a" && key === "activeClass") {
+        if (!isSSR) _setActiveClass(el, value);
+        continue;
+      }
       const binding = boundProp(tag as string, key, value);
       if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
         const eventType = normalizeEventName(key);
@@ -821,8 +860,17 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
             el.setAttribute(key, String(v));
           }
         }
+        // A new class list or href may change what the link's active marks should be.
+        const isLinkProp = tag === "a" && !isSSR && (key === "className" || key === "href");
         applyReactiveProp(reactiveVal.value);
-        reactiveVal.subscribe(applyReactiveProp);
+        reactiveVal.subscribe(
+          isLinkProp
+            ? (v: unknown) => {
+                applyReactiveProp(v);
+                _markLink(el as unknown as HTMLAnchorElement);
+              }
+            : applyReactiveProp,
+        );
       } else if (key === "className") {
         setClassName(el, isSvg, String(value));
       } else if (key === "style" && typeof value === "object" && value !== null) {
@@ -830,9 +878,6 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (key === "style" && typeof value === "string") {
         // String style — replace the full style attribute in one call.
         el.setAttribute("style", value);
-      } else if (tag === "a" && key === "data-active") {
-        // Handled by the SPA link handler below — do not set as DOM attribute.
-        if (typeof value === "string") _anchorDataActive = value;
       } else if (tag === "a" && key === "prefetch") {
         // Framework-level attribute — triggers chunk prefetch on hover/focus.
         // Do not write to the DOM; it has no meaning as an HTML attribute.
@@ -845,6 +890,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       ) {
         // These must be set as DOM properties (not attributes) for correct behaviour.
         (el as HTMLElement & Record<string, unknown>)[key] = value;
+      } else if ((value === null || value === undefined) && omitsNullish(key)) {
+        continue;
       } else {
         el.setAttribute(key, String(value));
         // Track href for <a> SPA interception.
@@ -854,9 +901,15 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       }
     }
 
+    if (tag === "a" && !isSSR) {
+      if ("aria-current" in props) _setAuthoredAriaCurrent(el);
+      _ensureActiveLinkUpdater();
+      _markLink(el as unknown as HTMLAnchorElement);
+    }
+
     // Wire up SPA navigation for same-origin <a> elements.
     if (tag === "a" && !isSSR && _spaLinkHandler !== null && _anchorHref?.startsWith("/")) {
-      _spaLinkHandler(el as HTMLAnchorElement, _anchorHref, _anchorDataActive);
+      _spaLinkHandler(el as HTMLAnchorElement, _anchorHref);
     }
 
     // Wire up chunk prefetching for <a prefetch> elements.

@@ -1,0 +1,157 @@
+# Search params
+
+`searchParam()`: one query-string key as typed, writable state.
+
+## API
+
+```ts
+import { searchParam } from "@fast/core";
+
+function searchParam(name: string, options?: SearchParamWriteOptions): SearchParam<string | null>;
+function searchParam<T>(name: string, options: { default: T; parse?; serialize? } & SearchParamWriteOptions): SearchParam<T>;
+function searchParam<T>(name: string, options: { parse: (raw: string) => T; serialize? } & SearchParamWriteOptions): SearchParam<T | null>;
+
+searchParam.array<T = string>(name: string, options?: {
+  default?: readonly T[];
+  parse?: (raw: string) => T;
+  serialize?: (value: T) => string;
+} & SearchParamWriteOptions): SearchParam<readonly T[]>;
+
+interface SearchParamWriteOptions {
+  history?: "replace" | "push";   // default "replace"
+  reload?: boolean;               // default false: re-run the route's loader on write
+  debounce?: number;              // ms, default 300: bind: typing only; 0 is off
+}
+
+// The same shape as a state()
+interface SearchParam<T> {
+  value: T;                       // read tracks, write updates the URL
+  peek(): T;
+  subscribe(cb: (value: T) => void): () => void;
+}
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `default` | none (`null`) | The value when the key is absent or does not parse. A value equal to it, compared by `serialize`, is removed from the URL. Its type is the param's type. |
+| `parse` | inferred | Query text to value. Inferred for a string, number or boolean `default`; any other type needs it. A value that throws or parses to `NaN` reads as the default. Writing `NaN` removes the key, so it reads as the default too. |
+| `serialize` | `String(value)` | Value to query text. |
+| `history` | `"replace"` | `"push"` adds a history entry per write, so Back undoes it. |
+| `reload` | `false` | Re-runs the current route's loader with the new query. |
+| `debounce` | `300` | How long `bind:` on a text or number input waits for typing to stop. Blur and Enter write at once. Direct `.value =` writes, selects and checkboxes are never delayed. |
+
+`searchParam.array` reads every value of a repeated key (`?tag=a&tag=b`) and writes one key per item. An empty array removes the key when the default is empty too; when the default is not, `[]` is written as the key with an empty value (`?tag=`), which reads back as `[]`, since an absent key would read as the default. `NaN` items are dropped. A value of an array param is read-only: write a new array.
+
+## Why
+
+The query string is where list state belongs: the search term, the page, the filter, the sort. It survives a reload, it can be bookmarked and shared, and Back walks through it. `url.query` already reads it reactively, on the server per request too. Writing it meant building a URL by hand and calling `navigate()`, which runs a full navigation and re-runs the loader for every keystroke, and every value came back a string.
+
+`searchParam()` keeps the URL as the only store. A write updates the address bar and every reader of `url.query` and of any `searchParam()` for the same key, and nothing else: no navigation, no loader call, no `url.pending`, no scroll reset, and the page keeps its instance and its local state. The router tells the two apart by remembering the URL a loader page was rendered for, and a `searchParam()` write moves the URL without moving that.
+
+Writes in one tick, or in a `batch()`, become one history update, so setting `page` back to 1 while changing the filter is one Back step rather than two. Replace is the default because most of these writes are typing and toggling, and a history entry per keystroke makes Back useless. Pagination is the case for `history: "push"`.
+
+The loader does not re-run by default because a filter the page applies to data it already has does not need the server. When the server should answer for the new query, `reload: true` asks for it.
+
+On the server a `searchParam()` reads the request's URL, so the first HTML is already filtered and paged, and hydration matches it. A write there is ignored with the same `fast dev` warning a `state()` write gets ([server and shared state](../reactivity/server-and-shared-state.mdx)): the server answers one URL and never changes it.
+
+## How to use
+
+```tsx
+import { searchParam } from "@fast/core";
+
+export default function Products() {
+  const q = searchParam("q", { default: "" });
+  const page = searchParam("page", { default: 1, history: "push" });
+
+  return (
+    <section>
+      <input bind:value={q} placeholder="Search" />
+      <p>Page {page}</p>
+      <button onClick={() => (page.value += 1)}>Next</button>
+    </section>
+  );
+}
+```
+
+- Give a search box `default: ""`. Without it the param is `string | null`, and clearing the box writes `?q=` rather than removing the key.
+- A `searchParam()` can be made in a component or at module level; two made for the same key read and write the same value.
+- Unrelated query keys and the hash are kept, and the written key keeps its position.
+- `navigate()` and `url.query` are unchanged. Use `navigate()` to go to another page.
+- A `bind:` write still waiting for its debounce is written at once on blur or Enter, and dropped if its element unmounts or any navigation (a link, `navigate()`, Back or Forward) starts first, so typing never lands on the next page's URL.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Read a key | `searchParam("q").value`, typed by `default`/`parse` | `useSearchParams().get("q")`, a string | `Astro.url.searchParams`, server only | `Route.useSearch()`, typed by `validateSearch` |
+| Write a key | `q.value = "x"` | Build a URL, `router.replace(url)` | Build a URL, `location` | `navigate({ search: (prev) => ({ ...prev, q }) })` |
+| Loader on write | Not run unless `reload: true` | Server components re-render | Full page load | Runs `loaderDeps` that read it |
+| Defaults left out of the URL | Yes | By hand | By hand | With a search middleware |
+| Debounced input | `bind:` waits 300 ms | By hand | By hand | By hand |
+| On the server | The request's query | `searchParams` page prop | `Astro.url` | The request's search, validated |
+
+TanStack Start goes further on types: a route declares its whole search schema once, and every link and `navigate()` to that route is checked against it. A Fast `searchParam()` is typed where it is made, not where a link points at it, so a typo in an `href`'s query is not caught.
+
+## Examples
+
+A search box, debounced, that filters a list already on the page:
+
+```tsx
+const q = searchParam("q", { default: "" });
+const shown = compute(() => items.filter((item) => item.name.includes(q.value)));
+
+<input type="search" bind:value={q} />
+<For each={shown}>{(item) => <li>{item.name}</li>}</For>
+```
+
+Pagination with Back, reset when the filter changes, as one history step:
+
+```tsx
+const page = searchParam("page", { default: 1, history: "push" });
+const status = searchParam("status", { default: "open" });
+
+function show(next: string) {
+  batch(() => {
+    status.value = next;
+    page.value = 1;
+  });
+}
+```
+
+A filter the server answers for, on a page with a loader:
+
+```tsx
+export async function loader({ query }: LoaderArgs<"/orders">) {
+  return { orders: await listOrders({ status: query.status ?? "open" }) };
+}
+
+export default function Orders({ data }: PageProps<typeof loader>) {
+  const status = searchParam("status", { default: "open", reload: true });
+  return (
+    <select bind:value={status}>
+      <option value="open">Open</option>
+      <option value="closed">Closed</option>
+    </select>
+  );
+}
+```
+
+Tags as a repeated key, and an enum:
+
+```tsx
+const tags = searchParam.array("tag");                       // readonly string[]
+const sort = searchParam<"new" | "top">("sort", { default: "new" });
+
+<select multiple bind:value={tags}>…</select>
+<button onClick={() => (tags.value = tags.value.filter((t) => t !== "old"))}>Drop old</button>
+```
+
+A date:
+
+```tsx
+const day = searchParam("day", {
+  default: new Date(),
+  parse: (raw) => new Date(`${raw}T00:00:00Z`),
+  serialize: (d) => d.toISOString().slice(0, 10),
+});
+```
