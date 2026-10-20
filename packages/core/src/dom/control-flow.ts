@@ -712,10 +712,14 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
 // Task 3 — <Switch> and <Match when={}>
 // ---------------------------------------------------------------------------
 
-// A Match descriptor: its condition plus a thunk that builds its children as
-// real DOM (or SafeHtml in SSR string mode) each time the case becomes active.
+// A Match descriptor: its condition (or `is` value) plus a thunk that builds its
+// children as real DOM (or SafeHtml in SSR string mode) each time the case
+// becomes active.
 interface MatchDescriptor {
-  when: Reactive<unknown> | boolean;
+  when?: Reactive<unknown> | boolean;
+  // Present only for the value form: `<Match is>`.
+  hasIs: boolean;
+  is?: unknown;
   childrenThunk: () => Node;
   expr?: string;
 }
@@ -723,8 +727,11 @@ interface MatchDescriptor {
 // Match returns a comment node tagged in this registry so Switch can detect it.
 const _matchRegistry = new WeakMap<Comment, MatchDescriptor>();
 
-export interface MatchProps {
-  when: Reactive<unknown> | boolean;
+export interface MatchProps<T = unknown> {
+  when?: Reactive<unknown> | boolean;
+  // Value form: matches when the enclosing <Switch on> value is Object.is-equal to
+  // this value, or to any element when an array is given.
+  is?: T | readonly T[];
   // Eager Node for direct callers; thunk when emitted by the compiler so the
   // case can be (re)built lazily as real DOM after hydration.
   children?: Node | (() => Node);
@@ -732,43 +739,62 @@ export interface MatchProps {
   __expr?: string;
 }
 
-export function Match({ when: rawWhen, children, __expr }: MatchProps): Node {
+export function Match<T = unknown>(props: MatchProps<T>): Node {
+  const { when: rawWhen, is, children, __expr } = props;
   const when = flattenReactive(rawWhen);
   const childrenThunk = asThunk<Node>(
     children ??
       (_ssrStringMode ? (new SafeHtml("") as unknown as Node) : document.createDocumentFragment()),
   );
+  const descriptor: MatchDescriptor = {
+    when,
+    hasIs: "is" in props,
+    is,
+    childrenThunk,
+    expr: __expr,
+  };
 
   if (_ssrStringMode) {
     // In SSR string mode we use a Comment-shaped sentinel object so the WeakMap
     // key type is satisfied. SafeHtml is cast through Comment only for registry
     // bookkeeping — the actual HTML is produced by Switch, not this anchor.
     const anchor = new SafeHtml("") as unknown as Comment;
-    _matchRegistry.set(anchor, { when, childrenThunk, expr: __expr });
+    _matchRegistry.set(anchor, descriptor);
     return anchor as unknown as Node;
   }
   // Return a lightweight comment as a descriptor placeholder.
-  // Switch reads back the `when` condition and children thunk from the registry.
+  // Switch reads back the condition and children thunk from the registry.
   const anchor = document.createComment("match");
-  _matchRegistry.set(anchor, { when, childrenThunk, expr: __expr });
+  _matchRegistry.set(anchor, descriptor);
   return anchor;
 }
 
-export interface SwitchProps {
+export interface SwitchProps<T = unknown> {
   children?: Node | Node[];
+  // Value form: the subject every `<Match is>` is compared against. A signal, or
+  // an expression the compiler wraps like `when`.
+  on?: Reactive<T> | T;
   // Compiler-recorded in `fast dev` for the hydration mismatch warning.
   __loc?: string;
 }
 
-// Resolve the first truthy Match descriptor, or null.
-function firstTruthyMatch(matches: MatchDescriptor[]): MatchDescriptor | null {
+function matchesValue(match: MatchDescriptor, on: unknown): boolean {
+  if (!match.hasIs) return Boolean(readValue(match.when));
+  const { is } = match;
+  return Array.isArray(is) ? is.some((value) => Object.is(on, value)) : Object.is(on, is);
+}
+
+// Resolve the first matching descriptor, or null.
+function firstMatch(matches: MatchDescriptor[], on: unknown): MatchDescriptor | null {
   for (const m of matches) {
-    if (readValue(m.when)) return m;
+    if (matchesValue(m, on)) return m;
   }
   return null;
 }
 
-export function Switch({ children, __loc }: SwitchProps): Node {
+export function Switch<T = unknown>(props: SwitchProps<T>): Node {
+  const { children, __loc } = props;
+  const on = flattenReactive(props.on);
   if (_ssrStringMode) {
     // Cast through Comment so the WeakMap key type is satisfied — the same
     // sentinel trick used in Match's SSR path above.
@@ -788,7 +814,7 @@ export function Switch({ children, __loc }: SwitchProps): Node {
       });
 
     const id = _nextControlFlowId();
-    const matched = firstTruthyMatch(matches);
+    const matched = firstMatch(matches, readValue(on));
     const html = matched ? serializeChild(matched.childrenThunk()) : "";
     return wrapBranchMarkers(
       "switch",
@@ -841,7 +867,7 @@ export function Switch({ children, __loc }: SwitchProps): Node {
 
   function evaluate(): void {
     if (!start.parentNode) return;
-    const matched = firstTruthyMatch(matches);
+    const matched = firstMatch(matches, readValue(on));
     if (matched === activeMatch) return;
 
     clearBetween(start, end);
@@ -851,7 +877,7 @@ export function Switch({ children, __loc }: SwitchProps): Node {
     activeMatch = matched;
   }
 
-  const hydrateMatch = isHydrating ? firstTruthyMatch(matches) : null;
+  const hydrateMatch = isHydrating ? firstMatch(matches, readValue(on)) : null;
   const describeCase = (branch: string): string => {
     if (branch === "-1") return "no case";
     const expr = matches[Number(branch)]?.expr;
@@ -878,8 +904,9 @@ export function Switch({ children, __loc }: SwitchProps): Node {
     evaluate();
   }
 
-  // Subscribe to all reactive Match conditions.
+  // Subscribe to the `on` value and all reactive Match conditions.
   if (!isSSR) {
+    if (isReactive(on)) on.subscribe(() => evaluate());
     for (const m of matches) {
       if (isReactive(m.when)) {
         m.when.subscribe(() => evaluate());

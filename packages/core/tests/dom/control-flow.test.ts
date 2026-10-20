@@ -500,3 +500,121 @@ describe("conditional: reactive anchor pattern", () => {
     expect(anchorAfter).toBe(anchorNode);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-136 Task 1: Switch on and Match is
+// ---------------------------------------------------------------------------
+describe("Switch on / Match is: value cases", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  function kase(is: unknown, text: string): Node {
+    return Match({ is, children: () => h("p", null, text) as Node } as never);
+  }
+
+  it("renders the first case whose is value equals on", () => {
+    const status = state("error");
+    const container = mount(
+      Switch({
+        on: status,
+        children: [kase("loading", "L"), kase("error", "E"), kase("error", "second")],
+      } as never),
+    );
+    expect(container.textContent).toBe("E");
+  });
+
+  it("renders nothing when no case matches", () => {
+    const container = mount(Switch({ on: state("x"), children: [kase("a", "A")] } as never));
+    expect(container.textContent).toBe("");
+  });
+
+  it("re-renders the case when on changes", () => {
+    const status = state("loading");
+    const container = mount(
+      Switch({ on: status, children: [kase("loading", "L"), kase("ready", "R")] } as never),
+    );
+    expect(container.textContent).toBe("L");
+    status.value = "ready";
+    expect(container.textContent).toBe("R");
+    expect(container.querySelectorAll("p").length).toBe(1);
+  });
+
+  it("keeps the rendered branch when on changes within the same case", () => {
+    const status = state("a");
+    const container = mount(
+      Switch({ on: status, children: [kase(["a", "b"], "AB"), kase("c", "C")] } as never),
+    );
+    const before = container.querySelector("p");
+    status.value = "b";
+    expect(container.querySelector("p")).toBe(before);
+  });
+
+  it("accepts a plain on value", () => {
+    const container = mount(Switch({ on: 2, children: [kase(1, "one"), kase(2, "two")] } as never));
+    expect(container.textContent).toBe("two");
+  });
+
+  it("an array is value-equal on any element", () => {
+    const status = state("timeout");
+    const container = mount(
+      Switch({
+        on: status,
+        children: [kase("loading", "L"), kase(["error", "timeout"], "Oops")],
+      } as never),
+    );
+    expect(container.textContent).toBe("Oops");
+    status.value = "error";
+    expect(container.textContent).toBe("Oops");
+    status.value = "loading";
+    expect(container.textContent).toBe("L");
+  });
+
+  it("an empty array never matches", () => {
+    const container = mount(
+      Switch({
+        on: state(undefined),
+        children: [kase([], "never"), kase(undefined, "u")],
+      } as never),
+    );
+    expect(container.textContent).toBe("u");
+  });
+
+  it("compares with Object.is: NaN matches NaN, 0 does not match -0", () => {
+    const nan = mount(Switch({ on: NaN, children: [kase(NaN, "nan")] } as never));
+    expect(nan.textContent).toBe("nan");
+    const zero = mount(Switch({ on: 0, children: [kase(-0, "neg"), kase(0, "pos")] } as never));
+    expect(zero.textContent).toBe("pos");
+  });
+
+  it("does not coerce: 1 does not match '1'", () => {
+    const container = mount(Switch({ on: 1, children: [kase("1", "str")] } as never));
+    expect(container.textContent).toBe("");
+  });
+
+  it("an array on value matches by identity, not by element", () => {
+    const arr = [1];
+    const container = mount(
+      Switch({ on: arr, children: [kase([[1]], "copy"), kase([arr], "same")] } as never),
+    );
+    expect(container.textContent).toBe("same");
+  });
+});
+
+describe("Switch on / Match is: SSR", () => {
+  it("renders the matching case between the switch markers", async () => {
+    const { renderToString } = await import("../../src/ssr/render");
+    function Page(): Node {
+      return Switch({
+        on: "b",
+        children: [
+          Match({ is: "a", children: () => h("p", null, "A") as Node } as never),
+          Match({ is: ["b", "c"], children: () => h("p", null, "B") as Node } as never),
+        ],
+      } as never);
+    }
+    const html = await renderToString(Page);
+    expect(html).toContain("<p>B</p>");
+    expect(html).not.toContain("<p>A</p>");
+    expect(html).toMatch(/<!--switch:cf\d+-->.*<!--\/switch:cf\d+:1:/);
+  });
+});
