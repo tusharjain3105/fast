@@ -47,3 +47,27 @@ describe("transform(): <Switch on> and <Match is>", () => {
     expect(code).toContain('when={compute(() => status.value === "a")}');
   });
 });
+
+describe("transform(): <Match> locations for the dev-time errors", () => {
+  const source = `import { Switch, Match } from "@fast/core";
+export default function Page({ mode }) {
+  return (
+    <Switch on={mode.value}>
+      <Match is="a">x</Match>
+      <Match default>y</Match>
+    </Switch>
+  );
+}
+`;
+
+  it("records the line of each Match relative to sourceRoot", () => {
+    const { code } = transform("/app/routes/page.tsx", source, { sourceRoot: "/app" });
+    expect(code).toContain('<Match __loc={"routes/page.tsx:5:7"} is="a">');
+    expect(code).toContain('<Match __loc={"routes/page.tsx:6:7"} default>');
+  });
+
+  it("records nothing without sourceRoot", () => {
+    const { code } = transform("/app/routes/page.tsx", source);
+    expect(code).not.toContain("__loc");
+  });
+});

@@ -618,3 +618,168 @@ describe("Switch on / Match is: SSR", () => {
     expect(html).toMatch(/<!--switch:cf\d+-->.*<!--\/switch:cf\d+:1:/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-136 Task 2: Match default and the dev-time errors
+// ---------------------------------------------------------------------------
+describe("Match default: the catch-all case", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  function kase(props: Record<string, unknown>, text: string): Node {
+    return Match({ ...props, children: () => h("p", null, text) as Node } as never);
+  }
+
+  it("renders when no other case matches", () => {
+    const container = mount(
+      Switch({
+        on: "z",
+        children: [kase({ is: "a" }, "A"), kase({ default: true }, "fallback")],
+      } as never),
+    );
+    expect(container.textContent).toBe("fallback");
+  });
+
+  it("is evaluated last wherever it is written", () => {
+    const status = state("b");
+    const container = mount(
+      Switch({
+        on: status,
+        children: [
+          kase({ default: true }, "fallback"),
+          kase({ is: "a" }, "A"),
+          kase({ is: "b" }, "B"),
+        ],
+      } as never),
+    );
+    expect(container.textContent).toBe("B");
+    status.value = "q";
+    expect(container.textContent).toBe("fallback");
+    status.value = "a";
+    expect(container.textContent).toBe("A");
+  });
+
+  it("works in the when form", () => {
+    const open = state(false);
+    const container = mount(
+      Switch({
+        children: [kase({ default: true }, "closed"), kase({ when: open }, "open")],
+      } as never),
+    );
+    expect(container.textContent).toBe("closed");
+    open.value = true;
+    expect(container.textContent).toBe("open");
+  });
+
+  it("renders nothing when it is the only case and the Switch has no value", () => {
+    const container = mount(Switch({ children: [kase({ default: true }, "only")] } as never));
+    expect(container.textContent).toBe("only");
+  });
+
+  it("two defaults throw in dev, naming the file and line", () => {
+    expect(() =>
+      Switch({
+        on: 1,
+        __loc: "routes/a.tsx:4:3",
+        children: [kase({ default: true }, "x"), kase({ default: true }, "y")],
+      } as never),
+    ).toThrow(/routes\/a\.tsx:4:3.*default/s);
+  });
+});
+
+describe("Switch on / Match is: mixing forms", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  const child = (): Node => h("p", null, "x") as Node;
+
+  it("a Match with when inside a Switch with on throws, naming the Match line", () => {
+    expect(() =>
+      Switch({
+        on: 1,
+        __loc: "routes/a.tsx:4:3",
+        children: [
+          Match({ is: 1, children: child } as never),
+          Match({ when: true, __loc: "routes/a.tsx:6:5", children: child } as never),
+        ],
+      } as never),
+    ).toThrow(/routes\/a\.tsx:6:5/);
+  });
+
+  it("a Match with is inside a Switch without on throws", () => {
+    expect(() =>
+      Switch({
+        __loc: "routes/a.tsx:4:3",
+        children: [Match({ is: 1, __loc: "routes/a.tsx:5:5", children: child } as never)],
+      } as never),
+    ).toThrow(/routes\/a\.tsx:5:5/);
+  });
+
+  it("a Match with both is and when throws", () => {
+    expect(() =>
+      Match({ is: 1, when: true, __loc: "routes/a.tsx:7:5", children: child } as never),
+    ).toThrow(/routes\/a\.tsx:7:5/);
+  });
+
+  it("falls back to the Switch id when the compiler gave no location", () => {
+    expect(() =>
+      Switch({ on: 1, children: [Match({ when: true, children: child } as never)] } as never),
+    ).toThrow(/<Switch cf\d+>/);
+  });
+
+  it("an error names the offending props", () => {
+    expect(() =>
+      Switch({ on: 1, children: [Match({ when: true, children: child } as never)] } as never),
+    ).toThrow(/on.*when/s);
+  });
+
+  describe("in production", () => {
+    let previous: string | undefined;
+    beforeEach(() => {
+      previous = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
+    });
+    afterEach(() => {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    });
+
+    it("takes the form of the Switch and skips cases of the other form", () => {
+      const container = mount(
+        Switch({
+          on: 1,
+          children: [
+            Match({ when: true, children: () => h("p", null, "when") as Node } as never),
+            Match({ is: 1, children: () => h("p", null, "is") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("is");
+    });
+
+    it("uses the first default when there are two", () => {
+      const container = mount(
+        Switch({
+          on: 1,
+          children: [
+            Match({ default: true, children: () => h("p", null, "first") as Node } as never),
+            Match({ default: true, children: () => h("p", null, "second") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("first");
+    });
+
+    it("a Match with both is and when uses is", () => {
+      const container = mount(
+        Switch({
+          on: 1,
+          children: [
+            Match({ is: 1, when: false, children: () => h("p", null, "is") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("is");
+    });
+  });
+});

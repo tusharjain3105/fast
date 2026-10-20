@@ -720,8 +720,10 @@ interface MatchDescriptor {
   // Present only for the value form: `<Match is>`.
   hasIs: boolean;
   is?: unknown;
+  isDefault: boolean;
   childrenThunk: () => Node;
   expr?: string;
+  loc?: string;
 }
 
 // Match returns a comment node tagged in this registry so Switch can detect it.
@@ -732,15 +734,24 @@ export interface MatchProps<T = unknown> {
   // Value form: matches when the enclosing <Switch on> value is Object.is-equal to
   // this value, or to any element when an array is given.
   is?: T | readonly T[];
+  // The catch-all: renders when no other case matches, wherever it is written.
+  default?: boolean;
   // Eager Node for direct callers; thunk when emitted by the compiler so the
   // case can be (re)built lazily as real DOM after hydration.
   children?: Node | (() => Node);
   // Compiler-recorded in `fast dev` for the hydration mismatch warning.
   __expr?: string;
+  __loc?: string;
 }
 
 export function Match<T = unknown>(props: MatchProps<T>): Node {
-  const { when: rawWhen, is, children, __expr } = props;
+  const { when: rawWhen, is, children, __expr, __loc } = props;
+  const hasIs = "is" in props;
+  if (hasIs && props.when !== undefined && _isDev()) {
+    throw new Error(
+      `[fast] <Match> at ${__loc ?? "an unknown location"} has both is and when; use is with <Switch on>, or when alone.`,
+    );
+  }
   const when = flattenReactive(rawWhen);
   const childrenThunk = asThunk<Node>(
     children ??
@@ -748,10 +759,12 @@ export function Match<T = unknown>(props: MatchProps<T>): Node {
   );
   const descriptor: MatchDescriptor = {
     when,
-    hasIs: "is" in props,
+    hasIs,
     is,
+    isDefault: props.default === true,
     childrenThunk,
     expr: __expr,
+    loc: __loc,
   };
 
   if (_ssrStringMode) {
@@ -784,17 +797,60 @@ function matchesValue(match: MatchDescriptor, on: unknown): boolean {
   return Array.isArray(is) ? is.some((value) => Object.is(on, value)) : Object.is(on, is);
 }
 
-// Resolve the first matching descriptor, or null.
+// The first matching case, else the default, else null. The default is looked up
+// last so it can be written anywhere among the cases.
 function firstMatch(matches: MatchDescriptor[], on: unknown): MatchDescriptor | null {
   for (const m of matches) {
-    if (matchesValue(m, on)) return m;
+    if (!m.isDefault && matchesValue(m, on)) return m;
   }
-  return null;
+  return matches.find((m) => m.isDefault) ?? null;
+}
+
+// Enforces one form per Switch (value: `on` + `is`, or `when`) and one default.
+// Dev throws naming the offender; production takes the first form seen (the
+// Switch's own `on` comes before its cases) and the first default.
+function checkCases(
+  matches: MatchDescriptor[],
+  hasOn: boolean,
+  site: { id: string; loc?: string },
+): MatchDescriptor[] {
+  const dev = _isDev();
+  const switchAt = site.loc ?? `<Switch ${site.id}>`;
+  const firstForm = matches.find((m) => !m.isDefault);
+  const valueForm = hasOn || (!dev && (firstForm?.hasIs ?? false));
+  const kept: MatchDescriptor[] = [];
+  let seenDefault = false;
+  for (const m of matches) {
+    const at = m.loc ?? switchAt;
+    if (m.isDefault) {
+      if (seenDefault && dev) {
+        throw new Error(
+          `[fast] <Switch> at ${switchAt} has two <Match default> cases (second at ${at}); only one is allowed.`,
+        );
+      }
+      if (seenDefault) continue;
+      seenDefault = true;
+      kept.push(m);
+      continue;
+    }
+    if (m.hasIs !== valueForm) {
+      if (dev) {
+        const mismatch = hasOn
+          ? `<Match when> at ${at} inside <Switch on> (${switchAt}); use <Match is> with on`
+          : `<Match is> at ${at} inside a <Switch> without on (${switchAt}); add on to the Switch or use <Match when>`;
+        throw new Error(`[fast] cannot mix on/is with when: ${mismatch}.`);
+      }
+      continue;
+    }
+    kept.push(m);
+  }
+  return kept;
 }
 
 export function Switch<T = unknown>(props: SwitchProps<T>): Node {
   const { children, __loc } = props;
   const on = flattenReactive(props.on);
+  const hasOn = "on" in props;
   if (_ssrStringMode) {
     // Cast through Comment so the WeakMap key type is satisfied — the same
     // sentinel trick used in Match's SSR path above.
@@ -804,16 +860,19 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
         : [children as unknown as Comment]
       : [];
 
-    const matches = childArray
-      .filter((n): n is Comment => _matchRegistry.has(n))
-      .map((n) => {
-        // _matchRegistry.has(n) was just checked above, so the entry always exists.
-        const entry = _matchRegistry.get(n);
-        if (!entry) throw new Error("Invariant: missing Match registry entry");
-        return entry;
-      });
-
     const id = _nextControlFlowId();
+    const matches = checkCases(
+      childArray
+        .filter((n): n is Comment => _matchRegistry.has(n))
+        .map((n) => {
+          // _matchRegistry.has(n) was just checked above, so the entry always exists.
+          const entry = _matchRegistry.get(n);
+          if (!entry) throw new Error("Invariant: missing Match registry entry");
+          return entry;
+        }),
+      hasOn,
+      { id, loc: __loc },
+    );
     const matched = firstMatch(matches, readValue(on));
     const html = matched ? serializeChild(matched.childrenThunk()) : "";
     return wrapBranchMarkers(
@@ -848,10 +907,14 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
       : [children as Node]
     : [];
 
-  const matches = childArray
-    .filter((n): n is Comment => n instanceof Comment && _matchRegistry.has(n))
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- match guarantee
-    .map((n) => _matchRegistry.get(n)!);
+  const matches = checkCases(
+    childArray
+      .filter((n): n is Comment => n instanceof Comment && _matchRegistry.has(n))
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- match guarantee
+      .map((n) => _matchRegistry.get(n)!),
+    hasOn,
+    { id, loc: __loc },
+  );
 
   // Track the active descriptor (not the node) since each activation builds a
   // fresh subtree via its thunk.

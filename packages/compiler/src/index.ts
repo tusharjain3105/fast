@@ -1328,10 +1328,8 @@ export function transform(
   function recordSourceLocation(node: any, tag: string, root: string): void {
     const opening = node.openingElement;
     const attrs: string[] = [];
-    if (tag !== "Match") {
-      const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
-      attrs.push(`__loc={${JSON.stringify(at)}}`);
-    }
+    const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
+    attrs.push(`__loc={${JSON.stringify(at)}}`);
     // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
     const when = (opening.attributes ?? []).find((attr: any) => attr.name?.name === "when");
     const expr = when?.value?.type === "JSXExpressionContainer" ? when.value.expression : null;
