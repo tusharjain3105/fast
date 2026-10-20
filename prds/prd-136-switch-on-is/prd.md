@@ -76,4 +76,4 @@ the type checker. `when` form is untouched.
 
 | Comment | Decision | Where |
 |---|---|---|
-| Reviewer: `default` combined with `is`/`when` was silently ignored (2026-10-20) | Dev-time error, production ignores the extra prop. Proposed by PM, pending user review | Decisions, FR3 |
+| Reviewer: `default` combined with `is`/`when` was silently ignored (2026-10-20) | Dev-time error, production ignores the extra prop. Proposed by PM, approved by the user 2026-10-21 (kept as an error rather than silently ignored) | Decisions, FR3 |

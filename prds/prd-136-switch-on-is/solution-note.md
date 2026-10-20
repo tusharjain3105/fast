@@ -18,7 +18,7 @@
 
 | Decision | Choice |
 |---|---|
-| `default` with `is`/`when` | Dev-time error (PM, pending user review); production reads a plain default |
+| `default` with `is`/`when` | Dev-time error (PM proposed, user approved 2026-10-21); production reads a plain default |
 | Mixed forms in production | First form seen wins: the Switch's `on`, else the first non-default Match; the other form is skipped |
 | Error location on the server | Falls back to `<Switch cfN>`: `__loc` is only emitted in the dev browser build |
 | Array-valued `on` | Matches only by wrapping, `is={[arr]}` |
