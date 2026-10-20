@@ -345,6 +345,23 @@ describe("transform() - searchParam() sources", () => {
     expect(code).toContain("link.value.href");
   });
 
+  it("{link.href} on a param reads the value's href field, not the method", () => {
+    const code = compileWith(
+      `const link = searchParam("link", searchParam.json(linkSchema));`,
+      `<a href={link.href}>x</a>`,
+    );
+    expect(code).toContain("link.value.href");
+  });
+
+  it("{page.href(2)} stays a call on the param", () => {
+    const code = compileWith(
+      `const page = searchParam("page", { default: 1 });`,
+      `<a href={page.href(2)}>x</a>`,
+    );
+    expect(code).toContain("page.href(2)");
+    expect(code).not.toContain("page.value.href");
+  });
+
   it("searchParam.href([page, n]) passes each pair's param, reading the values", () => {
     const code = compileWith(
       `const page = searchParam("page", { default: 1 });\nconst q = searchParam("q", { default: "" });`,

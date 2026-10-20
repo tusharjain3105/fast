@@ -539,6 +539,32 @@ describe("searchParam(): bind:value", () => {
     replace.mockRestore();
   });
 
+  it("a hash link to the current hash leaves no target behind: a later Back still drops the call", async () => {
+    at("http://localhost/list#reviews");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { debounce: 20 });
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "typed");
+    const a = document.createElement("a");
+    a.setAttribute("href", "#reviews");
+    document.body.appendChild(a);
+    initRouter();
+    // The browser fires neither popstate nor hashchange for the hash already shown.
+    const swallow = (event: Event): void => event.preventDefault();
+    window.addEventListener("click", swallow);
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    window.removeEventListener("click", swallow);
+    a.remove();
+    // A Back that lands on that same URL is a Back, not the hash link.
+    window.history.replaceState(null, "", "http://localhost/list#reviews");
+    replace.mockClear();
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await Bun.sleep(50);
+    expect(replace).not.toHaveBeenCalled();
+    expect(q.value).toBe(null);
+    replace.mockRestore();
+  });
+
   it("a Back to a hash entry still drops the waiting call", async () => {
     at("http://localhost/list#top");
     window.history.pushState(null, "", "http://localhost/list#reviews");

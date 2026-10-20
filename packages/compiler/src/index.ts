@@ -733,6 +733,17 @@ function isRootedInStore(node: MemberExpression, storeIds: Set<string>): boolean
   return current.type === "Identifier" && storeIds.has((current as IdentifierReference).name);
 }
 
+// oxlint-disable-next-line typescript/no-explicit-any -- AST node from oxc-parser
+function isSearchParamHrefCallee(callee: any, searchParamIds: ReadonlySet<string>): boolean {
+  return (
+    callee?.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.property?.name === "href" &&
+    callee.object.type === "Identifier" &&
+    searchParamIds.has(callee.object.name)
+  );
+}
+
 // Append .value to every bare reactive identifier found in the expression tree,
 // skipping any that are already the object of a foo.value MemberExpression.
 function rewriteReactiveIdentifiers(
@@ -761,15 +772,6 @@ function rewriteReactiveIdentifiers(
       // foo.value — already correct, stop recursing into the object to avoid
       // producing foo.value.value.
       if (!m.computed && m.property?.type === "Identifier" && m.property.name === "value") {
-        return;
-      }
-      // q.href(value) is the searchParam()'s own link builder (PRD-135), not a member of its value.
-      if (
-        !m.computed &&
-        m.property?.name === "href" &&
-        m.object.type === "Identifier" &&
-        searchParamIds.has(m.object.name)
-      ) {
         return;
       }
       rewriteReactiveIdentifiers(m.object, ids, s, searchParamIds);
@@ -822,7 +824,11 @@ function rewriteReactiveIdentifiers(
       // Recurse into the callee to handle {name.toUpperCase()} →
       // name.value.toUpperCase(). The MemberExpression handler inserts .value
       // before the method name by appending to the object identifier.
-      rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds);
+      // q.href(value) calls the searchParam()'s own link builder (PRD-135); a bare
+      // q.href is a field of its value, so only the callee of a call is exempt.
+      if (!isSearchParamHrefCallee(call.callee, searchParamIds)) {
+        rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds);
+      }
       // searchParam.href([page, 2]): each pair starts with the param itself, not its value.
       const pairs = factoryName(call.callee) === "searchParam.href";
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing

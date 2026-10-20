@@ -486,7 +486,9 @@ function flushHistoryBeforeLeaving(): void {
  * waiting call moves to that entry and writes the typed query there.
  */
 export function _samePageHashLink(target: string): void {
-  hashLinkTarget = pendingHistory === null ? null : target;
+  // The hash already shown: the browser fires neither popstate nor hashchange to clear it.
+  const moves = pendingHistory !== null && target !== window.location.href;
+  hashLinkTarget = moves ? target : null;
 }
 
 // `onEntry`: a hashchange that finds history still on the entry the call is owed
