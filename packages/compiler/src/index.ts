@@ -275,6 +275,8 @@ interface ReactiveIdentifiers {
   storeIds: Set<string>;
   /** Identifiers from state(): the only signals bind: may write to */
   stateIds: Set<string>;
+  /** Identifiers from searchParam() / searchParam.array(): `x.href()` is the param's own method */
+  searchParamIds: Set<string>;
   /** Identifiers from form(): their members are writable field boxes */
   formIds: Set<string>;
   /** Identifiers from store() and <For> items: bind: wraps their members in a box */
@@ -323,6 +325,7 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const storeIds = new Set<string>();
   const stateIds = new Set<string>();
   const formIds = new Set<string>();
+  const searchParamIds = new Set<string>();
   const storeRootIds = new Set<string>();
   const importedIds = new Set<string>();
 
@@ -347,6 +350,9 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
         }
         // A searchParam() is a writable signal like a state() (PRD-132).
         if (WRITABLE_SIGNAL_FACTORIES.has(calleeName)) stateIds.add(varName);
+        if (calleeName === "searchParam" || calleeName === "searchParam.array") {
+          searchParamIds.add(varName);
+        }
         if (calleeName === "form") formIds.add(varName);
         if (calleeName === "store") storeRootIds.add(varName);
       }
@@ -377,7 +383,16 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
 
   visitor.visit(program);
   const allIds = new Set([...signalIds, ...storeIds]);
-  return { signalIds, storeIds, stateIds, formIds, storeRootIds, importedIds, allIds };
+  return {
+    signalIds,
+    storeIds,
+    stateIds,
+    formIds,
+    searchParamIds,
+    storeRootIds,
+    importedIds,
+    allIds,
+  };
 }
 
 // bind:<name> -> the elements it is valid on.
@@ -720,7 +735,12 @@ function isRootedInStore(node: MemberExpression, storeIds: Set<string>): boolean
 
 // Append .value to every bare reactive identifier found in the expression tree,
 // skipping any that are already the object of a foo.value MemberExpression.
-function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: MagicString): void {
+function rewriteReactiveIdentifiers(
+  node: Expression,
+  ids: Set<string>,
+  s: MagicString,
+  searchParamIds: ReadonlySet<string>,
+): void {
   if (!ids.size) return;
 
   switch (node.type) {
@@ -743,7 +763,16 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       if (!m.computed && m.property?.type === "Identifier" && m.property.name === "value") {
         return;
       }
-      rewriteReactiveIdentifiers(m.object, ids, s);
+      // q.href(value) is the searchParam()'s own link builder (PRD-135), not a member of its value.
+      if (
+        !m.computed &&
+        m.property?.name === "href" &&
+        m.object.type === "Identifier" &&
+        searchParamIds.has(m.object.name)
+      ) {
+        return;
+      }
+      rewriteReactiveIdentifiers(m.object, ids, s, searchParamIds);
       break;
     }
 
@@ -751,34 +780,36 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
     case "LogicalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const b = node as any;
-      rewriteReactiveIdentifiers(b.left, ids, s);
-      rewriteReactiveIdentifiers(b.right, ids, s);
+      rewriteReactiveIdentifiers(b.left, ids, s, searchParamIds);
+      rewriteReactiveIdentifiers(b.right, ids, s, searchParamIds);
       break;
     }
 
     case "UnaryExpression": {
       const u = node as UnaryExpression;
-      if (readsOperand(u)) rewriteReactiveIdentifiers(u.argument as Expression, ids, s);
+      if (readsOperand(u)) {
+        rewriteReactiveIdentifiers(u.argument as Expression, ids, s, searchParamIds);
+      }
       break;
     }
 
     case "ChainExpression":
     case "ParenthesizedExpression":
-      rewriteReactiveIdentifiers(wrappedExpression(node), ids, s);
+      rewriteReactiveIdentifiers(wrappedExpression(node), ids, s, searchParamIds);
       break;
 
     case "ConditionalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const c = node as any;
-      rewriteReactiveIdentifiers(c.test, ids, s);
-      rewriteReactiveIdentifiers(c.consequent, ids, s);
-      rewriteReactiveIdentifiers(c.alternate, ids, s);
+      rewriteReactiveIdentifiers(c.test, ids, s, searchParamIds);
+      rewriteReactiveIdentifiers(c.consequent, ids, s, searchParamIds);
+      rewriteReactiveIdentifiers(c.alternate, ids, s, searchParamIds);
       break;
     }
 
     case "TemplateLiteral": {
       for (const expr of (node as TemplateLiteral).expressions as Expression[]) {
-        rewriteReactiveIdentifiers(expr, ids, s);
+        rewriteReactiveIdentifiers(expr, ids, s, searchParamIds);
       }
       break;
     }
@@ -791,10 +822,19 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // Recurse into the callee to handle {name.toUpperCase()} →
       // name.value.toUpperCase(). The MemberExpression handler inserts .value
       // before the method name by appending to the object identifier.
-      rewriteReactiveIdentifiers(call.callee, ids, s);
+      rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds);
+      // searchParam.href([page, 2]): each pair starts with the param itself, not its value.
+      const pairs = factoryName(call.callee) === "searchParam.href";
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const arg of call.arguments as any[]) {
-        if (arg.type !== "SpreadElement") rewriteReactiveIdentifiers(arg, ids, s);
+        if (arg.type === "SpreadElement") continue;
+        if (pairs && arg.type === "ArrayExpression" && arg.elements[0]?.type === "Identifier") {
+          for (const el of arg.elements.slice(1)) {
+            if (el) rewriteReactiveIdentifiers(el, ids, s, searchParamIds);
+          }
+          continue;
+        }
+        rewriteReactiveIdentifiers(arg, ids, s, searchParamIds);
       }
       break;
     }
@@ -803,14 +843,14 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const prop of (node as any).properties) {
         if (prop.type === "SpreadElement") {
-          rewriteReactiveIdentifiers(prop.argument, ids, s);
+          rewriteReactiveIdentifiers(prop.argument, ids, s, searchParamIds);
         } else if (prop.type === "Property") {
           if (prop.shorthand && prop.value.type === "Identifier" && ids.has(prop.value.name)) {
             // Expand shorthand: { color } -> { color: color.value }
             s.prependLeft(prop.value.start, `${prop.value.name}: `);
           }
-          if (prop.computed) rewriteReactiveIdentifiers(prop.key, ids, s);
-          rewriteReactiveIdentifiers(prop.value, ids, s);
+          if (prop.computed) rewriteReactiveIdentifiers(prop.key, ids, s, searchParamIds);
+          rewriteReactiveIdentifiers(prop.value, ids, s, searchParamIds);
         }
       }
       break;
@@ -820,7 +860,12 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const el of (node as any).elements) {
         if (!el) continue;
-        rewriteReactiveIdentifiers(el.type === "SpreadElement" ? el.argument : el, ids, s);
+        rewriteReactiveIdentifiers(
+          el.type === "SpreadElement" ? el.argument : el,
+          ids,
+          s,
+          searchParamIds,
+        );
       }
       break;
     }
@@ -1455,7 +1500,12 @@ export function transform(
       // each occurrence that does not already have .value.
       // Store identifiers are NOT rewritten — they are reactive via proxy.
       if (hasBareReactive) {
-        rewriteReactiveIdentifiers(expr as Expression, reactiveIds, s);
+        rewriteReactiveIdentifiers(
+          expr as Expression,
+          reactiveIds,
+          s,
+          reactiveIdentifiers.searchParamIds,
+        );
       }
       unwrapImportedTests(importedTests);
 

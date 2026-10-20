@@ -12,7 +12,7 @@ import { compute } from "../reactivity/compute";
 import { markSignal, noteReactiveRead, withTracking } from "../reactivity/context";
 import { isSSR } from "../reactivity/env";
 import { ignoredServerWrite } from "../reactivity/server-writes";
-import type { State } from "../reactivity/state";
+import type { DeepReadonly, State } from "../reactivity/state";
 import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { _flushShallowHistory, _writeShallowHref, url } from "./url";
 
@@ -47,7 +47,13 @@ export interface SearchParamArrayOptions<T> extends SearchParamWriteOptions {
 }
 
 /** A query key as state: `.value` reads and writes it, `.peek()` and `.subscribe()` as for state(). */
-export interface SearchParam<T> extends State<T> {}
+export interface SearchParam<T> extends State<T> {
+  /**
+   * The current path and query with this key set to `value` (removed at the default), other keys
+   * and the hash kept: a link that works before the script loads. Reactive, as a read of `.value` is.
+   */
+  href(value: T | DeepReadonly<T>): string;
+}
 
 interface Codec<T> {
   read(raw: readonly string[]): T;
@@ -205,6 +211,15 @@ function hrefWith(href: string, name: string, texts: readonly string[]): string 
   return target.href;
 }
 
+// The path-relative form a link needs: hrefWith() answers on a placeholder origin.
+function linkOf(href: string): string {
+  const target = new URL(href, "http://localhost");
+  return target.pathname + target.search + target.hash;
+}
+
+// What searchParam.href() needs of each param: its key and the texts a value writes.
+const linkParts = new WeakMap<object, { name: string; texts: (value: unknown) => string[] }>();
+
 function createSearchParam<T>(
   name: string,
   codec: Codec<T>,
@@ -275,8 +290,14 @@ function createSearchParam<T>(
     subscribe(cb: (value: T) => void): () => void {
       return compute(() => signal.value).subscribe(cb);
     },
+    href(value: T): string {
+      noteReactiveRead();
+      const current = url.href;
+      return linkOf(hrefWith(current, name, codec.write(value)) ?? current);
+    },
     [BIND_WRITE]: makeBoundWriter,
   };
+  linkParts.set(signal, { name, texts: (value) => codec.write(value as T) });
   return markSignal(signal) as unknown as SearchParam<T>;
 }
 
@@ -429,6 +450,37 @@ function json<S extends StandardSchemaV1>(schema: S): SearchParamParser<SchemaOu
   return { parse, serialize: (value) => JSON.stringify(value) };
 }
 
+// ---------------------------------------------------------------------------
+// Links over several params (PRD-135)
+// ---------------------------------------------------------------------------
+
+/** One `[param, value]` pair of searchParam.href(), the value typed by its param. */
+export type SearchParamHrefPair<T> = readonly [
+  SearchParam<T>,
+  NoInfer<T> | DeepReadonly<NoInfer<T>>,
+];
+
+/**
+ * The current path and query with every pair's key set, in order, as one link:
+ * `searchParam.href([q, "shoes"], [page, 1])`. Reactive, as `q.href()` is.
+ */
+function hrefOf<const V extends readonly unknown[]>(
+  ...pairs: { [K in keyof V]: SearchParamHrefPair<V[K]> }
+): string {
+  noteReactiveRead();
+  let href = url.href;
+  for (const [param, value] of pairs as readonly (readonly [object, unknown])[]) {
+    const parts = linkParts.get(param);
+    if (parts === undefined) {
+      throw new TypeError(
+        "[fast] searchParam.href() takes [param, value] pairs of searchParam()s.",
+      );
+    }
+    href = hrefWith(href, parts.name, parts.texts(value)) ?? href;
+  }
+  return linkOf(href);
+}
+
 // A validator is only known to be async once it answers, so a json() param asks it
 // at once, about undefined and its default and the current URL, rather than throwing
 // on a later read. Some validators (zod's async refine) answer synchronously for a
@@ -472,6 +524,7 @@ export const searchParam: typeof searchParamImpl & {
   date: SearchParamParser<Date>;
   oneOf: typeof oneOf;
   json: typeof json;
+  href: typeof hrefOf;
 } = Object.assign(searchParamImpl, {
   array: searchParamArray,
   int: intParser,
@@ -480,4 +533,5 @@ export const searchParam: typeof searchParamImpl & {
   date: dateParser,
   oneOf,
   json,
+  href: hrefOf,
 });

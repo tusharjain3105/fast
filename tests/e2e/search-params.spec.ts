@@ -155,3 +155,52 @@ test.describe("searchParam()", () => {
     expect(await page.evaluate(() => location.search)).toBe("?q=hat");
   });
 });
+
+// PRD-135 Task 3: page.href(n) renders a real link on the server.
+test.describe("searchParam() links", () => {
+  test("a pagination link works with JavaScript disabled", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto("/search-params?q=s");
+    await expect(page.getByTestId("sp-shown")).toHaveText("boots,scarf,gloves");
+    await expect(page.getByTestId("sp-link-next")).toHaveAttribute(
+      "href",
+      "/search-params?q=s&page=2",
+    );
+    // At the default page the link leaves the key out.
+    await expect(page.getByTestId("sp-link-prev")).toHaveAttribute("href", "/search-params?q=s");
+
+    await page.getByTestId("sp-link-next").click();
+    await expect(page).toHaveURL(/\/search-params\?q=s&page=2$/);
+    await expect(page.getByTestId("sp-shown")).toHaveText("socks,shirt,shorts");
+    await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=2");
+    await expect(page.getByTestId("sp-link-prev")).toHaveAttribute("href", "/search-params?q=s");
+    await context.close();
+  });
+
+  test("a link's href follows writes and leads to that page", async ({ page }) => {
+    // The request carries no hash, so the server's link has none; the browser's keeps it.
+    await page.goto("/search-params#list");
+    await interactive(page);
+    await expect(page.getByTestId("sp-link-next")).toHaveAttribute(
+      "href",
+      "/search-params?page=2#list",
+    );
+    await page.goto("/search-params");
+    await interactive(page);
+    await expect(page.getByTestId("sp-link-next")).toHaveAttribute("href", "/search-params?page=2");
+
+    await page.getByTestId("sp-next").click();
+    await expect(page.getByTestId("sp-link-next")).toHaveAttribute("href", "/search-params?page=3");
+    await page.getByTestId("sp-q").fill("s");
+    await expect(page.getByTestId("sp-link-next")).toHaveAttribute(
+      "href",
+      "/search-params?page=3&q=s",
+    );
+
+    await page.getByTestId("sp-link-prev").click();
+    await expect(page).toHaveURL(/\/search-params\?q=s$/);
+    await expect(page.getByTestId("sp-page-out")).toHaveText("page=1");
+    await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=1");
+  });
+});

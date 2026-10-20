@@ -9,8 +9,11 @@ import {
   batch,
   compute,
   navigate,
+  renderToString,
+  type SearchParam,
   searchParam,
   setActivePattern,
+  store,
   url,
 } from "@fast/core";
 
@@ -1104,5 +1107,223 @@ describe("searchParam(): built-in parsers", () => {
     );
     expect(read).toBe("2026-03-04T00:00:00.000Z");
     _setSSR(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-135 Task 3: q.href(value) and searchParam.href(...pairs) build links
+// ---------------------------------------------------------------------------
+
+describe("searchParam(): href links", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    setActivePattern("");
+  });
+  afterEach(() => _setSSR(true));
+
+  it("q.href(value): the current path and query with the key set, hash kept", () => {
+    at("http://localhost/list?q=hat&page=2#top");
+    const page = searchParam("page", { ...searchParam.int, default: 1 });
+    expect(page.href(3)).toBe("/list?q=hat&page=3#top");
+  });
+
+  it("q.href(value): a missing key is appended after the others", () => {
+    at("http://localhost/list?q=hat");
+    const page = searchParam("page", { default: 1 });
+    expect(page.href(2)).toBe("/list?q=hat&page=2");
+  });
+
+  it("q.href(default): the key is removed, other keys kept", () => {
+    at("http://localhost/list?page=2&q=hat");
+    const page = searchParam("page", { default: 1 });
+    expect(page.href(1)).toBe("/list?q=hat");
+    at("http://localhost/list?page=2");
+    expect(searchParam("page", { default: 1 }).href(1)).toBe("/list");
+  });
+
+  it("q.href(value): the default is compared by serialize", () => {
+    at("http://localhost/list?day=2026-03-04");
+    const day = searchParam("day", {
+      ...searchParam.date,
+      default: new Date("2026-01-01T00:00:00Z"),
+    });
+    expect(day.href(new Date("2026-01-01T00:00:00Z"))).toBe("/list");
+  });
+
+  it("q.href(value): unwritable values remove the key, as writes do", () => {
+    at("http://localhost/list?n=2&z=1.5&d=2026-03-04&q=x");
+    expect(searchParam("n", { default: 1 }).href(Number.NaN)).toBe("/list?z=1.5&d=2026-03-04&q=x");
+    expect(searchParam("z", searchParam.float).href(Infinity)).toBe("/list?n=2&d=2026-03-04&q=x");
+    expect(searchParam("d", searchParam.date).href(new Date("nope"))).toBe("/list?n=2&z=1.5&q=x");
+    expect(searchParam("q").href(null)).toBe("/list?n=2&z=1.5&d=2026-03-04");
+  });
+
+  it("q.href(value): encodes the value as a write does", () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { default: "" });
+    const href = q.href("a b&c");
+    q.value = "a b&c";
+    expect(href).toBe("/list?q=a+b%26c");
+    const written = new URL(url.href);
+    expect(written.pathname + written.search).toBe(href);
+  });
+
+  it("q.href(value) does not write the URL", async () => {
+    at("http://localhost/list");
+    const page = searchParam("page", { default: 1 });
+    page.href(5);
+    await tick();
+    expect(search()).toBe("");
+    expect(page.value).toBe(1);
+  });
+
+  it("an array param's href writes repeated keys", () => {
+    at("http://localhost/list?tag=a&q=x");
+    const tags = searchParam.array("tag");
+    expect(tags.href(["a", "b"])).toBe("/list?tag=a&tag=b&q=x");
+    expect(tags.href([])).toBe("/list?q=x");
+  });
+
+  it("q.href(value) in a compute updates as the URL changes", async () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { default: "" });
+    const page = searchParam("page", { default: 1 });
+    const next = compute(() => page.href(page.value + 1));
+    const seen: string[] = [];
+    const stop = next.subscribe((href) => seen.push(href));
+    expect(next.value).toBe("/list?page=2");
+    page.value = 2;
+    expect(next.value).toBe("/list?page=3");
+    q.value = "hat";
+    expect(next.value).toBe("/list?page=3&q=hat");
+    expect(seen.at(-1)).toBe("/list?page=3&q=hat");
+    stop();
+    await tick();
+  });
+
+  it("searchParam.href(...pairs): one URL with every key applied in order", () => {
+    at("http://localhost/list?page=4&sort=top#r");
+    const q = searchParam("q", { default: "" });
+    const page = searchParam("page", { default: 1 });
+    const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+    expect(searchParam.href([q, "shoes"], [page, 1])).toBe("/list?sort=top&q=shoes#r");
+    expect(searchParam.href([sort, "new"], [page, 2], [q, "x"])).toBe("/list?page=2&q=x#r");
+    expect(searchParam.href()).toBe("/list?page=4&sort=top#r");
+  });
+
+  it("searchParam.href(...pairs) is reactive", () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { default: "" });
+    const page = searchParam("page", { default: 1 });
+    const first = compute(() => searchParam.href([page, 1]));
+    expect(first.value).toBe("/list");
+    q.value = "hat";
+    expect(first.value).toBe("/list?q=hat");
+  });
+
+  it("searchParam.href rejects something that is not a searchParam()", () => {
+    at("http://localhost/list");
+    // oxlint-disable-next-line typescript/no-explicit-any -- a JavaScript caller
+    expect(() => searchParam.href([{ value: 1 } as any, 2])).toThrow(/searchParam\.href/);
+  });
+});
+
+describe("searchParam(): href on the server", () => {
+  it("SSR mode: q.href reads the request URL", async () => {
+    _setSSR(true);
+    const page = searchParam("page", { default: 1 });
+    const q = searchParam("q", { default: "" });
+    const read = await runWithServerUrl(
+      new Request("http://localhost/list?q=hat&page=2"),
+      "/list",
+      async () => [page.href(3), page.href(1), searchParam.href([q, ""], [page, 5])],
+    );
+    expect(read).toEqual(["/list?q=hat&page=3", "/list?q=hat", "/list?page=5"]);
+  });
+
+  it("SSR mode: two requests each read their own URL", async () => {
+    _setSSR(true);
+    const page = searchParam("page", { default: 1 });
+    const [a, b] = await Promise.all([
+      runWithServerUrl(new Request("http://localhost/a?x=1"), "/a", async () => page.href(2)),
+      runWithServerUrl(new Request("http://localhost/b"), "/b", async () => page.href(2)),
+    ]);
+    expect([a, b]).toEqual(["/a?x=1&page=2", "/b?page=2"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-135 Task 3: the docs' Connect to a store recipe
+// ---------------------------------------------------------------------------
+
+describe("searchParam(): connected to a store", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    setActivePattern("");
+  });
+  afterEach(() => _setSSR(true));
+
+  function connect(): { sort: SearchParam<"new" | "top">; filters: { sort: "new" | "top" } } {
+    const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+    const filters = store({ sort: sort.peek() });
+    sort.subscribe((v) => {
+      filters.sort = v;
+    });
+    compute(() => filters.sort).subscribe((v) => {
+      sort.value = v;
+    });
+    return { sort, filters };
+  }
+
+  it("the URL wins on first load", () => {
+    at("http://localhost/list?sort=top");
+    expect(connect().filters.sort).toBe("top");
+  });
+
+  it("a store write reaches the URL and a URL write reaches the store, without a loop", async () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const { sort, filters } = connect();
+    expect(filters.sort).toBe("new");
+
+    filters.sort = "top";
+    expect(sort.value).toBe("top");
+    await tick();
+    expect(search()).toBe("?sort=top");
+
+    sort.value = "new";
+    // Read back as the union: tsc narrowed it on the write above.
+    expect(filters.sort as string).toBe("new");
+    await tick();
+    expect(search()).toBe("");
+    // One history call per change: the echo back is a no-op.
+    expect(replace.mock.calls.length).toBe(2);
+    replace.mockRestore();
+  });
+
+  it("Back to an entry moves the store too", async () => {
+    at("http://localhost/list");
+    const { filters } = connect();
+    window.history.pushState(null, "", "/list?sort=top");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(filters.sort).toBe("top");
+  });
+
+  it("SSR mode: the store renders from the request query", async () => {
+    _setSSR(true);
+    const html = await runWithServerUrl(
+      new Request("http://localhost/list?sort=top"),
+      "/list",
+      async () =>
+        renderToString(() => {
+          const { filters } = connect();
+          return h(
+            "p",
+            null,
+            compute(() => `sort=${filters.sort}`),
+          );
+        }),
+    );
+    expect(html).toContain("sort=top");
   });
 });

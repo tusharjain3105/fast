@@ -323,4 +323,33 @@ describe("transform() - searchParam() sources", () => {
     const code = compileWith(`const tags = searchParam.array("tag");`, `<p>{tags.length}</p>`);
     expect(code).toContain("tags.value.length");
   });
+  // PRD-135 Task 3: href is a method of the param, not of its value.
+  it("{page.href(n)} calls href on the param and stays reactive", () => {
+    const code = compileWith(
+      `const page = searchParam("page", { default: 1 });`,
+      `<a href={page.href(page + 1)}>next</a>`,
+    );
+    expect(code).toContain("href={compute(() => page.href(page.value + 1))}");
+  });
+
+  it("{tags.href([...])} on a searchParam.array() calls href on the param", () => {
+    const code = compileWith(
+      `const tags = searchParam.array("tag");`,
+      `<a href={tags.href([])}>x</a>`,
+    );
+    expect(code).toContain("compute(() => tags.href([]))");
+  });
+
+  it("a state() value's href is still read through .value", () => {
+    const code = compileWith(`const link = state({ href: "/" });`, `<a href={link.href}>x</a>`);
+    expect(code).toContain("link.value.href");
+  });
+
+  it("searchParam.href([page, n]) passes each pair's param, reading the values", () => {
+    const code = compileWith(
+      `const page = searchParam("page", { default: 1 });\nconst q = searchParam("q", { default: "" });`,
+      `<a href={searchParam.href([q, ""], [page, page + 1])}>x</a>`,
+    );
+    expect(code).toContain(`compute(() => searchParam.href([q, ""], [page, page.value + 1]))`);
+  });
 });

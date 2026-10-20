@@ -1,7 +1,8 @@
 import { compute, type LoaderArgs, type PageProps, searchParam, state } from "@fast/core";
 
 // PRD-132: a debounced search box, a throttled slider (PRD-135), push-history pagination and a reload filter
-// on one loader page, so a test can tell a shallow write from a navigation.
+// on one loader page, so a test can tell a shallow write from a navigation. The pagination links
+// (PRD-135) are server-rendered from page.href(), so they work with JavaScript off.
 export async function loader({
   query,
 }: LoaderArgs<"/search-params">): Promise<{ cat: string; page: string }> {
@@ -48,6 +49,14 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
       <p data-testid="sp-vol-out">{`vol=${vol.value}`}</p>
       <p data-testid="sp-cat-data">{`cat=${data.cat}`}</p>
       <p data-testid="sp-page-data">{`page-data=${data.page}`}</p>
+      <nav>
+        <a href={page.href(Math.max(1, page.value - 1))} data-testid="sp-link-prev">
+          prev
+        </a>
+        <a href={page.href(page.value + 1)} data-testid="sp-link-next">
+          next
+        </a>
+      </nav>
       <a href="/search-params?page=2" data-testid="sp-link-page-2">
         page 2
       </a>

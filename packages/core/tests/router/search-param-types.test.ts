@@ -95,11 +95,48 @@ function rejected(): void {
   searchParam("q", { throttle: "fast" });
 }
 
+// PRD-135 Task 3: links are typed by the param they set.
+function links(): unknown[] {
+  const page = searchParam("page", { ...searchParam.int, default: 1 });
+  const q = searchParam("q");
+  const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+  const tags = searchParam.array("tag");
+  const shape = searchParam("f", searchParam.json(shapeSchema));
+  const one = page.href(2);
+  const many = searchParam.href([q, "shoes"], [page, 1], [sort, "top"], [tags, ["a"]]);
+  return [
+    assertType<Equal<typeof one, string>>(),
+    assertType<Equal<typeof many, string>>(),
+    q.href(null),
+    shape.href({ n: 1 }),
+    shape.href(shape.value ?? { n: 0 }),
+    searchParam.href(),
+  ];
+}
+
+function linksRejected(): void {
+  const page = searchParam("page", { ...searchParam.int, default: 1 });
+  const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+  const q = searchParam("q", { default: "" });
+  // @ts-expect-error - a number param links to a number
+  page.href("x");
+  // @ts-expect-error - only a listed value
+  sort.href("old");
+  // @ts-expect-error - each pair's value is checked against its own param
+  searchParam.href([q, "shoes"], [page, "2"]);
+  // @ts-expect-error - each pair's value is checked against its own param
+  searchParam.href([page, 1], [sort, "old"]);
+  // @ts-expect-error - a pair starts with a searchParam()
+  searchParam.href(["page", 1]);
+}
+
 describe("searchParam(): types", () => {
   it("the typed fixtures exist for tsc to check", () => {
     expect(typeof typed).toBe("function");
     expect(typeof rejected).toBe("function");
     expect(typeof parsers).toBe("function");
     expect(typeof parserRejected).toBe("function");
+    expect(typeof links).toBe("function");
+    expect(typeof linksRejected).toBe("function");
   });
 });

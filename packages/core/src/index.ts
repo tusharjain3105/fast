@@ -124,6 +124,7 @@ export { _reinitUrlStore, createUrlStore, navigate, setActivePattern, url } from
 export type {
   SearchParam,
   SearchParamArrayOptions,
+  SearchParamHrefPair,
   SearchParamOptions,
   SearchParamParser,
   SearchParamWriteOptions,

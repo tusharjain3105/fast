@@ -73,3 +73,29 @@ test("a slider writing 100 values makes few history calls in the built app", asy
   expect(historyCalls).toBeLessThanOrEqual(20);
   expect(await page.evaluate(() => history.length)).toBe(historyLength);
 });
+
+// PRD-135 Task 3: page.href(n) renders a real link the built server answers without JavaScript.
+test("a pagination link works with JavaScript disabled in the built app", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto("/search-params?q=s");
+  await expect(page.getByTestId("sp-link-next")).toHaveAttribute(
+    "href",
+    "/search-params?q=s&page=2",
+  );
+  await page.getByTestId("sp-link-next").click();
+  await expect(page).toHaveURL(/\/search-params\?q=s&page=2$/);
+  await expect(page.getByTestId("sp-shown")).toHaveText("socks,shirt,shorts");
+  await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=2");
+  await context.close();
+});
+
+test("a pagination link follows writes in the built app", async ({ page }) => {
+  await page.goto("/search-params");
+  await interactive(page);
+  await page.getByTestId("sp-next").click();
+  await expect(page.getByTestId("sp-link-next")).toHaveAttribute("href", "/search-params?page=3");
+  await page.getByTestId("sp-link-next").click();
+  await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=3");
+  await expect(page.getByTestId("sp-shown")).toHaveText("shirt,shorts");
+});
