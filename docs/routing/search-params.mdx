@@ -20,7 +20,8 @@ searchParam.array<T = string>(name: string, options?: {
 interface SearchParamWriteOptions {
   history?: "replace" | "push";   // default "replace"
   reload?: boolean;               // default false: re-run the route's loader on write
-  debounce?: number;              // ms, default 300: bind: typing only; 0 is off
+  throttle?: number;              // ms, default 50: at most one history call per window; 0 is once per tick
+  debounce?: number;              // ms, default 300: bind: typing holds the history call; 0 is off
 }
 
 // The same shape as a state()
@@ -37,8 +38,9 @@ interface SearchParam<T> {
 | `parse` | inferred | Query text to value. Inferred for a string, number or boolean `default`; any other type needs it. A value that throws or parses to `NaN` reads as the default. Writing `NaN` removes the key, so it reads as the default too. |
 | `serialize` | `String(value)` | Value to query text. |
 | `history` | `"replace"` | `"push"` adds a history entry per write, so Back undoes it. |
-| `reload` | `false` | Re-runs the current route's loader with the new query. |
-| `debounce` | `300` | How long `bind:` on a text or number input waits for typing to stop. Blur and Enter write at once. Direct `.value =` writes, selects and checkboxes are never delayed. |
+| `reload` | `false` | Re-runs the current route's loader with the new query, once, when the history call is made: not per keystroke or per write. |
+| `throttle` | `50` | The value and every reader update at once; the history call (`replaceState`/`pushState`) waits, trailing, so writes in one window make one call. `0` makes it once per tick. |
+| `debounce` | `300` | How long the history call waits for typing into a `bind:` text or number input to stop. The value still updates on each keystroke. Blur and Enter write the URL at once. `0` throttles typing as any other write. |
 
 `searchParam.array` reads every value of a repeated key (`?tag=a&tag=b`) and writes one key per item. An empty array removes the key when the default is empty too; when the default is not, `[]` is written as the key with an empty value (`?tag=`), which reads back as `[]`, since an absent key would read as the default. `NaN` items are dropped. A value of an array param is read-only: write a new array.
 
@@ -69,9 +71,9 @@ A value that does not parse, or that the schema rejects, reads as the default; i
 
 The query string is where list state belongs: the search term, the page, the filter, the sort. It survives a reload, it can be bookmarked and shared, and Back walks through it. `url.query` already reads it reactively, on the server per request too. Writing it meant building a URL by hand and calling `navigate()`, which runs a full navigation and re-runs the loader for every keystroke, and every value came back a string.
 
-`searchParam()` keeps the URL as the only store. A write updates the address bar and every reader of `url.query` and of any `searchParam()` for the same key, and nothing else: no navigation, no loader call, no `url.pending`, no scroll reset, and the page keeps its instance and its local state. The router tells the two apart by remembering the URL a loader page was rendered for, and a `searchParam()` write moves the URL without moving that.
+`searchParam()` keeps the URL as the only store. A write updates every reader of `url.query` and of any `searchParam()` for the same key, and nothing else: no navigation, no loader call, no `url.pending`, no scroll reset, and the page keeps its instance and its local state. The router tells the two apart by remembering the URL a loader page was rendered for, and a `searchParam()` write moves the URL without moving that.
 
-Writes in one tick, or in a `batch()`, become one history update, so setting `page` back to 1 while changing the filter is one Back step rather than two. Replace is the default because most of these writes are typing and toggling, and a history entry per keystroke makes Back useless. Pagination is the case for `history: "push"`.
+The value moves at once, but the address bar waits. A slider written on every `input` event would otherwise call `replaceState` once a frame, and browsers limit that (Safari throws after 100 calls in 30 seconds). So history calls are throttled per page, 50 ms by default: every write in a window, whichever param made it, becomes one call, and a push anywhere in the window makes it a push. 200 writes in a second make at most 21 calls. Typing waits longer, until it stops, so a search box records the term rather than each letter, while the results on the page still follow every keystroke. Setting `page` back to 1 while changing the filter is one Back step rather than two. Replace is the default because most of these writes are typing and toggling, and a history entry per keystroke makes Back useless. Pagination is the case for `history: "push"`.
 
 The loader does not re-run by default because a filter the page applies to data it already has does not need the server. When the server should answer for the new query, `reload: true` asks for it.
 
@@ -100,7 +102,8 @@ export default function Products() {
 - A `searchParam()` can be made in a component or at module level; two made for the same key read and write the same value.
 - Unrelated query keys and the hash are kept, and the written key keeps its position.
 - `navigate()` and `url.query` are unchanged. Use `navigate()` to go to another page.
-- A `bind:` write still waiting for its debounce is written at once on blur or Enter, and dropped if its element unmounts or any navigation (a link, `navigate()`, Back or Forward) starts first, so typing never lands on the next page's URL.
+- A history call still waiting for its throttle or debounce is made at once on blur or Enter in a bound input, and dropped if any navigation (a link, `navigate()`, Back or Forward) starts first, so it never rewrites the next page's entry. The entry being left keeps the URL it last recorded.
+- `reload: true` with `bind:` runs the loader once typing stops, not per keystroke.
 
 ## Compared with
 
@@ -110,14 +113,14 @@ export default function Products() {
 | Write a key | `q.value = "x"` | Build a URL, `router.replace(url)` | Build a URL, `location` | `navigate({ search: (prev) => ({ ...prev, q }) })` |
 | Loader on write | Not run unless `reload: true` | Server components re-render | Full page load | Runs `loaderDeps` that read it |
 | Defaults left out of the URL | Yes | By hand | By hand | With a search middleware |
-| Debounced input | `bind:` waits 300 ms | By hand | By hand | By hand |
+| URL write rate | Readers at once; history throttled 50 ms, typing debounced 300 ms | By hand | By hand | By hand |
 | On the server | The request's query | `searchParams` page prop | `Astro.url` | The request's search, validated |
 
 TanStack Start goes further on types: a route declares its whole search schema once, and every link and `navigate()` to that route is checked against it. A Fast `searchParam()` is typed where it is made, not where a link points at it, so a typo in an `href`'s query is not caught.
 
 ## Examples
 
-A search box, debounced, that filters a list already on the page:
+A search box that filters a list already on the page on each keystroke, and records the term in the URL once typing stops:
 
 ```tsx
 const q = searchParam("q", { default: "" });
