@@ -1,5 +1,20 @@
 // PRD-136 - <Switch on> / <Match is>: server output, hydration adoption, updates.
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+// Server HTML is visible before the handlers attach, and a click before that is
+// lost. The client logs "Hydrated" when it is done, so wait for it first.
+async function gotoHydrated(page: Page, url: string): Promise<void> {
+  await page.addInitScript(() => {
+    const w = window as Window & { __hydrated?: boolean };
+    const origLog = console.log.bind(console);
+    console.log = (...args: unknown[]) => {
+      if (typeof args[0] === "string" && args[0].includes("Hydrated")) w.__hydrated = true;
+      origLog(...args);
+    };
+  });
+  await page.goto(url);
+  await page.waitForFunction(() => (window as Window & { __hydrated?: boolean }).__hydrated);
+}
 
 test.describe("Switch on / Match is", () => {
   test("server renders the matching case between switch markers", async ({ request }) => {
@@ -20,12 +35,16 @@ test.describe("Switch on / Match is", () => {
       if (msg.type() === "warning" || msg.type() === "error") problems.push(msg.text());
     });
 
-    await page.goto("/switch-on");
+    await gotoHydrated(page, "/switch-on");
     await expect(page.getByTestId("so-loading")).toBeVisible();
+    await expect(page.getByTestId("so2-loading")).toBeVisible();
 
     await page.getByTestId("to-timeout").click();
     await expect(page.getByTestId("so-error")).toBeVisible();
     await expect(page.getByTestId("so-loading")).toHaveCount(0);
+    // on={status.value} follows the same signal as on={status}.
+    await expect(page.getByTestId("so2-other")).toBeVisible();
+    await expect(page.getByTestId("so2-loading")).toHaveCount(0);
 
     await page.getByTestId("to-error").click();
     await expect(page.getByTestId("so-error")).toBeVisible();
@@ -37,6 +56,7 @@ test.describe("Switch on / Match is", () => {
     await page.getByTestId("to-loading").click();
     await expect(page.getByTestId("so-loading")).toBeVisible();
     await expect(page.getByTestId("so-default")).toHaveCount(0);
+    await expect(page.getByTestId("so2-loading")).toBeVisible();
 
     expect(problems).toEqual([]);
   });

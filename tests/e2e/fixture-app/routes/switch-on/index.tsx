@@ -30,6 +30,14 @@ export default function SwitchOnPage() {
           <p data-testid="so-error">Error or timeout</p>
         </Match>
       </Switch>
+      <Switch on={status.value}>
+        <Match is="loading">
+          <p data-testid="so2-loading">Loading</p>
+        </Match>
+        <Match default>
+          <p data-testid="so2-other">Not loading</p>
+        </Match>
+      </Switch>
     </section>
   );
 }
