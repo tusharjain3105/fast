@@ -13,6 +13,7 @@ import { markSignal, noteReactiveRead, withTracking } from "../reactivity/contex
 import { isSSR } from "../reactivity/env";
 import { ignoredServerWrite } from "../reactivity/server-writes";
 import type { State } from "../reactivity/state";
+import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { _navigationCount, _writeShallowHref, url } from "./url";
 
 const DEFAULT_BIND_DEBOUNCE_MS = 300;
@@ -76,7 +77,9 @@ function inferredParse(name: string, fallback: unknown): (raw: string) => unknow
 }
 
 // A value that fails to parse reads as the default, as a hand-edited URL must not break the page.
+// An async validator is a programming error, not a bad URL, so it is not swallowed.
 function safeParse<T>(
+  label: string,
   parse: (raw: string) => T,
   raw: string,
 ): { ok: true; value: T } | { ok: false } {
@@ -84,12 +87,21 @@ function safeParse<T>(
     const value = parse(raw);
     if (typeof value === "number" && Number.isNaN(value)) return { ok: false };
     return { ok: true, value };
-  } catch {
+  } catch (error) {
+    if (error === ASYNC_SCHEMA) throw asyncSchemaError(label);
     return { ok: false };
   }
 }
 
+function asyncSchemaError(label: string): Error {
+  return new Error(
+    `[fast] ${label} uses a schema whose validate() returns a Promise. ` +
+      "A search param is read synchronously: pass a synchronous schema to searchParam.json().",
+  );
+}
+
 function singleCodec<T>(name: string, options: SearchParamOptions<T>): Codec<T | null> {
+  const label = `searchParam("${name}")`;
   const hasDefault = options.default !== undefined;
   const fallback = hasDefault ? (options.default as T) : null;
   const parse =
@@ -102,11 +114,10 @@ function singleCodec<T>(name: string, options: SearchParamOptions<T>): Codec<T |
       const text = raw.at(-1);
       if (text === undefined) return fallback;
       if (parse === null) return text as T;
-      const parsed = safeParse(parse, text);
+      const parsed = safeParse(label, parse, text);
       return parsed.ok ? parsed.value : fallback;
     },
     write(value) {
-      // NaN has no text that reads back as a number: it is the default.
       if (value === null || value === undefined || isNaNValue(value)) return [];
       const text = serialize(value);
       return text === defaultText ? [] : [text];
@@ -117,7 +128,8 @@ function singleCodec<T>(name: string, options: SearchParamOptions<T>): Codec<T |
 // `?tag=`: an empty array where the default is not, since an absent key reads as the default.
 const EMPTY_ARRAY_TEXT = "";
 
-function arrayCodec<T>(options: SearchParamArrayOptions<T>): Codec<readonly T[]> {
+function arrayCodec<T>(name: string, options: SearchParamArrayOptions<T>): Codec<readonly T[]> {
+  const label = `searchParam.array("${name}")`;
   const fallback: readonly T[] = options.default ?? [];
   const parse = options.parse ?? ((raw: string) => raw as T);
   const serialize = options.serialize ?? ((value: T) => String(value));
@@ -128,7 +140,7 @@ function arrayCodec<T>(options: SearchParamArrayOptions<T>): Codec<readonly T[]>
       if (raw.length === 1 && raw[0] === EMPTY_ARRAY_TEXT) return [];
       const values: T[] = [];
       for (const text of raw) {
-        const parsed = safeParse(parse, text);
+        const parsed = safeParse(label, parse, text);
         if (parsed.ok) values.push(parsed.value);
       }
       return values;
@@ -141,7 +153,9 @@ function arrayCodec<T>(options: SearchParamArrayOptions<T>): Codec<readonly T[]>
   };
 }
 
+// NaN and an invalid Date have no text that reads back: written, they are the default.
 function isNaNValue(value: unknown): boolean {
+  if (value instanceof Date) return Number.isNaN(value.getTime());
   return typeof value === "number" && Number.isNaN(value);
 }
 
@@ -287,6 +301,7 @@ function searchParamImpl<T>(
   name: string,
   options: SearchParamOptions<T> = {},
 ): SearchParam<T | null> {
+  checkSchema(`searchParam("${name}")`, name, options.parse, options.serialize, [options.default]);
   return createSearchParam(name, singleCodec(name, options), options);
 }
 
@@ -295,8 +310,134 @@ function searchParamArray<T = string>(
   name: string,
   options: SearchParamArrayOptions<T> = {},
 ): SearchParam<readonly T[]> {
-  return createSearchParam(name, arrayCodec(options), options);
+  checkSchema(
+    `searchParam.array("${name}")`,
+    name,
+    options.parse,
+    options.serialize,
+    options.default ?? [],
+  );
+  return createSearchParam(name, arrayCodec(name, options), options);
 }
 
-export const searchParam: typeof searchParamImpl & { array: typeof searchParamArray } =
-  Object.assign(searchParamImpl, { array: searchParamArray });
+// ---------------------------------------------------------------------------
+// Built-in parsers (PRD-135): `{ parse, serialize }` pairs spread into the options.
+// ---------------------------------------------------------------------------
+
+/** A `parse`/`serialize` pair: `searchParam("page", { ...searchParam.int, default: 1 })`. */
+export interface SearchParamParser<T> {
+  parse: (raw: string) => T;
+  serialize: (value: T) => string;
+}
+
+type SchemaOutput<S extends StandardSchemaV1> = NonNullable<S["~standard"]["types"]>["output"];
+
+const INT_TEXT = /^[+-]?\d+$/;
+const FLOAT_TEXT = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+const DATE_TEXT = /^\d{4}-\d{2}-\d{2}$/;
+
+// Thrown by a json() parse whose validator answered with a Promise; the codec renames it.
+const ASYNC_SCHEMA = new Error("async schema");
+// The parse functions json() made, so a param can check its validator when it is made.
+const schemaParsers = new WeakSet<(raw: string) => unknown>();
+
+function parseInt10(raw: string): number {
+  const value = Number(raw);
+  if (!INT_TEXT.test(raw) || !Number.isSafeInteger(value)) throw new Error("not an integer");
+  return value;
+}
+
+function parseFloatText(raw: string): number {
+  const value = Number(raw);
+  if (!FLOAT_TEXT.test(raw) || !Number.isFinite(value)) throw new Error("not a finite number");
+  return value;
+}
+
+function parseBooleanText(raw: string): boolean {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  throw new Error("not a boolean");
+}
+
+function parseDateText(raw: string): Date {
+  if (!DATE_TEXT.test(raw)) throw new Error("not a YYYY-MM-DD date");
+  const date = new Date(`${raw}T00:00:00.000Z`);
+  // Date accepts 2026-02-30 as March 2: a day that does not exist is not a date.
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== raw) {
+    throw new Error("not a calendar date");
+  }
+  return date;
+}
+
+function serializeDate(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
+
+const intParser: SearchParamParser<number> = { parse: parseInt10, serialize: String };
+const floatParser: SearchParamParser<number> = { parse: parseFloatText, serialize: String };
+const booleanParser: SearchParamParser<boolean> = { parse: parseBooleanText, serialize: String };
+const dateParser: SearchParamParser<Date> = { parse: parseDateText, serialize: serializeDate };
+
+/** One of a fixed list of strings, typed as their union. */
+function oneOf<const V extends readonly string[]>(values: V): SearchParamParser<V[number]> {
+  return {
+    parse(raw) {
+      const found = values.find((value) => value === raw);
+      if (found === undefined) throw new Error("not one of the listed values");
+      return found;
+    },
+    serialize: String,
+  };
+}
+
+/** JSON text validated by a Standard Schema v1 validator, typed as the schema's output. */
+function json<S extends StandardSchemaV1>(schema: S): SearchParamParser<SchemaOutput<S>> {
+  function parse(raw: string): SchemaOutput<S> {
+    const result = schema["~standard"].validate(JSON.parse(raw));
+    if (result instanceof Promise) {
+      // A rejected validation must not surface as an unhandled rejection.
+      result.catch(() => {});
+      throw ASYNC_SCHEMA;
+    }
+    if (result.issues !== undefined) throw new Error("rejected by the schema");
+    return result.value as SchemaOutput<S>;
+  }
+  schemaParsers.add(parse);
+  return { parse, serialize: (value) => JSON.stringify(value) };
+}
+
+// A validator is only known to be async once it answers, so a json() param asks it
+// at once about its default and the current URL, rather than throwing on a later read.
+function checkSchema<T>(
+  label: string,
+  name: string,
+  parse: ((raw: string) => T) | undefined,
+  serialize: ((value: T) => string) | undefined,
+  defaults: readonly (T | undefined)[],
+): void {
+  if (parse === undefined || serialize === undefined || !schemaParsers.has(parse)) return;
+  const href = withTracking(null, () => url.href);
+  const texts = [
+    ...defaults.filter((value) => value !== undefined).map((value) => serialize(value as T)),
+    ...rawValues(href, name),
+  ];
+  for (const text of texts) safeParse(label, parse, text);
+}
+
+export const searchParam: typeof searchParamImpl & {
+  array: typeof searchParamArray;
+  int: SearchParamParser<number>;
+  float: SearchParamParser<number>;
+  boolean: SearchParamParser<boolean>;
+  date: SearchParamParser<Date>;
+  oneOf: typeof oneOf;
+  json: typeof json;
+} = Object.assign(searchParamImpl, {
+  array: searchParamArray,
+  int: intParser,
+  float: floatParser,
+  boolean: booleanParser,
+  date: dateParser,
+  oneOf,
+  json,
+});

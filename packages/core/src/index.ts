@@ -125,6 +125,7 @@ export type {
   SearchParam,
   SearchParamArrayOptions,
   SearchParamOptions,
+  SearchParamParser,
   SearchParamWriteOptions,
 } from "./router/search-param";
 export { searchParam } from "./router/search-param";

@@ -557,3 +557,187 @@ describe("searchParam(): bind:value", () => {
     expect(tags.value).toEqual(["a", "b"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-135 Task 1: built-in parsers
+// ---------------------------------------------------------------------------
+
+type Issue = { message: string };
+type Validation<T> = { value: T; issues?: undefined } | { issues: readonly Issue[] };
+
+/** A hand-written Standard Schema v1 validator: `{ n: number }` with n >= 0. */
+function countSchema(options: { async?: boolean } = {}): {
+  "~standard": {
+    version: 1;
+    vendor: string;
+    validate: (value: unknown) => Validation<{ n: number }> | Promise<Validation<{ n: number }>>;
+    types?: { input: unknown; output: { n: number } };
+  };
+} {
+  function validate(value: unknown): Validation<{ n: number }> {
+    if (typeof value !== "object" || value === null) return { issues: [{ message: "object" }] };
+    const n = Reflect.get(value, "n");
+    if (typeof n !== "number" || n < 0) return { issues: [{ message: "n" }] };
+    return { value: { n } };
+  }
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: (value) =>
+        options.async === true ? Promise.resolve(validate(value)) : validate(value),
+    },
+  };
+}
+
+describe("searchParam(): built-in parsers", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    setActivePattern("");
+  });
+  afterEach(() => _setSSR(true));
+
+  it("int: base-10 integers round trip; 1.5, 1e3 and hex read as the default", async () => {
+    at("http://localhost/list?page=12");
+    const page = searchParam("page", { ...searchParam.int, default: 1 });
+    expect(page.value).toBe(12);
+    page.value = -3;
+    await tick();
+    expect(search()).toBe("?page=-3");
+    page.value = 1;
+    await tick();
+    expect(search()).toBe("");
+    for (const bad of ["1.5", "1e3", "0x10", "", " 2", "abc", "99999999999999999999"]) {
+      at(`http://localhost/list?page=${encodeURIComponent(bad)}`);
+      expect(searchParam("page", { ...searchParam.int, default: 1 }).value).toBe(1);
+    }
+  });
+
+  it("float: finite numbers round trip; Infinity and text read as the default", async () => {
+    at("http://localhost/list?zoom=1.5");
+    const zoom = searchParam("zoom", { ...searchParam.float, default: 1 });
+    expect(zoom.value).toBe(1.5);
+    at("http://localhost/list?zoom=-2e3");
+    expect(zoom.value).toBe(-2000);
+    zoom.value = 0.25;
+    await tick();
+    expect(search()).toBe("?zoom=0.25");
+    for (const bad of ["Infinity", "NaN", "", "abc", "0x10", "1.2.3"]) {
+      at(`http://localhost/list?zoom=${encodeURIComponent(bad)}`);
+      expect(searchParam("zoom", { ...searchParam.float, default: 1 }).value).toBe(1);
+    }
+  });
+
+  it("boolean: true and false only", async () => {
+    at("http://localhost/list?open=true");
+    const open = searchParam("open", { ...searchParam.boolean, default: false });
+    expect(open.value).toBe(true);
+    open.value = false;
+    await tick();
+    expect(search()).toBe("");
+    at("http://localhost/list?open=1");
+    expect(searchParam("open", searchParam.boolean).value).toBe(null);
+  });
+
+  it("date: YYYY-MM-DD reads as a Date at UTC midnight and writes back", async () => {
+    at("http://localhost/list?day=2026-02-28");
+    const day = searchParam("day", searchParam.date);
+    expect(day.value?.toISOString()).toBe("2026-02-28T00:00:00.000Z");
+    day.value = new Date("2026-10-20T15:30:00Z");
+    await tick();
+    expect(search()).toBe("?day=2026-10-20");
+    for (const bad of ["2026-02-30", "2026-2-1", "2026-02-28T00:00:00Z", "tomorrow", ""]) {
+      at(`http://localhost/list?day=${encodeURIComponent(bad)}`);
+      expect(searchParam("day", searchParam.date).value).toBe(null);
+    }
+  });
+
+  it("date: a default equal by day is left out of the URL; an invalid Date removes the key", async () => {
+    at("http://localhost/list?day=2026-01-02");
+    const day = searchParam("day", {
+      ...searchParam.date,
+      default: new Date("2026-01-01T00:00:00Z"),
+    });
+    day.value = new Date("2026-01-01T09:00:00Z");
+    await tick();
+    expect(search()).toBe("");
+    at("http://localhost/list?day=2026-01-02");
+    day.value = new Date("nope");
+    await tick();
+    expect(search()).toBe("");
+  });
+
+  it("oneOf: only the listed values read; others read as the default", async () => {
+    at("http://localhost/list?sort=top");
+    const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+    expect(sort.value).toBe("top");
+    at("http://localhost/list?sort=old");
+    expect(sort.value).toBe("new");
+    sort.value = "top";
+    await tick();
+    expect(search()).toBe("?sort=top");
+  });
+
+  it("json: parses, validates with a Standard Schema, and writes JSON", async () => {
+    at(`http://localhost/list?f=${encodeURIComponent('{"n":3}')}`);
+    const f = searchParam("f", { ...searchParam.json(countSchema()), default: { n: 0 } });
+    expect(f.value).toEqual({ n: 3 });
+    f.value = { n: 5 };
+    await tick();
+    expect(new URLSearchParams(search()).get("f")).toBe('{"n":5}');
+    f.value = { n: 0 };
+    await tick();
+    expect(search()).toBe("");
+  });
+
+  it("json: invalid JSON or a value the schema rejects reads as the default", () => {
+    for (const bad of ["{n:1}", '{"n":-1}', '"text"', "null"]) {
+      at(`http://localhost/list?f=${encodeURIComponent(bad)}`);
+      expect(searchParam("f", searchParam.json(countSchema())).value).toBe(null);
+    }
+  });
+
+  it("json: an async validator throws when the param is made, naming it", () => {
+    at("http://localhost/list");
+    expect(() =>
+      searchParam("filter", {
+        ...searchParam.json(countSchema({ async: true })),
+        default: { n: 0 },
+      }),
+    ).toThrow(/searchParam\("filter"\).*async|searchParam\("filter"\).*Promise/);
+    at(`http://localhost/list?filter=${encodeURIComponent('{"n":1}')}`);
+    expect(() => searchParam("filter", searchParam.json(countSchema({ async: true })))).toThrow(
+      /searchParam\("filter"\)/,
+    );
+  });
+
+  it("works in searchParam.array: invalid items are dropped", async () => {
+    at("http://localhost/list?id=1&id=x&id=2.5&id=3");
+    const ids = searchParam.array("id", searchParam.int);
+    expect(ids.value).toEqual([1, 3]);
+    ids.value = [4, 5];
+    await tick();
+    expect(search()).toBe("?id=4&id=5");
+    at("http://localhost/list?s=new&s=bad&s=top");
+    expect(searchParam.array("s", searchParam.oneOf(["new", "top"])).value).toEqual(["new", "top"]);
+    at(
+      `http://localhost/list?f=${encodeURIComponent('{"n":1}')}&f=${encodeURIComponent('{"n":-1}')}`,
+    );
+    expect(searchParam.array("f", searchParam.json(countSchema())).value).toEqual([{ n: 1 }]);
+    expect(() => searchParam.array("f", searchParam.json(countSchema({ async: true })))).toThrow(
+      /searchParam\.array\("f"\)|searchParam\("f"\)/,
+    );
+  });
+
+  it("SSR mode: a parser reads the request's query", async () => {
+    _setSSR(true);
+    const day = searchParam("day", searchParam.date);
+    const read = await runWithServerUrl(
+      new Request("http://localhost/list?day=2026-03-04"),
+      "/list",
+      async () => day.value?.toISOString(),
+    );
+    expect(read).toBe("2026-03-04T00:00:00.000Z");
+    _setSSR(false);
+  });
+});

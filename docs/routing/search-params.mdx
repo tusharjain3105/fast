@@ -42,6 +42,29 @@ interface SearchParam<T> {
 
 `searchParam.array` reads every value of a repeated key (`?tag=a&tag=b`) and writes one key per item. An empty array removes the key when the default is empty too; when the default is not, `[]` is written as the key with an empty value (`?tag=`), which reads back as `[]`, since an absent key would read as the default. `NaN` items are dropped. A value of an array param is read-only: write a new array.
 
+### Parsers
+
+Built-in `parse`/`serialize` pairs for common types. Spread one into the options, or pass it alone when there is no default. Each works in `searchParam.array` too.
+
+```ts
+searchParam("page", { ...searchParam.int, default: 1 });              // number
+searchParam("day", searchParam.date);                                  // Date | null
+searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" }); // "new" | "top"
+searchParam("filter", searchParam.json(filterSchema));                 // the schema's output | null
+searchParam.array("id", searchParam.int);                              // readonly number[]
+```
+
+| Parser | Reads | Writes |
+|---|---|---|
+| `searchParam.int` | Base-10 integers: `"1.5"`, `"1e3"` and `"0x10"` do not parse | `String(value)` |
+| `searchParam.float` | Finite decimal numbers, exponent allowed: `"Infinity"` does not parse | `String(value)` |
+| `searchParam.boolean` | `"true"` or `"false"` | `"true"` or `"false"` |
+| `searchParam.date` | `YYYY-MM-DD` as a `Date` at UTC midnight; a day that does not exist (`2026-02-30`) does not parse | The UTC date as `YYYY-MM-DD`; an invalid `Date` removes the key |
+| `searchParam.oneOf(values)` | One of `values`, typed as their union | The value |
+| `searchParam.json(schema)` | `JSON.parse`, then any [Standard Schema](https://standardschema.dev) validator (zod, valibot, arktype); typed as the schema's output | `JSON.stringify(value)` |
+
+A value that does not parse, or that the schema rejects, reads as the default; in an array it is dropped. A schema whose `validate()` returns a Promise cannot be read synchronously: the param throws when it is made, naming the key.
+
 ## Why
 
 The query string is where list state belongs: the search term, the page, the filter, the sort. It survives a reload, it can be bookmarked and shared, and Back walks through it. `url.query` already reads it reactively, on the server per request too. Writing it meant building a URL by hand and calling `navigate()`, which runs a full navigation and re-runs the loader for every keystroke, and every value came back a string.
@@ -140,18 +163,19 @@ Tags as a repeated key, and an enum:
 
 ```tsx
 const tags = searchParam.array("tag");                       // readonly string[]
-const sort = searchParam<"new" | "top">("sort", { default: "new" });
+const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
 
 <select multiple bind:value={tags}>…</select>
 <button onClick={() => (tags.value = tags.value.filter((t) => t !== "old"))}>Drop old</button>
 ```
 
-A date:
+A date, and a hand-written parser for a type the built-ins do not cover:
 
 ```tsx
-const day = searchParam("day", {
-  default: new Date(),
-  parse: (raw) => new Date(`${raw}T00:00:00Z`),
-  serialize: (d) => d.toISOString().slice(0, 10),
+const day = searchParam("day", { ...searchParam.date, default: new Date() });
+const color = searchParam("color", {
+  default: 0xffffff,
+  parse: (raw) => Number.parseInt(raw, 16),
+  serialize: (n) => n.toString(16),
 });
 ```
