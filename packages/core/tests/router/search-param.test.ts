@@ -729,6 +729,97 @@ describe("searchParam(): built-in parsers", () => {
     );
   });
 
+  it("json: an async validator throws when made with no default and no value in the URL", () => {
+    at("http://localhost/list");
+    expect(() => searchParam("f", searchParam.json(countSchema({ async: true })))).toThrow(
+      /searchParam\("f"\)/,
+    );
+    expect(() => searchParam.array("f", searchParam.json(countSchema({ async: true })))).toThrow(
+      /searchParam\.array\("f"\)/,
+    );
+  });
+
+  it("int: -0 reads as 0", () => {
+    at("http://localhost/list?page=-0");
+    expect(Object.is(searchParam("page", searchParam.int).value, 0)).toBe(true);
+  });
+
+  it("int: +1 and 01 read as 1 and a write uses the canonical form", async () => {
+    at("http://localhost/list?page=%2B1");
+    expect(searchParam("page", searchParam.int).value).toBe(1);
+    at("http://localhost/list?page=01");
+    const page = searchParam("page", searchParam.int);
+    expect(page.value).toBe(1);
+    page.value = 7;
+    await tick();
+    expect(search()).toBe("?page=7");
+  });
+
+  it("date: a year outside 0000-9999 removes the key on write", async () => {
+    at("http://localhost/list?day=2026-01-02");
+    const day = searchParam("day", searchParam.date);
+    day.value = new Date(Date.UTC(10000, 0, 1));
+    await tick();
+    expect(search()).toBe("");
+    at("http://localhost/list?day=2026-01-02");
+    day.value = new Date(Date.UTC(-1, 0, 1));
+    await tick();
+    expect(search()).toBe("");
+  });
+
+  it("date: leap days exist only in leap years", () => {
+    at("http://localhost/list?day=2024-02-29");
+    expect(searchParam("day", searchParam.date).value?.toISOString()).toBe(
+      "2024-02-29T00:00:00.000Z",
+    );
+    at("http://localhost/list?day=2023-02-29");
+    expect(searchParam("day", searchParam.date).value).toBe(null);
+  });
+
+  it("float: .5 and 5. parse", () => {
+    at("http://localhost/list?zoom=.5");
+    expect(searchParam("zoom", searchParam.float).value).toBe(0.5);
+    at("http://localhost/list?zoom=5.");
+    expect(searchParam("zoom", searchParam.float).value).toBe(5);
+  });
+
+  it("oneOf: an Object.prototype key such as constructor is not a listed value", () => {
+    at("http://localhost/list?sort=constructor");
+    expect(
+      searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" }).value,
+    ).toBe("new");
+  });
+
+  it("float, boolean and date work in searchParam.array", async () => {
+    at("http://localhost/list?z=1.5&z=x&z=-2");
+    const zooms = searchParam.array("z", searchParam.float);
+    expect(zooms.value).toEqual([1.5, -2]);
+    zooms.value = [0.25, 3];
+    await tick();
+    expect(search()).toBe("?z=0.25&z=3");
+
+    at("http://localhost/list?b=true&b=yes&b=false");
+    const flags = searchParam.array("b", searchParam.boolean);
+    expect(flags.value).toEqual([true, false]);
+    flags.value = [false];
+    await tick();
+    expect(search()).toBe("?b=false");
+
+    at("http://localhost/list?d=2024-02-29&d=2023-02-29&d=2026-10-20");
+    const days = searchParam.array("d", searchParam.date);
+    expect(days.value.map((d) => d.toISOString().slice(0, 10))).toEqual([
+      "2024-02-29",
+      "2026-10-20",
+    ]);
+    days.value = [
+      new Date(Date.UTC(2026, 0, 1)),
+      new Date("nope"),
+      new Date(Date.UTC(10000, 0, 1)),
+    ];
+    await tick();
+    expect(search()).toBe("?d=2026-01-01");
+  });
+
   it("SSR mode: a parser reads the request's query", async () => {
     _setSSR(true);
     const day = searchParam("day", searchParam.date);

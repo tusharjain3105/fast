@@ -107,7 +107,7 @@ function singleCodec<T>(name: string, options: SearchParamOptions<T>): Codec<T |
   const parse =
     options.parse ?? (hasDefault ? (inferredParse(name, fallback) as (raw: string) => T) : null);
   const serialize = options.serialize ?? ((value: T) => String(value));
-  const defaultText = hasDefault ? serialize(options.default as T) : null;
+  const defaultText = hasDefault ? textOf(serialize, options.default as T) : null;
   return {
     read(raw) {
       // The last of repeated keys, as url.query reads it.
@@ -118,9 +118,9 @@ function singleCodec<T>(name: string, options: SearchParamOptions<T>): Codec<T |
       return parsed.ok ? parsed.value : fallback;
     },
     write(value) {
-      if (value === null || value === undefined || isNaNValue(value)) return [];
-      const text = serialize(value);
-      return text === defaultText ? [] : [text];
+      if (value === null || value === undefined) return [];
+      const text = textOf(serialize, value);
+      return text === null || text === defaultText ? [] : [text];
     },
   };
 }
@@ -133,7 +133,7 @@ function arrayCodec<T>(name: string, options: SearchParamArrayOptions<T>): Codec
   const fallback: readonly T[] = options.default ?? [];
   const parse = options.parse ?? ((raw: string) => raw as T);
   const serialize = options.serialize ?? ((value: T) => String(value));
-  const defaultTexts = fallback.map(serialize);
+  const defaultTexts = writableTexts(serialize, fallback);
   return {
     read(raw) {
       if (raw.length === 0) return fallback;
@@ -146,17 +146,33 @@ function arrayCodec<T>(name: string, options: SearchParamArrayOptions<T>): Codec
       return values;
     },
     write(value) {
-      const texts = (value ?? []).filter((item) => !isNaNValue(item)).map(serialize);
+      const texts = writableTexts(serialize, value ?? []);
       if (texts.length === 0) return defaultTexts.length === 0 ? [] : [EMPTY_ARRAY_TEXT];
       return sameTexts(texts, defaultTexts) ? [] : texts;
     },
   };
 }
 
-// NaN and an invalid Date have no text that reads back: written, they are the default.
-function isNaNValue(value: unknown): boolean {
-  if (value instanceof Date) return Number.isNaN(value.getTime());
-  return typeof value === "number" && Number.isNaN(value);
+// NaN and an invalid Date have no text that reads back: written, they are the default
+// (an array drops them). A serializer throws UNWRITABLE for other such values.
+function textOf<T>(serialize: (value: T) => string, value: T): string | null {
+  if (typeof value === "number" && Number.isNaN(value)) return null;
+  if (value instanceof Date && Number.isNaN(value.getTime())) return null;
+  try {
+    return serialize(value);
+  } catch (error) {
+    if (error === UNWRITABLE) return null;
+    throw error;
+  }
+}
+
+function writableTexts<T>(serialize: (value: T) => string, values: readonly T[]): string[] {
+  const texts: string[] = [];
+  for (const value of values) {
+    const text = textOf(serialize, value);
+    if (text !== null) texts.push(text);
+  }
+  return texts;
 }
 
 function sameTexts(a: readonly string[], b: readonly string[]): boolean {
@@ -338,13 +354,16 @@ const DATE_TEXT = /^\d{4}-\d{2}-\d{2}$/;
 
 // Thrown by a json() parse whose validator answered with a Promise; the codec renames it.
 const ASYNC_SCHEMA = new Error("async schema");
-// The parse functions json() made, so a param can check its validator when it is made.
-const schemaParsers = new WeakSet<(raw: string) => unknown>();
+// Thrown by a built-in serialize for a value with no text that reads back.
+const UNWRITABLE = new Error("unwritable value");
+// The schema behind each parse function json() made, so a param can check it when it is made.
+const schemaParsers = new WeakMap<(raw: string) => unknown, StandardSchemaV1>();
 
 function parseInt10(raw: string): number {
   const value = Number(raw);
   if (!INT_TEXT.test(raw) || !Number.isSafeInteger(value)) throw new Error("not an integer");
-  return value;
+  // "-0" is 0: -0 would write back as "0" and compare unequal under Object.is.
+  return value === 0 ? 0 : value;
 }
 
 function parseFloatText(raw: string): number {
@@ -370,6 +389,9 @@ function parseDateText(raw: string): Date {
 }
 
 function serializeDate(value: Date): string {
+  // Outside 0000-9999 toISOString() writes a six-digit signed year that does not read back.
+  const year = value.getUTCFullYear();
+  if (year < 0 || year > 9999) throw UNWRITABLE;
   return value.toISOString().slice(0, 10);
 }
 
@@ -402,12 +424,14 @@ function json<S extends StandardSchemaV1>(schema: S): SearchParamParser<SchemaOu
     if (result.issues !== undefined) throw new Error("rejected by the schema");
     return result.value as SchemaOutput<S>;
   }
-  schemaParsers.add(parse);
+  schemaParsers.set(parse, schema);
   return { parse, serialize: (value) => JSON.stringify(value) };
 }
 
 // A validator is only known to be async once it answers, so a json() param asks it
-// at once about its default and the current URL, rather than throwing on a later read.
+// at once, about undefined and its default and the current URL, rather than throwing
+// on a later read. Some validators (zod's async refine) answer synchronously for a
+// value their type check rejects, hence the real values too.
 function checkSchema<T>(
   label: string,
   name: string,
@@ -415,7 +439,13 @@ function checkSchema<T>(
   serialize: ((value: T) => string) | undefined,
   defaults: readonly (T | undefined)[],
 ): void {
-  if (parse === undefined || serialize === undefined || !schemaParsers.has(parse)) return;
+  const schema = parse === undefined ? undefined : schemaParsers.get(parse);
+  if (parse === undefined || serialize === undefined || schema === undefined) return;
+  const probe = schema["~standard"].validate(undefined);
+  if (probe instanceof Promise) {
+    probe.catch(() => {});
+    throw asyncSchemaError(label);
+  }
   const href = withTracking(null, () => url.href);
   const texts = [
     ...defaults.filter((value) => value !== undefined).map((value) => serialize(value as T)),

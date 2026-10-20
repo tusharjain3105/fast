@@ -56,10 +56,10 @@ searchParam.array("id", searchParam.int);                              // readon
 
 | Parser | Reads | Writes |
 |---|---|---|
-| `searchParam.int` | Base-10 integers: `"1.5"`, `"1e3"` and `"0x10"` do not parse | `String(value)` |
+| `searchParam.int` | Base-10 integers, leniently: `"+1"` and `"01"` read as `1`, `"-0"` as `0`; `"1.5"`, `"1e3"` and `"0x10"` do not parse | The canonical form: `1` |
 | `searchParam.float` | Finite decimal numbers, exponent allowed: `"Infinity"` does not parse | `String(value)` |
 | `searchParam.boolean` | `"true"` or `"false"` | `"true"` or `"false"` |
-| `searchParam.date` | `YYYY-MM-DD` as a `Date` at UTC midnight; a day that does not exist (`2026-02-30`) does not parse | The UTC date as `YYYY-MM-DD`; an invalid `Date` removes the key |
+| `searchParam.date` | `YYYY-MM-DD` as a `Date` at UTC midnight; a day that does not exist (`2026-02-30`) does not parse | The UTC date as `YYYY-MM-DD`; an invalid `Date`, or a year outside 0000-9999, removes the key |
 | `searchParam.oneOf(values)` | One of `values`, typed as their union | The value |
 | `searchParam.json(schema)` | `JSON.parse`, then any [Standard Schema](https://standardschema.dev) validator (zod, valibot, arktype); typed as the schema's output | `JSON.stringify(value)` |
 
