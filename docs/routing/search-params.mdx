@@ -17,6 +17,9 @@ searchParam.array<T = string>(name: string, options?: {
   serialize?: (value: T) => string;
 } & SearchParamWriteOptions): SearchParam<readonly T[]>;
 
+// One link setting several params, each value checked against its own param
+searchParam.href(...pairs: [SearchParam<T>, T][]): string;
+
 interface SearchParamWriteOptions {
   history?: "replace" | "push";   // default "replace"
   reload?: boolean;               // default false: re-run the route's loader on write
@@ -29,6 +32,7 @@ interface SearchParam<T> {
   value: T;                       // read tracks, write updates the URL
   peek(): T;
   subscribe(cb: (value: T) => void): () => void;
+  href(value: T): string;         // the current URL with this key set: a link, not a write
 }
 ```
 
@@ -66,6 +70,12 @@ searchParam.array("id", searchParam.int);                              // readon
 | `searchParam.json(schema)` | `JSON.parse`, then any [Standard Schema](https://standardschema.dev) validator (zod, valibot, arktype); typed as the schema's output | `JSON.stringify(value)` |
 
 A value that does not parse, or that the schema rejects, reads as the default; in an array it is dropped. A schema whose `validate()` returns a Promise cannot be read synchronously: the param throws when it is made, naming the key.
+
+### `href`
+
+`q.href(value)` is the current path and query with the key set to `value`, written exactly as `q.value = value` would write it: the same text, the key in the same place, removed at the default or for a value with no text (`NaN`, an invalid `Date`), the other keys and the hash kept. It is path-relative (`/products?q=hat&page=2`) and never writes the URL. `searchParam.href([q, "hat"], [page, 1])` applies several pairs in order as one link, each value typed by its own param.
+
+A read of `href` is reactive like a read of `.value`: in JSX the link follows the URL as other writes move it. On the server it reads the request's URL, so the link is in the first HTML and works before the script loads, with JavaScript off, and for crawlers. The browser never sends the hash, so a link the server renders has none until the page hydrates.
 
 ## Why
 
@@ -105,6 +115,38 @@ export default function Products() {
 - A history call still waiting for its throttle or debounce is made at once on blur or Enter in a bound input, and dropped if any navigation (a link, `navigate()`, Back or Forward) starts first, so it never rewrites the next page's entry. The entry being left keeps the URL it last recorded.
 - `reload: true` with `bind:` runs the loader once typing stops, not per keystroke.
 
+### Links
+
+Pagination as links, so the page works before the script loads and with JavaScript off. With the script, a click is a client navigation that runs the loader; without it, the server answers the link's URL:
+
+```tsx
+const page = searchParam("page", { ...searchParam.int, default: 1 });
+
+<nav>
+  <a href={page.href(Math.max(1, page.value - 1))}>Previous</a>
+  <a href={page.href(page.value + 1)}>Next</a>
+</nav>
+```
+
+On `/products?q=hat&page=2` these are `/products?q=hat` (page 1 is the default) and `/products?q=hat&page=3`. A link that changes the filter and goes back to the first page:
+
+```tsx
+<a href={searchParam.href([status, "closed"], [page, 1])}>Closed</a>
+```
+
+### Connect to a store
+
+To keep a field of a `store()` in the URL, make the store from the param and mirror the two both ways. The URL wins on first load, and each side writes the other only when the value differs, so the two never loop:
+
+```ts
+const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+const filters = store({ sort: sort.peek() }); // the URL wins on first load
+sort.subscribe((v) => { filters.sort = v; });
+compute(() => filters.sort).subscribe((v) => { sort.value = v; });
+```
+
+Make the store from the param, in the component, rather than assigning the field after: on the server a store keeps the value it was made with (a write is ignored, see [server and shared state](../reactivity/server-and-shared-state.mdx)), so only a store made from `sort.peek()` renders the request's query. A store made at module level, shared by every request, cannot hold one visitor's query on the server; render from the param there.
+
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |
@@ -115,8 +157,9 @@ export default function Products() {
 | Defaults left out of the URL | Yes | By hand | By hand | With a search middleware |
 | URL write rate | Readers at once; history throttled 50 ms, typing debounced 300 ms | By hand | By hand | By hand |
 | On the server | The request's query | `searchParams` page prop | `Astro.url` | The request's search, validated |
+| Link to a query | `page.href(2)`, typed by the param, server-rendered | `<Link href={{ query }}>`, untyped | Build a URL by hand | `<Link search={...}>`, typed by the route |
 
-TanStack Start goes further on types: a route declares its whole search schema once, and every link and `navigate()` to that route is checked against it. A Fast `searchParam()` is typed where it is made, not where a link points at it, so a typo in an `href`'s query is not caught.
+TanStack Start goes further on types: a route declares its whole search schema once, and every link and `navigate()` to that route is checked against it. A Fast `searchParam()` is typed where it is made: `page.href()` links to the page you are on, and a hand-written `href` to another page's query is not checked.
 
 ## Examples
 
