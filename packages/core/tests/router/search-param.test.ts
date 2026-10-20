@@ -739,6 +739,21 @@ describe("searchParam(): built-in parsers", () => {
     );
   });
 
+  it("int: a non-integer write is rounded", async () => {
+    at("http://localhost/list");
+    const page = searchParam("page", { ...searchParam.int, default: 1 });
+    page.value = 1.5;
+    await tick();
+    expect(search()).toBe("?page=2");
+    page.value = 2.4;
+    await tick();
+    expect(search()).toBe("?page=2");
+    const ids = searchParam.array("id", searchParam.int);
+    ids.value = [1.5, 2.4];
+    await tick();
+    expect(search()).toBe("?page=2&id=2&id=2");
+  });
+
   it("int: -0 reads as 0", () => {
     at("http://localhost/list?page=-0");
     expect(Object.is(searchParam("page", searchParam.int).value, 0)).toBe(true);
@@ -818,6 +833,36 @@ describe("searchParam(): built-in parsers", () => {
     ];
     await tick();
     expect(search()).toBe("?d=2026-01-01");
+  });
+
+  it("json: a validator that throws synchronously still makes the param; a bad value reads as the default", () => {
+    const throwing = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "test",
+        validate: (value: unknown) => {
+          if (typeof value !== "object" || value === null) throw new Error("not an object");
+          return { value: value as { n: number } };
+        },
+      },
+    };
+    at(`http://localhost/list?f=${encodeURIComponent('"text"')}`);
+    const f = searchParam("f", { ...searchParam.json(throwing), default: { n: 0 } });
+    expect(f.value).toEqual({ n: 0 });
+    at("http://localhost/list");
+    expect(searchParam.array("f", searchParam.json(throwing)).value).toEqual([]);
+  });
+
+  it("a hand-written serialize that throws propagates from a write", () => {
+    at("http://localhost/list");
+    const n = searchParam("n", {
+      default: 0,
+      serialize: (value) => {
+        if (value === 1) throw new Error("serialize failed");
+        return String(value);
+      },
+    });
+    expect(() => (n.value = 1)).toThrow("serialize failed");
   });
 
   it("SSR mode: a parser reads the request's query", async () => {

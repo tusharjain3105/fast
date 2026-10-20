@@ -395,7 +395,12 @@ function serializeDate(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
-const intParser: SearchParamParser<number> = { parse: parseInt10, serialize: String };
+function serializeInt(value: number): string {
+  // A computed page number such as total / size must not write text that reads back as the default.
+  return String(Math.round(value));
+}
+
+const intParser: SearchParamParser<number> = { parse: parseInt10, serialize: serializeInt };
 const floatParser: SearchParamParser<number> = { parse: parseFloatText, serialize: String };
 const booleanParser: SearchParamParser<boolean> = { parse: parseBooleanText, serialize: String };
 const dateParser: SearchParamParser<Date> = { parse: parseDateText, serialize: serializeDate };
@@ -441,17 +446,26 @@ function checkSchema<T>(
 ): void {
   const schema = parse === undefined ? undefined : schemaParsers.get(parse);
   if (parse === undefined || serialize === undefined || schema === undefined) return;
-  const probe = schema["~standard"].validate(undefined);
-  if (probe instanceof Promise) {
-    probe.catch(() => {});
-    throw asyncSchemaError(label);
-  }
+  if (answersAsync(schema)) throw asyncSchemaError(label);
   const href = withTracking(null, () => url.href);
   const texts = [
     ...defaults.filter((value) => value !== undefined).map((value) => serialize(value as T)),
     ...rawValues(href, name),
   ];
   for (const text of texts) safeParse(label, parse, text);
+}
+
+// Only a Promise matters here: a validator that throws on undefined is a sync one,
+// and a param must not fail to be made over it.
+function answersAsync(schema: StandardSchemaV1): boolean {
+  try {
+    const probe = schema["~standard"].validate(undefined);
+    if (!(probe instanceof Promise)) return false;
+    probe.catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const searchParam: typeof searchParamImpl & {
