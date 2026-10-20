@@ -1327,16 +1327,31 @@ export function transform(
   // inside a branch stays reactive). Fallback expressions are recorded so Pass 3
   // does NOT compute-wrap them: they must stay renderable Node factories.
   const thunkWrappedExprStarts = new Set<number>();
+  // `<Match is={...}>` values are compared once per evaluation, not tracked, so
+  // they must reach the component as written.
+  const plainExprStarts = new Set<number>();
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXElement
+  function recordPlainIs(node: any): void {
+    for (const attr of node.openingElement.attributes ?? []) {
+      if (
+        attr.type === "JSXAttribute" &&
+        attr.name?.name === "is" &&
+        attr.value?.type === "JSXExpressionContainer"
+      ) {
+        plainExprStarts.add(attr.value.expression.start as number);
+      }
+    }
+  }
   // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXElement
   function recordSourceLocation(node: any, tag: string, root: string): void {
     const opening = node.openingElement;
     const attrs: string[] = [];
-    if (tag !== "Match") {
-      const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
-      attrs.push(`__loc={${JSON.stringify(at)}}`);
-    }
-    // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
-    const when = (opening.attributes ?? []).find((attr: any) => attr.name?.name === "when");
+    const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
+    attrs.push(`__loc={${JSON.stringify(at)}}`);
+    const when = (opening.attributes ?? []).find(
+      // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
+      (attr: any) => attr.name?.name === "when" || (tag === "Match" && attr.name?.name === "is"),
+    );
     const expr = when?.value?.type === "JSXExpressionContainer" ? when.value.expression : null;
     if (expr !== null && expr.type !== "JSXEmptyExpression") {
       const text = source.slice(expr.start as number, expr.end as number).replace(/\s+/g, " ");
@@ -1357,6 +1372,7 @@ export function transform(
       if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary" && tag !== "Dynamic") {
         return;
       }
+      if (tag === "Match") recordPlainIs(node);
 
       // Dynamic takes its children and fallback exactly as ErrorBoundary does.
       const isBoundary = tag === "ErrorBoundary" || tag === "Dynamic";
@@ -1412,6 +1428,7 @@ export function transform(
       if (eventHandlerExprStarts.has(expr.start as number)) return;
       // Control-flow fallbacks must stay renderable Node factories, not compute().
       if (thunkWrappedExprStarts.has(expr.start as number)) return;
+      if (plainExprStarts.has(expr.start as number)) return;
       if (bindDirectiveStarts.has(expr.start as number)) return;
       if (isComputeCall(expr as Expression)) return;
       if (isStaticLiteral(expr as Expression)) return;

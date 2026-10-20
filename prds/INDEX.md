@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**90 of 117 PRDs complete**, 374 of 459 tasks ticked.
+**91 of 118 PRDs complete**, 377 of 462 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -52,7 +52,7 @@ its own commits and solution note saying the old number.
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 
-## Complete (90)
+## Complete (91)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -146,6 +146,7 @@ its own commits and solution note saying the old number.
 | 132 | [search-params](./prd-132-search-params/) | `searchParam()`: writable, typed query-string state | 3 | yes |
 | 133 | [data-attributes-active-links](./prd-133-data-attributes-active-links/) | `data-*` attributes are always the app's; active links get `aria-current` | 2 | yes |
 | 134 | [page-return-values](./prd-134-page-return-values/) | A page or layout may return a string, number or nothing | 1 | yes |
+| 136 | [switch-on-is](./prd-136-switch-on-is/) | `<Switch on>` and `<Match is>` compare one value against many cases | 3 | yes |
 
 ## Planned, with no folder yet
 
