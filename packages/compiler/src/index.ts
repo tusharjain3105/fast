@@ -1330,8 +1330,8 @@ export function transform(
     const attrs: string[] = [];
     const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
     attrs.push(`__loc={${JSON.stringify(at)}}`);
-    // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
     const when = (opening.attributes ?? []).find(
+      // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
       (attr: any) => attr.name?.name === "when" || (tag === "Match" && attr.name?.name === "is"),
     );
     const expr = when?.value?.type === "JSXExpressionContainer" ? when.value.expression : null;

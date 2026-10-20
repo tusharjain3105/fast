@@ -783,3 +783,127 @@ describe("Switch on / Match is: mixing forms", () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-136 review: default with is or when, SSR string-mode errors, production
+// ---------------------------------------------------------------------------
+describe("Match default: combined with is or when", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  const child = (): Node => h("p", null, "x") as Node;
+
+  it("default with is throws in dev, naming the file and line", () => {
+    expect(() =>
+      Match({ default: true, is: 1, __loc: "routes/a.tsx:8:5", children: child } as never),
+    ).toThrow(/routes\/a\.tsx:8:5.*default/s);
+  });
+
+  it("default with when throws in dev, naming the file and line", () => {
+    expect(() =>
+      Match({ default: true, when: true, __loc: "routes/a.tsx:9:5", children: child } as never),
+    ).toThrow(/routes\/a\.tsx:9:5.*default/s);
+  });
+
+  it("in production it is a plain default", () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const container = mount(
+        Switch({
+          on: 2,
+          children: [
+            Match({ default: true, is: 1, children: () => h("p", null, "dflt") as Node } as never),
+            Match({ is: 3, children: () => h("p", null, "three") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("dflt");
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+  });
+});
+
+describe("Switch on / Match is: dev errors in SSR string mode", () => {
+  const child = (): Node => h("p", null, "x") as Node;
+
+  async function render(factory: () => Node): Promise<string> {
+    const { renderToString } = await import("../../src/ssr/render");
+    return renderToString(factory);
+  }
+
+  it("mixing when into a Switch with on throws", async () => {
+    await expect(
+      render(() =>
+        Switch({
+          on: 1,
+          __loc: "routes/a.tsx:4:3",
+          children: [Match({ when: true, __loc: "routes/a.tsx:5:5", children: child } as never)],
+        } as never),
+      ),
+    ).rejects.toThrow(/routes\/a\.tsx:5:5/);
+  });
+
+  it("two defaults throw", async () => {
+    await expect(
+      render(() =>
+        Switch({
+          on: 1,
+          __loc: "routes/a.tsx:4:3",
+          children: [
+            Match({ default: true, children: child } as never),
+            Match({ default: true, children: child } as never),
+          ],
+        } as never),
+      ),
+    ).rejects.toThrow(/routes\/a\.tsx:4:3.*two/s);
+  });
+
+  it("default with is throws", async () => {
+    await expect(
+      render(() =>
+        Match({ default: true, is: 1, __loc: "routes/a.tsx:6:5", children: child } as never),
+      ),
+    ).rejects.toThrow(/routes\/a\.tsx:6:5/);
+  });
+});
+
+describe("Switch without on in production", () => {
+  let previous: string | undefined;
+  beforeEach(() => {
+    _setSSR(false);
+    previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+  });
+  afterEach(() => {
+    _setSSR(true);
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+
+  it("an is first case sets the form: when cases are skipped", () => {
+    const container = mount(
+      Switch({
+        children: [
+          Match({ is: undefined, children: () => h("p", null, "is") as Node } as never),
+          Match({ when: true, children: () => h("p", null, "when") as Node } as never),
+        ],
+      } as never),
+    );
+    expect(container.textContent).toBe("is");
+  });
+
+  it("a when first case sets the form: is cases are skipped", () => {
+    const container = mount(
+      Switch({
+        children: [
+          Match({ when: false, children: () => h("p", null, "when") as Node } as never),
+          Match({ is: undefined, children: () => h("p", null, "is") as Node } as never),
+        ],
+      } as never),
+    );
+    expect(container.textContent).toBe("");
+  });
+});

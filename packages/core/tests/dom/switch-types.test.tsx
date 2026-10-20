@@ -44,6 +44,22 @@ function rejected(): unknown[] {
     <Match<Status> is={["error", "idle"]}>
       <i />
     </Match>,
+    // @ts-expect-error - a bare Match has no condition
+    <Match>
+      <i />
+    </Match>,
+    // @ts-expect-error - default stands alone
+    <Match default is="loading">
+      <i />
+    </Match>,
+    // @ts-expect-error - default stands alone
+    <Match default when={true}>
+      <i />
+    </Match>,
+    // @ts-expect-error - is and when do not mix
+    <Match is="loading" when={true}>
+      <i />
+    </Match>,
     // @ts-expect-error - on is not a Match prop
     <Match on="loading">
       <i />

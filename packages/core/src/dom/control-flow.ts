@@ -729,13 +729,7 @@ interface MatchDescriptor {
 // Match returns a comment node tagged in this registry so Switch can detect it.
 const _matchRegistry = new WeakMap<Comment, MatchDescriptor>();
 
-export interface MatchProps<T = unknown> {
-  when?: Reactive<unknown> | boolean;
-  // Value form: matches when the enclosing <Switch on> value is Object.is-equal to
-  // this value, or to any element when an array is given.
-  is?: T | readonly T[];
-  // The catch-all: renders when no other case matches, wherever it is written.
-  default?: boolean;
+interface MatchCommon {
   // Eager Node for direct callers; thunk when emitted by the compiler so the
   // case can be (re)built lazily as real DOM after hydration.
   children?: Node | (() => Node);
@@ -744,9 +738,25 @@ export interface MatchProps<T = unknown> {
   __loc?: string;
 }
 
+// One form per Match: a condition, a value, or the catch-all on its own.
+export type MatchProps<T = unknown> = MatchCommon &
+  (
+    | { when: Reactive<unknown> | boolean; is?: never; default?: never }
+    // Matches when the enclosing <Switch on> value is Object.is-equal to this
+    // value, or to any element when an array is given.
+    | { is: T | readonly T[]; when?: never; default?: never }
+    // Renders when no other case matches, wherever it is written.
+    | { default: true; when?: never; is?: never }
+  );
+
 export function Match<T = unknown>(props: MatchProps<T>): Node {
   const { when: rawWhen, is, children, __expr, __loc } = props;
   const hasIs = "is" in props;
+  if (props.default === true && (hasIs || props.when !== undefined) && _isDev()) {
+    throw new Error(
+      `[fast] <Match default> at ${__loc ?? "an unknown location"} also has ${hasIs ? "is" : "when"}; default stands alone.`,
+    );
+  }
   if (hasIs && props.when !== undefined && _isDev()) {
     throw new Error(
       `[fast] <Match> at ${__loc ?? "an unknown location"} has both is and when; use is with <Switch on>, or when alone.`,

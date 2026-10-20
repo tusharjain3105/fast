@@ -17,12 +17,11 @@ interface ForProps<T> {
 }
 
 interface SwitchProps<T> { on?: Reactive<T> | T; children?: Node | Node[] }   // expects Match children
-interface MatchProps<T> {
-  when?: Reactive<unknown> | boolean;   // the condition form
-  is?: T | readonly T[];                // the value form, with Switch on
-  default?: boolean;                    // the catch-all
-  children?: Node | (() => Node);
-}
+type MatchProps<T> = { children?: Node | (() => Node) } & (
+  | { when: Reactive<unknown> | boolean }   // the condition form
+  | { is: T | readonly T[] }                // the value form, with Switch on
+  | { default: true }                       // the catch-all, on its own
+);
 
 function conditional(
   condition: Reactive<unknown> | boolean,
@@ -101,7 +100,9 @@ When every case compares the same value, name it once with `on` and list the val
 - `Match default` renders when no other case matches, wherever it is written: it is always evaluated last. A `Switch` takes one `default`.
 - The first matching case wins, as in the `when` form. The `when` form is unchanged and keeps working.
 
-A `Switch` uses one form. Mixing `on`/`is` with `when` in the same `Switch`, putting `is` and `when` on one `Match`, or writing two `default` cases throws in development with the file and line. In a production build the `Switch` takes the first form it sees and the first `default`, and skips cases of the other form. `is` is typed against `on` when the type is given: `<Match<Status> is="idle">` is an error if `"idle"` is not a `Status`.
+- `on` compares by identity, so an array-valued `on` matches only by wrapping it in a list: `is={[arr]}`. `is={arr}` would be read as a list of values.
+
+A `Switch` uses one form. Mixing `on`/`is` with `when` in the same `Switch`, putting `is` and `when` on one `Match`, adding `is` or `when` to a `Match default`, or writing two `default` cases throws in development with the file and line. In a production build the `Switch` takes the first form it sees and the first `default`, skips cases of the other form, and reads a `Match default` with `is` or `when` as a plain default. `is` is typed against `on` when the type is given: `<Match<Status> is="idle">` is an error if `"idle"` is not a `Status`.
 
 ## Compared with
 
