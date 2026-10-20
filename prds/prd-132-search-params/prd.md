@@ -40,3 +40,9 @@ defaults or debounce.
 
 - Core unit tests for parsing, defaults, arrays, batching, history mode, server behaviour.
 - e2e: a search box with debounced `bind:`, pagination with push and Back, a filter with `reload: true`.
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-20 | Compared with nuqs: built-in parsers, value at once with a throttled URL, typed links, no groups yet, repeated keys (user: 1a, 2a, 3a, 4a, 5a) | The Debounce row above is superseded: typing updates readers at once and only the history call waits. Parsers, throttle and links ship in PRD-135 | PRD-135 |

@@ -1,0 +1,5 @@
+[
+  {"category": "functional", "description": "Built-in parsers searchParam.int, float, boolean, date, oneOf, json(schema) with Standard Schema validation, typed, usable in searchParam.array (FR1, FR2)", "steps": ["Step 1: Core and type tests; see them fail", "Step 2: Implement in search-param.ts", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "A write updates readers at once; history calls throttled (50 ms default, throttle option, 0 per tick); bind: typing updates readers per keystroke and debounces only the history call and reload; a navigation drops a waiting call (FR3, FR4)", "steps": ["Step 1: Unit and e2e tests; see them fail", "Step 2: Implement in search-param.ts and url.ts", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "q.href(value) and searchParam.href(...pairs) build typed, reactive links, server-rendered from the request URL; docs Parsers and Links sections (FR5)", "steps": ["Step 1: Unit and e2e tests (link works with JavaScript off); see them fail", "Step 2: Implement and document", "Step 3: Run every suite"], "passes": false}
+]
