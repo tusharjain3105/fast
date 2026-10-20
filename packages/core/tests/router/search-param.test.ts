@@ -17,6 +17,7 @@ import {
   url,
 } from "@fast/core";
 
+import { initRouter } from "../../src/client";
 import { fireUnmountLifecycles } from "../../src/dom/events";
 import { h } from "../../src/dom/h";
 import { _setSSR } from "../../src/reactivity/env";
@@ -482,15 +483,79 @@ describe("searchParam(): bind:value", () => {
     replace.mockRestore();
   });
 
-  it("a waiting history call is dropped by a navigation, even to the same path", async () => {
+  it("a navigation, even to the same path, first writes the waiting value into the entry it leaves", async () => {
     at("http://localhost/list");
+    const before = window.history.length;
+    const replace = spyOn(window.history, "replaceState");
+    const push = spyOn(window.history, "pushState");
     const q = searchParam("q", { debounce: 20 });
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     typeInto(el, "typed");
     navigate("http://localhost/list?sort=new");
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(String(replace.mock.calls[0]?.[2])).toBe("http://localhost/list?q=typed");
     await Bun.sleep(50);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(String(push.mock.calls[0]?.[2])).toBe("http://localhost/list?sort=new");
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(window.history.length).toBe(before + 1);
     expect(q.value).toBe(null);
     expect(search()).toBe("?sort=new");
+    replace.mockRestore();
+    push.mockRestore();
+  });
+
+  it("a same-page hash link keeps the typed value: it lands with the new hash URL", async () => {
+    at("http://localhost/list?q=old");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { debounce: 20 });
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "typed");
+    const a = document.createElement("a");
+    a.setAttribute("href", "#reviews");
+    document.body.appendChild(a);
+    initRouter();
+    let routerLeftIt = false;
+    // After the router's listener: happy-dom's own fragment navigation is replaced by the steps below.
+    const takeOver = (event: Event): void => {
+      routerLeftIt = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    window.addEventListener("click", takeOver);
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    window.removeEventListener("click", takeOver);
+    expect(routerLeftIt).toBe(true);
+    // What a browser does for a fragment link: a new entry, popstate, then hashchange.
+    window.history.pushState(null, "", "http://localhost/list?q=old#reviews");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new Event("hashchange"));
+    expect(q.value).toBe("typed");
+    expect(url.hash).toBe("#reviews");
+    expect(el.value).toBe("typed");
+    await Bun.sleep(50);
+    expect(window.location.href).toBe("http://localhost/list?q=typed#reviews");
+    expect(replace).toHaveBeenCalledTimes(1);
+    a.remove();
+    replace.mockRestore();
+  });
+
+  it("a Back to a hash entry still drops the waiting call", async () => {
+    at("http://localhost/list#top");
+    window.history.pushState(null, "", "http://localhost/list#reviews");
+    _reinitUrlStore();
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { debounce: 20 });
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "typed");
+    window.history.replaceState(null, "", "http://localhost/list#top");
+    replace.mockClear();
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new Event("hashchange"));
+    await Bun.sleep(50);
+    expect(replace).not.toHaveBeenCalled();
+    expect(q.value).toBe(null);
+    expect(window.location.href).toBe("http://localhost/list#top");
+    replace.mockRestore();
   });
 
   it("unmounting the element keeps the typed value, and the URL still follows", async () => {
@@ -704,6 +769,38 @@ describe("searchParam(): URL throttle", () => {
     replace.mockRestore();
   });
 
+  it("bind: on a range input is not typing: the history call waits only for the throttle", () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const vol = searchParam("vol", { ...searchParam.int, default: 0 });
+    const el = h("input", { type: "range", "bind:value": vol }) as HTMLInputElement;
+    for (const value of ["10", "20", "30"]) {
+      typeInto(el, value);
+      jest.advanceTimersByTime(10);
+    }
+    expect(vol.value).toBe(30);
+    jest.advanceTimersByTime(20);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?vol=30");
+    replace.mockRestore();
+  });
+
+  it("bind: on a range input types the value for an int or float param", () => {
+    at("http://localhost/list?vol=40&gain=0.5");
+    const vol = searchParam("vol", { ...searchParam.int, default: 0 });
+    const gain = searchParam("gain", searchParam.float);
+    const a = h("input", { type: "range", "bind:value": vol }) as HTMLInputElement;
+    const b = h("input", { type: "range", step: "0.1", "bind:value": gain }) as HTMLInputElement;
+    expect(a.value).toBe("40");
+    expect(b.value).toBe("0.5");
+    typeInto(a, "41");
+    typeInto(b, "0.7");
+    expect(vol.value).toBe(41);
+    expect(gain.value).toBe(0.7);
+    jest.advanceTimersByTime(50);
+    expect(search()).toBe("?vol=41&gain=0.7");
+  });
+
   it("reload: true moves the route key when the history call happens, not per write", () => {
     at("http://localhost/list");
     const q = searchParam("q", { default: "", reload: true });
@@ -731,19 +828,109 @@ describe("searchParam(): URL throttle", () => {
     expect(_routeKey()).toBe("/list?cat=feet");
   });
 
-  it("navigate() drops a waiting history call, so it never rewrites the next entry", async () => {
+  it("navigate() writes the waiting value into the entry it leaves, never the next one", async () => {
     at("http://localhost/list");
     const replace = spyOn(window.history, "replaceState");
     const q = searchParam("q", { reload: true });
     q.value = "typed";
     expect(url.href).toBe("http://localhost/list?q=typed");
     navigate("http://localhost/next");
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(String(replace.mock.calls[0]?.[2])).toBe("http://localhost/list?q=typed");
     for (let i = 0; i < 5; i++) await Promise.resolve();
     jest.advanceTimersByTime(500);
-    expect(replace).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(window.location.href).toBe("http://localhost/next");
     expect(url.href).toBe("http://localhost/next");
     expect(_routeKey()).toBe("/next");
+    replace.mockRestore();
+  });
+
+  it("navigate() runs no reload for the page it leaves: the entry keeps the rendered route key", () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { reload: true });
+    const keys: string[] = [];
+    compute(() => _routeKey()).subscribe((value) => keys.push(value));
+    q.value = "typed";
+    navigate("http://localhost/next");
+    expect(keys).toEqual([]);
+    expect(_routeKey()).toBe("/list");
+    expect(replace.mock.calls[0]?.[0]).toEqual({ __fastRouteKey: "/list" });
+    replace.mockRestore();
+  });
+
+  it("navigate() writes a waiting push as its own entry before the navigation's", async () => {
+    at("http://localhost/list");
+    const before = window.history.length;
+    const push = spyOn(window.history, "pushState");
+    const page = searchParam("page", { default: 1, history: "push" });
+    page.value = 2;
+    navigate("http://localhost/next");
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(push.mock.calls.map((call) => String(call[2]))).toEqual([
+      "http://localhost/list?page=2",
+      "http://localhost/next",
+    ]);
+    expect(window.history.length).toBe(before + 2);
+    push.mockRestore();
+  });
+
+  it("a write after navigate() starts lands on the entry being left, never the next page's", async () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const push = spyOn(window.history, "pushState");
+    const q = searchParam("q");
+    navigate("http://localhost/next");
+    q.value = "late";
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    jest.advanceTimersByTime(500);
+    expect(replace.mock.calls.map((call) => String(call[2]))).toEqual([
+      "http://localhost/list?q=late",
+    ]);
+    expect(replace.mock.invocationCallOrder[0]).toBeLessThan(push.mock.invocationCallOrder[0] ?? 0);
+    expect(window.location.href).toBe("http://localhost/next");
+    expect(url.href).toBe("http://localhost/next");
+    replace.mockRestore();
+    push.mockRestore();
+  });
+
+  it("a navigation to another path after a write: a route-key reader sees the new pathname", async () => {
+    at("http://localhost/list");
+    const seen: string[] = [];
+    compute(() => `${url.href}\n${_routeKey()}`).subscribe(() => seen.push(url.pathname));
+    searchParam("page", { default: 1, history: "push" }).value = 2;
+    jest.advanceTimersByTime(50);
+    expect(url.pathname).toBe("/list");
+    navigate("/next");
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(seen).toEqual(["/list", "/next"]);
+  });
+
+  it("Back to another path after a write: a route-key reader sees the new pathname", () => {
+    at("http://localhost/next");
+    window.history.pushState(null, "", "http://localhost/list");
+    _reinitUrlStore();
+    const seen: string[] = [];
+    compute(() => `${url.href}\n${_routeKey()}`).subscribe(() => seen.push(url.pathname));
+    searchParam("page", { default: 1, history: "push" }).value = 2;
+    jest.advanceTimersByTime(50);
+    expect(url.pathname).toBe("/list");
+    window.history.replaceState(null, "", "http://localhost/next");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(seen).toEqual(["/list", "/next"]);
+  });
+
+  it("a waiting call owed to an entry history has since left is never written", () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q");
+    q.value = "typed";
+    // Another script pushes an entry the router never hears about.
+    window.history.pushState(null, "", "http://localhost/elsewhere");
+    jest.advanceTimersByTime(500);
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.location.href).toBe("http://localhost/elsewhere");
     replace.mockRestore();
   });
 });
@@ -1263,16 +1450,27 @@ describe("searchParam(): connected to a store", () => {
   });
   afterEach(() => _setSSR(true));
 
-  function connect(): { sort: SearchParam<"new" | "top">; filters: { sort: "new" | "top" } } {
+  // The recipe as the docs show it: a component whose root element ends both subscriptions.
+  function connect(): {
+    sort: SearchParam<"new" | "top">;
+    filters: { sort: "new" | "top" };
+    view: Element;
+  } {
     const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
     const filters = store({ sort: sort.peek() });
-    sort.subscribe((v) => {
+    const stopUrl = sort.subscribe((v) => {
       filters.sort = v;
     });
-    compute(() => filters.sort).subscribe((v) => {
+    const stopStore = compute(() => filters.sort).subscribe((v) => {
       sort.value = v;
     });
-    return { sort, filters };
+    const view = h("section", {
+      onUnmount: () => {
+        stopUrl();
+        stopStore();
+      },
+    }) as Element;
+    return { sort, filters, view };
   }
 
   it("the URL wins on first load", () => {
@@ -1298,6 +1496,26 @@ describe("searchParam(): connected to a store", () => {
     expect(search()).toBe("");
     // One history call per change: the echo back is a no-op.
     expect(replace.mock.calls.length).toBe(2);
+    replace.mockRestore();
+  });
+
+  it("unmounting ends both subscriptions: neither side writes the other after", async () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const { sort, filters, view } = connect();
+    fireUnmountLifecycles(view);
+
+    filters.sort = "top";
+    expect(sort.value).toBe("new");
+    await tick();
+    expect(replace).not.toHaveBeenCalled();
+
+    sort.value = "top";
+    filters.sort = "new";
+    sort.value = "new";
+    expect(filters.sort).toBe("new");
+    sort.value = "top";
+    expect(filters.sort).toBe("new");
     replace.mockRestore();
   });
 

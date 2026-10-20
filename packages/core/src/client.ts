@@ -42,7 +42,7 @@ export { hydrate, hydrateApp } from "./ssr/hydrate";
 import { _hardNavigate } from "./dom/layout-outlet";
 import { _isPageLoading } from "./router/hash-scroll";
 import { navigationUrl } from "./router/nav-url";
-import { navigate } from "./router/url";
+import { _samePageHashLink, navigate } from "./router/url";
 import { hydrateApp } from "./ssr/hydrate";
 
 type ClientComponent = (props: Record<string, unknown>) => Node;
@@ -105,7 +105,10 @@ export function initRouter(): void {
     // A hash on this same page is the browser's job: it scrolls, adds a history
     // entry and fires hashchange, which the url store follows. Not while a page
     // loads: the address bar then shows the new URL over the old page.
-    if (!_isPageLoading() && isSamePageHash(resolved, href)) return;
+    if (!_isPageLoading() && isSamePageHash(resolved, href)) {
+      _samePageHashLink(resolved.href);
+      return;
+    }
 
     event.preventDefault();
     navigate(resolved.pathname + resolved.search + resolved.hash);

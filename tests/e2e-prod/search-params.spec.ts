@@ -99,3 +99,19 @@ test("a pagination link follows writes in the built app", async ({ page }) => {
   await expect(page.getByTestId("sp-page-data")).toHaveText("page-data=3");
   await expect(page.getByTestId("sp-shown")).toHaveText("shirt,shorts");
 });
+
+// PRD-135: a link clicked while the URL waits writes the typed query into the entry it leaves.
+test("a link clicked while the URL waits: Back returns to the typed query in the built app", async ({
+  page,
+}) => {
+  await page.goto("/search-params");
+  await interactive(page);
+  await page.getByTestId("sp-q").pressSequentially("bo", { delay: 10 });
+  // A dispatched click leaves the focus in the box, so no blur writes the URL first.
+  await page.getByTestId("sp-link-away").dispatchEvent("click");
+  await expect(page.getByTestId("links-page")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/search-params\?q=bo$/);
+  await expect(page.getByTestId("sp-q")).toHaveValue("bo");
+  await expect(page.getByTestId("sp-shown")).toHaveText("boots");
+});

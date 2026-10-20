@@ -61,8 +61,15 @@ type PendingHistory = {
   typingDue: number | null;
   onTick: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  // The address of the entry the call is owed to. Once history stands anywhere
+  // else the entry is not the current one, and replacing it would rewrite another.
+  entry: string;
 };
 let pendingHistory: PendingHistory | null = null;
+
+// The URL a same-page hash link left to the browser goes to while a call waits:
+// the popstate and hashchange that follow are that link, not a Back or Forward.
+let hashLinkTarget: string | null = null;
 
 /**
  * Creates a reactive URL store.
@@ -135,15 +142,25 @@ export function createUrlStore(
       // A store an earlier _reinitUrlStore() replaced (tests) still listens; only the live one follows.
       if (stateStore !== _singletonState) return;
       _cancelHashScroll();
+      // Browsers report a fragment link with a popstate before its hashchange.
+      if (carryPendingToHashLink(false)) return;
+      hashLinkTarget = null;
+      // Back and Forward cannot write the entry they left: the waiting call is dropped.
       dropPendingHistory();
+      const key = routeKeyForEntry(window.location.href, window.history.state);
+      // href first: see the same order in navigate().
       batch(() => {
-        keepRouteKeyForEntry(window.location.href, window.history.state);
         stateStore.href = window.location.href; // Sync from browser back/prev
+        shallowKey.value = key;
       });
     });
     // A same-page hash link is left to the browser, which reports it here.
     window.addEventListener("hashchange", () => {
+      if (stateStore !== _singletonState) return;
       _hashChanged();
+      const carried = carryPendingToHashLink(true);
+      hashLinkTarget = null;
+      if (carried) return;
       // The browser moved to a URL without the unflushed query: it is a navigation too.
       dropPendingHistory();
       if (stateStore.href !== window.location.href) stateStore.href = window.location.href;
@@ -214,6 +231,7 @@ export const url = new Proxy({} as UrlStore, {
 export function _reinitUrlStore() {
   shallowKey = _serverWritable(() => state<{ at: string; key: string } | null>(null));
   dropPendingHistory();
+  hashLinkTarget = null;
   const newStore = createUrlStore(undefined, true);
   _singletonStore = newStore.store;
   _singletonState = newStore._state;
@@ -285,8 +303,9 @@ export function navigate(targetHref: string): void {
   }
 
   const currentId = ++_navigationId;
-  // Owed to the page being left: written later it would rewrite the next page's entry.
-  dropPendingHistory();
+  hashLinkTarget = null;
+  // Owed to the page being left, so Back returns to it as typed.
+  flushHistoryBeforeLeaving();
   // Queued before any route guard runs, so input during a slow guard counts too.
   _queueHashScroll(targetHref);
   const s = _singletonState;
@@ -333,15 +352,19 @@ export function navigate(targetHref: string): void {
     // If a new navigation started while this was yielding/guarding, cancel this one
     if (_navigationId !== currentId) return;
 
+    // A write made while a guard ran is owed to the page being left too.
+    flushHistoryBeforeLeaving();
     window.history.pushState({}, "", targetHref);
     // Armed before the href write: a client page renders inside it and settles at once.
     _armHashScroll();
     const hrefChanged = !Object.is(s.href, targetHref);
     // One notification: the Outlet compares the new href's own key with the
     // rendered one, so a URL a searchParam() write already showed still loads.
+    // href before the route key: a batch flushes each notifier in turn, and a
+    // route-key reader flushed first would read url.pathname not yet marked stale.
     batch(() => {
-      shallowKey.value = null;
       s.href = targetHref;
+      shallowKey.value = null;
       s.from = null;
       s.to = null;
       s.pending = false;
@@ -374,14 +397,14 @@ export function _routeKey(): string {
 
 // A Back or Forward onto an entry rendered for the route key on screen moves
 // no data, so the page stays; any other entry renders for its own URL.
-function keepRouteKeyForEntry(href: string, entryState: unknown): void {
+function routeKeyForEntry(href: string, entryState: unknown): { at: string; key: string } | null {
   const recorded =
     entryState !== null && typeof entryState === "object"
       ? Reflect.get(entryState, ROUTE_KEY_STATE)
       : undefined;
   const target = pathAndSearch(href);
   const entryKey = typeof recorded === "string" ? recorded : target;
-  shallowKey.value = entryKey === _routeKey() ? { at: target, key: entryKey } : null;
+  return entryKey === _routeKey() ? { at: target, key: entryKey } : null;
 }
 
 export type ShallowWriteOptions = {
@@ -407,8 +430,8 @@ export function _writeShallowHref(href: string, options: ShallowWriteOptions): v
   const key = { at: pathAndSearch(href), key: _routeKey() };
   scheduleHistory(options);
   batch(() => {
-    shallowKey.value = key;
     s.href = href;
+    shallowKey.value = key;
   });
 }
 
@@ -421,6 +444,7 @@ function scheduleHistory(options: ShallowWriteOptions): void {
     typingDue: null,
     onTick: false,
     timer: null,
+    entry: window.location.href,
   };
   pendingHistory = pending;
   pending.push ||= options.push;
@@ -446,6 +470,41 @@ function scheduleHistory(options: ShallowWriteOptions): void {
   );
 }
 
+// A navigation leaves the page without the loader a reload write asked for: the
+// entry keeps the route key the page was rendered for, and Back renders it afresh.
+function flushHistoryBeforeLeaving(): void {
+  const pending = pendingHistory;
+  if (pending === null) return;
+  dropPendingHistory();
+  if (pending.entry !== window.location.href) return;
+  writeHistoryEntry(pending.push, _routeKey());
+}
+
+/**
+ * Called by the link handler when it leaves a same-page hash link to the browser.
+ * The browser's new entry has the recorded query, not the typed one, so the
+ * waiting call moves to that entry and writes the typed query there.
+ */
+export function _samePageHashLink(target: string): void {
+  hashLinkTarget = pendingHistory === null ? null : target;
+}
+
+// `onEntry`: a hashchange that finds history still on the entry the call is owed
+// to (the popstate before it already carried it) has not left that entry.
+function carryPendingToHashLink(onEntry: boolean): boolean {
+  const pending = pendingHistory;
+  if (pending === null) return false;
+  const landed = window.location.href;
+  if (landed !== hashLinkTarget && !(onEntry && landed === pending.entry)) return false;
+  pending.entry = landed;
+  // The hash link already made the new entry: a push would add a second one.
+  pending.push = false;
+  const next = new URL(_singletonState.href, landed);
+  next.hash = new URL(landed).hash;
+  if (_singletonState.href !== next.href) _singletonState.href = next.href;
+  return true;
+}
+
 function dropPendingHistory(): void {
   if (pendingHistory?.timer != null) clearTimeout(pendingHistory.timer);
   pendingHistory = null;
@@ -460,6 +519,7 @@ function flushHistory(): void {
   const pending = pendingHistory;
   if (pending === null) return;
   dropPendingHistory();
+  if (pending.entry !== window.location.href) return;
   writeHistoryEntry(
     pending.push,
     pending.reload ? pathAndSearch(_singletonState.href) : _routeKey(),

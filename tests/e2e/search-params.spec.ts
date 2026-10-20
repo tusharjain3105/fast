@@ -146,6 +146,56 @@ test.describe("searchParam()", () => {
     expect(calls).toEqual(["/__fast/data/search-params?page=2"]);
   });
 
+  // PRD-135: the link writes the waiting query into the entry it leaves first.
+  test("a link clicked while the URL waits: Back returns to the typed query", async ({ page }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    await page.getByTestId("sp-q").pressSequentially("bo", { delay: 10 });
+    // A dispatched click leaves the focus in the box, so no blur writes the URL first.
+    await page.getByTestId("sp-link-away").dispatchEvent("click");
+    await expect(page.getByTestId("links-page")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/search-params\?q=bo$/);
+    await expect(page.getByTestId("sp-q")).toHaveValue("bo");
+    await expect(page.getByTestId("sp-shown")).toHaveText("boots");
+  });
+
+  test("a mouse click on a link after typing: Back returns to the typed query", async ({
+    page,
+  }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    await page.getByTestId("sp-q").pressSequentially("bo", { delay: 10 });
+    await page.getByTestId("sp-link-away").click();
+    await expect(page.getByTestId("links-page")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/search-params\?q=bo$/);
+    await expect(page.getByTestId("sp-q")).toHaveValue("bo");
+  });
+
+  test("a same-page hash link while the URL waits keeps the typed query", async ({ page }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    const historyLength = await page.evaluate(() => history.length);
+    await page.getByTestId("sp-q").pressSequentially("bo", { delay: 10 });
+    await page.getByTestId("sp-link-hash").dispatchEvent("click");
+    await expect(page).toHaveURL(/\/search-params\?q=bo#results$/);
+    await expect(page.getByTestId("sp-q")).toHaveValue("bo");
+    await expect(page.getByTestId("sp-shown")).toHaveText("boots");
+    // The hash link's own entry, and no second one for the query.
+    expect(await page.evaluate(() => history.length)).toBe(historyLength + 1);
+  });
+
+  test("a bound slider writes the URL without waiting for a debounce", async ({ page }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    await page.getByTestId("sp-vol").fill("40");
+    await expect(page.getByTestId("sp-vol-out")).toHaveText("vol=40");
+    // Inside the 300 ms typing wait: only the 50 ms throttle can have written it.
+    await page.waitForTimeout(150);
+    expect(await page.evaluate(() => location.search)).toBe("?vol=40");
+  });
+
   test("blur writes typed text before the debounce ends", async ({ page }) => {
     await page.goto("/search-params");
     await interactive(page);

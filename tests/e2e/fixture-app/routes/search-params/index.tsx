@@ -16,7 +16,7 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
   const q = searchParam("q", { default: "" });
   const page = searchParam("page", { default: 1, history: "push" });
   const cat = searchParam("cat", { default: "all", reload: true });
-  // PRD-135: a slider written per input event, so the history call is throttled.
+  // PRD-135: a bound slider writes per input event, so the history call is throttled.
   const vol = searchParam("vol", { ...searchParam.int, default: 0 });
   const bumps = state(0);
 
@@ -30,7 +30,9 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
       <input data-testid="sp-q" bind:value={q} />
       <p data-testid="sp-q-out">{`q=${q.value}`}</p>
       <p data-testid="sp-page-out">{`page=${page.value}`}</p>
-      <p data-testid="sp-shown">{shown}</p>
+      <p id="results" data-testid="sp-shown">
+        {shown}
+      </p>
       <button type="button" data-testid="sp-next" onClick={() => (page.value += 1)}>
         next
       </button>
@@ -38,14 +40,7 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
         <option value="all">all</option>
         <option value="feet">feet</option>
       </select>
-      <input
-        type="range"
-        min="0"
-        max="100"
-        data-testid="sp-vol"
-        value={compute(() => String(vol.value))}
-        onInput={(event: Event) => (vol.value = Number((event.target as HTMLInputElement).value))}
-      />
+      <input type="range" min="0" max="100" data-testid="sp-vol" bind:value={vol} />
       <p data-testid="sp-vol-out">{`vol=${vol.value}`}</p>
       <p data-testid="sp-cat-data">{`cat=${data.cat}`}</p>
       <p data-testid="sp-page-data">{`page-data=${data.page}`}</p>
@@ -59,6 +54,12 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
       </nav>
       <a href="/search-params?page=2" data-testid="sp-link-page-2">
         page 2
+      </a>
+      <a href="/links/x" data-testid="sp-link-away">
+        away
+      </a>
+      <a href="#results" data-testid="sp-link-hash">
+        results
       </a>
       <button type="button" data-testid="sp-bump" onClick={() => (bumps.value += 1)}>
         {compute(() => String(bumps.value))}

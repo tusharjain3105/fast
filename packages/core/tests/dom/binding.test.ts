@@ -194,6 +194,23 @@ describe("h() - control matrix", () => {
     expect(age.value).toBe("42");
   });
 
+  it("type=range writes a number on each input event when the signal holds one", () => {
+    const volume = state(30);
+    const el = h("input", { type: "range", "bind:value": volume }) as HTMLInputElement;
+    expect(el.value).toBe("30");
+    typeInto(el, "42");
+    expect(volume.value).toBe(42);
+    volume.value = 7;
+    expect(el.value).toBe("7");
+  });
+
+  it("type=range keeps a string when the signal holds one", () => {
+    const volume = state("30");
+    const el = h("input", { type: "range", "bind:value": volume }) as HTMLInputElement;
+    typeInto(el, "42");
+    expect(volume.value).toBe("42");
+  });
+
   it("type=number cleared writes null, not 0, NaN or the previous value", () => {
     const age = state<number | null>(30);
     const el = h("input", { type: "number", "bind:value": age }) as HTMLInputElement;

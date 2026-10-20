@@ -37,7 +37,14 @@ function boundWriter(box: WritableBox): BoundWriter | null {
   return typeof make === "function" ? (make.call(box) as BoundWriter) : null;
 }
 
-type ControlKind = "text" | "number" | "checkbox" | "radio" | "select" | "select-multiple";
+type ControlKind =
+  | "text"
+  | "number"
+  | "range"
+  | "checkbox"
+  | "radio"
+  | "select"
+  | "select-multiple";
 
 type BindingProps = Record<string, unknown> | null;
 
@@ -140,6 +147,7 @@ function controlKind(tag: string, key: string, props: BindingProps): ControlKind
   if (tag === "select") return plainPropValue(props?.multiple) ? "select-multiple" : "select";
   if (key === "checked") return type === "radio" ? "radio" : "checkbox";
   if (tag === "input" && type === "number") return "number";
+  if (tag === "input" && type === "range") return "range";
   return "text";
 }
 
@@ -272,6 +280,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     if (touchable) Reflect.set(box, "touched", true);
   }
 
+  // A range writes per input event too, but nothing is being typed: its value is final each time.
   const typing = kind === "text" || kind === "number";
   const writer = boundWriter(box);
 
@@ -297,6 +306,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
         writeBound(coerceSelect(select.value, current));
         break;
       case "number":
+      case "range":
         writeBound(coerceNumber(input.value, current));
         break;
       default:
@@ -308,7 +318,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
   apply(reader.value);
   reader.subscribe(apply);
 
-  const writeEvent = typing ? "input" : "change";
+  const writeEvent = typing || kind === "range" ? "input" : "change";
   el.addEventListener(writeEvent, write);
   el.addEventListener("blur", markTouched);
   if (writer === null) return;
