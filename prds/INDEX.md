@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**91 of 119 PRDs complete**, 377 of 465 tasks ticked.
+**91 of 119 PRDs complete**, 378 of 465 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -51,7 +51,7 @@ its own commits and solution note saying the old number.
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
-| 135 | [search-param-parity](./prd-135-search-param-parity/) | `searchParam()` parity with nuqs: built-in parsers, throttled URL, typed links | Not started |
+| 135 | [search-param-parity](./prd-135-search-param-parity/) | `searchParam()` parity with nuqs: built-in parsers, throttled URL, typed links | In progress (1/3) |
 
 ## Complete (91)
 

@@ -29,6 +29,8 @@ Where Fast already leads, and stays: no adapter or provider, only the nodes that
 |---|---|---|
 | Built-in parsers | `searchParam.int`, `.float`, `.boolean`, `.date`, `.oneOf(values)`, `.json(schema)`. Each is a `{ parse, serialize }` pair spread into the options: `searchParam("page", { ...searchParam.int, default: 1 })`. Works with `searchParam.array` too (user 1a) | `parse`/`serialize` only; a separate `type:` option |
 | Parser formats | `int`: base-10 integers only (`"1.5"`, `"1e3"` fail). `float`: finite numbers. `boolean`: `"true"`/`"false"`. `date`: `YYYY-MM-DD`, a `Date` at UTC midnight. `oneOf(["new", "top"] as const)`: the literal union. `json(schema)`: `JSON.parse`, then any Standard Schema validator (zod, valibot, arktype); a validator that returns a Promise throws when the param is made, with the param's name | nuqs's `isoDateTime`, `hex`, `timestamp` (later, on request) |
+| `int` writes | A non-integer written to an `int` param is rounded (`Math.round`), as nuqs does, so a computed page number never writes a broken URL (user 2026-10-20: 1a) | Write as is and read back as the default |
+| Connect to a store | Docs recipe in task 3: mirror a `store()` field to a param with two `.subscribe()` calls, the URL wins on first load. A `searchParam.link()` helper waits for the groups PRD (user 2026-10-20: 2a) | `searchParam.link()` now; a store field holding a param reads the URL |
 | Failure | Unchanged from PRD-132: a value that fails to parse or validate reads as the default; in an array it is dropped | Throwing |
 | Value vs URL | Every write updates the value and every reader at once. Only the history call waits (user 2a) | `bind:` holds the value back (PRD-132) |
 | URL throttle | History calls are throttled per page, trailing, 50 ms by default: `throttle: ms` per param, `0` keeps PRD-132's once-per-tick | Once per tick only |
@@ -48,6 +50,7 @@ Where Fast already leads, and stays: no adapter or provider, only the nodes that
 **FR3** A write updates every reader at once; history calls are throttled (50 ms default, `throttle` option, `0` per tick); 200 writes in one second make at most 21 history calls.
 **FR4** Typing into a bound input updates readers on each keystroke; the history call and any `reload: true` loader run wait for `debounce`; a navigation started meanwhile drops the waiting call.
 **FR5** `q.href(value)` and `searchParam.href(...pairs)` build typed links that leave defaults out, keep other keys and the hash, render on the server from the request URL and update reactively in the browser.
+**FR6** The search-params docs page shows how to connect a param to an existing `store()` field.
 
 ## Testing
 
