@@ -1,0 +1,31 @@
+[
+  {
+    "category": "functional",
+    "description": "Switch on and Match is render the first case whose is value equals the on value by Object.is; is accepts an array",
+    "steps": [
+      "Step 1: Write core unit tests (client and SSR) for single values, arrays, NaN and re-render on change; see them fail",
+      "Step 2: Add on, is and the value comparison to Switch and Match, and the types",
+      "Step 3: Compiler wraps on as a reactive condition and leaves is plain; add the compiler test"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Match default renders when no case matched; mixing on/is with when and duplicate defaults are dev-time errors",
+    "steps": [
+      "Step 1: Write tests for default placement, two defaults and each mixing combination; see them fail",
+      "Step 2: Implement default and the dev-time errors with file and line"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "SSR and hydration of the value form match the when form, with docs and the feature sheet updated",
+    "steps": [
+      "Step 1: Write an e2e fixture page and hydration tests including the mismatch warning; see them fail",
+      "Step 2: Fix any SSR or hydration gap",
+      "Step 3: Update docs/components/control-flow.mdx and add the row to prds/FEATURES.tsv; run every suite"
+    ],
+    "passes": false
+  }
+]

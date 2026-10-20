@@ -1,0 +1,178 @@
+Domain	Feature	Description	Example snippet	Notes	Status	PRD
+Reactivity	state()	Value-level signal. Replace .value to notify every reader; writes of an Object.is-equal value are dropped.	"const count = state(0);
+count.value++;
+const now = count.peek();"	Value is DeepReadonly<T> by default; pass { readonly: false } for MutableState. subscribe() is a no-op in SSR. docs/reactivity/state.mdx	Shipped	01, 123
+Reactivity	store()	Property-level signal via Proxy. Edit members in place; only readers of the changed member update.	"const user = store({ first: ""Ada"", address: { city: ""London"" } });
+user.address.city = ""Boston"";"	Deep by default, { shallow: true } to opt out. Replacing the whole object drops the Proxy. Map/Set/Date/class instances not proxied. docs/reactivity/store.mdx	Shipped	02
+Reactivity	compute()	Lazy, memoised derived value with auto-collected dependencies (conditional deps work).	const full = compute(() => `${first.value} ${last.value}`);	Getter must be pure. On the server it is evaluated at most once per request and tracks nothing. docs/reactivity/compute.mdx	Shipped	03, 86
+Reactivity	batch()	Defers notifications until the outermost batch returns; dedupes per signal/store path.	"batch(() => {
+  user.first = ""Grace"";
+  user.last = ""Hopper"";
+});"	Synchronous only: writes after an await inside an async callback are not batched. docs/reactivity/batch.mdx	Shipped	01, 02
+Reactivity	snapshot()	Reads an expression with tracking off; the general form of .peek().	const before = snapshot(() => authStore.preset.link);	Also stops the compiler from aliasing the read.	Shipped	124
+Reactivity	query()	Async data signal with data/loading/error/status, refetch, mutate and AbortSignal cancellation.	"const riffs = query(() => fetch(""/api/riffs"").then(r => r.json()), { key: ""riffs"" });
+riffs.refetch();"	Give every SSR-used query a key: it is how the server result reaches #fast-state. Module-level query in a page file is awaited by the server. Stale data kept across re-runs. docs/reactivity/query.mdx	Shipped	13
+Reactivity	form()	Form state with per-field validation, nested groups, array fields, submit/reset and error tracking.	"const signup = form({
+  fields: { email: { value: """", validate: v => v.includes(""@"") ? null : ""Not an email"" } },
+  onSubmit: async (v) => { await save(v); },
+});"	validateOn: blur | change | submit | blur+change (default blur+change). bind() helper deprecated in favour of bind:value. docs/reactivity/form.mdx	Shipped	14, 15
+Reactivity	bind:value / bind:checked	Explicit two-way input binding for form fields, signals and store members. Plain value= stays one-way.	"<input bind:value={signup.email} />
+<input bind:checked={draft.done} />"	Works on imported reactive values too. Sets touched on input and blur.	Shipped	59, 112
+Reactivity	Reactive JSX reads	Compiler wraps {expr.value} in compute() so the DOM node updates alone. Optional chains and signal truthiness are reactive too.	"<p>{count.value}</p>
+<p>{user?.name}</p>"	Reading .value into a local above the JSX captures a snapshot, not a subscription.	Shipped	04, 114
+Reactivity	Reactive aliases	A const taken from a store/imported value/state in a component body stays live (member chains and destructuring).	"const { label } = authStore.preset;
+return <a>{label}</a>;"	let, module-level consts and calls are snapshots. See Aliased vs Not aliased table in store.mdx.	Shipped	124
+Reactivity	Imported reads stay plain	Imported values that are not reactive compile to plain reads, not compute() wrappers.	"import { SITE_NAME } from ""./site"";
+<h1>{SITE_NAME}</h1>"		Shipped	113
+Reactivity	Server constant state	On the server state() and store() are constants so one visitor's value never leaks to another's page.	"// fast.config.ts
+export default { server: { constantState: false } };"	Off switch is server.constantState. Browser-only reactivity. docs/reactivity/server-and-shared-state.mdx	Shipped	117
+Reactivity	Shared-state write warning	fast dev warns, naming the member and line, when server code writes state every visitor would share.	"// fast.config.ts
+export default { dev: { warnSharedState: false } };"	Warning only; the write is ignored regardless.	Shipped	116
+Reactivity	searchParam()	Writable, typed query-string state that behaves like state(): .value, bind:, defaults, parse/serialize, debounce, push/replace.	"const q = searchParam(""q"");
+<input bind:value={q} />"	Planned API: searchParam.array(name), { reload: true } re-runs the loader. Defaults omitted from the URL. Not built yet.	Planned	132
+Reactivity	Effects do not pile up	Re-running effects must dispose the previous run so listeners and subscriptions do not accumulate.		Perf/leak fix.	Planned	91
+Reactivity	For touches only changes	For updates should touch only the rows that changed instead of re-walking the list.		Perf fix.	Planned	94
+Components	Show	Conditional render with lazy branches; inactive branch is never built.	"<Show when={user.value} fallback={<SignIn />}>
+  <Dashboard />
+</Show>"	when must be reactive to react; plain boolean stays fixed. docs/components/control-flow.mdx	Shipped	05-control-flow
+Components	For	Keyed list rendering; reuses the DOM node for an unchanged key.	"<For each={riffs}>
+  {(riff) => <RiffCard key={riff.id} riff={riff} />}
+</For>"	Always key the rendered element or rows match by index. Keys are stringified.	Shipped	05-control-flow
+Components	Switch / Match	First truthy Match wins.	"<Switch>
+  <Match when={status.value === ""loading""}><Spinner /></Match>
+  <Match when={status.value === ""error""}><Oops /></Match>
+</Switch>"		Shipped	05-control-flow
+Components	ErrorBoundary	Catches throws from children build, compute re-runs, subscribers, element hooks and validators in its subtree; renders a fallback with reset().	"<ErrorBoundary fallback={(err, reset) => <button onClick={reset}>{err.message}</button>}>
+  <Widget />
+</ErrorBoundary>"	Does not catch event handlers, timers or rejected promises. Works in SSR string mode. installErrorHandlers() covers uncaught errors. docs/components/error-boundary.mdx	Shipped	95
+Components	Lazy + lazy()	Code-split a component behind a dynamic import. Client only; SSR renders the fallback.	"const Chart = lazy(() => import(""./Chart""));
+<Lazy component={Chart} fallback={<Spinner />} />"	lazy() caches nothing on purpose. docs/components/composition.mdx	Shipped	17
+Components	Portal / PortalTarget	Render children into a named target elsewhere in the DOM (default document.body).	"<PortalTarget name=""modals"" />
+<Portal to=""modals""><Dialog /></Portal>"	hydratePortals() moves server-rendered portal content after hydration.	Shipped	16
+Components	Dynamic	Marks a per-request hole inside a PPR shell; builds children only for the per-request render.	"<Dynamic fallback={<Skeleton />}>
+  <CartCount />
+</Dynamic>"	"Used with renderMode = ""ppr""."	Shipped	12, 101
+Components	Icons	Iconify icons or local SVGs compiled to inline SVG components with IntelliSense; ships only the icons used.	"import { House } from ""~icons/lucide"";
+import Logo from ""./logo.svg?component"";
+<House class=""size-5"" />"	Config: icons.sets, icons.scale, icons.defaultClass. Types written to .fast/icons.d.ts. docs/components/icons.mdx	Shipped	131
+Components	Async components + streaming	Components that await and stream their result to the browser.		Not specified in detail yet.	Planned	102
+Events	Delegated DOM events	onClick and friends are delegated, bubble like the DOM and are registered via data-fast-ev ids on SSR output.	<button onClick={save}>Save</button>	docs/events/events.mdx	Shipped	06
+Events	Handlers know their element	Every handler gets the element as the last argument and as this (in function handlers).	<input onInput={(e, el) => (draft.value = el.value)} />	Typed per tag; event.currentTarget is the element, not document.	Shipped	96
+Events	Lifecycle props	onMount, onUnmount, onRender, onBeforeRender attached to the element.	"<div onMount={(el) => el.querySelector(""input"")?.focus()} />"	Also fire for server-rendered content and For rows after hydration (second half still open).	In progress	07, 32, 87
+Events	Synthetic events	Nine built-in props with managed observers/timers: onClickOutside, onVisible, onHidden, onResize, onFocusWithin, onBlurWithin, onValueChange, onDebouncedChange, onDebouncedClick.	<img onVisible={() => loadFull()} src={placeholder} />	Cleanup tied to element lifetime.	Shipped	07
+Events	Typed class attribute	class is a typed JSX attribute, same as className.	"<div class=""card"" />"		Shipped	120
+Events	style string prop	style accepts a string as well as an object.	"<div style=""color: red"" />"		Shipped	37
+Routing	File-based routes in routes/	A file path under routes/ is the URL; exports decide what the file serves.	"// routes/users/[id].tsx
+export default function Page() {}"	App with pages/ and no routes/ refuses to start unless routesDir is set. docs/routing/introduction.mdx	Shipped	09, 74, 97
+Routing	Export-based route kinds	default = page, GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS = API handlers; one file can serve both.	"export default function Page() {}
+export async function GET({ params }) {}"	405 with Allow header for missing methods. Request discrimination: html | api | nav via getRequestType(). docs/routing/export-based-routing.mdx	Shipped	25, 38-unified-routes, 74
+Routing	path override	export const path serves a file at another URL (also how to serve a URL starting with _).	"export const path = ""/_health"";"	String literal only: plain segments, :name, one trailing *catch-all.	Shipped	74
+Routing	Route groups	A (name) folder adds no URL segment; can hold its own layout/middleware.	routes/(marketing)/pricing.tsx  ->  /pricing		Shipped	115, 119
+Routing	Dynamic and catch-all params	[id] and [...rest] segments with typed params.	"export async function GET({ params }: Ctx<""/users/[id]"">) {}"	Catch-all params are string[].	Shipped	09
+Routing	Route / Ctx / LoaderArgs types	fast dev/build write .fast/routes.d.ts so route keys and params are typed.	"export const GET: Route<""/users/[id]"">[""GET""] = ({ params }) => findUser(params.id);"	Any path string accepted while the map is empty.	Shipped	109
+Routing	Layouts	_layout.tsx nests by directory; layouts shared across a navigation keep DOM and state.	"export default function RootLayout({ children }: LayoutProps) {
+  return <main>{children}</main>;
+}"	Never render <Outlet/> yourself. Nested layouts render. docs/routing/layouts-outlets.mdx	Shipped	10, 110, 121
+Routing	ProgressBar	Navigation progress indicator driven by url.pending.	<ProgressBar />	Place in a layout.	Shipped	10
+Routing	Page titles	export const title (and titleTemplate in layouts with one %s) land in the served HTML and update on client nav.	"export const titleTemplate = ""%s | Admin"";
+export const title = ""Users"";"	Layouts can wrap page titles.	Shipped	125
+Routing	Loaders	export loader runs per request on the server before render; result travels as JSON in #fast-state and is fetched on client navigation.	"export async function loader({ params }: LoaderArgs<""/articles/[slug]"">) {
+  return getArticle(params.slug);
+}
+export default ({ data }: PageProps<typeof loader>) => <h1>{data.title}</h1>;"	Return a Response to answer for the page. docs/routing/loaders.mdx	Shipped	36, 38-unified-routes
+Routing	Route queries for the visited route	Route queries run only for the route being visited.		Companion to loaders.	Planned	69
+Routing	Prerendered loader pages / loaders returning a query	Loaders on static/ISR pages and loaders that return a query().			Planned	89
+Routing	Typed route exports and lazy context	Route types without writing the path, typed topics, lazy context.			Planned	88
+Routing	url store + navigate()	Reactive url (href, pathname, query, params, hash, pending, from, to) and programmatic navigation.	"import { url, navigate } from ""@fast/core"";
+navigate(""/login"");
+<p>{url.pathname}</p>"	navigate() is a no-op on the server. docs/routing/navigation.mdx	Shipped	08
+Routing	Client guards	Per-route guard that returns undefined or redirect(); runs in the browser only.	"const guard: GuardFn = async (ctx) => ctx.session ? undefined : redirect(""/login"");"	Not a security boundary: use _middleware.ts for that.	Shipped	23
+Routing	Prefetching	Chunk URLs are registered and prefetched ahead of navigation.	"import { registerChunkUrl, triggerPrefetch } from ""@fast/core"";"		Shipped	17, 36
+Routing	"navigation = ""server"""	Opt a route into fetching a server-rendered partial on client navigation.	"export const navigation = ""server"";"	Default is client rendering.	Shipped	36
+Routing	Hash links scroll	Navigating to /page#id scrolls to the target.	"<a href=""#pricing"">Pricing</a>"		Shipped	93
+Routing	public/ folder	Static files served from public/ with ETag/304, no dotfiles, no traversal, memory-held under size limits.	"// fast.config.ts
+export default { publicDir: ""public"", publicMaxMemoryBytes: 256 * 1024 };"	publicDir: false turns it off. Only top-level .well-known is served among dot folders. docs/routing/public-folder.mdx	Shipped	106
+Rendering	SSR pipeline	renderToString with data-fast-ev and boundary comments the client adopts at hydration.	"import { renderToString } from ""@fast/core/server"";"	SSR renders each reactive child once. ssr.templates compiles markup to string templates (FAST_SSR_TEMPLATES overrides).	Shipped	11, 84
+Rendering	renderMode	Per-route rendering: ssr (default), static, isr, ppr.	"export const renderMode = ""isr"";
+export const revalidate = 60;"	static: params() lists paths for fast build. revalidate 0 never caches. Cached responses carry X-Fast-Cache. docs/rendering/isr-ppr-static.mdx	Shipped	12, 38-ppr-stability, 105, 103
+Rendering	ISR	Cached page served stale, re-rendered in the background after revalidate seconds.	"export const renderMode = ""isr"";
+export const revalidate = 300;"	Cache key includes sorted query string.	Shipped	12, 105
+Rendering	PPR	Static shell once, Dynamic holes rendered every request and patched in.	"export const renderMode = ""ppr"";
+export const pprPatchDelay = 0;"		Shipped	12, 38-ppr-stability
+Rendering	Static pages	Pre-rendered at fast build for each params() path.	"export const renderMode = ""static"";
+export const params = () => [{ slug: ""a"" }];"		Shipped	12
+Rendering	hydrate = false	Send a page with no client script at all.	export const hydrate = false;	Nothing on the page is interactive.	Shipped	103
+Rendering	Hydration (adopts server DOM)	Client attaches to server DOM: events, reactive text, control flow, route swaps. Layout state persists across navigation.	"import { bootstrap } from ""@fast/core/client"";
+bootstrap(Page);"	bootstrap picks hydrate vs mount from #fast-state. Mismatch warnings say where and why. Branch swap renders children.	Shipped	32, 33, 36, 118
+Rendering	Linear hydration cost	Hydration cost should grow linearly with page size.		Perf.	Planned	90
+Rendering	CSS arrives with the HTML	Page styles are in the first response, not injected later.			Shipped	63
+Server	API route handlers	Handlers get request, url, params, query and a pre-parsed body; return a Response or data sent as JSON.	"export async function POST({ body }) {
+  return { ok: true };
+}"	Dual-response GET: same URL serves page and JSON by request type.	Shipped	25
+Server	error() / HttpError	Throw an error with a status from a handler, loader or socket upgrade.	"throw error(404, ""No such riff"");"	isHttpError() narrows.	Shipped	25
+Server	Fast.server ambient context	AsyncLocalStorage request context reachable from any server code; null in the browser.	"import { Fast } from ""@fast/core/server"";
+const ctx = Fast.server;"		Shipped	21
+Server	Cookies API	Read and write cookies with staged writes.	"const cookies = createCookieAPIFromHeader(request.headers.get(""cookie"") ?? """");
+cookies.set(""theme"", ""dark"", { maxAge: 31_536_000 });"		Shipped	20, 21
+Server	Middleware	_middleware.ts per directory, composed root-outermost; wraps pages, handlers and rpc() calls.	"const middleware: Middleware = async (ctx, next) => {
+  if (!ctx.session) return redirectResponse(""/login"");
+  return next();
+};
+export default middleware;"	Return a Response to stop the chain. A middleware that fails to load refuses to serve the paths it covers. docs/server/context-and-api-routes.mdx	Shipped	48
+Server	cors()	Origin allow-list middleware with preflight handling and strict startup validation.	"export default compose(cors({ origin: [""https://app.example.com""], credentials: true }));"	"Refuses credentials with ""*"", unanchored RegExps, malformed origins. Never touches POST /__fast/rpc. docs/server/cors.mdx"	Shipped	107
+Server	Server functions rpc()	Wrap a function in a .server.ts module and call it from the browser with types preserved.	"export const listRiffs = rpc(async (limit: number) => db.query(...));
+// client: query(() => listRiffs(20))"	Posts to /__fast/rpc. Carries Date, Map, Set, BigInt; refuses functions and classes. docs/server/server-functions.mdx	Shipped	47
+Server	.server. module boundary	Files named *.server.* are replaced by throwing stubs in the client build.	"// lib/db.server.ts
+export const db = new Database(""app.db"");"	Stub throws on call, construct and read. Type-only imports never reach the browser. docs/concepts/server-client-boundary.mdx	Shipped	47, 99
+Server	Constant routes	fast start serves provably-constant handlers as static Responses.	"export const GET = () => new Response(""ok"");"	Off switch: server.constantRoutes. Skipped if middleware, socket or tracing applies.	Shipped	
+Server	Production routing	fast start routes by the same table as dev; production server hydrates SSR pages and renders with the Fast compiler.			Shipped	39-production-routing, 104, 111
+Server	Own server (no Elysia)	Fast's own HTTP server, proven faster; Elysia adapter stays on a subpath.		1 of 4 tasks done.	In progress	68
+Server	Server parity with Express/Elysia	Server code style and feature parity (locals from middleware, etc).			Planned	70
+Server	Production server ships no dev code	fast start must not load dev-only modules.			Planned	92
+Server	Security headers + CSP default	A new app serves a strict CSP and recommended security headers with no setup.			Planned	77
+Server	Request boundary defaults	Refuse forged forms, oversized bodies, leaking errors by default.			Planned	78
+Server	Fresh data after a change	A page shows fresh data after a change made on another page.			Planned	80
+Realtime	channel()	Typed WebSocket client with reconnect/backoff, send queue and heartbeat.	"const chat = channel<Chat>(""/ws/chat"");
+chat.send(""say"", { text: ""hi"" });
+chat.on(""message"", m => ...);"	Reactive state and connected. docs/realtime/realtime.mdx	Shipped	27
+Realtime	socket export + defineSocket	export const socket makes a route file a WebSocket endpoint; typed for socket(path) in the browser.	"export const socket = defineSocket({
+  open(ws) { ws.join(""room""); },
+  message(ws, msg) { ws.broadcast(""room"", msg); },
+});"	publish(topic, data) from any handler, loader or rpc. receive/send accept Standard Schema validators. Upgrade runs the _middleware.ts chain. docs/realtime/realtime.mdx	Shipped	27, 74
+Realtime	sse() / live()	Server-sent events handler on the server and a live() primitive in the browser.	"export const GET = sse(async (emit) => { emit(""tick"", Date.now()); return () => {}; });"	Browser side is live(url). Heartbeat configurable, Last-Event-ID exposed on the context.	Shipped	26
+Data	createDb / table / column	SQLite (bun:sqlite) schema DSL with no query builder; write SQL against _db.	"const users = table(""users"", { id: column.integer().primaryKey().autoIncrement(), name: column.text().notNull() });"	Drizzle removed. Postgres not built in. docs/data/database.mdx	Shipped	18, 108
+Data	Database CLI	Schema push, migrations, rollback, seed.	"fast db:push
+fast db:migrate
+fast db:rollback
+fast db:seed --reset"	db:push is development only.	Shipped	19
+Data	One database layer	A user changes their database by following one documented layer.			Planned	54
+Data	@fast/session	Signed cookie or database sessions; httpOnly forced, secure on in production.	"const session = createSession({ adapter: ""cookie"", secret: process.env.AUTH_SECRET! });
+await session.set(response, { userId });"	sameSite defaults to lax. docs/data/auth-and-session.mdx	Shipped	20
+Data	@fast/auth	Providers (email/password, magic link, OTP, OAuth), guards, migrations; built on Better Auth.	"const auth = createAuth({ providers: [emailPassword(), github()], session: { adapter: ""cookie"", secret } });"	Secret 32+ chars. Guards: required, guest, role(), plan(). Telemetry off unless true.	Shipped	22, 23
+Data	Auth UI components	SignIn, SignUp, OAuthButtons, MagicLinkForm, OTPForm, UserMenu, UserAvatar, UserName, SignOutButton.	<SignIn /><OAuthButtons />		Shipped	24
+Data	Auth on Fast's own server and browser	@fast/auth works on the own server and in the browser.		Blocked on PRD-68.	Planned	100
+Data	@fast/cache	Memory (LRU+TTL) and Redis adapters with single-flight remember() and tag bump().	"const cache = createCache(new MemoryAdapter());
+const v = await cache.remember(""k"", load, { tag: ""users"" });
+await cache.bump(""users"");"	Redis adapter uses Bun.RedisClient. docs/data/cache.mdx	Shipped	105
+Data	Typed env	Environment variables typed, checked at startup, documented in .env.example.			Planned	129
+Tooling	JSX compiler	oxc-parser + MagicString transform: JSX to h(), reactive wrapping, handler ids, lifecycle registration, SSR templates.	transform(filename, source, { ssr: true })	@fast/compiler	Shipped	04, 45
+Tooling	fast dev	Dev server with HMR, error overlay, route-mode dispatch and a notice when Fast itself changed.	fast dev	dev.fastUpdateNotice can be turned off.	Shipped	34, 39-dev-server-render-modes, 46, 122
+Tooling	HMR	Hot module replacement that swaps modules and keeps state where it can.		docs/design/hmr.mdx	Shipped	46
+Tooling	fast build / start	Production build with a bundle audit that fails on leaked server code; --compile makes a standalone binary.	"fast build --compile
+fast start"	--no-audit skips the audit.	Shipped	35
+Tooling	fast.config.ts	Typed config validated at load against one key list; fast config prints the resolved values.	"export default defineConfig({ icons: { scale: 1.25 } });
+// fast config --json"	Key list lives in CONFIG_KEYS in @fast/core; a test keeps docs and code equal. docs/tooling/config.mdx	Shipped	126
+Tooling	create-fast scaffolder	bun create fast prompts for name and options (Tailwind+shadcn-style UI, SQLite, git/install); starters ship blog.	bun create fast my-app	Templates carry a synced Fast version; use the sync-create-fast skill after releases. Auth option still stubbed.	Shipped	61, 62
+Tooling	Local releases + fast upgrade	Local release flow with update warnings and scaffold sync.	fast upgrade		Shipped	61
+Tooling	Scaffold uses real @fast/auth	create-fast's auth option wires @fast/auth.			Planned	98
+Tooling	SEO defaults	Meta tags, sitemap and robots.txt from one config block.			Planned	127
+Tooling	Web manifest + icon set	A new app is installable and has a full icon set.			Planned	128
+Tooling	Deploy kit	Dockerfile, health endpoint and CI self-check for a new app.			Planned	130
+Tooling	Benchmarks	Fast is measured against the frameworks people would pick instead.		3 of 5 tasks done.	In progress	79
+Studio	Studio Requests	Live list of requests with server waterfall (middleware, load, compile, render, SQL) and full request/response details.	open http://localhost:3000/__studio	Tracing is on only under fast dev. docs/studio/overview.mdx	Shipped	81, 83
+Studio	Studio Speed	Per-page render mode and why, HTML size and a safe faster mode with the line to add.			Shipped	81
+Studio	Studio Playground	Call endpoints and rpc() exports through the real endpoints; call as, dry run, typed forms, save as test, apply.			Shipped	81, 82
+Studio	Studio Signals graph	Live dependency graph of state/store/compute/query with cycle detection.			Shipped	29
+Studio	Studio Database	Schema, migrations, seed runner and a SQL runner that refuses writes by default.			Shipped	30
+Studio	Studio config	Mount path and off switch.	"export default { studio: { path: ""/__studio"" } };  // studio: false to disable"		Shipped	28
+Website	Website app, landing, docs, examples, comparison	Public site: root layout and search shell, landing, docs page, interactive examples, React comparison.		40, 41, 43, 44 not started; 42 at 1 of 5.	In progress	40-44
