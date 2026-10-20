@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**91 of 119 PRDs complete**, 378 of 465 tasks ticked.
+**92 of 120 PRDs complete**, 380 of 466 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -51,9 +51,9 @@ its own commits and solution note saying the old number.
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
-| 135 | [search-param-parity](./prd-135-search-param-parity/) | `searchParam()` parity with nuqs: built-in parsers, throttled URL, typed links | In progress (1/3) |
+| 137 | [batch-settles-first](./prd-137-batch-settles-first/) | `batch()` settles every signal before anyone is notified | Not started |
 
-## Complete (91)
+## Complete (92)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -147,6 +147,7 @@ its own commits and solution note saying the old number.
 | 132 | [search-params](./prd-132-search-params/) | `searchParam()`: writable, typed query-string state | 3 | yes |
 | 133 | [data-attributes-active-links](./prd-133-data-attributes-active-links/) | `data-*` attributes are always the app's; active links get `aria-current` | 2 | yes |
 | 134 | [page-return-values](./prd-134-page-return-values/) | A page or layout may return a string, number or nothing | 1 | yes |
+| 135 | [search-param-parity](./prd-135-search-param-parity/) | `searchParam()` parity with nuqs: built-in parsers, throttled URL, typed links | 3 | yes |
 | 136 | [switch-on-is](./prd-136-switch-on-is/) | `<Switch on>` and `<Match is>` compare one value against many cases | 3 | yes |
 
 ## Planned, with no folder yet

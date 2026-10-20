@@ -58,3 +58,13 @@ Where Fast already leads, and stays: no adapter or provider, only the nodes that
 - Core unit tests: each parser's round trip and failures, Standard Schema with a hand-written validator (no new dependency), types under `tsc`, throttle counts with fake timers, debounce with readers updating per keystroke, a dropped call after `navigate()`, `href` on server and client.
 - e2e (dev and production): the PRD-132 search box shows results update per keystroke while the URL waits; a slider writing 100 values makes few history entries; a pagination link rendered on the server works with JavaScript disabled.
 - Docs: `docs/routing/search-params.mdx` gains Parsers and Links sections; the debounce text is rewritten.
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-20 | `int` with a non-integer write | Rounded with `Math.round` (user: 1a) | Decisions, task 1 |
+| 2026-10-20 | Connecting a param to an existing store | Docs recipe now; `searchParam.link()` waits for the groups PRD (user: 2a) | Decisions, task 3 |
+| 2026-10-20 | Typing, then a link click within the debounce | The waiting value is written to the page being left, then navigate (user: a) | Decisions "Navigation meanwhile" |
+| 2026-10-20 | `batch()` flushes notifications one by one, so a reader of one signal can see another stale | Local reorder in `url.ts` here; `batch()` itself fixed in its own PRD (user: 1a) | PRD-137 |
+| 2026-10-20 | A mouse click blurs a `reload: true` box first, so one loader request runs for the page being left | Left as is: one wasted request, correct result (user: 2a) | Solution note |

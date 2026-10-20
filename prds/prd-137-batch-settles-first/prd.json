@@ -1,0 +1,3 @@
+[
+  {"category": "functional", "description": "batch() flushes inside runPropagation so every signal written in the batch, and every compute over them, is current before any subscriber or effect runs (FR1, FR2)", "steps": ["Step 1: Unit tests for two signals in one batch with a cross-reading effect; see them fail", "Step 2: Implement in batch.ts", "Step 3: Run every suite and the self benchmark"], "passes": false}
+]
