@@ -24,7 +24,10 @@ function scannedFiles(): string[] {
   const files = new Set<string>();
   for (const pattern of PATTERNS) {
     const glob = new Bun.Glob(pattern);
-    for (const path of glob.scanSync({ cwd: REPO_ROOT, dot: true })) {
+    // Only templates ship dotfiles. Elsewhere a dot folder is temp or tooling, such as the
+    // apps/.create-fast-serve-* app another test creates and deletes while this one walks.
+    const dot = pattern.startsWith("packages/create-fast/templates/");
+    for (const path of glob.scanSync({ cwd: REPO_ROOT, dot })) {
       if (path.includes("node_modules") || path.includes(".fast/")) continue;
       files.add(path);
     }

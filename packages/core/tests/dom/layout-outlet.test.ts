@@ -2,7 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 if (typeof document === "undefined") GlobalRegistrator.register();
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 
 import {
   _reinitUrlStore,
@@ -854,6 +854,11 @@ describe("Outlet - loader routes", () => {
     for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
+  // Under fake timers: microtasks only, since advanceTimersByTime(0) moves Bun's clock by 1 ms.
+  async function settleFaked(): Promise<void> {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  }
+
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -979,12 +984,20 @@ describe("Outlet - loader routes", () => {
     pending.get("/items/1")?.({ data: { name: "one" } });
     await settle();
 
-    const tab = searchParam("tab", { reload: true });
-    tab.value = "x";
-    await settle();
-    // PRD-135: the loader re-runs with the history call, after the 50 ms throttle.
-    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
-    await Bun.sleep(60);
+    jest.useFakeTimers();
+    try {
+      const tab = searchParam("tab", { reload: true });
+      tab.value = "x";
+      await settleFaked();
+      // PRD-135: the loader re-runs with the history call, after the 50 ms throttle.
+      jest.advanceTimersByTime(49);
+      await settleFaked();
+      expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+      jest.advanceTimersByTime(1);
+      await settleFaked();
+    } finally {
+      jest.useRealTimers();
+    }
     await settle();
     expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
     pending.get("/items/1?tab=x")?.({ data: { name: "tabbed" } });
@@ -1039,17 +1052,26 @@ describe("Outlet - loader routes", () => {
     await settle();
     const page = container.querySelector(".page-item");
 
-    const q = searchParam("q", { default: "", reload: true, debounce: 30 });
-    const input = h("input", { "bind:value": q }) as HTMLInputElement;
-    for (const text of ["h", "ha", "hat"]) {
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      await settle();
-      expect(url.query.q).toBe(text);
+    jest.useFakeTimers();
+    try {
+      const q = searchParam("q", { default: "", reload: true, debounce: 30 });
+      const input = h("input", { "bind:value": q }) as HTMLInputElement;
+      for (const text of ["h", "ha", "hat"]) {
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await settleFaked();
+        expect(url.query.q).toBe(text);
+        jest.advanceTimersByTime(20);
+      }
+      jest.advanceTimersByTime(9);
+      await settleFaked();
+      expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+      expect(container.querySelector(".page-item")).toBe(page);
+      jest.advanceTimersByTime(1);
+      await settleFaked();
+    } finally {
+      jest.useRealTimers();
     }
-    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
-    expect(container.querySelector(".page-item")).toBe(page);
-    await Bun.sleep(50);
     await settle();
     expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?q=hat"]);
     cleanup(container);
