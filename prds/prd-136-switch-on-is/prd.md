@@ -24,6 +24,7 @@ one (`packages/core/src/dom/control-flow.ts`), so a value form compiles to the s
 | Mixing | `on`/`is` and `when` in one `Switch` is a dev-time error naming the file and line; production takes the first form seen | Allow mixing |
 | `on` reactivity | Any reactive value (state, store member, compute), wrapped by the compiler like `when` | |
 | Order | First matching case wins, `default` is evaluated last wherever it is written | Position-dependent default |
+| `default` with `is`/`when` | `<Match default is=...>` or `<Match default when=...>` is a dev-time error (the extra prop would be silently ignored); production treats it as a plain default | Silently ignore |
 | Off switch | Opt-in by prop: `when` is unchanged and nothing is forced | |
 
 ## The shape
@@ -70,3 +71,9 @@ the type checker. `when` form is untouched.
 
 - Pattern matching on object shapes or ranges (use `when`).
 - A `<Match is>` fallthrough between cases.
+
+## Review log
+
+| Comment | Decision | Where |
+|---|---|---|
+| Reviewer: `default` combined with `is`/`when` was silently ignored (2026-10-20) | Dev-time error, production ignores the extra prop. Proposed by PM, pending user review | Decisions, FR3 |

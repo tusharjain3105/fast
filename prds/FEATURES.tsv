@@ -42,6 +42,11 @@ Components	Switch / Match	First truthy Match wins.	"<Switch>
   <Match when={status.value === ""loading""}><Spinner /></Match>
   <Match when={status.value === ""error""}><Oops /></Match>
 </Switch>"		Shipped	05-control-flow
+Components	Switch on / Match is	Switch on one value instead of repeating a condition: on names the subject, is takes a value or a list, default is the catch-all. Compared with Object.is.	"<Switch on={status}>
+  <Match is=""loading""><Spinner /></Match>
+  <Match is={[""error"", ""timeout""]}><Oops /></Match>
+  <Match default><Idle /></Match>
+</Switch>"	Do not mix with when in one Switch (dev-time error). default cannot carry is or when. An array-valued on matches only via is={[arr]}. Type the value with <Match<Status> is=...>. docs/components/control-flow.mdx	Shipped	136
 Components	ErrorBoundary	Catches throws from children build, compute re-runs, subscribers, element hooks and validators in its subtree; renders a fallback with reset().	"<ErrorBoundary fallback={(err, reset) => <button onClick={reset}>{err.message}</button>}>
   <Widget />
 </ErrorBoundary>"	Does not catch event handlers, timers or rejected promises. Works in SSR string mode. installErrorHandlers() covers uncaught errors. docs/components/error-boundary.mdx	Shipped	95

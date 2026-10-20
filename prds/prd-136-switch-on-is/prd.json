@@ -7,7 +7,7 @@
       "Step 2: Add on, is and the value comparison to Switch and Match, and the types",
       "Step 3: Compiler wraps on as a reactive condition and leaves is plain; add the compiler test"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -16,7 +16,7 @@
       "Step 1: Write tests for default placement, two defaults and each mixing combination; see them fail",
       "Step 2: Implement default and the dev-time errors with file and line"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -26,6 +26,6 @@
       "Step 2: Fix any SSR or hydration gap",
       "Step 3: Update docs/components/control-flow.mdx and add the row to prds/FEATURES.tsv; run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]
