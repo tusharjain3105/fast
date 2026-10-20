@@ -397,11 +397,19 @@ function serializeDate(value: Date): string {
 
 function serializeInt(value: number): string {
   // A computed page number such as total / size must not write text that reads back as the default.
-  return String(Math.round(value));
+  const rounded = Math.round(value);
+  // Past 2^53 String() writes "1e+21", which does not read back as an integer.
+  if (!Number.isSafeInteger(rounded)) throw UNWRITABLE;
+  return String(rounded);
+}
+
+function serializeFloat(value: number): string {
+  if (!Number.isFinite(value)) throw UNWRITABLE;
+  return String(value);
 }
 
 const intParser: SearchParamParser<number> = { parse: parseInt10, serialize: serializeInt };
-const floatParser: SearchParamParser<number> = { parse: parseFloatText, serialize: String };
+const floatParser: SearchParamParser<number> = { parse: parseFloatText, serialize: serializeFloat };
 const booleanParser: SearchParamParser<boolean> = { parse: parseBooleanText, serialize: String };
 const dateParser: SearchParamParser<Date> = { parse: parseDateText, serialize: serializeDate };
 

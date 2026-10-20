@@ -782,6 +782,48 @@ describe("searchParam(): built-in parsers", () => {
     expect(search()).toBe("");
   });
 
+  it("int and float: Infinity and -Infinity remove the key on write", async () => {
+    for (const parser of [searchParam.int, searchParam.float]) {
+      for (const bad of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+        at("http://localhost/list?n=3");
+        const n = searchParam("n", parser);
+        n.value = bad;
+        await tick();
+        expect(search()).toBe("");
+      }
+    }
+  });
+
+  it("int and float: Infinity and -Infinity items are dropped from an array", async () => {
+    for (const parser of [searchParam.int, searchParam.float]) {
+      at("http://localhost/list");
+      const ids = searchParam.array("id", parser);
+      ids.value = [1, Number.POSITIVE_INFINITY, 2, Number.NEGATIVE_INFINITY];
+      await tick();
+      expect(search()).toBe("?id=1&id=2");
+    }
+  });
+
+  it("int: an unsafe integer removes the key on write and is dropped from an array", async () => {
+    at("http://localhost/list?page=3");
+    const page = searchParam("page", searchParam.int);
+    page.value = 1e21;
+    await tick();
+    expect(search()).toBe("");
+    const ids = searchParam.array("id", searchParam.int);
+    ids.value = [1, 1e21];
+    await tick();
+    expect(search()).toBe("?id=1");
+  });
+
+  it("int: -0.4 writes 0", async () => {
+    at("http://localhost/list");
+    const page = searchParam("page", { ...searchParam.int, default: 1 });
+    page.value = -0.4;
+    await tick();
+    expect(search()).toBe("?page=0");
+  });
+
   it("date: leap days exist only in leap years", () => {
     at("http://localhost/list?day=2024-02-29");
     expect(searchParam("day", searchParam.date).value?.toISOString()).toBe(
