@@ -36,11 +36,12 @@ Where Fast already leads, and stays: no adapter or provider, only the nodes that
 | URL throttle | History calls are throttled per page, trailing, 50 ms by default: `throttle: ms` per param, `0` keeps PRD-132's once-per-tick | Once per tick only |
 | Typing | Typing through `bind:` waits for typing to stop (`debounce`, 300 ms default, `0` off) before the history call; blur and Enter write at once, as in PRD-132 | Same 50 ms throttle for typing |
 | `reload: true` | The loader re-runs when the history call happens, not on each keystroke | Re-run per value change |
-| Navigation meanwhile | A history call still waiting when a navigation starts is dropped, so it never rewrites the next page's entry | Flush before navigating |
+| Navigation meanwhile | A `navigate()` (link click) first writes the waiting value into the current page's history entry, with no `reload` run for the page being left, then navigates, so Back returns to the search as typed. Back, Forward and a same-page hash link cannot write the entry they left: Back and Forward drop the waiting call; a hash link keeps the typed value on the new hash URL (user 2026-10-20: a) | Drop the waiting call on any navigation |
 | One param's link | `q.href(value)` returns the current path and query with that key set (or removed at its default), hash kept. Reactive: in JSX it updates as the URL does; on the server it reads the request URL | A free function |
 | Several params' link | `searchParam.href([q, "shoes"], [page, 1])`: typed tuples, one URL. PM's call on user 3a ("a helper"); groups with short URL keys stay out (user 4a) | An object keyed by URL name (loses the value types) |
 | Groups, `urlKeys` | Not in this PRD (user 4a); `batch()` writes several params as one history entry | |
 | Arrays | Repeated keys, as shipped (user 5a) | Comma-separated |
+| Range inputs | `bind:` on `<input type="range">` writes at once, as a select or checkbox does: nothing is being typed (PM, 2026-10-20) | Debounced as typing |
 | Off switch | Parsers and `href` are opt-in exports. `throttle: 0` restores PRD-132's per-tick history writes | |
 
 ## Functional requirements
@@ -48,7 +49,7 @@ Where Fast already leads, and stays: no adapter or provider, only the nodes that
 **FR1** `searchParam.int|float|boolean|date|oneOf|json` parse and serialize as the Parser formats row says, type the param (`oneOf` as a literal union, `json` as the schema's output), and work in `searchParam.array`.
 **FR2** `json(schema)` validates with any Standard Schema v1 validator; an invalid value reads as the default; an async validator throws at creation naming the param.
 **FR3** A write updates every reader at once; history calls are throttled (50 ms default, `throttle` option, `0` per tick); 200 writes in one second make at most 21 history calls.
-**FR4** Typing into a bound input updates readers on each keystroke; the history call and any `reload: true` loader run wait for `debounce`; a navigation started meanwhile drops the waiting call.
+**FR4** Typing into a bound input updates readers on each keystroke; the history call and any `reload: true` loader run wait for `debounce`; a link navigation first writes the waiting value to the page it leaves; Back and Forward drop it.
 **FR5** `q.href(value)` and `searchParam.href(...pairs)` build typed links that leave defaults out, keep other keys and the hash, render on the server from the request URL and update reactively in the browser.
 **FR6** The search-params docs page shows how to connect a param to an existing `store()` field.
 
