@@ -144,6 +144,81 @@ describe("<Switch>/<Match> hydration adoption", () => {
   });
 });
 
+describe("<Switch on>/<Match is> hydration adoption", () => {
+  let status: ReturnType<typeof state<string>>;
+
+  function Page(): Node {
+    const t = state("loading");
+    if (isHydrating) status = t;
+    return h(
+      "div",
+      null,
+      Switch({
+        on: t,
+        children: [
+          Match({
+            is: "loading",
+            children: () => h("span", { "data-testid": "case-loading" }, "L") as Node,
+          }) as Node,
+          Match({
+            is: ["error", "timeout"],
+            children: () => h("span", { "data-testid": "case-error" }, "E") as Node,
+          }) as Node,
+          Match({
+            default: true,
+            children: () => h("span", { "data-testid": "case-default" }, "D") as Node,
+          }) as Node,
+        ],
+      }) as Node,
+    ) as Node;
+  }
+
+  it("server output carries the same markers and branch index as the when form", async () => {
+    _setSSR(true);
+    const html = await renderToString(Page);
+    expect(html).toMatch(/<!--switch:cf\d+--><span data-testid="case-loading">L<\/span>/);
+    expect(html).toMatch(/<!--\/switch:cf\d+:0:/);
+  });
+
+  it("adopts the active case and swaps cases, the default included", async () => {
+    await ssrThenHydrate(Page);
+    const adopted = document.querySelector('[data-testid="case-loading"]');
+    expect(adopted).not.toBeNull();
+
+    status.value = "timeout";
+    await flush();
+    expect(document.querySelector('[data-testid="case-loading"]')).toBeNull();
+    expect(document.querySelector('[data-testid="case-error"]')?.textContent).toBe("E");
+
+    status.value = "other";
+    await flush();
+    expect(document.querySelector('[data-testid="case-error"]')).toBeNull();
+    expect(document.querySelector('[data-testid="case-default"]')?.textContent).toBe("D");
+  });
+
+  it("a default branch is adopted without a swap", async () => {
+    function DefaultPage(): Node {
+      return Switch({
+        on: "zzz",
+        children: [
+          Match({ is: "a", children: () => h("i", null, "A") as Node }) as Node,
+          Match({
+            default: true,
+            children: () => h("b", { "data-testid": "dflt" }, "D") as Node,
+          }) as Node,
+        ],
+      }) as Node;
+    }
+    _setSSR(true);
+    const html = await renderToString(DefaultPage);
+    expect(html).toMatch(/<!--\/switch:cf\d+:1:/);
+    await ssrThenHydrate(DefaultPage);
+    const before = document.querySelector('[data-testid="dflt"]');
+    await flush();
+    expect(document.querySelector('[data-testid="dflt"]')).toBe(before);
+  });
+});
+
 describe("<For> hydration adoption", () => {
   let items: ReturnType<typeof state<{ id: number; name: string }[]>>;
 

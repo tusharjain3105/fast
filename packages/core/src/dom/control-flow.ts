@@ -943,8 +943,11 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
   const hydrateMatch = isHydrating ? firstMatch(matches, readValue(on)) : null;
   const describeCase = (branch: string): string => {
     if (branch === "-1") return "no case";
-    const expr = matches[Number(branch)]?.expr;
-    return expr === undefined ? `case ${branch}` : `case ${branch} (${whenText(expr)})`;
+    const match = matches[Number(branch)];
+    if (match?.isDefault) return `case ${branch} (default)`;
+    const expr = match?.expr;
+    if (match === undefined || expr === undefined) return `case ${branch}`;
+    return `case ${branch} (${match.hasIs ? `is={${expr}}` : whenText(expr)})`;
   };
   if (
     isHydrating &&

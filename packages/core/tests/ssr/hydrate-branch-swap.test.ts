@@ -381,4 +381,40 @@ describe("hydrate(): the mismatch warning", () => {
     expect(logged[0]).toContain("when={onServer}");
     expect(logged[0]).toContain("when={inBrowser}");
   });
+
+  it("a <Switch on> warning names each case's is value and the default", async () => {
+    function Page(): Node {
+      return h(
+        "div",
+        null,
+        Switch({
+          on: compute(() => (isSSR ? "server" : "browser")),
+          __loc: "routes/a.tsx:3:1",
+          children: [
+            Match({
+              is: "server",
+              __expr: '"server"',
+              children: () => h("p", null, "s") as Node,
+            } as never) as Node,
+            Match({
+              default: true,
+              children: () => h("p", null, "d") as Node,
+            } as never) as Node,
+          ],
+        } as never) as Node,
+      ) as Node;
+    }
+    _setSSR(true);
+    const html = await renderToString(Page);
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    hydrateApp(Page as never);
+    await flush();
+    const logged = warnings().filter((w) => w.includes("hydration mismatch"));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toContain("<Switch>");
+    expect(logged[0]).toContain("routes/a.tsx:3");
+    expect(logged[0]).toContain('server: case 0 (is={"server"})');
+    expect(logged[0]).toContain("browser: case 1 (default)");
+  });
 });

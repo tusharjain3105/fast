@@ -1331,7 +1331,9 @@ export function transform(
     const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
     attrs.push(`__loc={${JSON.stringify(at)}}`);
     // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
-    const when = (opening.attributes ?? []).find((attr: any) => attr.name?.name === "when");
+    const when = (opening.attributes ?? []).find(
+      (attr: any) => attr.name?.name === "when" || (tag === "Match" && attr.name?.name === "is"),
+    );
     const expr = when?.value?.type === "JSXExpressionContainer" ? when.value.expression : null;
     if (expr !== null && expr.type !== "JSXEmptyExpression") {
       const text = source.slice(expr.start as number, expr.end as number).replace(/\s+/g, " ");

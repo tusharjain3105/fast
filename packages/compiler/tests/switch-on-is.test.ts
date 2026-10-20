@@ -71,3 +71,15 @@ export default function Page({ mode }) {
     expect(code).not.toContain("__loc");
   });
 });
+
+describe("transform(): <Match is> conditions for the mismatch warning", () => {
+  it("records the is value as __expr with sourceRoot", () => {
+    const source = `import { Switch, Match } from "@fast/core";
+export default function Page({ mode }) {
+  return <Switch on={mode.value}><Match is={["a", "b"]}>x</Match></Switch>;
+}
+`;
+    const { code } = transform("/app/routes/page.tsx", source, { sourceRoot: "/app" });
+    expect(code).toContain('__expr={"[\\"a\\", \\"b\\"]"}');
+  });
+});

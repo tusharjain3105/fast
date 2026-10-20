@@ -16,8 +16,13 @@ interface ForProps<T> {
   children: (item: T, index: number) => Node;   // a render function, not markup
 }
 
-interface SwitchProps { children?: Node | Node[] }   // expects Match children
-interface MatchProps { when: Reactive<unknown> | boolean; children?: Node | (() => Node) }
+interface SwitchProps<T> { on?: Reactive<T> | T; children?: Node | Node[] }   // expects Match children
+interface MatchProps<T> {
+  when?: Reactive<unknown> | boolean;   // the condition form
+  is?: T | readonly T[];                // the value form, with Switch on
+  default?: boolean;                    // the catch-all
+  children?: Node | (() => Node);
+}
 
 function conditional(
   condition: Reactive<unknown> | boolean,
@@ -33,6 +38,7 @@ Import from `@fast/core` or `@fast/core/client`.
 | `Show` | Renders children when `when` is truthy, `fallback` otherwise. Branches are thunks, so the inactive branch is not built. |
 | `For` | Keyed list. Reuses the DOM node for an item whose `key` is unchanged. |
 | `Switch` / `Match` | First truthy `Match` wins. Everything after it is skipped. |
+| `Switch on` / `Match is` | Compares one value against many cases with `Object.is`. `is` takes an array to match any element. `Match default` is the catch-all. |
 | `conditional` | The function form the compiler emits for a ternary in JSX. Rarely written by hand. |
 
 `For` reads `key` from each rendered element. Keys are stringified before comparison, so a server-rendered key of `"7"` matches a client-derived `7`. A reactive key such as `key={item.id}` is unwrapped from its `compute()` wrapper first.
@@ -75,7 +81,27 @@ Neither a keyed nor an unkeyed `For` re-renders a row whose item changed in plac
 </Switch>
 ```
 
-`Switch` has no `fallback` prop. A final `Match when={true}` is the default case.
+`Switch` has no `fallback` prop. A final `Match when={true}` is the default case, or use `Match default` in the value form below.
+
+### Switching on one value
+
+When every case compares the same value, name it once with `on` and list the values with `is`:
+
+```tsx
+<Switch on={status}>
+  <Match is="loading"><Spinner /></Match>
+  <Match is={["error", "timeout"]}><ErrorNotice /></Match>
+  <Match default><Results /></Match>
+</Switch>
+```
+
+- `on` takes the signal itself or `status.value`. The compiler wraps it like `when`, so the `Switch` swaps the case when it changes.
+- `is` values are plain and are not tracked. Comparison is `Object.is`: `NaN` matches `NaN`, and `1` does not match `"1"`.
+- `is` accepts an array and matches when any element is equal. An empty array never matches.
+- `Match default` renders when no other case matches, wherever it is written: it is always evaluated last. A `Switch` takes one `default`.
+- The first matching case wins, as in the `when` form. The `when` form is unchanged and keeps working.
+
+A `Switch` uses one form. Mixing `on`/`is` with `when` in the same `Switch`, putting `is` and `when` on one `Match`, or writing two `default` cases throws in development with the file and line. In a production build the `Switch` takes the first form it sees and the first `default`, and skips cases of the other form. `is` is typed against `on` when the type is given: `<Match<Status> is="idle">` is an error if `"idle"` is not a `Status`.
 
 ## Compared with
 
@@ -108,6 +134,16 @@ Loading, error and success in one place:
       {(riff) => <RiffCard key={riff.id} riff={riff} />}
     </For>
   </Match>
+</Switch>
+```
+
+The same loading, error and success switch on a single status value:
+
+```tsx
+<Switch on={status}>
+  <Match is="loading"><FeedSkeleton /></Match>
+  <Match is={["error", "timeout"]}><p className="notice notice-error">Could not load.</p></Match>
+  <Match default><FeedList /></Match>
 </Switch>
 ```
 

@@ -109,6 +109,8 @@
     "routes/shared-store/index.tsx [anon] in layouts",
     "routes/shared-store-start/index.tsx [anon]",
     "routes/shared-store-start/index.tsx [anon] in layouts",
+    "routes/switch-on/index.tsx [anon]",
+    "routes/switch-on/index.tsx [anon] in layouts",
     "routes/tags/index.tsx [anon]",
     "routes/tags/index.tsx [anon] in layouts",
     "routes/titles/_layout.tsx [anon]",
