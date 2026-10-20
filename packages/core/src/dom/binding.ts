@@ -19,9 +19,9 @@ export interface WritableBox {
 
 /**
  * How one bind: element writes a box that is more than a value: searchParam()
- * waits for typing to stop (PRD-132). `typing` is true for an input event on a
- * text or number control. The element flushes on blur and Enter, and cancels
- * when it unmounts.
+ * holds its history call until typing stops (PRD-132, PRD-135). `typing` is true
+ * for an input event on a text or number control. The element flushes on blur
+ * and Enter, and cancels when it unmounts.
  */
 export interface BoundWriter {
   write(value: unknown, typing: boolean): void;

@@ -31,19 +31,23 @@ test.describe("searchParam()", () => {
     expect(html).toContain("socks,shirt,shorts");
   });
 
-  test("a search box writes the URL once typing stops, without a navigation", async ({ page }) => {
+  test("a search box updates results per keystroke while the URL waits for typing to stop", async ({
+    page,
+  }) => {
     const calls = trackServerFetches(page);
     await page.goto("/search-params");
     await interactive(page);
     const bumps = await page.getByTestId("sp-bump").textContent();
     const historyLength = await page.evaluate(() => history.length);
 
-    await page.getByTestId("sp-q").pressSequentially("bo", { delay: 30 });
-    // Debounced: nothing reaches the URL while typing.
-    expect(new URL(page.url()).search).toBe("");
-    await expect(page).toHaveURL(/\?q=bo$/);
+    // PRD-135: every reader follows each keystroke; only the history call waits.
+    await page.getByTestId("sp-q").press("b");
+    await expect(page.getByTestId("sp-shown")).toHaveText("boots,belt");
+    await page.getByTestId("sp-q").press("o");
     await expect(page.getByTestId("sp-q-out")).toHaveText("q=bo");
     await expect(page.getByTestId("sp-shown")).toHaveText("boots");
+    expect(await page.evaluate(() => location.search)).toBe("");
+    await expect(page).toHaveURL(/\?q=bo$/);
 
     // Replace history, same page instance, no loader or partial fetch.
     expect(await page.evaluate(() => history.length)).toBe(historyLength);
@@ -53,6 +57,36 @@ test.describe("searchParam()", () => {
     // Cleared back to the default: the key leaves the URL.
     await page.getByTestId("sp-q").fill("");
     await expect(page).toHaveURL(/\/search-params$/);
+  });
+
+  test("a slider writing 100 values makes few history calls", async ({ page }) => {
+    await page.goto("/search-params");
+    await interactive(page);
+    const historyLength = await page.evaluate(() => history.length);
+    const historyCalls = await page.evaluate(async () => {
+      let count = 0;
+      for (const method of ["replaceState", "pushState"] as const) {
+        const original = history[method].bind(history);
+        history[method] = (...args: Parameters<History["replaceState"]>) => {
+          count++;
+          original(...args);
+        };
+      }
+      const slider = document.querySelector('[data-testid="sp-vol"]') as HTMLInputElement;
+      for (let i = 1; i <= 100; i++) {
+        slider.value = String(i);
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 4));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return count;
+    });
+    await expect(page.getByTestId("sp-vol-out")).toHaveText("vol=100");
+    await expect(page).toHaveURL(/\?vol=100$/);
+    // 100 writes over at least 400 ms: one call per 50 ms window, not one per write.
+    expect(historyCalls).toBeGreaterThan(0);
+    expect(historyCalls).toBeLessThanOrEqual(20);
+    expect(await page.evaluate(() => history.length)).toBe(historyLength);
   });
 
   test("pagination pushes entries, and Back restores the page without a fetch", async ({

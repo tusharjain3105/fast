@@ -49,13 +49,20 @@ let _navigationId = 0;
 // a write moved to is the one a link then navigates to).
 // Made with each url store (_reinitUrlStore), as its href is.
 let shallowKey: State<{ at: string; key: string } | null>;
-// Counts navigations, Back and Forward included, so a debounced write can tell
-// that the page it was typed on has gone.
-let navigationCount = 0;
 
-// PRD-132: the history update a shallow write owes, made once per tick.
+// The history call shallow writes owe (PRD-135): one per window however many
+// params wrote in it. Throttled writes join the earliest window; typing pushes
+// its own deadline back on each keystroke; a 0 throttle flushes on the tick.
 const ROUTE_KEY_STATE = "__fastRouteKey";
-let pendingHistory: { push: boolean } | null = null;
+type PendingHistory = {
+  push: boolean;
+  reload: boolean;
+  throttleDue: number | null;
+  typingDue: number | null;
+  onTick: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+};
+let pendingHistory: PendingHistory | null = null;
 
 /**
  * Creates a reactive URL store.
@@ -128,7 +135,7 @@ export function createUrlStore(
       // A store an earlier _reinitUrlStore() replaced (tests) still listens; only the live one follows.
       if (stateStore !== _singletonState) return;
       _cancelHashScroll();
-      navigationCount++;
+      dropPendingHistory();
       batch(() => {
         keepRouteKeyForEntry(window.location.href, window.history.state);
         stateStore.href = window.location.href; // Sync from browser back/prev
@@ -137,6 +144,8 @@ export function createUrlStore(
     // A same-page hash link is left to the browser, which reports it here.
     window.addEventListener("hashchange", () => {
       _hashChanged();
+      // The browser moved to a URL without the unflushed query: it is a navigation too.
+      dropPendingHistory();
       if (stateStore.href !== window.location.href) stateStore.href = window.location.href;
     });
   }
@@ -204,7 +213,7 @@ export const url = new Proxy({} as UrlStore, {
 // Internal mutable re-init for tests and module setup
 export function _reinitUrlStore() {
   shallowKey = _serverWritable(() => state<{ at: string; key: string } | null>(null));
-  pendingHistory = null;
+  dropPendingHistory();
   const newStore = createUrlStore(undefined, true);
   _singletonStore = newStore.store;
   _singletonState = newStore._state;
@@ -276,7 +285,8 @@ export function navigate(targetHref: string): void {
   }
 
   const currentId = ++_navigationId;
-  navigationCount++;
+  // Owed to the page being left: written later it would rewrite the next page's entry.
+  dropPendingHistory();
   // Queued before any route guard runs, so input during a slow guard counts too.
   _queueHashScroll(targetHref);
   const s = _singletonState;
@@ -362,11 +372,6 @@ export function _routeKey(): string {
   return shallow.key;
 }
 
-/** How many navigations, Back and Forward included, have started. */
-export function _navigationCount(): number {
-  return navigationCount;
-}
-
 // A Back or Forward onto an entry rendered for the route key on screen moves
 // no data, so the page stays; any other entry renders for its own URL.
 function keepRouteKeyForEntry(href: string, entryState: unknown): void {
@@ -379,37 +384,95 @@ function keepRouteKeyForEntry(href: string, entryState: unknown): void {
   shallowKey.value = entryKey === _routeKey() ? { at: target, key: entryKey } : null;
 }
 
+export type ShallowWriteOptions = {
+  push: boolean;
+  reload: boolean;
+  /** Milliseconds the history call may wait; 0 writes it on this tick. */
+  throttle: number;
+  /** Typing: the history call waits this long after the last keystroke. */
+  typing?: number;
+};
+
 /**
- * Moves the URL without a navigation: every url and searchParam() reader updates,
- * the Outlet keeps its page, and the history entry is written once per tick.
- * `reload` makes the new URL the route key, so a loader page re-runs its loader.
+ * Moves the URL without a navigation: every url and searchParam() reader updates
+ * at once and the Outlet keeps its page. The history call waits for the write's
+ * throttle (or for typing to stop). `reload` moves the route key when that call
+ * is made, so a loader page re-runs its loader once, not per write.
  */
-export function _writeShallowHref(href: string, options: { push: boolean; reload: boolean }): void {
+export function _writeShallowHref(href: string, options: ShallowWriteOptions): void {
   if (isSSR || typeof window === "undefined") return;
   const s = _singletonState;
   if (Object.is(s.href, href)) return;
-  const at = pathAndSearch(href);
-  const key = options.reload ? null : { at, key: _routeKey() };
-  if (pendingHistory === null) {
-    pendingHistory = { push: options.push };
-    queueMicrotask(flushHistory);
-  } else if (options.push) {
-    pendingHistory.push = true;
-  }
+  // The route key stays where it was until the history call, reload or not.
+  const key = { at: pathAndSearch(href), key: _routeKey() };
+  scheduleHistory(options);
   batch(() => {
     shallowKey.value = key;
     s.href = href;
   });
 }
 
+function scheduleHistory(options: ShallowWriteOptions): void {
+  const now = Date.now();
+  const pending: PendingHistory = pendingHistory ?? {
+    push: false,
+    reload: false,
+    throttleDue: null,
+    typingDue: null,
+    onTick: false,
+    timer: null,
+  };
+  pendingHistory = pending;
+  pending.push ||= options.push;
+  pending.reload ||= options.reload;
+  if (options.typing !== undefined && options.typing > 0) {
+    pending.typingDue = now + options.typing;
+  } else if (options.throttle > 0) {
+    pending.throttleDue = Math.min(pending.throttleDue ?? Infinity, now + options.throttle);
+  } else if (!pending.onTick) {
+    pending.onTick = true;
+    queueMicrotask(() => {
+      if (pendingHistory === pending) flushHistory();
+    });
+  }
+  if (pending.onTick) return;
+  const due = Math.min(pending.throttleDue ?? Infinity, pending.typingDue ?? Infinity);
+  if (pending.timer !== null) clearTimeout(pending.timer);
+  pending.timer = setTimeout(
+    () => {
+      if (pendingHistory === pending) flushHistory();
+    },
+    Math.max(0, due - now),
+  );
+}
+
+function dropPendingHistory(): void {
+  if (pendingHistory?.timer != null) clearTimeout(pendingHistory.timer);
+  pendingHistory = null;
+}
+
+/** Makes the history call shallow writes owe now: blur and Enter on a bound input. */
+export function _flushShallowHistory(): void {
+  if (pendingHistory !== null) flushHistory();
+}
+
 function flushHistory(): void {
   const pending = pendingHistory;
-  pendingHistory = null;
   if (pending === null) return;
+  dropPendingHistory();
+  writeHistoryEntry(
+    pending.push,
+    pending.reload ? pathAndSearch(_singletonState.href) : _routeKey(),
+  );
+  // A reload re-runs the loader once, for the URL the history now records.
+  if (pending.reload) shallowKey.value = null;
+}
+
+function writeHistoryEntry(push: boolean, routeKey: string): void {
   const href = _singletonState.href;
   if (href === window.location.href) return;
-  const entry = { [ROUTE_KEY_STATE]: _routeKey() };
-  if (pending.push) {
+  const entry = { [ROUTE_KEY_STATE]: routeKey };
+  if (push) {
     window.history.pushState(entry, "", href);
     return;
   }

@@ -2,7 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 if (typeof document === "undefined") GlobalRegistrator.register();
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest, spyOn } from "bun:test";
 
 import {
   _reinitUrlStore,
@@ -21,6 +21,7 @@ import {
   _resetServerWriteWarnings,
   _setServerWriteWarning,
 } from "../../src/reactivity/server-writes";
+import { _flushShallowHistory, _routeKey } from "../../src/router/url";
 import { runWithServerUrl } from "../../src/ssr/server-url";
 
 function at(href: string): void {
@@ -29,9 +30,10 @@ function at(href: string): void {
   _reinitUrlStore();
 }
 
-/** Lets the coalesced history update run. */
+/** Runs the history update a write owes now, rather than when its throttle ends. */
 async function tick(): Promise<void> {
   await Promise.resolve();
+  _flushShallowHistory();
   await Promise.resolve();
 }
 
@@ -349,16 +351,16 @@ describe("searchParam(): history and batching", () => {
     expect(search()).toBe("?page=2");
   });
 
-  it("writes in one tick make one history update", async () => {
+  it("throttle: 0 writes in one tick make one history update", async () => {
     at("http://localhost/list");
     const replace = spyOn(window.history, "replaceState");
-    const q = searchParam("q");
-    const sort = searchParam("sort", { default: "date" });
+    const q = searchParam("q", { throttle: 0 });
+    const sort = searchParam("sort", { default: "date", throttle: 0 });
     q.value = "a";
     q.value = "ab";
     sort.value = "name";
     expect(url.query).toEqual({ q: "ab", sort: "name" });
-    await tick();
+    await Promise.resolve();
     expect(replace).toHaveBeenCalledTimes(1);
     expect(search()).toBe("?q=ab&sort=name");
     replace.mockRestore();
@@ -409,64 +411,75 @@ describe("searchParam(): bind:value", () => {
     el.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
-  it("shows the param in the input and writes typing once it stops, 300 ms by default", async () => {
+  it("typing updates the value at once and the URL once typing stops, 300 ms by default", async () => {
     at("http://localhost/list?q=hat");
     const q = searchParam("q");
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     expect(el.value).toBe("hat");
     typeInto(el, "b");
+    expect(q.value).toBe("b");
     typeInto(el, "bo");
+    expect(url.query.q).toBe("bo");
     await Bun.sleep(150);
-    expect(q.value).toBe("hat");
+    expect(search()).toBe("?q=hat");
     typeInto(el, "boots");
     await Bun.sleep(150);
-    expect(q.value).toBe("hat");
+    expect(search()).toBe("?q=hat");
     await Bun.sleep(250);
-    expect(q.value).toBe("boots");
-    expect(el.value).toBe("boots");
-    await tick();
     expect(search()).toBe("?q=boots");
+    expect(el.value).toBe("boots");
   });
 
-  it("debounce sets the wait, and 0 writes on every input", async () => {
+  it("debounce sets the wait, and 0 throttles typing as any other write", async () => {
     at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
     const quick = searchParam("q", { debounce: 20 });
-    const now = searchParam("n", { debounce: 0 });
+    const now = searchParam("n", { debounce: 0, throttle: 0 });
     const a = h("input", { "bind:value": quick }) as HTMLInputElement;
     const b = h("input", { "bind:value": now }) as HTMLInputElement;
-    typeInto(a, "x");
     typeInto(b, "y");
-    expect(now.value).toBe("y");
-    expect(quick.value).toBe(null);
-    await Bun.sleep(50);
+    await Promise.resolve();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?n=y");
+    typeInto(a, "x");
     expect(quick.value).toBe("x");
+    await Promise.resolve();
+    expect(search()).toBe("?n=y");
+    await Bun.sleep(50);
+    expect(search()).toBe("?n=y&q=x");
+    replace.mockRestore();
   });
 
-  it("a direct write is immediate and cancels a pending bind: write", async () => {
+  it("a direct write after typing wins, in the value and the URL", async () => {
     at("http://localhost/list");
     const q = searchParam("q", { debounce: 20 });
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     typeInto(el, "typed");
     q.value = "set";
     expect(q.value).toBe("set");
-    await Bun.sleep(50);
+    await Bun.sleep(80);
     expect(q.value).toBe("set");
     expect(el.value).toBe("set");
+    expect(search()).toBe("?q=set");
   });
 
-  it("a pending bind: write is dropped by a Back or Forward", async () => {
+  it("a waiting history call is dropped by a Back or Forward", async () => {
     at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
     const q = searchParam("q", { debounce: 20 });
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     typeInto(el, "typed");
     window.history.pushState(null, "", "http://localhost/other");
     window.dispatchEvent(new Event("popstate"));
     await Bun.sleep(50);
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/other");
     expect(search()).toBe("");
     expect(q.value).toBe(null);
+    replace.mockRestore();
   });
 
-  it("a pending bind: write is dropped by a navigation, even to the same path", async () => {
+  it("a waiting history call is dropped by a navigation, even to the same path", async () => {
     at("http://localhost/list");
     const q = searchParam("q", { debounce: 20 });
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
@@ -477,7 +490,7 @@ describe("searchParam(): bind:value", () => {
     expect(search()).toBe("?sort=new");
   });
 
-  it("a pending bind: write is cancelled when its element unmounts", async () => {
+  it("unmounting the element keeps the typed value, and the URL still follows", async () => {
     at("http://localhost/list");
     const q = searchParam("q", { debounce: 20 });
     const form = h("form", null, h("input", { "bind:value": q })) as HTMLFormElement;
@@ -485,8 +498,9 @@ describe("searchParam(): bind:value", () => {
     typeInto(form.querySelector("input") as HTMLInputElement, "typed");
     fireUnmountLifecycles(form);
     form.remove();
+    expect(q.value).toBe("typed");
     await Bun.sleep(50);
-    expect(q.value).toBe(null);
+    expect(search()).toBe("?q=typed");
   });
 
   it("an element's own onUnmount still runs beside the binding's", () => {
@@ -498,37 +512,39 @@ describe("searchParam(): bind:value", () => {
     expect(unmounted).toBe(true);
   });
 
-  it("blur writes the pending text at once", async () => {
+  it("blur writes the URL at once", () => {
     at("http://localhost/list");
     const q = searchParam("q");
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     typeInto(el, "boots");
+    expect(search()).toBe("");
     el.dispatchEvent(new Event("blur"));
-    expect(q.value).toBe("boots");
-    await tick();
     expect(search()).toBe("?q=boots");
   });
 
-  it("Enter writes the pending text at once", () => {
+  it("Enter writes the URL at once; other keys do not", () => {
     at("http://localhost/list");
     const q = searchParam("q");
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     typeInto(el, "hat");
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-    expect(q.value).toBe(null);
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(q.value).toBe("hat");
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(search()).toBe("");
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(search()).toBe("?q=hat");
   });
 
-  it("a flushed write does not run again when the wait ends", async () => {
+  it("a flushed history call does not run again when the wait ends", async () => {
     at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
     const q = searchParam("q", { debounce: 20 });
     const el = h("input", { "bind:value": q }) as HTMLInputElement;
     typeInto(el, "hat");
     el.dispatchEvent(new Event("blur"));
-    q.value = "other";
-    await Bun.sleep(50);
-    expect(q.value).toBe("other");
+    await Bun.sleep(80);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?q=hat");
+    replace.mockRestore();
   });
 
   it("a number param binds a number input", async () => {
@@ -555,6 +571,177 @@ describe("searchParam(): bind:value", () => {
     for (const option of Array.from(el.options)) option.selected = true;
     el.dispatchEvent(new Event("change", { bubbles: true }));
     expect(tags.value).toEqual(["a", "b"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-135 Task 2: readers update at once, the history call is throttled
+// ---------------------------------------------------------------------------
+
+describe("searchParam(): URL throttle", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    setActivePattern("");
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    _setSSR(true);
+  });
+
+  function typeInto(el: HTMLInputElement, text: string): void {
+    el.value = text;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("a write updates readers at once; the history call waits 50 ms by default", async () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q");
+    const seen: (string | null)[] = [];
+    q.subscribe((value) => seen.push(value));
+    q.value = "a";
+    expect(seen).toEqual(["a"]);
+    expect(url.query.q).toBe("a");
+    await Promise.resolve();
+    jest.advanceTimersByTime(49);
+    expect(replace).not.toHaveBeenCalled();
+    expect(search()).toBe("");
+    jest.advanceTimersByTime(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?q=a");
+    replace.mockRestore();
+  });
+
+  it("200 writes in one second make at most 21 history calls and end on the last value", () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const volume = searchParam("volume", { default: 0 });
+    const seen: number[] = [];
+    volume.subscribe((value) => seen.push(value));
+    for (let i = 1; i <= 200; i++) {
+      volume.value = i;
+      jest.advanceTimersByTime(5);
+    }
+    jest.advanceTimersByTime(100);
+    expect(seen).toHaveLength(200);
+    expect(replace.mock.calls.length).toBeLessThanOrEqual(21);
+    expect(replace.mock.calls.length).toBeGreaterThan(1);
+    expect(search()).toBe("?volume=200");
+    replace.mockRestore();
+  });
+
+  it("throttle sets the wait per param, trailing: later writes in the window join it", () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const slow = searchParam("s", { default: 0, throttle: 200 });
+    slow.value = 1;
+    jest.advanceTimersByTime(150);
+    slow.value = 2;
+    jest.advanceTimersByTime(49);
+    expect(replace).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?s=2");
+    replace.mockRestore();
+  });
+
+  it("throttle: 0 writes the history once per tick", async () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { throttle: 0 });
+    q.value = "a";
+    q.value = "ab";
+    await Promise.resolve();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?q=ab");
+    q.value = "abc";
+    await Promise.resolve();
+    expect(replace).toHaveBeenCalledTimes(2);
+    replace.mockRestore();
+  });
+
+  it("several params writing in one window make one history call; a push makes it a push", () => {
+    at("http://localhost/list");
+    const before = window.history.length;
+    const replace = spyOn(window.history, "replaceState");
+    const push = spyOn(window.history, "pushState");
+    searchParam("q").value = "a";
+    jest.advanceTimersByTime(10);
+    searchParam("page", { default: 1, history: "push" }).value = 2;
+    jest.advanceTimersByTime(10);
+    searchParam("sort", { default: "date" }).value = "name";
+    jest.advanceTimersByTime(100);
+    expect(replace).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(window.history.length).toBe(before + 1);
+    expect(search()).toBe("?q=a&page=2&sort=name");
+    replace.mockRestore();
+    push.mockRestore();
+  });
+
+  it("bind: typing updates readers per keystroke; the history call waits for typing to stop", () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { default: "" });
+    const seen: string[] = [];
+    q.subscribe((value) => seen.push(value));
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    for (const text of ["b", "bo", "boo", "boot", "boots"]) {
+      typeInto(el, text);
+      jest.advanceTimersByTime(100);
+    }
+    expect(seen).toEqual(["b", "bo", "boo", "boot", "boots"]);
+    expect(replace).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(199);
+    expect(replace).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(search()).toBe("?q=boots");
+    replace.mockRestore();
+  });
+
+  it("reload: true moves the route key when the history call happens, not per write", () => {
+    at("http://localhost/list");
+    const q = searchParam("q", { default: "", reload: true });
+    const keys: string[] = [];
+    const key = compute(() => _routeKey());
+    key.subscribe((value) => keys.push(value));
+    const el = h("input", { "bind:value": q }) as HTMLInputElement;
+    typeInto(el, "h");
+    typeInto(el, "ha");
+    typeInto(el, "hat");
+    expect(url.query.q).toBe("hat");
+    expect(_routeKey()).toBe("/list");
+    jest.advanceTimersByTime(300);
+    expect(_routeKey()).toBe("/list?q=hat");
+    expect(keys).toEqual(["/list?q=hat"]);
+    expect(window.history.state.__fastRouteKey).toBe("/list?q=hat");
+  });
+
+  it("a direct reload: true write moves the route key after its throttle", () => {
+    at("http://localhost/list");
+    const cat = searchParam("cat", { default: "all", reload: true });
+    cat.value = "feet";
+    expect(_routeKey()).toBe("/list");
+    jest.advanceTimersByTime(50);
+    expect(_routeKey()).toBe("/list?cat=feet");
+  });
+
+  it("navigate() drops a waiting history call, so it never rewrites the next entry", async () => {
+    at("http://localhost/list");
+    const replace = spyOn(window.history, "replaceState");
+    const q = searchParam("q", { reload: true });
+    q.value = "typed";
+    expect(url.href).toBe("http://localhost/list?q=typed");
+    navigate("http://localhost/next");
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    jest.advanceTimersByTime(500);
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.location.href).toBe("http://localhost/next");
+    expect(url.href).toBe("http://localhost/next");
+    expect(_routeKey()).toBe("/next");
+    replace.mockRestore();
   });
 });
 

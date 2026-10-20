@@ -1,6 +1,6 @@
 import { compute, type LoaderArgs, type PageProps, searchParam, state } from "@fast/core";
 
-// PRD-132: a debounced search box, push-history pagination and a reload filter
+// PRD-132: a debounced search box, a throttled slider (PRD-135), push-history pagination and a reload filter
 // on one loader page, so a test can tell a shallow write from a navigation.
 export async function loader({
   query,
@@ -15,6 +15,8 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
   const q = searchParam("q", { default: "" });
   const page = searchParam("page", { default: 1, history: "push" });
   const cat = searchParam("cat", { default: "all", reload: true });
+  // PRD-135: a slider written per input event, so the history call is throttled.
+  const vol = searchParam("vol", { ...searchParam.int, default: 0 });
   const bumps = state(0);
 
   const matches = compute(() => ITEMS.filter((item) => item.includes(q.value)));
@@ -35,6 +37,15 @@ export default function SearchParamsPage({ data }: PageProps<typeof loader>): No
         <option value="all">all</option>
         <option value="feet">feet</option>
       </select>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        data-testid="sp-vol"
+        value={compute(() => String(vol.value))}
+        onInput={(event: Event) => (vol.value = Number((event.target as HTMLInputElement).value))}
+      />
+      <p data-testid="sp-vol-out">{`vol=${vol.value}`}</p>
       <p data-testid="sp-cat-data">{`cat=${data.cat}`}</p>
       <p data-testid="sp-page-data">{`page-data=${data.page}`}</p>
       <a href="/search-params?page=2" data-testid="sp-link-page-2">

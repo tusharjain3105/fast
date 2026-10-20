@@ -22,7 +22,7 @@ function typed(): unknown[] {
   const day = searchParam("day", { parse: (raw) => new Date(raw) });
   const tags = searchParam.array("tag");
   const ids = searchParam.array("id", { parse: Number });
-  const pushed = searchParam("p", { history: "push", reload: true, debounce: 0 });
+  const pushed = searchParam("p", { history: "push", reload: true, debounce: 0, throttle: 100 });
   return [
     assertType<Equal<typeof q.value, string | null>>(),
     assertType<Equal<typeof page.value, number>>(),
@@ -91,6 +91,8 @@ function rejected(): void {
   tags.value = [...tags.value, "x"];
   // @ts-expect-error - history is replace or push
   searchParam("q", { history: "back" });
+  // @ts-expect-error - throttle is milliseconds
+  searchParam("q", { throttle: "fast" });
 }
 
 describe("searchParam(): types", () => {

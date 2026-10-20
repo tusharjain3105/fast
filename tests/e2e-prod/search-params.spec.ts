@@ -1,5 +1,5 @@
 // tests/e2e/search-params.spec.ts against the built app (PRD-132): the production
-// compile keeps searchParam() a signal, bind: debounces it, and no write fetches.
+// compile keeps searchParam() a signal, bind: debounces its URL, and no write fetches.
 import { expect, type Page, test } from "@playwright/test";
 
 async function interactive(page: Page): Promise<void> {
@@ -26,9 +26,12 @@ test("searchParam() renders the request's query, writes without a fetch and relo
   // Assets the first load fetched are not writes.
   fetches.length = 0;
 
-  await page.getByTestId("sp-q").pressSequentially("sh", { delay: 30 });
-  await expect(page).toHaveURL(/\?page=2&q=sh$/);
+  // PRD-135: readers follow each keystroke; the URL waits for typing to stop.
+  await page.getByTestId("sp-q").press("s");
+  await page.getByTestId("sp-q").press("h");
   await expect(page.getByTestId("sp-q-out")).toHaveText("q=sh");
+  expect(await page.evaluate(() => location.search)).toBe("?page=2");
+  await expect(page).toHaveURL(/\?page=2&q=sh$/);
 
   await page.getByTestId("sp-next").click();
   await expect(page).toHaveURL(/\?page=3&q=sh$/);
@@ -40,4 +43,33 @@ test("searchParam() renders the request's query, writes without a fetch and relo
   await expect(page.getByTestId("sp-cat-data")).toHaveText("cat=feet");
   expect(fetches).toContain("/__fast/data/search-params?page=2&q=sh&cat=feet");
   expect(errors).toEqual([]);
+});
+
+test("a slider writing 100 values makes few history calls in the built app", async ({ page }) => {
+  await page.goto("/search-params");
+  await interactive(page);
+  const historyLength = await page.evaluate(() => history.length);
+  const historyCalls = await page.evaluate(async () => {
+    let count = 0;
+    for (const method of ["replaceState", "pushState"] as const) {
+      const original = history[method].bind(history);
+      history[method] = (...args: Parameters<History["replaceState"]>) => {
+        count++;
+        original(...args);
+      };
+    }
+    const slider = document.querySelector('[data-testid="sp-vol"]') as HTMLInputElement;
+    for (let i = 1; i <= 100; i++) {
+      slider.value = String(i);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 4));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return count;
+  });
+  await expect(page.getByTestId("sp-vol-out")).toHaveText("vol=100");
+  await expect(page).toHaveURL(/\?vol=100$/);
+  expect(historyCalls).toBeGreaterThan(0);
+  expect(historyCalls).toBeLessThanOrEqual(20);
+  expect(await page.evaluate(() => history.length)).toBe(historyLength);
 });

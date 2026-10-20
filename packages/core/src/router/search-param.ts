@@ -2,8 +2,8 @@
 // router/search-param.ts - searchParam(): one query key as writable state (PRD-132).
 //
 // The URL is the only store: a read parses url.href, a write moves it with
-// _writeShallowHref(), which updates every url and searchParam() reader without a
-// navigation and writes one history entry per tick. On the server a read sees the
+// _writeShallowHref(), which updates every url and searchParam() reader at once
+// without a navigation; the history call is throttled. On the server a read sees the
 // request's URL and a write is ignored, as for state() (PRD-117).
 // ---------------------------------------------------------------------------
 
@@ -14,9 +14,10 @@ import { isSSR } from "../reactivity/env";
 import { ignoredServerWrite } from "../reactivity/server-writes";
 import type { State } from "../reactivity/state";
 import type { StandardSchemaV1 } from "../socket/standard-schema";
-import { _navigationCount, _writeShallowHref, url } from "./url";
+import { _flushShallowHistory, _writeShallowHref, url } from "./url";
 
 const DEFAULT_BIND_DEBOUNCE_MS = 300;
+const DEFAULT_THROTTLE_MS = 50;
 
 /** How a write reaches the URL. */
 export interface SearchParamWriteOptions {
@@ -24,8 +25,10 @@ export interface SearchParamWriteOptions {
   history?: "replace" | "push";
   /** Re-run the current route's loader with the new query. Off by default: a write never navigates. */
   reload?: boolean;
-  /** Milliseconds a `bind:` text or number input waits for typing to stop; 0 writes at once. Other writes never wait. */
+  /** Milliseconds the history call waits for typing into a `bind:` text or number input to stop; 0 uses `throttle`. The value updates on each keystroke either way. */
   debounce?: number;
+  /** At most one history call per this many milliseconds, trailing; 0 writes it once per tick. The value updates at once either way. */
+  throttle?: number;
 }
 
 export interface SearchParamOptions<T> extends SearchParamWriteOptions {
@@ -210,12 +213,11 @@ function createSearchParam<T>(
   const push = options.history === "push";
   const reload = options.reload === true;
   const debounceMs = options.debounce ?? DEFAULT_BIND_DEBOUNCE_MS;
+  const throttle = options.throttle ?? DEFAULT_THROTTLE_MS;
   // Parsed once per distinct query text, so a reader gets the same array or
   // object back until the key changes.
   let lastKey: string | null = null;
   let lastValue = undefined as T;
-  // Bound elements with a write waiting for typing to stop.
-  const waiting = new Set<BoundWriter>();
 
   function read(href: string): T {
     const raw = rawValues(href, name);
@@ -227,50 +229,36 @@ function createSearchParam<T>(
     return lastValue;
   }
 
-  function write(next: T): void {
+  function write(next: T, typing = false): void {
     if (isSSR) {
       ignoredServerWrite("searchParam");
       return;
     }
-    // A write now is newer than any typing still waiting.
-    for (const writer of [...waiting]) writer.cancel();
     const href = hrefWith(url.href, name, codec.write(next));
     if (href === null) return;
-    _writeShallowHref(href, { push, reload });
+    const wait = typing && debounceMs > 0 ? debounceMs : undefined;
+    _writeShallowHref(href, { push, reload, throttle, typing: wait });
   }
 
-  // One per bound element: bind: types a character per event, and the URL and
-  // history follow once typing stops, on blur or on Enter.
+  // One per bound element: each keystroke updates the value, and the history
+  // call follows once typing stops, on blur or on Enter.
   function makeBoundWriter(): BoundWriter {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let pendingValue = undefined as T;
-    let typedDuring = 0;
-    const writer: BoundWriter = {
+    let typed = false;
+    return {
       write(next, typing) {
-        if (!typing || debounceMs <= 0 || isSSR) {
-          write(next as T);
-          return;
-        }
-        if (timer !== null) clearTimeout(timer);
-        pendingValue = next as T;
-        typedDuring = _navigationCount();
-        waiting.add(writer);
-        timer = setTimeout(() => writer.flush(), debounceMs);
+        typed ||= typing;
+        write(next as T, typing);
       },
       flush() {
-        if (timer === null) return;
-        writer.cancel();
-        // Typed on a page a navigation has since replaced: the write belongs to that page.
-        if (_navigationCount() !== typedDuring) return;
-        write(pendingValue);
+        if (!typed) return;
+        typed = false;
+        _flushShallowHistory();
       },
+      // The value is already written; the history call it owes still follows.
       cancel() {
-        if (timer !== null) clearTimeout(timer);
-        timer = null;
-        waiting.delete(writer);
+        typed = false;
       },
     };
-    return writer;
   }
 
   const signal = {

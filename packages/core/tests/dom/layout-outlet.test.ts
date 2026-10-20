@@ -17,6 +17,7 @@ import {
 } from "@fast/core";
 
 import { _resetActiveLinkUpdater } from "../../src/dom/active-link";
+import { h } from "../../src/dom/h";
 import { _renderOutletSSR, _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _resetBootLoaderData } from "../../src/router/loader";
@@ -957,6 +958,7 @@ describe("Outlet - loader routes", () => {
 
     const tab = searchParam("tab");
     tab.value = "x";
+    await Bun.sleep(60);
     await settle();
 
     expect(url.query.tab).toBe("x");
@@ -979,6 +981,10 @@ describe("Outlet - loader routes", () => {
 
     const tab = searchParam("tab", { reload: true });
     tab.value = "x";
+    await settle();
+    // PRD-135: the loader re-runs with the history call, after the 50 ms throttle.
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+    await Bun.sleep(60);
     await settle();
     expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
     pending.get("/items/1?tab=x")?.({ data: { name: "tabbed" } });
@@ -1004,7 +1010,7 @@ describe("Outlet - loader routes", () => {
       await settle();
     };
 
-    const tab = searchParam("tab", { history: "push" });
+    const tab = searchParam("tab", { history: "push", throttle: 0 });
     tab.value = "x";
     await settle();
     tab.value = "y";
@@ -1018,6 +1024,34 @@ describe("Outlet - loader routes", () => {
 
     expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
     expect(container.querySelector(".page-item")).toBe(page);
+    cleanup(container);
+  });
+
+  it("reload: true typing runs the loader once, when typing stops", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    const page = container.querySelector(".page-item");
+
+    const q = searchParam("q", { default: "", reload: true, debounce: 30 });
+    const input = h("input", { "bind:value": q }) as HTMLInputElement;
+    for (const text of ["h", "ha", "hat"]) {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await settle();
+      expect(url.query.q).toBe(text);
+    }
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBe(page);
+    await Bun.sleep(50);
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?q=hat"]);
     cleanup(container);
   });
 
