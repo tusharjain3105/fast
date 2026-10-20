@@ -44,7 +44,7 @@ interface SearchParam<T> {
 | `history` | `"replace"` | `"push"` adds a history entry per write, so Back undoes it. |
 | `reload` | `false` | Re-runs the current route's loader with the new query, once, when the history call is made: not per keystroke or per write. |
 | `throttle` | `50` | The value and every reader update at once; the history call (`replaceState`/`pushState`) waits, trailing, so writes in one window make one call. `0` makes it once per tick. |
-| `debounce` | `300` | How long the history call waits for typing into a `bind:` text or number input to stop. The value still updates on each keystroke. Blur and Enter write the URL at once. `0` throttles typing as any other write. |
+| `debounce` | `300` | How long the history call waits for typing into a `bind:` text or number input to stop. The value still updates on each keystroke. Blur and Enter write the URL at once. `0` throttles typing as any other write. A range input, a select, a checkbox or a radio is not typing: each change is final, so only `throttle` applies. |
 
 `searchParam.array` reads every value of a repeated key (`?tag=a&tag=b`) and writes one key per item. An empty array removes the key when the default is empty too; when the default is not, `[]` is written as the key with an empty value (`?tag=`), which reads back as `[]`, since an absent key would read as the default. `NaN` items are dropped. A value of an array param is read-only: write a new array.
 
@@ -83,7 +83,7 @@ The query string is where list state belongs: the search term, the page, the fil
 
 `searchParam()` keeps the URL as the only store. A write updates every reader of `url.query` and of any `searchParam()` for the same key, and nothing else: no navigation, no loader call, no `url.pending`, no scroll reset, and the page keeps its instance and its local state. The router tells the two apart by remembering the URL a loader page was rendered for, and a `searchParam()` write moves the URL without moving that.
 
-The value moves at once, but the address bar waits. A slider written on every `input` event would otherwise call `replaceState` once a frame, and browsers limit that (Safari throws after 100 calls in 30 seconds). So history calls are throttled per page, 50 ms by default: every write in a window, whichever param made it, becomes one call, and a push anywhere in the window makes it a push. 200 writes in a second make at most 21 calls. Typing waits longer, until it stops, so a search box records the term rather than each letter, while the results on the page still follow every keystroke. Setting `page` back to 1 while changing the filter is one Back step rather than two. Replace is the default because most of these writes are typing and toggling, and a history entry per keystroke makes Back useless. Pagination is the case for `history: "push"`.
+The value moves at once, but the address bar waits. A slider written on every `input` event would otherwise call `replaceState` once a frame, and browsers limit that (Safari throws after 100 calls in 30 seconds). So history calls are throttled per page, 50 ms by default: every write in a window, whichever param made it, becomes one call, and a push anywhere in the window makes it a push. 200 writes in a second make at most 21 calls. Typing waits longer, until it stops, so a search box records the term rather than each letter, while the results on the page still follow every keystroke. A slider is not typing: each position is a value the user chose, so it writes at once and only the throttle applies. Leaving the page by a link before typing stops writes the term first, into the entry being left, so Back finds the search as it was typed. Setting `page` back to 1 while changing the filter is one Back step rather than two. Replace is the default because most of these writes are typing and toggling, and a history entry per keystroke makes Back useless. Pagination is the case for `history: "push"`.
 
 The loader does not re-run by default because a filter the page applies to data it already has does not need the server. When the server should answer for the new query, `reload: true` asks for it.
 
@@ -112,7 +112,11 @@ export default function Products() {
 - A `searchParam()` can be made in a component or at module level; two made for the same key read and write the same value.
 - Unrelated query keys and the hash are kept, and the written key keeps its position.
 - `navigate()` and `url.query` are unchanged. Use `navigate()` to go to another page.
-- A history call still waiting for its throttle or debounce is made at once on blur or Enter in a bound input, and dropped if any navigation (a link, `navigate()`, Back or Forward) starts first, so it never rewrites the next page's entry. The entry being left keeps the URL it last recorded.
+- A history call still waiting for its throttle or debounce is made at once on blur or Enter in a bound input.
+- A link or `navigate()` to another URL first writes the waiting call into the entry it leaves, then navigates, so Back returns to the search as typed. A `reload: true` loader does not run for the page being left; Back renders that entry afresh. A write made while a route guard runs lands on the entry being left too, never on the next page's.
+- Back and Forward drop a waiting call: the entry they left is no longer the current one, so nothing can write it. That entry keeps the URL it last recorded.
+- A same-page hash link (`<a href="#reviews">`) keeps the typed value: the browser adds the hash entry, and the waiting call writes the typed query there. The entry before the hash link keeps the URL it last recorded.
+- `bind:value` on `<input type="range">` writes each `input` event as a value, typed by the param (`searchParam.int`, `searchParam.float` or a number `default`), and only the `throttle` holds its history call.
 - `reload: true` with `bind:` runs the loader once typing stops, not per keystroke.
 
 ### Links
@@ -136,13 +140,21 @@ On `/products?q=hat&page=2` these are `/products?q=hat` (page 1 is the default) 
 
 ### Connect to a store
 
-To keep a field of a `store()` in the URL, make the store from the param and mirror the two both ways. The URL wins on first load, and each side writes the other only when the value differs, so the two never loop:
+To keep a field of a `store()` in the URL, make the store from the param and mirror the two both ways. The URL wins on first load, and each side writes the other only when the value differs, so the two never loop. Each `.subscribe()` returns a function that ends it; call both in `onUnmount`, so a component that leaves the page stops writing the URL and the store:
 
-```ts
-const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
-const filters = store({ sort: sort.peek() }); // the URL wins on first load
-sort.subscribe((v) => { filters.sort = v; });
-compute(() => filters.sort).subscribe((v) => { sort.value = v; });
+```tsx
+function Filters() {
+  const sort = searchParam("sort", { ...searchParam.oneOf(["new", "top"]), default: "new" });
+  const filters = store({ sort: sort.peek() }); // the URL wins on first load
+  const stopUrl = sort.subscribe((v) => { filters.sort = v; });
+  const stopStore = compute(() => filters.sort).subscribe((v) => { sort.value = v; });
+
+  return (
+    <section onUnmount={() => { stopUrl(); stopStore(); }}>
+      <button onClick={() => (filters.sort = "top")}>Top</button>
+    </section>
+  );
+}
 ```
 
 Make the store from the param, in the component, rather than assigning the field after: on the server a store keeps the value it was made with (a write is ignored, see [server and shared state](../reactivity/server-and-shared-state.mdx)), so only a store made from `sort.peek()` renders the request's query. A store made at module level, shared by every request, cannot hold one visitor's query on the server; render from the param there.
@@ -162,6 +174,14 @@ Make the store from the param, in the component, rather than assigning the field
 TanStack Start goes further on types: a route declares its whole search schema once, and every link and `navigate()` to that route is checked against it. A Fast `searchParam()` is typed where it is made: `page.href()` links to the page you are on, and a hand-written `href` to another page's query is not checked.
 
 ## Examples
+
+A volume slider: each move is a value, written at once and throttled:
+
+```tsx
+const volume = searchParam("volume", { ...searchParam.int, default: 50 });
+
+<input type="range" min="0" max="100" bind:value={volume} />
+```
 
 A search box that filters a list already on the page on each keystroke, and records the term in the URL once typing stops:
 
