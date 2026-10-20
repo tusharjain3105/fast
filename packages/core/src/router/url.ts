@@ -360,8 +360,9 @@ export function navigate(targetHref: string): void {
     const hrefChanged = !Object.is(s.href, targetHref);
     // One notification: the Outlet compares the new href's own key with the
     // rendered one, so a URL a searchParam() write already showed still loads.
-    // href before the route key: a batch flushes each notifier in turn, and a
-    // route-key reader flushed first would read url.pathname not yet marked stale.
+    // href before the route key: belt-and-braces since PRD-137, as batch() now
+    // marks every write stale before any reader runs. Before that, a route-key
+    // reader flushed first read a url.pathname not yet marked stale (PRD-135).
     batch(() => {
       s.href = targetHref;
       shallowKey.value = null;

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { batch } from "../../src/reactivity/batch";
 import { compute } from "../../src/reactivity/compute";
+import { withTracking } from "../../src/reactivity/context";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
 import { store } from "../../src/reactivity/store";
@@ -138,5 +139,52 @@ describe("batch(): settles every signal before notifying", () => {
     s.subscribe((value) => seen.push(value));
     s.value = 1;
     expect(seen).toEqual([1]);
+  });
+
+  it("a subscriber that throws during the flush leaves the next write notifying normally", () => {
+    const first = state(0);
+    const second = state(0);
+    const doubled = compute(() => second.value * 2);
+    expect(doubled.value).toBe(0);
+    const onSecond: number[] = [];
+    const onDoubled: number[] = [];
+    let shouldThrow = true;
+    first.subscribe(() => {
+      if (shouldThrow) throw new Error("boom");
+    });
+    second.subscribe((value) => onSecond.push(value));
+    doubled.subscribe((value) => onDoubled.push(value));
+    expect(() =>
+      batch(() => {
+        first.value = 1;
+        second.value = 1;
+      }),
+    ).toThrow("boom");
+    shouldThrow = false;
+    second.value = 2;
+    expect(onSecond.at(-1)).toBe(2);
+    expect(onDoubled.at(-1)).toBe(4);
+    // A batch after the throw still defers and flushes once.
+    batch(() => {
+      first.value = 2;
+      second.value = 3;
+      expect(onSecond.at(-1)).toBe(2);
+    });
+    expect(onSecond.at(-1)).toBe(3);
+    expect(onDoubled.at(-1)).toBe(6);
+  });
+
+  it("a state written inside an effect delivers to its subscribers at the end of the cascade", () => {
+    const source = state(0);
+    const written = state(0);
+    const order: string[] = [];
+    written.subscribe((value) => order.push(`subscriber ${value}`));
+    const effect = (): void => {
+      written.value = source.peek() * 10;
+      order.push("effect done");
+    };
+    withTracking(effect, () => source.value);
+    source.value = 1;
+    expect(order).toEqual(["effect done", "subscriber 10"]);
   });
 });
