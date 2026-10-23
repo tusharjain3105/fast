@@ -21,7 +21,7 @@ roadmap's "The hard part" section is the design of record for nonces and hashes.
 | Wanted in new-app defaults | Yes (user, 2026-10-18: "Security headers and body-size cap") | Leave as an opt-in middleware |
 | Dev and production | The same strict policy in both; development adds only the origins Fast's own tooling needs (Studio, HMR) (roadmap decision 2) | Permissive in dev, strict in production |
 | Relaxing | A `security` block in `fast.config.ts`; a directive adds to the baseline, never replaces it. Turning a protection off is its own named setting (roadmap decision 3) | A full policy string the app supplies |
-| Delivery | A framework middleware at the root of the PRD-48 chain (roadmap decision 4) | A special case in the dispatcher |
+| Delivery | Fast wraps its whole request handler (`fetch`, routes, the prebuilt and ssr fast paths, Studio, 404, 500 and static files), outside the PRD-48 chain, so every path gets the headers and a user middleware that copies the response keeps the nonce (built in task 3; stronger than a root middleware, which error, 404 and static paths bypass) | A root middleware in the PRD-48 chain (roadmap decision 4); a special case in the dispatcher |
 | Nonce or hash | `'nonce-<per-request>'` for `ssr` and `client` pages; `'sha256-<digest>'` for `static`, `isr` and `ppr`, whose HTML is generated once (roadmap, "The hard part") | Nonces everywhere (a constant nonce in static HTML protects nothing) |
 | COEP | Not defaulted on; it breaks third-party embeds and nothing in Fast needs it (roadmap) | On |
 | Scaffold | create-fast writes a commented `security` example in `fast.config.ts` showing how to add one script origin (PM, 2026-10-18; answers the roadmap's open question 2) | Nothing in the scaffold |
@@ -29,6 +29,7 @@ roadmap's "The hard part" section is the design of record for nonces and hashes.
 | Report-only | `csp.reportOnly: true` sends the same policy as `Content-Security-Policy-Report-Only`: violations are reported, nothing is blocked, so an existing app can see what would break first (user, 2026-10-23: 2a) | On or `false` only |
 | Violations in dev | Reported in the terminal and the error overlay, never fatal (roadmap open question 3) | Halt the render |
 | Typed config | Every header, directive, relaxation and off switch is set in `fast.config.ts` under `security`, typed on `FastConfig` with a doc comment and default each, listed in `CONFIG_KEYS` (`packages/core/src/config/keys.ts`) so the validator, `fast config` and the docs table cover them. Literal unions where the value set is closed (`referrerPolicy`, COOP, CORP, Permissions-Policy features); source lists typed so `'unsafe-inline'` and `'unsafe-eval'` cannot be added to `scriptSrc` (each is its own named setting). A bad value is refused at load with the key path (user, 2026-10-23) | Untyped header map |
+| App scripts under `'strict-dynamic'` | Browsers ignore host sources once `'strict-dynamic'` is present, so a `<script src>` the app writes in JSX gets the response nonce (hashed loader on hash pages) when its origin is same-origin or listed in `csp.scriptSrc`. Injected HTML, inline `<script>` bodies and unlisted origins stay blocked (user, 2026-10-23: a) | An explicit `trusted` prop; a documented limit |
 | Off switch | `security: { csp: false }` and `security: { headers: false }` turn each off, and each header can be set to `false` by name | None |
 
 ## The shape
@@ -107,5 +108,7 @@ and the error overlay, naming the directive and the blocked source.
 | Date | Comment | Decision | Where |
 |---|---|---|---|
 | 2026-10-23 | Server-rendered `style={{...}}` becomes a `style` attribute a strict `style-src` blocks (10 route files in `apps/website`) | Allow style attributes by default, `csp.styleAttributes: false` to tighten (user: 1a) | Decisions |
+| 2026-10-23 | Overlapping server renders shared hydration ids and state (found in task 1) | Shipped to `main` early as a hotfix, `36c7a10` (user: a) | Task 1 |
 | 2026-10-23 | Existing apps need a way to see what would break | `csp.reportOnly` (user: 2a) | Decisions, FR4, task 3 |
+| 2026-10-23 | `'strict-dynamic'` makes `scriptSrc` origins inert, so the PRD's own CDN example would not work (found in task 3) | App JSX `<script src>` from an allowed origin gets the nonce or a hashed loader (user: a) | Decisions |
 | 2026-10-23 | "Make sure all should be manageable with fast.config.ts with typesafety" | Every setting typed on `FastConfig`, listed in `CONFIG_KEYS`, refused at load when wrong | Decisions "Typed config", FR4, The shape |
