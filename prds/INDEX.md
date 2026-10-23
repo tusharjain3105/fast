@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**93 of 121 PRDs complete**, 381 of 469 tasks ticked.
+**93 of 122 PRDs complete**, 381 of 472 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (28)
+## Open (29)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -52,6 +52,7 @@ its own commits and solution note saying the old number.
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | Not started |
+| 139 | [shared-queries](./prd-139-shared-queries/) | Two `query()` calls with the same key share one request and one result | Not started |
 
 ## Complete (93)
 
