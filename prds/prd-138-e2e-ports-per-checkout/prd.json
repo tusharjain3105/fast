@@ -24,6 +24,6 @@
       "Step 1: Run the switch-on spec from two worktrees at once and record the result",
       "Step 2: Update the CLAUDE.md Testing section and any doc naming the old ports"
     ],
-    "passes": false
+    "passes": true
   }
 ]

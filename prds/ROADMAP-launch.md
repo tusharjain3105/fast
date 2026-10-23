@@ -48,7 +48,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 4b. PRD-100 @fast/auth on Fast's server and in the browser (after PRD-68 and PRD-88), then PRD-98 create-fast's auth option.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
-7. PRD-138 e2e suites from different checkouts do not collide on a port (Approved 2026-10-23, in build; hit during PRD-136, 2026-10-20). A small dev-tooling fix that can run any time.
+7. PRD-138 e2e suites from different checkouts do not collide on a port (Built 2026-10-23, awaiting merge; hit during PRD-136, 2026-10-20). A small dev-tooling fix that can run any time.
 
 ### Decisions taken by the PM on the user's delegation (2026-10-11), for later review
 

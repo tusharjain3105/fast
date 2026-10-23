@@ -3,7 +3,7 @@
 **Type:** bug fix (dev tooling)
 **Services:** root `playwright*.config.ts`, `apps/starters/blog/playwright.config.ts`, `tests/e2e/`
 **Depends on:** none
-**Status:** Approved 2026-10-23, building
+**Status:** Built 2026-10-23, awaiting merge
 
 ## Overview
 
