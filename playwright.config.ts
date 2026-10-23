@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+
 import { e2ePort, e2eReuse } from "./tests/e2e/e2e-port";
 import { requireFreePort } from "./tests/e2e/e2e-port-guard";
 import { linkFixturePackages } from "./tests/e2e/link-fixture-packages";
