@@ -16,12 +16,18 @@ import { Dynamic } from "../../core/src/dom/dynamic";
 import { h } from "../../core/src/dom/h";
 import { _INLINE_MARK, _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 import { _clearISRCache } from "../../core/src/ssr/isr";
-import { prerenderStaticRoutes, readInlineSourcesFile } from "../src/build";
+import {
+  INLINE_SOURCES_FILE,
+  injectAssetTags,
+  prerenderStaticRoutes,
+  PROD_BOOT_SCRIPT,
+  readInlineSourcesFile,
+} from "../src/build";
 import { ERROR_OVERLAY_SCRIPT } from "../src/error-overlay";
 import { fastUpdateNoticeScript } from "../src/fast-update-notice";
 import { clientScript, styleTag } from "../src/hmr";
 import { type CachedPage, renderForMode } from "../src/render-modes";
-import { inlineBlocks, type Sources, uncovered } from "./helpers/inline-blocks";
+import { inlineBlocks, parseScripts, type Sources, uncovered } from "./helpers/inline-blocks";
 
 // PRD-77 FR2: every inline script and style Fast emits carries the response's
 // nonce (ssr, client) or matches one of its hashes (static, isr, ppr), in fast
@@ -48,7 +54,14 @@ describe("inline blocks: each carries Fast's mark", () => {
     expect(fastUpdateNoticeScript("updated").startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
   });
 
-  it("renderForMode(): the state script is marked, and the PPR patch is marked per request", async () => {
+  it("external scripts: the production boot script and Studio's app", () => {
+    expect(PROD_BOOT_SCRIPT).toContain(`${_INLINE_MARK}></script>`);
+    expect(
+      injectAssetTags("<head></head><body></body>", { file: "a.js", css: [], imports: [] }),
+    ).toContain(`<script type="module" src="/a.js"${_INLINE_MARK}></script>`);
+  });
+
+  it("renderForMode(): the PPR patch is marked per request; the JSON state block is not marked", async () => {
     for (const mode of ["static", "isr", "ppr", "ssr"] as const) {
       _clearISRCache();
       const { content } = await renderForMode(
@@ -56,7 +69,7 @@ describe("inline blocks: each carries Fast's mark", () => {
         mode,
         { caches: freshCaches(), cacheKey: "/m", markInline: true },
       );
-      expect(content).toContain(`<script id="fast-state" type="application/json"${_INLINE_MARK}>`);
+      expect(content).toContain(`<script id="fast-state" type="application/json">`);
       if (Object.is(mode, "ppr")) expect(content).toContain(`<script${_PER_REQUEST_MARK}>`);
     }
     _clearISRCache();
@@ -96,14 +109,16 @@ describe("prerenderStaticRoutes(): hashes beside the page", () => {
             loader: async () => ({ a: "</script>" }),
           },
         ],
-        { outputDir: out, manifest: {}, bootScript: `<script type="module" src="/e.js"></script>` },
+        { outputDir: out, manifest: {}, bootScript: PROD_BOOT_SCRIPT },
       );
       const html = readFileSync(result?.file ?? "", "utf8");
       expect(html).not.toContain("nonce=");
       const sources = readInlineSourcesFile(out)["about/index.html"];
+      // One hash: the loader that inserts the boot script. The JSON state needs none.
       expect(sources?.scriptSrc).toHaveLength(1);
       expect(uncovered(html, sources ?? { scriptSrc: [], styleSrc: [] })).toEqual([]);
-      expect(inlineBlocks(html)).toHaveLength(1);
+      expect(parseScripts(html).external).toEqual([]);
+      expect(inlineBlocks(html)[0]?.content).toContain('"/.fast/dist/client-entry.js"');
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
@@ -117,8 +132,9 @@ describe("prerenderStaticRoutes(): hashes beside the page", () => {
 // A root middleware hands the test what Fast attached to each response, as the
 // security middleware of task 3 will read it.
 const MIDDLEWARE =
-  `import { _inlineSourcesOf } from ${JSON.stringify(SOURCES_MODULE)};\n` +
-  `export default async function expose(_ctx, next) {\n` +
+  `import { _INLINE_SLOT, _inlineSourcesOf } from ${JSON.stringify(SOURCES_MODULE)};\n` +
+  `export default async function expose(ctx, next) {\n` +
+  `  if (ctx.url.pathname === "/slot") return new Response(_INLINE_SLOT);\n` +
   `  const res = await next();\n` +
   `  const sources = _inlineSourcesOf(res);\n` +
   `  if (sources === undefined) return res;\n` +
@@ -139,6 +155,7 @@ const PAGES: Record<string, string> = {
     `  const n = state(data.who);\n` +
     `  return <main><p>{n.value}</p><button onClick={() => {}}>x</button></main>;\n` +
     `}\n`,
+  "routes/broken.tsx": `export default function Broken() { throw new Error("broken on purpose"); }\n`,
   "routes/plain.tsx": `export default function Plain() { return <main><p>plain</p></main>; }\n`,
   "routes/spa.tsx":
     `export const renderMode = "client";\n` +
@@ -241,7 +258,34 @@ async function fetchPage(origin: string, path: string): Promise<Served> {
   expect(response.status).toBe(200);
   const header = response.headers.get(SOURCES_HEADER);
   expect(header).not.toBeNull();
-  return { html: await response.text(), sources: JSON.parse(header ?? "{}") as Sources };
+  const html = await response.text();
+  // The JSON state block is not governed by CSP, so it is left alone.
+  expect(parseScripts(html).stateNonce).toBeNull();
+  return { html, sources: JSON.parse(header ?? "{}") as Sources };
+}
+
+// The served text of every kind of response, to show the per-process slot never leaves.
+async function served(origin: string, dev: boolean): Promise<string[]> {
+  const texts: string[] = [];
+  const get = async (path: string, status: number): Promise<void> => {
+    const response = await fetch(origin + path);
+    expect(response.status).toBe(status);
+    texts.push(await response.text());
+  };
+  for (const path of ["/live", "/plain", "/spa", "/still", "/fresh", "/partial"]) {
+    await get(path, 200);
+    await get(path, 200);
+  }
+  await get("/nope", 404);
+  await get("/broken", 500);
+  await get("/__fast/nav/live", 200);
+  await get("/__fast/data/still", 200);
+  if (dev) {
+    await get("/__studio", 200);
+    await get("/routes/global.css?import", 200);
+    await get("/routes/live.tsx", 200);
+  }
+  return texts;
 }
 
 function nonces(html: string): Set<string | null> {
@@ -256,6 +300,8 @@ async function checkModes(origin: string): Promise<void> {
     const second = await fetchPage(origin, path);
     for (const served of [first, second]) {
       expect(uncovered(served.html, served.sources)).toEqual([]);
+      const external = parseScripts(served.html).external.map((script) => script.nonce);
+      expect(external.every((nonce) => nonces(served.html).has(nonce))).toBe(true);
       expect(served.sources.scriptSrc).toHaveLength(1);
       expect(nonces(served.html).size).toBe(1);
       expect(nonces(served.html).has(null)).toBe(false);
@@ -267,6 +313,7 @@ async function checkModes(origin: string): Promise<void> {
       const served = await fetchPage(origin, path);
       expect(uncovered(served.html, served.sources)).toEqual([]);
       expect(served.html).not.toContain("nonce=");
+      expect(parseScripts(served.html).external).toEqual([]);
       expect(served.sources.scriptSrc.every((s) => s.startsWith("'sha256-"))).toBe(true);
     }
   }
@@ -277,6 +324,7 @@ async function checkModes(origin: string): Promise<void> {
     const nonced = inlineBlocks(served.html).filter((block) => block.nonce !== null);
     expect(nonced).toHaveLength(1);
     expect(nonced[0]?.content).toContain("data-dynamic-id");
+    expect(parseScripts(served.html).external).toEqual([]);
   }
   const nonceOf = (served: Served): string | undefined =>
     served.sources.scriptSrc.find((s) => s.startsWith("'nonce-"));
@@ -312,9 +360,28 @@ describe("fast dev and fast start: every inline block is covered", () => {
           expect(html).toContain(marker);
         }
       }
+      const slot = await (await fetch(`${dev.origin}/slot`)).text();
+      expect(slot).toMatch(/^fast-/);
+      for (const text of await served(dev.origin, true)) expect(text).not.toContain(slot);
+      // An HMR message after a stylesheet edit.
+      const socket = new WebSocket(`${dev.origin.replace("http", "ws")}/__fast_hmr`);
+      await new Promise((ready) => socket.addEventListener("open", ready, { once: true }));
+      const message = new Promise<string>((done) =>
+        socket.addEventListener("message", (event) => done(String(event.data)), { once: true }),
+      );
+      writeFileSync(join(dir, "routes", "global.css"), "main { color: teal; }\n");
+      const payload = await message;
+      socket.close();
+      expect(payload).toContain("global.css");
+      expect(payload).not.toContain(slot);
+
       // Studio's own document: one nonce on every inline block, new per request.
       const studio = async (): Promise<string> => (await fetch(`${dev.origin}/__studio`)).text();
-      const [one, two] = [nonces(await studio()), nonces(await studio())];
+      const studioHtml = await studio();
+      expect(parseScripts(studioHtml).external.map((script) => script.nonce)).toEqual([
+        ...nonces(studioHtml),
+      ]);
+      const [one, two] = [nonces(studioHtml), nonces(await studio())];
       expect(one.size).toBe(1);
       expect(one.has(null)).toBe(false);
       expect([...two][0]).not.toBe([...one][0]);
@@ -329,6 +396,25 @@ describe("fast dev and fast start: every inline block is covered", () => {
     const start = await serve(dir, "start");
     try {
       await checkModes(start.origin);
+      const slot = await (await fetch(`${start.origin}/slot`)).text();
+      expect(slot).toMatch(/^fast-/);
+      for (const text of await served(start.origin, false)) expect(text).not.toContain(slot);
+    } finally {
+      await start.stop();
+    }
+  }, 60_000);
+
+  it("fast start: a build that wrote no hashes has its pre-rendered pages hashed at startup", async () => {
+    rmSync(join(dir, ".fast", "dist", "static", INLINE_SOURCES_FILE));
+    const start = await serve(dir, "start");
+    try {
+      for (let i = 0; i < 2; i++) {
+        const page = await fetchPage(start.origin, "/still");
+        expect(page.sources.scriptSrc.length).toBeGreaterThan(0);
+        expect(uncovered(page.html, page.sources)).toEqual([]);
+        expect(parseScripts(page.html).external).toEqual([]);
+        expect(page.html).not.toContain("nonce=");
+      }
     } finally {
       await start.stop();
     }

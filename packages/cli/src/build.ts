@@ -19,7 +19,7 @@ import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
 import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
-import { _INLINE_SLOT, _sealInline, type InlineSources } from "../../core/src/ssr/inline-sources";
+import { _INLINE_MARK, _sealInline, type InlineSources } from "../../core/src/ssr/inline-sources";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
@@ -49,7 +49,7 @@ export interface AssetManifestEntry {
 export type AssetManifest = Record<string, AssetManifestEntry>;
 
 /** The script a built page boots from: the client entry `fast build` writes. */
-export const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+export const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"${_INLINE_MARK}></script>`;
 
 /**
  * Set on the root of a page the client entry hydrates rather than mounts: a
@@ -154,7 +154,7 @@ export function writeAssetManifest(manifest: AssetManifest, outDir: string): str
 // before </body>. A missing entry leaves the HTML untouched.
 export function injectAssetTags(html: string, entry: AssetManifestEntry | undefined): string {
   if (!entry) return html;
-  const script = `<script type="module" src="/${entry.file}"></script>`;
+  const script = `<script type="module" src="/${entry.file}"${_INLINE_MARK}></script>`;
   return injectStylesheets(html, entry).replace("</body>", `${script}</body>`);
 }
 
@@ -327,7 +327,7 @@ export async function prerenderStaticRoutes(
               params,
               data: loaded.data,
             }),
-          { state, _nonce: _INLINE_SLOT },
+          { state },
         ),
       );
       const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");

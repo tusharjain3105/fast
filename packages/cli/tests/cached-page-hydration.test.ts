@@ -155,7 +155,8 @@ function describeHydration(command: "dev" | "start"): void {
         if (command === "dev") {
           expect(html).toContain("hydrateApp(Outlet)");
         } else {
-          expect(html).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+          // A tag carrying the nonce, or on a hashed page the loader that inserts it (PRD-77).
+          expect(html).toContain('"/.fast/dist/client-entry.js"');
           // The built client entry mounts unless the server marks the page for hydration.
           expect(html).toContain('<div id="root" data-fast-hydrate>');
         }
@@ -169,7 +170,8 @@ function describeHydration(command: "dev" | "start"): void {
         if (command === "dev") {
           expect(html).toContain("hydrateApp(Outlet)");
         } else {
-          expect(html).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+          // A tag carrying the nonce, or on a hashed page the loader that inserts it (PRD-77).
+          expect(html).toContain('"/.fast/dist/client-entry.js"');
           expect(html).toContain('<div id="root" data-fast-hydrate>');
         }
       });
@@ -203,7 +205,7 @@ function describeHydration(command: "dev" | "start"): void {
         expect(html).toContain('data-testid="layout"');
         expect(html).toContain("<!--outlet-0-start-->");
         expect(html).toContain("<!--outlet-1-start-->");
-        expect(html).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+        expect(html).toContain('"/.fast/dist/client-entry.js"');
       });
 
       it("a pre-rendered static page with hydrate = false has its layout and no module script", () => {

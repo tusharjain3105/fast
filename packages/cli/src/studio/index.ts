@@ -415,7 +415,7 @@ function renderShell(mountPath: string, appName: string, routesDir: string): str
 </head>
 <body>
   <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}" data-routes-dir="${escapeAttr(routesDir)}"></div>
-  <script type="module" src="${mountPath}/_client/app.tsx"></script>
+  <script type="module" src="${mountPath}/_client/app.tsx"${_INLINE_MARK}></script>
 </body>
 </html>`;
 }

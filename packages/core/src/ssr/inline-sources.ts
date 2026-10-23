@@ -59,6 +59,38 @@ function addOnce(list: string[], source: string): void {
   if (!list.includes(source)) list.push(source);
 }
 
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&lt;": "<",
+  "&gt;": ">",
+};
+
+function attributesOf(text: string): [string, string][] {
+  const attributes: [string, string][] = [];
+  for (const match of text.matchAll(/([^\s="'>/]+)(?:="([^"]*)")?/g)) {
+    const value = (match[2] ?? "").replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e] ?? e);
+    attributes.push([match[1] as string, value]);
+  }
+  return attributes;
+}
+
+/**
+ * An external script on a hashed page. 'strict-dynamic' ignores host sources,
+ * so a parser-inserted <script src> would be blocked; a hashed inline script that
+ * inserts it is trusted, and so is what it inserts. async = false keeps the
+ * scripts it inserts in document order.
+ */
+function loaderFor(attributes: string): string {
+  const list = JSON.stringify(attributesOf(attributes)).replace(/</g, "\\u003c");
+  return (
+    `(function(){var c=document.currentScript,s=document.createElement("script");` +
+    `${list}.forEach(function(a){s.setAttribute(a[0],a[1])});` +
+    `s.async=false;c.parentNode.insertBefore(s,c.nextSibling)})()`
+  );
+}
+
 /**
  * Seals a finished document: every marked block gets the nonce or is hashed, and
  * the sources say what the policy must allow. Hashes come from the bytes being
@@ -91,11 +123,33 @@ export function _sealInline(
         addOnce(list, `'nonce-${nonce}'`);
         return `<${tag}${before} nonce="${nonce}"${after}>${body}</${tag}>`;
       }
+      const attributes = `${before}${after}`;
+      if (Object.is(tag, "script") && /\ssrc=/.test(attributes)) {
+        const loader = loaderFor(attributes);
+        addOnce(list, sha256Source(loader));
+        return `<script>${loader}</script>`;
+      }
       addOnce(list, sha256Source(body as string));
-      return `<${tag}${before}${after}>${body}</${tag}>`;
+      return `<${tag}${attributes}>${body}</${tag}>`;
     },
   );
   return { html: sealed, sources };
+}
+
+// Every script and style opening tag but a JSON data block, which CSP does not govern.
+const UNMARKED_OPENING = /<(script|style)\b((?:(?!type="application\/json")[^>])*)>/g;
+
+/**
+ * Seals a pre-rendered page from a build that wrote no hashes for it: every
+ * script and style in it is taken as Fast's, since the build wrote the whole file.
+ */
+export function _sealUnmarked(html: string): { html: string; sources: InlineSources } {
+  return _sealInline(
+    html.replace(UNMARKED_OPENING, (_match, tag: string, attributes: string) =>
+      attributes.includes(" nonce=") ? _match : `<${tag}${attributes}${_INLINE_MARK}>`,
+    ),
+    "hash",
+  );
 }
 
 const attached = new WeakMap<Response, InlineSources>();

@@ -27,7 +27,6 @@
 import { DYNAMIC_PATCHED_EVENT, DYNAMIC_READY_ATTRIBUTE } from "../../core/src/dom/dynamic";
 import {
   _attachInlineSources,
-  _INLINE_SLOT,
   _inlineSourcesOf,
   _PER_REQUEST_MARK,
 } from "../../core/src/ssr/inline-sources";
@@ -102,8 +101,8 @@ export interface RenderModeOptions {
   /** A cache fill read the request, so its result was not cached. */
   onRequestRead?: (reads: readonly string[], phase: RequestReadPhase) => void;
   /**
-   * Mark the inline scripts for the server to seal with the response's nonce or
-   * hashes (PRD-77). The cached HTML holds only the per-process mark, never a nonce.
+   * Mark the PPR holes patch for the server to seal with the response's nonce
+   * (PRD-77). Cached HTML holds no nonce.
    */
   markInline?: boolean;
 }
@@ -136,7 +135,6 @@ export async function renderForMode(
   options: RenderModeOptions,
 ): Promise<RenderResult> {
   const { caches, cacheKey, styles, hydrationState, load, onRequestRead, track } = options;
-  const nonce = options.markInline === true ? _INLINE_SLOT : undefined;
 
   async function titleFor(data: unknown): Promise<string | undefined> {
     return options.title === undefined ? undefined : await options.title(data);
@@ -172,7 +170,7 @@ export async function renderForMode(
   }
 
   function renderPage(data: unknown): Promise<string> {
-    return renderToString(() => factory(data), { styles, state: hydrationState, _nonce: nonce });
+    return renderToString(() => factory(data), { styles, state: hydrationState });
   }
 
   function answered(response: Response): RenderResult {
@@ -215,7 +213,7 @@ export async function renderForMode(
     if (entry === undefined) {
       // The holes are per-request by design, so only the loader and the shell are watched.
       const filled = await fill((data) =>
-        renderPPRShell(() => factory(data), { styles, state: hydrationState, _nonce: nonce }),
+        renderPPRShell(() => factory(data), { styles, state: hydrationState }),
       );
       if (filled.kind === "answer") return answered(filled.response);
       entry = { html: filled.html, data: filled.data, title: filled.title };
@@ -248,7 +246,7 @@ export async function renderForMode(
         buildPatchScript(
           holesObj,
           options.patchDelay ?? 0,
-          nonce === undefined ? "" : _PER_REQUEST_MARK,
+          options.markInline === true ? _PER_REQUEST_MARK : "",
         ),
       fromCache: false,
       headers,

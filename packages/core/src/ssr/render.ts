@@ -99,11 +99,6 @@ type RenderOptions = {
    * rendering a different tree than the server did.
    */
   state?: Record<string, unknown>;
-  /**
-   * The nonce attribute for the state script. Fast's servers pass the slot from
-   * ssr/inline-sources.ts and seal the finished document (PRD-77).
-   */
-  _nonce?: string;
 };
 
 function normalizeCookies(input?: CookiesInput): CookieAPI {
@@ -331,7 +326,7 @@ function stateScriptFor(ctx: RenderOptions | undefined): string {
     !hasOwnKeys(ctx?.state) &&
     _ssrRegistryIsEmpty()
   ) {
-    return ctx?._nonce === undefined ? EMPTY_STATE_SCRIPT : stateScript("{}", ctx._nonce);
+    return EMPTY_STATE_SCRIPT;
   }
   // Caller-supplied state (module-level query() results, keyed by the route
   // pipeline) is merged in alongside the render's own binding values. Rendered
@@ -344,12 +339,7 @@ function stateScriptFor(ctx: RenderOptions | undefined): string {
   if (ignoredWrites.length > 0) stateData[IGNORED_WRITES_KEY] = ignoredWrites;
   // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
   const stateJson = JSON.stringify(sortedKeys(stateData)).replace(/</g, "\\u003c");
-  return stateScript(stateJson, ctx?._nonce);
-}
-
-function stateScript(json: string, nonce: string | undefined): string {
-  const attribute = nonce === undefined ? "" : ` nonce="${nonce}"`;
-  return `<script id="fast-state" type="application/json"${attribute}>${json}</script>`;
+  return `<script id="fast-state" type="application/json">${stateJson}</script>`;
 }
 
 function renderMaybeSync(

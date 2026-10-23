@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 
-import { h } from "../../src/dom/h";
 import {
   _attachInlineSources,
   _INLINE_MARK,
@@ -10,8 +9,8 @@ import {
   _inlineSourcesOf,
   _PER_REQUEST_MARK,
   _sealInline,
+  _sealUnmarked,
 } from "../../src/ssr/inline-sources";
-import { renderToString } from "../../src/ssr/render";
 
 // PRD-77 FR2: every inline script and style Fast emits carries the response's
 // nonce or matches one of its hashes. Fast marks its own blocks while it builds
@@ -26,11 +25,40 @@ function nonceOf(source: string | undefined): string {
   return /^'nonce-(.+)'$/.exec(source ?? "")?.[1] ?? "";
 }
 
+const STATE = `<script id="fast-state" type="application/json">{"a":1}</script>`;
+
 const DOC =
   `<html><head><style${_INLINE_MARK}>a{color:red}</style>` +
   `<script type="importmap"${_INLINE_MARK}>{"imports":{}}</script></head>` +
-  `<body><div id="root"><p>hi</p><script id="fast-state" type="application/json"${_INLINE_MARK}>{"a":1}</script></div>` +
-  `<script type="module" src="/x.js"></script><script${_INLINE_MARK}>console.log(1)</script></body></html>`;
+  `<body><div id="root"><p>hi</p>${STATE}</div>` +
+  `<script type="module" src="/x.js?a=1&amp;b=2"${_INLINE_MARK}></script>` +
+  `<script src="/user.js"></script><script${_INLINE_MARK}>console.log(1)</script></body></html>`;
+
+// Runs a loader's body against a stand-in document; returns the script it inserts.
+function runLoader(body: string): { attributes: Record<string, string>; async: unknown } {
+  const created = { attributes: {} as Record<string, string>, async: undefined as unknown };
+  const inserted: unknown[] = [];
+  const element = {
+    setAttribute: (name: string, value: string): void => {
+      created.attributes[name] = value;
+    },
+    set async(value: unknown) {
+      created.async = value;
+    },
+  };
+  const current = {
+    nextSibling: "next",
+    parentNode: {
+      insertBefore: (node: unknown, before: unknown): void => {
+        inserted.push(node, before);
+      },
+    },
+  };
+  const document = { currentScript: current, createElement: (): typeof element => element };
+  new Function("document", body)(document);
+  expect(inserted).toEqual([element, "next"]);
+  return created;
+}
 
 // ---------------------------------------------------------------------------
 // Task 2: nonces for ssr and client pages
@@ -43,7 +71,22 @@ describe("_sealInline(): nonce", () => {
     expect(sources.styleSrc).toEqual([`'nonce-${nonce}'`]);
     expect(html).not.toContain(_INLINE_SLOT);
     expect(html.split(`nonce="${nonce}"`)).toHaveLength(5);
-    expect(html).toContain(`<script type="module" src="/x.js"></script>`);
+    expect(html).toContain(
+      `<script type="module" src="/x.js?a=1&amp;b=2" nonce="${nonce}"></script>`,
+    );
+    expect(html).toContain(`<script src="/user.js"></script>`);
+    expect(html).toContain(STATE);
+  });
+
+  it("a block made per request takes the same nonce", () => {
+    const { html, sources } = _sealInline(
+      `<script${_PER_REQUEST_MARK}>patch()</script><style${_INLINE_MARK}>b{}</style>`,
+      "nonce",
+    );
+    const nonce = nonceOf(sources.scriptSrc[0]);
+    expect(html).toBe(
+      `<script nonce="${nonce}">patch()</script><style nonce="${nonce}">b{}</style>`,
+    );
   });
 
   it("the nonce is crypto random: base64 of at least 128 bits, new for every response", () => {
@@ -72,13 +115,24 @@ describe("_sealInline(): hash", () => {
     const { html, sources } = _sealInline(DOC, "hash");
     expect(html).not.toContain("nonce=");
     expect(html).toContain(`<style>a{color:red}</style>`);
-    expect(html).toContain(`<script id="fast-state" type="application/json">{"a":1}</script>`);
+    expect(html).toContain(STATE);
+    expect(html).toContain(`<script src="/user.js"></script>`);
+    expect(html).not.toContain(`src="/x.js`);
     expect(sources.styleSrc).toEqual([sha256("a{color:red}")]);
-    expect(sources.scriptSrc).toEqual([
-      sha256(`{"imports":{}}`),
-      sha256(`{"a":1}`),
-      sha256("console.log(1)"),
-    ]);
+    expect(sources.scriptSrc).toHaveLength(3);
+    expect(sources.scriptSrc[0]).toBe(sha256(`{"imports":{}}`));
+    expect(sources.scriptSrc[2]).toBe(sha256("console.log(1)"));
+  });
+
+  it("an external script becomes a hashed inline loader that inserts it with the same attributes", () => {
+    const { html, sources } = _sealInline(DOC, "hash");
+    const loader =
+      /<script>(\(function\(\)\{[^<]*)<\/script><script src="\/user.js">/.exec(html)?.[1] ?? "";
+    expect(sources.scriptSrc[1]).toBe(sha256(loader));
+    expect(runLoader(loader)).toEqual({
+      attributes: { type: "module", src: "/x.js?a=1&b=2" },
+      async: false,
+    });
   });
 
   it("hashes the bytes as UTF-8 and lists a repeated block once", () => {
@@ -129,20 +183,23 @@ describe("_inlineSourcesOf(): per response", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 2: the state script
+// Task 2: pre-rendered pages from a build that wrote no hashes
 // ---------------------------------------------------------------------------
-describe("renderToString(): the state script's mark", () => {
-  it("marks the state script when asked, and only then", async () => {
-    const marked = await renderToString(() => h("p", {}, "ok"), {
-      state: { a: 1 },
-      _nonce: _INLINE_SLOT,
+describe("_sealUnmarked(): a page built before the marks", () => {
+  it("hashes every inline script and style, turns external scripts into loaders, skips JSON", () => {
+    const old =
+      `<style>a{}</style><div id="root">${STATE}</div>` +
+      `<script type="module" src="/.fast/dist/client-entry.js"></script>`;
+    const { html, sources } = _sealUnmarked(old);
+    expect(html).toContain(`<style>a{}</style>`);
+    expect(html).toContain(STATE);
+    expect(html).not.toContain('client-entry.js"></script>');
+    expect(sources.styleSrc).toEqual([sha256("a{}")]);
+    const loader = /<\/div><script>([^<]*)<\/script>$/.exec(html)?.[1] ?? "";
+    expect(sources.scriptSrc).toEqual([sha256(loader)]);
+    expect(runLoader(loader).attributes).toEqual({
+      type: "module",
+      src: "/.fast/dist/client-entry.js",
     });
-    expect(marked).toContain(
-      `<script id="fast-state" type="application/json"${_INLINE_MARK}>{"a":1}</script>`,
-    );
-    const plain = await renderToString(() => h("p", {}, "ok"), { state: { a: 1 } });
-    expect(plain).toContain(`<script id="fast-state" type="application/json">{"a":1}</script>`);
-    const empty = await renderToString(() => h("p", {}, "ok"), { _nonce: _INLINE_SLOT });
-    expect(empty).toContain(`<script id="fast-state" type="application/json"${_INLINE_MARK}>{}`);
   });
 });

@@ -746,7 +746,7 @@ export default function Page() {
     } = await import("./build");
     // PRD-77: Fast's inline blocks are marked as the document is built, then
     // sealed per response with a nonce or hashes.
-    const { _attachInlineSources, _INLINE_MARK, _INLINE_SLOT, _inlinePolicyFor, _sealInline } =
+    const { _attachInlineSources, _INLINE_MARK, _inlinePolicyFor, _sealInline, _sealUnmarked } =
       await import("../../core/src/ssr/inline-sources");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
@@ -1786,6 +1786,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     const staticFiles = isDev ? new Set<string>() : listFiles(staticDistDir);
     // The hashes `fast build` took from each pre-rendered page's bytes.
     const prerenderedSources = isDev ? {} : readInlineSourcesFile(staticDistDir);
+    type InlineSourceList = (typeof prerenderedSources)[string];
     // Links to the CSS chunks `fast build` wrote, put in every production page.
     let prodCssLinks = "";
     if (!isDev) {
@@ -1829,9 +1830,25 @@ ${ERROR_OVERLAY_SCRIPT}`
     // One init for every pre-rendered response: Response copies the headers it is given.
     const PRERENDERED_INIT: ResponseInit = { headers: PRERENDERED_HEADERS };
 
+    // A page the build listed no hashes for (a build from before them), sealed
+    // once from its file: every block in it was written by the build.
+    const unlistedPages = new Map<string, ReturnType<typeof _sealUnmarked>>();
+    for (const file of staticFiles) {
+      if (!file.endsWith(".html") || prerenderedSourcesOf(file) !== undefined) continue;
+      unlistedPages.set(file, _sealUnmarked(readFileSync(file, "utf8")));
+    }
+
+    function prerenderedSourcesOf(file: string): InlineSourceList | undefined {
+      return prerenderedSources[relative(staticDistDir, file).split("\\").join("/")];
+    }
+
     function prerenderedResponse(body: BodyInit, file: string): Response {
+      const sealed = unlistedPages.get(file);
+      if (sealed !== undefined) {
+        return _attachInlineSources(new Response(sealed.html, PRERENDERED_INIT), sealed.sources);
+      }
       const response = new Response(body, PRERENDERED_INIT);
-      const sources = prerenderedSources[relative(staticDistDir, file).split("\\").join("/")];
+      const sources = prerenderedSourcesOf(file);
       return sources === undefined ? response : _attachInlineSources(response, sources);
     }
 
@@ -3727,7 +3744,7 @@ export default undefined;
             _setSSRUrl(url.pathname + url.search, route.path);
             const content = _renderPageInScope(
               () => _renderOutletSSR({ layouts, page: Page, params: freshParams(params) }),
-              { styles: scope.styles, state: {}, _nonce: _INLINE_SLOT },
+              { styles: scope.styles, state: {} },
             );
             return typeof content === "string"
               ? respond(content)

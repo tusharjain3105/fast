@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { h } from "../../core/src/dom/h";
 import type { PageResult } from "../../core/src/dom/page-result";
 import { _setSSR } from "../../core/src/reactivity/env";
+import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
 import {
   type AssetManifest,
   buildServerBundle,
@@ -168,7 +169,7 @@ describe("injectAssetTags(): manifest-driven tag injection", () => {
     const html = '<!DOCTYPE html><html><head></head><body><div id="root"></div></body></html>';
     const out = injectAssetTags(html, { file: "index-a1b2c3.js", css: [], imports: [] });
 
-    expect(out).toContain('<script type="module" src="/index-a1b2c3.js"></script>');
+    expect(out).toContain(`<script type="module" src="/index-a1b2c3.js"${_INLINE_MARK}></script>`);
     // Script must sit before the closing body tag.
     expect(out.indexOf("/index-a1b2c3.js")).toBeLessThan(out.indexOf("</body>"));
   });
