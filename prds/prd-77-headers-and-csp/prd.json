@@ -15,7 +15,7 @@
       "Step 1: Write tests that every inline script and style carries the nonce or matches a policy hash, per render mode, including Studio and HMR in dev",
       "Step 2: Thread nonce and hash generation through SSR and the dev tooling"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
