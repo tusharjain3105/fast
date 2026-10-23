@@ -8,7 +8,8 @@ const OFFSET_STEP = 4;
 const OFFSET_SLOTS = 50;
 const MAX_PORT = 65535;
 
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+// __dirname, not import.meta.dir: Playwright loads configs as CommonJS under node.
+const REPO_ROOT = resolve(__dirname, "..", "..");
 
 // FNV-1a: tiny, deterministic across runtimes, no crypto import needed.
 function hashPath(path: string): number {

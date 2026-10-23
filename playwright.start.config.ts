@@ -1,10 +1,13 @@
 import { defineConfig } from "@playwright/test";
 
+import { e2ePort } from "./tests/e2e/e2e-port";
+import { requireFreePort } from "./tests/e2e/e2e-port-guard";
 import { linkFixturePackages } from "./tests/e2e/link-fixture-packages";
 
 linkFixturePackages(__dirname);
 
-const PORT = 3101;
+const PORT = e2ePort(3101);
+requireFreePort(PORT, "playwright.start.config.ts");
 
 /**
  * The framework fixture under `fast build` + `fast start`: the socket and
