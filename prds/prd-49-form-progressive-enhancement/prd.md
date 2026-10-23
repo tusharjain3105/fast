@@ -3,7 +3,7 @@
 **Type:** feature
 **Services:** `@fast/core` (`form()`, rendering), `@fast/cli` (POST handling), `@fast/compiler` (`bind:` names), docs
 **Depends on:** PRD-47 server functions (done), PRD-78 request boundary (CSRF token for form posts)
-**Status:** Draft, decisions pending approval. The user asked for this PRD on 2026-10-23 (option a: write PRD-49, queue it after PRD-78). Every row marked *Proposed* waits for approval.
+**Approved:** 2026-10-23 (user: write PRD-49 and queue it after PRD-78; then "a,a,a,a": server function action, `<Form of>`, 303 redirect, every render mode)
 
 ## Overview
 
@@ -19,14 +19,14 @@ links work (`export const hydrate = false`, real `<a href>`); forms are the miss
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| Submit target | *Proposed:* `form({ ..., action: saveSignup })`, where `saveSignup` is an `rpc()` server function (PRD-47) taking the form's values. One function serves both paths: called over `/__fast/rpc` with JavaScript, called directly by the server for a no-JS post. Types flow from the form's fields to the function | `export function POST` in the route; `onSubmit` only (today) |
-| Markup | *Proposed:* `<Form of={signup}>` renders `<form method="post" action="<this page's URL>">` with hidden inputs for the action id and the PRD-78 CSRF token, and with JavaScript intercepts submit and runs the client path. `bind:value={signup.handle}` also renders `name="handle"` (nested paths `address.city`, arrays `tags.0`) | Spread props `{...signup.formProps}`; the user writes `<form>` by hand |
-| No-JS post | *Proposed:* the server matches the hidden action id, decodes the posted fields into the form's shape (numbers and booleans by the field's initial value type; checkbox present means `true`), runs the same synchronous validators the client runs, and: invalid, re-renders the page with the posted values and each field's error in place, status 422; valid, calls the action | Validate only in the action |
-| After success, no JS | *Proposed:* a `303` redirect (post, redirect, get) to the form's `redirect` option, or to the same page, so a reload never re-posts | Re-render with a success state |
-| Action errors | *Proposed:* an `Error` thrown by the action re-renders the page with `submitError` set to its message, status 400 (with JavaScript, as today: `submitError` on the client) | A generic error page |
+| Submit target | `form({ ..., action: saveSignup })`, where `saveSignup` is an `rpc()` server function (PRD-47) taking the form's values. One function serves both paths: called over `/__fast/rpc` with JavaScript, called directly by the server for a no-JS post. Types flow from the form's fields to the function | `export function POST` in the route; `onSubmit` only (today) |
+| Markup | `<Form of={signup}>` renders `<form method="post" action="<this page's URL>">` with hidden inputs for the action id and the PRD-78 CSRF token, and with JavaScript intercepts submit and runs the client path. `bind:value={signup.handle}` also renders `name="handle"` (nested paths `address.city`, arrays `tags.0`) | Spread props `{...signup.formProps}`; the user writes `<form>` by hand |
+| No-JS post | the server matches the hidden action id, decodes the posted fields into the form's shape (numbers and booleans by the field's initial value type; checkbox present means `true`), runs the same synchronous validators the client runs, and: invalid, re-renders the page with the posted values and each field's error in place, status 422; valid, calls the action | Validate only in the action |
+| After success, no JS | a `303` redirect (post, redirect, get) to the form's `redirect` option, or to the same page, so a reload never re-posts | Re-render with a success state |
+| Action errors | an `Error` thrown by the action re-renders the page with `submitError` set to its message, status 400 (with JavaScript, as today: `submitError` on the client) | A generic error page |
 | With JavaScript | Unchanged behaviour: client validation, `submitting`, `submitError`; `submit()` calls the action over RPC when one is given, else `onSubmit` | |
 | CSRF | The token from PRD-78, rendered by `<Form>`, checked before decoding; PRD-49 ships after PRD-78 | Origin check only |
-| Render modes | *Proposed:* works on `ssr` and `client` pages. On `static`, `isr` and `ppr` pages the post is handled and answered by a fresh render, never cached | ssr only |
+| Render modes | works on `ssr` and `client` pages. On `static`, `isr` and `ppr` pages the post is handled and answered by a fresh render, never cached | ssr only |
 | Off switch | Opt-in: a form without `action` and without `<Form>` behaves as today | |
 
 ## The shape
@@ -93,3 +93,10 @@ PRD-78 limit is refused before the action runs; a cached page's post is answered
 - File uploads (multipart `File` fields).
 - Async validators on the server path beyond what the action itself checks.
 - Optimistic UI.
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-23 | "Do we support no javascript mode?" | Pages and links already work without JavaScript; forms are the gap. Write PRD-49, queue after PRD-78 (user: a) | This PRD |
+| 2026-10-23 | Four design questions | Server function action, `<Form of>`, 303 redirect, every render mode (user: a,a,a,a) | Decisions |
