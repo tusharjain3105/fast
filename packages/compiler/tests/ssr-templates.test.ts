@@ -410,6 +410,16 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     expect(ssrCode).toContain("<input bind:value=");
     expect(ssrCode).toContain("{...rest}");
   });
+
+  it("keeps every <script> JSX, so the runtime decides whether the page's CSP trusts it", async () => {
+    const { ssrCode } = await expectSameRender(`
+      export default function Page() {
+        return <main><p>a</p><script src="/a.js"></script><script type="module" src="/b.js" /></main>;
+      }
+    `);
+    expect(ssrCode).toContain(`<script src="/a.js"></script>`);
+    expect(ssrCode).toContain(`<script type="module" src="/b.js" />`);
+  });
 });
 
 // ---------------------------------------------------------------------------

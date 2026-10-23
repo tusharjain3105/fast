@@ -21,8 +21,8 @@ import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src
 import { _setSSRUrl } from "../../core/src/router/url";
 import {
   _INLINE_MARK,
-  _markAppScripts,
   _sealInline,
+  _trustAppScripts,
   type InlineSources,
 } from "../../core/src/ssr/inline-sources";
 import { renderToString } from "../../core/src/ssr/render";
@@ -261,6 +261,29 @@ function fillParams(template: string, params: Record<string, string>): string {
 // The output requires no SSR middleware to serve. A route's loader runs once per
 // path, with that path's params, and its data rides in the hydration state.
 export async function prerenderStaticRoutes(
+  routes: PrerenderRoute[],
+  options: PrerenderOptions,
+): Promise<StaticBuildResult[]> {
+  // A JSX <script src> on this origin or a listed one renders with Fast's mark.
+  _trustAppScripts(options.scriptSrc ?? []);
+  try {
+    return await prerenderTrusted(routes, options);
+  } finally {
+    _trustAppScripts(null);
+  }
+}
+
+type PrerenderRoute = Omit<RouteConfig, "loader"> & {
+  filePath?: string;
+  loader?: unknown;
+  hydrate?: boolean;
+  /** The page module's `title` export. */
+  title?: unknown;
+  /** The layouts' title exports, outermost first, as `layouts` lists their components. */
+  layoutTitles?: readonly TitleModule[];
+};
+
+async function prerenderTrusted(
   routes: Array<
     Omit<RouteConfig, "loader"> & {
       filePath?: string;
@@ -347,12 +370,9 @@ export async function prerenderStaticRoutes(
       });
       // Served to everyone as written, so hashed: a nonce here would be a constant.
       const { html, sources } = _sealInline(
-        _markAppScripts(
-          injectStylesheets(
-            wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
-            entry,
-          ),
-          options.scriptSrc ?? [],
+        injectStylesheets(
+          wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+          entry,
         ),
         "hash",
       );

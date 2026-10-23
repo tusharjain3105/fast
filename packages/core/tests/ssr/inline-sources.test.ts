@@ -1,6 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 
+import { h } from "../../src/dom/h";
+import { state } from "../../src/reactivity/state";
 import {
   _attachInlineSources,
   _collectInlineSources,
@@ -8,12 +10,13 @@ import {
   _INLINE_SLOT,
   _inlinePolicyFor,
   _inlineSourcesOf,
-  _markAppScripts,
   _mergeInlineSources,
   _PER_REQUEST_MARK,
   _sealInline,
   _sealUnmarked,
+  _trustAppScripts,
 } from "../../src/ssr/inline-sources";
+import { renderToString } from "../../src/ssr/render";
 
 // PRD-77 FR2: every inline script and style Fast emits carries the response's
 // nonce or matches one of its hashes. Fast marks its own blocks while it builds
@@ -306,78 +309,116 @@ describe("_collectInlineSources(): what a request's responses needed", () => {
 // ---------------------------------------------------------------------------
 // Task 3: app scripts under 'strict-dynamic'
 // ---------------------------------------------------------------------------
-describe("_markAppScripts(): a <script src> the app wrote, by origin", () => {
-  const LISTED = ["https://cdn.example.com", "*.assets.example", "https://lib.example/v1/"];
+describe("_trustAppScripts(): a JSX <script src>, decided as it renders", () => {
+  const LISTED = [
+    "https://cdn.example.com",
+    "*.assets.example",
+    "https://lib.example/v1/",
+    "cdn2.example",
+  ];
 
-  function sealed(script: string, policy: "nonce" | "hash"): ReturnType<typeof _sealInline> {
-    return _sealInline(_markAppScripts(`<body>${script}</body>`, LISTED), policy);
-  }
-
-  // Covered: a nonce page puts its nonce on it; a hashed page swaps in a hashed loader.
-  function expectCovered(script: string, src: string): void {
-    const nonce = sealed(script, "nonce");
-    const value = nonceOf(nonce.sources.scriptSrc[0]);
-    expect(nonce.html).toContain(`src="${src}" nonce="${value}"></script>`);
-    const hashed = sealed(script, "hash");
-    expect(hashed.html).not.toContain("<script src=");
-    const loader = /<script>([^<]*)<\/script>/.exec(hashed.html)?.[1] ?? "";
-    expect(hashed.sources.scriptSrc).toEqual([sha256(loader)]);
-    expect(runLoader(loader).attributes.src).toBe(src.replace(/&amp;/g, "&"));
-  }
-
-  function expectUntouched(script: string): void {
-    for (const policy of ["nonce", "hash"] as const) {
-      const { html, sources } = sealed(script, policy);
-      expect(html).toBe(`<body>${script}</body>`);
-      expect(sources.scriptSrc.filter((s) => s.startsWith("'sha256-"))).toEqual([]);
+  async function render(props: Record<string, unknown>): Promise<string> {
+    _trustAppScripts(LISTED);
+    try {
+      return await renderToString(() => h("main", null, h("script", props)) as Node);
+    } finally {
+      _trustAppScripts(null);
     }
   }
 
-  it("same origin: a path, a relative path and a path with a query", () => {
-    expectCovered(`<script src="/js/app.js"></script>`, "/js/app.js");
-    expectCovered(`<script src="vendor/a.js"></script>`, "vendor/a.js");
-    expectCovered(`<script type="module" src="/m.js?v=1&amp;x=2"></script>`, "/m.js?v=1&amp;x=2");
+  async function expectMarked(src: unknown): Promise<void> {
+    expect(await render({ src })).toContain(`${_INLINE_MARK}></script>`);
+  }
+
+  async function expectUnmarked(props: Record<string, unknown>): Promise<void> {
+    expect(await render(props)).not.toContain(_INLINE_SLOT);
+  }
+
+  it("same origin: a path, a relative path, a query, a reactive value", async () => {
+    await expectMarked("/js/app.js");
+    await expectMarked("vendor/a.js");
+    await expectMarked("/m.js?v=1&x=2");
+    await expectMarked(state("/r.js"));
   });
 
-  it("a listed origin: an exact host, a wildcard subdomain and a path prefix", () => {
-    expectCovered(
-      `<script src="https://cdn.example.com/lib.js"></script>`,
-      "https://cdn.example.com/lib.js",
+  it("a listed origin: an exact host, a wildcard subdomain, a path prefix, a scheme-less host", async () => {
+    await expectMarked("https://cdn.example.com/lib.js");
+    await expectMarked("https://img.assets.example/a.js");
+    await expectMarked("https://lib.example/v1/a.js");
+    await expectMarked("https://cdn2.example/a.js");
+  });
+
+  it("refuses every way a value can reach another host", async () => {
+    for (const src of [
+      " //evil.com/x.js",
+      "/\t/evil.com/x.js",
+      "/\\evil.com/x.js",
+      "\\\\evil.com/x.js",
+      "//evil.com/x.js",
+      "/\n/evil.com/x.js",
+      "https://evil.example/x.js",
+      "https://lib.example/v2/a.js",
+      "http://cdn.example.com/lib.js",
+      "http://cdn2.example/a.js",
+      "https://cdn.example.com:8443/lib.js",
+      "data:text/javascript,alert(1)",
+      "javascript:alert(1)",
+    ]) {
+      await expectUnmarked({ src });
+    }
+  });
+
+  it("an entity in the value is text, never decoded into another host", async () => {
+    // Escaped as written, so the browser reads a path on this origin.
+    for (const src of ["/&#47;evil.com/x.js", "/&sol;evil.com/x.js"]) {
+      const html = await render({ src });
+      expect(html).toContain(`src="${src.replace("&", "&amp;")}"`);
+    }
+  });
+
+  it("an inline body, a script with its own nonce, and no trust installed stay unmarked", async () => {
+    await expectUnmarked({ children: "alert(1)" });
+    await expectUnmarked({ src: "/a.js", nonce: "mine" });
+    expect(await renderToString(() => h("script", { src: "/a.js" }) as Node)).not.toContain(
+      _INLINE_SLOT,
     );
-    expectCovered(
-      `<script src="https://img.assets.example/a.js"></script>`,
-      "https://img.assets.example/a.js",
+  });
+
+  it("raw HTML is never marked: duplicate src, a same-origin script, textarea and noscript text", () => {
+    for (const raw of [
+      `<script src="/ok.js" src="https://evil.com/x.js"></script>`,
+      `<script data-x='src="/ok.js"' src="https://evil.com/x.js"></script>`,
+      `<script src="/uploads/u.js"></script>`,
+      `<textarea><script src="/a.js"></script></textarea>`,
+      `<noscript><script src="/a.js"></script></noscript>`,
+    ]) {
+      for (const policy of ["nonce", "hash"] as const) {
+        const { html, sources } = _sealInline(raw, policy);
+        expect(html).toBe(raw);
+        expect(sources.scriptSrc.filter((s) => s.startsWith("'sha256-"))).toEqual([]);
+      }
+    }
+  });
+});
+
+describe("_sealInline(): a marked app script on each policy", () => {
+  it("a nonce page puts its nonce on it; a hashed page swaps in a loader", () => {
+    const marked = `<script src="/a.js"${_INLINE_MARK}></script>`;
+    const nonce = _sealInline(marked, "nonce");
+    expect(nonce.html).toBe(
+      `<script src="/a.js" nonce="${nonceOf(nonce.sources.scriptSrc[0])}"></script>`,
     );
-    expectCovered(
-      `<script src="https://lib.example/v1/a.js"></script>`,
-      "https://lib.example/v1/a.js",
-    );
+    const hashed = _sealInline(marked, "hash");
+    const loader = /<script>([^<]*)<\/script>/.exec(hashed.html)?.[1] ?? "";
+    expect(runLoader(loader)).toEqual({ attributes: { src: "/a.js" }, async: false });
   });
 
-  it("stays blocked: an unlisted origin, a protocol-relative one and outside a listed path", () => {
-    expectUntouched(`<script src="https://evil.example/x.js"></script>`);
-    expectUntouched(`<script src="//evil.example/x.js"></script>`);
-    expectUntouched(`<script src="https://lib.example/v2/a.js"></script>`);
-    expectUntouched(`<script src="http://cdn.example.com/lib.js"></script>`);
-    expectUntouched(`<script src="https://cdn.example.com:8443/lib.js"></script>`);
-    expectUntouched(`<script src="data:text/javascript,alert(1)"></script>`);
-    expectUntouched(`<script src="javascript:alert(1)"></script>`);
-  });
-
-  it("stays blocked: an inline body, a nonce the app wrote, and text in a comment or script", () => {
-    expectUntouched(`<script>alert(1)</script>`);
-    expectUntouched(`<script src="/a.js" nonce="mine"></script>`);
-    expectUntouched(`<!-- <script src="/a.js"></script> -->`);
-    expectUntouched(`<script type="application/json">{"a":"<script src=/a.js>"}</script>`);
-  });
-
-  it("'self' and hashes in the list allow no absolute origin", () => {
-    const html = `<script src="https://cdn.example.com/a.js"></script>`;
-    expect(_markAppScripts(html, ["'self'", "'sha256-x'"])).toBe(html);
-  });
-
-  it("leaves Fast's own marked scripts as they are", () => {
-    const own = `<script type="module" src="/.fast/dist/client-entry.js"${_INLINE_MARK}></script>`;
-    expect(_markAppScripts(own, [])).toBe(own);
+  it("the loader keeps async when the app wrote it", () => {
+    const { html } = _sealInline(`<script async src="/a.js"${_INLINE_MARK}></script>`, "hash");
+    const loader = /<script>([^<]*)<\/script>/.exec(html)?.[1] ?? "";
+    expect(runLoader(loader)).toEqual({
+      attributes: { async: "", src: "/a.js" },
+      async: undefined,
+    });
   });
 });

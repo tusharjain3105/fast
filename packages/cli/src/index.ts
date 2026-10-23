@@ -753,7 +753,7 @@ export default function Page() {
       _INLINE_MARK,
       _inlinePolicyFor,
       _inlineSourcesOf,
-      _markAppScripts,
+      _trustAppScripts,
       _mergeInlineSources,
       _sealInline,
       _sealUnmarked,
@@ -1879,14 +1879,12 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     // PRD-77: read once; the headers wrap and every sealed page use it.
     const security = readSecurityConfig(fastConfig?.security);
-    const scriptSources = appScriptSources(security);
+    // A JSX <script src> on this origin or a listed one renders with Fast's mark.
+    _trustAppScripts(appScriptSources(security));
 
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
-      const sealed = _sealInline(
-        _markAppScripts(html, scriptSources),
-        _inlinePolicyFor(renderMode),
-      );
+      const sealed = _sealInline(html, _inlinePolicyFor(renderMode));
       return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
     }
 

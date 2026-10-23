@@ -6,13 +6,18 @@
 // whose value is a slot, random per process. Sealing a finished document turns
 // every mark into the response's nonce (ssr, client) or drops it and hashes
 // the block's bytes (static, isr, ppr: HTML generated once, where a nonce would
-// be a constant anyone can read off the page). Only marked blocks are covered:
-// an inline script that reaches the page some other way, say through HTML an
-// app inserts raw, is not, and the policy blocks it.
+// be a constant anyone can read off the page). Only marked blocks are covered.
+// Besides Fast's own blocks, the one thing marked is a <script src> the app
+// writes in JSX whose URL is on this origin or listed in csp.scriptSrc, decided
+// from the prop's value as it renders (_trustAppScripts). An inline script body,
+// another origin, or anything in HTML an app inserts raw is never marked, and the
+// policy blocks it.
 // ---------------------------------------------------------------------------
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
+
+import { _setScriptTrust } from "../dom/h";
 
 /** The source expressions a response's inline content needs, per directive. */
 export interface InlineSources {
@@ -84,11 +89,16 @@ function attributesOf(text: string): [string, string][] {
  * scripts it inserts in document order.
  */
 function loaderFor(attributes: string): string {
-  const list = JSON.stringify(attributesOf(attributes)).replace(/</g, "\\u003c");
+  const parsed = attributesOf(attributes);
+  const list = JSON.stringify(parsed).replace(/</g, "\\u003c");
+  // An inserted script is async unless told otherwise: an async one the app wrote
+  // stays async. defer's timing is not kept: a deferred script runs in order with
+  // the others, once inserted, which can be before the document finishes parsing.
+  const order = parsed.some(([name]) => Object.is(name, "async")) ? "" : "s.async=false;";
   return (
     `(function(){var c=document.currentScript,s=document.createElement("script");` +
     `${list}.forEach(function(a){s.setAttribute(a[0],a[1])});` +
-    `s.async=false;c.parentNode.insertBefore(s,c.nextSibling)})()`
+    `${order}c.parentNode.insertBefore(s,c.nextSibling)})()`
   );
 }
 
@@ -191,26 +201,21 @@ export function _sealUnmarked(html: string): { html: string; sources: InlineSour
   );
 }
 
-// A URL with a scheme, or protocol-relative: anything else is a path on this origin.
-const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i;
 const HOST_SOURCE = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*\.)?([^/:'*]+)(?::(\d+|\*))?(\/.*)?$/i;
 
 function defaultPort(protocol: string): string {
   return Object.is(protocol, "https:") || Object.is(protocol, "wss:") ? "443" : "80";
 }
 
-// CSP's host-source matching, for the source forms the config accepts.
+// CSP's host-source matching, for the source forms the config accepts. A source
+// with no scheme matches https only: the page's own scheme in production.
 function matchesSource(url: URL, source: string): boolean {
   if (source.startsWith("'")) return false;
   if (/^[a-z][a-z0-9+.-]*:$/i.test(source)) return Object.is(url.protocol, source.toLowerCase());
   const match = HOST_SOURCE.exec(source);
   if (match === null) return false;
   const [, scheme, wildcard, host = "", port, path] = match;
-  if (scheme === undefined) {
-    if (!Object.is(url.protocol, "https:") && !Object.is(url.protocol, "http:")) return false;
-  } else if (!Object.is(url.protocol, `${scheme.toLowerCase()}:`)) {
-    return false;
-  }
+  if (!Object.is(url.protocol, `${(scheme ?? "https").toLowerCase()}:`)) return false;
   const hostname = url.hostname.toLowerCase();
   const wanted = host.toLowerCase();
   if (wildcard === undefined ? hostname !== wanted : !hostname.endsWith(`.${wanted}`)) return false;
@@ -220,45 +225,31 @@ function matchesSource(url: URL, source: string): boolean {
   return path.endsWith("/") ? url.pathname.startsWith(path) : Object.is(url.pathname, path);
 }
 
-function decodeAttribute(value: string): string {
-  return value.replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e] ?? e);
-}
+// Resolved as the browser resolves it (whitespace, tabs, backslashes), against an
+// origin no real URL has: only a value that stays on it is a path on this origin.
+const SELF = "https://self.invalid";
 
-/** True for a script URL on this origin, or on one `scriptSrc` lists. */
 function allowsScript(src: string, scriptSrc: readonly string[]): boolean {
-  if (!ABSOLUTE.test(src)) return true;
   let url: URL;
   try {
-    url = new URL(src.startsWith("//") ? `https:${src}` : src);
+    url = new URL(src, `${SELF}/`);
   } catch {
     return false;
   }
+  if (Object.is(url.origin, SELF)) return true;
   return scriptSrc.some((source) => matchesSource(url, source));
 }
 
 /**
- * Marks each `<script src>` the app wrote in JSX whose URL is on this origin or
- * on one `scriptSrc` lists, so sealing gives it the nonce or a hashed loader.
- * Browsers ignore host sources under 'strict-dynamic', so the listed origin
- * alone would not let it load. An inline script body, a script with a nonce of
- * its own and any other origin are left as they are, and the policy blocks them.
+ * Lets a `<script src>` the app writes in JSX load under 'strict-dynamic', which
+ * ignores host sources: as the element renders, a URL on this origin or on one
+ * `scriptSrc` lists gets Fast's mark, so sealing gives it the nonce or a hashed
+ * loader. Decided on the prop's value, never by reading HTML, so raw HTML is
+ * never trusted. null removes it.
  */
-export function _markAppScripts(html: string, scriptSrc: readonly string[]): string {
-  return html.replace(
-    RAW_BLOCK,
-    (match, tag: string | undefined, attributes: string | undefined) => {
-      if (
-        tag === undefined ||
-        attributes === undefined ||
-        !Object.is(tag.toLowerCase(), "script")
-      ) {
-        return match;
-      }
-      if (/\snonce=/.test(attributes)) return match;
-      const src = /\ssrc="([^"]*)"/.exec(attributes)?.[1];
-      if (src === undefined || !allowsScript(decodeAttribute(src), scriptSrc)) return match;
-      return match.replace(`<${tag}${attributes}>`, `<${tag}${attributes}${_INLINE_MARK}>`);
-    },
+export function _trustAppScripts(scriptSrc: readonly string[] | null): void {
+  _setScriptTrust(
+    scriptSrc === null ? null : (src) => (allowsScript(src, scriptSrc) ? _INLINE_MARK : ""),
   );
 }
 

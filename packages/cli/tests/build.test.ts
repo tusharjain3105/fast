@@ -250,8 +250,7 @@ describe("prerenderStaticRoutes(): render static routes to HTML files", () => {
       '<!--outlet-0-start--><div data-testid="layout"><!--outlet-1-start--><p>inside</p><!--outlet-1-end--></div><!--outlet-0-end-->',
     );
     expect(html).toContain('<div id="root" data-fast-hydrate>');
-    // A same-origin script, so a hashed page loads it through a hashed loader (PRD-77).
-    expect(html).toContain('[["type","module"],["src","/boot.js"]]');
+    expect(html).toContain('<script type="module" src="/boot.js"></script>');
   });
 
   // PRD-110: each page gets its own layout chain.

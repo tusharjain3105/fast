@@ -374,6 +374,24 @@ function flatChildren(children: Child[]): Child[] {
 
 // Build an HTML string from tag + props + children in SSR string mode.
 // Returns a string cast as Node to satisfy TypeScript call sites.
+// Set on the server (ssr/inline-sources.ts): the attribute that puts a <script src>
+// the app wrote under the page's CSP, or "" when its URL is not trusted. Kept out
+// of this module so it needs nothing from Node.
+let scriptTrust: ((src: string) => string) | null = null;
+
+/** Installs the CSP trust decision for JSX `<script src>`; null removes it. Internal. */
+export function _setScriptTrust(decide: ((src: string) => string) | null): void {
+  scriptTrust = decide;
+}
+
+function scriptTrustAttribute(props: Props): string {
+  if (scriptTrust === null || props === null || props === undefined) return "";
+  if (props.nonce !== undefined) return "";
+  const src = isReactive(props.src) ? deepResolveReactive(props.src).value : props.src;
+  if (src === null || src === undefined) return "";
+  return scriptTrust(String(src));
+}
+
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   if (typeof tag === "function") {
     // Component path — call once, children already processed by outer h() calls.
@@ -448,6 +466,7 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
 
   // Add event/prop marker so hydration can find this element and attach handlers.
   if (needsMarker) attrStr += ` data-fast-ev="${_nextEventId()}"`;
+  if (tag === "script") attrStr += scriptTrustAttribute(props);
 
   // Build child HTML string.
   let childHtml = "";

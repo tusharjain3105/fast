@@ -148,7 +148,8 @@ function intrinsicTag(node: AstNode): string | null {
 /** Returns null when the element must stay JSX for the runtime. */
 function planElement(node: AstNode, source: string): ElementPlan | null {
   const tag = intrinsicTag(node);
-  if (tag === null) return null;
+  // A <script> is left to the runtime, which decides per value whether the page's CSP trusts it.
+  if (tag === null || tag === "script") return null;
   const isVoid = VOID_TAGS.has(tag);
 
   const holes: Hole[] = [];
