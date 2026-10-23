@@ -65,12 +65,15 @@ function sourceListCheck(path: string, script: boolean): (value: unknown) => voi
   };
 }
 
+// A path on this origin (never "//host" or "/\\host", which browsers read as another
+// host) or an https URL; no quote, backslash or separator that could break the header.
+const REPORT_TO = /^(?:\/(?![/\\])|https:\/\/)[^\s;,"'\\]*$/;
+
 function checkReportTo(value: unknown): void {
   const url = value as string;
-  const valid = /^(?:\/|https?:\/\/)[^\s;,"]*$/.test(url);
-  if (!valid) {
+  if (!REPORT_TO.test(url)) {
     refuse(
-      `security.csp.reportTo must be a path such as "/csp-report" or an https URL, not ${JSON.stringify(url)}.`,
+      `security.csp.reportTo must be a path on this origin such as "/csp-report" or an https URL, not ${JSON.stringify(url)}.`,
     );
   }
 }
@@ -79,6 +82,21 @@ function checkMaxAge(value: unknown): void {
   const seconds = value as number;
   if (!Number.isInteger(seconds) || seconds < 0) {
     refuse(`security.headers.hsts.maxAge must be a whole number of seconds, not ${seconds}.`);
+  }
+}
+
+// The browsers' preload lists take a site only with both; a weaker header there is refused.
+function checkPreload(value: unknown): void {
+  if (value === false) return;
+  const hsts = value as FastHstsConfig;
+  if (hsts.preload !== true) return;
+  const defaults = DEFAULT_SECURITY.headers as HeaderSettings;
+  const fallback = defaults.hsts as Exclude<HeaderSettings["hsts"], false>;
+  const maxAge = typeof hsts.maxAge === "number" ? hsts.maxAge : fallback.maxAge;
+  if (hsts.includeSubDomains === false || maxAge < 31536000) {
+    refuse(
+      "security.headers.hsts.preload needs includeSubDomains: true and a maxAge of at least 31536000; preload lists refuse anything less.",
+    );
   }
 }
 
@@ -125,6 +143,7 @@ export const SECURITY_VALUE_CHECKS: Record<string, (value: unknown) => void> = {
   ),
   "security.csp.reportTo": checkReportTo,
   "security.headers.hsts.maxAge": checkMaxAge,
+  "security.headers.hsts": checkPreload,
   "security.headers.permissionsPolicy": checkPermissions,
 };
 
@@ -190,6 +209,11 @@ export function readSecurityConfig(security: unknown): SecuritySettings {
     },
     headers,
   };
+}
+
+/** The origins `csp.scriptSrc` lists, whose `<script src>` in app JSX gets the page's trust. */
+export function appScriptSources(settings: SecuritySettings): readonly string[] {
+  return settings.csp === false ? [] : (settings.csp.additions.scriptSrc ?? []);
 }
 
 // Stands in for the response's nonce or hashes, which differ per response.

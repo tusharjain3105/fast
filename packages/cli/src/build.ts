@@ -19,7 +19,12 @@ import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
 import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
-import { _INLINE_MARK, _sealInline, type InlineSources } from "../../core/src/ssr/inline-sources";
+import {
+  _INLINE_MARK,
+  _markAppScripts,
+  _sealInline,
+  type InlineSources,
+} from "../../core/src/ssr/inline-sources";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
@@ -192,6 +197,8 @@ export interface PrerenderOptions {
   titleConfig?: TitleConfig;
   /** fast.config.ts `lang` and `viewport`; their defaults when absent. */
   document?: DocumentConfig;
+  /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
+  scriptSrc?: readonly string[];
 }
 
 /**
@@ -340,9 +347,12 @@ export async function prerenderStaticRoutes(
       });
       // Served to everyone as written, so hashed: a nonce here would be a constant.
       const { html, sources } = _sealInline(
-        injectStylesheets(
-          wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
-          entry,
+        _markAppScripts(
+          injectStylesheets(
+            wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+            entry,
+          ),
+          options.scriptSrc ?? [],
         ),
         "hash",
       );

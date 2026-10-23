@@ -45,6 +45,12 @@ const PAGES: Record<string, string> = {
   "routes/api/data.ts": `export function GET() { return Response.json({ ok: true }); }\n`,
   "routes/own-header.ts": `export function GET() { return new Response("<p>own</p>", { headers: { "Content-Type": "text/html", "Referrer-Policy": "no-referrer" } }); }\n`,
   "public/robots.txt": "User-agent: *\n",
+  "routes/events.ts":
+    `import { sse } from "@fast/core/server";\n` +
+    `export const GET = sse((emit) => { emit("hi", { ok: true }); return () => {}; });\n`,
+  "routes/guarded.ts":
+    `import { defineSocket, error } from "@fast/core";\n` +
+    `export const socket = defineSocket({ upgrade() { throw error(401, "Sign in first"); } });\n`,
 };
 
 // A middleware that copies every response it covers, which drops what Fast attached to it.
@@ -200,6 +206,35 @@ function normalized(value: string | null): string {
 
 const PAGE_PATHS = ["/live", "/plain", "/spa", "/still", "/fresh", "/partial"];
 
+// An SSE stream, a refused WebSocket upgrade and an RPC answer: none is HTML, all are headed.
+async function expectStreamsAndRpc(origin: string, production: boolean): Promise<void> {
+  const controller = new AbortController();
+  const events = await fetch(`${origin}/events`, { signal: controller.signal });
+  expect(events.headers.get("content-type")).toContain("text/event-stream");
+  expectCommon(events.headers, production);
+  expect(events.headers.get("content-security-policy")).toBeNull();
+  controller.abort();
+
+  const refused = await fetch(`${origin}/guarded`, {
+    headers: {
+      connection: "Upgrade",
+      upgrade: "websocket",
+      "sec-websocket-version": "13",
+      "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+    },
+  });
+  expect(refused.status).toBe(401);
+  expectCommon(refused.headers, production);
+
+  const rpc = await fetch(`${origin}/__fast/rpc`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "nope", args: [] }),
+  });
+  expect(rpc.status).toBe(400);
+  expectCommon(rpc.headers, production);
+}
+
 // ---------------------------------------------------------------------------
 // Task 3: the default header set, fast dev and fast start
 // ---------------------------------------------------------------------------
@@ -229,6 +264,7 @@ describe("fast dev and fast start: the default headers", () => {
         expectCommon(other.headers, false);
       }
       expectCommon((await get(dev.origin, "/nope", 404)).headers, false);
+      await expectStreamsAndRpc(dev.origin, false);
     } finally {
       await dev.stop();
     }
@@ -289,6 +325,7 @@ describe("fast dev and fast start: the default headers", () => {
         expectCommon(other.headers, true);
       }
       expectCommon((await get(start.origin, "/nope", 404)).headers, true);
+      await expectStreamsAndRpc(start.origin, true);
     } finally {
       await start.stop();
     }
@@ -566,6 +603,146 @@ describe("validateFastConfig(): the security block", () => {
       "security.csp.scriptSrc cannot contain 'unsafe-inline'",
     );
   }, 60_000);
+});
+
+describe("validateFastConfig(): reportTo and HSTS preload", () => {
+  it("reportTo: a same-origin path or an https URL", () => {
+    for (const reportTo of ["/csp-report", "/r?x=1", "https://report.example.com/csp"]) {
+      expect(validateFastConfig({ security: { csp: { reportTo } } }, root)).toBeDefined();
+    }
+  });
+
+  it("reportTo: refuses a protocol-relative URL, http, backslashes and quotes", () => {
+    for (const reportTo of [
+      "//evil.example/r",
+      "/\\evil.example/r",
+      "\\\\evil.example",
+      "http://report.example.com/csp",
+      "/a\\b",
+      '/a"b',
+      "/a'b",
+      "csp-report",
+    ]) {
+      expect(messageOf({ security: { csp: { reportTo } } })).toBe(
+        `fast.config.ts: security.csp.reportTo must be a path on this origin such as "/csp-report" or an https URL, not ${JSON.stringify(reportTo)}.`,
+      );
+    }
+  });
+
+  it("hsts.preload: refused unless includeSubDomains and a max-age of a year or more", () => {
+    expect(
+      messageOf({ security: { headers: { hsts: { preload: true, includeSubDomains: false } } } }),
+    ).toBe(
+      "fast.config.ts: security.headers.hsts.preload needs includeSubDomains: true and a maxAge of at least 31536000; preload lists refuse anything less.",
+    );
+    expect(
+      messageOf({ security: { headers: { hsts: { preload: true, maxAge: 600 } } } }),
+    ).toContain("security.headers.hsts.preload needs");
+    expect(
+      validateFastConfig({ security: { headers: { hsts: { preload: true } } } }, root),
+    ).toBeDefined();
+    expect(
+      validateFastConfig(
+        { security: { headers: { hsts: { preload: false, maxAge: 600 } } } },
+        root,
+      ),
+    ).toBeDefined();
+  });
+});
+
+describe("fast dev: a page whose route or middleware sets its own CSP", () => {
+  it("keeps the app's policy and warns once per route that hydration will be blocked", async () => {
+    const dir = writeApp("own-csp", { middleware: false });
+    writeFileSync(
+      join(dir, "routes", "_middleware.ts"),
+      `export default async function own(ctx, next) {\n` +
+        `  const res = await next();\n` +
+        `  if (ctx.url.pathname === "/live") res.headers.set("Content-Security-Policy", "default-src 'self'");\n` +
+        `  return res;\n` +
+        `}\n`,
+    );
+    const dev = await serve(dir, "dev");
+    try {
+      for (let i = 0; i < 3; i++) {
+        const page = await get(dev.origin, "/live");
+        expect(page.headers.get("content-security-policy")).toBe("default-src 'self'");
+      }
+      await get(dev.origin, "/plain");
+      await Bun.sleep(100);
+      const warnings = dev.output().split("/live sets its own Content-Security-Policy").length - 1;
+      expect(warnings).toBe(1);
+      expect(dev.output()).toContain(
+        "[fast] /live sets its own Content-Security-Policy, so Fast left it as it is. It does not have this page's nonce or hashes, so the browser will block the page's scripts and hydration. Add sources with security.csp in fast.config.ts instead.",
+      );
+      expect(dev.output()).not.toContain("/plain sets its own");
+    } finally {
+      await dev.stop();
+    }
+  }, 60_000);
+});
+
+// A same-origin script, a listed CDN one and an unlisted one, written in JSX, in each mode.
+const APP_SCRIPTS =
+  `<script src="/app.js"></script>` +
+  `<script src="https://cdn.example.com/lib.js"></script>` +
+  `<script src="https://evil.example/x.js"></script>`;
+
+function writeScriptApp(name: string): string {
+  const dir = writeApp(name, {
+    middleware: false,
+    config: `export default { security: { csp: { scriptSrc: ["https://cdn.example.com"] } } };\n`,
+  });
+  const modes: Record<string, string> = {
+    "s-ssr": "",
+    "s-static": `export const renderMode = "static";\n`,
+    "s-isr": `export const renderMode = "isr";\nexport const revalidate = 60;\n`,
+    "s-ppr": `export const renderMode = "ppr";\n`,
+  };
+  for (const [file, mode] of Object.entries(modes)) {
+    writeFileSync(
+      join(dir, "routes", `${file}.tsx`),
+      `${mode}export default function P() { return <main><p>scripts</p>${APP_SCRIPTS}</main>; }\n`,
+    );
+  }
+  writeFileSync(join(dir, "public", "app.js"), "window.appRan = true;\n");
+  return dir;
+}
+
+async function expectAppScripts(origin: string): Promise<void> {
+  for (const path of ["/s-ssr", "/s-static", "/s-isr", "/s-ppr"]) {
+    const page = await get(origin, path);
+    const sources = {
+      scriptSrc: page.policy.get("script-src") ?? [],
+      styleSrc: page.policy.get("style-src") ?? [],
+    };
+    // Only the unlisted origin is left uncovered, and it is left as the app wrote it.
+    expect(uncovered(page.html, sources)).toEqual([
+      "<script src=https://evil.example/x.js nonce=null>",
+    ]);
+    expect(page.html).toContain(`<script src="https://evil.example/x.js"></script>`);
+  }
+}
+
+describe("app scripts under 'strict-dynamic': covered by origin, in every render mode", () => {
+  it("fast dev", async () => {
+    const dev = await serve(writeScriptApp("scripts-dev"), "dev");
+    try {
+      await expectAppScripts(dev.origin);
+    } finally {
+      await dev.stop();
+    }
+  }, 60_000);
+
+  it("fast start, the pre-rendered page included", async () => {
+    const dir = writeScriptApp("scripts-start");
+    build(dir);
+    const start = await serve(dir, "start");
+    try {
+      await expectAppScripts(start.origin);
+    } finally {
+      await start.stop();
+    }
+  }, 90_000);
 });
 
 describe("fast config: the resolved headers", () => {

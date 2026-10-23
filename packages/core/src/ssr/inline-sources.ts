@@ -191,6 +191,77 @@ export function _sealUnmarked(html: string): { html: string; sources: InlineSour
   );
 }
 
+// A URL with a scheme, or protocol-relative: anything else is a path on this origin.
+const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i;
+const HOST_SOURCE = /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*\.)?([^/:'*]+)(?::(\d+|\*))?(\/.*)?$/i;
+
+function defaultPort(protocol: string): string {
+  return Object.is(protocol, "https:") || Object.is(protocol, "wss:") ? "443" : "80";
+}
+
+// CSP's host-source matching, for the source forms the config accepts.
+function matchesSource(url: URL, source: string): boolean {
+  if (source.startsWith("'")) return false;
+  if (/^[a-z][a-z0-9+.-]*:$/i.test(source)) return Object.is(url.protocol, source.toLowerCase());
+  const match = HOST_SOURCE.exec(source);
+  if (match === null) return false;
+  const [, scheme, wildcard, host = "", port, path] = match;
+  if (scheme === undefined) {
+    if (!Object.is(url.protocol, "https:") && !Object.is(url.protocol, "http:")) return false;
+  } else if (!Object.is(url.protocol, `${scheme.toLowerCase()}:`)) {
+    return false;
+  }
+  const hostname = url.hostname.toLowerCase();
+  const wanted = host.toLowerCase();
+  if (wildcard === undefined ? hostname !== wanted : !hostname.endsWith(`.${wanted}`)) return false;
+  const urlPort = url.port === "" ? defaultPort(url.protocol) : url.port;
+  if (port !== "*" && urlPort !== (port ?? defaultPort(url.protocol))) return false;
+  if (path === undefined) return true;
+  return path.endsWith("/") ? url.pathname.startsWith(path) : Object.is(url.pathname, path);
+}
+
+function decodeAttribute(value: string): string {
+  return value.replace(/&(?:amp|quot|#39|lt|gt);/g, (e) => ENTITIES[e] ?? e);
+}
+
+/** True for a script URL on this origin, or on one `scriptSrc` lists. */
+function allowsScript(src: string, scriptSrc: readonly string[]): boolean {
+  if (!ABSOLUTE.test(src)) return true;
+  let url: URL;
+  try {
+    url = new URL(src.startsWith("//") ? `https:${src}` : src);
+  } catch {
+    return false;
+  }
+  return scriptSrc.some((source) => matchesSource(url, source));
+}
+
+/**
+ * Marks each `<script src>` the app wrote in JSX whose URL is on this origin or
+ * on one `scriptSrc` lists, so sealing gives it the nonce or a hashed loader.
+ * Browsers ignore host sources under 'strict-dynamic', so the listed origin
+ * alone would not let it load. An inline script body, a script with a nonce of
+ * its own and any other origin are left as they are, and the policy blocks them.
+ */
+export function _markAppScripts(html: string, scriptSrc: readonly string[]): string {
+  return html.replace(
+    RAW_BLOCK,
+    (match, tag: string | undefined, attributes: string | undefined) => {
+      if (
+        tag === undefined ||
+        attributes === undefined ||
+        !Object.is(tag.toLowerCase(), "script")
+      ) {
+        return match;
+      }
+      if (/\snonce=/.test(attributes)) return match;
+      const src = /\ssrc="([^"]*)"/.exec(attributes)?.[1];
+      if (src === undefined || !allowsScript(decodeAttribute(src), scriptSrc)) return match;
+      return match.replace(`<${tag}${attributes}>`, `<${tag}${attributes}${_INLINE_MARK}>`);
+    },
+  );
+}
+
 const attached = new WeakMap<Response, InlineSources>();
 
 // What the responses made while answering one request needed. A middleware that

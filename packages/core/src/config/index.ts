@@ -290,7 +290,9 @@ export interface FastCspConfig {
   baseUri?: CspSource[];
   /**
    * Send the policy as `Content-Security-Policy-Report-Only`: violations are reported and
-   * nothing is blocked, to see what the policy would break first.
+   * nothing is blocked, to see what the policy would break first. Browsers ignore
+   * `frame-ancestors` in a report-only policy, so the page has no clickjacking protection
+   * while this is on.
    *
    * Default: false
    */

@@ -753,6 +753,7 @@ export default function Page() {
       _INLINE_MARK,
       _inlinePolicyFor,
       _inlineSourcesOf,
+      _markAppScripts,
       _mergeInlineSources,
       _sealInline,
       _sealUnmarked,
@@ -761,7 +762,7 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { readSecurityConfig } = await import("./security-config");
+    const { appScriptSources, readSecurityConfig } = await import("./security-config");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -1876,9 +1877,16 @@ ${ERROR_OVERLAY_SCRIPT}`
       return sources === undefined ? response : _attachInlineSources(response, sources);
     }
 
+    // PRD-77: read once; the headers wrap and every sealed page use it.
+    const security = readSecurityConfig(fastConfig?.security);
+    const scriptSources = appScriptSources(security);
+
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
-      const sealed = _sealInline(html, _inlinePolicyFor(renderMode));
+      const sealed = _sealInline(
+        _markAppScripts(html, scriptSources),
+        _inlinePolicyFor(renderMode),
+      );
       return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
     }
 
@@ -3868,7 +3876,6 @@ export default undefined;
     // ---- PRD-77: security headers, outermost of everything the server answers ----
     // Wraps the fetch (and with it the middleware chain, Studio and every framework
     // path) and each of fast start's routes, so no path is answered without them.
-    const security = readSecurityConfig(fastConfig?.security);
     const securityHeaders = commonSecurityHeaders(security, !isDev);
 
     // Only the origins Fast's own dev tooling needs: the HMR and Studio sockets on
@@ -3885,6 +3892,27 @@ export default undefined;
       };
     }
 
+    // A route or middleware that sets its own CSP keeps it, but that policy cannot
+    // hold the nonce or hashes Fast sealed this page with. Said once per path.
+    const warnedOwnPolicy = new Set<string>();
+    function warnOwnPolicy(req: Request, response: Response): void {
+      if (security.csp === false) return;
+      const name = security.csp.reportOnly
+        ? "Content-Security-Policy-Report-Only"
+        : "Content-Security-Policy";
+      if (!response.headers.has(name)) return;
+      const { pathname } = new URL(req.url);
+      if (warnedOwnPolicy.has(pathname)) return;
+      warnedOwnPolicy.add(pathname);
+      console.warn(
+        kleur.yellow(
+          `[fast] ${pathname} sets its own ${name}, so Fast left it as it is. It does not have ` +
+            `this page's nonce or hashes, so the browser will block the page's scripts and ` +
+            `hydration. Add sources with security.csp in fast.config.ts instead.`,
+        ),
+      );
+    }
+
     function secured(
       response: Response,
       collected: readonly InlineSources[],
@@ -3894,6 +3922,7 @@ export default undefined;
       // A middleware that copied the response took the attached sources off it;
       // what was collected for the request still has them.
       const inline = _inlineSourcesOf(response) ?? _mergeInlineSources(collected);
+      if (isDev && req !== null && inline !== undefined) warnOwnPolicy(req, response);
       const extra = req === null ? undefined : devAdditions(req);
       return _setSecurityHeaders(response, [
         ...cspHeaders(security, inline, extra),
@@ -4650,6 +4679,7 @@ export const layouts = {
         }
       }
       if (staticRoutes.length > 0) {
+        const { appScriptSources, readSecurityConfig } = await import("./security-config");
         const staticResults = await prerenderStaticRoutes(staticRoutes, {
           outputDir: pathResolve(outDir, "static"),
           manifest: assetManifest,
@@ -4657,6 +4687,7 @@ export const layouts = {
           bootScript: PROD_BOOT_SCRIPT,
           titleConfig,
           document: readDocumentConfig(fastConfig),
+          scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
         });
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));

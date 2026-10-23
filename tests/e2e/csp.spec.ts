@@ -58,3 +58,21 @@ test.describe("strict CSP: every render mode hydrates with no violation", () => 
     });
   }
 });
+
+test.describe("strict CSP: scripts the app writes in JSX", () => {
+  for (const path of ["/csp/scripts", "/csp/scripts-static"]) {
+    test(`${path}: a same-origin <script src> runs; an inline body is blocked`, async ({ page }) => {
+      const seen = await watch(page);
+      await page.goto(path);
+      await expect
+        .poll(() => page.evaluate(() => (window as { cspAppRan?: boolean }).cspAppRan))
+        .toBe(true);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => (window as { cspInlineRan?: boolean }).cspInlineRan)).toBe(
+        undefined,
+      );
+      // The inline body is the one violation; the app's own script is not one.
+      expect(seen.violations).toEqual(["script-src-elem blocked inline"]);
+    });
+  }
+});
