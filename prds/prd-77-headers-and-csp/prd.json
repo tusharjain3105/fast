@@ -6,7 +6,7 @@
       "Step 1: Write tests that render the same page twice in each render mode and compare bytes, including state serialization",
       "Step 2: Make state serialization and the other inline blocks deterministic"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
