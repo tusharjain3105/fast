@@ -190,3 +190,5 @@ Set `"passes": true` only after all tests for that task pass. Max 5 tasks per PR
 ## Testing
 - Always do `bun check` after implementing a feature
 - After each feature implementation, Add examples in `packages/example/src/demos/` and run `bun run packages/example/src/index.ts` to verify the feature works as expected.
+- e2e ports are per checkout (path-hash offset on the old base ports), so two checkouts can run e2e at once. `FAST_E2E_PORT_OFFSET=0` restores the old fixed ports.
+- `FAST_E2E_REUSE=1` reuses an already running server (dev and blog configs only; start and production always build and start fresh). A busy port otherwise fails fast with one line.
