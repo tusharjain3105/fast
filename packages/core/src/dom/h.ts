@@ -1,6 +1,13 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { compute } from "../reactivity/compute";
-import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
+import {
+  _isDev,
+  _nextEventId,
+  _nextSSRId,
+  _ssrStringMode,
+  isHydrating,
+  isSSR,
+} from "../reactivity/env";
 import {
   _ensureActiveLinkUpdater,
   _hasLink,
@@ -260,7 +267,27 @@ let _ssrFlag = false;
 // One attribute in string mode. Sets _ssrFlag when the element needs a
 // data-fast-ev marker: an event handler, or a reactive value hydration must
 // re-subscribe.
+// What the HTML tokenizer reads as one attribute name. Anything else written into
+// the markup as given could close the tag or add attributes of its own.
+const ATTRIBUTE_NAME = /^[^\s"'>/=\u0000-\u001f\u007f-\u009f]+$/;
+const warnedNames = new Set<string>();
+
+function refusedName(key: string): boolean {
+  if (ATTRIBUTE_NAME.test(key)) return false;
+  if (_isDev() && !warnedNames.has(key)) {
+    warnedNames.add(key);
+    console.warn(
+      `[fast] ${JSON.stringify(key)} is not a valid attribute name, so the server left it out.`,
+    );
+  }
+  return true;
+}
+
 function ssrAttribute(key: string, value: unknown): string {
+  if (refusedName(key)) {
+    _ssrFlag = false;
+    return "";
+  }
   let val = value;
   let reactive = false;
   if (isReactive(value)) {
@@ -372,8 +399,6 @@ function flatChildren(children: Child[]): Child[] {
   return children;
 }
 
-// Build an HTML string from tag + props + children in SSR string mode.
-// Returns a string cast as Node to satisfy TypeScript call sites.
 // Set on the server (ssr/inline-sources.ts): the attribute that puts a <script src>
 // the app wrote under the page's CSP, or "" when its URL is not trusted. Kept out
 // of this module so it needs nothing from Node.
@@ -387,11 +412,17 @@ export function _setScriptTrust(decide: ((src: string) => string) | null): void 
 function scriptTrustAttribute(props: Props): string {
   if (scriptTrust === null || props === null || props === undefined) return "";
   if (props.nonce !== undefined) return "";
+  // The browser keeps the first of duplicate attributes, whatever their case, so a
+  // second spelling of src could load another URL under this mark.
+  const spellings = Object.keys(props).filter((key) => Object.is(key.toLowerCase(), "src"));
+  if (spellings.length !== 1 || !Object.is(spellings[0], "src")) return "";
   const src = isReactive(props.src) ? deepResolveReactive(props.src).value : props.src;
   if (src === null || src === undefined) return "";
   return scriptTrust(String(src));
 }
 
+// Build an HTML string from tag + props + children in SSR string mode.
+// Returns a string cast as Node to satisfy TypeScript call sites.
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   if (typeof tag === "function") {
     // Component path — call once, children already processed by outer h() calls.

@@ -384,6 +384,18 @@ describe("_trustAppScripts(): a JSX <script src>, decided as it renders", () => 
     );
   });
 
+  it("refuses a mark unless the one src spelling is exactly src", async () => {
+    await expectUnmarked({ SRC: "https://evil.com/x.js", src: "/ok.js" });
+    await expectUnmarked({ src: "/ok.js", SRC: "https://evil.com/x.js" });
+    await expectUnmarked({ Src: "/ok.js" });
+  });
+
+  it("an attribute name that would inject another attribute is dropped, never trusted", async () => {
+    const html = await render({ 'x src="https://evil.com/x.js" y': "1", src: "/ok.js" });
+    expect(html).not.toContain("evil.com");
+    expect(html).toContain(`<script src="/ok.js"${_INLINE_MARK}></script>`);
+  });
+
   it("raw HTML is never marked: duplicate src, a same-origin script, textarea and noscript text", () => {
     for (const raw of [
       `<script src="/ok.js" src="https://evil.com/x.js"></script>`,
