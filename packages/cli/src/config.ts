@@ -11,6 +11,7 @@ import { readMemoryLimits, resolvePublicDir } from "./public-dir";
 import { readCacheConfig, readFillOrigin } from "./render-modes";
 import { editDistance } from "./route-export-warnings";
 import { resolveRoutesDir } from "./routes-dir";
+import { SECURITY_VALUE_CHECKS } from "./security-config";
 import { resolveSsrTemplates } from "./ssr-templates-config";
 import { readTitleConfig } from "./title-config";
 
@@ -136,6 +137,14 @@ function expected(accepts: readonly ConfigValueKind[]): string {
     : `${words.slice(0, -1).join(", ")} or ${words.at(-1) ?? ""}`;
 }
 
+function expectedValues(entry: ConfigKeyInfo): string {
+  const words = [
+    ...(entry.oneOf ?? []).map((value) => JSON.stringify(value)),
+    ...(entry.accepts.includes("false") ? ["false"] : []),
+  ];
+  return `${words.slice(0, -1).join(", ")} or ${words.at(-1) ?? ""}`;
+}
+
 function checkKey(entry: ConfigKeyInfo, value: unknown, projectPath: string): void {
   const own = OWN_CHECKS[entry.path];
   if (own === undefined) {
@@ -143,6 +152,16 @@ function checkKey(entry: ConfigKeyInfo, value: unknown, projectPath: string): vo
       throw invalid(
         `fast.config.ts: ${entry.path} must be ${expected(entry.accepts)}, not ${shown(value)}.`,
       );
+    }
+    if (typeof value === "string" && entry.oneOf !== undefined && !entry.oneOf.includes(value)) {
+      throw invalid(
+        `fast.config.ts: ${entry.path} must be ${expectedValues(entry)}, not ${shown(value)}.`,
+      );
+    }
+    try {
+      SECURITY_VALUE_CHECKS[entry.path]?.(value);
+    } catch (e) {
+      throw invalid(e instanceof Error ? e.message : String(e));
     }
     return;
   }

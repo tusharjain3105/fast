@@ -3,10 +3,12 @@ import { createHash } from "node:crypto";
 
 import {
   _attachInlineSources,
+  _collectInlineSources,
   _INLINE_MARK,
   _INLINE_SLOT,
   _inlinePolicyFor,
   _inlineSourcesOf,
+  _mergeInlineSources,
   _PER_REQUEST_MARK,
   _sealInline,
   _sealUnmarked,
@@ -135,6 +137,38 @@ describe("_sealInline(): hash", () => {
     });
   });
 
+  it("an inline module becomes a hashed loader that inserts it, so strict-dynamic trusts its imports", () => {
+    const body = `import { a } from "/a.js";\nconsole.log("<b>", a);`;
+    const { html, sources } = _sealInline(
+      `<script type="module"${_INLINE_MARK}>${body}</script>`,
+      "hash",
+    );
+    const loader = /^<script>([\s\S]*)<\/script>$/.exec(html)?.[1] ?? "";
+    expect(loader).not.toContain("<");
+    expect(sources.scriptSrc).toEqual([sha256(body), sha256(loader)]);
+    // Run against a stand-in document: the inserted script has the module's exact text.
+    const created = { attributes: {} as Record<string, string>, text: "" };
+    const element = {
+      setAttribute: (name: string, value: string): void => {
+        created.attributes[name] = value;
+      },
+      set textContent(value: string) {
+        created.text = value;
+      },
+    };
+    const inserted: unknown[] = [];
+    const document = {
+      currentScript: {
+        nextSibling: null,
+        parentNode: { insertBefore: (n: unknown) => inserted.push(n) },
+      },
+      createElement: (): typeof element => element,
+    };
+    new Function("document", loader)(document);
+    expect(inserted).toEqual([element]);
+    expect(created).toEqual({ attributes: { type: "module" }, text: body });
+  });
+
   it("hashes the bytes as UTF-8 and lists a repeated block once", () => {
     const block = `<script${_INLINE_MARK}>console.log("⚡ é")</script>`;
     const { sources } = _sealInline(block + block, "hash");
@@ -201,5 +235,69 @@ describe("_sealUnmarked(): a page built before the marks", () => {
       type: "module",
       src: "/.fast/dist/client-entry.js",
     });
+  });
+
+  it("marks only real tags: script and style text inside a script body is left as it is", () => {
+    const body = `var a = "<script>"; var b = '<style>x{}</style>'; document.write("<script src=x></" + "script>");`;
+    const old = `<script>${body}</script><style>p{}</style>`;
+    const { html, sources } = _sealUnmarked(old);
+    expect(html).toBe(old);
+    expect(html).not.toContain(_INLINE_SLOT);
+    expect(sources.scriptSrc).toEqual([sha256(body)]);
+    expect(sources.styleSrc).toEqual([sha256("p{}")]);
+  });
+
+  it("leaves a script tag inside a comment or a style body alone", () => {
+    const old =
+      `<!-- <script>alert(1)</script> --><style>a::after{content:"<script>"}</style>` +
+      `<SCRIPT>x()</SCRIPT>`;
+    const { html, sources } = _sealUnmarked(old);
+    expect(html).not.toContain(_INLINE_SLOT);
+    expect(html).toContain("<!-- <script>alert(1)</script> -->");
+    expect(sources.styleSrc).toEqual([sha256('a::after{content:"<script>"}')]);
+    expect(sources.scriptSrc).toEqual([sha256("x()")]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: sources per request, for a response a middleware copied
+// ---------------------------------------------------------------------------
+describe("_collectInlineSources(): what a request's responses needed", () => {
+  it("collects what is attached while the function runs, across awaits", async () => {
+    const collected: Parameters<typeof _mergeInlineSources>[0][number][] = [];
+    const sources = { scriptSrc: ["'nonce-a'"], styleSrc: ["'nonce-a'"] };
+    const copy = await _collectInlineSources(collected, async () => {
+      await Promise.resolve();
+      const response = _attachInlineSources(new Response("x"), sources);
+      return new Response(response.body, response);
+    });
+    expect(_inlineSourcesOf(copy)).toBeUndefined();
+    expect(_mergeInlineSources(collected)).toBe(sources);
+  });
+
+  it("collects nothing outside the function, and keeps concurrent requests apart", async () => {
+    _attachInlineSources(new Response("x"), { scriptSrc: ["'nonce-out'"], styleSrc: [] });
+    const [a, b]: Parameters<typeof _mergeInlineSources>[0][number][][] = [[], []];
+    await Promise.all([
+      _collectInlineSources(a, async () => {
+        await Bun.sleep(5);
+        _attachInlineSources(new Response("a"), { scriptSrc: ["'nonce-a'"], styleSrc: [] });
+      }),
+      _collectInlineSources(b, async () => {
+        _attachInlineSources(new Response("b"), { scriptSrc: ["'nonce-b'"], styleSrc: [] });
+      }),
+    ]);
+    expect(a.flatMap((list) => list.scriptSrc)).toEqual(["'nonce-a'"]);
+    expect(b.flatMap((list) => list.scriptSrc)).toEqual(["'nonce-b'"]);
+  });
+
+  it("_mergeInlineSources(): each source once; undefined for none", () => {
+    expect(_mergeInlineSources([])).toBeUndefined();
+    expect(
+      _mergeInlineSources([
+        { scriptSrc: ["'a'"], styleSrc: ["'s'"] },
+        { scriptSrc: ["'a'", "'b'"], styleSrc: [] },
+      ]),
+    ).toEqual({ scriptSrc: ["'a'", "'b'"], styleSrc: ["'s'"] });
   });
 });

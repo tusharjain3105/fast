@@ -742,12 +742,26 @@ export default function Page() {
       IMMUTABLE_CACHE_CONTROL,
       HYDRATE_ROOT_ATTRIBUTE,
       PROD_BOOT_SCRIPT,
+      INLINE_SOURCES_FILE,
       readInlineSourcesFile,
     } = await import("./build");
     // PRD-77: Fast's inline blocks are marked as the document is built, then
     // sealed per response with a nonce or hashes.
-    const { _attachInlineSources, _INLINE_MARK, _inlinePolicyFor, _sealInline, _sealUnmarked } =
-      await import("../../core/src/ssr/inline-sources");
+    const {
+      _attachInlineSources,
+      _collectInlineSources,
+      _INLINE_MARK,
+      _inlinePolicyFor,
+      _inlineSourcesOf,
+      _mergeInlineSources,
+      _sealInline,
+      _sealUnmarked,
+    } = await import("../../core/src/ssr/inline-sources");
+    type InlineSources = import("../../core/src/ssr/inline-sources").InlineSources;
+    const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
+      await import("../../core/src/security/headers");
+    type CspAdditions = import("../../core/src/security/headers").CspAdditions;
+    const { readSecurityConfig } = await import("./security-config");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -1836,6 +1850,16 @@ ${ERROR_OVERLAY_SCRIPT}`
     for (const file of staticFiles) {
       if (!file.endsWith(".html") || prerenderedSourcesOf(file) !== undefined) continue;
       unlistedPages.set(file, _sealUnmarked(readFileSync(file, "utf8")));
+    }
+    if (unlistedPages.size > 0) {
+      const count = unlistedPages.size;
+      console.warn(
+        kleur.yellow(
+          `[fast] ${count} pre-rendered page${count === 1 ? " has" : "s have"} no CSP hashes in ` +
+            `${INLINE_SOURCES_FILE}, so every script and style in ${count === 1 ? "it" : "them"} ` +
+            `was hashed at startup. Run fast build again.`,
+        ),
+      );
     }
 
     function prerenderedSourcesOf(file: string): InlineSourceList | undefined {
@@ -3198,6 +3222,9 @@ let el = document.getElementById(id);
 if (!el) {
   el = document.createElement('style');
   el.id = id;
+  // The page's CSP admits a style block by its nonce; a page with one lends it.
+  const nonced = document.querySelector("style[nonce], script[nonce]");
+  if (nonced && nonced.nonce) el.nonce = nonced.nonce;
   document.head.appendChild(el);
 }
 // The server usually inlined this already; rewriting identical text restyles the page for nothing.
@@ -3838,10 +3865,92 @@ export default undefined;
       return table;
     }
 
+    // ---- PRD-77: security headers, outermost of everything the server answers ----
+    // Wraps the fetch (and with it the middleware chain, Studio and every framework
+    // path) and each of fast start's routes, so no path is answered without them.
+    const security = readSecurityConfig(fastConfig?.security);
+    const securityHeaders = commonSecurityHeaders(security, !isDev);
+
+    // Only the origins Fast's own dev tooling needs: the HMR and Studio sockets on
+    // this host, and the fonts Studio's page loads.
+    function devAdditions(req: Request): CspAdditions | undefined {
+      if (!isDev) return undefined;
+      const url = new URL(req.url);
+      const socket = `${Object.is(url.protocol, "https:") ? "wss" : "ws"}://${url.host}`;
+      if (!isStudioPath(url.pathname, studioCfg.mountPath)) return { connectSrc: [socket] };
+      return {
+        connectSrc: [socket],
+        styleSrc: ["https://fonts.googleapis.com"],
+        fontSrc: ["https://fonts.gstatic.com"],
+      };
+    }
+
+    function secured(
+      response: Response,
+      collected: readonly InlineSources[],
+      req: Request | null,
+    ): Response {
+      if (!isHtmlResponse(response)) return _setSecurityHeaders(response, securityHeaders);
+      // A middleware that copied the response took the attached sources off it;
+      // what was collected for the request still has them.
+      const inline = _inlineSourcesOf(response) ?? _mergeInlineSources(collected);
+      const extra = req === null ? undefined : devAdditions(req);
+      return _setSecurityHeaders(response, [
+        ...cspHeaders(security, inline, extra),
+        ...securityHeaders,
+      ]);
+    }
+
+    function secureAnswer<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      return (req, ...rest) => {
+        const collected: InlineSources[] = [];
+        const result = _collectInlineSources(collected, () => answer(req, ...rest));
+        const finish = (response: Response | undefined): Response | undefined =>
+          response === undefined ? undefined : secured(response, collected, req);
+        return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
+    function secureRoute<R extends AppRoute | Response>(route: R): R {
+      if (route instanceof Response) return secured(route, [], null) as R;
+      return secureAnswer(route as AppRoute) as R;
+    }
+
+    // Bun's static routes are headed once here: their headers are the same on every request.
+    function secureRoutes<R extends AppRoute | Response>(
+      table: Record<string, R | Partial<Record<string, R>>>,
+    ): Record<string, R | Partial<Record<string, R>>> {
+      const out: Record<string, R | Partial<Record<string, R>>> = {};
+      for (const [key, route] of Object.entries(table)) {
+        if (typeof route === "function" || route instanceof Response) {
+          out[key] = secureRoute(route as R);
+          continue;
+        }
+        const byMethod: Partial<Record<string, R>> = {};
+        const done = new Map<R, R>();
+        for (const [method, answer] of Object.entries(route)) {
+          if (answer === undefined) continue;
+          // GET and HEAD often share one Response; it is headed once.
+          const secure = done.get(answer) ?? secureRoute(answer);
+          done.set(answer, secure);
+          byMethod[method] = secure;
+        }
+        out[key] = byMethod;
+      }
+      return out;
+    }
+
+    const securedOptions = {
+      ...serveOptions,
+      fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+    } as typeof serveOptions;
+
     const appRoutes = isDev ? null : prodRoutes();
     const server = Bun.serve<WsData>(
       isDev
-        ? withTracing(serveOptions, untracedPrefixes, {
+        ? withTracing(securedOptions, untracedPrefixes, {
             beforeApp: (req) => dryRunGate.wait(req),
             afterResponse:
               requestDetails === null
@@ -3854,10 +3963,13 @@ export default undefined;
           })
         : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
           ({
-            ...serveOptions,
+            ...securedOptions,
             // PRD-106: public files first, so an app route at the same key wins
             // (fast build refuses one).
-            routes: { ...publicServer?.routes(isFrameworkPath), ...appRoutes },
+            routes: secureRoutes<AppRoute | Response>({
+              ...publicServer?.routes(isFrameworkPath),
+              ...appRoutes,
+            }),
             // fast start already sets NODE_ENV=production; said here too so Bun's
             // own dev error pages can never be what a production request sees.
             development: false,
@@ -4701,10 +4813,15 @@ console.log("[binary] argv spoofed");
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    if (globalValues.json === true) {
+      console.log(JSON.stringify(resolvedConfig(fastConfig), null, 2));
+      break;
+    }
+    const { formatSecurityHeaders, readSecurityConfig } = await import("./security-config");
+    console.log(formatConfigRows(resolvedConfigRows(fastConfig)));
     console.log(
-      globalValues.json === true
-        ? JSON.stringify(resolvedConfig(fastConfig), null, 2)
-        : formatConfigRows(resolvedConfigRows(fastConfig)),
+      `\nSecurity headers (fast start; fast dev sends no Strict-Transport-Security):\n` +
+        formatSecurityHeaders(readSecurityConfig(fastConfig?.security)),
     );
     break;
   }

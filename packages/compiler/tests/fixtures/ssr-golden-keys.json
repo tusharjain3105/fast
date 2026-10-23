@@ -19,6 +19,8 @@
     "routes/compiled/static/index.tsx [anon] in layouts",
     "routes/control-flow/index.tsx [anon]",
     "routes/control-flow/index.tsx [anon] in layouts",
+    "routes/csp/client.tsx [anon]",
+    "routes/csp/client.tsx [anon] in layouts",
     "routes/error-boundary/index.tsx [anon]",
     "routes/error-boundary/index.tsx [anon] in layouts",
     "routes/error-boundary/widget.tsx [anon]",

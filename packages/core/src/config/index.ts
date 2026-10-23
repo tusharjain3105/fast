@@ -134,6 +134,263 @@ export interface FastIconsConfig {
 }
 
 /**
+ * A source a CSP directive can add: `'self'`, a scheme such as `data:`, a host such as
+ * `https://cdn.example.com` or `*.example.com`, or a hash. `'unsafe-inline'`, `'unsafe-eval'`
+ * and a bare `*` are not sources Fast accepts.
+ */
+export type CspSource = "'self'" | CspSchemeSource | CspHostSource | CspHashSource;
+
+/** A source `scriptSrc` and `workerSrc` can add: no `data:` or `blob:`, which would run any code. */
+export type CspScriptSource = "'self'" | "https:" | CspHostSource | CspHashSource;
+
+export type CspSchemeSource = "https:" | "http:" | "wss:" | "ws:" | "data:" | "blob:";
+
+export type CspHostSource =
+  | `${"http" | "https" | "ws" | "wss"}://${string}`
+  | `${string}.${string}`
+  | `${string}:${number}`;
+
+export type CspHashSource = `'sha256-${string}'` | `'sha384-${string}'` | `'sha512-${string}'`;
+
+/** Who may use a Permissions-Policy feature: `"self"`, `"*"` or an origin. Empty denies it. */
+export type PermissionsAllowlist = Array<"self" | "*" | `https://${string}` | `http://${string}`>;
+
+/** The Permissions-Policy features `permissionsPolicy` can set, camel-cased. */
+export type PermissionsFeature =
+  | "accelerometer"
+  | "autoplay"
+  | "bluetooth"
+  | "browsingTopics"
+  | "camera"
+  | "displayCapture"
+  | "encryptedMedia"
+  | "fullscreen"
+  | "gamepad"
+  | "geolocation"
+  | "gyroscope"
+  | "hid"
+  | "idleDetection"
+  | "localFonts"
+  | "magnetometer"
+  | "microphone"
+  | "midi"
+  | "payment"
+  | "pictureInPicture"
+  | "publickeyCredentialsCreate"
+  | "publickeyCredentialsGet"
+  | "screenWakeLock"
+  | "serial"
+  | "storageAccess"
+  | "syncXhr"
+  | "usb"
+  | "webShare"
+  | "xrSpatialTracking";
+
+export type ReferrerPolicyValue =
+  | "no-referrer"
+  | "no-referrer-when-downgrade"
+  | "origin"
+  | "origin-when-cross-origin"
+  | "same-origin"
+  | "strict-origin"
+  | "strict-origin-when-cross-origin"
+  | "unsafe-url";
+
+export type CrossOriginOpenerPolicyValue =
+  | "same-origin"
+  | "same-origin-allow-popups"
+  | "noopener-allow-popups"
+  | "unsafe-none";
+
+export type CrossOriginResourcePolicyValue = "same-origin" | "same-site" | "cross-origin";
+
+/**
+ * The Content-Security-Policy. Each source list adds to Fast's strict baseline and never
+ * replaces it; a directive the baseline leaves to `default-src` starts from that list.
+ */
+export interface FastCspConfig {
+  /**
+   * Sources added to `default-src`, the fallback for directives not set on their own.
+   *
+   * Default: []
+   */
+  defaultSrc?: CspSource[];
+  /**
+   * Sources added to `script-src`. Under `'strict-dynamic'`, browsers that support it trust
+   * scripts by Fast's nonce or hash and what those load, and ignore host sources.
+   *
+   * Default: []
+   */
+  scriptSrc?: CspScriptSource[];
+  /**
+   * Sources added to `style-src`, such as a stylesheet host.
+   *
+   * Default: []
+   */
+  styleSrc?: CspSource[];
+  /**
+   * Sources added to `img-src`.
+   *
+   * Default: []
+   */
+  imgSrc?: CspSource[];
+  /**
+   * Sources added to `font-src`.
+   *
+   * Default: []
+   */
+  fontSrc?: CspSource[];
+  /**
+   * Sources added to `connect-src`: what fetch, WebSocket and EventSource may reach.
+   *
+   * Default: []
+   */
+  connectSrc?: CspSource[];
+  /**
+   * Sources added to `media-src`.
+   *
+   * Default: []
+   */
+  mediaSrc?: CspSource[];
+  /**
+   * Sources added to `frame-src`: what the page may embed.
+   *
+   * Default: []
+   */
+  frameSrc?: CspSource[];
+  /**
+   * Sources added to `worker-src`.
+   *
+   * Default: []
+   */
+  workerSrc?: CspScriptSource[];
+  /**
+   * Sources added to `manifest-src`.
+   *
+   * Default: []
+   */
+  manifestSrc?: CspSource[];
+  /**
+   * Sources added to `form-action`: where forms may submit.
+   *
+   * Default: []
+   */
+  formAction?: CspSource[];
+  /**
+   * Sources allowed to frame the page, in place of `frame-ancestors 'none'`.
+   *
+   * Default: []
+   */
+  frameAncestors?: CspSource[];
+  /**
+   * Sources added to `base-uri`.
+   *
+   * Default: []
+   */
+  baseUri?: CspSource[];
+  /**
+   * Send the policy as `Content-Security-Policy-Report-Only`: violations are reported and
+   * nothing is blocked, to see what the policy would break first.
+   *
+   * Default: false
+   */
+  reportOnly?: boolean;
+  /**
+   * Allow `style="..."` attributes (`style-src-attr 'unsafe-inline'`). An attribute cannot run
+   * script; `false` makes them need the policy too, which breaks server-rendered `style={{...}}`.
+   *
+   * Default: true
+   */
+  styleAttributes?: boolean;
+  /**
+   * Where browsers send violation reports: a path such as `"/csp-report"` or an https URL.
+   *
+   * Default: none
+   */
+  reportTo?: string;
+}
+
+/** HTTP Strict Transport Security, sent by `fast start` only. */
+export interface FastHstsConfig {
+  /**
+   * Seconds browsers keep to https for the site.
+   *
+   * Default: 31536000
+   */
+  maxAge?: number;
+  /**
+   * Covers every subdomain too.
+   *
+   * Default: true
+   */
+  includeSubDomains?: boolean;
+  /**
+   * Adds `preload`, for the browsers' preload lists.
+   *
+   * Default: false
+   */
+  preload?: boolean;
+}
+
+/** The response headers other than the CSP. Each one also accepts `false`. */
+export interface FastSecurityHeadersConfig {
+  /**
+   * `Strict-Transport-Security`, in `fast start` only: over plain http in `fast dev` it would
+   * lock the browser out of localhost.
+   *
+   * Default: max-age=31536000; includeSubDomains
+   */
+  hsts?: FastHstsConfig | false;
+  /**
+   * `X-Content-Type-Options: nosniff`.
+   *
+   * Default: true
+   */
+  contentTypeOptions?: boolean;
+  /**
+   * `Referrer-Policy`.
+   *
+   * Default: "strict-origin-when-cross-origin"
+   */
+  referrerPolicy?: ReferrerPolicyValue | false;
+  /**
+   * `Permissions-Policy`, by feature: who may use it, `[]` for nobody. Merged over the
+   * default, so `{ camera: ["self"] }` allows the camera and keeps the rest denied.
+   *
+   * Default: camera, microphone, geolocation and payment denied
+   */
+  permissionsPolicy?: Partial<Record<PermissionsFeature, PermissionsAllowlist>> | false;
+  /**
+   * `Cross-Origin-Opener-Policy`.
+   *
+   * Default: "same-origin"
+   */
+  crossOriginOpenerPolicy?: CrossOriginOpenerPolicyValue | false;
+  /**
+   * `Cross-Origin-Resource-Policy`.
+   *
+   * Default: "same-origin"
+   */
+  crossOriginResourcePolicy?: CrossOriginResourcePolicyValue | false;
+}
+
+/** Security headers and the Content-Security-Policy, on every response the server sends. */
+export interface FastSecurityConfig {
+  /**
+   * The Content-Security-Policy, on HTML responses. `false` turns it off.
+   *
+   * Default: Fast's strict policy
+   */
+  csp?: FastCspConfig | false;
+  /**
+   * The other security headers, on every response. `false` turns them all off.
+   *
+   * Default: each field's default
+   */
+  headers?: FastSecurityHeadersConfig | false;
+}
+
+/**
  * The default export of fast.config.ts. Write it with `defineConfig` for completion and a type
  * check; an unknown key is also refused when Fast loads the file.
  *
@@ -235,6 +492,12 @@ export interface FastConfig {
    * Default: each field's default
    */
   icons?: FastIconsConfig;
+  /**
+   * Security headers and the Content-Security-Policy.
+   *
+   * Default: each field's default
+   */
+  security?: FastSecurityConfig;
 }
 
 /** Returns `config` as it is. It exists for the type: completion and a check of every key. */

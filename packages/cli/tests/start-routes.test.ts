@@ -456,8 +456,11 @@ describe("fast start - a server-rendered page through Bun's router", () => {
     ];
   }
 
+  // The CSP names each response's own nonce (PRD-77); the rest must match.
   function headersOf(res: Response): [string, string][] {
-    return [...res.headers].filter(([name]) => !Object.is(name, "date"));
+    return [...res.headers]
+      .filter(([name]) => !Object.is(name, "date"))
+      .map(([name, value]) => [name, value.replace(/'nonce-[^']*'/g, "'nonce'")]);
   }
 
   // Each response carries a nonce of its own (PRD-77); the rest must match.

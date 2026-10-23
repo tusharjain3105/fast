@@ -4,17 +4,33 @@ import { join } from "node:path";
 
 import {
   defineConfig,
+  type CrossOriginOpenerPolicyValue,
+  type CrossOriginResourcePolicyValue,
   type FastCacheConfig,
   type FastConfig,
+  type FastCspConfig,
   type FastDevConfig,
+  type FastHstsConfig,
   type FastIconsConfig,
   type FastPublicMemoryConfig,
   type FastRoutesConfig,
+  type FastSecurityConfig,
+  type FastSecurityHeadersConfig,
   type FastServerConfig,
   type FastSsrConfig,
   type FastStudioConfig,
+  type PermissionsFeature,
+  type ReferrerPolicyValue,
 } from "../../src/config";
-import { CONFIG_KEY_PATHS, CONFIG_KEYS, type ConfigKeyPath } from "../../src/config/keys";
+import {
+  CONFIG_KEY_PATHS,
+  CONFIG_KEYS,
+  type ConfigKeyPath,
+  OPENER_POLICIES,
+  PERMISSIONS_FEATURES,
+  REFERRER_POLICIES,
+  RESOURCE_POLICIES,
+} from "../../src/config/keys";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
 
@@ -42,6 +58,10 @@ const BLOCK_VARIABLES: Record<string, string> = {
   server: "server",
   ssr: "ssr",
   studio: "studio",
+  security: "security",
+  csp: "security.csp",
+  headers: "security.headers",
+  hsts: "security.headers.hsts",
 };
 
 // Every config key the CLI reads: a top-level read through `fastConfig` or a reader's
@@ -70,7 +90,7 @@ type Equal<A, B> =
 type TopLevel = Exclude<ConfigKeyPath, `${string}.${string}`>;
 type FieldsOf<P extends string> = ConfigKeyPath extends infer K
   ? K extends `${P}.${infer F}`
-    ? F
+    ? Exclude<F, `${string}.${string}`>
     : never
   : never;
 
@@ -125,7 +145,21 @@ describe("FastConfig: one documented member per listed key", () => {
     const studio: Equal<keyof FastStudioConfig, FieldsOf<"studio">> = true;
     const memory: Equal<keyof FastPublicMemoryConfig, FieldsOf<"publicMaxMemoryBytes">> = true;
     const icons: Equal<keyof FastIconsConfig, FieldsOf<"icons">> = true;
+    const security: Equal<keyof FastSecurityConfig, FieldsOf<"security">> = true;
+    const csp: Equal<keyof FastCspConfig, FieldsOf<"security.csp">> = true;
+    const headers: Equal<keyof FastSecurityHeadersConfig, FieldsOf<"security.headers">> = true;
+    const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
     expect([top, server, cache, dev, ssr, routes, studio, memory, icons]).not.toContain(false);
+    expect([security, csp, headers, hsts]).not.toContain(false);
+  });
+
+  it("the literal unions are the values the validator accepts", () => {
+    const referrer: Equal<ReferrerPolicyValue, (typeof REFERRER_POLICIES)[number]> = true;
+    const opener: Equal<CrossOriginOpenerPolicyValue, (typeof OPENER_POLICIES)[number]> = true;
+    const resource: Equal<CrossOriginResourcePolicyValue, (typeof RESOURCE_POLICIES)[number]> =
+      true;
+    const features: Equal<PermissionsFeature, (typeof PERMISSIONS_FEATURES)[number]> = true;
+    expect([referrer, opener, resource, features]).not.toContain(false);
   });
 
   it("documents each member with its default from the list", () => {

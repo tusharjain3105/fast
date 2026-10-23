@@ -45,6 +45,34 @@ Every key Fast reads:
 | `icons.sets` | string[] | every installed @iconify-json set | The Iconify sets `.fast/icons.d.ts` types. Needed to type sets from the full `@iconify/json`. |
 | `icons.scale` | number | 1 | Multiplies an icon's default size of `1em`. |
 | `icons.defaultClass` | string | none | A class every icon carries, before the class it is given. |
+| `security` | object | each field's default | Security headers and the Content-Security-Policy. |
+| `security.csp` | object or false | Fast's strict policy | The Content-Security-Policy on HTML responses. `false` turns it off. |
+| `security.csp.defaultSrc` | string[] | [] | Sources added to `default-src`: the fallback for directives not set on their own. |
+| `security.csp.scriptSrc` | string[] | [] | Sources added to `script-src`: scripts; host sources matter only to browsers without 'strict-dynamic'. |
+| `security.csp.styleSrc` | string[] | [] | Sources added to `style-src`: stylesheets and style blocks. |
+| `security.csp.imgSrc` | string[] | [] | Sources added to `img-src`: images. |
+| `security.csp.fontSrc` | string[] | [] | Sources added to `font-src`: fonts. |
+| `security.csp.connectSrc` | string[] | [] | Sources added to `connect-src`: fetch, WebSocket and EventSource. |
+| `security.csp.mediaSrc` | string[] | [] | Sources added to `media-src`: audio and video. |
+| `security.csp.frameSrc` | string[] | [] | Sources added to `frame-src`: what the page embeds. |
+| `security.csp.workerSrc` | string[] | [] | Sources added to `worker-src`: workers. |
+| `security.csp.manifestSrc` | string[] | [] | Sources added to `manifest-src`: the web app manifest. |
+| `security.csp.formAction` | string[] | [] | Sources added to `form-action`: where forms submit. |
+| `security.csp.frameAncestors` | string[] | [] | Sources added to `frame-ancestors`: who may frame the page, in place of 'none'. |
+| `security.csp.baseUri` | string[] | [] | Sources added to `base-uri`: `<base href>`. |
+| `security.csp.reportOnly` | boolean | false | Send the policy as `Content-Security-Policy-Report-Only`: report, block nothing. |
+| `security.csp.styleAttributes` | boolean | true | Allow `style` attributes. `false` makes them need the policy too. |
+| `security.csp.reportTo` | string | none | Where browsers send violation reports: a path or an https URL. |
+| `security.headers` | object or false | each field's default | The security headers other than the CSP, on every response. `false` turns them off. |
+| `security.headers.hsts` | object or false | max-age=31536000; includeSubDomains | `Strict-Transport-Security`, in `fast start` only. |
+| `security.headers.hsts.maxAge` | number | 31536000 | Seconds browsers keep to https for the site. |
+| `security.headers.hsts.includeSubDomains` | boolean | true | Covers every subdomain too. |
+| `security.headers.hsts.preload` | boolean | false | Adds `preload`, for the browsers' preload lists. |
+| `security.headers.contentTypeOptions` | boolean | true | `X-Content-Type-Options: nosniff`. |
+| `security.headers.referrerPolicy` | string or false | "strict-origin-when-cross-origin" | `Referrer-Policy`. |
+| `security.headers.permissionsPolicy` | object or false | camera, microphone, geolocation and payment denied | `Permissions-Policy` by feature, merged over the default. `[]` denies a feature. |
+| `security.headers.crossOriginOpenerPolicy` | string or false | "same-origin" | `Cross-Origin-Opener-Policy`. |
+| `security.headers.crossOriginResourcePolicy` | string or false | "same-origin" | `Cross-Origin-Resource-Policy`. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 

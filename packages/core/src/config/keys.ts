@@ -15,12 +15,96 @@ export interface ConfigKeyInfo {
   /** The default as the docs and the type's doc comment state it. */
   readonly defaultText: string;
   readonly summary: string;
+  /** For a string key with a closed set of values: the values it accepts. */
+  readonly oneOf?: readonly string[];
 }
 
 export const DEFAULT_LANG = "en";
 export const DEFAULT_VIEWPORT = "width=device-width, initial-scale=1";
 
 const BLOCK_DEFAULT = "each field's default";
+
+export const REFERRER_POLICIES = [
+  "no-referrer",
+  "no-referrer-when-downgrade",
+  "origin",
+  "origin-when-cross-origin",
+  "same-origin",
+  "strict-origin",
+  "strict-origin-when-cross-origin",
+  "unsafe-url",
+] as const;
+
+export const OPENER_POLICIES = [
+  "same-origin",
+  "same-origin-allow-popups",
+  "noopener-allow-popups",
+  "unsafe-none",
+] as const;
+
+export const RESOURCE_POLICIES = ["same-origin", "same-site", "cross-origin"] as const;
+
+/** Every feature `permissionsPolicy` takes, as PermissionsFeature lists them. */
+export const PERMISSIONS_FEATURES = [
+  "accelerometer",
+  "autoplay",
+  "bluetooth",
+  "browsingTopics",
+  "camera",
+  "displayCapture",
+  "encryptedMedia",
+  "fullscreen",
+  "gamepad",
+  "geolocation",
+  "gyroscope",
+  "hid",
+  "idleDetection",
+  "localFonts",
+  "magnetometer",
+  "microphone",
+  "midi",
+  "payment",
+  "pictureInPicture",
+  "publickeyCredentialsCreate",
+  "publickeyCredentialsGet",
+  "screenWakeLock",
+  "serial",
+  "storageAccess",
+  "syncXhr",
+  "usb",
+  "webShare",
+  "xrSpatialTracking",
+] as const;
+
+/** The CSP source-list keys, each with the directive it adds to and what it governs. */
+export const CSP_SOURCE_KEYS = [
+  ["defaultSrc", "default-src", "the fallback for directives not set on their own"],
+  [
+    "scriptSrc",
+    "script-src",
+    "scripts; host sources matter only to browsers without 'strict-dynamic'",
+  ],
+  ["styleSrc", "style-src", "stylesheets and style blocks"],
+  ["imgSrc", "img-src", "images"],
+  ["fontSrc", "font-src", "fonts"],
+  ["connectSrc", "connect-src", "fetch, WebSocket and EventSource"],
+  ["mediaSrc", "media-src", "audio and video"],
+  ["frameSrc", "frame-src", "what the page embeds"],
+  ["workerSrc", "worker-src", "workers"],
+  ["manifestSrc", "manifest-src", "the web app manifest"],
+  ["formAction", "form-action", "where forms submit"],
+  ["frameAncestors", "frame-ancestors", "who may frame the page, in place of 'none'"],
+  ["baseUri", "base-uri", "`<base href>`"],
+] as const;
+
+const CSP_SOURCE_ENTRIES = CSP_SOURCE_KEYS.map(([key, directive, governs]) => ({
+  path: `security.csp.${key}` as const,
+  type: "string[]",
+  accepts: ["array"] as const,
+  defaultValue: [],
+  defaultText: "[]",
+  summary: `Sources added to \`${directive}\`: ${governs}.`,
+}));
 
 export const CONFIG_KEYS = [
   {
@@ -246,6 +330,125 @@ export const CONFIG_KEYS = [
     accepts: ["string"],
     defaultText: "none",
     summary: "A class every icon carries, before the class it is given.",
+  },
+  {
+    path: "security",
+    type: "object",
+    accepts: ["object"],
+    defaultText: BLOCK_DEFAULT,
+    summary: "Security headers and the Content-Security-Policy.",
+  },
+  {
+    path: "security.csp",
+    type: "object or false",
+    accepts: ["object", "false"],
+    defaultText: "Fast's strict policy",
+    summary: "The Content-Security-Policy on HTML responses. `false` turns it off.",
+  },
+  ...CSP_SOURCE_ENTRIES,
+  {
+    path: "security.csp.reportOnly",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: false,
+    defaultText: "false",
+    summary: "Send the policy as `Content-Security-Policy-Report-Only`: report, block nothing.",
+  },
+  {
+    path: "security.csp.styleAttributes",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "Allow `style` attributes. `false` makes them need the policy too.",
+  },
+  {
+    path: "security.csp.reportTo",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "Where browsers send violation reports: a path or an https URL.",
+  },
+  {
+    path: "security.headers",
+    type: "object or false",
+    accepts: ["object", "false"],
+    defaultText: BLOCK_DEFAULT,
+    summary: "The security headers other than the CSP, on every response. `false` turns them off.",
+  },
+  {
+    path: "security.headers.hsts",
+    type: "object or false",
+    accepts: ["object", "false"],
+    defaultText: "max-age=31536000; includeSubDomains",
+    summary: "`Strict-Transport-Security`, in `fast start` only.",
+  },
+  {
+    path: "security.headers.hsts.maxAge",
+    type: "number",
+    accepts: ["number"],
+    defaultValue: 31536000,
+    defaultText: "31536000",
+    summary: "Seconds browsers keep to https for the site.",
+  },
+  {
+    path: "security.headers.hsts.includeSubDomains",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "Covers every subdomain too.",
+  },
+  {
+    path: "security.headers.hsts.preload",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: false,
+    defaultText: "false",
+    summary: "Adds `preload`, for the browsers' preload lists.",
+  },
+  {
+    path: "security.headers.contentTypeOptions",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "`X-Content-Type-Options: nosniff`.",
+  },
+  {
+    path: "security.headers.referrerPolicy",
+    type: "string or false",
+    accepts: ["string", "false"],
+    oneOf: REFERRER_POLICIES,
+    defaultValue: "strict-origin-when-cross-origin",
+    defaultText: '"strict-origin-when-cross-origin"',
+    summary: "`Referrer-Policy`.",
+  },
+  {
+    path: "security.headers.permissionsPolicy",
+    type: "object or false",
+    accepts: ["object", "false"],
+    defaultValue: { camera: [], microphone: [], geolocation: [], payment: [] },
+    defaultText: "camera, microphone, geolocation and payment denied",
+    summary: "`Permissions-Policy` by feature, merged over the default. `[]` denies a feature.",
+  },
+  {
+    path: "security.headers.crossOriginOpenerPolicy",
+    type: "string or false",
+    accepts: ["string", "false"],
+    oneOf: OPENER_POLICIES,
+    defaultValue: "same-origin",
+    defaultText: '"same-origin"',
+    summary: "`Cross-Origin-Opener-Policy`.",
+  },
+  {
+    path: "security.headers.crossOriginResourcePolicy",
+    type: "string or false",
+    accepts: ["string", "false"],
+    oneOf: RESOURCE_POLICIES,
+    defaultValue: "same-origin",
+    defaultText: '"same-origin"',
+    summary: "`Cross-Origin-Resource-Policy`.",
   },
 ] as const satisfies readonly ConfigKeyInfo[];
 

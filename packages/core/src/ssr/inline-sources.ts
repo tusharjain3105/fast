@@ -11,6 +11,7 @@
 // app inserts raw, is not, and the policy blocks it.
 // ---------------------------------------------------------------------------
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 
 /** The source expressions a response's inline content needs, per directive. */
@@ -92,6 +93,22 @@ function loaderFor(attributes: string): string {
 }
 
 /**
+ * An inline module on a hashed page (the dev boot script). Its hash lets it run,
+ * but its static imports inherit "parser-inserted" and 'strict-dynamic' refuses
+ * them. Inserted by a hashed loader it is not parser-inserted, so its imports are
+ * trusted; the policy lists its own hash too, for its inline text.
+ */
+function moduleLoaderFor(attributes: string, body: string): string {
+  const list = JSON.stringify(attributesOf(attributes)).replace(/</g, "\\u003c");
+  const text = JSON.stringify(body).replace(/</g, "\\u003c");
+  return (
+    `(function(){var c=document.currentScript,s=document.createElement("script");` +
+    `${list}.forEach(function(a){s.setAttribute(a[0],a[1])});` +
+    `s.textContent=${text};c.parentNode.insertBefore(s,c.nextSibling)})()`
+  );
+}
+
+/**
  * Seals a finished document: every marked block gets the nonce or is hashed, and
  * the sources say what the policy must allow. Hashes come from the bytes being
  * served, so a block whose content varies by request (dev styles) stays covered.
@@ -129,6 +146,12 @@ export function _sealInline(
         addOnce(list, sha256Source(loader));
         return `<script>${loader}</script>`;
       }
+      if (Object.is(tag, "script") && /\stype="module"/.test(attributes)) {
+        const loader = moduleLoaderFor(attributes, body as string);
+        addOnce(list, sha256Source(body as string));
+        addOnce(list, sha256Source(loader));
+        return `<script>${loader}</script>`;
+      }
       addOnce(list, sha256Source(body as string));
       return `<${tag}${attributes}>${body}</${tag}>`;
     },
@@ -136,17 +159,33 @@ export function _sealInline(
   return { html: sealed, sources };
 }
 
-// Every script and style opening tag but a JSON data block, which CSP does not govern.
-const UNMARKED_OPENING = /<(script|style)\b((?:(?!type="application\/json")[^>])*)>/g;
+// A comment, or a whole script or style element: its body is raw text up to the first
+// closing tag, so "<script" inside it is text, never a tag of its own.
+const RAW_BLOCK = /<!--[\s\S]*?-->|<(script|style)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
 
 /**
  * Seals a pre-rendered page from a build that wrote no hashes for it: every
- * script and style in it is taken as Fast's, since the build wrote the whole file.
+ * script and style element in it is taken as Fast's, since the build wrote the
+ * whole file, except a JSON data block, which CSP does not govern.
  */
 export function _sealUnmarked(html: string): { html: string; sources: InlineSources } {
   return _sealInline(
-    html.replace(UNMARKED_OPENING, (_match, tag: string, attributes: string) =>
-      attributes.includes(" nonce=") ? _match : `<${tag}${attributes}${_INLINE_MARK}>`,
+    html.replace(
+      RAW_BLOCK,
+      (
+        match,
+        tag: string | undefined,
+        attributes: string | undefined,
+        body: string | undefined,
+      ) => {
+        if (tag === undefined || attributes === undefined) return match;
+        if (attributes.includes(" nonce=") || attributes.includes('type="application/json"')) {
+          return match;
+        }
+        // Lower-cased: sealing matches the marks Fast writes, which are lower case.
+        const name = tag.toLowerCase();
+        return `<${name}${attributes}${_INLINE_MARK}>${body ?? ""}</${name}>`;
+      },
     ),
     "hash",
   );
@@ -154,10 +193,31 @@ export function _sealUnmarked(html: string): { html: string; sources: InlineSour
 
 const attached = new WeakMap<Response, InlineSources>();
 
+// What the responses made while answering one request needed. A middleware that
+// copies the response (new Response(res.body, res)) loses the WeakMap entry; the
+// server reads these instead.
+const collecting = new AsyncLocalStorage<InlineSources[]>();
+
 /** Records the sources a response's inline content needs, for the policy that covers it. */
 export function _attachInlineSources(response: Response, sources: InlineSources): Response {
   attached.set(response, sources);
+  collecting.getStore()?.push(sources);
   return response;
+}
+
+/** Runs `fn` with every source list attached while it runs, async work included, put in `into`. */
+export function _collectInlineSources<T>(into: InlineSources[], fn: () => T): T {
+  return collecting.run(into, fn);
+}
+
+/** One list from several, each source once; undefined for none. */
+export function _mergeInlineSources(lists: readonly InlineSources[]): InlineSources | undefined {
+  if (lists.length === 0) return undefined;
+  if (lists.length === 1) return lists[0];
+  return {
+    scriptSrc: [...new Set(lists.flatMap((list) => list.scriptSrc))],
+    styleSrc: [...new Set(lists.flatMap((list) => list.styleSrc))],
+  };
 }
 
 /** The sources attached to a response; undefined for one Fast did not seal. */

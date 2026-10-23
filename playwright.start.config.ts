@@ -21,6 +21,7 @@ export default defineConfig({
     "icons.spec.ts",
     "page-returns.spec.ts",
     "active-links.spec.ts",
+    "csp.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,
