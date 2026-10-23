@@ -19,9 +19,9 @@
   },
   {
     "category": "functional",
-    "description": "Root security middleware with the default header set and the security config",
+    "description": "Root security middleware with the default header set and the fully typed security config: every key in FastConfig and CONFIG_KEYS, reportOnly, styleAttributes, refused at load when wrong, shown by fast config",
     "steps": [
-      "Step 1: Write CLI tests for each header in dev and start, HSTS only in production, additive scriptSrc, and each off switch",
+      "Step 1: Write CLI and type tests for each header in dev and start, HSTS only in production, additive scriptSrc, reportOnly, styleAttributes, each off switch, a type error for unsafe-inline in scriptSrc, and a load-time refusal naming the key path",
       "Step 2: Implement the middleware and add security to FastConfig"
     ],
     "passes": false

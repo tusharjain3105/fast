@@ -25,16 +25,33 @@ roadmap's "The hard part" section is the design of record for nonces and hashes.
 | Nonce or hash | `'nonce-<per-request>'` for `ssr` and `client` pages; `'sha256-<digest>'` for `static`, `isr` and `ppr`, whose HTML is generated once (roadmap, "The hard part") | Nonces everywhere (a constant nonce in static HTML protects nothing) |
 | COEP | Not defaulted on; it breaks third-party embeds and nothing in Fast needs it (roadmap) | On |
 | Scaffold | create-fast writes a commented `security` example in `fast.config.ts` showing how to add one script origin (PM, 2026-10-18; answers the roadmap's open question 2) | Nothing in the scaffold |
+| Style attributes | `<style>` blocks need the nonce or hash; style attributes are allowed (`style-src-attr 'unsafe-inline'`), since an attribute cannot run script or select other elements and server-rendered `style={{...}}` must keep working. `csp.styleAttributes: false` makes them strict too (user, 2026-10-23: 1a) | Fully strict (breaks `style={{...}}` in every app); compile static styles to classes |
+| Report-only | `csp.reportOnly: true` sends the same policy as `Content-Security-Policy-Report-Only`: violations are reported, nothing is blocked, so an existing app can see what would break first (user, 2026-10-23: 2a) | On or `false` only |
+| Violations in dev | Reported in the terminal and the error overlay, never fatal (roadmap open question 3) | Halt the render |
+| Typed config | Every header, directive, relaxation and off switch is set in `fast.config.ts` under `security`, typed on `FastConfig` with a doc comment and default each, listed in `CONFIG_KEYS` (`packages/core/src/config/keys.ts`) so the validator, `fast config` and the docs table cover them. Literal unions where the value set is closed (`referrerPolicy`, COOP, CORP, Permissions-Policy features); source lists typed so `'unsafe-inline'` and `'unsafe-eval'` cannot be added to `scriptSrc` (each is its own named setting). A bad value is refused at load with the key path (user, 2026-10-23) | Untyped header map |
 | Off switch | `security: { csp: false }` and `security: { headers: false }` turn each off, and each header can be set to `false` by name | None |
 
 ## The shape
 
 ```ts
-// fast.config.ts
+// fast.config.ts: every field optional, each with a typed default
 export default defineConfig({
   security: {
-    // Allow one more script origin. Everything else in the default policy stays.
-    // scriptSrc: ["https://cdn.example.com"],
+    csp: {
+      scriptSrc: ["https://cdn.example.com"], // adds to the default; 'unsafe-inline' is a type error
+      connectSrc: ["wss://realtime.example.com"],
+      reportOnly: false,       // true: report violations, block nothing
+      styleAttributes: true,   // false: style="..." attributes need the policy too
+      reportTo: "/csp-report", // optional endpoint
+    },                         // csp: false turns the CSP off
+    headers: {
+      hsts: { maxAge: 63072000, includeSubDomains: true, preload: false }, // production only
+      referrerPolicy: "strict-origin-when-cross-origin",                   // literal union
+      permissionsPolicy: { camera: [], microphone: [], geolocation: [], payment: [] },
+      crossOriginOpenerPolicy: "same-origin",
+      crossOriginResourcePolicy: "same-origin",
+      contentTypeOptions: true, // each header also accepts false
+    },                          // headers: false turns the non-CSP headers off
   },
 });
 ```
@@ -58,9 +75,11 @@ hash, by render mode as in Decisions.
 **FR3 Header middleware.** The root middleware sets the header set on every HTML response,
 and the non-CSP headers on every response. HSTS only in production.
 
-**FR4 `security` config.** On `FastConfig`: additive source lists per directive, the
-named off switches, and per-header `false`. Adding one origin changes that directive
-only, checked by diffing the full policy.
+**FR4 `security` config.** On `FastConfig`, fully typed (Decisions, "Typed config"): additive
+source lists per directive, the named off switches, per-header `false`, `csp.reportOnly`,
+`csp.styleAttributes`. Adding one origin changes that directive only, checked by diffing the
+full policy. Every key is in `CONFIG_KEYS`; a wrong value fails type checking and is refused at
+load; `fast config` prints the resolved headers.
 
 **FR5 Visible violations in dev.** A CSP violation in development appears in the terminal
 and the error overlay, naming the directive and the blocked source.
@@ -82,3 +101,11 @@ and the error overlay, naming the directive and the blocked source.
 
 - Subresource Integrity for third-party scripts (a follow-up, per the roadmap).
 - Rate limiting (PRD-72), CSRF and cookies (PRD-78), the production preflight (PRD-60).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-23 | Server-rendered `style={{...}}` becomes a `style` attribute a strict `style-src` blocks (10 route files in `apps/website`) | Allow style attributes by default, `csp.styleAttributes: false` to tighten (user: 1a) | Decisions |
+| 2026-10-23 | Existing apps need a way to see what would break | `csp.reportOnly` (user: 2a) | Decisions, FR4, task 3 |
+| 2026-10-23 | "Make sure all should be manageable with fast.config.ts with typesafety" | Every setting typed on `FastConfig`, listed in `CONFIG_KEYS`, refused at load when wrong | Decisions "Typed config", FR4, The shape |
