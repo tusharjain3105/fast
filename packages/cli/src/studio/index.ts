@@ -5,6 +5,11 @@
 // real in-process state. Nothing here is reachable in a production build.
 
 import type { TraceBuffer } from "../../../core/src/server/trace";
+import {
+  _attachInlineSources,
+  _INLINE_MARK,
+  _sealInline,
+} from "../../../core/src/ssr/inline-sources";
 import type { RenderModeEdit } from "./apply";
 import type { RequestDetails } from "./details";
 import {
@@ -135,9 +140,15 @@ export function createStudioHandler(
 
     // Shell: GET on the mount root (with or without a trailing slash).
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
-      return new Response(renderShell(mountPath, ctx.appName ?? "app", ctx.routesDir ?? "routes"), {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
-      });
+      // Studio's document is made per request, so its inline blocks take a nonce (PRD-77).
+      const shell = _sealInline(
+        renderShell(mountPath, ctx.appName ?? "app", ctx.routesDir ?? "routes"),
+        "nonce",
+      );
+      return _attachInlineSources(
+        new Response(shell.html, { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+        shell.sources,
+      );
     }
 
     // Route Explorer data (PRD-28 task 2).
@@ -395,12 +406,12 @@ function renderShell(mountPath: string, appName: string, routesDir: string): str
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Fast Studio</title>
-  <script>${THEME_BOOTSTRAP}</script>
+  <script${_INLINE_MARK}>${THEME_BOOTSTRAP}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
-  <style>${STUDIO_CSS}</style>
-  <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
+  <style${_INLINE_MARK}>${STUDIO_CSS}</style>
+  <script type="importmap"${_INLINE_MARK}>${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
 <body>
   <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}" data-routes-dir="${escapeAttr(routesDir)}"></div>

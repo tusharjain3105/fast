@@ -6,6 +6,7 @@
 import { existsSync, readdirSync, realpathSync, watch, type FSWatcher } from "node:fs";
 import { join, sep } from "node:path";
 
+import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
 import { shouldIgnore } from "./hmr";
 
 /** A Fast package's code directory, watched for changes. */
@@ -104,5 +105,5 @@ export function watchFastUpdates(
 /** A script for every page served after the change, so the browser says it too. */
 export function fastUpdateNoticeScript(notice: string | null): string {
   if (notice === null) return "";
-  return `<script>console.warn(${JSON.stringify(`[fast] ${notice}`).replace(/</g, "\\u003c")})</script>`;
+  return `<script${_INLINE_MARK}>console.warn(${JSON.stringify(`[fast] ${notice}`).replace(/</g, "\\u003c")})</script>`;
 }

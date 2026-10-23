@@ -10,7 +10,7 @@
 // matching the dev/prod server's existing expectations — NOT a top-level dist/.
 // ---------------------------------------------------------------------------
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
@@ -19,6 +19,7 @@ import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
 import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
+import { _INLINE_SLOT, _sealInline, type InlineSources } from "../../core/src/ssr/inline-sources";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
@@ -193,6 +194,20 @@ export interface PrerenderOptions {
   document?: DocumentConfig;
 }
 
+/**
+ * Beside the pre-rendered pages: each page's CSP hashes, keyed by its file
+ * relative to the static directory. The page's bytes are fixed at build, so the
+ * hashes are taken from them there (PRD-77).
+ */
+export const INLINE_SOURCES_FILE = "inline-sources.json";
+
+/** The hashes `fast build` wrote beside the pre-rendered pages; empty when there are none. */
+export function readInlineSourcesFile(staticDir: string): Record<string, InlineSources> {
+  const file = path.join(staticDir, INLINE_SOURCES_FILE);
+  if (!existsSync(file)) return {};
+  return JSON.parse(readFileSync(file, "utf8")) as Record<string, InlineSources>;
+}
+
 export interface StaticBuildResult {
   path: string;
   file: string;
@@ -253,6 +268,7 @@ export async function prerenderStaticRoutes(
   options: PrerenderOptions,
 ): Promise<StaticBuildResult[]> {
   const results: StaticBuildResult[] = [];
+  const inlineSources: Record<string, InlineSources> = {};
 
   function skip(urlPath: string, reason: string): void {
     console.warn(`  ⚠ Not pre-rendered: ${urlPath} (${reason}); the server answers it live`);
@@ -311,7 +327,7 @@ export async function prerenderStaticRoutes(
               params,
               data: loaded.data,
             }),
-          { state },
+          { state, _nonce: _INLINE_SLOT },
         ),
       );
       const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
@@ -322,16 +338,27 @@ export async function prerenderStaticRoutes(
         data: loaded.data,
         config: options.titleConfig,
       });
-      const html = injectStylesheets(
-        wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
-        entry,
+      // Served to everyone as written, so hashed: a nonce here would be a constant.
+      const { html, sources } = _sealInline(
+        injectStylesheets(
+          wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+          entry,
+        ),
+        "hash",
       );
 
       const file = pathToFile(urlPath, options.outputDir);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, html);
+      inlineSources[path.relative(options.outputDir, file).split(path.sep).join("/")] = sources;
       results.push({ path: urlPath, file });
     }
+  }
+  if (results.length > 0) {
+    writeFileSync(
+      path.join(options.outputDir, INLINE_SOURCES_FILE),
+      JSON.stringify(inlineSources, null, 2),
+    );
   }
 
   return results;

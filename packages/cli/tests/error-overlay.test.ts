@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "../src/error-overlay";
 
 describe("renderErrorPage", () => {
@@ -32,7 +33,7 @@ describe("renderErrorPage", () => {
 
 describe("ERROR_OVERLAY_SCRIPT", () => {
   it("installs global error + rejection handlers and a dismissable overlay", () => {
-    expect(ERROR_OVERLAY_SCRIPT).toContain("<script>");
+    expect(ERROR_OVERLAY_SCRIPT).toContain(`<script${_INLINE_MARK}>`);
     expect(ERROR_OVERLAY_SCRIPT).toContain('addEventListener("error"');
     expect(ERROR_OVERLAY_SCRIPT).toContain('addEventListener("unhandledrejection"');
     expect(ERROR_OVERLAY_SCRIPT).toContain("fast-error-overlay");

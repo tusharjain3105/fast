@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { fastUpdateNoticeEnabled } from "../src/dev-config";
 import { fastPackageRoots, fastUpdateNotice, watchFastUpdates } from "../src/fast-update-notice";
+import { inlineBlocks } from "./helpers/inline-blocks";
 
 // PRD-122: fast dev loads Fast's own server code once, so it says when that code
 // changed underneath it instead of quietly running the old copy.
@@ -234,6 +235,11 @@ describe("fast dev - a Fast package changes under a running server", () => {
     const html = await (await fetch(`${dev.origin}/`)).text();
     expect(html).toContain("console.warn");
     expect(html).toContain("Fast was updated (@fast/session/src/index.ts)");
+    // PRD-77: the notice carries the page's nonce, as every other inline block does.
+    const notice = inlineBlocks(html).find((block) => block.content.includes("Fast was updated"));
+    const nonces = new Set(inlineBlocks(html).map((block) => block.nonce));
+    expect(notice?.nonce).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    expect(nonces.size).toBe(1);
   });
 });
 

@@ -193,6 +193,12 @@ const APP: Record<string, string> = {
     `}\n`,
 };
 
+// ssr pages and the PPR holes patch carry a nonce of their own per response
+// (PRD-77 task 2); everything else must be the same bytes.
+function withoutNonces(html: string): string {
+  return html.replace(/ nonce="[^"]*"/g, "");
+}
+
 function filesUnder(dir: string): Record<string, string> {
   const files: Record<string, string> = {};
   function walk(at: string): void {
@@ -280,7 +286,8 @@ describe("fast build and fast start: byte-stable pages", () => {
 
   it("isr, ppr and ssr pages: the same bytes on every fresh render, alone or at once", async () => {
     async function fetchAll(origin: string): Promise<Record<string, string[]>> {
-      const get = async (path: string): Promise<string> => (await fetch(origin + path)).text();
+      const get = async (path: string): Promise<string> =>
+        withoutNonces(await (await fetch(origin + path)).text());
       // Fills and renders that overlap, as they do under load.
       const [fresh, partial, ...live] = await Promise.all([
         get("/fresh"),
@@ -295,7 +302,7 @@ describe("fast build and fast start: byte-stable pages", () => {
     let alone: string;
     try {
       first = await fetchAll(one.origin);
-      alone = await (await fetch(`${one.origin}/live?who=ada`)).text();
+      alone = withoutNonces(await (await fetch(`${one.origin}/live?who=ada`)).text());
     } finally {
       await one.stop();
     }
@@ -317,8 +324,8 @@ describe("fast build and fast start: byte-stable pages", () => {
     const dev = await start("dev");
     try {
       for (const path of ["/still", "/fresh", "/partial", "/live?who=ada"]) {
-        const first = await (await fetch(dev.origin + path)).text();
-        const second = await (await fetch(dev.origin + path)).text();
+        const first = withoutNonces(await (await fetch(dev.origin + path)).text());
+        const second = withoutNonces(await (await fetch(dev.origin + path)).text());
         expect(first).toContain("<script>");
         expect(second).toBe(first);
       }

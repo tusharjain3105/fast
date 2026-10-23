@@ -6,6 +6,8 @@
 //     uncaught client errors / unhandled rejections
 // ---------------------------------------------------------------------------
 
+import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -54,7 +56,7 @@ export function renderErrorPage(error: unknown): string {
  * Client script injected into the dev HTML shell. Installs global handlers that
  * render a dismissable full-screen overlay on uncaught errors / rejections.
  */
-export const ERROR_OVERLAY_SCRIPT = `<script>
+export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
 (function(){
   function show(title, message, stack){
     var existing = document.getElementById("fast-error-overlay");

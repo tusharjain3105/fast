@@ -10,6 +10,8 @@
 // mounted instances in place, carrying their live values across. Anything the
 // swap cannot vouch for still reloads, which is where every change started.
 
+import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
+
 /**
  * Files an editor writes beside the one you saved.
  *
@@ -154,7 +156,7 @@ function escapeAttribute(value: string): string {
  */
 export function styleTag(href: string, css: string): string {
   const path = escapeAttribute(href);
-  return `<style id="/${path}" data-ssr-style data-href="${path}">${css}</style>`;
+  return `<style id="/${path}" data-ssr-style data-href="${path}"${_INLINE_MARK}>${css}</style>`;
 }
 
 /**
@@ -174,7 +176,7 @@ export function styleTag(href: string, css: string): string {
  * repeatedly, which reads as flickering rather than as one refresh.
  */
 export function clientScript(hmrPath: string): string {
-  return `<script>
+  return `<script${_INLINE_MARK}>
 (function(){
   var RETRY_MIN = 250, RETRY_MAX = 5000;
   var retry = RETRY_MIN, sawDisconnect = false;

@@ -1,0 +1,369 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+import { Dynamic } from "../../core/src/dom/dynamic";
+import { h } from "../../core/src/dom/h";
+import { _INLINE_MARK, _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
+import { _clearISRCache } from "../../core/src/ssr/isr";
+import { prerenderStaticRoutes, readInlineSourcesFile } from "../src/build";
+import { ERROR_OVERLAY_SCRIPT } from "../src/error-overlay";
+import { fastUpdateNoticeScript } from "../src/fast-update-notice";
+import { clientScript, styleTag } from "../src/hmr";
+import { type CachedPage, renderForMode } from "../src/render-modes";
+import { inlineBlocks, type Sources, uncovered } from "./helpers/inline-blocks";
+
+// PRD-77 FR2: every inline script and style Fast emits carries the response's
+// nonce (ssr, client) or matches one of its hashes (static, isr, ppr), in fast
+// dev and fast start, dev tooling included. The tests parse the served HTML and
+// recompute sha256 over each inline block's bytes.
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const CLI = join(REPO, "packages", "cli", "src", "index.ts");
+const SOURCES_MODULE = join(REPO, "packages", "core", "src", "ssr", "inline-sources.ts");
+const SOURCES_HEADER = "x-test-inline-sources";
+
+function freshCaches(): { pages: Map<string, CachedPage>; shells: Map<string, CachedPage> } {
+  return { pages: new Map(), shells: new Map() };
+}
+
+// ---------------------------------------------------------------------------
+// Task 2: the blocks Fast emits are marked
+// ---------------------------------------------------------------------------
+describe("inline blocks: each carries Fast's mark", () => {
+  it("dev tooling: HMR client, style tags, error overlay and the update notice", () => {
+    expect(clientScript("/__fast_hmr").startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
+    expect(styleTag("routes/a.css", "a{}")).toContain(`${_INLINE_MARK}>a{}</style>`);
+    expect(ERROR_OVERLAY_SCRIPT.startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
+    expect(fastUpdateNoticeScript("updated").startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
+  });
+
+  it("renderForMode(): the state script is marked, and the PPR patch is marked per request", async () => {
+    for (const mode of ["static", "isr", "ppr", "ssr"] as const) {
+      _clearISRCache();
+      const { content } = await renderForMode(
+        () => h("main", null, h(Dynamic, { fallback: "wait" }, h("b", null, "hi"))) as Node,
+        mode,
+        { caches: freshCaches(), cacheKey: "/m", markInline: true },
+      );
+      expect(content).toContain(`<script id="fast-state" type="application/json"${_INLINE_MARK}>`);
+      if (Object.is(mode, "ppr")) expect(content).toContain(`<script${_PER_REQUEST_MARK}>`);
+    }
+    _clearISRCache();
+  });
+
+  it("the PPR patch escapes < in its JSON, so a hole cannot close the script", async () => {
+    const { content } = await renderForMode(
+      () =>
+        h(
+          "main",
+          null,
+          h(Dynamic, { fallback: "wait" }, h("b", null, "</script><i>x</i>")),
+        ) as Node,
+      "ppr",
+      { caches: freshCaches(), cacheKey: "/e", markInline: true },
+    );
+    const patch = content.slice(content.indexOf(`<script${_PER_REQUEST_MARK}>`));
+    const holes = /var h=(\{.*?\});/.exec(patch)?.[1] ?? "";
+    expect(holes).toContain("\\u003cb>");
+    expect(holes).not.toContain("<");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: prerendered static pages
+// ---------------------------------------------------------------------------
+describe("prerenderStaticRoutes(): hashes beside the page", () => {
+  it("writes the page without a nonce and its hashes to the sources file", async () => {
+    const out = mkdtempSync(join(tmpdir(), "fast-inline-static-"));
+    try {
+      const [result] = await prerenderStaticRoutes(
+        [
+          {
+            path: "/about",
+            render: "static",
+            page: () => h("p", null, "about") as Node,
+            loader: async () => ({ a: "</script>" }),
+          },
+        ],
+        { outputDir: out, manifest: {}, bootScript: `<script type="module" src="/e.js"></script>` },
+      );
+      const html = readFileSync(result?.file ?? "", "utf8");
+      expect(html).not.toContain("nonce=");
+      const sources = readInlineSourcesFile(out)["about/index.html"];
+      expect(sources?.scriptSrc).toHaveLength(1);
+      expect(uncovered(html, sources ?? { scriptSrc: [], styleSrc: [] })).toEqual([]);
+      expect(inlineBlocks(html)).toHaveLength(1);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: served documents, fast dev and fast start
+// ---------------------------------------------------------------------------
+
+// A root middleware hands the test what Fast attached to each response, as the
+// security middleware of task 3 will read it.
+const MIDDLEWARE =
+  `import { _inlineSourcesOf } from ${JSON.stringify(SOURCES_MODULE)};\n` +
+  `export default async function expose(_ctx, next) {\n` +
+  `  const res = await next();\n` +
+  `  const sources = _inlineSourcesOf(res);\n` +
+  `  if (sources === undefined) return res;\n` +
+  `  const out = new Response(res.body, res);\n` +
+  `  out.headers.set(${JSON.stringify(SOURCES_HEADER)}, JSON.stringify(sources));\n` +
+  `  return out;\n` +
+  `}\n`;
+
+const PAGES: Record<string, string> = {
+  "routes/global.css": `main { color: rebeccapurple; }\n`,
+  "routes/_layout.tsx":
+    `import "./global.css";\n` +
+    `export default function Layout({ children }) { return <div class="shell">{children}</div>; }\n`,
+  "routes/live.tsx":
+    `import { state } from "@fast/core";\n` +
+    `export async function loader({ url }) { return { who: url.searchParams.get("who") ?? "ada" }; }\n` +
+    `export default function Live({ data }) {\n` +
+    `  const n = state(data.who);\n` +
+    `  return <main><p>{n.value}</p><button onClick={() => {}}>x</button></main>;\n` +
+    `}\n`,
+  "routes/plain.tsx": `export default function Plain() { return <main><p>plain</p></main>; }\n`,
+  "routes/spa.tsx":
+    `export const renderMode = "client";\n` +
+    `export default function Spa() { return <main><p>spa</p></main>; }\n`,
+  "routes/still.tsx":
+    `import { state } from "@fast/core";\n` +
+    `export const renderMode = "static";\n` +
+    `export async function loader() { return { a: "</script>" }; }\n` +
+    `export default function Still({ data }) {\n` +
+    `  const n = state(1);\n` +
+    `  return <main><p>{n.value}</p><p>{data.a}</p></main>;\n` +
+    `}\n`,
+  "routes/fresh.tsx":
+    `import { state } from "@fast/core";\n` +
+    `export const renderMode = "isr";\n` +
+    `export const revalidate = 60;\n` +
+    `export async function loader() { return { a: 1 }; }\n` +
+    `export default function Fresh({ data }) {\n` +
+    `  const n = state(data.a);\n` +
+    `  return <main><p>{n.value}</p></main>;\n` +
+    `}\n`,
+  "routes/partial.tsx":
+    `import { Dynamic, state } from "@fast/core";\n` +
+    `export const renderMode = "ppr";\n` +
+    `export async function loader() { return { who: "</script>ada" }; }\n` +
+    `function Hole({ who }) { const n = state(who); return <b>{n.value}</b>; }\n` +
+    `export default function Partial({ data }) {\n` +
+    `  const n = state(1);\n` +
+    `  return <main><p>{n.value}</p><Dynamic fallback={<i>wait</i>}><Hole who={data.who} /></Dynamic></main>;\n` +
+    `}\n`,
+};
+
+function writeApp(withMiddleware: boolean): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-inline-sources-")));
+  const write = (rel: string, body: string): void => {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, body);
+  };
+  mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+  }
+  write("package.json", JSON.stringify({ name: "inline-sources", type: "module" }));
+  write(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
+  );
+  for (const [rel, body] of Object.entries(PAGES)) write(rel, body);
+  if (withMiddleware) write("routes/_middleware.ts", MIDDLEWARE);
+  return dir;
+}
+
+function build(dir: string): void {
+  const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
+  if (built.exitCode !== 0) {
+    throw new Error(`fast build failed (${built.exitCode}):\n${built.stderr.toString()}`);
+  }
+}
+
+async function serve(
+  dir: string,
+  command: "start" | "dev",
+): Promise<{ origin: string; stop: () => Promise<void> }> {
+  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let out = "";
+  const decoder = new TextDecoder();
+  const reading = (async (): Promise<void> => {
+    for await (const chunk of proc.stdout) out += decoder.decode(chunk);
+  })();
+  const stop = async (): Promise<void> => {
+    proc.kill();
+    await proc.exited;
+    await reading;
+  };
+  const deadline = Date.now() + 15_000;
+  let found: string | undefined;
+  while (found === undefined && Date.now() < deadline) {
+    found = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+    if (found === undefined) await Bun.sleep(25);
+  }
+  if (found === undefined) {
+    await stop();
+    throw new Error(`fast ${command} did not come up:\n${out}`);
+  }
+  return { origin: found, stop };
+}
+
+interface Served {
+  html: string;
+  sources: Sources;
+}
+
+async function fetchPage(origin: string, path: string): Promise<Served> {
+  const response = await fetch(origin + path);
+  expect(response.status).toBe(200);
+  const header = response.headers.get(SOURCES_HEADER);
+  expect(header).not.toBeNull();
+  return { html: await response.text(), sources: JSON.parse(header ?? "{}") as Sources };
+}
+
+function nonces(html: string): Set<string | null> {
+  return new Set(inlineBlocks(html).map((block) => block.nonce));
+}
+
+// Each mode's document is covered; ssr and client get a new nonce per request,
+// static and isr carry no nonce at all, ppr only on its holes patch.
+async function checkModes(origin: string): Promise<void> {
+  for (const path of ["/live?who=bob", "/spa"]) {
+    const first = await fetchPage(origin, path);
+    const second = await fetchPage(origin, path);
+    for (const served of [first, second]) {
+      expect(uncovered(served.html, served.sources)).toEqual([]);
+      expect(served.sources.scriptSrc).toHaveLength(1);
+      expect(nonces(served.html).size).toBe(1);
+      expect(nonces(served.html).has(null)).toBe(false);
+    }
+    expect(second.sources.scriptSrc[0]).not.toBe(first.sources.scriptSrc[0]);
+  }
+  for (const path of ["/still", "/fresh"]) {
+    for (let i = 0; i < 2; i++) {
+      const served = await fetchPage(origin, path);
+      expect(uncovered(served.html, served.sources)).toEqual([]);
+      expect(served.html).not.toContain("nonce=");
+      expect(served.sources.scriptSrc.every((s) => s.startsWith("'sha256-"))).toBe(true);
+    }
+  }
+  const first = await fetchPage(origin, "/partial");
+  const second = await fetchPage(origin, "/partial");
+  for (const served of [first, second]) {
+    expect(uncovered(served.html, served.sources)).toEqual([]);
+    const nonced = inlineBlocks(served.html).filter((block) => block.nonce !== null);
+    expect(nonced).toHaveLength(1);
+    expect(nonced[0]?.content).toContain("data-dynamic-id");
+  }
+  const nonceOf = (served: Served): string | undefined =>
+    served.sources.scriptSrc.find((s) => s.startsWith("'nonce-"));
+  expect(nonceOf(second)).not.toBe(nonceOf(first));
+}
+
+describe("fast dev and fast start: every inline block is covered", () => {
+  let dir = "";
+
+  beforeAll(() => {
+    dir = writeApp(true);
+  });
+
+  afterAll(() => {
+    if (dir !== "") rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fast dev: each render mode, with the HMR client, overlay, Studio launcher, devtools, importmap and styles", async () => {
+    const dev = await serve(dir, "dev");
+    try {
+      await checkModes(dev.origin);
+      for (const path of ["/live", "/still", "/partial"]) {
+        const { html } = await fetchPage(dev.origin, path);
+        for (const marker of [
+          "__fast_hmr",
+          "fast-error-overlay",
+          "__FAST_STUDIO_LAUNCHER__",
+          "__FAST_DEVTOOLS__",
+          `type="importmap"`,
+          "rebeccapurple",
+          "a.active",
+        ]) {
+          expect(html).toContain(marker);
+        }
+      }
+      // Studio's own document: one nonce on every inline block, new per request.
+      const studio = async (): Promise<string> => (await fetch(`${dev.origin}/__studio`)).text();
+      const [one, two] = [nonces(await studio()), nonces(await studio())];
+      expect(one.size).toBe(1);
+      expect(one.has(null)).toBe(false);
+      expect([...two][0]).not.toBe([...one][0]);
+    } finally {
+      await dev.stop();
+    }
+  }, 60_000);
+
+  it("fast start: each render mode, the pre-rendered page included", async () => {
+    build(dir);
+    expect(existsSync(join(dir, ".fast", "dist", "static", "still", "index.html"))).toBe(true);
+    const start = await serve(dir, "start");
+    try {
+      await checkModes(start.origin);
+    } finally {
+      await start.stop();
+    }
+  }, 60_000);
+});
+
+describe("fast start without middleware: the pre-built paths", () => {
+  let dir = "";
+
+  beforeAll(() => {
+    dir = writeApp(false);
+    build(dir);
+  });
+
+  afterAll(() => {
+    if (dir !== "") rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a pre-rendered page matches the hashes written beside it; a plain ssr page gets a nonce per request", async () => {
+    const start = await serve(dir, "start");
+    try {
+      const html = await (await fetch(`${start.origin}/still`)).text();
+      const staticDir = join(dir, ".fast", "dist", "static");
+      const sources = readInlineSourcesFile(staticDir)["still/index.html"];
+      expect(html).not.toContain("nonce=");
+      expect(uncovered(html, sources ?? { scriptSrc: [], styleSrc: [] })).toEqual([]);
+
+      const plain = async (): Promise<Set<string | null>> =>
+        nonces(await (await fetch(`${start.origin}/plain`)).text());
+      const [one, two] = [await plain(), await plain()];
+      expect(one.size).toBe(1);
+      expect(one.has(null)).toBe(false);
+      expect([...two][0]).not.toBe([...one][0]);
+    } finally {
+      await start.stop();
+    }
+  }, 60_000);
+});

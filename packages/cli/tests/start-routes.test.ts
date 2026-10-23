@@ -460,6 +460,11 @@ describe("fast start - a server-rendered page through Bun's router", () => {
     return [...res.headers].filter(([name]) => !Object.is(name, "date"));
   }
 
+  // Each response carries a nonce of its own (PRD-77); the rest must match.
+  async function textOf(res: Response): Promise<string> {
+    return (await res.text()).replace(/ nonce="[^"]*"/g, "");
+  }
+
   beforeAll(async () => {
     pages = await startApp("start-ssr-pages", {
       "routes/_layout.tsx": `export default function Layout({ children }) { return <div class="shell">{children}</div>; }\n`,
@@ -491,8 +496,8 @@ describe("fast start - a server-rendered page through Bun's router", () => {
     const [routed, fallback] = await both("/plain");
     expect(routed.status).toBe(200);
     expect(headersOf(routed)).toEqual(headersOf(fallback));
-    const html = await routed.text();
-    expect(html).toBe(await fallback.text());
+    const html = await textOf(routed);
+    expect(html).toBe(await textOf(fallback));
     expect(html).toContain(
       '<!--outlet-0-start--><div class="shell"><!--outlet-1-start--><p>plain</p>',
     );
@@ -501,16 +506,16 @@ describe("fast start - a server-rendered page through Bun's router", () => {
 
   it("a page with bindings carries the same hydration state", async () => {
     const [routed, fallback] = await both("/reactive");
-    const html = await routed.text();
-    expect(html).toBe(await fallback.text());
+    const html = await textOf(routed);
+    expect(html).toBe(await textOf(fallback));
     expect(html).toContain("&amp; more");
   });
 
   it("a page reads the request's headers and cookies through Fast.server", async () => {
     const init = { headers: { "x-who": "ada", cookie: "c=1" } };
     const [routed, fallback] = await both("/headers", init);
-    const html = await routed.text();
-    expect(html).toBe(await fallback.text());
+    const html = await textOf(routed);
+    expect(html).toBe(await textOf(fallback));
     expect(html).toContain("<p>ada 1</p>");
   });
 
@@ -518,17 +523,17 @@ describe("fast start - a server-rendered page through Bun's router", () => {
     const [routed, fallback] = await both("/broken");
     expect(routed.status).toBe(500);
     expect(headersOf(routed)).toEqual(headersOf(fallback));
-    expect(await routed.text()).toBe(await fallback.text());
+    expect(await routed.text()).toBe(await textOf(fallback));
   });
 
   it("a page with a loader answers as the fetch fallback does", async () => {
     const [routed, fallback] = await both("/loaded");
     expect(routed.status).toBe(fallback.status);
     expect(routed.headers.get("content-type")).toBe(fallback.headers.get("content-type"));
-    const html = await routed.text();
+    const html = await textOf(routed);
     expect(html).toContain("<p>loader</p>");
     // The hydration state records the path each was asked for.
-    expect(html).toBe((await fallback.text()).replace('"/loaded/"', '"/loaded"'));
+    expect(html).toBe((await textOf(fallback)).replace('"/loaded/"', '"/loaded"'));
   });
 
   it("HEAD, OPTIONS and a method Bun's router has no key for answer as the fallback does", async () => {

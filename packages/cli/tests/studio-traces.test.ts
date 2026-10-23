@@ -120,7 +120,7 @@ describe("createStudioHandler(): Studio 2 shell", () => {
     const html = await shell();
     const bootstrap = html.indexOf("fast-studio-theme");
     expect(bootstrap).toBeGreaterThan(-1);
-    expect(bootstrap).toBeLessThan(html.indexOf("<style>"));
+    expect(bootstrap).toBeLessThan(html.indexOf("<style"));
   });
 
   it("names the app, escaped", async () => {

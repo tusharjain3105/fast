@@ -25,6 +25,12 @@
 // Imported statically: an import() per render costs a resolve and a promise on
 // every request. The CLI's other core imports already use the same relative path.
 import { DYNAMIC_PATCHED_EVENT, DYNAMIC_READY_ATTRIBUTE } from "../../core/src/dom/dynamic";
+import {
+  _attachInlineSources,
+  _INLINE_SLOT,
+  _inlineSourcesOf,
+  _PER_REQUEST_MARK,
+} from "../../core/src/ssr/inline-sources";
 import { _handleISRPage } from "../../core/src/ssr/isr";
 import { renderPPRHoles, renderPPRShell } from "../../core/src/ssr/ppr";
 import { renderToString } from "../../core/src/ssr/render";
@@ -95,6 +101,11 @@ export interface RenderModeOptions {
   track?: () => FillTracker;
   /** A cache fill read the request, so its result was not cached. */
   onRequestRead?: (reads: readonly string[], phase: RequestReadPhase) => void;
+  /**
+   * Mark the inline scripts for the server to seal with the response's nonce or
+   * hashes (PRD-77). The cached HTML holds only the per-process mark, never a nonce.
+   */
+  markInline?: boolean;
 }
 
 export interface RenderResult {
@@ -125,6 +136,7 @@ export async function renderForMode(
   options: RenderModeOptions,
 ): Promise<RenderResult> {
   const { caches, cacheKey, styles, hydrationState, load, onRequestRead, track } = options;
+  const nonce = options.markInline === true ? _INLINE_SLOT : undefined;
 
   async function titleFor(data: unknown): Promise<string | undefined> {
     return options.title === undefined ? undefined : await options.title(data);
@@ -160,7 +172,7 @@ export async function renderForMode(
   }
 
   function renderPage(data: unknown): Promise<string> {
-    return renderToString(() => factory(data), { styles, state: hydrationState });
+    return renderToString(() => factory(data), { styles, state: hydrationState, _nonce: nonce });
   }
 
   function answered(response: Response): RenderResult {
@@ -203,7 +215,7 @@ export async function renderForMode(
     if (entry === undefined) {
       // The holes are per-request by design, so only the loader and the shell are watched.
       const filled = await fill((data) =>
-        renderPPRShell(() => factory(data), { styles, state: hydrationState }),
+        renderPPRShell(() => factory(data), { styles, state: hydrationState, _nonce: nonce }),
       );
       if (filled.kind === "answer") return answered(filled.response);
       entry = { html: filled.html, data: filled.data, title: filled.title };
@@ -231,7 +243,13 @@ export async function renderForMode(
       ? { ...BYPASS_HEADERS }
       : { "X-Fast-Cache": status };
     return {
-      content: entry.html + buildPatchScript(holesObj, options.patchDelay ?? 0),
+      content:
+        entry.html +
+        buildPatchScript(
+          holesObj,
+          options.patchDelay ?? 0,
+          nonce === undefined ? "" : _PER_REQUEST_MARK,
+        ),
       fromCache: false,
       headers,
       title: entry.title,
@@ -277,11 +295,13 @@ export function privateIfCookie(response: Response): Response {
   if (cacheControl === null || !/\bpublic\b/i.test(cacheControl)) return response;
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "private, no-store");
-  return new Response(response.body, {
+  const copy = new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
   });
+  const sources = _inlineSourcesOf(response);
+  return sources === undefined ? copy : _attachInlineSources(copy, sources);
 }
 
 /**
@@ -339,9 +359,11 @@ export function readCacheConfig(cache: unknown, defaultMaxEntries: number): Cach
 // to a visible skeleton animation in dev. Zero means instant (production-like).
 // ---------------------------------------------------------------------------
 // Each patched hole is marked ready and the page told, so a hydrated page
-// hydrates the hole in place (PRD-103).
-function buildPatchScript(holes: Record<string, string>, patchDelay: number): string {
-  const holesJson = JSON.stringify(holes);
+// hydrates the hole in place (PRD-103). The holes are rendered per request, so
+// the script is too: `mark` gives it the response's nonce, not a hash.
+function buildPatchScript(holes: Record<string, string>, patchDelay: number, mark: string): string {
+  // Holes are rendered HTML; escaping "<" keeps a "</script>" in one inside the JSON.
+  const holesJson = JSON.stringify(holes).replace(/</g, "\\u003c");
   const patch = `var root=document.getElementById("root");
 if(!root)return;
 var els=root.querySelectorAll("[data-dynamic-id]");
@@ -351,6 +373,6 @@ for(var i=0;i<els.length;i++){
 }
 document.dispatchEvent(new Event(${JSON.stringify(DYNAMIC_PATCHED_EVENT)}));`;
   return patchDelay > 0
-    ? `<script>(function(){var h=${holesJson};setTimeout(function(){${patch}},${patchDelay});})();</script>`
-    : `<script>(function(){var h=${holesJson};${patch}})();</script>`;
+    ? `<script${mark}>(function(){var h=${holesJson};setTimeout(function(){${patch}},${patchDelay});})();</script>`
+    : `<script${mark}>(function(){var h=${holesJson};${patch}})();</script>`;
 }

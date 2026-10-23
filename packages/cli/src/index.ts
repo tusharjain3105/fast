@@ -737,8 +737,17 @@ export default function Page() {
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
-    const { staticFilePath, IMMUTABLE_CACHE_CONTROL, HYDRATE_ROOT_ATTRIBUTE, PROD_BOOT_SCRIPT } =
-      await import("./build");
+    const {
+      staticFilePath,
+      IMMUTABLE_CACHE_CONTROL,
+      HYDRATE_ROOT_ATTRIBUTE,
+      PROD_BOOT_SCRIPT,
+      readInlineSourcesFile,
+    } = await import("./build");
+    // PRD-77: Fast's inline blocks are marked as the document is built, then
+    // sealed per response with a nonce or hashes.
+    const { _attachInlineSources, _INLINE_MARK, _INLINE_SLOT, _inlinePolicyFor, _sealInline } =
+      await import("../../core/src/ssr/inline-sources");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -1066,7 +1075,7 @@ ${ERROR_OVERLAY_SCRIPT}`
     // pill that opens Studio in a new tab; ✕ minimizes it to a dot; position + state
     // persist in localStorage. Absent from production builds (Studio is dev-only).
     const studioLauncherScript = studioCfg.enabled
-      ? `<script>
+      ? `<script${_INLINE_MARK}>
 (function(){
   if (window.__FAST_STUDIO_LAUNCHER__) return;
   window.__FAST_STUDIO_LAUNCHER__ = true;
@@ -1775,6 +1784,8 @@ ${ERROR_OVERLAY_SCRIPT}`
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
     const clientFiles = isDev ? new Set<string>() : listFiles(clientDistDir);
     const staticFiles = isDev ? new Set<string>() : listFiles(staticDistDir);
+    // The hashes `fast build` took from each pre-rendered page's bytes.
+    const prerenderedSources = isDev ? {} : readInlineSourcesFile(staticDistDir);
     // Links to the CSS chunks `fast build` wrote, put in every production page.
     let prodCssLinks = "";
     if (!isDev) {
@@ -1818,8 +1829,16 @@ ${ERROR_OVERLAY_SCRIPT}`
     // One init for every pre-rendered response: Response copies the headers it is given.
     const PRERENDERED_INIT: ResponseInit = { headers: PRERENDERED_HEADERS };
 
-    function prerenderedResponse(body: BodyInit): Response {
-      return new Response(body, PRERENDERED_INIT);
+    function prerenderedResponse(body: BodyInit, file: string): Response {
+      const response = new Response(body, PRERENDERED_INIT);
+      const sources = prerenderedSources[relative(staticDistDir, file).split("\\").join("/")];
+      return sources === undefined ? response : _attachInlineSources(response, sources);
+    }
+
+    /** A page document, its marked inline blocks sealed for this response. */
+    function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
+      const sealed = _sealInline(html, _inlinePolicyFor(renderMode));
+      return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
     }
 
     /**
@@ -2137,7 +2156,9 @@ ${ERROR_OVERLAY_SCRIPT}`
       if (plan.staticHtml !== null && !isNavigationFetch(req)) {
         const htmlFile = Bun.file(plan.staticHtml);
         // A pre-rendered page is still a page, so its chain still runs.
-        return afterChain(withMiddleware(req, () => prerenderedResponse(htmlFile)));
+        return afterChain(
+          withMiddleware(req, () => prerenderedResponse(htmlFile, plan.staticHtml as string)),
+        );
       }
       if (plan.page !== null) {
         const { route } = plan.page;
@@ -2340,11 +2361,11 @@ ${htmlOpen}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
-${prodCssLinks}    <style>
+${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
     </style>
-    ${importMap ? `<script type="importmap">${JSON.stringify(importMap, null, 2)}</script>` : ""}
-    ${studioCfg.enabled ? "<script>window.__FAST_DEVTOOLS__=true</script>" : ""}
+    ${importMap ? `<script type="importmap"${_INLINE_MARK}>${JSON.stringify(importMap, null, 2)}</script>` : ""}
+    ${studioCfg.enabled ? `<script${_INLINE_MARK}>window.__FAST_DEVTOOLS__=true</script>` : ""}
 </head>
 <body style="margin:0">
     <div id="root"${hydrate ? ` ${HYDRATE_ROOT_ATTRIBUTE}` : ""}>`,
@@ -2660,6 +2681,7 @@ ${prodCssLinks}    <style>
               hydrationState,
               load: loadPage,
               track: isCachedPage ? trackFill : undefined,
+              markInline: true,
               title: async (data) =>
                 pageTitle(metaModule, await loadLayoutModules(), layoutFiles, routeParams, data),
               onRequestRead: (reads, phase) =>
@@ -2768,7 +2790,7 @@ ${prodCssLinks}    <style>
           if (hydratePage) {
             if (isDev) {
               if (pageRenderMode === "ssr" || isCachedPage) {
-                spaBootScript = `<script type="module">
+                spaBootScript = `<script type="module"${_INLINE_MARK}>
         // Records every mounted component instance so a later edit can swap it.
         // This has to run before hydration: an instance that mounts while the
         // registry is off is invisible to the swap, and the update then reports
@@ -2791,7 +2813,7 @@ ${prodCssLinks}    <style>
         console.log("⚡ Fast: Hydrated!");
     </script>`;
               } else {
-                spaBootScript = `<script type="module">
+                spaBootScript = `<script type="module"${_INLINE_MARK}>
         // Records every mounted component instance so a later edit can swap it.
         // This has to run before hydration: an instance that mounts while the
         // registry is off is invisible to the swap, and the update then reports
@@ -2864,7 +2886,7 @@ ${prodCssLinks}    <style>
             });
           }
 
-          return new Response(html, {
+          return sealedPage(html, pageRenderMode, {
             headers: { ...rendered.headers, "Content-Type": "text/html" },
           });
         } catch (err) {
@@ -3096,7 +3118,7 @@ ${prodCssLinks}    <style>
             const htmlFile = plan.staticHtml;
             // A pre-rendered page is still a page, so its chain still runs.
             return privateIfCookie(
-              await withMiddleware(req, () => prerenderedResponse(Bun.file(htmlFile))),
+              await withMiddleware(req, () => prerenderedResponse(Bun.file(htmlFile), htmlFile)),
             );
           }
         }
@@ -3603,7 +3625,7 @@ export default undefined;
         ) {
           return null;
         }
-        const page = new Response(readFileSync(plan.staticHtml), PRERENDERED_INIT);
+        const page = prerenderedResponse(readFileSync(plan.staticHtml), plan.staticHtml);
         return byMethod(routeFor(plan), { GET: page, HEAD: page });
       }
 
@@ -3686,7 +3708,9 @@ export default undefined;
         const planned = routeFor(plan);
 
         function respond(content: string): Response {
-          return new Response(head + content + tail, { headers: { "Content-Type": "text/html" } });
+          return sealedPage(head + content + tail, "ssr", {
+            headers: { "Content-Type": "text/html" },
+          });
         }
         function renderFailed(err: unknown): Response {
           console.error(err);
@@ -3703,7 +3727,7 @@ export default undefined;
             _setSSRUrl(url.pathname + url.search, route.path);
             const content = _renderPageInScope(
               () => _renderOutletSSR({ layouts, page: Page, params: freshParams(params) }),
-              { styles: scope.styles, state: {} },
+              { styles: scope.styles, state: {}, _nonce: _INLINE_SLOT },
             );
             return typeof content === "string"
               ? respond(content)

@@ -63,7 +63,7 @@ test("a layout module runs per request in dev", async ({ request }) => {
 
 test("loader data is shipped to the browser in the page's hydration state", async ({ request }) => {
   const html = await (await request.get("/server-state/shipped")).text();
-  const state = /<script id="fast-state" type="application\/json">([^<]*)</.exec(html)?.[1] ?? "";
+  const state = /<script id="fast-state" type="application\/json"[^>]*>([^<]*)</.exec(html)?.[1] ?? "";
   expect(state).toContain('"urlInLoader":"/server-state/shipped"');
 });
 
