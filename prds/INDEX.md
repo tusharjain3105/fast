@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**93 of 121 PRDs complete**, 381 of 469 tasks ticked.
+**93 of 122 PRDs complete**, 381 of 472 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (28)
+## Open (29)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,6 +29,7 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (1/5) |
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
+| 49 | [form-progressive-enhancement](./prd-49-form-progressive-enhancement/) | A `form()` submits, validates and shows its errors with JavaScript off | Not started |
 | 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | Not started |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |

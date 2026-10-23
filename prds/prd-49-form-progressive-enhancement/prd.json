@@ -1,0 +1,5 @@
+[
+  {"category": "functional", "description": "<Form of> renders a real form with method, action, action id and CSRF token; bind: on form fields renders name, nested and array paths (FR1)", "steps": ["Step 1: Compiler and SSR tests; see them fail", "Step 2: Implement in core and compiler", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "Server handles a no-JS post: CSRF and body limit first, action id lookup, decode by field type, run validators, 422 re-render with values and errors, call the action, 303 redirect, 400 on action error; cached pages answered fresh (FR2, FR3, FR5)", "steps": ["Step 1: CLI tests; see them fail", "Step 2: Implement in the CLI request path", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "With JavaScript the same form validates on the client and calls the action over RPC; e2e with JavaScript off and on in dev and prod; docs, gap list, blog starter and templates (FR4)", "steps": ["Step 1: Tests and e2e; see them fail", "Step 2: Implement, document and migrate", "Step 3: Run every suite"], "passes": false}
+]
