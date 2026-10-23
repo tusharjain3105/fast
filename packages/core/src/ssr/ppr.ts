@@ -28,12 +28,16 @@ export async function renderPPRShell(
   ctx?: Parameters<typeof renderToString>[1],
 ): Promise<string> {
   _resetDynamicIds();
+  // The render takes the mode as it starts; clearing it straight after keeps a
+  // render that starts while this one awaits from being taken for a shell.
   _setPPRShellMode(true);
+  let rendering: Promise<string>;
   try {
-    return await renderToString(factory, ctx);
+    rendering = renderToString(factory, ctx);
   } finally {
     _setPPRShellMode(false);
   }
+  return await rendering;
 }
 
 // ---------------------------------------------------------------------------
@@ -47,12 +51,13 @@ export async function renderPPRHoles(
 ): Promise<Map<string, string>> {
   _resetDynamicIds();
   _setPPRHolesCaptureMode(true);
-  let fullHtml = "";
+  let rendering: Promise<string>;
   try {
-    fullHtml = await renderToString(factory, ctx);
+    rendering = renderToString(factory, ctx);
   } finally {
     _setPPRHolesCaptureMode(false);
   }
+  const fullHtml = await rendering;
 
   // Extract <!--dynamic-hole:id-->...<!--/dynamic-hole:id--> sections.
   const holes = new Map<string, string>();

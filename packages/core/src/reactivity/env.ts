@@ -22,28 +22,64 @@ export function _setHydrating(value: boolean): void {
   isHydrating = value;
 }
 
-// Per-render counter for deterministic data-fast-id attributes.
-// Reset at the start of each renderToString() call.
-let _ssrIdCounter = 0;
-const _ssrRegistry: Record<string, unknown> = {};
+// One render's hydration ids, binding values and PPR mode. A server render runs
+// with its own ids (installed by ssr/render.ts), so two renders interleaving at
+// an await never number each other's elements or embed each other's bindings: the
+// same page always renders the same bytes. Outside a render, and in the browser,
+// the ambient ids below are used.
+export type PPRMode = "shell" | "holes" | null;
+
+export interface RenderIds {
+  /** Reactive text ids ("cN"). */
+  ssr: number;
+  /**
+   * Control-flow region ids ("cfN") for <Show>, <For>, <Switch> and conditional()
+   * anchor pairs. Apart from "cN" so the two never collide; hydration re-runs the
+   * tree in the same order, so each component finds its own pair.
+   */
+  cf: number;
+  /** Event ids ("eN"). */
+  event: number;
+  /** <Dynamic> hole ids ("dN"). */
+  dynamic: number;
+  /** The values behind this render's "cN" ids, embedded as hydration state. */
+  registry: Record<string, unknown>;
+  /** Set when the render is a PPR shell or holes pass. */
+  ppr: PPRMode;
+}
+
+export function _newRenderIds(ppr: PPRMode = null): RenderIds {
+  return { ssr: 0, cf: 0, event: 0, dynamic: 0, registry: {}, ppr };
+}
+
+const ambientIds = _newRenderIds();
+let renderIdsProbe: () => RenderIds | undefined = () => undefined;
+
+/** Installed by ssr/render.ts, which owns the async context a render runs in. */
+export function _setRenderIdsProbe(probe: () => RenderIds | undefined): void {
+  renderIdsProbe = probe;
+}
+
+/** The running server render's ids; undefined outside one. */
+export function _scopedRenderIds(): RenderIds | undefined {
+  return renderIdsProbe();
+}
+
+export function _currentRenderIds(): RenderIds {
+  return renderIdsProbe() ?? ambientIds;
+}
+
 const _hydrationRegistry: Record<string, unknown> = {};
 
-// Per-render counter for control-flow region markers (<Show>, <For>, <Switch>,
-// conditional()). SSR emits <!--type:cfN-->…<!--/type:cfN--> anchor pairs; the
-// client re-runs the same component tree in identical order during hydration,
-// so the counter stays aligned and each component finds its own marker pair.
-// Separate from _ssrIdCounter so control-flow ids never collide with reactive
-// text ids ("cN").
-let _cfIdCounter = 0;
-
 export function _nextControlFlowId(): string {
-  return `cf${_cfIdCounter++}`;
+  return `cf${_currentRenderIds().cf++}`;
 }
 
 export function _nextSSRId(value: unknown): string {
-  const id = `c${_ssrIdCounter++}`;
+  const scope = _currentRenderIds();
+  const id = `c${scope.ssr++}`;
   if (isSSR) {
-    _ssrRegistry[id] = value;
+    scope.registry[id] = value;
   } else if (isHydrating) {
     _hydrationRegistry[id] = value;
   }
@@ -52,12 +88,12 @@ export function _nextSSRId(value: unknown): string {
 
 /** True when the current render has registered no binding, so its state needs no copy. */
 export function _ssrRegistryIsEmpty(): boolean {
-  for (const _ in _ssrRegistry) return false;
+  for (const _ in _currentRenderIds().registry) return false;
   return true;
 }
 
 export function _getSSRRegistry(): Record<string, unknown> {
-  return { ..._ssrRegistry };
+  return { ..._currentRenderIds().registry };
 }
 
 export function _getHydrationRegistry(): Record<string, unknown> {
@@ -110,9 +146,10 @@ export function _resetBootState(): void {
 }
 
 export function _resetSSRRegistry(): void {
-  _ssrIdCounter = 0;
-  _cfIdCounter = 0;
-  for (const k in _ssrRegistry) delete _ssrRegistry[k];
+  const scope = _currentRenderIds();
+  scope.ssr = 0;
+  scope.cf = 0;
+  scope.registry = {};
   // Note: we do NOT reset _hydrationRegistry here because it's populated once
   // at the start of hydration and must persist until all components have run.
 }
@@ -147,7 +184,6 @@ interface HydrationBindings {
   binders: ElementBinder[];
 }
 
-let _eventIdCounter = 0;
 const _eventHandlerMap: Record<string, HydrationBindings> = {};
 
 /**
@@ -159,7 +195,7 @@ export function _nextEventId(
   props?: PropBinding[],
   binders?: ElementBinder[],
 ): string {
-  const id = `e${_eventIdCounter++}`;
+  const id = `e${_currentRenderIds().event++}`;
   if (isHydrating && (events || props || binders)) {
     _eventHandlerMap[id] = {
       events: events ?? [],
@@ -194,15 +230,17 @@ export function _getHydrationRoot(): ParentNode | null {
 export type IdCounters = readonly [number, number, number];
 
 export function _getIdCounters(): IdCounters {
-  return [_eventIdCounter, _ssrIdCounter, _cfIdCounter];
+  const scope = _currentRenderIds();
+  return [scope.event, scope.ssr, scope.cf];
 }
 
 export function _setIdCounters(counters: IdCounters): void {
-  [_eventIdCounter, _ssrIdCounter, _cfIdCounter] = counters;
+  const scope = _currentRenderIds();
+  [scope.event, scope.ssr, scope.cf] = counters;
 }
 
 export function _resetEventRegistry(): void {
-  _eventIdCounter = 0;
+  _currentRenderIds().event = 0;
   for (const k in _eventHandlerMap) delete _eventHandlerMap[k];
 }
 

@@ -17,7 +17,7 @@ import { renderToString } from "../../src/ssr/render";
 
 // PRD-38 — PPR stability/correctness hardening. Tests only; no source changes.
 // These pin the *actual* behaviour of renderPPRShell/renderPPRHoles/Dynamic and
-// document the known limitations (concurrency flags, eager-eval nesting).
+// document the known limitations (eager-eval nesting).
 
 beforeEach(() => {
   _setSSR(false);
@@ -41,26 +41,20 @@ describe("PPR: concurrent render isolation", () => {
     ) as Node;
 
   it("each concurrent renderPPRShell assigns ids from zero (same-mode is safe)", async () => {
-    // Two concurrent shells share the same mode flag, so they don't corrupt each
-    // other; the per-call _resetDynamicIds() gives each its own d0.
+    // Each render numbers its holes in its own ids, so each gets its own d0.
     const [a, b] = await Promise.all([renderPPRShell(oneHole), renderPPRShell(oneHole)]);
     expect(a).toContain('data-dynamic-id="d0"');
     expect(b).toContain('data-dynamic-id="d0"');
   });
 
-  // KNOWN LIMITATION (documented, not fixed — this is a tests-only PRD):
-  // _pprShellMode / _pprHolesCaptureMode are plain module-level booleans with no
-  // depth-counter guard (unlike renderToString's _renderDepth). Running a shell
-  // render and a holes render CONCURRENTLY cross-contaminates: the shell's mode
-  // flag suppresses the holes markers, so the holes Map comes back empty. The
-  // supported contract is SEQUENTIAL use, verified below. A real fix (scoping the
-  // flags via AsyncLocalStorage or a depth guard) is a source change and belongs
-  // in a follow-up PRD.
-  it("concurrent shell + holes cross-contaminate (limitation)", async () => {
+  // PRD-77 FR1: each render takes the PPR mode as it starts and keeps it in its
+  // own ids, so a shell and a holes render running at once no longer
+  // cross-contaminate (this was a documented limitation before).
+  it("concurrent shell + holes each render their own pass", async () => {
     const [shell, holes] = await Promise.all([renderPPRShell(oneHole), renderPPRHoles(oneHole)]);
     expect(shell).toContain("Skeleton");
-    // Contamination: the concurrently-run holes capture is corrupted (empty map).
-    expect(holes.size).toBe(0);
+    expect(shell).not.toContain("Real");
+    expect([...holes.values()].join("")).toContain("Real");
   });
 
   it("sequential shell + holes are correct and deterministic", async () => {

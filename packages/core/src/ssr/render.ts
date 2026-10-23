@@ -9,17 +9,23 @@
 //     via AsyncLocalStorage, guaranteeing isolation between concurrent requests
 // ---------------------------------------------------------------------------
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { _pprModeNow } from "../dom/dynamic";
 import { MIDDLEWARE_PREFIXES_KEY, middlewarePrefixes } from "../middleware/prefixes";
 import {
   _getSSRRegistry,
+  _newRenderIds,
   _resetEventRegistry,
   _resetSSRRegistry,
+  _setRenderIdsProbe,
   _setSSR,
   _setSSRStringMode,
   _ssrRegistryIsEmpty,
   _ssrStringMode,
   isSSR,
 } from "../reactivity/env";
+import type { RenderIds } from "../reactivity/env";
 import { _setRequestKeyProbe } from "../reactivity/request-scope";
 import { _ignoredServerWriteSites, IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { _setRenderScopeProbe } from "../reactivity/shared-state";
@@ -232,6 +238,12 @@ _setRequestKeyProbe(() => {
   return scope === undefined ? undefined : (scope.request ?? scope);
 });
 
+// Each render numbers its elements and records its bindings in ids of its own,
+// so renders interleaving at an await (concurrent requests, a render inside a
+// render) cannot shift each other's ids or leak bindings into each other's state.
+const renderIds = new AsyncLocalStorage<RenderIds>();
+_setRenderIdsProbe(() => renderIds.getStore());
+
 export async function renderToString(
   factory: () => Node | Promise<Node>,
   ctx?: RenderOptions,
@@ -294,6 +306,16 @@ function hasOwnKeys(record: Record<string, unknown> | undefined): boolean {
   return false;
 }
 
+// The state's own keys (ids, query keys, the loader's) in one order however they
+// were inserted, so the script's bytes, and a CSP hash over them, depend only on
+// what the page holds (PRD-77). The values are left as they are: the client must
+// see each object's keys in the order the server rendered them.
+function sortedKeys(record: Record<string, unknown>): Record<string, unknown> {
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(record).sort()) sorted[key] = record[key];
+  return sorted;
+}
+
 // Must run before endRender: the registry belongs to this render until then.
 function stateScriptFor(ctx: RenderOptions | undefined): string {
   const prefixes = middlewarePrefixes();
@@ -316,11 +338,19 @@ function stateScriptFor(ctx: RenderOptions | undefined): string {
   // `fast dev` only: what a hydration mismatch warning names as its likely cause.
   if (ignoredWrites.length > 0) stateData[IGNORED_WRITES_KEY] = ignoredWrites;
   // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
-  const stateJson = JSON.stringify(stateData).replace(/</g, "\\u003c");
+  const stateJson = JSON.stringify(sortedKeys(stateData)).replace(/</g, "\\u003c");
   return `<script id="fast-state" type="application/json">${stateJson}</script>`;
 }
 
 function renderMaybeSync(
+  factory: () => Node | Promise<Node>,
+  ctx: RenderOptions | undefined,
+  allowSync: boolean,
+): string | Promise<string> {
+  return renderIds.run(_newRenderIds(_pprModeNow()), () => renderInOwnIds(factory, ctx, allowSync));
+}
+
+function renderInOwnIds(
   factory: () => Node | Promise<Node>,
   ctx: RenderOptions | undefined,
   allowSync: boolean,

@@ -91,9 +91,11 @@ export function resolveChain(
  */
 export function coveredPrefixes(entries: readonly MiddlewareEntry[]): string[] {
   const seen = new Set(entries.filter((e) => !hasGroupSegment(e.prefix)).map((e) => e.prefix));
-  const prefixes = [...seen].sort(
-    (left, right) => segmentsOf(left).length - segmentsOf(right).length,
-  );
+  // Shortest first, then by name: the list is embedded in every page's state, so
+  // its order must not depend on the order the scan found the files in.
+  const prefixes = [...seen]
+    .sort()
+    .sort((left, right) => segmentsOf(left).length - segmentsOf(right).length);
   const exact = new Set(
     entries.flatMap((entry) =>
       hasGroupSegment(entry.prefix) ? (entry.routes ?? []).map((route) => `${EXACT}${route}`) : [],

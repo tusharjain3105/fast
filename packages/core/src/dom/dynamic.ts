@@ -12,15 +12,20 @@
 // ---------------------------------------------------------------------------
 
 import {
+  _currentRenderIds,
   _getHydrationRoot,
+  _scopedRenderIds,
   _getIdCounters,
   _setIdCounters,
   _ssrStringMode,
   isHydrating,
+  type PPRMode,
 } from "../reactivity/env";
 
 // ---------------------------------------------------------------------------
-// Flags set by renderPPRShell() and renderPPRHoles() in ppr.ts.
+// Flags set by renderPPRShell() and renderPPRHoles() in ppr.ts. A render takes
+// the mode they hold when it starts and keeps it in its own ids, so a render
+// that is still running is not switched by another one starting or ending.
 // ---------------------------------------------------------------------------
 export let _pprShellMode = false;
 export let _pprHolesCaptureMode = false;
@@ -33,12 +38,20 @@ export function _setPPRHolesCaptureMode(value: boolean): void {
   _pprHolesCaptureMode = value;
 }
 
-// Counter for stable data-dynamic-id values. Reset before each PPR render so
-// shell and holes renders assign the same IDs to the same Dynamic calls.
-let _dynamicIdCounter = 0;
+/** The PPR pass a render starting now belongs to. */
+export function _pprModeNow(): PPRMode {
+  if (_pprShellMode) return "shell";
+  return _pprHolesCaptureMode ? "holes" : null;
+}
 
+// Stable data-dynamic-id values: each render numbers from zero in its own ids,
+// so shell and holes renders assign the same IDs to the same Dynamic calls.
 export function _resetDynamicIds(): void {
-  _dynamicIdCounter = 0;
+  _currentRenderIds().dynamic = 0;
+}
+
+function nextDynamicId(): string {
+  return `d${_currentRenderIds().dynamic++}`;
 }
 
 /** Set on a hole once its content is patched in, so hydration knows it can adopt it. */
@@ -95,17 +108,20 @@ function renderApart(content: DynamicContent | undefined): string {
 }
 
 export function Dynamic({ children, fallback }: DynamicProps): Node {
-  if (_pprShellMode && _ssrStringMode) {
+  // Outside a render (a test driving h() in string mode) the flags are read live.
+  const scoped = _scopedRenderIds();
+  const ppr = scoped === undefined ? _pprModeNow() : scoped.ppr;
+  if (_ssrStringMode && Object.is(ppr, "shell")) {
     // Static shell: render fallback with a data-dynamic-id marker so the
     // client knows where to patch dynamic content. Children are never called.
-    const id = `d${_dynamicIdCounter++}`;
+    const id = nextDynamicId();
     return `<div data-dynamic-id="${id}">${renderApart(fallback)}</div>` as unknown as Node;
   }
 
-  if (_pprHolesCaptureMode && _ssrStringMode) {
+  if (_ssrStringMode && Object.is(ppr, "holes")) {
     // Holes capture: wrap children with comment markers so renderPPRHoles()
     // can extract each hole's HTML from the full render output.
-    const id = `d${_dynamicIdCounter++}`;
+    const id = nextDynamicId();
     const childrenHtml = renderApart(children);
     return `<!--dynamic-hole:${id}-->${childrenHtml}<!--/dynamic-hole:${id}-->` as unknown as Node;
   }
@@ -118,7 +134,7 @@ export function Dynamic({ children, fallback }: DynamicProps): Node {
   if (isHydrating) {
     // A PPR shell holds this hole as a marked element. Without one the server
     // rendered the children inline (a nav partial), and they hydrate inline.
-    const id = `d${_dynamicIdCounter++}`;
+    const id = nextDynamicId();
     const el = _getHydrationRoot()?.querySelector(`[data-dynamic-id="${id}"]`) ?? null;
     if (el !== null) {
       pendingHoles.push({ el, render: () => void resolveContent(children) });

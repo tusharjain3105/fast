@@ -86,4 +86,13 @@ describe("coveredPrefixes(): what the client is told", () => {
       "/admin/users",
     ]);
   });
+
+  // PRD-77 FR1: the list rides in every page's state script, so its bytes must
+  // not depend on the order the directory scan found the files in.
+  it("lists prefixes of one depth in one order, whatever order the scan found them", () => {
+    const forward = coveredPrefixes([entry("/a"), entry("/b"), entry("/a/x"), entry("/b/y")]);
+    const backward = coveredPrefixes([entry("/b/y"), entry("/a/x"), entry("/b"), entry("/a")]);
+    expect(backward).toEqual(forward);
+    expect(forward).toEqual(["/a", "/b", "/a/x", "/b/y"]);
+  });
 });
