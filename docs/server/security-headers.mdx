@@ -184,9 +184,15 @@ receive them for you: point it at a route of yours or a reporting service.
 **Request body cap.** A request body over `bodyLimit` (1 MiB by default) is answered
 `413 Payload Too Large` before it is read: by its `Content-Length`, or, for a chunked
 body, as soon as more than the cap has arrived. The cap covers route handlers, `rpc()`
-calls, middleware and pages alike. Raise it when the app takes uploads
-(`bodyLimit: 50 * 1_048_576`) or turn it off with `bodyLimit: false`; Studio's own
+calls, middleware and pages alike. A `Content-Length` that is not one plain number (a
+duplicated header, say) is not trusted: the body is counted as it arrives. Studio's own
 requests in `fast dev` are not capped.
+
+The cap is also the memory bound. A body under it is held in memory whole, once per
+request: Fast parses JSON for a handler before it runs, and a chunked body is collected
+before the request is passed on. Raising it (`bodyLimit: 50 * 1_048_576` for an app that
+takes uploads) raises what each concurrent request can hold; `bodyLimit: false` removes
+the bound, so a body of any size is buffered whole.
 
 **Hidden errors in production.** In `fast start`, a handler, loader, page, middleware or
 `rpc()` that throws unexpectedly answers a 500 with `Internal Server Error` and a request
@@ -194,7 +200,9 @@ id: `{ error, requestId }` as JSON (`{ ok: false, error, requestId }` from `rpc(
 plain page naming the id. The server log has the message, stack and cause under that id,
 so a user's report can be matched to it. `throw error(status, message)` is not unexpected
 and still sends its message. `fast dev` is unchanged: the message, and the error overlay
-for a page. `hideErrors: false` sends the message in production too.
+for a page. `hideErrors: false` sends the message from handlers, `rpc()` and middleware in
+production too; a page that fails still shows a plain `Internal Server Error` page, without
+the message or a request id.
 
 ```
 [route] Error handling /api/orders, request 6f1c...: Error: password authentication failed

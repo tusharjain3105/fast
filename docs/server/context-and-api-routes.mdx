@@ -34,7 +34,7 @@ interface HttpError extends Error {
 }
 ```
 
-`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500. `fast dev` sends its message (a page gets the error overlay); `fast start` sends `{ error: "Internal Server Error", requestId }` (a page gets a plain 500 page with the id) and logs the message, stack and cause under that id. `security.hideErrors: false` sends the message in production too.
+`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500. `fast dev` sends its message (a page gets the error overlay); `fast start` sends `{ error: "Internal Server Error", requestId }` (a page gets a plain 500 page with the id) and logs the message, stack and cause under that id. `security.hideErrors: false` sends the message from handlers, `rpc()` and middleware in production; a page then shows a plain "Internal Server Error" page.
 
 Ambient request state, from `@fast/core/server`:
 

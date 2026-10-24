@@ -27,6 +27,15 @@ function defaultOptions(): CookieSetOptions {
   return { httpOnly: true, secure: Object.is(Bun.env.NODE_ENV, "production"), sameSite: "lax" };
 }
 
+// An option passed as undefined means "not said", so it must not erase a default.
+function withDefaults(options: CookieSetOptions | undefined): CookieSetOptions {
+  const merged = defaultOptions();
+  for (const [key, value] of Object.entries(options ?? {})) {
+    if (value !== undefined) Reflect.set(merged, key, value);
+  }
+  return merged;
+}
+
 const SAME_SITE: Record<NonNullable<CookieSetOptions["sameSite"]>, string> = {
   strict: "Strict",
   lax: "Lax",
@@ -93,7 +102,7 @@ export function createCookieAPI(initial?: Record<string, string>): CookieAPI {
     },
 
     set(name: string, value: string, options?: CookieSetOptions): void {
-      write(name, { value, options: { ...defaultOptions(), ...options } });
+      write(name, { value, options: withDefaults(options) });
     },
 
     delete(name: string): void {
@@ -123,7 +132,7 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
       const entry = cookieJar[name];
       if (!entry) return;
       entry.value = value;
-      const merged = { ...defaultOptions(), ...options };
+      const merged = withDefaults(options);
       if (merged.maxAge !== undefined) entry.maxAge = merged.maxAge;
       if (merged.httpOnly !== undefined) entry.httpOnly = merged.httpOnly;
       if (merged.secure !== undefined) entry.secure = merged.secure;

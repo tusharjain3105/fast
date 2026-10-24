@@ -3,6 +3,7 @@
 
 /** Bun's own default for `maxRequestBodySize`. */
 const BUN_DEFAULT_MAX_BODY = 128 * 1_048_576;
+const DECIMAL = /^\d+$/;
 
 function tooLarge(): Response {
   return new Response("Payload Too Large", {
@@ -31,20 +32,20 @@ async function readCapped(
 }
 
 /**
- * The request to answer, or the 413 that answers it. A `Content-Length` over the cap is
- * refused unread; Bun reads no more than a smaller declared length. A body without one
- * (chunked) is read only up to the cap, and the request is rebuilt from those bytes.
+ * The request to answer, or the 413 that answers it. A plain decimal `Content-Length` over
+ * the cap is refused unread; Bun reads no more than a smaller declared length. Any other
+ * body (chunked, or a duplicated or malformed `Content-Length`, whose `Number()` is NaN) is
+ * counted as it arrives, read only up to the cap, and the request rebuilt from those bytes.
  */
 export function limitBody(
   req: Request,
   limit: number,
 ): Request | Response | Promise<Request | Response> {
   const declared = req.headers.get("content-length");
-  if (declared !== null) {
-    const length = Number(declared);
-    if (Number.isFinite(length)) return length > limit ? tooLarge() : req;
+  if (declared !== null && DECIMAL.test(declared)) {
+    return Number(declared) > limit ? tooLarge() : req;
   }
-  if (!req.headers.has("transfer-encoding")) return req;
+  if (declared === null && !req.headers.has("transfer-encoding")) return req;
   const body = req.body;
   if (body === null) return req;
   return readCapped(req, body, limit);

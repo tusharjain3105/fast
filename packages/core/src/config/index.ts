@@ -395,7 +395,8 @@ export interface FastSecurityConfig {
   headers?: FastSecurityHeadersConfig | false;
   /**
    * The most bytes a request body may have. A larger body is refused with 413 before it is
-   * read, by its `Content-Length` or as it arrives. `false` removes the cap.
+   * read, by its `Content-Length` or as it arrives. A body under it is held in memory whole,
+   * so this is also each request's memory bound; `false` removes the cap and the bound.
    *
    * Default: 1048576
    */
@@ -404,7 +405,8 @@ export interface FastSecurityConfig {
    * In `fast start`, an unexpected throw in a handler, loader, page, middleware or `rpc()`
    * answers a generic body with a request id; the server log has the message, stack and
    * cause under that id. `error(status, message)` still sends its message. `fast dev` always
-   * shows the error. `false` sends the message in production too.
+   * shows the error. `false` sends the message from handlers, `rpc()` and middleware in
+   * production; a failed page still shows a plain "Internal Server Error" page.
    *
    * Default: true, in fast start only
    */

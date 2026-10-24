@@ -151,6 +151,38 @@ function rawUntilAnswered(port: number, head: string, chunk: string): Promise<st
   });
 }
 
+/** Sends a whole request on a raw socket and resolves with the status line. */
+function rawRequest(port: number, request: string): Promise<string> {
+  return new Promise((resolveStatus, reject) => {
+    let out = "";
+    const deadline = setTimeout(() => reject(new Error("no answer")), 10_000);
+    void Bun.connect({
+      hostname: "localhost",
+      port,
+      socket: {
+        open(socket) {
+          socket.write(request);
+        },
+        data(socket, data) {
+          out += data.toString();
+          if (!out.includes("\r\n")) return;
+          clearTimeout(deadline);
+          resolveStatus(out.slice(0, out.indexOf("\r\n")));
+          socket.end();
+        },
+        close() {
+          clearTimeout(deadline);
+          resolveStatus(out === "" ? "closed" : out.slice(0, out.indexOf("\r\n")));
+        },
+        error(_socket, error) {
+          clearTimeout(deadline);
+          reject(error);
+        },
+      },
+    });
+  });
+}
+
 function messageOf(config: unknown): string {
   try {
     validateFastConfig(config, root);
@@ -238,6 +270,43 @@ describe("security.bodyLimit: the default 1 MiB cap", () => {
 });
 
 describe("security.bodyLimit: configured", () => {
+  it("fast start: a duplicated or malformed Content-Length is counted, never trusted", async () => {
+    const dir = writeApp(
+      "body-headers",
+      APP,
+      `export default { security: { bodyLimit: 1024 } };\n`,
+    );
+    build(dir);
+    const server = await serve(dir, "start");
+    try {
+      const body = JSON.stringify({ s: "x".repeat(5000) });
+      const head =
+        "POST /api/echo HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n";
+      const duplicated = await rawRequest(
+        server.port,
+        `${head}Content-Length: ${body.length}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+      );
+      expect(duplicated).not.toContain("200");
+      expect(duplicated).toMatch(/^HTTP\/1\.1 4\d\d /);
+      const listed = await rawRequest(
+        server.port,
+        `${head}Content-Length: ${body.length}, ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+      );
+      expect(listed).toMatch(/^HTTP\/1\.1 4\d\d /);
+      await Bun.sleep(50);
+      expect(server.output()).not.toContain("HANDLER RAN");
+      // A small body under a duplicated header is counted and served.
+      const small = JSON.stringify({ s: "ok" });
+      const fine = await rawRequest(
+        server.port,
+        `${head}Content-Length: ${small.length}\r\nContent-Length: ${small.length}\r\nConnection: close\r\n\r\n${small}`,
+      );
+      expect(fine).toBe("HTTP/1.1 200 OK");
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
   it("fast start: a number of bytes is the cap; a chunked body under it still reaches the handler", async () => {
     const dir = writeApp("body-small", APP, `export default { security: { bodyLimit: 1000 } };\n`);
     build(dir);

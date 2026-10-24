@@ -183,6 +183,16 @@ describe("cookies.set(): the default attributes", () => {
     ]);
   });
 
+  it("an option passed as undefined keeps its default", () => {
+    Bun.env.NODE_ENV = "production";
+    const api = createCookieAPI();
+    api.set("x", "y", { secure: undefined, httpOnly: undefined, sameSite: undefined });
+    expect(_setCookieHeaders(api)).toEqual(["x=y; HttpOnly; Secure; SameSite=Lax"]);
+    const jar = { a: { value: "" } } as Record<string, Record<string, unknown>>;
+    createElysiaCookieAPI(jar).set("a", "1", { secure: undefined });
+    expect(jar.a).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax" });
+  });
+
   it("only writes are sent, a value is encoded, and delete expires the cookie", () => {
     Bun.env.NODE_ENV = "development";
     const api = createCookieAPIFromHeader("kept=1; gone=2");
