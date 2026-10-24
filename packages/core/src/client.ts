@@ -39,8 +39,14 @@ export type { ResolveTitleInput, TitleConfig, TitleModule } from "./router/title
 export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
 
-import { fireMountLifecycles } from "./dom/events";
+import { fireMountLifecycles, fireUnmountLifecycles } from "./dom/events";
 import { _hardNavigate } from "./dom/layout-outlet";
+import {
+  buildInCleanupScope,
+  type CleanupScope,
+  createCleanupScope,
+  disposeScope,
+} from "./reactivity/cleanup";
 import { _isPageLoading } from "./router/hash-scroll";
 import { navigationUrl } from "./router/nav-url";
 import { _samePageHashLink, navigate } from "./router/url";
@@ -54,12 +60,27 @@ type ClientComponent = (props: Record<string, unknown>) => Node;
  */
 export function mountApp(Page: ClientComponent, container?: Element): void {
   const root = container || document.getElementById("app") || document.body;
-  const result = Page({});
+  // The app root's cleanup scope: everything rendered below belongs to some scope.
+  const scope = createCleanupScope(null);
+  appScopes.set(root, scope);
+  const result = buildInCleanupScope(scope, () => Page({}));
   if (!(result instanceof Node)) return;
   // Captured before appending: appending a DocumentFragment empties it.
   const inserted = result instanceof DocumentFragment ? Array.from(result.childNodes) : [result];
   root.appendChild(result);
   for (const node of inserted) if (node instanceof Element) fireMountLifecycles(node);
+}
+
+const appScopes = new WeakMap<Element, CleanupScope>();
+
+/** Removes an app mounted with mountApp() and disposes everything it made. Internal. */
+export function _unmountApp(container: Element): void {
+  for (const node of Array.from(container.childNodes)) {
+    if (node instanceof Element) fireUnmountLifecycles(node);
+  }
+  container.replaceChildren();
+  disposeScope(appScopes.get(container) ?? null);
+  appScopes.delete(container);
 }
 
 // Guard so repeated bootstrap()/initRouter() calls attach the click listener once.

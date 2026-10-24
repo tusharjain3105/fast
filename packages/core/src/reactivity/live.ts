@@ -1,3 +1,4 @@
+import { onScopeDispose } from "./cleanup";
 import { compute } from "./compute";
 import { isSSR } from "./env";
 import { state } from "./state";
@@ -118,7 +119,7 @@ export function live(url: string, options?: LiveOptions): LiveConnection {
 
   createEventSource();
 
-  return {
+  const connection: LiveConnection = {
     data: dataState,
     state: connectionState,
     connected,
@@ -168,4 +169,7 @@ export function live(url: string, options?: LiveOptions): LiveConnection {
       createEventSource();
     },
   };
+  // Made while a part of the page rendered: closes when that part goes (PRD-141).
+  onScopeDispose(() => connection.close());
+  return connection;
 }

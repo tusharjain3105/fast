@@ -1,4 +1,5 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
+import { onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import {
   _isDev,
@@ -932,13 +933,17 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         // A new class list or href may change what the link's active marks should be.
         const isLinkProp = tag === "a" && !isSSR && (key === "className" || key === "href");
         applyReactiveProp(reactiveVal.value);
-        reactiveVal.subscribe(
-          isLinkProp
-            ? (v: unknown) => {
-                applyReactiveProp(v);
-                _markLink(el as unknown as HTMLAnchorElement);
-              }
-            : applyReactiveProp,
+        // The innermost signal may outlive this element: unsubscribe when the
+        // part of the page it renders in goes (PRD-141).
+        onScopeDispose(
+          reactiveVal.subscribe(
+            isLinkProp
+              ? (v: unknown) => {
+                  applyReactiveProp(v);
+                  _markLink(el as unknown as HTMLAnchorElement);
+                }
+              : applyReactiveProp,
+          ),
         );
       } else if (key === "className") {
         setClassName(el, isSvg, String(value));
@@ -1065,7 +1070,7 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
     apply(source.value);
 
     const parentEl = parent instanceof Element ? parent : null;
-    source.subscribe(makeGuardedUpdate(parentEl, () => apply(source.value)));
+    onScopeDispose(source.subscribe(makeGuardedUpdate(parentEl, () => apply(source.value))));
     return;
   }
 

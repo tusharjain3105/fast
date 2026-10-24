@@ -1,11 +1,24 @@
 import { queueNotification, scheduleSubscriberFlush } from "./batch";
 import {
+  type CleanupScope,
+  createCleanupScope,
+  disposeScope,
+  getCleanupScope,
+  onScopeDispose,
+  runInCleanupScope,
+} from "./cleanup";
+import {
+  _trackInto,
+  countingSubscribers,
   getActiveEffect,
   getActiveOwnerId,
   getReactiveReadCount,
   isSignal,
   markSignal,
   noteReactiveRead,
+  noteSource,
+  recordSubscriberCount,
+  unlinkEffect,
   withTracking,
 } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
@@ -140,6 +153,50 @@ export function compute<T>(getter: () => T): Computed<T> {
     _cache = buildInScope(runScope, getter);
   }
 
+  // PRD-141: made while a part of the page rendered, this compute goes with that
+  // part. It keeps the subscriber sets its effect joined so disposing removes it
+  // from them, and each run is a cleanup scope of its own, disposed by the next
+  // run: what a getter that builds DOM made for the nodes it replaced goes too.
+  // A compute made outside every scope runs its getter outside every scope, so a
+  // module-level compute first read inside a branch never joins the branch.
+  const runBody = owner === null ? runGetter : runOwnedGetter;
+  const cleanupParent = isSSR ? null : getCleanupScope();
+  const sources: Set<Set<() => void>> | null = cleanupParent === null ? null : new Set();
+  let linkedEffect: (() => void) | null = null;
+  let runCleanup: CleanupScope | null = null;
+  let disposed = false;
+
+  function runInOwnScope(): void {
+    // A run that made nothing left its scope empty and unattached: reuse it, so
+    // a compute over plain values allocates no scope per run.
+    if (runCleanup === null || runCleanup.attached) {
+      disposeScope(runCleanup);
+      runCleanup = createCleanupScope(cleanupParent);
+    }
+    runInCleanupScope(runCleanup, runBody);
+  }
+
+  function runOutsideScopes(): void {
+    if (getCleanupScope() === null) runBody();
+    else runInCleanupScope(null, runBody);
+  }
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    // Any scoped effect still held somewhere becomes a no-op.
+    _evalId++;
+    if (sources !== null) unlinkEffect(linkedEffect, sources);
+    linkedEffect = null;
+    disposeScope(runCleanup);
+    runCleanup = null;
+    for (const record of subscribers) record.active = false;
+    subscribers.clear();
+    recordByCallback.clear();
+  }
+
+  if (cleanupParent !== null) onScopeDispose(dispose);
+
   function evaluate(): void {
     const currentId = ++_evalId;
 
@@ -157,7 +214,18 @@ export function compute<T>(getter: () => T): Computed<T> {
     // Any state()/store() read inside getter calls getActiveEffect() and
     // registers scopedEffect as a subscriber for that signal/path. The ownerId
     // (devtools-only) lets those reads attribute their edge to this compute.
-    withTracking(scopedEffect, owner === null ? runGetter : runOwnedGetter, __devId);
+    if (disposed) {
+      // Still readable: one untracked run, joining nothing.
+      withTracking(null, runOutsideScopes);
+    } else if (sources === null) {
+      withTracking(scopedEffect, runOutsideScopes, __devId);
+    } else {
+      // The previous run's effect is already a no-op; dropping it keeps the
+      // sets this compute must leave on dispose to the current run's.
+      unlinkEffect(linkedEffect, sources);
+      linkedEffect = scopedEffect;
+      _trackInto(scopedEffect, sources, runInOwnScope, __devId);
+    }
 
     _stale = false;
     _tracked = !isSSR;
@@ -232,14 +300,17 @@ export function compute<T>(getter: () => T): Computed<T> {
     record.cb(_cache);
   }
 
-  return markSignal({
+  const computed: Computed<T> = {
     get value(): T {
       noteReactiveRead();
       // Register any active outer compute/withTracking effect as a dependent.
       // Must capture activeEffect BEFORE evaluate() temporarily changes it.
       if (!isSSR) {
         const effect = getActiveEffect();
-        if (effect !== null) effects.add(effect);
+        if (effect !== null) {
+          effects.add(effect);
+          noteSource(effects);
+        }
         // Devtools: edge from this compute to the consuming (outer) node.
         const hooks = getDevtoolsHooks();
         if (hooks) {
@@ -263,7 +334,7 @@ export function compute<T>(getter: () => T): Computed<T> {
 
     subscribe(cb: (value: T) => void): () => void {
       // In SSR, subscriptions are no-ops — value reads still work for data passing.
-      if (isSSR) return () => {};
+      if (isSSR || disposed) return () => {};
 
       // Re-evaluate on subscribe unless the last run is fresh and tracked. A
       // compute evaluated during SSR (where dep tracking is disabled) and later
@@ -290,7 +361,9 @@ export function compute<T>(getter: () => T): Computed<T> {
         recordByCallback.delete(cb);
       };
     },
-  });
+  };
+  if (countingSubscribers()) recordSubscriberCount(computed, () => effects.size + subscribers.size);
+  return markSignal(computed);
 }
 
 // A JSX read rooted at an import: the compiler cannot tell a store from a

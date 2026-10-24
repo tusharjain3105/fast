@@ -1,5 +1,6 @@
 import { queueNotification } from "./batch";
-import { markSignal, withTracking } from "./context";
+import { onScopeDispose } from "./cleanup";
+import { _trackInto, markSignal, unlinkEffect } from "./context";
 import {
   getDevtoolsHooks,
   nextDevId,
@@ -111,9 +112,29 @@ export function query<T>(
   let _runId = 0;
   let _controller: AbortController | null = null;
 
+  // The subscriber sets the current run's effect joined, so a disposed query
+  // leaves every one of them (PRD-141).
+  const sources = new Set<Set<() => void>>();
+  let linkedEffect: (() => void) | null = null;
+  let disposed = false;
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    // A run still on its way sees a newer id and drops its result.
+    _runId++;
+    _controller?.abort();
+    _controller = null;
+    unlinkEffect(linkedEffect, sources);
+    linkedEffect = null;
+  }
+
+  // Made while a part of the page rendered: goes with that part.
+  onScopeDispose(dispose);
+
   function _run(): void {
     // Server-side: fetching is handled above via _ssrPromise.
-    if (isSSR) return;
+    if (isSSR || disposed) return;
 
     const currentRunId = ++_runId;
 
@@ -136,8 +157,11 @@ export function query<T>(
     // Devtools: dependency set is rebuilt each run; ownerId attributes the deps
     // read inside getter to this query node.
     getDevtoolsHooks()?.clearEdges(__devId);
-    withTracking(
+    unlinkEffect(linkedEffect, sources);
+    linkedEffect = scopedEffect;
+    _trackInto(
       scopedEffect,
+      sources,
       () => {
         promise = getter(signal);
       },
@@ -189,6 +213,8 @@ export function query<T>(
       _loading.value = false;
       _error.value = null;
 
+      // Disposed: the new value is kept, nothing refetches it.
+      if (disposed) return;
       const mutateRunId = ++_runId;
       if (_controller) _controller.abort();
       _controller = new AbortController();

@@ -1,4 +1,12 @@
 import {
+  buildInCleanupScope,
+  type CleanupScope,
+  createCleanupScope,
+  disposeScope,
+  getCleanupScope,
+  onScopeDispose,
+} from "../reactivity/cleanup";
+import {
   _getHydrationRoot,
   _getIdCounters,
   _isDev,
@@ -208,6 +216,12 @@ function asThunk<T>(value: T | (() => T)): () => T {
   return typeof value === "function" ? (value as () => T) : () => value;
 }
 
+// Subscribes for the life of the part being rendered: when that part goes, the
+// subscription goes with it (PRD-141).
+function subscribeWhileRendered<T>(source: Reactive<T>, cb: (v: T) => void): void {
+  onScopeDispose(source.subscribe(cb));
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle helpers
 // ---------------------------------------------------------------------------
@@ -288,9 +302,14 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
   // the branch is cleared, so a throw left behind in a hidden branch is dropped.
   const owner = getErrorOwner();
   let branchScope: OwnerScope | null = null;
+  // And a cleanup scope: what the branch made goes when it is cleared.
+  const parentCleanup = getCleanupScope();
+  let branchCleanup: CleanupScope | null = null;
   function buildBranch<B>(build: () => B): B {
-    branchScope = childScope(owner);
-    return buildInScope(branchScope, build);
+    const scope = childScope(owner);
+    branchScope = scope;
+    branchCleanup = createCleanupScope(parentCleanup);
+    return buildInCleanupScope(branchCleanup, () => buildInScope(scope, build));
   }
 
   function showChildren(): void {
@@ -329,6 +348,8 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
       }
     }
     clearBetween(start, end);
+    disposeScope(branchCleanup);
+    branchCleanup = null;
     showing = "none";
   }
 
@@ -375,7 +396,7 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
 
   // Subscribe for future reactive changes.
   if (!isSSR && isReactive(when)) {
-    when.subscribe(update);
+    subscribeWhileRendered(when, update);
   }
 
   return frag ?? document.createDocumentFragment();
@@ -486,6 +507,15 @@ function rowNodesOf(rendered: Node): Node[] {
   return nodes.length > 0 ? nodes : [document.createComment("")];
 }
 
+// A row's error owner region and its cleanup scope, retired together.
+type RowScopes = { owner: OwnerScope | null; cleanup: CleanupScope };
+
+function retireRowScopes(scope: RowScopes | null): void {
+  if (scope === null) return;
+  retireScope(scope.owner);
+  disposeScope(scope.cleanup);
+}
+
 export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node {
   const each = flattenReactive(rawEach);
   if (typeof renderFn !== "function") {
@@ -535,14 +565,23 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   // Each row is a region of the subtree this For sits in, retired when the row is
   // removed. update() renders every item to learn its key, so a render whose key
   // is already shown is retired at once: its nodes are thrown away.
+  // The same goes for its cleanup scope (PRD-141): a removed row, and every
+  // thrown-away render, disposes what it made.
   const owner = getErrorOwner();
-  const rowScopes = new Map<string, OwnerScope | null>();
-  function renderRow(item: T, index: number): { rendered: Node; scope: OwnerScope | null } {
-    const scope = childScope(owner);
-    return { rendered: buildInScope(scope, () => renderFn(item, index)), scope };
+  const parentCleanup = getCleanupScope();
+  const rowScopes = new Map<string, RowScopes>();
+  function renderRow(item: T, index: number): { rendered: Node; scope: RowScopes } {
+    const scope: RowScopes = {
+      owner: childScope(owner),
+      cleanup: createCleanupScope(parentCleanup),
+    };
+    const rendered = buildInCleanupScope(scope.cleanup, () =>
+      buildInScope(scope.owner, () => renderFn(item, index)),
+    );
+    return { rendered, scope };
   }
   function retireRow(key: string): void {
-    retireScope(rowScopes.get(key) ?? null);
+    retireRowScopes(rowScopes.get(key) ?? null);
     rowScopes.delete(key);
   }
 
@@ -563,7 +602,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     // Render each item to learn its key; a key already shown keeps its nodes.
     const newKeys: string[] = [];
     const fresh = new Map<string, Node[]>();
-    const freshScopes = new Map<string, OwnerScope | null>();
+    const freshScopes = new Map<string, RowScopes>();
     for (let i = 0; i < items.length; i++) {
       const { rendered, scope } = renderRow(items[i] as T, i);
       const key = nodeKeyString(_getNodeKey(rendered), i);
@@ -572,7 +611,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
         fresh.set(key, rowNodesOf(rendered));
         freshScopes.set(key, scope);
       } else {
-        retireScope(scope);
+        retireRowScopes(scope);
       }
     }
 
@@ -594,7 +633,8 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       rowStarts.set(key, first);
       startNodes.add(first);
       extents.set(key, nodes);
-      rowScopes.set(key, freshScopes.get(key) ?? null);
+      const scope = freshScopes.get(key);
+      if (scope !== undefined) rowScopes.set(key, scope);
     }
 
     // Walk the desired order backwards, inserting each row before the previous
@@ -644,7 +684,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       // split into rows. Rendering every item still advances the counters as
       // the server did, so ids after the list match; the rows are rebuilt once
       // hydration has bound to the old ones.
-      for (let i = 0; i < items.length; i++) retireScope(renderRow(items[i] as T, i).scope);
+      for (let i = 0; i < items.length; i++) retireRowScopes(renderRow(items[i] as T, i).scope);
       afterHydration(() => {
         // An update may have landed first and tracked rows this clears.
         for (const node of betweenMarkers()) fireUnmount(node);
@@ -670,7 +710,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       const key = nodeKeyString(_getNodeKey(rendered), i);
       if (serverKey !== null && serverKey !== key) {
         stale.push(boundary);
-        retireScope(scope);
+        retireRowScopes(scope);
       } else {
         rowStarts.set(key, boundary);
         rowScopes.set(key, scope);
@@ -723,7 +763,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   }
 
   if (!isSSR && isReactive(each)) {
-    (each as Reactive<T[]>).subscribe(update);
+    subscribeWhileRendered(each as Reactive<T[]>, update);
   }
 
   return frag ?? document.createDocumentFragment();
@@ -954,9 +994,15 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
   // The active case's region; retired when another case replaces it.
   const owner = getErrorOwner();
   let caseScope: OwnerScope | null = null;
+  const parentCleanup = getCleanupScope();
+  let caseCleanup: CleanupScope | null = null;
   function buildCase(match: MatchDescriptor): Node {
-    caseScope = childScope(owner);
-    return buildInScope(caseScope, () => _freshNode(match.childrenThunk()));
+    const scope = childScope(owner);
+    caseScope = scope;
+    caseCleanup = createCleanupScope(parentCleanup);
+    return buildInCleanupScope(caseCleanup, () =>
+      buildInScope(scope, () => _freshNode(match.childrenThunk())),
+    );
   }
 
   function evaluate(): void {
@@ -970,6 +1016,8 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
     clearBetween(start, end);
     retireScope(caseScope);
     caseScope = null;
+    disposeScope(caseCleanup);
+    caseCleanup = null;
     activeMatch = matched;
     if (!matched) return;
     const built = buildCase(matched);
@@ -1011,10 +1059,10 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
 
   // Subscribe to the `on` value and all reactive Match conditions.
   if (!isSSR) {
-    if (isReactive(on)) on.subscribe(() => evaluate());
+    if (isReactive(on)) subscribeWhileRendered(on, () => evaluate());
     for (const m of matches) {
       if (isReactive(m.when)) {
-        m.when.subscribe(() => evaluate());
+        subscribeWhileRendered(m.when, () => evaluate());
       }
     }
   }
@@ -1126,11 +1174,19 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
   // The scope of whatever is between the anchors now: the children, or the
   // fallback. Each build gets a fresh one, retired when it is replaced.
   let contentScope: OwnerScope | null = null;
+  const parentCleanup = getCleanupScope();
+  let contentCleanup: CleanupScope | null = null;
+  function newContentCleanup(): CleanupScope {
+    contentCleanup = createCleanupScope(parentCleanup);
+    return contentCleanup;
+  }
 
   function buildChildrenScoped(): Node {
     const scope = createOwnerScope(showFallback);
     contentScope = scope;
-    return buildInScope(scope, () => buildChildren(children));
+    return buildInCleanupScope(newContentCleanup(), () =>
+      buildInScope(scope, () => buildChildren(children)),
+    );
   }
 
   // A throw from the fallback, now or from a compute inside it later, goes to
@@ -1138,7 +1194,9 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
   function buildFallback(err: unknown): Node {
     const scope = createOwnerScope(escalate);
     contentScope = scope;
-    return buildInScope(scope, () => renderFallback(fallback, err, reset));
+    return buildInCleanupScope(newContentCleanup(), () =>
+      buildInScope(scope, () => renderFallback(fallback, err, reset)),
+    );
   }
 
   function escalate(err: unknown): void {
@@ -1161,6 +1219,8 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
       fireUnmount(node);
     }
     clearBetween(start, end);
+    disposeScope(contentCleanup);
+    contentCleanup = null;
     let content: Node;
     try {
       content = build();
@@ -1273,14 +1333,20 @@ export function conditional(
   // The shown branch's region; retired when the branch is cleared.
   const owner = getErrorOwner();
   let branchScope: OwnerScope | null = null;
+  const parentCleanup = getCleanupScope();
+  let branchCleanup: CleanupScope | null = null;
   function buildBranch(val: unknown): Node | null {
     const render = val ? renderThen : renderElse;
     if (!render) return null;
-    branchScope = childScope(owner);
-    return buildInScope(branchScope, () => {
-      const node = render();
-      return node === null ? null : _freshNode(node);
-    });
+    const scope = childScope(owner);
+    branchScope = scope;
+    branchCleanup = createCleanupScope(parentCleanup);
+    return buildInCleanupScope(branchCleanup, () =>
+      buildInScope(scope, () => {
+        const node = render();
+        return node === null ? null : _freshNode(node);
+      }),
+    );
   }
 
   // Rebuild the active branch as real DOM between the anchors (post-hydration /
@@ -1290,6 +1356,8 @@ export function conditional(
     clearBetween(start, end);
     retireScope(branchScope);
     branchScope = null;
+    disposeScope(branchCleanup);
+    branchCleanup = null;
     current = buildBranch(val);
     if (current) insertBefore(end, current);
   }
@@ -1315,7 +1383,7 @@ export function conditional(
   }
 
   if (!isSSR && isReactive(condition)) {
-    condition.subscribe(update);
+    subscribeWhileRendered(condition, update);
   }
 
   return frag ?? document.createDocumentFragment();

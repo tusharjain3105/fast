@@ -1,6 +1,14 @@
 import { type RecordedSignal, recordSignal } from "../hmr/registry";
 import { queueNotification, runPropagation, scheduleSubscriberFlush } from "./batch";
-import { getActiveEffect, getActiveOwnerId, markSignal, noteReactiveRead } from "./context";
+import {
+  countingSubscribers,
+  getActiveEffect,
+  getActiveOwnerId,
+  markSignal,
+  noteReactiveRead,
+  noteSource,
+  recordSubscriberCount,
+} from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
@@ -148,6 +156,7 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
         const effect = getActiveEffect();
         if (effect !== null) {
           effects.add(effect);
+          noteSource(effects);
         }
         // Devtools: record an edge from this state to the consuming node.
         const hooks = getDevtoolsHooks();
@@ -200,6 +209,7 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
   // built, so a hot replacement can carry its value across. A no-op when the
   // flag is off, and when the signal is created outside a component run.
   recordSignal(signal as unknown as RecordedSignal);
+  if (countingSubscribers()) recordSubscriberCount(signal, () => effects.size + subscribers.size);
 
   // Dev-only (PRD-116): a guarded signal gets its own setter, so an unguarded one
   // keeps the plain setter above with no check in it.

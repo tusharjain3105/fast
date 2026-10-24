@@ -6,6 +6,7 @@
 // that updates every link in the document in one pass. A link built later by a
 // client render is marked when it is created.
 
+import { runInCleanupScope } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import { snapshot } from "../reactivity/context";
 import { _isDev } from "../reactivity/env";
@@ -258,7 +259,10 @@ let stopUpdater: (() => void) | null = null;
 /** The one url.pathname subscription that keeps every link current. */
 export function _ensureActiveLinkUpdater(): void {
   if (stopUpdater !== null || typeof document === "undefined") return;
-  stopUpdater = compute(() => url.pathname).subscribe(() => _markAllLinks());
+  // Made by the first link rendered, it serves every link: never part of a scope.
+  stopUpdater = runInCleanupScope(null, () =>
+    compute(() => url.pathname).subscribe(() => _markAllLinks()),
+  );
 }
 
 /** Test seam: drops the subscription, for a test that replaced the url store. */

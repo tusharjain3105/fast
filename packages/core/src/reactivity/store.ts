@@ -1,5 +1,5 @@
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect, getActiveOwnerId, noteReactiveRead } from "./context";
+import { getActiveEffect, getActiveOwnerId, noteReactiveRead, noteSource } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, runUnowned } from "./owner";
@@ -120,7 +120,9 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
     if (isSSR) return;
     const effect = getActiveEffect();
     if (effect !== null) {
-      getOrCreateSubscribers(path).add(effect);
+      const subscribers = getOrCreateSubscribers(path);
+      subscribers.add(effect);
+      noteSource(subscribers);
     }
     // Devtools: register this path node and record an edge to the consuming node.
     const hooks = getDevtoolsHooks();

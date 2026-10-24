@@ -18,6 +18,13 @@
 import { adoptInstanceAt, buildInstance, componentId, componentSignature } from "../hmr/registry";
 import { MIDDLEWARE_PREFIXES_KEY } from "../middleware/prefixes";
 import { isCoveredPath } from "../middleware/resolve";
+import {
+  type CleanupScope,
+  createCleanupScope,
+  disposeScope,
+  getCleanupScope,
+  runInCleanupScope,
+} from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
 import { applyRouteTitle } from "../router/client-title";
@@ -168,6 +175,16 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     _setPageLoading(start, inFlight);
   }
 
+  // The page or layout between the anchors renders in a cleanup scope inside
+  // the part of the page this Outlet sits in, disposed when it is cleared (PRD-141).
+  const parentCleanup = getCleanupScope();
+  let contentCleanup: CleanupScope | null = null;
+  function newContentScope(): CleanupScope {
+    disposeScope(contentCleanup);
+    contentCleanup = createCleanupScope(parentCleanup);
+    return contentCleanup;
+  }
+
   const childOutlets: ChildOutlet[] = [];
   let disposed = false;
   let unsubscribe: (() => void) | null = null;
@@ -231,6 +248,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       parent.removeChild(node);
       node = next;
     }
+
+    disposeScope(contentCleanup);
+    contentCleanup = null;
   }
 
   // ---------------------------------------------------------------------------
@@ -316,17 +336,24 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // ---------------------------------------------------------------------------
 
   /** Builds `component` with `props` between the anchors, or adopts the server DOM while hydrating. */
-  function mount(component: AnyComponent, props: Record<string, unknown>, isPage: boolean): void {
+  function mount(
+    component: AnyComponent,
+    props: Record<string, unknown>,
+    isPage: boolean,
+    scope: CleanupScope = newContentScope(),
+  ): void {
     // A page never reaches h(), so this is the only place it can be recorded for
     // hot replacement. Layouts are left out: rebuilding one rebuilds the whole page.
     const hotId = isPage ? componentId(component) : undefined;
     let hot: ReturnType<typeof buildInstance> | null = null;
     let node: Node;
     if (hotId === undefined) {
-      node = pageResultNode(component(props));
+      node = runInCleanupScope(scope, () => pageResultNode(component(props)));
     } else {
       const build = (): Node => pageResultNode(component(props));
-      hot = buildInstance(hotId, componentSignature(component), build, props);
+      hot = runInCleanupScope(scope, () =>
+        buildInstance(hotId, componentSignature(component), build, props),
+      );
       node = hot.result;
     }
 
@@ -424,7 +451,10 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const outer = collectingOutlets;
       collectingOutlets = childOutlets;
       try {
-        mount(nextComponent, { children: Outlet({ depth: depth + 1 }) }, false);
+        // The inner Outlet is made before the layout runs, and belongs to it.
+        const scope = newContentScope();
+        const inner = runInCleanupScope(scope, () => Outlet({ depth: depth + 1 }));
+        mount(nextComponent, { children: inner }, false, scope);
       } finally {
         collectingOutlets = outer;
       }
