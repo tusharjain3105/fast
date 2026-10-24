@@ -1,6 +1,8 @@
 import { For, state, store } from "@fast/core";
 import { live } from "@fast/core/client";
 
+import "./sse.css";
+
 interface Message {
   message: string;
   count: number;
@@ -74,13 +76,6 @@ export default function SSEPage() {
           </For>
         </div>
       </div>
-
-      <style>{`
-        @keyframes slideIn {
-          from { opacity: 0; transform: translateX(-10px); }
-          to { opacity: 1; transform: translateX(0); }
-        }
-      `}</style>
     </div>
   );
 }

@@ -1,0 +1,11 @@
+/* In a stylesheet, not a <style> in the page: the default CSP blocks inline style blocks an app writes. */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
