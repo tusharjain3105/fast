@@ -138,9 +138,8 @@ async function conformingTargets(
 
 export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
   const quick = options.quick ?? false;
-  const levels = connectionLevels({ quick, with1000: options.with1000 });
-  const duration = `${quick ? 1 : DURATION_SECONDS}s`;
   let environment: Record<string, string> = {};
+  let overrides: Record<string, string> = {};
   let guard: LoadGuard | null = null;
   return {
     name: "server",
@@ -148,10 +147,25 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       guard = (options.loadGuard ?? ((log) => createLoadGuard({ log })))(context.log);
       context.log(`  ${guard.describe()}`);
       const active = guard;
+      const allNames = [...new Set([...ROUTES, ...BATTERIES_ROUTES].map((route) => route.name))];
+      const wanted = context.routes ?? [];
+      const unknown = wanted.filter((name) => !allNames.includes(name));
+      if (unknown.length > 0) {
+        throw new Error(`unknown route(s) ${unknown.join(", ")}; known: ${allNames.join(", ")}`);
+      }
+      const levels =
+        (context.connections ?? []).length > 0
+          ? (context.connections ?? [])
+          : connectionLevels({ quick, with1000: options.with1000 });
+      const seconds = context.durationSeconds ?? (quick ? 1 : DURATION_SECONDS);
+      const duration = `${seconds}s`;
+      // A different window measures something else, so it is compared but never a baseline.
+      overrides = seconds === (quick ? 1 : DURATION_SECONDS) ? {} : { duration };
       const chosen = (options.targets ?? SERVER_TARGETS).filter(
         (target) =>
           (context.only.length === 0 || context.only.includes(target.framework.name)) &&
-          (context.runtime === null || target.runtime.name === context.runtime),
+          (context.runtime === null || target.runtime.name === context.runtime) &&
+          (context.batteries !== false || target.batteries !== true),
       );
       const targets = await conformingTargets(chosen, context.log);
       const k6 = Bun.spawnSync([Bun.which("k6") ?? "k6", "version"])
@@ -172,7 +186,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       const scenarios: Scenario[] = [];
       // Route, then level, then framework: each server runs alone, and the frameworks
       // take turns, so a slow stretch of the machine does not land on one of them.
-      const names = new Set([...ROUTES, ...BATTERIES_ROUTES].map((route) => route.name));
+      const names = wanted.length === 0 ? allNames : allNames.filter((n) => wanted.includes(n));
       for (const name of names) {
         for (const connections of levels) {
           for (const target of targets) {
@@ -188,6 +202,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
     conditions: (): Partial<RunConditions> => ({
       mode: quick ? "quick" : "standard",
       environment,
+      overrides,
       ...(guard === null
         ? {}
         : {

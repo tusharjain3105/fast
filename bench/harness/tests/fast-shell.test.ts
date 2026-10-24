@@ -1,10 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { join } from "node:path";
 
-import {
-  BATTERIES_SHELL_TAIL,
-  expectedSsrBody,
-} from "../../suites/server/apps/shared/page.ts";
+import { BATTERIES_SHELL_TAIL, expectedSsrBody } from "../../suites/server/apps/shared/page";
 
 // The server suite's competitor apps copy `fast start`'s document shell byte for
 // byte. That conformance test lives under bench/ and needs bench's own install, so

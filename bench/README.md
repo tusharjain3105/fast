@@ -27,7 +27,19 @@ bun run bench self          # Fast against its own previous runs
 bun run bench client        # js-framework-benchmark: Fast, Solid, Svelte, React, Vue
 bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), k6 at 50 and 200 connections
 bun run bench server --only fast,elysia --runtime bun
+bun run bench server --only fast,elysia --routes ssr,json --connections 50 --duration 60 --no-batteries
 ```
+
+The server suite can be narrowed for a targeted run:
+
+- `--routes ssr,json`: only these routes (unknown names fail and list the known ones).
+- `--connections 50`: only these connection levels.
+- `--duration 60`: seconds per measured run (default 5). Each scenario runs a warmup plus 3
+  measured runs, so one scenario takes about 4 x the duration. A run with a non-default duration
+  is compared with earlier runs but never becomes a baseline.
+- `--no-batteries`: skip the batteries variants.
+
+Baselines are kept per scenario, so a narrowed run is compared only on the scenarios it ran.
 
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
 earlier run of the same suite, machine and mode. The threshold is the larger of

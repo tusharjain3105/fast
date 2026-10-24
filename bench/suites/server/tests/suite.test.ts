@@ -97,6 +97,61 @@ describe("server suite: scenarios", () => {
     expect(new Set(scenarios.map((scenario) => scenario.framework.name))).toEqual(new Set(["one"]));
   }, 60_000);
 
+  it("--routes and --connections keep only the named routes and levels", async () => {
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [fixtureTarget("one", "good-server.ts")],
+    });
+    const scenarios = await suite.scenarios({
+      only: [],
+      runtime: null,
+      routes: ["ssr", "json"],
+      connections: [200],
+      log: () => {},
+    });
+    expect(scenarios.map((scenario) => scenario.name)).toEqual(["json/c=200", "ssr/c=200"]);
+    expect(suite.conditions?.().environment).toMatchObject({ connections: "200" });
+  }, 60_000);
+
+  it("--routes with an unknown name: throws, listing the known ones", async () => {
+    const suite = createServerSuite({ loadGuard: quietGuard(), targets: [] });
+    await expect(
+      suite.scenarios({ only: [], runtime: null, routes: ["nope"], log: () => {} }),
+    ).rejects.toThrow(/unknown route\(s\) nope; known: plaintext, json/);
+  });
+
+  it("--no-batteries drops the batteries targets before starting them", async () => {
+    const batteries: ServerTarget = {
+      ...fixtureTarget("two", "no-such-server.ts"),
+      batteries: true,
+    };
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [fixtureTarget("one", "good-server.ts"), batteries],
+    });
+    const scenarios = await suite.scenarios({
+      only: [],
+      runtime: null,
+      batteries: false,
+      log: () => {},
+    });
+    expect(new Set(scenarios.map((scenario) => scenario.framework.name))).toEqual(new Set(["one"]));
+  }, 60_000);
+
+  it("--duration sets the window and marks the run as an override, never a baseline", async () => {
+    const suite = createServerSuite({ loadGuard: quietGuard(), targets: [] });
+    await suite.scenarios({ only: [], runtime: null, durationSeconds: 60, log: () => {} });
+    expect(suite.conditions?.()).toMatchObject({
+      environment: { "load-duration": "60s" },
+      overrides: { duration: "60s" },
+    });
+    const plain = createServerSuite({ loadGuard: quietGuard(), targets: [] });
+    await plain.scenarios({ only: [], runtime: null, log: () => {} });
+    expect(plain.conditions?.().overrides).toEqual({});
+  });
+
   it("each scenario starts its server alone between two load readings, and stops it after", async () => {
     const lines: string[] = [];
     const suite = createServerSuite({
