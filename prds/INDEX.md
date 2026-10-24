@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**95 of 122 PRDs complete**, 388 of 472 tasks ticked.
+**95 of 122 PRDs complete**, 389 of 472 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -50,7 +50,7 @@ its own commits and solution note saying the old number.
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | Not started |
-| 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | In progress (1/3) |
+| 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | In progress (2/3) |
 
 ## Complete (95)
 
