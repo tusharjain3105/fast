@@ -328,7 +328,11 @@ describe("security.bodyLimit: configured", () => {
           controller.close();
         },
       });
-      const streamed = await fetch(`${server.origin}/api/echo`, { method: "POST", body: stream });
+      const streamed = await fetch(`${server.origin}/api/echo`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: stream,
+      });
       expect(await streamed.json()).toEqual({ size: 608 });
     } finally {
       await server.stop();
@@ -706,6 +710,24 @@ async function expectOwnBody(server: Server): Promise<void> {
   // A JSON body is still parsed into ctx.body, and the handler can read it again.
   const json = await postJson(server.origin, "/api/text", { n: 1 });
   expect(await json.json()).toEqual({ text: '{"n":1}', body: { n: 1 } });
+  // Parsed only under a JSON Content-Type, in any case, with parameters or a +json suffix.
+  for (const type of ["Application/JSON; charset=utf-8", "application/vnd.api+json"]) {
+    const typed = await fetch(`${server.origin}/api/text`, {
+      method: "POST",
+      headers: { "content-type": type },
+      body: '{"n":2}',
+    });
+    expect(await typed.json()).toEqual({ text: '{"n":2}', body: { n: 2 } });
+  }
+  const untypedHeaders: Record<string, string>[] = [{ "content-type": "text/plain" }, {}];
+  for (const headers of untypedHeaders) {
+    const untyped = await fetch(`${server.origin}/api/text`, {
+      method: "POST",
+      headers,
+      body: new Blob(['{"n":3}']),
+    });
+    expect(await untyped.json()).toEqual({ text: '{"n":3}', body: null });
+  }
 }
 
 async function expectNotShared(server: Server): Promise<void> {

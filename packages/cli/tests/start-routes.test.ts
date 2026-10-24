@@ -306,7 +306,12 @@ describe("fast start - route handlers through Bun's router", () => {
       body: null,
       locals: {},
     });
-    const post = await fetch(`${origin}/api/plain`, { method: "POST", body: '{"n":1}' });
+    // PRD-78: ctx.body is parsed under a JSON Content-Type only.
+    const post = await fetch(`${origin}/api/plain`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"n":1}',
+    });
     expect(await post.json()).toEqual({ body: { n: 1 } });
     const bad = await fetch(`${origin}/api/plain`, { method: "POST", body: "not json" });
     expect(await bad.json()).toEqual({ body: null });
@@ -316,7 +321,11 @@ describe("fast start - route handlers through Bun's router", () => {
       error: "Internal Server Error",
       requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
-    const later = await fetch(`${origin}/api/plain`, { method: "PATCH", body: "[2]" });
+    const later = await fetch(`${origin}/api/plain`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: "[2]",
+    });
     expect(await later.json()).toEqual({ later: [2] });
   });
 

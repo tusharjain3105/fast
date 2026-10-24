@@ -14,12 +14,12 @@ interface RouteHandlerContext {
   url: URL;                                  // the request URL: pathname, searchParams
   params: Record<string, string | string[]>; // a catch-all is string[]
   query: Record<string, string>;
-  body?: unknown;                            // the body parsed as JSON, or undefined
+  body?: unknown;                            // a JSON body, parsed; otherwise undefined
   [key: string]: unknown;
 }
 ```
 
-`body` is parsed from a copy, so a handler can still read the request itself:
+`body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. It is parsed from a copy, so a handler can still read the request itself:
 `await request.formData()` for a form post, `await request.text()` for anything else (within
 `security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
 
@@ -186,7 +186,7 @@ For sessions, use [`@fast/session`](../data/session.mdx) rather than setting coo
 | Ambient request | `Fast.server`, AsyncLocalStorage | `headers()`, `cookies()`, request-scoped functions | `Astro.request`, `Astro.locals` | `getWebRequest()` |
 | Cookies | `CookieAPI`, staged writes | `cookies()` read and write | `Astro.cookies` | `getCookie` / `setCookie` |
 | Middleware | `_middleware.ts`, chosen by directory | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
-| Body parsing | Automatic into `ctx.body` | `await request.json()` | Manual | Depends |
+| Body parsing | A JSON body, automatically into `ctx.body` | `await request.json()` | Manual | Depends |
 
 Middleware is where the designs differ most. Next's `middleware.ts` is one file for the application with a `matcher` deciding what it covers. Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
 

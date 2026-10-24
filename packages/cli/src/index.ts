@@ -2037,12 +2037,19 @@ export default function Page() {
       return serverStorage.run(lazyRequestContext(req), fn);
     }
 
+    // application/json or a +json type, in any case and with any parameters.
+    function isJsonType(type: string | null): boolean {
+      if (type === null) return false;
+      const essence = type.split(";")[0]?.trim().toLowerCase() ?? "";
+      return Object.is(essence, "application/json") || essence.endsWith("+json");
+    }
+
     /**
-     * `ctx.body`: the body parsed as JSON, or undefined. Read from a copy, so the handler
+     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
      * can still read the request itself (`formData()`, `text()`).
      */
     async function parsedBody(req: Request): Promise<unknown> {
-      if (req.body === null) return undefined;
+      if (req.body === null || !isJsonType(req.headers.get("content-type"))) return undefined;
       try {
         return await req.clone().json();
       } catch {
