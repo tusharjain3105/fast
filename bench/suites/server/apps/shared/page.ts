@@ -36,9 +36,10 @@ export const SSR_ITEMS: Item[] = Array.from({ length: 100 }, (_, index) => ({
 // each renders the list itself with its own HTML renderer.
 export const SHELL_HEAD = `
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Fast App</title>
     
     <style>
@@ -48,10 +49,11 @@ export const SHELL_HEAD = `
     
 </head>
 <body style="margin:0">
-    <div id="root"><!--outlet-0-start-->`;
+    <div id="root" data-fast-hydrate><!--outlet-0-start-->`;
 
 export const SHELL_TAIL = `<!--outlet-0-end--><script id="fast-state" type="application/json">{}</script></div>
     <script type="module" src="/.fast/dist/client-entry.js"></script>
+    
     
     
 </body>
