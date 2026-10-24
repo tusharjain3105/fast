@@ -2,7 +2,7 @@
 
 **Type:** feature
 **Services:** `@fast/core` (reactivity), docs
-**Depends on:** none. Coordinates with PRD-80 (`invalidate(key)`), which reuses the same keys
+**Depends on:** PRD-141 (scopes that dispose queries on unmount; found missing when task 1 started, 2026-10-24). Coordinates with PRD-80 (`invalidate(key)`), which reuses the same keys
 **Approved:** 2026-10-23 (user: "a", share in-flight and result by key, browser across mounted components, server per request, opt-in by key). Rows marked *PM* were decided by the PM on that answer and are open to review.
 
 ## Overview
@@ -23,7 +23,7 @@ out of scope; this PRD takes it.
 |---|---|---|
 | What is shared | Queries with the same `key` share one in-flight request and one result: `data`, `loading`, `error`, `status` read the same values (user, 2026-10-23: a) | Share the request only; share nothing |
 | Opt-in | Sharing needs a `key`. A query without one behaves as today (user: a) | Share by getter identity |
-| Browser scope | One entry per key while at least one query with that key is live (mounted, or created outside a component and not disposed). When the last one goes, the entry and any in-flight request are dropped; the next query with that key fetches fresh (*PM*) | Keep results for a cache time (that is a cache, PRD-80 and later) |
+| Browser scope | One entry per key while at least one query with that key is live: not yet disposed by its PRD-141 scope or by `dispose()`. When the last one goes, the entry and any in-flight request are dropped; the next query with that key fetches fresh (*PM*) | Keep results for a cache time (that is a cache, PRD-80 and later) |
 | Server scope | Per request: queries with the same key in one request share one run and one hydration entry. Never shared across requests or visitors (user: a) | Process-wide (would leak data between visitors) |
 | Which getter runs | The first live query's getter, and its reactive dependencies drive re-runs for all. Same key means same data: two queries that pass different getters under one key are a bug, and `fast dev` warns when a second query's getter is a different function from a different call site (*PM*) | Run each getter and merge |
 | `refetch()` and `mutate()` | On any sharing query they act on the shared entry, so every reader updates (*PM*) | Per instance |
@@ -94,3 +94,9 @@ share a key with getters from different call sites.
   cache; option c, not chosen).
 - Reactive keys.
 - Sharing `loader` results between routes (PRD-80 and PRD-74 own loaders).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-24 | Task 1 found queries are never disposed and components have no cleanup scope | Foundation PRD-141 first; the method is `dispose()` (user: 1a, dispose) | Depends on, Decisions "Browser scope" |
