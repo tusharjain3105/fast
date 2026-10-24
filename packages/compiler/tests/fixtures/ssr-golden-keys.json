@@ -42,6 +42,8 @@
     "routes/csp/sweep/ssr.tsx [anon] in layouts",
     "routes/csp/sweep/static.tsx [anon]",
     "routes/csp/sweep/static.tsx [anon] in layouts",
+    "routes/csrf/bare.tsx [anon]",
+    "routes/csrf/bare.tsx [anon] in layouts",
     "routes/error-boundary/index.tsx [anon]",
     "routes/error-boundary/index.tsx [anon] in layouts",
     "routes/error-boundary/widget.tsx [anon]",

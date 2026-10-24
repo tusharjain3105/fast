@@ -30,6 +30,7 @@ import {
   _runWithResponseCookies,
   type ResponseCookies,
 } from "../../core/src/server/cookie";
+import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
 import {
   errorDetail,
   GENERIC_ERROR_MESSAGE,
@@ -774,7 +775,7 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readBodyLimit, readHideErrors, readSecurityConfig } =
+    const { appScriptSources, readBodyLimit, readCsrf, readHideErrors, readSecurityConfig } =
       await import("./security-config");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
@@ -4051,9 +4052,29 @@ export default undefined;
       };
     }
 
+    // ---- PRD-78: a form post without the visitor's CSRF token is a 403 ----
+    const csrf = readCsrf(fastConfig?.security);
+
+    function csrfChecked<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (!csrf) return answer;
+      return (req, ...rest) => {
+        if (!_needsCsrfCheck(req)) return answer(req, ...rest);
+        // Fast's own endpoints refuse anything but JSON themselves; Studio is dev tooling.
+        const { pathname } = new URL(req.url);
+        if (isFrameworkPath(pathname) || (isDev && Object.is(pathname, CSP_REPORT_PATH))) {
+          return answer(req, ...rest);
+        }
+        return _hasValidCsrfToken(req).then((valid) =>
+          valid ? answer(req, ...rest) : _csrfRefusal(),
+        );
+      };
+    }
+
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return secureAnswer(limited(route as AppRoute)) as R;
+      return secureAnswer(limited(csrfChecked(route as AppRoute))) as R;
     }
 
     // Bun's static routes are headed once here: their headers are the same on every request.
@@ -4083,7 +4104,7 @@ export default undefined;
     const securedOptions = {
       ...serveOptions,
       fetch: secureAnswer(
-        limited(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+        limited(csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer)),
       ),
       maxRequestBodySize: bunMaxRequestBodySize(bodyLimit),
     } as typeof serveOptions;

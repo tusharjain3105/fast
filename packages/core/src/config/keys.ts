@@ -469,6 +469,14 @@ export const CONFIG_KEYS = [
     summary:
       "An unexpected server error answers a generic body with a request id; the log has the rest.",
   },
+  {
+    path: "security.csrf",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "A form or text/plain POST without the visitor's `_csrf` token is a 403.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];

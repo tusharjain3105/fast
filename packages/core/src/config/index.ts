@@ -411,6 +411,15 @@ export interface FastSecurityConfig {
    * Default: true, in fast start only
    */
   hideErrors?: boolean;
+  /**
+   * A form-encoded, multipart or `text/plain` POST must carry the visitor's CSRF token in a
+   * `_csrf` field matching the `__Host-fast-csrf` cookie (`csrfToken()` issues both), or it
+   * is refused with 403 before any middleware or handler runs. JSON is refused cross-site by
+   * the browser's preflight and needs no token. `false` turns the check off.
+   *
+   * Default: true
+   */
+  csrf?: boolean;
 }
 
 /**

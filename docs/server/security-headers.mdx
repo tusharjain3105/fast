@@ -30,6 +30,7 @@ export default defineConfig({
     }, // headers: false turns the non-CSP headers off
     bodyLimit: 1_048_576, // bytes; a larger request body is a 413. false: no cap
     hideErrors: true, // fast start: unexpected errors answer generically, with a request id
+    csrf: true, // a form or text/plain POST needs the visitor's _csrf token
   },
 });
 ```
@@ -209,6 +210,41 @@ the message or a request id.
     at GET (routes/api/orders.ts:4:9)
 Caused by: Error: connect ECONNREFUSED 10.0.0.5:5432
 ```
+
+**CSRF tokens for forms.** A page on another site can post a form to yours, and the
+browser sends your visitor's cookies with it. So a POST whose body is form-encoded,
+`multipart/form-data` or `text/plain` must carry the visitor's token in a `_csrf` field,
+matching the `__Host-fast-csrf` cookie, or it is refused with 403 before any middleware or
+handler runs. `csrfToken()` from `@fast/core/server` issues both: call it in the page's
+loader and render the value in a hidden input.
+
+```tsx
+import { CSRF_FIELD, csrfToken } from "@fast/core/server";
+
+export function loader() {
+  return { csrf: csrfToken() };
+}
+
+export default function Contact({ data }: { data: { csrf: string } }) {
+  return (
+    <form method="post" action="/contact">
+      <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
+      <textarea name="message" />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+The form works with JavaScript off. The token is 256 random bits; the cookie is
+`HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/`, and the `__Host-` prefix stops a
+subdomain from setting it. Browsers keep it on `http://localhost`, so `fast dev` uses the
+same name. There is no secret to configure. With `@fast/session`, the token names the
+session it was issued for: after a login or logout, render the form again for a fresh one.
+A page that calls `csrfToken()` is per visitor, so a static, ISR or PPR page is not cached
+(BYPASS). JSON posts need no token: a cross-site page cannot send JSON without the
+browser's preflight, and `rpc()` takes only JSON. Fast's own endpoints are not checked.
+`csrf: false` turns the check off.
 
 **Strict style attributes.** `styleAttributes: false` makes `style="..."` need the policy
 too. Server-rendered `style={{...}}` then stops applying; use classes.

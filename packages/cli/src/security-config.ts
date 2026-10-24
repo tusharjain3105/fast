@@ -165,6 +165,11 @@ export function readHideErrors(security: unknown): boolean {
   return (security as FastSecurityConfig | undefined)?.hideErrors ?? true;
 }
 
+/** `security.csrf` of a validated config. */
+export function readCsrf(security: unknown): boolean {
+  return (security as FastSecurityConfig | undefined)?.csrf ?? true;
+}
+
 /** `security.bodyLimit` of a validated config: bytes, or false for no cap. */
 export function readBodyLimit(security: unknown): number | false {
   return (security as FastSecurityConfig | undefined)?.bodyLimit ?? DEFAULT_BODY_LIMIT;
