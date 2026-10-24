@@ -1,7 +1,7 @@
 // The active effect is the re-run function of the currently executing compute().
 // When state() is read inside withTracking(), it registers the active effect
 // as a subscriber so it is called when the value changes.
-type Effect = () => void;
+export type Effect = () => void;
 
 let activeEffect: Effect | null = null;
 

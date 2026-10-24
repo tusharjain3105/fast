@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
   _reinitUrlStore,
+  batch,
   compute,
   conditional,
+  ErrorBoundary,
   For,
   h,
   Lazy,
@@ -694,9 +696,259 @@ describe("cleanup scopes: a disposed query", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(q.data.value).toBeNull();
-    expect(q.loading.value).toBe(true);
+    expect(q.loading.value).toBe(false);
     q.refetch();
     expect(requests.length).toBe(1);
+    container.remove();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1 review: disposed work never runs again; bind and onMount join their scope
+// ---------------------------------------------------------------------------
+
+describe("cleanup scopes: disposed work never runs again", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  function branchWithCompute(when: { readonly value: unknown }): { container: HTMLDivElement } {
+    const container = attach(
+      Show({
+        when: when as ReturnType<typeof state<boolean>>,
+        children: () =>
+          h(
+            "p",
+            null,
+            compute(() => {
+              computeRuns++;
+              return source.value;
+            }),
+          ),
+      }),
+    );
+    return { container };
+  }
+
+  it("a compute whose flush was pending when its branch closed in a batch does not run", () => {
+    const open = state(true);
+    const { container } = branchWithCompute(open);
+    const before = computeRuns;
+    batch(() => {
+      open.value = false;
+      source.value = 1;
+    });
+    expect(computeRuns).toBe(before);
+    expect(_subscriberCount(source)).toBe(0);
+    container.remove();
+  });
+
+  it("a branch closed by a propagation cascade does not run its compute", () => {
+    const gate = compute(() => source.value === 0);
+    const { container } = branchWithCompute(gate);
+    const before = computeRuns;
+    source.value = 1;
+    expect(computeRuns).toBe(before);
+    source.value = 2;
+    expect(computeRuns).toBe(before);
+    container.remove();
+  });
+
+  it("a state subscriber removed earlier in the same flush is not called", () => {
+    // Opened after the outer Show subscribed, so the inner one subscribes after
+    // it and is still in the flush's snapshot when the outer branch closes.
+    const shown = state(false);
+    let fallbackBuilds = 0;
+    const container = attach(
+      Show({
+        when: shown,
+        children: () =>
+          Show({
+            when: shown,
+            fallback: () => {
+              fallbackBuilds++;
+              return h("i", null, "inner fallback");
+            },
+            children: () => h("b", null, "inner"),
+          }),
+      }),
+    );
+    shown.value = true;
+    shown.value = false;
+    expect(fallbackBuilds).toBe(0);
+    expect(_subscriberCount(shown)).toBe(1);
+    container.remove();
+  });
+
+  it("a subscriber that closes its own branch mid-flush leaves nothing running", () => {
+    const open = state(true);
+    const container = attach(
+      Show({
+        when: open,
+        children: () => {
+          const watcher = compute(() => source.value);
+          watcher.subscribe((v) => {
+            if (v === 1) open.value = false;
+          });
+          return h(
+            "div",
+            null,
+            h(Widget, null),
+            compute(() => {
+              computeRuns++;
+              return source.value;
+            }),
+          );
+        },
+      }),
+    );
+    expectRunning(1);
+    expect(() => {
+      source.value = 1;
+    }).not.toThrow();
+    expect(container.textContent).toBe("");
+    expectAllDisposed();
+    container.remove();
+  });
+});
+
+describe("cleanup scopes: bind and onMount", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  it("a bind: two-way subscription goes with its branch", () => {
+    const text = state("a");
+    const open = state(true);
+    const container = attach(
+      Show({ when: open, children: () => h("input", { "bind:value": text }) }),
+    );
+    expect(_subscriberCount(text)).toBeGreaterThan(0);
+    open.value = false;
+    expect(_subscriberCount(text)).toBe(0);
+    container.remove();
+  });
+
+  it("a query and compute made in onMount are disposed with the branch", () => {
+    const open = state(true);
+    const container = attach(
+      Show({
+        when: open,
+        children: () =>
+          h("div", {
+            onMount: () => {
+              query((signal) => {
+                void source.value;
+                requests.push(signal);
+                return new Promise<never>(() => {});
+              });
+              const c = compute(() => {
+                computeRuns++;
+                return source.value;
+              });
+              void c.value;
+            },
+          }),
+      }),
+    );
+    open.value = false;
+    open.value = true;
+    expect(liveRequests()).toBe(1);
+    open.value = false;
+    expectAllDisposed();
+    container.remove();
+  });
+});
+
+describe("cleanup scopes: a query disposed mid-flight", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  function branchWithQuery(open: ReturnType<typeof state<boolean>>): {
+    container: HTMLDivElement;
+    q: () => ReturnType<typeof query<number>>;
+    resolveLast: (value: number) => void;
+  } {
+    let q!: ReturnType<typeof query<number>>;
+    const resolvers: ((value: number) => void)[] = [];
+    const container = attach(
+      Show({
+        when: open,
+        children: () => {
+          q = query(
+            () =>
+              new Promise<number>((res) => {
+                void source.value;
+                resolvers.push(res);
+              }),
+          );
+          return h("p", null, "q");
+        },
+      }),
+    );
+    return { container, q: () => q, resolveLast: (v) => resolvers[resolvers.length - 1]?.(v) };
+  }
+
+  it("stops loading and stays 'loading' when it never settled", () => {
+    const open = state(true);
+    const { container, q } = branchWithQuery(open);
+    open.value = false;
+    expect(q().loading.value).toBe(false);
+    expect(q().status.value).toBe("loading");
+    container.remove();
+  });
+
+  it("stops loading and keeps its last settled status", async () => {
+    const open = state(true);
+    const { container, q, resolveLast } = branchWithQuery(open);
+    resolveLast(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(q().status.value).toBe("success");
+    source.value = 1;
+    expect(q().loading.value).toBe(true);
+    open.value = false;
+    expect(q().loading.value).toBe(false);
+    expect(q().status.value).toBe("success");
+    expect(q().data.value).toBe(1);
+    container.remove();
+  });
+});
+
+describe("cleanup scopes: ErrorBoundary", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  it("children, fallback and reset each dispose what the content they replace made", () => {
+    const boom = state(false);
+    let reset!: () => void;
+    const container = attach(
+      ErrorBoundary({
+        fallback: (_err: Error, again: () => void) => {
+          reset = again;
+          return h(Widget, { name: "fallback" });
+        },
+        children: () =>
+          h(
+            "div",
+            null,
+            h(Widget, { name: "children" }),
+            compute(() => {
+              if (boom.value) throw new Error("boom");
+              return "ok";
+            }),
+          ),
+      }),
+    );
+    expectRunning(1);
+
+    boom.value = true;
+    expect(MockWebSocket.instances.find((s) => s.url.endsWith("/children"))?.closed).toBe(true);
+    expectRunning(1);
+
+    boom.value = false;
+    reset();
+    expect(MockWebSocket.instances.find((s) => s.url.endsWith("/fallback"))?.closed).toBe(true);
+    expectRunning(1);
+    expect(_subscriberCount(boom)).toBe(1);
     container.remove();
   });
 });

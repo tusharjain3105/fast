@@ -8,6 +8,7 @@
 // validation runs on.
 // ---------------------------------------------------------------------------
 
+import { onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import { withTracking } from "../reactivity/context";
 import { isStoreProxy } from "../reactivity/store";
@@ -316,7 +317,8 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
   }
 
   apply(reader.value);
-  reader.subscribe(apply);
+  // The box may outlive this element: unsubscribe when its part of the page goes (PRD-141).
+  onScopeDispose(reader.subscribe(apply));
 
   const writeEvent = typing || kind === "range" ? "input" : "change";
   el.addEventListener(writeEvent, write);

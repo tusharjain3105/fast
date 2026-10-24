@@ -1,6 +1,6 @@
 import { queueNotification } from "./batch";
 import { onScopeDispose } from "./cleanup";
-import { _trackInto, markSignal, unlinkEffect } from "./context";
+import { _trackInto, type Effect, markSignal, unlinkEffect } from "./context";
 import {
   getDevtoolsHooks,
   nextDevId,
@@ -114,9 +114,11 @@ export function query<T>(
 
   // The subscriber sets the current run's effect joined, so a disposed query
   // leaves every one of them (PRD-141).
-  const sources = new Set<Set<() => void>>();
-  let linkedEffect: (() => void) | null = null;
+  const sources = new Set<Set<Effect>>();
+  let linkedEffect: Effect | null = null;
   let disposed = false;
+  // The status before the run in flight, restored if that run is dropped.
+  let settledStatus: QueryStatus = "loading";
 
   function dispose(): void {
     if (disposed) return;
@@ -127,6 +129,11 @@ export function query<T>(
     _controller = null;
     unlinkEffect(linkedEffect, sources);
     linkedEffect = null;
+    // A dropped run never finishes loading: show the last settled outcome.
+    if (_loading.peek()) {
+      _loading.value = false;
+      _status.value = settledStatus;
+    }
   }
 
   // Made while a part of the page rendered: goes with that part.
@@ -143,6 +150,8 @@ export function query<T>(
     const signal = _controller.signal;
 
     // Stale-while-revalidate: retain old data while re-fetching.
+    const previous = _status.peek();
+    if (previous !== "loading") settledStatus = previous;
     _loading.value = true;
     _status.value = "loading";
     _error.value = null;

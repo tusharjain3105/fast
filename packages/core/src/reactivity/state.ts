@@ -11,7 +11,7 @@ import {
 } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
-import { type ErrorOwner, getErrorOwner, guardWithOwner, runUnowned } from "./owner";
+import { getErrorOwner, guardWithOwner, runUnowned } from "./owner";
 import { _serverSignalWritten } from "./request-scope";
 import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
@@ -75,6 +75,8 @@ export type StateOptions = {
 //   is why the value is typed read-only. store() is the primitive to edit in place.
 // - In SSR mode subscribe() is a no-op, and a write is ignored (PRD-117): on the
 //   server a state() is a constant holding its initial value.
+type StateSubscriber<T> = { cb: (value: T) => void; active: boolean };
+
 export function state<T>(initial: T, options: StateOptions & { readonly: false }): MutableState<T>;
 export function state<T>(initial: T, options?: StateOptions): State<T>;
 export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
@@ -85,17 +87,13 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
   // Stored separately so re-run functions receive no argument.
   const effects = new Set<() => void>();
 
-  // External subscribers registered via .subscribe() — receive the new value.
-  const subscribers = new Set<(value: T) => void>();
-  // Created on the first subscribe inside an <ErrorBoundary>; null otherwise.
-  let guardedByCallback: Map<(value: T) => void, (value: T) => void> | null = null;
-
-  function guardOnce(owner: ErrorOwner, cb: (value: T) => void): (value: T) => void {
-    const guarded = guardWithOwner(owner, cb);
-    guardedByCallback ??= new Map();
-    guardedByCallback.set(cb, guarded);
-    return guarded;
-  }
+  // External subscribers registered via .subscribe(), receiving the new value.
+  // A record goes inactive on unsubscribe, so a flush whose snapshot still holds
+  // it skips it: one removed earlier in the same flush (its part of the page
+  // disposed by an earlier subscriber, PRD-141) is never called.
+  const subscribers = new Set<StateSubscriber<T>>();
+  // One record per callback, for subscribe-once. Made on the first subscribe.
+  let recordByCallback: Map<(value: T) => void, StateSubscriber<T>> | null = null;
 
   // Devtools: register this node so the reactivity graph can enumerate it. Id is
   // allocated only when devtools is enabled (one null check; zero cost otherwise).
@@ -143,8 +141,8 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
   function flushSubscribers(): void {
     if (!subscribersOwed) return;
     subscribersOwed = false;
-    forEachSnapshot(subscribers, (s) => {
-      s(_value);
+    forEachSnapshot(subscribers, (record) => {
+      if (record.active) record.cb(_value);
     });
   }
 
@@ -191,16 +189,22 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
       if (isSSR) return () => {};
 
       // PRD-95: a callback subscribed inside an <ErrorBoundary> reports its throw
-      // there. The wrapper is remembered per callback to keep subscribe-once.
-      const owner = getErrorOwner();
-      const entry =
-        guardedByCallback?.get(cb) ??
-        (owner === null || subscribers.has(cb) ? cb : guardOnce(owner, cb));
-      subscribers.add(entry);
+      // there. The record is remembered per callback to keep subscribe-once.
+      recordByCallback ??= new Map();
+      let record = recordByCallback.get(cb);
+      if (record === undefined) {
+        const owner = getErrorOwner();
+        record = { cb: owner === null ? cb : guardWithOwner(owner, cb), active: true };
+        recordByCallback.set(cb, record);
+        subscribers.add(record);
+      }
+      const subscribed = record;
       return () => {
-        subscribers.delete(entry);
-        // An old unsubscribe called again must not drop a newer guard's entry.
-        if (entry !== cb && guardedByCallback?.get(cb) === entry) guardedByCallback.delete(cb);
+        // An old unsubscribe called again must not drop a newer record.
+        if (recordByCallback?.get(cb) !== subscribed) return;
+        subscribed.active = false;
+        subscribers.delete(subscribed);
+        recordByCallback.delete(cb);
       };
     },
   };

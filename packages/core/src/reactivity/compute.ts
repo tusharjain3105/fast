@@ -10,6 +10,7 @@ import {
 import {
   _trackInto,
   countingSubscribers,
+  type Effect,
   getActiveEffect,
   getActiveOwnerId,
   getReactiveReadCount,
@@ -128,6 +129,8 @@ export function compute<T>(getter: () => T): Computed<T> {
   }
 
   function flushOwned(): void {
+    // Disposed after this flush was scheduled: its part of the page is gone.
+    if (disposed) return;
     if (_stale) {
       try {
         evaluate();
@@ -161,8 +164,8 @@ export function compute<T>(getter: () => T): Computed<T> {
   // module-level compute first read inside a branch never joins the branch.
   const runBody = owner === null ? runGetter : runOwnedGetter;
   const cleanupParent = isSSR ? null : getCleanupScope();
-  const sources: Set<Set<() => void>> | null = cleanupParent === null ? null : new Set();
-  let linkedEffect: (() => void) | null = null;
+  const sources: Set<Set<Effect>> | null = cleanupParent === null ? null : new Set();
+  let linkedEffect: Effect | null = null;
   let runCleanup: CleanupScope | null = null;
   let disposed = false;
 
@@ -263,6 +266,7 @@ export function compute<T>(getter: () => T): Computed<T> {
   // Both functions are stable references so the Set deduplicates them when
   // the same compute is reachable via multiple paths (diamond graph).
   function notify(): void {
+    if (disposed) return;
     _stale = true;
 
     // Schedule subscriber notification — deferred if inside a propagation scope.
@@ -283,6 +287,7 @@ export function compute<T>(getter: () => T): Computed<T> {
   }
 
   function flushSubscribers(): void {
+    if (disposed) return;
     // An early reader in this flush may already have re-evaluated: reuse its run.
     // Checked once, not per subscriber: a subscriber that writes a dep runs this
     // compute's nested flush before its write returns, so the compute is fresh
