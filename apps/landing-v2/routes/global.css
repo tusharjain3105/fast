@@ -5,24 +5,11 @@
  * policy's font-src 'self' to allow.
  */
 
-:root,
-:root[data-theme="dark"] {
-  --bg: #101214;
-  --panel: #171a1d;
-  --panel-2: #1d2125;
-  --line: #2c3238;
-  --text: #e7e9eb;
-  --muted: #a2abb4;
-  --link: #e7e9eb;
-  --flash: #4ade80;
-  --flash-bg: rgba(74, 222, 128, 0.3);
-  --rerun: #fbbf24;
-  --rerun-bg: rgba(251, 191, 36, 0.24);
-  --focus: #93c5fd;
-  color-scheme: dark;
-}
-
-:root[data-theme="light"] {
+/*
+ * Light is the default. The server writes the visitor's theme on .page from a cookie, and :has()
+ * carries it up to the root, so html and body paint right before any script runs.
+ */
+:root {
   --bg: #ffffff;
   --panel: #f5f6f7;
   --panel-2: #eceef0;
@@ -36,6 +23,22 @@
   --rerun-bg: rgba(245, 158, 11, 0.3);
   --focus: #1d4ed8;
   color-scheme: light;
+}
+
+:root:has(.page[data-theme="dark"]) {
+  --bg: #101214;
+  --panel: #171a1d;
+  --panel-2: #1d2125;
+  --line: #2c3238;
+  --text: #e7e9eb;
+  --muted: #a2abb4;
+  --link: #e7e9eb;
+  --flash: #4ade80;
+  --flash-bg: rgba(74, 222, 128, 0.3);
+  --rerun: #fbbf24;
+  --rerun-bg: rgba(251, 191, 36, 0.24);
+  --focus: #93c5fd;
+  color-scheme: dark;
 }
 
 :root {
@@ -155,15 +158,15 @@ pre {
   cursor: pointer;
 }
 
-.theme-light-label {
+.theme-dark-label {
   display: none;
 }
 
-:root[data-theme="light"] .theme-light-label {
+.page[data-theme="dark"] .theme-dark-label {
   display: inline;
 }
 
-:root[data-theme="light"] .theme-dark-label {
+.page[data-theme="dark"] .theme-light-label {
   display: none;
 }
 

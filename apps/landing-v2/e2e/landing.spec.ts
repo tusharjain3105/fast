@@ -38,14 +38,27 @@ async function watchViolations(page: Page): Promise<string[]> {
 // Handlers are live once a click changes something. The theme switch is the cheapest
 // handler to prove that with, and it is put back afterwards.
 async function waitForHydration(page: Page): Promise<void> {
-  const html = page.locator("html");
+  const themed = page.locator(".page");
+  const start = (await themed.getAttribute("data-theme")) ?? "light";
+  const other = start === "light" ? "dark" : "light";
   await expect(async () => {
     await page.getByTestId("theme-toggle").click();
-    await expect(html).toHaveAttribute("data-theme", "light", { timeout: 500 });
+    await expect(themed).toHaveAttribute("data-theme", other, { timeout: 500 });
   }).toPass({ timeout: 20_000 });
   await page.getByTestId("theme-toggle").click();
-  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect(themed).toHaveAttribute("data-theme", start);
 }
+
+/** The `data-theme` the server wrote on the page element, read from the raw HTML. */
+function serverTheme(html: string): string | undefined {
+  return /<div[^>]*class="page"[^>]*data-theme="(\w+)"|<div[^>]*data-theme="(\w+)"[^>]*class="page"/
+    .exec(html)
+    ?.slice(1)
+    .find(Boolean);
+}
+
+const LIGHT_BG = "rgb(255, 255, 255)";
+const DARK_BG = "rgb(16, 18, 20)";
 
 /** A repo path exists in this checkout, or on some ref (a PRD written on its own branch). */
 function existsInRepo(path: string): boolean {
@@ -120,14 +133,14 @@ test.describe("landing-v2 page", () => {
     expect(violations).toEqual([]);
   });
 
-  test("dark by default; the switch turns it light", async ({ page }) => {
+  test("light by default; the switch turns it dark", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    const dark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await expect(page.locator(".page")).toHaveAttribute("data-theme", "light");
+    const light = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     await waitForHydration(page);
     await page.getByTestId("theme-toggle").click();
-    const light = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(light).not.toBe(dark);
+    const dark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(dark).not.toBe(light);
   });
 
   test("demo: one click writes one text node; every other node is the same object", async ({
@@ -286,5 +299,85 @@ test.describe("landing-v2 page", () => {
     const measured = `measured ${raw} bytes raw, ${gzip} gzip`;
     expect(Math.abs(gzip - PAGE_JS.gzipBytes) / PAGE_JS.gzipBytes, measured).toBeLessThan(0.05);
     expect(Math.abs(raw - PAGE_JS.rawBytes) / PAGE_JS.rawBytes, measured).toBeLessThan(0.05);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Theme: the server writes the chosen theme, so the first paint is right
+// ---------------------------------------------------------------------------
+
+test.describe("landing-v2 theme", () => {
+  for (const [label, cookie, expected] of [
+    ["no cookie", undefined, "light"],
+    ["theme=light", "theme=light", "light"],
+    ["theme=dark", "theme=dark", "dark"],
+    ["an unknown value", "theme=blue", "light"],
+  ] as const) {
+    test(`${label}: the server HTML is ${expected}`, async ({ request }) => {
+      const response = await request.get("/", {
+        headers: cookie === undefined ? {} : { cookie },
+      });
+      expect(response.status()).toBe(200);
+      expect(serverTheme(await response.text())).toBe(expected);
+    });
+
+    test(`${label}: painted ${expected} before any script runs`, async ({ browser }, info) => {
+      const context = await browser.newContext({ javaScriptEnabled: false });
+      if (cookie !== undefined) {
+        const [name, value] = cookie.split("=");
+        const baseURL = String(info.project.use.baseURL);
+        await context.addCookies([{ name, value, url: baseURL }]);
+      }
+      const page = await context.newPage();
+      await page.goto("/");
+      const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      expect(background).toBe(expected === "dark" ? DARK_BG : LIGHT_BG);
+      await context.close();
+    });
+  }
+
+  test("the switch sets a year-long theme cookie; a reload keeps it with no flip", async ({
+    page,
+    context,
+  }) => {
+    const violations = await watchViolations(page);
+    await page.goto("/");
+    await waitForHydration(page);
+    await page.getByTestId("theme-toggle").click();
+    await expect(page.locator(".page")).toHaveAttribute("data-theme", "dark");
+    const cookie = (await context.cookies()).find((entry) => entry.name === "theme");
+    expect(cookie?.value).toBe("dark");
+    expect(cookie?.path).toBe("/");
+    expect(cookie?.sameSite).toBe("Lax");
+    expect(cookie?.httpOnly).toBe(false);
+    const days = ((cookie?.expires ?? 0) * 1000 - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(360);
+
+    const reload = await page.reload();
+    expect(serverTheme((await reload?.text()) ?? "")).toBe("dark");
+    await expect(page.locator(".page")).toHaveAttribute("data-theme", "dark");
+
+    await waitForHydration(page);
+    await page.getByTestId("theme-toggle").click();
+    const back = await page.reload();
+    expect(serverTheme((await back?.text()) ?? "")).toBe("light");
+    await page.waitForTimeout(500);
+    expect(violations).toEqual([]);
+  });
+
+  test("a choice stored only in localStorage moves to the cookie on the next load", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("landing-v2-theme", "dark"));
+    await context.clearCookies();
+    await page.reload();
+    await expect(page.locator(".page")).toHaveAttribute("data-theme", "dark", { timeout: 20_000 });
+    await expect
+      .poll(async () => (await context.cookies()).find((entry) => entry.name === "theme")?.value)
+      .toBe("dark");
+    const next = await page.reload();
+    expect(serverTheme((await next?.text()) ?? "")).toBe("dark");
   });
 });

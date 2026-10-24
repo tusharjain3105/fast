@@ -18,17 +18,23 @@ for (const [name, viewport] of [
   ["mobile", { width: 375, height: 812 }],
 ] as const) {
   for (const theme of ["dark", "light"] as const) {
-    const page = await browser.newPage({ viewport, deviceScaleFactor: name === "mobile" ? 2 : 1 });
+    const context = await browser.newContext({
+      viewport,
+      deviceScaleFactor: name === "mobile" ? 2 : 1,
+    });
+    await context.addCookies([{ name: "theme", value: theme, url }]);
+    const page = await context.newPage();
     page.on("console", (m) => {
       if (m.type() === "error") errors.push(`${name}/${theme}: ${m.text()}`);
     });
     page.on("pageerror", (e) => errors.push(`${name}/${theme}: ${e.message}`));
-    await page.addInitScript((t) => localStorage.setItem("landing-v2-theme", t), theme);
     await page.goto(url, { waitUntil: "networkidle" });
     // A click proves hydration; the toggle is pressed twice to come back to the chosen theme.
     for (let i = 0; i < 40; i++) {
       await page.getByTestId("theme-toggle").click();
-      const now = await page.evaluate(() => document.documentElement.dataset.theme);
+      const now = await page.evaluate(
+        () => document.querySelector<HTMLElement>(".page")?.dataset.theme,
+      );
       if (now !== theme) break;
       await page.waitForTimeout(250);
     }
@@ -43,7 +49,7 @@ for (const [name, viewport] of [
       type: "jpeg",
       quality: 80,
     });
-    await page.close();
+    await context.close();
   }
 }
 

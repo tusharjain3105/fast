@@ -1,43 +1,72 @@
+import { type LoaderArgs, type PageProps, type State, state } from "@fast/core";
+
 import { NAME } from "../data/brand";
 import { CHECKED } from "../data/comparison";
 import { Demo } from "./_parts/demo";
 import { Matrix } from "./_parts/matrix";
 import { Features, GetStarted, Numbers, Others, Soon } from "./_parts/sections";
 
-// Built once and served to everyone, so its CSP seals Fast's inline blocks with hashes.
-export const renderMode = "static";
+// Rendered per request: the theme comes from the request's cookie, so the first byte already
+// carries it. A static page is one copy for everyone and would paint the default first.
+export const renderMode = "ssr";
 
 export const title = `${NAME}: change one value, write one node`;
 
-const THEME_KEY = "landing-v2-theme";
+type Theme = "light" | "dark";
 
-// Dark unless the visitor chose light before. Applied when the client module loads, which is
-// before hydration; a stored light choice can still show a dark first paint (PRD-140 fixes that
-// with a cookie the server reads).
-if (typeof document !== "undefined") {
+const THEME_COOKIE = "theme";
+// Where the theme lived before the cookie; read once to move an old choice over.
+const LEGACY_THEME_KEY = "landing-v2-theme";
+const ONE_YEAR = 60 * 60 * 24 * 365;
+
+function readTheme(value: string | null | undefined): Theme {
+  return value === "dark" ? "dark" : "light";
+}
+
+/** The theme cookie's value from a Cookie header or `document.cookie`, if it is set. */
+function themeCookie(cookies: string): string | undefined {
+  const prefix = `${THEME_COOKIE}=`;
+  return cookies
+    .split(";")
+    .map((pair) => pair.trim())
+    .find((pair) => pair.startsWith(prefix))
+    ?.slice(prefix.length);
+}
+
+export function loader({ request }: LoaderArgs): { theme: Theme } {
+  return { theme: readTheme(themeCookie(request.headers.get("cookie") ?? "")) };
+}
+
+function writeThemeCookie(theme: Theme): void {
+  document.cookie = `${THEME_COOKIE}=${theme}; Path=/; Max-Age=${ONE_YEAR}; SameSite=Lax`;
+}
+
+// A choice saved before the cookie existed: no cookie yet, so the server painted light. Move it
+// to the cookie; a stored dark flips once, on this one load.
+function migrateLegacyTheme(theme: State<Theme>): void {
+  if (themeCookie(document.cookie) !== undefined) return;
   let stored: string | null = null;
   try {
-    stored = localStorage.getItem(THEME_KEY);
+    stored = localStorage.getItem(LEGACY_THEME_KEY);
+    localStorage.removeItem(LEGACY_THEME_KEY);
   } catch {
-    // Storage can be blocked; dark is the default either way.
+    // Storage can be blocked; light is the default either way.
   }
-  document.documentElement.dataset.theme = stored === "light" ? "light" : "dark";
+  if (stored === null) return;
+  const legacy = readTheme(stored);
+  writeThemeCookie(legacy);
+  theme.value = legacy;
 }
 
-function toggleTheme(): void {
-  const root = document.documentElement;
-  const next = root.dataset.theme === "light" ? "dark" : "light";
-  root.dataset.theme = next;
-  try {
-    localStorage.setItem(THEME_KEY, next);
-  } catch {
-    // A theme that does not persist is still a theme.
-  }
-}
+export default function Home({ data }: PageProps<typeof loader>) {
+  const theme = state<Theme>(data?.theme ?? "light");
+  const toggleTheme = (): void => {
+    theme.value = theme.value === "light" ? "dark" : "light";
+    writeThemeCookie(theme.value);
+  };
 
-export default function Home() {
   return (
-    <div class="page">
+    <div class="page" data-theme={theme.value} onMount={() => migrateLegacyTheme(theme)}>
       <a class="skip" href="#main">
         Skip to content
       </a>
@@ -128,7 +157,7 @@ export default function Home() {
 
       <footer class="foot">
         <p>
-          This page is a {NAME} app: static render mode, the default strict CSP, no font files, no
+          This page is a {NAME} app: rendered per request, the default strict CSP, no font files, no
           analytics. Comparison checked {CHECKED}; sources are in{" "}
           <code>apps/landing-v2/data/comparison.ts</code>. Links into the repository stand in for
           the public docs until their URL is decided.
