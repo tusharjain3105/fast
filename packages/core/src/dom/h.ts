@@ -1,5 +1,5 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
-import { onScopeDispose } from "../reactivity/cleanup";
+import { getCleanupScope, onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import {
   _isDev,
@@ -728,7 +728,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       return result;
     }
 
-    // Collect event handlers and reactive props for this element.
+    // Collect event handlers and reactive props for this element, with the
+    // cleanup scope they are attached into once the run ends (PRD-141).
+    const cleanup = getCleanupScope();
     const eventBindings: { eventType: string; handler: EventListener }[] = [];
     const propBindings: { propName: string; value: ReactiveChild }[] = [];
     const binders: ((el: Element) => void)[] = [];
@@ -759,7 +761,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
     // If this element had events or reactive props, allocate the next ID and store bindings.
     if (eventBindings.length > 0 || propBindings.length > 0 || binders.length > 0) {
-      _nextEventId(eventBindings, propBindings, binders);
+      _nextEventId(eventBindings, propBindings, binders, cleanup);
     }
 
     // Process children to advance ID counters and collect nested handlers.
@@ -767,7 +769,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     for (const child of flat) {
       if (child === null || child === undefined || child === false) continue;
       if (isReactive(child)) {
-        _nextSSRId(flattenReactive(child));
+        _nextSSRId(flattenReactive(child), cleanup);
       }
     }
 

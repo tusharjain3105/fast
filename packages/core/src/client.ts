@@ -50,7 +50,7 @@ import {
 import { _isPageLoading } from "./router/hash-scroll";
 import { navigationUrl } from "./router/nav-url";
 import { _samePageHashLink, navigate } from "./router/url";
-import { hydrateApp } from "./ssr/hydrate";
+import { _takeHydratedAppScope, hydrateApp } from "./ssr/hydrate";
 
 type ClientComponent = (props: Record<string, unknown>) => Node;
 
@@ -73,13 +73,13 @@ export function mountApp(Page: ClientComponent, container?: Element): void {
 
 const appScopes = new WeakMap<Element, CleanupScope>();
 
-/** Removes an app mounted with mountApp() and disposes everything it made. Internal. */
+/** Removes an app mounted with mountApp() or hydrated with hydrateApp() and disposes everything it made. Internal. */
 export function _unmountApp(container: Element): void {
   for (const node of Array.from(container.childNodes)) {
     if (node instanceof Element) fireUnmountLifecycles(node);
   }
   container.replaceChildren();
-  disposeScope(appScopes.get(container) ?? null);
+  disposeScope(appScopes.get(container) ?? _takeHydratedAppScope(container));
   appScopes.delete(container);
 }
 

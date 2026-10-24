@@ -303,17 +303,26 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const tpl = document.createElement("template");
       tpl.innerHTML = partial.html ?? "";
       const frag = tpl.content;
-      _hydrateInto(
-        frag,
-        () => {
-          page(pageProps(params, loaded?.data));
-        },
-        partial.state ?? {},
-        () => {
-          clearContent();
-          start.parentNode?.insertBefore(frag, end);
-        },
-      );
+      // The partial's page gets the content scope a client render would. The
+      // page on screen keeps its own until the partial replaces it (PRD-141).
+      const pageCleanup = createCleanupScope(parentCleanup);
+      try {
+        _hydrateInto(
+          frag,
+          () => {
+            runInCleanupScope(pageCleanup, () => page(pageProps(params, loaded?.data)));
+          },
+          partial.state ?? {},
+          () => {
+            clearContent();
+            contentCleanup = pageCleanup;
+            start.parentNode?.insertBefore(frag, end);
+          },
+        );
+      } catch (err) {
+        if (contentCleanup !== pageCleanup) disposeScope(pageCleanup);
+        throw err;
+      }
       reportSettled();
     } catch {
       // A newer navigation owns the screen; this one's failure must not move it.

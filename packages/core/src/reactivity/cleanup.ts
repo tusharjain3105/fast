@@ -64,6 +64,14 @@ function attach(scope: CleanupScope): void {
   parent.children.add(scope);
 }
 
+/** True once `scope` or a part enclosing it is disposed: what it held is off the page. */
+export function isScopeGone(scope: CleanupScope | null): boolean {
+  for (let current = scope; current !== null; current = current.parent) {
+    if (current.disposed) return true;
+  }
+  return false;
+}
+
 /** Registers `fn` to run when the current scope is disposed. Outside every scope, and on the server, it does nothing. */
 export function onScopeDispose(fn: () => void): void {
   const scope = currentScope;

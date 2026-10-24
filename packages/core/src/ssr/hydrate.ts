@@ -40,8 +40,18 @@ import {
   SYNTHETIC_EVENTS,
 } from "../dom/synthetic-events";
 import {
+  buildInCleanupScope,
+  type CleanupScope,
+  createCleanupScope,
+  disposeScope,
+  isScopeGone,
+  onScopeDispose,
+  runInCleanupScope,
+} from "../reactivity/cleanup";
+import {
   _getEventHandlerMap,
   _getHydrationRegistry,
+  _getHydrationScopes,
   _isDev as isDev,
   _resetEventRegistry,
   _resetSSRRegistry,
@@ -74,12 +84,24 @@ function textBetween(start: ChildNode, end: ChildNode): string {
   return text;
 }
 
+// A subscription made after the hydration run, joined to the cleanup scope its
+// binding was rendered in, so it goes when that part of the page goes (PRD-141).
+function keepUntilScopeDisposed(scope: CleanupScope | null, unsubscribe: unknown): void {
+  if (scope === null || typeof unsubscribe !== "function") return;
+  runInCleanupScope(scope, () => onScopeDispose(unsubscribe as () => void));
+}
+
 /**
  * Low-level hydration: walks the DOM looking for <!--fast:ID--> / <!--/fast-->
  * comment marker pairs and subscribes to the corresponding signal for live
- * text updates. Does NOT create or remove DOM nodes.
+ * text updates. Does NOT create or remove DOM nodes. `scopes` maps an id to the
+ * cleanup scope its subscription belongs to; an id without one joins none.
  */
-export function hydrate(root: ParentNode, signals: Record<string, unknown>): void {
+export function hydrate(
+  root: ParentNode,
+  signals: Record<string, unknown>,
+  scopes: Record<string, CleanupScope | null> = {},
+): void {
   const marked = root.querySelectorAll("[data-fast-hydratable]");
 
   for (const el of Array.from(marked)) {
@@ -104,7 +126,7 @@ export function hydrate(root: ParentNode, signals: Record<string, unknown>): voi
     for (const marker of markers) {
       if (!marker.end) continue;
       const signal = signals[marker.id] as
-        | { value?: unknown; subscribe?: (fn: (v: unknown) => void) => void }
+        | { value?: unknown; subscribe?: (fn: (v: unknown) => void) => unknown }
         | undefined;
       if (!signal || typeof signal.subscribe !== "function") continue;
 
@@ -134,7 +156,7 @@ export function hydrate(root: ParentNode, signals: Record<string, unknown>): voi
         }
       }
 
-      signal.subscribe((val: unknown) => {
+      const unsubscribe = signal.subscribe((val: unknown) => {
         // Remove all nodes between the start/end markers.
         let node: ChildNode | null = start.nextSibling;
         while (node && node !== end) {
@@ -159,6 +181,7 @@ export function hydrate(root: ParentNode, signals: Record<string, unknown>): voi
           el.insertBefore(document.createTextNode(stringify(val)), end);
         }
       });
+      keepUntilScopeDisposed(scopes[marker.id] ?? null, unsubscribe);
     }
   }
 }
@@ -211,6 +234,8 @@ function attachEvent(el: Element, eventType: string, handler: EventListener): vo
   }
 }
 
+type HydrationBindingsOf = ReturnType<typeof _getEventHandlerMap>[string];
+
 // Phase 2 + 3: attach the event handlers / reactive props collected during the
 // hydration run to the server-rendered DOM under `root`, then wire reactive text
 // subscriptions. Shared by hydrateApp() (whole document) and _hydrateInto() (a
@@ -220,8 +245,8 @@ function attachCollectedBindings(root: ParentNode): void {
   const eventMap = _getEventHandlerMap();
   for (const [id, bindings] of Object.entries(eventMap)) {
     const selector = `[data-fast-ev="${id}"]`;
-    const elOrNull = root.querySelector(selector);
-    if (!elOrNull) {
+    const el = root.querySelector(selector);
+    if (!el) {
       // Hydration mismatch (structural): the client expected an interactive
       // element the server DOM doesn't contain. Warn in dev and skip.
       if (isDev()) {
@@ -231,85 +256,91 @@ function attachCollectedBindings(root: ParentNode): void {
       }
       continue;
     }
-    // Capture as a non-null reference so closures below (applyReactiveProp) don't
-    // require TypeScript to re-prove the null check across function boundaries.
-    const el: Element = elOrNull;
+    // Attached in the scope the element rendered in: onMount runs there and a
+    // bind: or reactive prop unsubscribes when it goes (PRD-141).
+    runInCleanupScope(bindings.scope, () => attachBindings(el, bindings));
+  }
 
-    const { events, props, binders } = bindings;
+  // Phase 3: Wire reactive text subscriptions.
+  hydrate(root, _getHydrationRegistry(), _getHydrationScopes());
+}
 
-    // Attach native/synthetic events
-    for (const { eventType, handler } of events) {
-      attachEvent(el, eventType, handler);
-    }
+function attachBindings(el: Element, bindings: HydrationBindingsOf): void {
+  const { events, props, binders } = bindings;
 
-    for (const bindElement of binders) bindElement(el);
+  // Attach native/synthetic events
+  for (const { eventType, handler } of events) {
+    attachEvent(el, eventType, handler);
+  }
 
-    // Subscribe to reactive props (proactive hydration)
-    for (const { propName, value: reactiveVal } of props) {
-      let prevStyleKeys = new Set<string>();
+  for (const bindElement of binders) bindElement(el);
 
-      function applyReactiveProp(v: unknown): void {
-        const key = propName;
-        // The tag name is not directly available here in the loop, but we can
-        // infer it from the element for value-property special casing.
-        const tagName = el instanceof Element ? el.tagName.toLowerCase() : "";
+  // Subscribe to reactive props (proactive hydration)
+  for (const { propName, value: reactiveVal } of props) {
+    let prevStyleKeys = new Set<string>();
 
-        if (key === "className") {
-          // An SVG element's className is a read-only SVGAnimatedString.
-          if (el instanceof HTMLElement) el.className = String(v ?? "");
-          else el.setAttribute("class", String(v ?? ""));
-        } else if (key === "style") {
-          if (typeof v === "string") {
-            el.setAttribute("style", v);
-            prevStyleKeys.clear();
-          } else if (typeof v === "object" && v !== null) {
-            // Reconcile style keys
-            const nextKeys = new Set(Object.keys(v));
-            for (const k of prevStyleKeys) {
-              if (!nextKeys.has(k)) {
-                // CSSStyleDeclaration supports string-keyed property removal via setProperty.
-                (el as HTMLElement).style.setProperty(camelToKebab(k), "");
-              }
+    function applyReactiveProp(v: unknown): void {
+      const key = propName;
+      // The tag name is not directly available here in the loop, but we can
+      // infer it from the element for value-property special casing.
+      const tagName = el instanceof Element ? el.tagName.toLowerCase() : "";
+
+      if (key === "className") {
+        // An SVG element's className is a read-only SVGAnimatedString.
+        if (el instanceof HTMLElement) el.className = String(v ?? "");
+        else el.setAttribute("class", String(v ?? ""));
+      } else if (key === "style") {
+        if (typeof v === "string") {
+          el.setAttribute("style", v);
+          prevStyleKeys.clear();
+        } else if (typeof v === "object" && v !== null) {
+          // Reconcile style keys
+          const nextKeys = new Set(Object.keys(v));
+          for (const k of prevStyleKeys) {
+            if (!nextKeys.has(k)) {
+              // CSSStyleDeclaration supports string-keyed property removal via setProperty.
+              (el as HTMLElement).style.setProperty(camelToKebab(k), "");
             }
-            Object.assign((el as HTMLElement).style, v);
-            prevStyleKeys = nextKeys;
-          } else {
-            el.removeAttribute("style");
-            prevStyleKeys.clear();
           }
-        } else if (
-          key === "checked" ||
-          key === "disabled" ||
-          key === "readonly" ||
-          (key === "value" &&
-            (tagName === "input" || tagName === "textarea" || tagName === "select"))
-        ) {
-          // Boolean properties and input values must be set as DOM properties.
-          (el as HTMLElement & Record<string, unknown>)[key] = v;
-        } else if (v == null) {
-          el.removeAttribute(key);
+          Object.assign((el as HTMLElement).style, v);
+          prevStyleKeys = nextKeys;
         } else {
-          el.setAttribute(key, String(v));
+          el.removeAttribute("style");
+          prevStyleKeys.clear();
         }
-      }
-      // Unwrap nested reactives — a reactive prop forwarded through a component
-      // nests (compute(() => compute(...))). Resolve to the innermost signal so the
-      // applied value is a primitive (not "[object Object]") and updates still fire.
-      let signal: { readonly value: unknown; subscribe(cb: (v: unknown) => void): () => void } =
-        reactiveVal;
-      while (
-        signal.value !== null &&
-        typeof signal.value === "object" &&
-        "value" in signal.value &&
-        typeof (signal.value as { subscribe?: unknown }).subscribe === "function"
+      } else if (
+        key === "checked" ||
+        key === "disabled" ||
+        key === "readonly" ||
+        (key === "value" && (tagName === "input" || tagName === "textarea" || tagName === "select"))
       ) {
-        signal = signal.value as typeof signal;
+        // Boolean properties and input values must be set as DOM properties.
+        (el as HTMLElement & Record<string, unknown>)[key] = v;
+      } else if (v == null) {
+        el.removeAttribute(key);
+      } else {
+        el.setAttribute(key, String(v));
       }
-      // Apply initial value + subscribe to the innermost signal.
-      applyReactiveProp(signal.value);
-      // A link's new class list or href may change its active marks.
-      const isLinkProp =
-        el instanceof HTMLAnchorElement && (propName === "className" || propName === "href");
+    }
+    // Unwrap nested reactives — a reactive prop forwarded through a component
+    // nests (compute(() => compute(...))). Resolve to the innermost signal so the
+    // applied value is a primitive (not "[object Object]") and updates still fire.
+    let signal: { readonly value: unknown; subscribe(cb: (v: unknown) => void): () => void } =
+      reactiveVal;
+    while (
+      signal.value !== null &&
+      typeof signal.value === "object" &&
+      "value" in signal.value &&
+      typeof (signal.value as { subscribe?: unknown }).subscribe === "function"
+    ) {
+      signal = signal.value as typeof signal;
+    }
+    // Apply initial value + subscribe to the innermost signal.
+    applyReactiveProp(signal.value);
+    // A link's new class list or href may change its active marks.
+    const isLinkProp =
+      el instanceof HTMLAnchorElement && (propName === "className" || propName === "href");
+    onScopeDispose(
       signal.subscribe(
         isLinkProp
           ? (v: unknown) => {
@@ -317,13 +348,9 @@ function attachCollectedBindings(root: ParentNode): void {
               _markLink(el);
             }
           : applyReactiveProp,
-      );
-    }
+      ),
+    );
   }
-
-  // Phase 3: Wire reactive text subscriptions.
-  const signals = _getHydrationRegistry();
-  hydrate(root, signals);
 }
 
 // A PPR hole's content is numbered from zero and hydrated on its own, so the
@@ -343,8 +370,11 @@ function setHolesAside(root: ParentNode): () => void {
   };
 }
 
+// A hole's content belongs to the part of the page its <Dynamic> sits in. One
+// whose part is already gone is off the page and is not hydrated.
 function hydrateHole(hole: PendingHole): void {
-  _hydrateInto(hole.el, hole.render, {});
+  if (isScopeGone(hole.scope)) return;
+  _hydrateInto(hole.el, () => runInCleanupScope(hole.scope, hole.render), {});
 }
 
 // A hole is hydrated once its content is patched in: now, or when the patch
@@ -393,6 +423,13 @@ export function hydrateApp(Page: FastComponent): void {
     }
   }
 
+  // The page's root cleanup scope, as mountApp() gives an app: everything
+  // hydration makes belongs to it or to a part inside it. Hydrating the same
+  // root again replaces what the last run made (PRD-141).
+  disposeScope(_takeHydratedAppScope(root));
+  const scope = createCleanupScope(null);
+  hydratedApps.set(root, scope);
+
   // Phase 1: Re-run the component tree in hydration mode.
   _resetSSRRegistry();
   _resetEventRegistry();
@@ -403,7 +440,7 @@ export function hydrateApp(Page: FastComponent): void {
     _setHydrating(true);
     _setHydrationRoot(root);
     try {
-      Page({});
+      buildInCleanupScope(scope, () => Page({}));
     } finally {
       _setHydrating(false);
       _setHydrationRoot(null);
@@ -426,6 +463,15 @@ export function hydrateApp(Page: FastComponent): void {
   // Last, so every handler sees its subtree's events and reactive props attached.
   fireMountLifecycles(root);
   hydrateHoles(holes);
+}
+
+const hydratedApps = new WeakMap<ParentNode, CleanupScope>();
+
+/** The root cleanup scope of the app hydrated into `root`, forgotten as it is returned. Internal. */
+export function _takeHydratedAppScope(root: ParentNode): CleanupScope | null {
+  const scope = hydratedApps.get(root) ?? null;
+  hydratedApps.delete(root);
+  return scope;
 }
 
 /**
