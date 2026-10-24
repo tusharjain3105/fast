@@ -3790,11 +3790,13 @@ export default undefined;
         const planned = routeFor(plan);
 
         function respond(content: string, request: Request): Response {
-          // The shell is made once per route; only its <html> tag follows the request.
+          // The shell is made once per route; only its <html> tag follows the request. Split,
+          // not String.replace: the tag holds cookie values, where "$'" would be a pattern.
+          const at = head.indexOf(htmlOpen);
           const opened =
-            documentConfig.preferences.length === 0
+            documentConfig.preferences.length === 0 || at === -1
               ? head
-              : head.replace(htmlOpen, ssrHtmlOpen(request));
+              : head.slice(0, at) + ssrHtmlOpen(request) + head.slice(at + htmlOpen.length);
           return sealedPage(opened + content + tail, "ssr", {
             headers: { "Content-Type": "text/html" },
           });

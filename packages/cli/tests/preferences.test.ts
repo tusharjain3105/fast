@@ -460,6 +460,35 @@ describe("fast dev and fast start: the preferences head script", () => {
   }, 120_000);
 });
 
+describe("fast start: an ssr page's <html> from a cookie holding replacement patterns", () => {
+  it("writes $', $`, $& and $$ as they are, and leaves the head intact", async () => {
+    const config = `export default { preferences: { nick: { type: "string", pattern: /.*/, default: "x" } } };\n`;
+    const dir = writeApp("dollar", config, {
+      "routes/plain.tsx": `export default function Plain() { return <p>plain</p>; }\n`,
+    });
+    expect(runCli(["build"], dir).code).toBe(0);
+    const start = await serve(dir, "start");
+    try {
+      for (const value of ["$'", "$`", "$&", "a$$b"]) {
+        const page = await get(
+          start.origin,
+          "/plain",
+          `fast-pref-nick=${encodeURIComponent(value)}`,
+        );
+        expect(htmlTag(page.html)).toBe(
+          `<html lang="en" data-nick="${value.replace("&", "&amp;")}">`,
+        );
+        expect(page.html.match(/<html/g)?.length).toBe(1);
+        expect(headOf(page.html).trimStart().startsWith('<meta charset="UTF-8"><script')).toBe(
+          true,
+        );
+      }
+    } finally {
+      await start.stop();
+    }
+  }, 120_000);
+});
+
 describe("an app without preferences: nothing emitted", () => {
   it("fast dev and fast start serve no head script and no colour-scheme meta", async () => {
     const pages = {
