@@ -34,7 +34,9 @@ const OVERLAY_STYLE =
 
 /**
  * Full HTML page rendered when an SSR render throws in dev. Shows the error
- * message prominently and the (source-mapped) stack.
+ * message prominently and the (source-mapped) stack. Styled by one marked style
+ * block, sealed with the response's nonce: style attributes are blocked under
+ * styleAttributes: false.
  */
 export function renderErrorPage(error: unknown): string {
   const err = error instanceof Error ? error : new Error(String(error));
@@ -42,12 +44,20 @@ export function renderErrorPage(error: unknown): string {
   const stack = linkifyStack(err.stack ?? "");
   return `<!doctype html>
 <html>
-<head><meta charset="utf-8"><title>Fast — Server Error</title></head>
-<body style="margin:0">
-  <div style="${OVERLAY_STYLE}">
-    <h1 style="color:#ff6b6b;margin:0 0 .5rem">Server render error</h1>
-    <pre style="color:#ff9e9e;white-space:pre-wrap;font-weight:600">${message}</pre>
-    <pre style="white-space:pre-wrap;opacity:.85">${stack}</pre>
+<head><meta charset="utf-8"><title>Fast — Server Error</title>
+<style${_INLINE_MARK}>
+body { margin: 0; }
+.fast-error { ${OVERLAY_STYLE} }
+.fast-error h1 { color: #ff6b6b; margin: 0 0 .5rem; }
+.fast-error pre { white-space: pre-wrap; }
+.fast-error .message { color: #ff9e9e; font-weight: 600; }
+.fast-error .stack { opacity: .85; }
+</style></head>
+<body>
+  <div class="fast-error">
+    <h1>Server render error</h1>
+    <pre class="message">${message}</pre>
+    <pre class="stack">${stack}</pre>
   </div>
 </body>
 </html>`;
@@ -99,7 +109,10 @@ export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
     var at = v.source ? v.source + (v.line ? ":" + v.line + (v.column ? ":" + v.column : "") : "") : v.document;
     return v.directive + " at " + at + (v.sample ? "\\n  " + v.sample : "");
   }
+  // A violation an extension's injected code caused is not the app's to fix.
+  var EXTENSION = /^(?:chrome-extension|moz-extension|safari-web-extension):/i;
   document.addEventListener("securitypolicyviolation", function(e){
+    if (EXTENSION.test(e.sourceFile || "") || EXTENSION.test(e.blockedURI || "")) return;
     var v = {
       directive: e.effectiveDirective || e.violatedDirective,
       blocked: e.blockedURI || "inline",

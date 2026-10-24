@@ -178,6 +178,10 @@ const PAGES: Record<string, string> = {
     `  const n = state(data.a);\n` +
     `  return <main><p>{n.value}</p></main>;\n` +
     `}\n`,
+  // Server navigation: its partial is markup, never a document, so it carries no marks.
+  "routes/hop.tsx":
+    `export const navigation = "server";\n` +
+    `export default function Hop() { return <main><script src="/hop.js"></script><p>hop</p></main>; }\n`,
   "routes/partial.tsx":
     `import { Dynamic, state } from "@fast/core";\n` +
     `export const renderMode = "ppr";\n` +
@@ -351,6 +355,16 @@ async function checkModes(origin: string, dev: boolean): Promise<void> {
   expect(lent(second)[0]).not.toBe(lent(first)[0]);
 }
 
+// A client navigation's partial: no slot and no nonce, whatever the page renders.
+async function expectUnmarkedPartial(origin: string, slot: string): Promise<void> {
+  const response = await fetch(`${origin}/__fast/nav/hop`);
+  expect(response.status).toBe(200);
+  const partial = (await response.json()) as { html: string };
+  expect(partial.html).toContain('<script src="/hop.js"></script>');
+  expect(partial.html).not.toContain(slot);
+  expect(partial.html).not.toContain("nonce=");
+}
+
 describe("fast dev and fast start: every inline block is covered", () => {
   let dir = "";
 
@@ -383,6 +397,7 @@ describe("fast dev and fast start: every inline block is covered", () => {
       const slot = await (await fetch(`${dev.origin}/slot`)).text();
       expect(slot).toMatch(/^fast-/);
       for (const text of await served(dev.origin, true)) expect(text).not.toContain(slot);
+      await expectUnmarkedPartial(dev.origin, slot);
       // An HMR message after a stylesheet edit.
       const socket = new WebSocket(`${dev.origin.replace("http", "ws")}/__fast_hmr`);
       await new Promise((ready) => socket.addEventListener("open", ready, { once: true }));
@@ -419,6 +434,7 @@ describe("fast dev and fast start: every inline block is covered", () => {
       const slot = await (await fetch(`${start.origin}/slot`)).text();
       expect(slot).toMatch(/^fast-/);
       for (const text of await served(start.origin, false)) expect(text).not.toContain(slot);
+      await expectUnmarkedPartial(start.origin, slot);
     } finally {
       await start.stop();
     }

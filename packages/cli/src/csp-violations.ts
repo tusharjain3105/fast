@@ -27,6 +27,12 @@ export interface Violation {
 
 const MAX_TEXT = 300;
 
+/** The largest report the endpoint reads. */
+export const MAX_REPORT_BYTES = 16_384;
+
+// A violation an extension's injected code caused is not the app's to fix.
+const EXTENSION_SOURCE = /^(?:chrome-extension|moz-extension|safari-web-extension):/i;
+
 // The page sent this text, so it is kept away from the terminal's escape sequences.
 function cleanText(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -56,11 +62,13 @@ export function parseViolation(body: unknown): Violation | null {
   const directive = cleanText(report.directive);
   const blocked = cleanText(report.blocked);
   if (directive === undefined || blocked === undefined) return null;
+  const source = cleanText(report.source);
+  if (EXTENSION_SOURCE.test(blocked) || EXTENSION_SOURCE.test(source ?? "")) return null;
   return {
     directive,
     blocked,
     document: pathOf(cleanText(report.document)) ?? "",
-    source: pathOf(cleanText(report.source)),
+    source: pathOf(source),
     line: cleanNumber(report.line),
     column: cleanNumber(report.column),
     sample: cleanText(report.sample),
@@ -122,4 +130,45 @@ export function createViolationLog(print: (line: string) => void): ViolationLog 
       return "printed";
     },
   };
+}
+
+function answer(status: number): Response {
+  return new Response(null, { status });
+}
+
+// Reads at most `limit` bytes; null when the body is longer.
+async function readCapped(request: Request, limit: number): Promise<string | null> {
+  if (request.body === null) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body) {
+    size += chunk.byteLength;
+    if (size > limit) return null;
+    chunks.push(chunk);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/**
+ * The dev endpoint. Only the page's own JSON is read: a cross-site page could
+ * otherwise post a plain-text "report" without a preflight and print a spoofed line
+ * telling the developer to allow its origin. Never throws.
+ */
+export async function receiveViolationRequest(
+  request: Request,
+  log: ViolationLog,
+): Promise<Response> {
+  if (Object.is(request.headers.get("sec-fetch-site"), "cross-site")) return answer(403);
+  const type = request.headers.get("content-type") ?? "";
+  if (!/^application\/json\s*(?:;|$)/i.test(type)) return answer(415);
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (!Number.isFinite(length) || length > MAX_REPORT_BYTES) return answer(413);
+  try {
+    const text = await readCapped(request, MAX_REPORT_BYTES);
+    if (text === null) return answer(413);
+    log.receive(JSON.parse(text));
+  } catch {
+    // Unreadable or not JSON: nothing to print.
+  }
+  return answer(204);
 }

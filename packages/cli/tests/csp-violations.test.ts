@@ -8,8 +8,10 @@ import {
   CSP_REPORT_PATH,
   describeViolation,
   parseViolation,
+  receiveViolationRequest,
 } from "../src/csp-violations";
-import { ERROR_OVERLAY_SCRIPT } from "../src/error-overlay";
+import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "../src/error-overlay";
+import { uncovered } from "./helpers/inline-blocks";
 
 // PRD-77 FR5: a CSP violation in fast dev reaches the terminal and the error
 // overlay, naming the directive and the blocked source, deduplicated, never fatal.
@@ -58,6 +60,13 @@ describe("parseViolation(): the report the dev client sends", () => {
     expect(parsed?.blocked).not.toContain("\u001b");
     expect(parsed?.blocked.length).toBeLessThanOrEqual(300);
     expect(parsed?.sample).toBe("bell");
+  });
+
+  it("refuses a violation a browser extension caused, by its source or what it blocked", () => {
+    for (const scheme of ["chrome-extension:", "moz-extension:", "safari-web-extension:"]) {
+      expect(parseViolation({ ...INLINE, source: `${scheme}//abc/content.js` })).toBeNull();
+      expect(parseViolation({ ...INLINE, blocked: `${scheme}//abc/inject.js` })).toBeNull();
+    }
   });
 
   it("drops a location that is not a positive number", () => {
@@ -119,7 +128,75 @@ describe("createViolationLog(): printed once per violation", () => {
 // ---------------------------------------------------------------------------
 // Task 4: the dev client
 // ---------------------------------------------------------------------------
+describe("receiveViolationRequest(): only the page's own JSON, small", () => {
+  const post = (init: { headers?: Record<string, string>; body?: BodyInit }): Request =>
+    new Request(`http://localhost${CSP_REPORT_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...init.headers },
+      body: init.body ?? JSON.stringify(INLINE),
+    });
+
+  function run(request: Request): Promise<{ status: number; printed: string[] }> {
+    const printed: string[] = [];
+    const log = createViolationLog((line) => printed.push(line));
+    return receiveViolationRequest(request, log).then((response) => ({
+      status: response.status,
+      printed,
+    }));
+  }
+
+  it("a same-origin JSON report: 204, printed", async () => {
+    const result = await run(post({ headers: { "sec-fetch-site": "same-origin" } }));
+    expect(result).toEqual({ status: 204, printed: [expect.stringContaining("script-src-elem")] });
+  });
+
+  it("a cross-site post: 403, nothing printed", async () => {
+    expect(await run(post({ headers: { "sec-fetch-site": "cross-site" } }))).toEqual({
+      status: 403,
+      printed: [],
+    });
+  });
+
+  it("text/plain or no JSON content type: 415, nothing printed", async () => {
+    expect(await run(post({ headers: { "content-type": "text/plain" } }))).toEqual({
+      status: 415,
+      printed: [],
+    });
+  });
+
+  it("over 16 KB by Content-Length, or by what arrives without one: 413, nothing printed", async () => {
+    const big = JSON.stringify({ ...INLINE, sample: "x".repeat(20_000) });
+    expect(await run(post({ body: big }))).toEqual({ status: 413, printed: [] });
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 20; i++) controller.enqueue(new Uint8Array(1024).fill(32));
+        controller.close();
+      },
+    });
+    expect(await run(post({ body: stream }))).toEqual({ status: 413, printed: [] });
+  });
+
+  it("malformed JSON: 204, nothing printed, never a throw", async () => {
+    expect(await run(post({ body: "{nope" }))).toEqual({ status: 204, printed: [] });
+  });
+});
+
+describe("renderErrorPage(): under the strict policy", () => {
+  it("styles itself with one marked style block, no style attributes", () => {
+    const html = renderErrorPage(new Error("boom"));
+    expect(html).not.toContain(" style=");
+    expect(html.split("<style").length).toBe(2);
+    expect(html).toContain("boom");
+  });
+});
+
 describe("ERROR_OVERLAY_SCRIPT: CSP violations", () => {
+  it("ignores violations a browser extension caused", () => {
+    for (const scheme of ["chrome-extension", "moz-extension", "safari-web-extension"]) {
+      expect(ERROR_OVERLAY_SCRIPT).toContain(scheme);
+    }
+  });
+
   it("listens for securitypolicyviolation, posts to the dev endpoint and shows the overlay", () => {
     expect(ERROR_OVERLAY_SCRIPT).toContain('addEventListener("securitypolicyviolation"');
     expect(ERROR_OVERLAY_SCRIPT).toContain(JSON.stringify(CSP_REPORT_PATH));
@@ -159,6 +236,7 @@ const APP: Record<string, string> = {
     `export const navigation = "server";\n` +
     `export default function Hop() { return <main><script src="/hop.js"></script><p>hop</p></main>; }\n`,
   "public/hop.js": "window.hop = true;\n",
+  "routes/broken.tsx": `export default function Broken() { throw new Error("broken on purpose"); }\n`,
 };
 
 let dir = "";
@@ -227,6 +305,10 @@ function report(origin: string, body: unknown): Promise<Response> {
   });
 }
 
+function post(origin: string, headers: Record<string, string>, body: string): Promise<Response> {
+  return fetch(origin + CSP_REPORT_PATH, { method: "POST", headers, body });
+}
+
 function directive(policy: string | null, name: string): string[] {
   const part = (policy ?? "").split(";").find((p) => p.trim().startsWith(`${name} `));
   return part?.trim().split(/\s+/).slice(1) ?? [];
@@ -261,6 +343,22 @@ describe("fast dev: violations reach the terminal; dev tooling borrows a nonce",
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain("script-src-elem");
       expect(lines[0]).toContain("/live:12:7");
+
+      // Any open web page could post here: refused unless it is the page's own JSON.
+      const spoof = JSON.stringify({
+        ...INLINE,
+        directive: "connect-src",
+        blocked: "https://x.example/",
+      });
+      const json = { "content-type": "application/json" };
+      expect(
+        (await post(dev.origin, { ...json, "sec-fetch-site": "cross-site" }, spoof)).status,
+      ).toBe(403);
+      expect((await post(dev.origin, { "content-type": "text/plain" }, spoof)).status).toBe(415);
+      const big = JSON.stringify({ ...INLINE, sample: "x".repeat(20_000) });
+      expect((await post(dev.origin, json, big)).status).toBe(413);
+      await Bun.sleep(100);
+      expect(dev.output()).not.toContain("x.example");
     } finally {
       await dev.stop();
     }
@@ -284,6 +382,20 @@ describe("fast dev: violations reach the terminal; dev tooling borrows a nonce",
         expect(directive(policy, "script-src").some((s) => s.startsWith("'sha256-"))).toBe(true);
       }
       await expectNoSlotInPartial(dev.origin);
+
+      // The dev error page: its style block is covered, and it has no style attributes.
+      const broken = await fetch(`${dev.origin}/broken`);
+      expect(broken.status).toBe(500);
+      const brokenHtml = await broken.text();
+      expect(brokenHtml).toContain("broken on purpose");
+      expect(brokenHtml).not.toContain(" style=");
+      const brokenPolicy = broken.headers.get("content-security-policy");
+      expect(
+        uncovered(brokenHtml, {
+          scriptSrc: directive(brokenPolicy, "script-src"),
+          styleSrc: directive(brokenPolicy, "style-src"),
+        }),
+      ).toEqual([]);
     } finally {
       await dev.stop();
     }
@@ -298,7 +410,9 @@ describe("fast start: nothing of the dev reporter", () => {
     try {
       const page = await (await fetch(`${start.origin}/live`)).text();
       expect(page).not.toContain("securitypolicyviolation");
-      expect((await report(start.origin, INLINE)).status).not.toBe(204);
+      // Production HTML is as it was before PRD-77 task 4: nothing between these two.
+      expect(page).toContain('<meta charset="UTF-8">\n    <meta name="viewport"');
+      expect((await report(start.origin, INLINE)).status).toBe(404);
       await Bun.sleep(100);
       expect(start.output()).not.toContain("CSP violation");
       const still = await fetch(`${start.origin}/still`);

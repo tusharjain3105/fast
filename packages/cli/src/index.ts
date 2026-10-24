@@ -36,7 +36,7 @@ import {
   formatFindings,
   readAuditAllowList,
 } from "./bundle-audit";
-import { createViolationLog, CSP_REPORT_PATH } from "./csp-violations";
+import { createViolationLog, CSP_REPORT_PATH, receiveViolationRequest } from "./csp-violations";
 import { fastUpdateNoticeEnabled } from "./dev-config";
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
 import {
@@ -1071,20 +1071,10 @@ export default function Page() {
     // Inline script injected into every HTML response
     const LIVE_RELOAD_SCRIPT = isDev ? hmrClientScript(HMR_PATH) : "";
     // First in the head, so an error or CSP violation while the page parses is caught.
-    const DEV_HEAD_SCRIPT = isDev ? ERROR_OVERLAY_SCRIPT : "";
+    // Empty in production, which keeps its HTML byte for byte as before.
+    const DEV_HEAD_SCRIPT = isDev ? `\n    ${ERROR_OVERLAY_SCRIPT}` : "";
     // PRD-77 FR5: what the dev client reports, printed once per violation.
     const violationLog = createViolationLog((line) => console.warn(kleur.yellow(`[fast] ${line}`)));
-
-    // Always 204: a report that cannot be read is dropped, never an error for the page.
-    async function receiveViolation(req: Request): Promise<Response> {
-      try {
-        const text = await req.text();
-        if (text.length <= 16_384) violationLog.receive(JSON.parse(text));
-      } catch {
-        // Not JSON: nothing to print.
-      }
-      return new Response(null, { status: 204 });
-    }
 
     const port = parseInt(
       (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000",
@@ -1666,13 +1656,7 @@ export default function Page() {
       handler: () => Response | Promise<Response>,
     ): Response | Promise<Response> {
       if (middlewareLoadError !== null) {
-        return new Response(
-          isDev ? renderErrorPage(middlewareLoadError) : "Internal Server Error",
-          {
-            status: 500,
-            headers: { "Content-Type": "text/html; charset=utf-8" },
-          },
-        );
+        return errorResponse(middlewareLoadError);
       }
       // No chain can cover any path, so the dispatch would only call the handler,
       // and a synchronous answer stays synchronous.
@@ -1902,6 +1886,13 @@ export default function Page() {
     const security = readSecurityConfig(fastConfig?.security);
     // A JSX <script src> on this origin or a listed one renders with Fast's mark.
     _trustAppScripts(appScriptSources(security));
+
+    /** A 500: the dev error page, sealed like a page; a terse body in production. */
+    function errorResponse(error: unknown): Response {
+      const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
+      if (!isDev) return new Response("Internal Server Error", init);
+      return sealedPage(renderErrorPage(error), "ssr", init);
+    }
 
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
@@ -2426,8 +2417,7 @@ export default function Page() {
 <!DOCTYPE html>
 ${htmlOpen}
 <head>
-    <meta charset="UTF-8">
-    ${DEV_HEAD_SCRIPT}
+    <meta charset="UTF-8">${DEV_HEAD_SCRIPT}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -2969,11 +2959,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           });
           // Dev: return a styled error page with message + source-mapped stack.
           // Production: a terse 500 (no internals leaked).
-          const body = isDev ? renderErrorPage(err) : "Internal Server Error";
-          return new Response(body, {
-            status: 500,
-            headers: { "Content-Type": "text/html; charset=utf-8" },
-          });
+          return errorResponse(err);
         }
       });
     }
@@ -3092,7 +3078,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         }
 
         if (isDev && url.pathname === CSP_REPORT_PATH && req.method === "POST") {
-          return receiveViolation(req);
+          return receiveViolationRequest(req, violationLog);
         }
 
         // PRD-106: in `fast start` Bun's router serves public files; this catches

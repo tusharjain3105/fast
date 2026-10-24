@@ -95,7 +95,7 @@ const ORIGIN_PAGES: Record<string, string> = {
  * What every fill-origin test checks: a fill sees `expected` as its origin, not
  * the Host header the first visitor sent, and the next visitor is served it.
  */
-async function expectPinnedFill(base: string, expected: string): Promise<void> {
+async function expectPinnedFill(base: string, expected: string, dev = false): Promise<void> {
   // The Host header does reach the request, as the handler shows.
   const echoed = await fetch(`${base}/api/host`, { headers: { host: "evil.example" } });
   expect(((await echoed.json()) as { url: string }).url).toContain("evil.example");
@@ -107,8 +107,9 @@ async function expectPinnedFill(base: string, expected: string): Promise<void> {
   expect(firstBody).not.toContain("evil.example");
   const second = await fetch(`${base}/origin?q=1`);
   expect(second.headers.get("x-fast-cache")).toBe("HIT");
-  // fast dev lends each response of a hashed page its own nonce (PRD-77 task 4).
-  const unnonced = (text: string): string => text.replace(/ nonce="[^"]*"/g, "");
+  // fast dev lends each response of a hashed page its own nonce (PRD-77 task 4);
+  // fast start serves the fill byte for byte.
+  const unnonced = (text: string): string => (dev ? text.replace(/ nonce="[^"]*"/g, "") : text);
   expect(unnonced(await second.text())).toBe(unnonced(firstBody));
 
   // A static page's fill sees its path without the query.
@@ -585,7 +586,7 @@ describe("cache fill origin - server.origin and fast dev", () => {
   });
 
   it("fast dev pins a fill to the server's own origin too", async () => {
-    await expectPinnedFill(dev.origin, dev.origin);
+    await expectPinnedFill(dev.origin, dev.origin, true);
   });
 });
 
