@@ -162,14 +162,14 @@ describe("cookies.set(): the default attributes", () => {
     Bun.env.NODE_ENV = "development";
     const api = createCookieAPI();
     api.set("x", "y");
-    expect(_setCookieHeaders(api)).toEqual(["x=y; HttpOnly; SameSite=Lax"]);
+    expect(_setCookieHeaders(api)).toEqual(["x=y; Path=/; HttpOnly; SameSite=Lax"]);
   });
 
   it("production: HttpOnly, Secure and SameSite=Lax", () => {
     Bun.env.NODE_ENV = "production";
     const api = createCookieAPI();
     api.set("x", "y");
-    expect(_setCookieHeaders(api)).toEqual(["x=y; HttpOnly; Secure; SameSite=Lax"]);
+    expect(_setCookieHeaders(api)).toEqual(["x=y; Path=/; HttpOnly; Secure; SameSite=Lax"]);
   });
 
   it("explicit options win over each default", () => {
@@ -178,8 +178,21 @@ describe("cookies.set(): the default attributes", () => {
     api.set("theme", "dark", { httpOnly: false, secure: false, sameSite: "strict" });
     api.set("embed", "1", { sameSite: "none", maxAge: 60, path: "/", domain: "example.com" });
     expect(_setCookieHeaders(api)).toEqual([
-      "theme=dark; SameSite=Strict",
+      "theme=dark; Path=/; SameSite=Strict",
       "embed=1; Max-Age=60; Domain=example.com; Path=/; HttpOnly; Secure; SameSite=None",
+    ]);
+  });
+
+  it("Path=/ by default, so the cookie reaches every page; an explicit path wins", () => {
+    Bun.env.NODE_ENV = "development";
+    const api = createCookieAPI();
+    api.set("a", "1", { path: "/admin" });
+    api.delete("b");
+    api.delete("c");
+    expect(_setCookieHeaders(api)).toEqual([
+      "a=1; Path=/admin; HttpOnly; SameSite=Lax",
+      "b=; Max-Age=0; Path=/",
+      "c=; Max-Age=0; Path=/",
     ]);
   });
 
@@ -187,7 +200,7 @@ describe("cookies.set(): the default attributes", () => {
     Bun.env.NODE_ENV = "production";
     const api = createCookieAPI();
     api.set("x", "y", { secure: undefined, httpOnly: undefined, sameSite: undefined });
-    expect(_setCookieHeaders(api)).toEqual(["x=y; HttpOnly; Secure; SameSite=Lax"]);
+    expect(_setCookieHeaders(api)).toEqual(["x=y; Path=/; HttpOnly; Secure; SameSite=Lax"]);
     const jar = { a: { value: "" } } as Record<string, Record<string, unknown>>;
     createElysiaCookieAPI(jar).set("a", "1", { secure: undefined });
     expect(jar.a).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax" });
@@ -199,8 +212,8 @@ describe("cookies.set(): the default attributes", () => {
     api.set("note", "a b;c");
     api.delete("gone");
     expect(_setCookieHeaders(api)).toEqual([
-      "note=a%20b%3Bc; HttpOnly; SameSite=Lax",
-      "gone=; Max-Age=0",
+      "note=a%20b%3Bc; Path=/; HttpOnly; SameSite=Lax",
+      "gone=; Max-Age=0; Path=/",
     ]);
   });
 

@@ -171,8 +171,9 @@ export function POST() {
 }
 ```
 
-`set` defaults to `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV` is `production`
-(as under `fast start`); an option you pass wins. A cookie the browser's JavaScript has to
+`set` defaults to `Path=/`, `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV` is
+`production` (as under `fast start`); an option you pass wins. `delete` expires the cookie
+at `Path=/`. A cookie the browser's JavaScript has to
 read says `httpOnly: false`.
 
 For sessions, use [`@fast/session`](../data/session.mdx) rather than setting cookies by hand. It signs the payload, forces `httpOnly`, and turns `secure` on in production.

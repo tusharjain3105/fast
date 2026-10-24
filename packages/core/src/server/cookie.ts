@@ -21,12 +21,18 @@ interface CookieEntry {
 }
 
 /**
- * PRD-78: HttpOnly so a script injected into the page cannot read it, SameSite=Lax so a
- * cross-site form does not carry it, and Secure in production. A cookie the browser's
- * JavaScript must read says `httpOnly: false`.
+ * PRD-78: Path=/ so a cookie set while answering one URL reaches every page, HttpOnly so
+ * a script injected into the page cannot read it, SameSite=Lax so a cross-site form does
+ * not carry it, and Secure in production. A cookie the browser's JavaScript must read
+ * says `httpOnly: false`.
  */
 function defaultOptions(): CookieSetOptions {
-  return { httpOnly: true, secure: Object.is(Bun.env.NODE_ENV, "production"), sameSite: "lax" };
+  return {
+    path: "/",
+    httpOnly: true,
+    secure: Object.is(Bun.env.NODE_ENV, "production"),
+    sameSite: "lax",
+  };
 }
 
 // An option passed as undefined means "not said", so it must not erase a default.
@@ -109,7 +115,8 @@ export function createCookieAPI(initial?: Record<string, string>): CookieAPI {
 
     delete(name: string): void {
       // Max-Age=0 signals the browser to expire the cookie immediately.
-      write(name, { value: "", options: { maxAge: 0 } });
+      // At the default path, or the browser keeps the cookie set there.
+      write(name, { value: "", options: { maxAge: 0, path: "/" } });
     },
   };
   stagedWrites.set(api, writes);

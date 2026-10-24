@@ -649,7 +649,7 @@ const COOKIE_MIDDLEWARE: Record<string, string> = {
 };
 
 function attrs(production: boolean): string {
-  return production ? "HttpOnly; Secure; SameSite=Lax" : "HttpOnly; SameSite=Lax";
+  return production ? "Path=/; HttpOnly; Secure; SameSite=Lax" : "Path=/; HttpOnly; SameSite=Lax";
 }
 
 async function expectCookie(
@@ -670,7 +670,7 @@ async function expectCookieKinds(server: Server, production: boolean): Promise<v
   await expectCookie(fetch(`${server.origin}/api/set`), [`h=1; ${a}`]);
   await expectCookie(fetch(`${server.origin}/api/explicit`), [
     "own=1; Path=/",
-    `theme=dark${production ? "; Secure" : ""}; SameSite=Strict`,
+    `theme=dark; Path=/${production ? "; Secure" : ""}; SameSite=Strict`,
     `other=2; ${a}`,
   ]);
   await expectCookie(fetch(`${server.origin}/loaded`), [`p=1; ${a}`]);
