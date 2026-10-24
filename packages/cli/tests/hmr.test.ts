@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 
-import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
+import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 import {
   clientScript,
   encode,
@@ -32,7 +32,7 @@ describe("encode", () => {
 describe("styleTag", () => {
   it("records the source so the client can find the tag to swap", () => {
     expect(styleTag("routes/global.css", "body{color:red}")).toBe(
-      `<style id="/routes/global.css" data-ssr-style data-href="routes/global.css"${_INLINE_MARK}>body{color:red}</style>`,
+      `<style id="/routes/global.css" data-ssr-style data-href="routes/global.css"${_PER_REQUEST_MARK}>body{color:red}</style>`,
     );
   });
 

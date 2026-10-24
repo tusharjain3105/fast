@@ -36,6 +36,7 @@ import {
   formatFindings,
   readAuditAllowList,
 } from "./bundle-audit";
+import { createViolationLog, CSP_REPORT_PATH } from "./csp-violations";
 import { fastUpdateNoticeEnabled } from "./dev-config";
 import { ERROR_OVERLAY_SCRIPT, renderErrorPage } from "./error-overlay";
 import {
@@ -757,6 +758,7 @@ export default function Page() {
       _mergeInlineSources,
       _sealInline,
       _sealUnmarked,
+      _unmarkInline,
     } = await import("../../core/src/ssr/inline-sources");
     type InlineSources = import("../../core/src/ssr/inline-sources").InlineSources;
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
@@ -1067,10 +1069,22 @@ export default function Page() {
     let fastUpdateNoticeText: string | null = null;
 
     // Inline script injected into every HTML response
-    const LIVE_RELOAD_SCRIPT = isDev
-      ? `${hmrClientScript(HMR_PATH)}
-${ERROR_OVERLAY_SCRIPT}`
-      : "";
+    const LIVE_RELOAD_SCRIPT = isDev ? hmrClientScript(HMR_PATH) : "";
+    // First in the head, so an error or CSP violation while the page parses is caught.
+    const DEV_HEAD_SCRIPT = isDev ? ERROR_OVERLAY_SCRIPT : "";
+    // PRD-77 FR5: what the dev client reports, printed once per violation.
+    const violationLog = createViolationLog((line) => console.warn(kleur.yellow(`[fast] ${line}`)));
+
+    // Always 204: a report that cannot be read is dropped, never an error for the page.
+    async function receiveViolation(req: Request): Promise<Response> {
+      try {
+        const text = await req.text();
+        if (text.length <= 16_384) violationLog.receive(JSON.parse(text));
+      } catch {
+        // Not JSON: nothing to print.
+      }
+      return new Response(null, { status: 204 });
+    }
 
     const port = parseInt(
       (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000",
@@ -1628,7 +1642,14 @@ ${ERROR_OVERLAY_SCRIPT}`
     // true if the order of the fetch ever changes.
     const dispatchMiddleware = createMiddlewareDispatch({
       entries: () => middlewareEntries,
-      reservedPrefixes: [studioCfg.mountPath, "/.fast/", HMR_PATH, RPC_PATH, reactivityWsPath],
+      reservedPrefixes: [
+        studioCfg.mountPath,
+        "/.fast/",
+        HMR_PATH,
+        RPC_PATH,
+        reactivityWsPath,
+        ...(isDev ? [CSP_REPORT_PATH] : []),
+      ],
       onError: (describe, error) => {
         console.error(
           kleur.red(`[middleware] ${describe}`),
@@ -1884,7 +1905,8 @@ ${ERROR_OVERLAY_SCRIPT}`
 
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
-      const sealed = _sealInline(html, _inlinePolicyFor(renderMode));
+      // In dev a hashed page lends its dev tooling a nonce: HMR rewrites style text.
+      const sealed = _sealInline(html, _inlinePolicyFor(renderMode), { lendNonce: isDev });
       return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
     }
 
@@ -2405,6 +2427,7 @@ ${ERROR_OVERLAY_SCRIPT}`
 ${htmlOpen}
 <head>
     <meta charset="UTF-8">
+    ${DEV_HEAD_SCRIPT}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -2588,7 +2611,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                   navState = {};
                 }
               }
-              const partialHtml = full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+              // Inserted as inert HTML, so its scripts never run and it needs no nonce.
+              const partialHtml = _unmarkInline(
+                full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, ""),
+              );
 
               const title = pageTitle(
                 metaModule,
@@ -2953,7 +2979,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     }
 
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
-    const untracedPrefixes = [studioCfg.mountPath, HMR_PATH];
+    const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
     const serveOptions: Parameters<typeof Bun.serve<WsData>>[0] = {
       port,
       async fetch(incoming, server) {
@@ -3063,6 +3089,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         if (url.pathname === HMR_PATH) {
           const ok = server.upgrade(req, { data: { isHMR: true } });
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
+        }
+
+        if (isDev && url.pathname === CSP_REPORT_PATH && req.method === "POST") {
+          return receiveViolation(req);
         }
 
         // PRD-106: in `fast start` Bun's router serves public files; this catches

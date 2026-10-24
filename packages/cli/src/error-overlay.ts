@@ -3,10 +3,11 @@
 // unit-tested. Provides:
 //   - renderErrorPage(error): a full HTML page returned on SSR render errors
 //   - ERROR_OVERLAY_SCRIPT: a client script that shows a full-screen overlay on
-//     uncaught client errors / unhandled rejections
+//     uncaught client errors / unhandled rejections and CSP violations
 // ---------------------------------------------------------------------------
 
 import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
+import { CSP_REPORT_PATH } from "./csp-violations";
 
 function escapeHtml(value: string): string {
   return value
@@ -53,17 +54,25 @@ export function renderErrorPage(error: unknown): string {
 }
 
 /**
- * Client script injected into the dev HTML shell. Installs global handlers that
- * render a dismissable full-screen overlay on uncaught errors / rejections.
+ * Client script injected into the head of every dev page. Installs global handlers
+ * that render a dismissable full-screen overlay on uncaught errors and rejections,
+ * and on CSP violations (PRD-77 FR5), each of which it also posts to the dev
+ * server for the terminal. In the head so a violation while the page parses is
+ * caught. Reported, never fatal: the page keeps running behind the overlay.
  */
 export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
 (function(){
+  function mount(el){
+    if (document.body) { document.body.appendChild(el); return; }
+    document.addEventListener("DOMContentLoaded", function(){ document.body.appendChild(el); }, { once: true });
+  }
   function show(title, message, stack){
     var existing = document.getElementById("fast-error-overlay");
     if (existing) existing.remove();
     var el = document.createElement("div");
     el.id = "fast-error-overlay";
-    el.setAttribute("style", "${OVERLAY_STYLE}");
+    // Styled through CSSOM: a style attribute is blocked under styleAttributes: false.
+    el.style.cssText = "${OVERLAY_STYLE}";
     var h = document.createElement("h1");
     h.style.color = "#ff6b6b"; h.style.margin = "0 0 .5rem"; h.textContent = title;
     var m = document.createElement("pre");
@@ -75,7 +84,7 @@ export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
     btn.textContent = "Dismiss"; btn.style.marginTop = "1rem";
     btn.onclick = function(){ el.remove(); };
     el.appendChild(h); el.appendChild(m); el.appendChild(s); el.appendChild(btn);
-    document.body.appendChild(el);
+    mount(el);
   }
   window.addEventListener("error", function(e){
     show("Client error", e.message, e.error && e.error.stack);
@@ -83,6 +92,41 @@ export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
   window.addEventListener("unhandledrejection", function(e){
     var r = e.reason;
     show("Unhandled rejection", r && r.message ? r.message : String(r), r && r.stack);
+  });
+
+  var violations = [], seen = {};
+  function where(v){
+    var at = v.source ? v.source + (v.line ? ":" + v.line + (v.column ? ":" + v.column : "") : "") : v.document;
+    return v.directive + " at " + at + (v.sample ? "\\n  " + v.sample : "");
+  }
+  document.addEventListener("securitypolicyviolation", function(e){
+    var v = {
+      directive: e.effectiveDirective || e.violatedDirective,
+      blocked: e.blockedURI || "inline",
+      document: e.documentURI,
+      source: e.sourceFile,
+      line: e.lineNumber,
+      column: e.columnNumber,
+      sample: e.sample,
+      disposition: e.disposition
+    };
+    var key = [v.directive, v.blocked, v.source, v.line, v.column].join("|");
+    if (seen[key]) return;
+    seen[key] = true;
+    violations.push(v);
+    fetch(${JSON.stringify(CSP_REPORT_PATH)}, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(v),
+      keepalive: true
+    }).catch(function(){});
+    show(
+      "Content Security Policy: " + violations.length + (violations.length === 1 ? " violation" : " violations"),
+      violations.map(function(x){
+        return x.directive + " blocked " + x.blocked + (x.disposition === "report" ? " (report only, not blocked)" : "");
+      }).join("\\n"),
+      violations.map(where).join("\\n")
+    );
   });
 })();
 </script>`;

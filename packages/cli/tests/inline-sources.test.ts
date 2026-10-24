@@ -48,8 +48,9 @@ function freshCaches(): { pages: Map<string, CachedPage>; shells: Map<string, Ca
 // ---------------------------------------------------------------------------
 describe("inline blocks: each carries Fast's mark", () => {
   it("dev tooling: HMR client, style tags, error overlay and the update notice", () => {
-    expect(clientScript("/__fast_hmr").startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
-    expect(styleTag("routes/a.css", "a{}")).toContain(`${_INLINE_MARK}>a{}</style>`);
+    // Per request, so they wear a nonce dev tooling can borrow on a hashed page too.
+    expect(clientScript("/__fast_hmr").startsWith(`<script${_PER_REQUEST_MARK}>`)).toBe(true);
+    expect(styleTag("routes/a.css", "a{}")).toContain(`${_PER_REQUEST_MARK}>a{}</style>`);
     expect(ERROR_OVERLAY_SCRIPT.startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
     expect(fastUpdateNoticeScript("updated").startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
   });
@@ -292,9 +293,17 @@ function nonces(html: string): Set<string | null> {
   return new Set(inlineBlocks(html).map((block) => block.nonce));
 }
 
+// What a hashed page's nonced blocks may be: in fast dev, the dev style tags and the
+// HMR client wear one nonce, lent so dev tooling can borrow it (task 4); in fast
+// start, only the PPR holes patch.
+function isDevTooling(block: { tag: string; content: string }): boolean {
+  return Object.is(block.tag, "style") || block.content.includes("__fast_hmr");
+}
+
 // Each mode's document is covered; ssr and client get a new nonce per request,
-// static and isr carry no nonce at all, ppr only on its holes patch.
-async function checkModes(origin: string): Promise<void> {
+// static and isr carry no nonce at all, ppr only on its holes patch. In dev a hashed
+// page also lends one nonce to its dev tooling, listed in script-src and style-src.
+async function checkModes(origin: string, dev: boolean): Promise<void> {
   for (const path of ["/live?who=bob", "/spa"]) {
     const first = await fetchPage(origin, path);
     const second = await fetchPage(origin, path);
@@ -308,27 +317,38 @@ async function checkModes(origin: string): Promise<void> {
     }
     expect(second.sources.scriptSrc[0]).not.toBe(first.sources.scriptSrc[0]);
   }
+  const lent = (served: Served): string[] =>
+    served.sources.scriptSrc.filter((s) => s.startsWith("'nonce-"));
   for (const path of ["/still", "/fresh"]) {
     for (let i = 0; i < 2; i++) {
       const served = await fetchPage(origin, path);
       expect(uncovered(served.html, served.sources)).toEqual([]);
-      expect(served.html).not.toContain("nonce=");
       expect(parseScripts(served.html).external).toEqual([]);
-      expect(served.sources.scriptSrc.every((s) => s.startsWith("'sha256-"))).toBe(true);
+      const nonced = inlineBlocks(served.html).filter((block) => block.nonce !== null);
+      if (dev) {
+        expect(nonced.length).toBeGreaterThan(0);
+        expect(nonced.every(isDevTooling)).toBe(true);
+        expect(lent(served)).toHaveLength(1);
+        expect(served.sources.styleSrc).toContain(lent(served)[0] as string);
+      } else {
+        expect(served.html).not.toContain("nonce=");
+        expect(served.sources.scriptSrc.every((s) => s.startsWith("'sha256-"))).toBe(true);
+      }
     }
   }
   const first = await fetchPage(origin, "/partial");
   const second = await fetchPage(origin, "/partial");
   for (const served of [first, second]) {
     expect(uncovered(served.html, served.sources)).toEqual([]);
-    const nonced = inlineBlocks(served.html).filter((block) => block.nonce !== null);
+    const nonced = inlineBlocks(served.html).filter(
+      (block) => block.nonce !== null && !(dev && isDevTooling(block)),
+    );
     expect(nonced).toHaveLength(1);
     expect(nonced[0]?.content).toContain("data-dynamic-id");
     expect(parseScripts(served.html).external).toEqual([]);
+    expect(lent(served)).toHaveLength(1);
   }
-  const nonceOf = (served: Served): string | undefined =>
-    served.sources.scriptSrc.find((s) => s.startsWith("'nonce-"));
-  expect(nonceOf(second)).not.toBe(nonceOf(first));
+  expect(lent(second)[0]).not.toBe(lent(first)[0]);
 }
 
 describe("fast dev and fast start: every inline block is covered", () => {
@@ -345,7 +365,7 @@ describe("fast dev and fast start: every inline block is covered", () => {
   it("fast dev: each render mode, with the HMR client, overlay, Studio launcher, devtools, importmap and styles", async () => {
     const dev = await serve(dir, "dev");
     try {
-      await checkModes(dev.origin);
+      await checkModes(dev.origin, true);
       for (const path of ["/live", "/still", "/partial"]) {
         const { html } = await fetchPage(dev.origin, path);
         for (const marker of [
@@ -395,7 +415,7 @@ describe("fast dev and fast start: every inline block is covered", () => {
     expect(existsSync(join(dir, ".fast", "dist", "static", "still", "index.html"))).toBe(true);
     const start = await serve(dir, "start");
     try {
-      await checkModes(start.origin);
+      await checkModes(start.origin, false);
       const slot = await (await fetch(`${start.origin}/slot`)).text();
       expect(slot).toMatch(/^fast-/);
       for (const text of await served(start.origin, false)) expect(text).not.toContain(slot);

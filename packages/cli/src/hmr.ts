@@ -10,7 +10,7 @@
 // mounted instances in place, carrying their live values across. Anything the
 // swap cannot vouch for still reloads, which is where every change started.
 
-import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
+import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 
 /**
  * Files an editor writes beside the one you saved.
@@ -153,10 +153,13 @@ function escapeAttribute(value: string): string {
  * is nothing on the page identifying which tag a changed file produced. The id
  * is the one the client's `?import` CSS module looks up, so on hydration it
  * adopts this tag instead of appending a second copy.
+ *
+ * It wears the response's nonce on every page, hashed ones included (PRD-77): the
+ * client rewrites its text on an edit, which a hash of the old text would block.
  */
 export function styleTag(href: string, css: string): string {
   const path = escapeAttribute(href);
-  return `<style id="/${path}" data-ssr-style data-href="${path}"${_INLINE_MARK}>${css}</style>`;
+  return `<style id="/${path}" data-ssr-style data-href="${path}"${_PER_REQUEST_MARK}>${css}</style>`;
 }
 
 /**
@@ -174,9 +177,12 @@ export function styleTag(href: string, css: string): string {
  * previous version scheduled an unconditional reload one second after any
  * disconnect, so a dev server that took a moment to restart reloaded the page
  * repeatedly, which reads as flickering rather than as one refresh.
+ *
+ * It wears the response's nonce on hashed pages too, so a style a CSS import adds
+ * always has one to borrow (PRD-77).
  */
 export function clientScript(hmrPath: string): string {
-  return `<script${_INLINE_MARK}>
+  return `<script${_PER_REQUEST_MARK}>
 (function(){
   var RETRY_MIN = 250, RETRY_MAX = 5000;
   var retry = RETRY_MIN, sawDisconnect = false;

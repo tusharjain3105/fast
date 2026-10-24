@@ -10,7 +10,9 @@ test.describe("cache headers", () => {
     expect(miss.headers()["x-fast-cache"]).toBe("MISS");
     expect(hit.headers()["x-fast-cache"]).toBe("HIT");
     expect(hit.headers()["cache-control"]).toBe("public, s-maxage=60, stale-while-revalidate=86400");
-    expect(await hit.text()).toBe(await miss.text());
+    // fast dev lends each response of a hashed page its own nonce (PRD-77 task 4).
+    const unnonced = (text: string): string => text.replace(/ nonce="[^"]*"/g, "");
+    expect(unnonced(await hit.text())).toBe(unnonced(await miss.text()));
   });
 
   test("a static page carries the static Cache-Control", async ({ request }) => {

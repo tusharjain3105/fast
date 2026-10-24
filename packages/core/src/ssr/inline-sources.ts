@@ -118,14 +118,25 @@ function moduleLoaderFor(attributes: string, body: string): string {
   );
 }
 
+export type SealOptions = {
+  /**
+   * fast dev: a hashed page lists one per-request nonce in script-src and style-src,
+   * worn by its per-request blocks, so dev tooling always has one to borrow. A
+   * style block the HMR client rewrites would no longer match its hash, and a style
+   * a CSS import adds has none.
+   */
+  lendNonce?: boolean;
+};
+
 /**
  * Seals a finished document: every marked block gets the nonce or is hashed, and
  * the sources say what the policy must allow. Hashes come from the bytes being
- * served, so a block whose content varies by request (dev styles) stays covered.
+ * served, so a block whose content varies by request stays covered.
  */
 export function _sealInline(
   html: string,
   policy: InlinePolicy,
+  options: SealOptions = {},
 ): { html: string; sources: InlineSources } {
   const sources: InlineSources = { scriptSrc: [], styleSrc: [] };
   if (Object.is(policy, "nonce")) {
@@ -139,8 +150,13 @@ export function _sealInline(
       sources,
     };
   }
-  if (!html.includes(_INLINE_SLOT)) return { html, sources };
   let nonce: string | undefined;
+  if (options.lendNonce === true) {
+    nonce = newNonce();
+    sources.scriptSrc.push(`'nonce-${nonce}'`);
+    sources.styleSrc.push(`'nonce-${nonce}'`);
+  }
+  if (!html.includes(_INLINE_SLOT)) return { html, sources };
   const sealed = html.replace(
     MARKED_BLOCK,
     (_match, tag: string, before: string, perRequest: string | undefined, after: string, body) => {
@@ -167,6 +183,14 @@ export function _sealInline(
     },
   );
   return { html: sealed, sources };
+}
+
+/**
+ * Drops Fast's marks from markup that is not served as a document (a client
+ * navigation's partial): nothing seals it, and the slot must never leave the server.
+ */
+export function _unmarkInline(html: string): string {
+  return html.replaceAll(_PER_REQUEST_MARK, "").replaceAll(_INLINE_MARK, "");
 }
 
 // A comment, or a whole script or style element: its body is raw text up to the first

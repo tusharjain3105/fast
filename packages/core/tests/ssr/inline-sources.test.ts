@@ -15,6 +15,7 @@ import {
   _sealInline,
   _sealUnmarked,
   _trustAppScripts,
+  _unmarkInline,
 } from "../../src/ssr/inline-sources";
 import { renderToString } from "../../src/ssr/render";
 
@@ -434,5 +435,49 @@ describe("_sealInline(): a marked app script on each policy", () => {
       attributes: { async: "", src: "/a.js" },
       async: undefined,
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: a nonce dev tooling can borrow on a hashed page
+// ---------------------------------------------------------------------------
+describe("_sealInline(): hash, lending a nonce (fast dev)", () => {
+  it("lists one nonce in script-src and style-src; per-request blocks carry it, the rest stay hashed", () => {
+    const doc =
+      `<style${_PER_REQUEST_MARK}>dev{}</style><style${_INLINE_MARK}>b{}</style>` +
+      `<script${_INLINE_MARK}>after()</script>`;
+    const { html, sources } = _sealInline(doc, "hash", { lendNonce: true });
+    const nonce = nonceOf(sources.scriptSrc[0]);
+    expect(nonce).not.toBe("");
+    expect(html).toBe(
+      `<style nonce="${nonce}">dev{}</style><style>b{}</style><script>after()</script>`,
+    );
+    expect(sources.scriptSrc).toEqual([`'nonce-${nonce}'`, sha256("after()")]);
+    expect(sources.styleSrc).toEqual([`'nonce-${nonce}'`, sha256("b{}")]);
+  });
+
+  it("new per response; without the option a hashed page lends nothing", () => {
+    const doc = `<style${_INLINE_MARK}>b{}</style>`;
+    const one = _sealInline(doc, "hash", { lendNonce: true }).sources.styleSrc[0];
+    const two = _sealInline(doc, "hash", { lendNonce: true }).sources.styleSrc[0];
+    expect(one).not.toBe(two);
+    expect(_sealInline(doc, "hash").sources.styleSrc).toEqual([sha256("b{}")]);
+  });
+
+  it("a nonce page is unchanged by it", () => {
+    const { sources } = _sealInline(DOC, "nonce", { lendNonce: true });
+    expect(sources.scriptSrc).toHaveLength(1);
+    expect(sources.styleSrc).toEqual(sources.scriptSrc);
+  });
+});
+
+describe("_unmarkInline(): markup served as data, not a document", () => {
+  it("drops every mark, per request ones included, and leaves other nonces alone", () => {
+    const html =
+      `<script src="/a.js"${_INLINE_MARK}></script><style${_PER_REQUEST_MARK}>a{}</style>` +
+      `<script nonce="own">x()</script>`;
+    expect(_unmarkInline(html)).toBe(
+      `<script src="/a.js"></script><style>a{}</style><script nonce="own">x()</script>`,
+    );
   });
 });
