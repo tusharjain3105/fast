@@ -6,13 +6,13 @@
 // check would have two versions, and the second is the one nobody audits.
 
 import { _markIncomingRequest, type FastServerContext, serverStorage } from "../server/context";
-import { type CookieAPI, createCookieAPIFromHeader } from "../server/cookie";
+import { _cookiesForRequest, type CookieAPI } from "../server/cookie";
 
 /** The context withRequestContext runs in, for a caller that opens the scope itself. */
 export function createRequestContext(request: Request): FastServerContext {
   _markIncomingRequest(request);
   return {
-    cookies: createCookieAPIFromHeader(request.headers.get("cookie") ?? ""),
+    cookies: _cookiesForRequest(request),
     headers: Object.fromEntries(request.headers),
     styles: new Set<string>(),
     // Left for the application to fill. A session layer reads the cookies above
@@ -39,7 +39,7 @@ export function lazyRequestContext(request: Request): FastServerContext {
   let cookies: { value: CookieAPI } | undefined;
   const context: FastServerContext = {
     get cookies(): CookieAPI {
-      cookies ??= { value: createCookieAPIFromHeader(request.headers.get("cookie") ?? "") };
+      cookies ??= { value: _cookiesForRequest(request) };
       return cookies.value;
     },
     set cookies(value: CookieAPI) {

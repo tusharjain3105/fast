@@ -14,10 +14,14 @@ interface RouteHandlerContext {
   url: URL;                                  // the request URL: pathname, searchParams
   params: Record<string, string | string[]>; // a catch-all is string[]
   query: Record<string, string>;
-  body?: unknown;                            // parsed for methods that carry one
+  body?: unknown;                            // the body parsed as JSON, or undefined
   [key: string]: unknown;
 }
 ```
+
+`body` is parsed from a copy, so a handler can still read the request itself:
+`await request.formData()` for a form post, `await request.text()` for anything else (within
+`security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
 
 `Ctx<"/users/[id]">` is the same context with `params` typed from the route map. A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
 
@@ -150,6 +154,21 @@ Cookies:
 const cookies = createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
 const theme = cookies.get("theme") ?? "light";
 cookies.set("theme", "dark", { maxAge: 31_536_000, sameSite: "lax", path: "/" });
+```
+
+`Fast.server.cookies` is the request's own jar: a cookie set or deleted through it, from a
+page, a loader, a handler, a middleware or an `rpc()` call, reaches the response as one
+`Set-Cookie` header each, after any the response set itself. Such a response is sent with
+`Cache-Control: private, no-store` unless it already says `private` or `no-store`, and a
+static, ISR or PPR page whose fill writes a cookie is not cached (BYPASS, as for a read).
+
+```ts
+import { Fast } from "@fast/core/server";
+
+export function POST() {
+  Fast.server.cookies.set("theme", "dark", { maxAge: 31_536_000, path: "/" });
+  return { ok: true };
+}
 ```
 
 `set` defaults to `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV` is `production`

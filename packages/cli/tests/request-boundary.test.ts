@@ -68,8 +68,12 @@ interface Server {
 }
 
 async function serve(dir: string, command: "start" | "dev"): Promise<Server> {
+  // As a deploy runs it: bun test's NODE_ENV=test would keep fast start out of production.
+  const env = { ...process.env };
+  delete env.NODE_ENV;
   const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
     cwd: dir,
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -602,3 +606,154 @@ describe("validateFastConfig(): security.hideErrors", () => {
     }
   }, 60_000);
 });
+
+// ---------------------------------------------------------------------------
+// Task 3: cookies set while answering reach the response; handlers read their own body
+// ---------------------------------------------------------------------------
+
+const COOKIE_APP: Record<string, string> = {
+  "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+  "routes/api/set.ts":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export function GET() { Fast.server.cookies.set("h", "1"); return { ok: true }; }\n`,
+  "routes/api/explicit.ts":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export function GET() {\n` +
+    `  Fast.server.cookies.set("theme", "dark", { httpOnly: false, sameSite: "strict" });\n` +
+    `  Fast.server.cookies.set("other", "2");\n` +
+    `  return new Response("ok", { headers: { "Set-Cookie": "own=1; Path=/" } });\n` +
+    `}\n`,
+  "routes/loaded.tsx":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export async function loader() { Fast.server.cookies.set("p", "1"); return {}; }\n` +
+    `export default function Loaded() { return <p>loaded</p>; }\n`,
+  "routes/rendered.tsx":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export default function Rendered() { Fast.server.cookies.set("r", "1"); return <p>rendered</p>; }\n`,
+  "routes/cached.tsx":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export const renderMode = "isr";\n` +
+    `export const revalidate = 60;\n` +
+    `export async function loader() { Fast.server.cookies.set("c", String(Math.random())); return {}; }\n` +
+    `export default function Cached() { return <p>cached</p>; }\n`,
+  "routes/api/form.ts": `export async function POST({ request }) { const form = await request.formData(); return { name: form.get("name") }; }\n`,
+  "routes/api/text.ts": `export async function POST({ request, body }) { return { text: await request.text(), body: body ?? null }; }\n`,
+  "server/cookie.server.ts":
+    `import { Fast, rpc } from "@fast/core/server";\n` +
+    `export const remember = rpc(async () => { Fast.server.cookies.set("rpc", "1"); return true; });\n`,
+};
+
+const COOKIE_MIDDLEWARE: Record<string, string> = {
+  "routes/mw/_middleware.ts": `export default async function mw(ctx, next) { ctx.cookies.set("mw", "1"); return next(); }\n`,
+  "routes/mw/index.ts": `export function GET() { return { ok: true }; }\n`,
+};
+
+function attrs(production: boolean): string {
+  return production ? "HttpOnly; Secure; SameSite=Lax" : "HttpOnly; SameSite=Lax";
+}
+
+async function expectCookie(
+  response: Response | Promise<Response>,
+  expected: string[],
+): Promise<Response> {
+  const answered = await response;
+  expect(answered.status).toBe(200);
+  expect(answered.headers.getSetCookie()).toEqual(expected);
+  expect(answered.headers.get("cache-control")).toMatch(/\b(?:private|no-store)\b/);
+  return answered;
+}
+
+async function expectCookieKinds(server: Server, production: boolean): Promise<void> {
+  const a = attrs(production);
+  await expectCookie(fetch(`${server.origin}/api/set`), [`h=1; ${a}`]);
+  // Twice: a handler that writes a cookie is never served as a prebuilt constant.
+  await expectCookie(fetch(`${server.origin}/api/set`), [`h=1; ${a}`]);
+  await expectCookie(fetch(`${server.origin}/api/explicit`), [
+    "own=1; Path=/",
+    `theme=dark${production ? "; Secure" : ""}; SameSite=Strict`,
+    `other=2; ${a}`,
+  ]);
+  await expectCookie(fetch(`${server.origin}/loaded`), [`p=1; ${a}`]);
+  await expectCookie(fetch(`${server.origin}/loaded`, { headers: { "x-fast-loader": "1" } }), [
+    `p=1; ${a}`,
+  ]);
+  await expectCookie(fetch(`${server.origin}/rendered`), [`r=1; ${a}`]);
+  const rpc = await expectCookie(
+    postJson(server.origin, "/__fast/rpc", {
+      id: rpcId("server/cookie.server.ts", "remember"),
+      args: [],
+    }),
+    [`rpc=1; ${a}`],
+  );
+  expect(await rpc.json()).toEqual({ ok: true, value: true });
+  // A page that does not write one sets none.
+  expect((await fetch(`${server.origin}/`)).headers.getSetCookie()).toEqual([]);
+}
+
+async function expectOwnBody(server: Server): Promise<void> {
+  const form = new FormData();
+  form.set("name", "ada");
+  const formAnswer = await fetch(`${server.origin}/api/form`, { method: "POST", body: form });
+  expect(await formAnswer.json()).toEqual({ name: "ada" });
+  const encoded = await fetch(`${server.origin}/api/form`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: "name=grace",
+  });
+  expect(await encoded.json()).toEqual({ name: "grace" });
+  const text = await fetch(`${server.origin}/api/text`, { method: "POST", body: "plain words" });
+  expect(await text.json()).toEqual({ text: "plain words", body: null });
+  // A JSON body is still parsed into ctx.body, and the handler can read it again.
+  const json = await postJson(server.origin, "/api/text", { n: 1 });
+  expect(await json.json()).toEqual({ text: '{"n":1}', body: { n: 1 } });
+}
+
+async function expectNotShared(server: Server): Promise<void> {
+  const first = await fetch(`${server.origin}/cached`);
+  const second = await fetch(`${server.origin}/cached`);
+  for (const response of [first, second]) {
+    expect(response.headers.get("x-fast-cache")).toBe("BYPASS");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.getSetCookie()).toHaveLength(1);
+  }
+  // Each visitor gets their own value: nothing was cached and replayed.
+  expect(first.headers.getSetCookie()[0]).not.toBe(second.headers.getSetCookie()[0]);
+}
+
+for (const command of ["start", "dev"] as const) {
+  for (const middleware of [false, true]) {
+    describe(`fast ${command}${middleware ? " with a middleware" : ""}: cookies reach the response`, () => {
+      let server: Server;
+      beforeAll(async () => {
+        const name = `cookies-${command}-${middleware ? "mw" : "plain"}`;
+        const dir = writeApp(
+          name,
+          middleware ? { ...COOKIE_APP, ...COOKIE_MIDDLEWARE } : COOKIE_APP,
+        );
+        if (command === "start") build(dir);
+        server = await serve(dir, command);
+      });
+      afterAll(async () => {
+        await server.stop();
+      });
+
+      it("from a handler, a loader, a render and rpc(), with the defaults for the mode", async () => {
+        await expectCookieKinds(server, command === "start");
+      });
+
+      it("a page that writes a cookie is not cached for others", async () => {
+        await expectNotShared(server);
+      });
+
+      it("a handler reads its own body as form data or text", async () => {
+        await expectOwnBody(server);
+      });
+
+      if (middleware) {
+        it("from a middleware", async () => {
+          await expectCookie(fetch(`${server.origin}/mw`), [`mw=1; ${attrs(command === "start")}`]);
+        });
+      }
+    });
+  }
+}

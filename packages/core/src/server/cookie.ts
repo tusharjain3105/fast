@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export interface CookieSetOptions {
   maxAge?: number;
   httpOnly?: boolean;
@@ -145,4 +147,39 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
       cookieJar[name]?.remove?.();
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// PRD-78 FR3b: one jar per answered request, whose writes reach the response
+// ---------------------------------------------------------------------------
+
+/** The cookie jar of one request the server is answering. */
+export interface ResponseCookies {
+  readonly request: Request;
+  jar: CookieAPI | undefined;
+}
+
+// Every context made while answering one request (middleware, page, handler, rpc) shares
+// its jar, so a write anywhere in the request is one the server can send.
+const responseCookies = new AsyncLocalStorage<ResponseCookies>();
+
+/** Runs `fn` answering `request`; what its contexts write is in the returned box afterwards. */
+export function _runWithResponseCookies<T>(box: ResponseCookies, fn: () => T): T {
+  return responseCookies.run(box, fn);
+}
+
+/**
+ * The CookieAPI for a request context: the answered request's jar when one is open, or a
+ * jar of its own (a render or rpc call outside a server, as in a test).
+ */
+export function _cookiesForRequest(request: Request): CookieAPI {
+  const box = responseCookies.getStore();
+  if (box === undefined) return createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
+  box.jar ??= createCookieAPIFromHeader(box.request.headers.get("cookie") ?? "");
+  return box.jar;
+}
+
+/** The Set-Cookie values the answered request's contexts staged; empty for none. */
+export function _responseSetCookies(box: ResponseCookies): string[] {
+  return box.jar === undefined ? [] : _setCookieHeaders(box.jar);
 }

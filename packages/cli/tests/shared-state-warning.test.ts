@@ -220,20 +220,19 @@ describe("fast dev - a page writing module-level state during a render (PRD-117)
     expect(count(out, "written at routes/area/_layout.tsx:6:")).toBe(1);
   });
 
-  it("an API handler with no middleware never reads the last page's url, and dev warns once", async () => {
+  // PRD-78: a handler runs in its own request scope, so url is its own request's.
+  it("an API handler with no middleware reads its own url, never the last page's", async () => {
     expect(await (await fetch(`${dev.origin}/a?token=secret`)).text()).toContain("/a?token=secret");
     for (let i = 0; i < 2; i++) {
-      const reply = (await (await fetch(`${dev.origin}/api/whereami`)).json()) as {
+      const reply = (await (await fetch(`${dev.origin}/api/whereami?x=1`)).json()) as {
         href: string;
         query: Record<string, string>;
       };
-      expect(reply).toEqual({ href: "http://localhost/", query: {} });
+      expect(reply).toEqual({ href: "/api/whereami?x=1", query: { x: "1" } });
     }
     await settle();
     const out = dev.output();
-    expect(count(out, "url read on the server outside a page request")).toBe(1);
-    expect(out).toMatch(/read at routes\/api\/whereami\.ts:4:\d+/);
-    expect(out).toContain("ctx.url");
+    expect(out).not.toContain("url read on the server outside a page request");
   });
 
   it("ignores a write to state the page creates itself, and warns", async () => {

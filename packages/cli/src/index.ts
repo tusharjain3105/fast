@@ -23,8 +23,13 @@ import {
   resolveTitle,
   type TitleConfig,
 } from "../../core/src/router/title";
-import { withRequestContext } from "../../core/src/rpc/context";
+import { lazyRequestContext, withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
+import {
+  _responseSetCookies,
+  _runWithResponseCookies,
+  type ResponseCookies,
+} from "../../core/src/server/cookie";
 import {
   errorDetail,
   GENERIC_ERROR_MESSAGE,
@@ -2025,16 +2030,38 @@ export default function Page() {
 
     type ApiHandler = (ctx: unknown) => unknown;
 
+    /** Runs a route handler with `Fast.server`: the middleware's scope, or one of its own. */
+    function inRequestScope<T>(req: Request, fn: () => T): T {
+      if (serverStorage.getStore() !== undefined) return fn();
+      return serverStorage.run(lazyRequestContext(req), fn);
+    }
+
+    /**
+     * `ctx.body`: the body parsed as JSON, or undefined. Read from a copy, so the handler
+     * can still read the request itself (`formData()`, `text()`).
+     */
+    async function parsedBody(req: Request): Promise<unknown> {
+      if (req.body === null) return undefined;
+      try {
+        return await req.clone().json();
+      } catch {
+        return undefined;
+      }
+    }
+
     function invokeApi(
       handler: ApiHandler,
       ctx: unknown,
       method: string,
       handlerFile: string,
     ): unknown {
-      if (!tracing) return handler(ctx);
+      const request = (ctx as { request: Request }).request;
+      if (!tracing) return inRequestScope(request, () => handler(ctx));
       annotateTrace({ kind: "api" });
       const routeFile = relative(projectPath, resolve(projectPath, handlerFile));
-      return span(`${method} ${routeFile}`, "handler", () => handler(ctx));
+      return inRequestScope(request, () =>
+        span(`${method} ${routeFile}`, "handler", () => handler(ctx)),
+      );
     }
 
     /**
@@ -2076,12 +2103,7 @@ export default function Page() {
     ): Promise<Response> {
       const at = url ?? req;
       try {
-        let body: unknown;
-        try {
-          body = await req.json();
-        } catch {
-          body = undefined;
-        }
+        const body = await parsedBody(req);
         const ctx =
           url === undefined
             ? lazyContext(req, params, body)
@@ -2108,7 +2130,10 @@ export default function Page() {
         return answerDirectWithBody(req, handler, plain);
       }
       try {
-        return settleApi(req, handler(directContext(req, undefined, plain)));
+        return settleApi(
+          req,
+          inRequestScope(req, () => handler(directContext(req, undefined, plain))),
+        );
       } catch (e) {
         return apiFailure(req, e);
       }
@@ -2125,14 +2150,12 @@ export default function Page() {
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      let body: unknown;
+      const body = await parsedBody(req);
       try {
-        body = await req.json();
-      } catch {
-        body = undefined;
-      }
-      try {
-        return settleApi(req, handler(directContext(req, body, plain)));
+        return settleApi(
+          req,
+          inRequestScope(req, () => handler(directContext(req, body, plain))),
+        );
       } catch (e) {
         return apiFailure(req, e);
       }
@@ -3968,14 +3991,41 @@ export default undefined;
       ]);
     }
 
+    /**
+     * PRD-78 FR3b: the cookies the request's contexts wrote, one Set-Cookie each after any
+     * the response set itself. Such a response is per visitor, so no shared cache keeps it.
+     */
+    function withSetCookies(response: Response, cookies: ResponseCookies): Response {
+      const values = _responseSetCookies(cookies);
+      if (values.length === 0) return response;
+      let target = response;
+      try {
+        for (const value of values) target.headers.append("Set-Cookie", value);
+      } catch {
+        // An immutable response (a redirect, a fetched one): copied, with what it already had.
+        target = new Response(response.body, response);
+        for (const value of values) target.headers.append("Set-Cookie", value);
+      }
+      const cacheControl = target.headers.get("cache-control") ?? "";
+      if (!/\b(?:private|no-store)\b/i.test(cacheControl)) {
+        target.headers.set("Cache-Control", "private, no-store");
+      }
+      return target;
+    }
+
     function secureAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
-        const result = _collectInlineSources(collected, () => answer(req, ...rest));
+        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const result = _runWithResponseCookies(cookies, () =>
+          _collectInlineSources(collected, () => answer(req, ...rest)),
+        );
         const finish = (response: Response | undefined): Response | undefined =>
-          response === undefined ? undefined : secured(response, collected, req);
+          response === undefined
+            ? undefined
+            : secured(withSetCookies(response, cookies), collected, req);
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
     }
