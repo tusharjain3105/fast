@@ -25,7 +25,10 @@ function mount(node: Node): HTMLDivElement {
 // ---------------------------------------------------------------------------
 describe("Show: conditional mounting", () => {
   beforeEach(() => _setSSR(false));
-  afterEach(() => _setSSR(true));
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
 
   it("inserts children when when is initially true", () => {
     const child = h("span", null, "hello");
@@ -99,7 +102,8 @@ describe("Show: conditional mounting", () => {
       },
     });
     const visible = state(false);
-    mount(Show({ when: visible, children: child }));
+    // onMount fires only in the document (PRD-87).
+    document.body.appendChild(mount(Show({ when: visible, children: child })));
 
     expect(mounted).toBe(false);
     visible.value = true;
@@ -128,7 +132,7 @@ describe("Show: conditional mounting", () => {
       onUnmount: () => log.push("unmount"),
     });
     const visible = state(false);
-    mount(Show({ when: visible, children: child }));
+    document.body.appendChild(mount(Show({ when: visible, children: child })));
 
     visible.value = true;
     visible.value = false;

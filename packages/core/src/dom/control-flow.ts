@@ -224,9 +224,6 @@ function fireUnmount(node: Node): void {
   if (node instanceof Element) fireUnmountLifecycles(node);
 }
 
-// Depth of <For> row renders in progress; see Show.
-let _forRowDepth = 0;
-
 // ---------------------------------------------------------------------------
 // Task 1 — <Show when={signal} fallback={<El/>}>
 // ---------------------------------------------------------------------------
@@ -286,11 +283,6 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
 
   type State = "children" | "fallback" | "none";
   let showing: State = "none";
-  // Inside a <For> row render, the For mounts the rows it inserts: it renders
-  // every item to learn its key and discards the copies of rows it already
-  // shows, which must not mount.
-  const insideForRow = _forRowDepth > 0;
-  let building = true;
 
   // Each branch build is a region of the subtree this Show sits in; retired when
   // the branch is cleared, so a throw left behind in a hidden branch is dropped.
@@ -306,7 +298,10 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
     const rootEl = nodes.find((n) => n instanceof Element) ?? null;
     for (const n of nodes) insertBefore(end, n);
     showing = "children";
-    if (rootEl && !(building && insideForRow)) fireMount(rootEl);
+    // Detached (the first branch, built into the fragment Show returns), the
+    // branch mounts with whatever inserts it: mountApp, Switch, For, Outlet,
+    // hydration. A For also discards copies of rows it already shows.
+    if (rootEl && start.isConnected) fireMount(rootEl);
   }
 
   function showFallback(): void {
@@ -377,7 +372,6 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
     // CSR initial render into the fragment.
     update(initialVal);
   }
-  building = false;
 
   // Subscribe for future reactive changes.
   if (!isSSR && isReactive(when)) {
@@ -545,12 +539,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   const rowScopes = new Map<string, OwnerScope | null>();
   function renderRow(item: T, index: number): { rendered: Node; scope: OwnerScope | null } {
     const scope = childScope(owner);
-    _forRowDepth++;
-    try {
-      return { rendered: buildInScope(scope, () => renderFn(item, index)), scope };
-    } finally {
-      _forRowDepth--;
-    }
+    return { rendered: buildInScope(scope, () => renderFn(item, index)), scope };
   }
   function retireRow(key: string): void {
     retireScope(rowScopes.get(key) ?? null);

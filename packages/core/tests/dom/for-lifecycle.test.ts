@@ -18,11 +18,16 @@ interface Item {
 
 let calls: string[] = [];
 
+// onMount must run in the document; a detached call shows up in `calls`.
+function onMountOf(name: string): (el: Element) => void {
+  return (el) => void calls.push(el.isConnected ? `mount:${name}` : `mount:${name}:detached`);
+}
+
 function tracked(tag: string, name: string, ...children: (Node | string)[]): Node {
   return h(
     tag,
     {
-      onMount: () => calls.push(`mount:${name}`),
+      onMount: onMountOf(name),
       onUnmount: () => calls.push(`unmount:${name}`),
     },
     ...children,
@@ -34,7 +39,7 @@ function ElementRow({ item }: { item: Item }): Node {
   return h(
     "li",
     {
-      onMount: () => calls.push(`mount:li${item.id}`),
+      onMount: onMountOf(`li${item.id}`),
       onUnmount: () => calls.push(`unmount:li${item.id}`),
     },
     tracked("span", `span${item.id}`, String(item.id)),
@@ -385,7 +390,7 @@ describe("For(): unkeyed rows (index keys)", () => {
   });
 });
 
-describe("Show(), Switch() and mountApp(): onMount outside For", () => {
+describe("Show(), Switch() and mountApp(): onMount only in the document", () => {
   beforeEach(() => {
     _setSSR(false);
     calls = [];
@@ -395,78 +400,181 @@ describe("Show(), Switch() and mountApp(): onMount outside For", () => {
     document.body.innerHTML = "";
   });
 
-  it("mountApp: a Show's first branch mounts once", () => {
+  function connectedHost(): HTMLDivElement {
     const host = document.createElement("div");
     document.body.appendChild(host);
+    return host;
+  }
 
-    mountApp(
-      () => Show({ when: state(true), children: () => tracked("p", "p", "x") }) as Node,
-      host,
-    );
+  function showOf(name: string): Node {
+    return Show({ when: state(true), children: () => tracked("p", name, "x") });
+  }
+
+  it("mountApp: a Show's first branch mounts once, in the document", () => {
+    mountApp(() => showOf("p"), connectedHost());
 
     expect(calls).toEqual(["mount:p"]);
   });
 
-  it("mountApp: an element at the root mounts once", () => {
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-
-    mountApp(() => tracked("main", "main", tracked("p", "p", "x")), host);
+  it("mountApp: an element at the root mounts once, innermost first", () => {
+    mountApp(() => tracked("main", "main", tracked("p", "p", "x")), connectedHost());
 
     expect(calls).toEqual(["mount:p", "mount:main"]);
   });
 
-  it("appendChild into a connected container: a Show's first branch mounts once", () => {
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-
-    host.appendChild(Show({ when: state(true), children: () => tracked("p", "p", "x") }));
-
-    expect(calls).toEqual(["mount:p"]);
-  });
-
-  it("a Show inside a Match that swaps in later mounts once", () => {
+  it("a Show's first branch mounts through Switch, For and mountApp, never detached", () => {
     const on = state("a");
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    host.appendChild(
-      Switch({
-        on,
-        children: [
-          Match({ is: "a", children: () => tracked("span", "a", "a") }),
-          Match({
-            is: "b",
-            children: () =>
-              Show({ when: state(true), children: () => tracked("p", "b", "b") }) as Node,
-          }),
-        ],
-      } as Parameters<typeof Switch>[0]),
+    const items = state<Item[]>([{ id: 1 }]);
+    mountApp(
+      () =>
+        h(
+          "div",
+          null,
+          Switch({
+            on,
+            children: [
+              Match({ is: "a", children: () => showOf("case") }),
+              Match({ is: "b", children: () => showOf("swapped") }),
+            ],
+          } as Parameters<typeof Switch>[0]) as Node,
+          For({
+            each: items,
+            children: (item: Item) => h(ShowRow, { key: item.id, item }) as Node,
+          }) as Node,
+        ) as Node,
+      connectedHost(),
     );
-    calls = [];
-
+    items.value = [{ id: 1 }, { id: 2 }];
     on.value = "b";
 
-    expect(calls).toEqual(["unmount:a", "mount:b"]);
+    expect(calls.filter((c) => c.endsWith(":detached"))).toEqual([]);
+    expect(events("mount").toSorted()).toEqual(
+      ["b1", "b2", "case", "p1", "p2", "swapped"].toSorted(),
+    );
   });
 
-  it("an element inside a Match that swaps in later mounts once", () => {
-    const on = state("a");
+  it("a Show built outside Fast's insertion points does not mount", () => {
+    const host = connectedHost();
+
+    host.appendChild(showOf("p"));
+
+    // Accepted (PRD-87): mountApp, Switch, For, Outlet and hydration mount
+    // what they insert; a hand-written appendChild does not.
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("Switch(): case unmount", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    calls = [];
+  });
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  function switchOf(on: ReturnType<typeof state<string>>, cases: Record<string, () => Node>): Node {
+    return Switch({
+      on,
+      children: Object.entries(cases).map(([is, build]) => Match({ is, children: build })),
+    } as Parameters<typeof Switch>[0]);
+  }
+
+  function mountSwitch(build: () => Node): void {
     const host = document.createElement("div");
     document.body.appendChild(host);
-    host.appendChild(
-      Switch({
-        on,
-        children: [
-          Match({ is: "a", children: () => tracked("span", "a", "a") }),
-          Match({ is: "b", children: () => tracked("em", "b", "b") }),
-        ],
-      } as Parameters<typeof Switch>[0]),
+    mountApp(build, host);
+  }
+
+  it("a plain case swap unmounts the old case and mounts the new one", () => {
+    const on = state("a");
+    mountSwitch(() =>
+      switchOf(on, {
+        a: () => tracked("span", "a", "a"),
+        b: () => tracked("em", "b", "b"),
+      }),
     );
+    expect(calls).toEqual(["mount:a"]);
     calls = [];
 
     on.value = "b";
     on.value = "a";
 
     expect(calls).toEqual(["unmount:a", "mount:b", "unmount:b", "mount:a"]);
+  });
+
+  it("a case to no match unmounts it once", () => {
+    const on = state("a");
+    mountSwitch(() => switchOf(on, { a: () => tracked("span", "a", "a") }));
+    calls = [];
+
+    on.value = "none";
+    on.value = "other";
+
+    expect(calls).toEqual(["unmount:a"]);
+  });
+
+  it("a nested Show and Match unmount innermost first, once", () => {
+    const on = state("a");
+    const inner = state("x");
+    mountSwitch(() =>
+      switchOf(on, {
+        a: () =>
+          tracked(
+            "section",
+            "section",
+            Show({
+              when: state(true),
+              children: () =>
+                tracked(
+                  "div",
+                  "show",
+                  switchOf(inner, { x: () => tracked("i", "match", "x") }) as Node,
+                ),
+            }) as Node,
+          ),
+        b: () => tracked("em", "b", "b"),
+      }),
+    );
+    expect(calls).toEqual(["mount:match", "mount:show", "mount:section"]);
+    calls = [];
+
+    on.value = "b";
+
+    expect(calls).toEqual(["unmount:match", "unmount:show", "unmount:section", "mount:b"]);
+  });
+
+  it("a hydrated Switch (on / Match is) unmounts the server case once and mounts the new one", async () => {
+    const page = (on: ReturnType<typeof state<string>>): Node =>
+      h(
+        "div",
+        null,
+        switchOf(on, {
+          a: () => tracked("span", "a", tracked("b", "a-inner", "a")),
+          b: () => tracked("em", "b", "b"),
+        }) as Node,
+      ) as Node;
+    _setSSR(true);
+    const html = await renderToString(() => page(state("a")));
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    const on = state("a");
+
+    hydrateApp(() => page(on));
+    expect(calls).toEqual(["mount:a-inner", "mount:a"]);
+    calls = [];
+
+    on.value = "b";
+    on.value = "a";
+
+    expect(calls).toEqual([
+      "unmount:a-inner",
+      "unmount:a",
+      "mount:b",
+      "unmount:b",
+      "mount:a-inner",
+      "mount:a",
+    ]);
   });
 });
