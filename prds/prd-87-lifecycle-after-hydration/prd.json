@@ -17,6 +17,6 @@
       "Step 2: Fire unmount and mount lifecycles per row in For's update",
       "Step 3: Run the core and CLI suites and every e2e config"
     ],
-    "passes": false
+    "passes": true
   }
 ]
