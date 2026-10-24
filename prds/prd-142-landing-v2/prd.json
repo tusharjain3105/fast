@@ -1,0 +1,4 @@
+[
+  {"category": "functional", "description": "apps/landing-v2 scaffolded on the workspace Fast; comparison data file with every competitor cell checked against current docs (URL and date) and every Fast cell linked to its doc; measured numbers with methods (FR2, FR3)", "steps": ["Step 1: e2e skeleton and data checks; see them fail", "Step 2: Research, data file, app skeleton", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "The page: identity per marketing-design (written reasons), live fine-grained demo, exclusive features, matrix, numbers, where others win, coming soon, get started; real screenshots; desktop and mobile (FR1, FR4)", "steps": ["Step 1: e2e for the demo, links, CSP and mobile; see them fail", "Step 2: Build the page", "Step 3: Fingerprint scan, blind review, Lighthouse, a11y; run every suite"], "passes": false}
+]
