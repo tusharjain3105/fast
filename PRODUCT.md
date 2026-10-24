@@ -739,7 +739,10 @@ export default defineConfig({
   publicDir: "public",
 });
 ```
-The file and every key are optional. `FastConfig` types every key Fast reads, each with its default in the hover docs; `defineConfig` is an identity function that exists for the type. Loading checks the file against the same key list: an unknown key at any depth stops `fast dev`, `fast start` and `fast build` with the closest known key (`unknown key "publicdir". Did you mean "publicDir"?`), and a wrong type names the key path. Every shell writes `<html lang="en">` and a `width=device-width, initial-scale=1` viewport meta unless `lang` or `viewport` says otherwise; `false` leaves either out. `fast config` prints each resolved key, its value and whether it came from the file or a default; `--json` prints the object. create-fast writes the file above with the app's name.
+The file and every key are optional. `FastConfig` types every key Fast reads, each with its default in the hover docs; `defineConfig` is an identity function that exists for the type. Loading checks the file against the same key list: an unknown key at any depth stops `fast dev`, `fast start` and `fast build` with the closest known key (`unknown key "publicdir". Did you mean "publicDir"?`), and a wrong type names the key path. Every shell writes `<html lang="en">` and a `width=device-width, initial-scale=1` viewport meta unless `lang` or `viewport` says otherwise; `false` leaves either out. `fast config` prints each resolved key, its value and whether it came from the file or a default; `--json` prints the object. create-fast writes the file above with the app's name, plus a commented `security` example.
+
+### Security headers and CSP
+Every app serves a strict Content-Security-Policy and the recommended security headers with no configuration, in `fast dev` and `fast start` alike: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` denying camera, microphone, geolocation and payment, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` `same-origin`, and HSTS from `fast start` only. The policy has no `'unsafe-inline'`: Fast owns the HTML, so it seals every inline script and style it emits with a per-response nonce (`ssr`, `client`) or a sha256 hash of the served bytes (`static`, `isr`, `ppr`), and `'strict-dynamic'` trusts what those load. A `<script src>` written in JSX is trusted when it is same-origin or its origin is in `security.csp.scriptSrc`; inline `<script>` and `<style>` in app code and raw HTML stay blocked. The `security` block in `fast.config.ts` only adds sources to the baseline, is typed so `'unsafe-inline'` is an error, and turns things off by name (`csp: false`, `headers: false`, a header set to `false`); `csp.reportOnly` reports without blocking. Violations in `fast dev` appear in the overlay and the terminal. See `docs/server/security-headers.mdx`.
 
 ---
 
@@ -800,6 +803,7 @@ bun fast dev
 - Portal components
 - Error boundaries
 - Fast Studio (core + advanced + database panels)
+- Security headers and a strict CSP by default (nonces and hashes per render mode)
 
 ### Deferred to V2
 - Transitions + animations (`<Transition>`, `<TransitionGroup>`)

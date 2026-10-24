@@ -105,8 +105,15 @@ export default defineConfig({
   lang: "en",
   // Static files served at the site root.
   publicDir: "public",
+  // Security headers and a strict Content-Security-Policy are on by default.
+  // To load a script from another origin, list it here (additive, typed):
+  // security: {
+  //   csp: { scriptSrc: ["https://cdn.example.com"] },
+  // },
 });
 ```
+
+The `security` keys are explained in [security headers and CSP](../server/security-headers.mdx).
 
 An unknown key, at any depth, stops the command:
 
@@ -154,21 +161,58 @@ export default defineConfig({ lang: false, viewport: false });
 What `fast config` prints for the scaffolded file above:
 
 ```
-title                       "My App"                                fast.config.ts
-titleTemplate               "%s | My App"                           fast.config.ts
-lang                        "en"                                    fast.config.ts
-viewport                    "width=device-width, initial-scale=1"   default
-publicDir                   "public"                                fast.config.ts
-routesDir                   "routes"                                default
-publicMaxMemoryBytes.file   262144                                  default
-publicMaxMemoryBytes.total  33554432                                default
-cache.maxEntries            1000                                    default
-server.origin               none, the origin the server listens on  default
-server.constantState        true                                    default
-server.constantRoutes       true                                    default
-ssr.templates               true                                    default
-dev.warnSharedState         true                                    default
-dev.fastUpdateNotice        true                                    default
-routes.warnUnknownExports   true                                    default
-studio.path                 "/__studio"                             default
+title                                       "My App"                                                     fast.config.ts
+titleTemplate                               "%s | My App"                                                fast.config.ts
+lang                                        "en"                                                         fast.config.ts
+viewport                                    "width=device-width, initial-scale=1"                        default
+publicDir                                   "public"                                                     fast.config.ts
+routesDir                                   "routes"                                                     default
+publicMaxMemoryBytes.file                   262144                                                       default
+publicMaxMemoryBytes.total                  33554432                                                     default
+cache.maxEntries                            1000                                                         default
+server.origin                               none, the origin the server listens on                       default
+server.constantState                        true                                                         default
+server.constantRoutes                       true                                                         default
+ssr.templates                               true                                                         default
+dev.warnSharedState                         true                                                         default
+dev.fastUpdateNotice                        true                                                         default
+routes.warnUnknownExports                   true                                                         default
+routes.ariaCurrent                          true                                                         default
+studio.path                                 "/__studio"                                                  default
+icons.sets                                  every installed @iconify-json set                            default
+icons.scale                                 1                                                            default
+icons.defaultClass                          none                                                         default
+security.csp.defaultSrc                     []                                                           default
+security.csp.scriptSrc                      []                                                           default
+security.csp.styleSrc                       []                                                           default
+security.csp.imgSrc                         []                                                           default
+security.csp.fontSrc                        []                                                           default
+security.csp.connectSrc                     []                                                           default
+security.csp.mediaSrc                       []                                                           default
+security.csp.frameSrc                       []                                                           default
+security.csp.workerSrc                      []                                                           default
+security.csp.manifestSrc                    []                                                           default
+security.csp.formAction                     []                                                           default
+security.csp.frameAncestors                 []                                                           default
+security.csp.baseUri                        []                                                           default
+security.csp.reportOnly                     false                                                        default
+security.csp.styleAttributes                true                                                         default
+security.csp.reportTo                       none                                                         default
+security.headers.hsts.maxAge                31536000                                                     default
+security.headers.hsts.includeSubDomains     true                                                         default
+security.headers.hsts.preload               false                                                        default
+security.headers.contentTypeOptions         true                                                         default
+security.headers.referrerPolicy             "strict-origin-when-cross-origin"                            default
+security.headers.permissionsPolicy          {"camera":[],"microphone":[],"geolocation":[],"payment":[]}  default
+security.headers.crossOriginOpenerPolicy    "same-origin"                                                default
+security.headers.crossOriginResourcePolicy  "same-origin"                                                default
+
+Security headers (fast start; fast dev sends no Strict-Transport-Security):
+Content-Security-Policy: default-src 'self'; script-src <nonce or hashes> 'strict-dynamic' 'self' https:; style-src 'self' <nonce or hashes>; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
 ```
