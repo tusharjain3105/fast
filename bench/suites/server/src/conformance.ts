@@ -331,12 +331,17 @@ export const SOCKET_ROUTES: SocketRoute[] = [
 ];
 
 export const SOCKET_ECHO_MESSAGE = JSON.stringify({ id: 1, text: "hello" });
-const BROADCAST_MESSAGE = JSON.stringify({ id: 1, sentAt: 0 });
 const BROADCAST_CLIENTS = 3;
 const SOCKET_TIMEOUT_MS = 2000;
-// The server joins a client to the room in its open handler, which can run after the
-// client already sees the connection open.
-const JOIN_SETTLE_MS = 100;
+// The server joins a client to the room in its open handler, which can run after the client
+// already sees the connection open (Fast's first one also imports the route module). So the
+// sender tries again, a new id every RESEND_MS, until one message reaches every client.
+const RESEND_MS = 200;
+const POLL_MS = 10;
+
+function broadcastMessage(id: number): string {
+  return JSON.stringify({ id, sentAt: 0 });
+}
 
 function socketUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/^http/, "ws")}${path}`;
@@ -390,25 +395,43 @@ async function echoProblem(baseUrl: string): Promise<string | null> {
   return `ws-echo: got ${JSON.stringify(reply)}, expected ${JSON.stringify(SOCKET_ECHO_MESSAGE)}`;
 }
 
+function inboxOf(socket: WebSocket): string[] {
+  const inbox: string[] = [];
+  socket.onmessage = (event) => {
+    inbox.push(typeof event.data === "string" ? event.data : Buffer.from(event.data).toString());
+  };
+  return inbox;
+}
+
 async function broadcastProblem(baseUrl: string): Promise<string | null> {
   const url = socketUrl(baseUrl, "/ws-broadcast");
   const clients: WebSocket[] = [];
   try {
     for (let index = 0; index < BROADCAST_CLIENTS; index++) clients.push(await openSocket(url));
-    await Bun.sleep(JOIN_SETTLE_MS);
-    const received = clients.map((client) => nextMessage(client));
-    clients[0]?.send(BROADCAST_MESSAGE);
-    const replies = await Promise.all(received);
-    for (const [index, reply] of replies.entries()) {
-      const client = `client ${index + 1} of ${BROADCAST_CLIENTS}`;
-      if (reply === null) {
-        return `ws-broadcast: ${client} got nothing within ${SOCKET_TIMEOUT_MS}ms (client 1 sent)`;
-      }
-      if (reply !== BROADCAST_MESSAGE) {
-        return `ws-broadcast: ${client} got ${JSON.stringify(reply)}, expected ${JSON.stringify(BROADCAST_MESSAGE)}`;
+    const inboxes = clients.map((client) => inboxOf(client));
+    const sent: string[] = [];
+    const deadline = Date.now() + SOCKET_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const message = broadcastMessage(sent.length + 1);
+      sent.push(message);
+      clients[0]?.send(message);
+      const resendAt = Math.min(Date.now() + RESEND_MS, deadline);
+      while (Date.now() < resendAt) {
+        if (inboxes.every((inbox) => inbox.includes(message))) return null;
+        await Bun.sleep(POLL_MS);
       }
     }
-    return null;
+    for (const [index, inbox] of inboxes.entries()) {
+      const client = `client ${index + 1} of ${BROADCAST_CLIENTS}`;
+      const stray = inbox.find((frame) => !sent.includes(frame));
+      if (stray !== undefined) {
+        return `ws-broadcast: ${client} got ${JSON.stringify(stray)}, expected one of the ${sent.length} sent, e.g. ${JSON.stringify(sent[0])}`;
+      }
+      if (inbox.length === 0) {
+        return `ws-broadcast: ${client} got nothing within ${SOCKET_TIMEOUT_MS}ms (client 1 sent ${sent.length})`;
+      }
+    }
+    return `ws-broadcast: no message of the ${sent.length} client 1 sent reached all ${BROADCAST_CLIENTS} clients within ${SOCKET_TIMEOUT_MS}ms`;
   } finally {
     for (const client of clients) client.close();
   }

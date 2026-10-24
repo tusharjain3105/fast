@@ -1,6 +1,7 @@
 // A plain Bun.serve that passes conformance, for suite tests that should not build the real apps.
 // With --broken-ws its WebSocket routes are wrong: the echo is upper-cased and the broadcast
-// skips the sender.
+// skips the sender. With --slow-join a client joins the room 500ms after it opens, as Fast's
+// first connection does while it imports the route module.
 import {
   expectedSsrBody,
   JSON_BODY,
@@ -12,6 +13,7 @@ import {
 } from "../../apps/shared/page";
 
 const brokenSockets = process.argv.includes("--broken-ws");
+const slowJoin = process.argv.includes("--slow-join");
 const ROOM = "bench";
 
 const server = Bun.serve({
@@ -38,7 +40,9 @@ const server = Bun.serve({
   websocket: {
     data: {} as { path: string },
     open(ws): void {
-      if (ws.data.path === "/ws-broadcast") ws.subscribe(ROOM);
+      if (ws.data.path !== "/ws-broadcast") return;
+      if (slowJoin) setTimeout(() => ws.subscribe(ROOM), 500);
+      else ws.subscribe(ROOM);
     },
     message(ws, message): void {
       const text = typeof message === "string" ? message : message.toString();

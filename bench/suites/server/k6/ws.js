@@ -12,7 +12,8 @@ const url = env.URL;
 const durationMs = Number(env.DURATION_MS);
 // Broadcast only: time for every client to join the room before VU 1 starts sending.
 const settleMs = Number(env.SETTLE_MS ?? 0);
-// Time for the last replies and deliveries to arrive before the connections close.
+// Time for the last replies and deliveries to arrive before the connections close, and
+// how long the broadcast sender waits for its own copy before counting it lost.
 const DRAIN_MS = 500;
 
 export const options = {
@@ -93,11 +94,15 @@ function broadcast() {
   let sentId = 0;
   let stopAt = 0;
   let finished = false;
+  let stall = null;
 
   function finish(failed) {
     if (finished) return;
     finished = true;
     if (failed) errors.add(true);
+    // The sender's last message never came back to it.
+    if (sender && sentId > lastId) errors.add(true);
+    clearTimeout(stall);
     ws.close();
   }
 
@@ -105,6 +110,16 @@ function broadcast() {
     if (finished || now() >= stopAt) return;
     sentId += 1;
     ws.send(JSON.stringify({ id: sentId, sentAt: now() }));
+    stall = setTimeout(giveUp, DRAIN_MS);
+  }
+
+  // The sender's own copy is lost: one error, then it carries on, so the window still
+  // measures the rest instead of ending in silence with nothing counted.
+  function giveUp() {
+    if (finished) return;
+    errors.add(true);
+    lastId = sentId;
+    send();
   }
 
   ws.onopen = () => {
@@ -140,7 +155,10 @@ function broadcast() {
     errors.add(false);
     messages.add(1);
     latency.add(at - message.sentAt);
-    if (sender && message.id === sentId) send();
+    if (sender && message.id === sentId) {
+      clearTimeout(stall);
+      send();
+    }
   };
   ws.onerror = () => finish(true);
   ws.onclose = () => finish(true);

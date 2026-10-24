@@ -139,10 +139,10 @@ describe("k6: WebSocket summary parsing", () => {
     });
   });
 
-  it("no message came back: rate 0 and the error rate says why", () => {
+  it("no message came back: rate 0, latency the whole window, and the error rate says why", () => {
     expect(
       parseK6SocketSummary({ metrics: { ws_errors: { passes: 3, fails: 0, value: 1 } } }, 5),
-    ).toEqual({ rps: 0, p50: 0, p99: 0, errorRate: 1 });
+    ).toEqual({ rps: 0, p50: 5000, p99: 5000, errorRate: 1 });
   });
 
   it("nothing was recorded at all: throws", () => {
@@ -178,13 +178,24 @@ describe("k6: a real WebSocket run", () => {
           : new Response("no", { status: 400 }),
       websocket: {
         data: {} as { path: string },
+        // One room per path, so a broken broadcast never reaches another test's clients.
         open(ws): void {
-          ws.subscribe("room");
+          ws.subscribe(ws.data.path);
         },
         message(ws, message): void {
-          if (ws.data.path === "/ws-echo") ws.send(message);
-          else if (ws.data.path === "/ws-wrong") ws.send("nope");
-          else server?.publish("room", message);
+          const { path } = ws.data;
+          const id = (JSON.parse(String(message)) as { id: number }).id;
+          if (path === "/ws-echo") ws.send(message);
+          else if (path === "/ws-wrong") ws.send("nope");
+          // Message 2 never reaches anyone.
+          else if (path === "/ws-gap" && id === 2) return;
+          // Message 1 reaches everyone but the sender.
+          else if (path === "/ws-drop-own" && id === 1) ws.publish(path, message);
+          else if (path === "/ws-silent") return;
+          else {
+            server?.publish(path, message);
+            if (path === "/ws-dup") server?.publish(path, message);
+          }
         },
       },
     });
@@ -231,6 +242,42 @@ describe("k6: a real WebSocket run", () => {
     expect(result.errorRate).toBe(0);
   }, 30_000);
 
+  function broadcastRun(path: string): ReturnType<typeof runK6Socket> {
+    return runK6Socket({
+      url: `ws://127.0.0.1:${server?.port}${path}`,
+      scenario: "broadcast",
+      connections: 3,
+      seconds: 1,
+      settleMs: 200,
+    });
+  }
+
+  it("ws-broadcast: a message lost to every client is an error, and the run carries on", async () => {
+    const result = await broadcastRun("/ws-gap");
+    expect(result.errorRate).toBeGreaterThan(0);
+    expect(result.rps).toBeGreaterThan(100);
+  }, 30_000);
+
+  it("ws-broadcast: a delivery that arrives twice is an error", async () => {
+    const result = await broadcastRun("/ws-dup");
+    expect(result.errorRate).toBeGreaterThan(0.3);
+  }, 30_000);
+
+  it("ws-broadcast: the sender's own copy lost is an error, and it sends the next", async () => {
+    const result = await broadcastRun("/ws-drop-own");
+    expect(result.errorRate).toBeGreaterThan(0);
+    expect(result.rps).toBeGreaterThan(100);
+  }, 30_000);
+
+  it("ws-broadcast: a room that never delivers fails every send", async () => {
+    expect(await broadcastRun("/ws-silent")).toEqual({
+      rps: 0,
+      p50: 1000,
+      p99: 1000,
+      errorRate: 1,
+    });
+  }, 30_000);
+
   it("a server that is not there: every connection fails", async () => {
     const result = await runK6Socket({
       url: "ws://127.0.0.1:1/ws-echo",
@@ -238,6 +285,6 @@ describe("k6: a real WebSocket run", () => {
       connections: 2,
       seconds: 1,
     });
-    expect(result).toEqual({ rps: 0, p50: 0, p99: 0, errorRate: 1 });
+    expect(result).toEqual({ rps: 0, p50: 1000, p99: 1000, errorRate: 1 });
   }, 30_000);
 });

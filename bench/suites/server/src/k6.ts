@@ -133,7 +133,12 @@ export function parseK6SocketSummary(summary: unknown, seconds: number): LoadRes
   const metrics = record(record(summary, "summary").metrics, "metrics");
   const errors = record(metrics.ws_errors, "ws_errors");
   const errorRate = number(errors.value, "ws_errors.value");
-  if (metrics.ws_messages === undefined) return { rps: 0, p50: 0, p99: 0, errorRate };
+  // Nothing came back within the window, so the latency is at least the window: 0 would
+  // read as the best result. (The HTTP parser has failed requests' latency to fall back on.)
+  if (metrics.ws_messages === undefined) {
+    const window = seconds * 1000;
+    return { rps: 0, p50: window, p99: window, errorRate };
+  }
   const count = number(record(metrics.ws_messages, "ws_messages").count, "ws_messages.count");
   const latency = record(metrics.ws_latency, "ws_latency");
   return {

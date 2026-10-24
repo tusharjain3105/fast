@@ -267,6 +267,15 @@ describe("server conformance: WebSocket routes", () => {
     }
   }, 30_000);
 
+  it("a server whose clients join the room late: passes, the check resends until all have it", async () => {
+    const server = await startServer({ ...fixture("--slow-join"), id: "ws-slow" });
+    try {
+      expect(await checkSocketConformance(server.url)).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+
   it("a server that alters the echo and skips the sender: fails, naming both routes", async () => {
     const server = await startServer(fixture("--broken-ws"));
     try {

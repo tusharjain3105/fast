@@ -131,11 +131,14 @@ nothing is excluded. Fast uses a route's `socket` export, Elysia its `.ws()` rou
 | `ws-broadcast` (`/ws-broadcast`) | 100 clients in one room (`ws-broadcast/c=100`, whatever the levels); only VU 1 sends `{"id":n,"sentAt":ms}`, the next once its own copy is back | deliveries per second across all clients, send-to-receive p50/p99 on the receivers |
 
 Both report `rps` in `msg/s`. The error rate counts failed connections, replies that differ
-from the message and deliveries a receiver never got. The script is `k6/ws.js` (`k6/websockets`);
+from the message, deliveries a receiver never got or got twice, and sends whose own copy never
+came back to the broadcast sender within 500ms (it then sends the next). A run where nothing
+came back reports the window as its latency rather than 0. The script is `k6/ws.js` (`k6/websockets`);
 it times with k6's test-run clock, which has microseconds and is shared by every VU, since
 `Date.now()` has whole milliseconds. The broadcast sender waits 1 second for the room to fill
 before its measured window. Before any load, the echo must come back byte for byte and a
-broadcast must reach 3 test clients, the sender included; an app that fails is excluded from
+broadcast must reach 3 test clients, the sender included (the check resends every 200ms for up
+to 2 seconds, as a first connection can join the room late); an app that fails is excluded from
 the ws scenarios with its reasons and still runs the HTTP routes.
 
 1000 connections are off by default (PM decision, 2026-10-11). macOS caps a listen
