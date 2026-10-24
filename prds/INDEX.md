@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**97 of 123 PRDs complete**, 392 of 474 tasks ticked.
+**97 of 124 PRDs complete**, 392 of 477 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (26)
+## Open (27)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -50,6 +50,7 @@ its own commits and solution note saying the old number.
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | Not started |
+| 144 | [first-paint-preferences](./prd-144-first-paint-preferences/) | User preferences are right on the first paint, in every render mode, with no CSP relaxation | Not started |
 
 ## Complete (97)
 
