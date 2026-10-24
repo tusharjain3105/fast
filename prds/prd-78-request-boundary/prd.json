@@ -19,7 +19,7 @@
   },
   {
     "category": "functional",
-    "description": "Cookies default to HttpOnly, Secure in production, SameSite=Lax",
+    "description": "Cookies default to HttpOnly, Secure in production, SameSite=Lax; Fast.server.cookies.set() reaches the response as Set-Cookie from pages, handlers, middleware and RPC, never cached for others; route handlers can read their own body (FR3, FR3b)",
     "steps": [
       "Step 1: Write tests for the defaults in each mode and explicit overrides",
       "Step 2: Change the cookie defaults and update apps that read cookies in the browser"
@@ -28,7 +28,7 @@
   },
   {
     "category": "functional",
-    "description": "CSRF tokens for form-encoded and text/plain POSTs",
+    "description": "CSRF tokens for form-encoded and text/plain POSTs: __Host- cookie plus matching form field, bound to the session when one exists (FR4)",
     "steps": [
       "Step 1: Write tests for a missing token, a valid token, a cross-session token, and a progressive form with JavaScript off",
       "Step 2: Implement the token helper and the check, and update the gap list and docs"
