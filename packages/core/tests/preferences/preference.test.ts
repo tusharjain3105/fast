@@ -217,6 +217,42 @@ describe("preference(): in the browser", () => {
     }
   });
 
+  it(".applied: the value, with system resolved through the media query, following the OS", () => {
+    const real = globalThis.matchMedia;
+    const lists: MediaQueryList[] = [];
+    globalThis.matchMedia = (query: string): MediaQueryList => {
+      const list = real(query);
+      lists.push(list);
+      return list;
+    };
+    try {
+      loadPage();
+      const theme = preference("theme");
+      expect(theme.value).toBe("system");
+      expect(theme.applied).toBe("light");
+      const seen: unknown[] = [];
+      const effect = (): void => {
+        withTracking(effect, () => seen.push(theme.applied));
+      };
+      effect();
+      happy.happyDOM.settings.device.prefersColorScheme = "dark";
+      for (const list of lists) list.dispatchEvent(new Event("change"));
+      expect(theme.applied).toBe("dark");
+      expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+      // The PRD's toggle works on the first click.
+      theme.value = theme.applied === "dark" ? "light" : "dark";
+      expect(theme.value).toBe("light");
+      expect(theme.applied).toBe("light");
+      expect(seen).toEqual(["light", "dark", "light"]);
+      expect(preference("fontScale").applied).toBe(1);
+      expect(() => {
+        (theme as { applied: unknown }).applied = "dark";
+      }).toThrow();
+    } finally {
+      globalThis.matchMedia = real;
+    }
+  });
+
   it("hydration keeps the applied choice and updates the server's text after", async () => {
     // A cached page: the server rendered the default for everyone.
     _setSSR(true);
@@ -295,6 +331,16 @@ describe("preference(): on the server", () => {
       expect(preference("theme").value).toBe("system");
     });
     expect(tracked.reads()).toEqual([]);
+  });
+
+  it("SSR mode: .applied resolves system to the value when the query does not match", () => {
+    _setSSR(true);
+    serverStorage.run(contextWith(null), () => {
+      expect(preference("theme").applied).toBe("light");
+    });
+    serverStorage.run(contextWith("fast-pref-theme=dark"), () => {
+      expect(preference("theme").applied).toBe("dark");
+    });
   });
 
   it("SSR mode: a write throws, an undeclared name throws", () => {

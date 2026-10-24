@@ -154,6 +154,13 @@ describe("preferenceScript(): fixed per config", () => {
     expect(preferenceScript(specs)).not.toContain("</");
   });
 
+  it("FR4: the PRD example within 1 KB for the theme plus 250 bytes per further preference", () => {
+    const prd = example();
+    const config = { theme: prd.theme, fontScale: prd.fontScale, density: prd.density };
+    const script = preferenceScript(readPreferenceSpecs(config));
+    expect(Buffer.byteLength(script)).toBeLessThanOrEqual(1024 + 250 * 2);
+  });
+
   it("is under 1 KB for a theme preference", () => {
     const script = preferenceScript(readPreferenceSpecs({ theme: example().theme }));
     expect(Buffer.byteLength(script)).toBeLessThan(1024);

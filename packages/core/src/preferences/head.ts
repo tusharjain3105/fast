@@ -122,7 +122,7 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
       ? `s.q&&matchMedia(s.q).addEventListener("change",function(){C[n]==="system"&&a(n,C[n])})`
       : "") +
     `}for(var n in P)i(n);` +
-    `window.__fastPrefs={c:C,s:function(n,x){if(!o.call(P,n)||(x=v(P[n],x))===u)return!1;a(n,x);return!0},` +
+    `window.__fastPrefs={c:C,p:P,s:function(n,x){if(!o.call(P,n)||(x=v(P[n],x))===u)return!1;a(n,x);return!0},` +
     `r:function(n){o.call(P,n)&&a(n,g(P[n],n))}}})()`
   );
 }

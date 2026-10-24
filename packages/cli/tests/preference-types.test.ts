@@ -41,6 +41,12 @@ export default function Page(): string {
   preference("fontScale").value = 1.2;
   const density: "comfortable" | "compact" = preference("density").value;
   const accent: string = preference("accent").value;
+  const applied: "light" | "dark" = theme.applied;
+  const appliedScale: number = preference("fontScale").applied;
+  // @ts-expect-error applied never holds "system"
+  const neverSystem: "system" = theme.applied;
+  // @ts-expect-error applied is read-only
+  theme.applied = "dark";
   // @ts-expect-error "blue" is not a theme
   theme.value = "blue";
   // @ts-expect-error density has no "system" choice
@@ -49,7 +55,7 @@ export default function Page(): string {
   preference("fontScale").value = "big";
   // @ts-expect-error "nope" is not declared
   preference("nope");
-  return String([choice, scale, density, accent]);
+  return String([choice, scale, density, accent, applied, appliedScale, neverSystem]);
 }
 `;
 

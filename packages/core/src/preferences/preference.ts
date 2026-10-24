@@ -3,6 +3,7 @@
 // server it answers from the request's cookie, per request, and never from a cache fill.
 
 import type { FastRegister } from "../index";
+import { type Computed, compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
 import { type State, state } from "../reactivity/state";
 import { serverStorage } from "../server/context";
@@ -43,7 +44,13 @@ export type PreferenceValueOf<N extends string> = [RegisteredPreferences] extend
 
 /** A preference: read `.value` to track it, write it to apply, store and share a choice. */
 export interface Preference<T> {
+  /** The choice: a declared value, or "system" to follow the media query. */
   get value(): T;
+  /**
+   * What is applied to `<html>`: the value, with "system" resolved through the media query,
+   * following the OS as it changes. On the server, "system" is the `else` value.
+   */
+  readonly applied: Exclude<T, "system">;
   /** Applies `next` to `<html>`, stores it in the cookie and tells the other open tabs. */
   set value(next: T);
   peek(): T;
@@ -56,6 +63,8 @@ export interface Preference<T> {
  */
 interface HeadScriptApi {
   c: Record<string, PreferenceValue>;
+  /** Each preference's script entry: q the query, m and e the value for each outcome. */
+  p: Record<string, { q?: string; m?: PreferenceValue; e?: PreferenceValue }>;
   s(name: string, value: unknown): boolean;
   r(name: string): void;
 }
@@ -95,6 +104,11 @@ function serverPreference(name: string): Preference<PreferenceValue> {
     get value(): PreferenceValue {
       return serverChoice(spec);
     },
+    get applied(): PreferenceValue {
+      const choice = serverChoice(spec);
+      // No media query on the server: "system" renders as the query not matching.
+      return Object.is(choice, "system") && spec.system !== undefined ? spec.system.else : choice;
+    },
     set value(_next: PreferenceValue) {
       throw new Error(
         `preference(${JSON.stringify(name)}): a preference is written in the browser, where the visitor chooses it.`,
@@ -111,6 +125,7 @@ function serverPreference(name: string): Preference<PreferenceValue> {
 
 interface ClientEntry {
   choice: State<PreferenceValue>;
+  applied: Computed<PreferenceValue>;
   handle: Preference<PreferenceValue>;
 }
 
@@ -149,6 +164,28 @@ function listen(): void {
   };
 }
 
+// The choice with "system" resolved, following the OS through the same media query the
+// head script listens to.
+function resolvedState(
+  api: HeadScriptApi,
+  name: string,
+  choice: State<PreferenceValue>,
+): Computed<PreferenceValue> {
+  const entry = Object.hasOwn(api.p, name) ? api.p[name] : undefined;
+  const query = entry?.q;
+  if (entry === undefined || query === undefined) return compute(() => choice.value);
+  const list = matchMedia(query);
+  const matches = state(list.matches);
+  list.addEventListener("change", () => {
+    matches.value = list.matches;
+  });
+  return compute(() =>
+    Object.is(choice.value, "system")
+      ? ((matches.value ? entry.m : entry.e) ?? choice.value)
+      : choice.value,
+  );
+}
+
 function clientPreference(name: string): Preference<PreferenceValue> {
   const existing = clientEntries.get(name);
   if (existing !== undefined) return existing.handle;
@@ -158,9 +195,13 @@ function clientPreference(name: string): Preference<PreferenceValue> {
   const applied = api === undefined ? undefined : appliedChoice(api, name);
   if (api === undefined || applied === undefined) throw undeclared(name);
   const choice = state<PreferenceValue>(applied);
+  const resolved = resolvedState(api, name, choice);
   const handle: Preference<PreferenceValue> = {
     get value(): PreferenceValue {
       return choice.value;
+    },
+    get applied(): PreferenceValue {
+      return resolved.value;
     },
     set value(next: PreferenceValue) {
       if (!(typeof next === "string" || typeof next === "number") || !api.s(name, next)) {
@@ -175,7 +216,7 @@ function clientPreference(name: string): Preference<PreferenceValue> {
     peek: () => choice.peek(),
     subscribe: (cb) => choice.subscribe(cb),
   };
-  clientEntries.set(name, { choice, handle });
+  clientEntries.set(name, { choice, applied: resolved, handle });
   listen();
   return handle;
 }
