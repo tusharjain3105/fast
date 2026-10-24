@@ -24,7 +24,7 @@
       "Step 1: Write CLI and type tests for each header in dev and start, HSTS only in production, additive scriptSrc, reportOnly, styleAttributes, each off switch, a type error for unsafe-inline in scriptSrc, and a load-time refusal naming the key path",
       "Step 2: Implement the middleware and add security to FastConfig"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
