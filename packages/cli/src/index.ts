@@ -764,7 +764,9 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readSecurityConfig } = await import("./security-config");
+    const { appScriptSources, readBodyLimit, readSecurityConfig } =
+      await import("./security-config");
+    const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -3956,9 +3958,30 @@ export default undefined;
       };
     }
 
+    // ---- PRD-78: request bodies over security.bodyLimit are a 413, inside the headers ----
+    const bodyLimit = readBodyLimit(fastConfig?.security);
+
+    function limited<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (bodyLimit === false) return answer;
+      const limit = bodyLimit;
+      return (req, ...rest) => {
+        // Studio is dev tooling with its own requests; the app it calls is still capped.
+        if (isDev && isStudioPath(new URL(req.url).pathname, studioCfg.mountPath)) {
+          return answer(req, ...rest);
+        }
+        const checked = limitBody(req, limit);
+        if (checked === req) return answer(req, ...rest);
+        if (checked instanceof Response) return checked;
+        if (checked instanceof Request) return answer(checked, ...rest);
+        return checked.then((next) => (next instanceof Response ? next : answer(next, ...rest)));
+      };
+    }
+
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return secureAnswer(route as AppRoute) as R;
+      return secureAnswer(limited(route as AppRoute)) as R;
     }
 
     // Bun's static routes are headed once here: their headers are the same on every request.
@@ -3987,7 +4010,10 @@ export default undefined;
 
     const securedOptions = {
       ...serveOptions,
-      fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+      fetch: secureAnswer(
+        limited(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+      ),
+      maxRequestBodySize: bunMaxRequestBodySize(bodyLimit),
     } as typeof serveOptions;
 
     const appRoutes = isDev ? null : prodRoutes();

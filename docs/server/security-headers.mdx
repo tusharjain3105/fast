@@ -28,6 +28,7 @@ export default defineConfig({
       crossOriginResourcePolicy: "same-origin",
       contentTypeOptions: true, // each header also accepts false
     }, // headers: false turns the non-CSP headers off
+    bodyLimit: 1_048_576, // bytes; a larger request body is a 413. false: no cap
   },
 });
 ```
@@ -178,6 +179,13 @@ stops the page: dismiss the overlay and the page still works.
 **Violations in production.** `reportTo` adds `report-uri` and `report-to` to the policy
 and a `Reporting-Endpoints` header, so browsers post reports there. Fast does not
 receive them for you: point it at a route of yours or a reporting service.
+
+**Request body cap.** A request body over `bodyLimit` (1 MiB by default) is answered
+`413 Payload Too Large` before it is read: by its `Content-Length`, or, for a chunked
+body, as soon as more than the cap has arrived. The cap covers route handlers, `rpc()`
+calls, middleware and pages alike. Raise it when the app takes uploads
+(`bodyLimit: 50 * 1_048_576`) or turn it off with `bodyLimit: false`; Studio's own
+requests in `fast dev` are not capped.
 
 **Strict style attributes.** `styleAttributes: false` makes `style="..."` need the policy
 too. Server-rendered `style={{...}}` then stops applying; use classes.

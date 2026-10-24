@@ -376,7 +376,10 @@ export interface FastSecurityHeadersConfig {
   crossOriginResourcePolicy?: CrossOriginResourcePolicyValue | false;
 }
 
-/** Security headers and the Content-Security-Policy, on every response the server sends. */
+/**
+ * Security headers and the Content-Security-Policy on every response the server sends, and
+ * what the server refuses at the request boundary.
+ */
 export interface FastSecurityConfig {
   /**
    * The Content-Security-Policy, on HTML responses. `false` turns it off.
@@ -390,6 +393,13 @@ export interface FastSecurityConfig {
    * Default: each field's default
    */
   headers?: FastSecurityHeadersConfig | false;
+  /**
+   * The most bytes a request body may have. A larger body is refused with 413 before it is
+   * read, by its `Content-Length` or as it arrives. `false` removes the cap.
+   *
+   * Default: 1048576
+   */
+  bodyLimit?: number | false;
 }
 
 /**
@@ -495,7 +505,7 @@ export interface FastConfig {
    */
   icons?: FastIconsConfig;
   /**
-   * Security headers and the Content-Security-Policy.
+   * Security headers, the Content-Security-Policy and the request boundary.
    *
    * Default: each field's default
    */

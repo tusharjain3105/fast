@@ -21,6 +21,8 @@ export interface ConfigKeyInfo {
 
 export const DEFAULT_LANG = "en";
 export const DEFAULT_VIEWPORT = "width=device-width, initial-scale=1";
+/** The largest request body the server takes by default: 1 MiB. */
+export const DEFAULT_BODY_LIMIT = 1_048_576;
 
 const BLOCK_DEFAULT = "each field's default";
 
@@ -336,7 +338,7 @@ export const CONFIG_KEYS = [
     type: "object",
     accepts: ["object"],
     defaultText: BLOCK_DEFAULT,
-    summary: "Security headers and the Content-Security-Policy.",
+    summary: "Security headers, the Content-Security-Policy and the request boundary.",
   },
   {
     path: "security.csp",
@@ -449,6 +451,14 @@ export const CONFIG_KEYS = [
     defaultValue: "same-origin",
     defaultText: '"same-origin"',
     summary: "`Cross-Origin-Resource-Policy`.",
+  },
+  {
+    path: "security.bodyLimit",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_BODY_LIMIT,
+    defaultText: String(DEFAULT_BODY_LIMIT),
+    summary: "The most bytes a request body may have; a larger one is a 413 before it is read.",
   },
 ] as const satisfies readonly ConfigKeyInfo[];
 
