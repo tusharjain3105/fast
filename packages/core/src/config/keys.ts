@@ -450,6 +450,14 @@ export const CONFIG_KEYS = [
     defaultText: '"same-origin"',
     summary: "`Cross-Origin-Resource-Policy`.",
   },
+  {
+    path: "preferences",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none",
+    summary:
+      "Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];

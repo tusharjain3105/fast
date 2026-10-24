@@ -7,6 +7,7 @@ import { DEFAULT_CACHE_MAX_ENTRIES } from "../../core/src/ssr/isr";
 import { readConstantRoutes } from "./constant-routes";
 import { constantStateEnabled } from "./dev-config";
 import { readIconScale, readIconSets } from "./icon-config";
+import { checkPreferences, preferencesForDisplay } from "./preferences-config";
 import { readMemoryLimits, resolvePublicDir } from "./public-dir";
 import { readCacheConfig, readFillOrigin } from "./render-modes";
 import { editDistance } from "./route-export-warnings";
@@ -38,6 +39,12 @@ const OWN_CHECKS: Record<string, Check> = {
   "ssr.templates": (templates) => resolveSsrTemplates({ ssr: { templates } }, {}),
   "icons.sets": (sets) => readIconSets(sets),
   "icons.scale": (scale) => readIconScale(scale),
+  preferences: (preferences) => checkPreferences(preferences),
+};
+
+// A value as `fast config` shows it, where JSON would drop a function or a RegExp.
+const DISPLAY: Record<string, (value: unknown) => unknown> = {
+  preferences: preferencesForDisplay,
 };
 
 function invalid(message: string): Error {
@@ -220,7 +227,7 @@ export function resolvedConfigRows(config: Record<string, unknown> | undefined):
     rows.push(
       value === undefined
         ? { key: entry.path, value: entry.defaultValue, source: "default" }
-        : { key: entry.path, value, source: "file" },
+        : { key: entry.path, value: DISPLAY[entry.path]?.(value) ?? value, source: "file" },
     );
   }
   return rows;

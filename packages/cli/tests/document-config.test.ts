@@ -11,7 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { htmlOpenTag, readDocumentConfig, viewportTag } from "../src/document-config";
+import {
+  DEFAULT_DOCUMENT_CONFIG,
+  htmlOpenTag,
+  readDocumentConfig,
+  viewportTag,
+} from "../src/document-config";
 
 // PRD-126 task 3: `<html lang>` and the viewport meta in the shells of fast dev,
 // fast start and fast build, from fast.config.ts or the defaults, or left out.
@@ -100,6 +105,8 @@ describe("readDocumentConfig(): lang and viewport", () => {
     expect(readDocumentConfig(undefined)).toEqual({
       lang: "en",
       viewport: "width=device-width, initial-scale=1",
+      preferences: [],
+      preferenceHead: "",
     });
   });
 
@@ -107,16 +114,22 @@ describe("readDocumentConfig(): lang and viewport", () => {
     expect(readDocumentConfig({ lang: "fr", viewport: false })).toEqual({
       lang: "fr",
       viewport: false,
+      preferences: [],
+      preferenceHead: "",
     });
   });
 
   it("writes the tags, escaped, or leaves them out for false", () => {
-    expect(htmlOpenTag({ lang: 'a"b', viewport: false })).toBe('<html lang="a&quot;b">');
-    expect(htmlOpenTag({ lang: false, viewport: false })).toBe("<html>");
-    expect(viewportTag({ lang: false, viewport: "width=1&2" })).toBe(
+    expect(htmlOpenTag({ ...DEFAULT_DOCUMENT_CONFIG, lang: 'a"b', viewport: false })).toBe(
+      '<html lang="a&quot;b">',
+    );
+    expect(htmlOpenTag({ ...DEFAULT_DOCUMENT_CONFIG, lang: false, viewport: false })).toBe(
+      "<html>",
+    );
+    expect(viewportTag({ ...DEFAULT_DOCUMENT_CONFIG, lang: false, viewport: "width=1&2" })).toBe(
       '<meta name="viewport" content="width=1&amp;2">',
     );
-    expect(viewportTag({ lang: false, viewport: false })).toBe("");
+    expect(viewportTag({ ...DEFAULT_DOCUMENT_CONFIG, lang: false, viewport: false })).toBe("");
   });
 });
 

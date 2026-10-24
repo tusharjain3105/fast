@@ -1,0 +1,506 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+import { isInvalidConfig, resolvedConfigRows, validateFastConfig } from "../src/config";
+import { parseScripts, uncovered } from "./helpers/inline-blocks";
+
+// PRD-144 task 1: `preferences` in fast.config.ts, refused when wrong, and the head script
+// fast dev and fast start put first in every page's <head>, covered by the CSP.
+
+// The point of one case: a name apply reads but does not define.
+declare const outerTable: Record<string, string>;
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const CLI = join(REPO, "packages", "cli", "src", "index.ts");
+
+const EXAMPLE = `import { defineConfig } from "@fast/core/config";
+export default defineConfig({
+  preferences: {
+    theme: { values: ["light", "dark"], default: "system",
+             system: { query: "(prefers-color-scheme: dark)", match: "dark", else: "light" } },
+    fontScale: { type: "number", min: 0.8, max: 1.6, step: 0.05, default: 1, target: { cssVar: "--font-scale" } },
+    density: { values: ["comfortable", "compact"], default: "comfortable",
+               apply: (value, html) => html.style.setProperty("--row-h", value === "compact" ? "28px" : "40px") },
+  },
+});
+`;
+
+const PAGES: Record<string, string> = {
+  "routes/_layout.tsx": `import "./app.css";\nexport default function Layout({ children }) { return <div>{children}</div>; }\n`,
+  "routes/app.css": `[data-theme="dark"] body { background: #000; }\n`,
+  "routes/live.tsx": `export default function Live() { return <p id="t">live</p>; }\n`,
+  "routes/still.tsx":
+    `export const renderMode = "static";\n` +
+    `export default function Still() { return <main><p>still</p></main>; }\n`,
+  "routes/fresh.tsx":
+    `export const renderMode = "isr";\nexport const revalidate = 60;\n` +
+    `export default function Fresh() { return <main><p>fresh</p></main>; }\n`,
+  "routes/partial.tsx":
+    `import { Dynamic } from "@fast/core";\nexport const renderMode = "ppr";\n` +
+    `export default function Partial() { return <main><Dynamic fallback={<i>wait</i>}><b>hole</b></Dynamic></main>; }\n`,
+};
+
+let root = "";
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "fast-preferences-")));
+});
+afterAll(() => {
+  if (root !== "") rmSync(root, { recursive: true, force: true });
+});
+
+function writeApp(name: string, config: string | null, pages = PAGES): string {
+  const dir = join(root, name);
+  const write = (rel: string, body: string): void => {
+    const full = join(dir, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, body);
+  };
+  mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+  }
+  write("package.json", JSON.stringify({ name, type: "module" }));
+  write(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
+  );
+  for (const [rel, body] of Object.entries(pages)) write(rel, body);
+  if (config !== null) write("fast.config.ts", config);
+  return dir;
+}
+
+function runCli(args: string[], cwd: string): { code: number; stdout: string; output: string } {
+  const result = Bun.spawnSync(["bun", CLI, ...args], { cwd, timeout: 90_000 });
+  const stdout = result.stdout.toString();
+  return { code: result.exitCode ?? -1, stdout, output: stdout + result.stderr.toString() };
+}
+
+interface Server {
+  origin: string;
+  output: () => string;
+  stop: () => Promise<void>;
+}
+
+async function serve(dir: string, command: "start" | "dev"): Promise<Server> {
+  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let out = "";
+  const decoder = new TextDecoder();
+  const read = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+    for await (const chunk of stream) out += decoder.decode(chunk);
+  };
+  const reading = Promise.all([read(proc.stdout), read(proc.stderr)]);
+  const stop = async (): Promise<void> => {
+    proc.kill();
+    await proc.exited;
+    await reading;
+  };
+  const deadline = Date.now() + 20_000;
+  let found: string | undefined;
+  while (found === undefined && Date.now() < deadline) {
+    found = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+    if (found === undefined) await Bun.sleep(25);
+  }
+  if (found === undefined) {
+    await stop();
+    throw new Error(`fast ${command} did not come up:\n${out}`);
+  }
+  return { origin: found, output: () => out, stop };
+}
+
+interface Page {
+  headers: Headers;
+  html: string;
+  scriptSrc: string[];
+  styleSrc: string[];
+}
+
+async function get(origin: string, path: string, cookie?: string): Promise<Page> {
+  const response = await fetch(origin + path, cookie === undefined ? {} : { headers: { cookie } });
+  expect(response.status).toBe(200);
+  const policy = new Map<string, string[]>();
+  for (const part of (response.headers.get("content-security-policy") ?? "").split(";")) {
+    const [name, ...sources] = part.trim().split(/\s+/);
+    if (name !== undefined && name !== "") policy.set(name, sources);
+  }
+  return {
+    headers: response.headers,
+    html: await response.text(),
+    scriptSrc: policy.get("script-src") ?? [],
+    styleSrc: policy.get("style-src") ?? [],
+  };
+}
+
+function headOf(html: string): string {
+  return html.slice(html.indexOf("<head>") + "<head>".length, html.indexOf("</head>"));
+}
+
+function htmlTag(html: string): string {
+  return /<html[^>]*>/.exec(html)?.[0] ?? "";
+}
+
+function sha256(text: string): string {
+  return `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+}
+
+// The head script: the first script in <head>, after the charset meta and the colour-scheme
+// meta, before any stylesheet; covered by the policy by `how`.
+function expectHeadScript(page: Page, how: "hash" | "nonce"): void {
+  const head = headOf(page.html).trimStart();
+  expect(head).toMatch(
+    /^<meta charset="UTF-8"><meta name="color-scheme" content="light dark"><script( nonce="[^"]+")?>\(function\(\)\{/,
+  );
+  const script = parseScripts(page.html).blocks.find((block) =>
+    block.content.includes("__fastPrefs"),
+  );
+  expect(script).toBeDefined();
+  const scriptAt = head.indexOf("__fastPrefs");
+  for (const stylesheet of ["<link", "<style"]) {
+    const at = head.indexOf(stylesheet);
+    if (at !== -1) expect(at).toBeGreaterThan(scriptAt);
+  }
+  if (how === "hash") {
+    expect(script?.nonce).toBeNull();
+    expect(page.scriptSrc).toContain(sha256(script?.content ?? ""));
+  } else {
+    expect(script?.nonce).not.toBeNull();
+    expect(page.scriptSrc).toContain(`'nonce-${script?.nonce ?? ""}'`);
+  }
+  expect(uncovered(page.html, { scriptSrc: page.scriptSrc, styleSrc: page.styleSrc })).toEqual([]);
+  expect(page.headers.get("vary") ?? "").not.toContain("Cookie");
+}
+
+function messageOf(preferences: unknown): string {
+  try {
+    validateFastConfig({ preferences }, root);
+  } catch (e) {
+    expect(isInvalidConfig(e)).toBe(true);
+    return e instanceof Error ? e.message : String(e);
+  }
+  return "";
+}
+
+const THEME = {
+  values: ["light", "dark"],
+  default: "system",
+  system: { query: "(prefers-color-scheme: dark)", match: "dark", else: "light" },
+};
+
+// ---------------------------------------------------------------------------
+// Task 1: refused at load when wrong
+// ---------------------------------------------------------------------------
+
+describe("validateFastConfig(): the preferences block", () => {
+  it("accepts the PRD's example and every target form", () => {
+    expect(
+      messageOf({
+        theme: THEME,
+        fontScale: {
+          type: "number",
+          min: 0.8,
+          max: 1.6,
+          step: 0.05,
+          default: 1,
+          target: { cssVar: "--font-scale" },
+        },
+        density: {
+          values: ["comfortable", "compact"],
+          default: "comfortable",
+          apply: (value: string, html: HTMLElement) => html.style.setProperty("--row-h", value),
+        },
+        accent: {
+          type: "string",
+          pattern: /#[0-9a-f]{6}/i,
+          default: "#336699",
+          target: "data-accent",
+        },
+        layout: { values: ["wide", "narrow"], default: "wide", target: { class: "" } },
+      }),
+    ).toBe("");
+  });
+
+  const REFUSED: [string, unknown, string][] = [
+    ["not an object", ["theme"], "preferences must be an object"],
+    ["a name that is not one", { "my theme": THEME }, 'preferences."my theme": a name is a letter'],
+    ["an entry that is not an object", { theme: "dark" }, "preferences.theme must be an object"],
+    [
+      "an unknown field, with a suggestion",
+      { theme: { ...THEME, valuse: [] } },
+      'unknown key "preferences.theme.valuse". Did you mean "values"?',
+    ],
+    ["neither values nor type", { theme: { default: "x" } }, "preferences.theme needs values"],
+    [
+      "values and type",
+      { theme: { values: ["a"], type: "number", min: 0, max: 1, default: "a" } },
+      "preferences.theme has both values and type",
+    ],
+    [
+      "an unknown type",
+      { theme: { type: "date", default: "x" } },
+      'preferences.theme.type must be "number" or "string"',
+    ],
+    ["empty values", { theme: { values: [], default: "x" } }, "preferences.theme.values must list"],
+    [
+      "a value with a space",
+      { theme: { values: ["a b"], default: "a b" } },
+      'preferences.theme.values has "a b"',
+    ],
+    [
+      "system in values",
+      { theme: { ...THEME, values: ["light", "dark", "system"] } },
+      '"system" is not a value to list',
+    ],
+    ["a missing default", { theme: { values: ["a"] } }, "preferences.theme.default is required"],
+    [
+      "a default not in values",
+      { theme: { values: ["a"], default: "b" } },
+      'preferences.theme.default must be one of "a", not "b"',
+    ],
+    [
+      "system default without system",
+      { theme: { values: ["a"], default: "system" } },
+      'preferences.theme.default is "system" but preferences.theme.system is not set',
+    ],
+    [
+      "a system outcome not allowed",
+      { theme: { ...THEME, system: { ...THEME.system, match: "black" } } },
+      'preferences.theme.system.match must be one of "light", "dark", not "black"',
+    ],
+    [
+      "a system without a query",
+      { theme: { ...THEME, system: { match: "dark", else: "light" } } },
+      "preferences.theme.system.query must be a media query",
+    ],
+    [
+      "min not below max",
+      { n: { type: "number", min: 2, max: 1, default: 1 } },
+      "preferences.n.min must be below preferences.n.max",
+    ],
+    [
+      "a step that is not positive",
+      { n: { type: "number", min: 0, max: 1, step: 0, default: 0 } },
+      "preferences.n.step must be a positive number",
+    ],
+    [
+      "a number default off step",
+      { n: { type: "number", min: 0, max: 1, step: 0.25, default: 0.3 } },
+      "preferences.n.default must be a number from 0 to 1 in steps of 0.25, not 0.3",
+    ],
+    [
+      "values on a number",
+      { n: { type: "number", min: 0, max: 1, default: 0, pattern: /x/ } },
+      "preferences.n.pattern is for a string preference",
+    ],
+    [
+      "a pattern that is not a RegExp",
+      { s: { type: "string", pattern: "x", default: "x" } },
+      "preferences.s.pattern must be a RegExp",
+    ],
+    [
+      "a stateful pattern",
+      { s: { type: "string", pattern: /x/g, default: "x" } },
+      "preferences.s.pattern cannot have the g or y flag",
+    ],
+    [
+      "a string default failing the pattern",
+      { s: { type: "string", pattern: /[a-z]+/, default: "X1" } },
+      "preferences.s.default must match preferences.s.pattern",
+    ],
+    [
+      "an event handler attribute",
+      { theme: { ...THEME, target: "onclick" } },
+      'preferences.theme.target cannot be "onclick"',
+    ],
+    [
+      "a style attribute",
+      { theme: { ...THEME, target: "style" } },
+      'preferences.theme.target cannot be "style"',
+    ],
+    [
+      "an attribute that is not a name",
+      { theme: { ...THEME, target: "data theme" } },
+      "preferences.theme.target must be an attribute name",
+    ],
+    [
+      "a class target on a number",
+      { n: { type: "number", min: 0, max: 1, default: 0, target: { class: "n-" } } },
+      "preferences.n.target { class } needs values",
+    ],
+    [
+      "a CSS variable without --",
+      { n: { type: "number", min: 0, max: 1, default: 0, target: { cssVar: "size" } } },
+      'preferences.n.target.cssVar must be a custom property such as "--size"',
+    ],
+    [
+      "apply that is not a function",
+      { theme: { ...THEME, apply: "x" } },
+      "preferences.theme.apply must be a function",
+    ],
+    [
+      "apply that reads an outer variable",
+      { theme: { ...THEME, apply: (value: string) => console.log(outerTable[value]) } },
+      'preferences.theme.apply is not self-contained: it uses "outerTable"',
+    ],
+    [
+      "apply that is async",
+      { theme: { ...THEME, apply: async (value: string) => value } },
+      "preferences.theme.apply is not self-contained: it cannot be an async function",
+    ],
+    [
+      "apply that holds a closing script tag",
+      {
+        theme: {
+          ...THEME,
+          apply: (value: string, html: HTMLElement) => html.setAttribute("x", `</script>${value}`),
+        },
+      },
+      "preferences.theme.apply cannot contain",
+    ],
+    [
+      "two preferences following prefers-color-scheme",
+      { theme: THEME, scheme: { ...THEME } },
+      "only one preference can follow prefers-color-scheme",
+    ],
+  ];
+
+  for (const [what, preferences, message] of REFUSED) {
+    it(`refuses ${what}`, () => {
+      expect(messageOf(preferences)).toContain(message);
+    });
+  }
+
+  it("fast config shows the block, apply and patterns readable", () => {
+    const rows = resolvedConfigRows({
+      preferences: {
+        theme: {
+          ...THEME,
+          apply: (value: string, html: HTMLElement) => html.setAttribute("x", value),
+        },
+        s: { type: "string", pattern: /[a-z]+/i, default: "x" },
+      },
+    });
+    const row = rows.find((candidate) => candidate.key === "preferences");
+    expect(row?.source).toBe("file");
+    const shown = JSON.stringify(row?.value);
+    expect(shown).toContain('"apply":"(value, html) => html.setAttribute(\\"x\\", value)"');
+    expect(shown).toContain('"pattern":"/[a-z]+/i"');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1: the head script in every render mode
+// ---------------------------------------------------------------------------
+
+describe("fast dev and fast start: the preferences head script", () => {
+  let dir = "";
+  beforeAll(() => {
+    dir = writeApp("example", EXAMPLE);
+  });
+
+  async function expectEveryMode(origin: string): Promise<void> {
+    for (const path of ["/still", "/fresh", "/partial"]) {
+      const page = await get(origin, path);
+      expectHeadScript(page, "hash");
+      // A cached page is one document for everyone: a cookie changes none of its bytes.
+      const withCookie = await get(origin, path, "fast-pref-theme=dark");
+      expect(htmlTag(withCookie.html)).toBe('<html lang="en">');
+      const hashes = (list: string[]): string[] => list.filter((s) => s.startsWith("'sha256-"));
+      expect(hashes(withCookie.scriptSrc)).toEqual(hashes(page.scriptSrc));
+    }
+    const ssr = await get(origin, "/live");
+    expectHeadScript(ssr, "nonce");
+    expect(htmlTag(ssr.html)).toBe(
+      '<html lang="en" data-density="comfortable" style="--font-scale:1">',
+    );
+    const chosen = await get(
+      origin,
+      "/live",
+      "fast-pref-theme=dark; fast-pref-fontScale=1.25; fast-pref-density=compact",
+    );
+    expect(htmlTag(chosen.html)).toBe(
+      '<html lang="en" data-theme="dark" data-density="compact" style="color-scheme:dark;--font-scale:1.25">',
+    );
+    const tampered = await get(
+      origin,
+      "/live",
+      'fast-pref-theme="><script>; fast-pref-fontScale=9; fast-pref-density=%E0%A4%A',
+    );
+    expect(htmlTag(tampered.html)).toBe(htmlTag(ssr.html));
+  }
+
+  it("fast dev", async () => {
+    const dev = await serve(dir, "dev");
+    try {
+      await expectEveryMode(dev.origin);
+    } finally {
+      await dev.stop();
+    }
+  }, 90_000);
+
+  it("fast start, the pre-rendered page included", async () => {
+    const built = runCli(["build"], dir);
+    expect(built.output).not.toContain("error");
+    expect(built.code).toBe(0);
+    const start = await serve(dir, "start");
+    try {
+      await expectEveryMode(start.origin);
+    } finally {
+      await start.stop();
+    }
+  }, 120_000);
+});
+
+describe("an app without preferences: nothing emitted", () => {
+  it("fast dev and fast start serve no head script and no colour-scheme meta", async () => {
+    const pages = {
+      ...PAGES,
+      "routes/live.tsx": `export default function Live() { return <p>live</p>; }\n`,
+    };
+    const dir = writeApp("none", null, pages);
+    const check = async (origin: string): Promise<void> => {
+      for (const path of ["/live", "/still", "/fresh", "/partial"]) {
+        const page = await get(origin, path, "fast-pref-theme=dark");
+        expect(page.html).not.toContain("__fastPrefs");
+        expect(page.html).not.toContain("color-scheme");
+        expect(htmlTag(page.html)).toBe('<html lang="en">');
+      }
+    };
+    const dev = await serve(dir, "dev");
+    try {
+      await check(dev.origin);
+    } finally {
+      await dev.stop();
+    }
+    expect(runCli(["build"], dir).code).toBe(0);
+    const start = await serve(dir, "start");
+    try {
+      await check(start.origin);
+    } finally {
+      await start.stop();
+    }
+  }, 120_000);
+});
+
+describe("fast dev and fast build: apply checked at load", () => {
+  it("exit 1 naming the key path and the outer variable", () => {
+    const dir = writeApp(
+      "outer-apply",
+      `const heights = { compact: "28px" };\n` +
+        `export default { preferences: { density: { values: ["compact"], default: "compact",\n` +
+        `  apply: (value, html) => html.style.setProperty("--row-h", heights[value]) } } };\n`,
+    );
+    for (const command of ["build", "dev"]) {
+      const result = runCli([command, "--port", "0"], dir);
+      expect(result.code).toBe(1);
+      expect(result.output).toContain(
+        'preferences.density.apply is not self-contained: it uses "heights"',
+      );
+    }
+  }, 90_000);
+});

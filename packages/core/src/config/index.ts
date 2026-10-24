@@ -393,6 +393,79 @@ export interface FastSecurityConfig {
 }
 
 /**
+ * Where a preference's value goes on `<html>`: an attribute name (`"data-theme"`), a class
+ * made of a prefix and the value (`{ class: "theme-" }` gives `theme-dark`; a `values`
+ * preference only), or a CSS custom property (`{ cssVar: "--font-scale" }`).
+ */
+export type FastPreferenceTarget = string | { class: string } | { cssVar: `--${string}` };
+
+/**
+ * What `"system"` means: the value follows `query` (`match` when it matches, `else` when it
+ * does not) until the visitor chooses one.
+ */
+export interface FastPreferenceSystem<V> {
+  query: string;
+  match: V;
+  else: V;
+}
+
+interface FastPreferenceFields<V> {
+  /**
+   * The value before the visitor chooses one: a value, or `"system"` to follow `system.query`.
+   */
+  default: V | "system";
+  /** Makes `"system"` a choice: the media query and the value for each outcome. */
+  system?: FastPreferenceSystem<V>;
+  /** Where the value goes on `<html>`. Default: the attribute `data-<name>`, kebab-cased. */
+  target?: FastPreferenceTarget;
+  /**
+   * Runs in the head script after the target is set, with the applied value and `<html>`.
+   * Its source is copied into the page, so it may use only its parameters and browser
+   * globals (`document`, `Math`, ...): no imports and no variables from fast.config.ts.
+   */
+  apply?: (value: V, html: HTMLElement) => void;
+}
+
+/** A preference with a closed list of values: `values: ["light", "dark"]`. */
+export interface FastListPreference extends FastPreferenceFields<string> {
+  values: readonly string[];
+  type?: undefined;
+}
+
+/** A number preference: `type: "number"`, between `min` and `max`, on `step` when set. */
+export interface FastNumberPreference extends FastPreferenceFields<number> {
+  type: "number";
+  min: number;
+  max: number;
+  step?: number;
+  values?: undefined;
+}
+
+/** A string preference: `type: "string"`, the whole value matching `pattern`. */
+export interface FastStringPreference extends FastPreferenceFields<string> {
+  type: "string";
+  pattern: RegExp;
+  values?: undefined;
+}
+
+/** One preference: a list of values, a number or a string. */
+export type FastPreferenceConfig = FastListPreference | FastNumberPreference | FastStringPreference;
+
+/** The `preferences` block: any name, each one a preference. */
+export type FastPreferencesConfig = Record<string, FastPreferenceConfig>;
+
+// An entry's own shape, picked by its `type`, so `apply` gets its parameter types while
+// defineConfig keeps the literal values. A separate alias: written inline in the mapped
+// type below, inference loses the literals.
+type PreferenceShape<T> = T extends { type: "number" }
+  ? FastNumberPreference
+  : T extends { type: "string" }
+    ? FastStringPreference
+    : FastListPreference;
+
+type PreferenceShapes<P> = { [K in keyof P]: PreferenceShape<P[K]> };
+
+/**
  * The default export of fast.config.ts. Write it with `defineConfig` for completion and a type
  * check; an unknown key is also refused when Fast loads the file.
  *
@@ -402,7 +475,7 @@ export interface FastSecurityConfig {
  * export default defineConfig({ title: "My App", lang: "en" });
  * ```
  */
-export interface FastConfig {
+export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesConfig> {
   /**
    * The tab title when no page or layout sets one. Never wrapped by a `titleTemplate`.
    *
@@ -500,9 +573,24 @@ export interface FastConfig {
    * Default: each field's default
    */
   security?: FastSecurityConfig;
+  /**
+   * Visitor preferences right on the first paint (theme, density, font scale), each stored
+   * in a `fast-pref-<name>` cookie and applied to `<html>` by a script Fast puts first in
+   * `<head>`, hashed or nonced under the CSP. Read and written with `preference(name)`.
+   * Style from the attribute, so a `system` default also follows the OS with JavaScript off:
+   * `@media (prefers-color-scheme: dark) { :root:not([data-theme]) { ... } }`.
+   *
+   * Default: none
+   */
+  preferences?: P;
 }
 
-/** Returns `config` as it is. It exists for the type: completion and a check of every key. */
-export function defineConfig(config: FastConfig): FastConfig {
+/**
+ * Returns `config` as it is. It exists for the type: completion, a check of every key, and
+ * the literal types of `preferences`, which `preference(name)` is typed from.
+ */
+export function defineConfig<const P extends FastPreferencesConfig = {}>(
+  config: FastConfig<P> & { preferences?: P & PreferenceShapes<P> },
+): FastConfig<P> {
   return config;
 }

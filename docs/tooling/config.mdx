@@ -73,6 +73,7 @@ Every key Fast reads:
 | `security.headers.permissionsPolicy` | object or false | camera, microphone, geolocation and payment denied | `Permissions-Policy` by feature, merged over the default. `[]` denies a feature. |
 | `security.headers.crossOriginOpenerPolicy` | string or false | "same-origin" | `Cross-Origin-Opener-Policy`. |
 | `security.headers.crossOriginResourcePolicy` | string or false | "same-origin" | `Cross-Origin-Resource-Policy`. |
+| `preferences` | object | none | Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 

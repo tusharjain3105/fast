@@ -1,0 +1,77 @@
+import { describe, expect, it } from "bun:test";
+
+import { selfContainedProblem } from "../src/self-contained";
+
+// PRD-144: a preference's `apply` is copied into the head script, so it must not reach
+// anything outside itself but its parameters and browser globals.
+
+const GLOBALS = new Set(["Math", "document", "String", "undefined", "console"]);
+
+function problem(source: string): string | null {
+  return selfContainedProblem(source, GLOBALS);
+}
+
+// ---------------------------------------------------------------------------
+// Task 1: apply self-containment
+// ---------------------------------------------------------------------------
+
+describe("selfContainedProblem(): accepted", () => {
+  it("an arrow that uses only its parameters", () => {
+    expect(
+      problem(
+        `(value, html) => html.style.setProperty("--row-h", value === "compact" ? "28px" : "40px")`,
+      ),
+    ).toBeNull();
+  });
+
+  it("a function with locals, blocks, loops, destructuring and globals", () => {
+    expect(
+      problem(`function (value, html) {
+        const { style } = html;
+        let size = Math.round(value * 16);
+        for (let i = 0; i < 2; i++) { const twice = i * 2; size += twice; }
+        try { style.setProperty("--x", String(size)); } catch (error) { console.error(error); }
+        var later = function inner(n) { return inner.length + n; };
+        function helper(x = size) { return x; }
+        label: for (const key in style) { if (key) break label; }
+        return [later(1), helper(), { size, [value]: undefined }, document.title];
+      }`),
+    ).toBeNull();
+  });
+
+  it("member names and object keys are not variables", () => {
+    expect(problem(`(value, html) => ({ outer: html.outer, value }).outer`)).toBeNull();
+  });
+});
+
+describe("selfContainedProblem(): refused", () => {
+  it("a variable from outside: names it", () => {
+    expect(problem(`(value, html) => html.style.setProperty("--h", heights[value])`)).toContain(
+      '"heights"',
+    );
+  });
+
+  it("an outer name used where a block-scoped local of that name is out of scope", () => {
+    expect(problem(`(value) => { { const size = 1; } return size; }`)).toContain('"size"');
+  });
+
+  it("an assignment to an outer variable", () => {
+    expect(problem(`(value) => { applied = value; }`)).toContain('"applied"');
+  });
+
+  it("a global not on the list", () => {
+    expect(problem(`(value) => fetch("/log?" + value)`)).toContain('"fetch"');
+    expect(problem(`(value) => eval(value)`)).toContain('"eval"');
+  });
+
+  it("import(), async and generator functions", () => {
+    expect(problem(`(value) => import("./x")`)).toContain("import()");
+    expect(problem(`async (value) => value`)).toContain("async");
+    expect(problem(`function* (value) { yield value; }`)).toContain("generator");
+  });
+
+  it("source that is not a function", () => {
+    expect(problem(`42`)).toContain("function");
+    expect(problem(`(value) => {`)).toContain("parse");
+  });
+});

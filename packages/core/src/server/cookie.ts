@@ -21,6 +21,15 @@ interface CookieEntry {
 // sameSite defaults to "lax" — safest cross-site default per web platform norms.
 const DEFAULT_OPTIONS: CookieSetOptions = { sameSite: "lax" };
 
+// A malformed escape is any client's to send: kept as written rather than failing the request.
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 // Parse a Cookie request header string into key-value pairs.
 // Only splits on the first "=" per pair so base64/JWT values are preserved.
 export function parseCookieHeader(header: string): Record<string, string> {
@@ -31,7 +40,7 @@ export function parseCookieHeader(header: string): Record<string, string> {
     if (idx === -1) continue;
     const key = pair.slice(0, idx).trim();
     const value = pair.slice(idx + 1).trim();
-    if (key) result[key] = decodeURIComponent(value);
+    if (key) result[key] = decoded(value);
   }
   return result;
 }

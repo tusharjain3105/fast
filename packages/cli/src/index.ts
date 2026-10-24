@@ -835,7 +835,8 @@ export default function Page() {
       process.exit(1);
     }
     // PRD-126: `<html lang>` and the viewport meta in every shell.
-    const { htmlOpenTag, readDocumentConfig, viewportTag } = await import("./document-config");
+    const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
+      await import("./document-config");
     const documentConfig = readDocumentConfig(fastConfig);
     const htmlOpen = htmlOpenTag(documentConfig);
     const viewportMeta = viewportTag(documentConfig);
@@ -2401,23 +2402,34 @@ export default function Page() {
     }
 
     /**
+     * An ssr page's `<html>`: the preferences the request's cookies choose (PRD-144). A
+     * cached page keeps the plain tag and leaves them to the head script.
+     */
+    function ssrHtmlOpen(req: Request): string {
+      if (documentConfig.preferences.length === 0) return htmlOpen;
+      const styleAttributes = security.csp === false || security.csp.styleAttributes;
+      return ssrHtmlOpenTag(documentConfig, req.headers.get("cookie"), { styleAttributes });
+    }
+
+    /**
      * The document a page's markup goes into: everything before it, and everything after.
      * `hydrate` marks the root so the built client entry hydrates it instead of mounting.
-     * `title` is the page's resolved raw title; undefined is "Fast App".
+     * `title` is the page's resolved raw title; undefined is "Fast App". `html` replaces
+     * the opening `<html>` tag. The preferences head script comes first in `<head>`.
      */
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
-      options: { hydrate?: boolean; title?: string } = {},
+      options: { hydrate?: boolean; title?: string; html?: string } = {},
     ): DocumentShell {
-      const { hydrate = false, title } = options;
+      const { hydrate = false, title, html = htmlOpen } = options;
       return {
         head: `
 <!DOCTYPE html>
-${htmlOpen}
+${html}
 <head>
-    <meta charset="UTF-8">${DEV_HEAD_SCRIPT}
+    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -2926,6 +2938,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const shell = documentShell(ssrStyles, importMap, spaBootScript, {
             hydrate: hydratePage && (pageRenderMode === "ssr" || isCachedPage),
             title: rendered.title,
+            html: pageRenderMode === "ssr" ? ssrHtmlOpen(req) : htmlOpen,
           });
           const html = shell.head + ssrContent + shell.tail;
 
@@ -3773,8 +3786,13 @@ export default undefined;
         );
         const planned = routeFor(plan);
 
-        function respond(content: string): Response {
-          return sealedPage(head + content + tail, "ssr", {
+        function respond(content: string, request: Request): Response {
+          // The shell is made once per route; only its <html> tag follows the request.
+          const opened =
+            documentConfig.preferences.length === 0
+              ? head
+              : head.replace(htmlOpen, ssrHtmlOpen(request));
+          return sealedPage(opened + content + tail, "ssr", {
             headers: { "Content-Type": "text/html" },
           });
         }
@@ -3796,8 +3814,8 @@ export default undefined;
               { styles: scope.styles, state: {} },
             );
             return typeof content === "string"
-              ? respond(content)
-              : content.then(respond, renderFailed);
+              ? respond(content, scope.request)
+              : content.then((html) => respond(html, scope.request), renderFailed);
           } catch (err) {
             return renderFailed(err);
           }
@@ -4694,13 +4712,14 @@ export const layouts = {
       }
       if (staticRoutes.length > 0) {
         const { appScriptSources, readSecurityConfig } = await import("./security-config");
+        const documentConfig = readDocumentConfig(fastConfig);
         const staticResults = await prerenderStaticRoutes(staticRoutes, {
           outputDir: pathResolve(outDir, "static"),
           manifest: assetManifest,
           onSkip: (path) => skippedStaticPaths.push(path),
           bootScript: PROD_BOOT_SCRIPT,
           titleConfig,
-          document: readDocumentConfig(fastConfig),
+          document: documentConfig,
           scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
         });
         for (const res of staticResults) {
