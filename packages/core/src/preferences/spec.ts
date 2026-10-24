@@ -37,7 +37,8 @@ export const PREFERENCE_COOKIE_MAX_AGE = 31536000;
 // feed a slow pattern a long input.
 export const MAX_STRING_LENGTH = 256;
 
-const NUMBER_TEXT = /^-?\d{1,15}(?:\.\d{1,15})?$/;
+/** A stored number: the head script is generated with this same pattern. */
+export const NUMBER_TEXT = /^-?\d{1,15}(?:\.\d{1,15})?$/;
 
 // Flags that make RegExp.test stateful or change nothing a full match needs.
 const DROPPED_FLAGS = /[gyd]/g;

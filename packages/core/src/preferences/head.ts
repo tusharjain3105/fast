@@ -5,7 +5,7 @@
 // before the body paints. On ssr pages the server writes the same attributes first.
 
 import { escapeAttr } from "../dom/escape";
-import { type PreferenceSpec, resolvedPreference, validPreference } from "./spec";
+import { NUMBER_TEXT, type PreferenceSpec, resolvedPreference, validPreference } from "./spec";
 
 function literal(value: unknown): string {
   // `<` escaped: a value can never close the script element it is written into.
@@ -76,7 +76,7 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
     [
       number,
       "s.r",
-      `{var r=s.r,t;if(typeof x=="string")x=/^-?\\d+(\\.\\d+)?$/.test(x)?+x:u;` +
+      `{var r=s.r,t;if(typeof x=="string")x=/${NUMBER_TEXT.source}/.test(x)?+x:u;` +
         `return x>=r[0]&&x<=r[1]&&!(r[2]&&Math.abs((t=(x-r[0])/r[2])-Math.round(t))>1e-6)?x:u}`,
     ],
     [string, "s.p", `return typeof x=="string"&&x.length<257&&s.p.test(x)?x:u`],
