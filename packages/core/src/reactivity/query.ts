@@ -21,8 +21,17 @@ export interface QueryResult<T> {
   readonly loading: State<boolean>;
   readonly error: State<Error | null>;
   readonly status: State<QueryStatus>;
+  /** Runs the getter again. After `dispose()` it does nothing. */
   refetch(): void;
+  /** Sets `data` now and refetches in the background. After `dispose()` it only sets `data`. */
   mutate(newData: T): void;
+  /**
+   * Stops the query: no more re-runs, the request in flight is aborted and a
+   * late result is ignored. The signals keep their last values, and `loading`
+   * settles to false. Safe to call twice; a no-op on the server. A query made
+   * while a part of the page rendered is disposed when that part goes.
+   */
+  dispose(): void;
   // Internal promise - CLI SSR pipeline awaits this before renderToString
   readonly _ssrPromise: Promise<void> | null;
   /**
@@ -123,7 +132,8 @@ export function query<T>(
   let settledError: Error | null = null;
 
   function dispose(): void {
-    if (disposed) return;
+    // Each request's run ends with the request (PRD-117): nothing to stop here.
+    if (disposed || isSSR) return;
     disposed = true;
     // A run still on its way sees a newer id and drops its result.
     _runId++;
@@ -215,6 +225,7 @@ export function query<T>(
       return isSSR ? serverRun().promise : null;
     },
     _ssrKey: ssrKey,
+    dispose,
 
     refetch(): void {
       _run();
