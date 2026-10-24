@@ -74,6 +74,7 @@ Every key Fast reads:
 | `security.headers.crossOriginOpenerPolicy` | string or false | "same-origin" | `Cross-Origin-Opener-Policy`. |
 | `security.headers.crossOriginResourcePolicy` | string or false | "same-origin" | `Cross-Origin-Resource-Policy`. |
 | `security.bodyLimit` | number or false | 1048576 | The most bytes a request body may have; a larger one is a 413 before it is read. |
+| `security.hideErrors` | boolean | true, in fast start only | An unexpected server error answers a generic body with a request id; the log has the rest. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 

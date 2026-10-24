@@ -460,6 +460,15 @@ export const CONFIG_KEYS = [
     defaultText: String(DEFAULT_BODY_LIMIT),
     summary: "The most bytes a request body may have; a larger one is a 413 before it is read.",
   },
+  {
+    path: "security.hideErrors",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true, in fast start only",
+    summary:
+      "An unexpected server error answers a generic body with a request id; the log has the rest.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];

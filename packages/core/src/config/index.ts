@@ -400,6 +400,15 @@ export interface FastSecurityConfig {
    * Default: 1048576
    */
   bodyLimit?: number | false;
+  /**
+   * In `fast start`, an unexpected throw in a handler, loader, page, middleware or `rpc()`
+   * answers a generic body with a request id; the server log has the message, stack and
+   * cause under that id. `error(status, message)` still sends its message. `fast dev` always
+   * shows the error. `false` sends the message in production too.
+   *
+   * Default: true, in fast start only
+   */
+  hideErrors?: boolean;
 }
 
 /**

@@ -29,6 +29,7 @@ export default defineConfig({
       contentTypeOptions: true, // each header also accepts false
     }, // headers: false turns the non-CSP headers off
     bodyLimit: 1_048_576, // bytes; a larger request body is a 413. false: no cap
+    hideErrors: true, // fast start: unexpected errors answer generically, with a request id
   },
 });
 ```
@@ -186,6 +187,20 @@ body, as soon as more than the cap has arrived. The cap covers route handlers, `
 calls, middleware and pages alike. Raise it when the app takes uploads
 (`bodyLimit: 50 * 1_048_576`) or turn it off with `bodyLimit: false`; Studio's own
 requests in `fast dev` are not capped.
+
+**Hidden errors in production.** In `fast start`, a handler, loader, page, middleware or
+`rpc()` that throws unexpectedly answers a 500 with `Internal Server Error` and a request
+id: `{ error, requestId }` as JSON (`{ ok: false, error, requestId }` from `rpc()`), or a
+plain page naming the id. The server log has the message, stack and cause under that id,
+so a user's report can be matched to it. `throw error(status, message)` is not unexpected
+and still sends its message. `fast dev` is unchanged: the message, and the error overlay
+for a page. `hideErrors: false` sends the message in production too.
+
+```
+[route] Error handling /api/orders, request 6f1c...: Error: password authentication failed
+    at GET (routes/api/orders.ts:4:9)
+Caused by: Error: connect ECONNREFUSED 10.0.0.5:5432
+```
 
 **Strict style attributes.** `styleAttributes: false` makes `style="..."` need the policy
 too. Server-rendered `style={{...}}` then stops applying; use classes.

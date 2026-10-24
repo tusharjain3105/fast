@@ -25,6 +25,11 @@ import {
 } from "../../core/src/router/title";
 import { withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
+import {
+  errorDetail,
+  GENERIC_ERROR_MESSAGE,
+  newRequestId,
+} from "../../core/src/server/hidden-error";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
@@ -764,7 +769,7 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readBodyLimit, readSecurityConfig } =
+    const { appScriptSources, readBodyLimit, readHideErrors, readSecurityConfig } =
       await import("./security-config");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
@@ -1632,6 +1637,15 @@ export default function Page() {
     // the first workaround anyone reaches for is to weaken the middleware. They
     // are answered before any app branch anyway; listing them here keeps that
     // true if the order of the fetch ever changes.
+    // PRD-78: fast start answers an unexpected throw generically; the log keeps the detail.
+    const hideErrors = !isDev && readHideErrors(fastConfig?.security);
+
+    /** Logs a failure under the request id its hidden answer names, when there is one. */
+    function logFailure(label: string, error: unknown, requestId: string | undefined): void {
+      const prefix = requestId === undefined ? label : `${label} request ${requestId}:`;
+      console.error(kleur.red(prefix), errorDetail(error));
+    }
+
     const dispatchMiddleware = createMiddlewareDispatch({
       entries: () => middlewareEntries,
       reservedPrefixes: [
@@ -1642,12 +1656,9 @@ export default function Page() {
         reactivityWsPath,
         ...(isDev ? [CSP_REPORT_PATH] : []),
       ],
-      onError: (describe, error) => {
-        console.error(
-          kleur.red(`[middleware] ${describe}`),
-          error instanceof Error ? (error.stack ?? error.message) : error,
-        );
-      },
+      onError: (describe, error, requestId) =>
+        logFailure(`[middleware] ${describe}`, error, requestId),
+      hideErrors,
     });
 
     let warnedApiHook = false;
@@ -1889,11 +1900,22 @@ export default function Page() {
     // A JSX <script src> on this origin or a listed one renders with Fast's mark.
     _trustAppScripts(appScriptSources(security));
 
-    /** A 500: the dev error page, sealed like a page; a terse body in production. */
+    /**
+     * A 500: the dev error page, sealed like a page; in production a terse page, naming the
+     * request id the log line carries when errors are hidden.
+     */
     function errorResponse(error: unknown): Response {
       const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
-      if (!isDev) return new Response("Internal Server Error", init);
-      return sealedPage(renderErrorPage(error), "ssr", init);
+      if (isDev) return sealedPage(renderErrorPage(error), "ssr", init);
+      if (!hideErrors) return new Response(GENERIC_ERROR_MESSAGE, init);
+      const requestId = newRequestId();
+      logFailure("[page]", error, requestId);
+      const title = `500 ${GENERIC_ERROR_MESSAGE}`;
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
+          `<body><h1>${title}</h1><p>Request id: <code>${requestId}</code></p></body></html>`,
+        init,
+      );
     }
 
     /** A page document, its marked inline blocks sealed for this response. */
@@ -1924,8 +1946,13 @@ export default function Page() {
     // A failure names the path, parsed only then on the paths that never parse it.
     function routeFailed(at: URL | Request, e: unknown): Response {
       const { pathname } = at instanceof URL ? at : new URL(at.url);
-      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
       if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
+      if (hideErrors) {
+        const requestId = newRequestId();
+        logFailure(`[route] Error handling ${pathname},`, e, requestId);
+        return Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
+      }
+      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
       return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
@@ -2955,7 +2982,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             headers: { ...rendered.headers, "Content-Type": "text/html" },
           });
         } catch (err) {
-          console.error(err);
+          // Hidden, errorResponse logs it under the request id it answers with.
+          if (!hideErrors) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
@@ -3062,14 +3090,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               entries: middlewareEntries,
               routesDir: relative(projectPath, routesDir),
             },
-            onError: (describe, error) => {
-              // The client is told the message and nothing else, so the server
-              // log is the only place the rest of it exists.
-              console.error(
-                kleur.red(`[rpc] ${describe} threw:`),
-                error instanceof Error ? (error.stack ?? error.message) : error,
-              );
-            },
+            // The client is told the message, or with errors hidden a request id, so the
+            // server log is the only place the rest of it exists.
+            onError: (describe, error, requestId) =>
+              logFailure(`[rpc] ${describe} threw`, error, requestId),
+            hideErrors,
           });
         }
 
@@ -3781,11 +3806,8 @@ export default undefined;
           });
         }
         function renderFailed(err: unknown): Response {
-          console.error(err);
-          return new Response("Internal Server Error", {
-            status: 500,
-            headers: { "Content-Type": "text/html; charset=utf-8" },
-          });
+          if (!hideErrors) console.error(err);
+          return errorResponse(err);
         }
         function render(
           url: URL,

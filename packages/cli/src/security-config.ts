@@ -160,6 +160,11 @@ export const SECURITY_VALUE_CHECKS: Record<string, (value: unknown) => void> = {
   "security.bodyLimit": checkBodyLimit,
 };
 
+/** `security.hideErrors` of a validated config. `fast dev` never hides an error. */
+export function readHideErrors(security: unknown): boolean {
+  return (security as FastSecurityConfig | undefined)?.hideErrors ?? true;
+}
+
 /** `security.bodyLimit` of a validated config: bytes, or false for no cap. */
 export function readBodyLimit(security: unknown): number | false {
   return (security as FastSecurityConfig | undefined)?.bodyLimit ?? DEFAULT_BODY_LIMIT;

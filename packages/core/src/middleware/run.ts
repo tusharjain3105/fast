@@ -14,13 +14,23 @@
 // A second next() is refused, because downstream would run — and mutate —
 // twice, and the first symptom would be a duplicate row rather than an error.
 
+import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
+import { isHttpError } from "../server/http-error";
 import { span } from "../server/trace";
 import { MiddlewareError } from "./errors";
 import type { MiddlewareContext, MiddlewareEntry } from "./types";
 
 export interface RunChainOptions {
-  /** Called with the file and the error, so a server can log what a client cannot see. */
-  onError?: (describe: string, error: unknown) => void;
+  /**
+   * Called with the file and the error, so a server can log what a client cannot see. A
+   * hidden error comes with the request id its answer names.
+   */
+  onError?: (describe: string, error: unknown, requestId?: string) => void;
+  /**
+   * Answer a middleware's own throw with a generic message and a request id. `error(status,
+   * message)` keeps its message. Defaults to true when NODE_ENV is "production".
+   */
+  hideErrors?: boolean;
 }
 
 /**
@@ -35,11 +45,12 @@ export interface RunChainOptions {
  * message-only discipline. A thrown string or object was not written as
  * something a user should read and may be carrying whatever it held at the time.
  *
- * PRD-59 revisits whether even that message should reach a production client.
+ * With errors hidden (PRD-78, production by default) it does not: the client gets a
+ * generic message and the request id the log line carries.
  */
 function serverError(error: unknown): Response {
   if (error instanceof MiddlewareError) {
-    return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
+    return Response.json({ ok: false, error: GENERIC_ERROR_MESSAGE }, { status: 500 });
   }
   const message = error instanceof Error ? error.message : "Server error";
   return Response.json({ ok: false, error: message }, { status: 500 });
@@ -85,6 +96,11 @@ export async function runChain(
     return await dispatch(0);
   } catch (error: unknown) {
     const describe = error instanceof Error ? error.message : String(error);
+    if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
+      const requestId = newRequestId();
+      options.onError?.(describe, error, requestId);
+      return Response.json({ ok: false, error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
+    }
     options.onError?.(describe, error);
     return serverError(error);
   }

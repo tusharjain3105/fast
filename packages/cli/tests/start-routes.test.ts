@@ -271,7 +271,11 @@ describe("fast start - route handlers through Bun's router", () => {
     expect((await fetch(`${origin}/api/value`, { method: "DELETE" })).status).toBe(418);
     const failed = await fetch(`${origin}/api/value`, { method: "PATCH" });
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toEqual({ error: "patch failed" });
+    // PRD-78: fast start hides the message behind a request id.
+    expect(await failed.json()).toEqual({
+      error: "Internal Server Error",
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
   });
 
   it("an unanswered method is 405 with Allow, OPTIONS is 204", async () => {
@@ -308,7 +312,10 @@ describe("fast start - route handlers through Bun's router", () => {
     expect(await bad.json()).toEqual({ body: null });
     const failed = await fetch(`${origin}/api/plain`, { method: "PUT" });
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toEqual({ error: "put failed" });
+    expect(await failed.json()).toEqual({
+      error: "Internal Server Error",
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
     const later = await fetch(`${origin}/api/plain`, { method: "PATCH", body: "[2]" });
     expect(await later.json()).toEqual({ later: [2] });
   });
@@ -468,7 +475,10 @@ describe("fast start - a server-rendered page through Bun's router", () => {
 
   // Each response carries a nonce of its own (PRD-77); the rest must match.
   async function textOf(res: Response): Promise<string> {
-    return (await res.text()).replace(/ nonce="[^"]*"/g, "");
+    // A hidden error names its own request id (PRD-78).
+    return (await res.text())
+      .replace(/ nonce="[^"]*"/g, "")
+      .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<request id>");
   }
 
   beforeAll(async () => {
@@ -529,7 +539,7 @@ describe("fast start - a server-rendered page through Bun's router", () => {
     const [routed, fallback] = await both("/broken");
     expect(routed.status).toBe(500);
     expect(headersOf(routed)).toEqual(headersOf(fallback));
-    expect(await routed.text()).toBe(await textOf(fallback));
+    expect(await textOf(routed)).toBe(await textOf(fallback));
   });
 
   it("a page with a loader answers as the fetch fallback does", async () => {

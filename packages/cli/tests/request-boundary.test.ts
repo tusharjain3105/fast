@@ -344,3 +344,192 @@ describe("FastConfig: security.bodyLimit's type", () => {
     }
   }, 60_000);
 });
+
+// ---------------------------------------------------------------------------
+// Task 2: production hides unexpected error messages; development is unchanged
+// ---------------------------------------------------------------------------
+
+const SECRET_THROW = `throw new Error("password=hunter2", { cause: new Error("ECONNREFUSED 10.0.0.5:5432") });`;
+
+const ERROR_APP: Record<string, string> = {
+  "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+  "routes/api/boom.ts": `export function GET() { ${SECRET_THROW} }\n`,
+  "routes/api/teapot.ts":
+    `import { error } from "@fast/core/server";\n` +
+    `export function GET() { throw error(418, "I am a teapot"); }\n`,
+  "routes/loaded.tsx":
+    `export async function loader() { ${SECRET_THROW} }\n` +
+    `export default function Loaded() { return <p>loaded</p>; }\n`,
+  "routes/thrown.tsx": `export default function Thrown() { ${SECRET_THROW} }\n`,
+  "server/boom.server.ts":
+    `import { error, rpc } from "@fast/core/server";\n` +
+    `export const explode = rpc(async () => { ${SECRET_THROW} });\n` +
+    `export const refuse = rpc(async () => { throw error(403, "Not your riff"); });\n`,
+};
+
+const MIDDLEWARE_APP: Record<string, string> = {
+  ...ERROR_APP,
+  "routes/guarded/_middleware.ts": `export default async function guard() { ${SECRET_THROW} }\n`,
+  "routes/guarded/index.ts": `export function GET() { return { ok: true }; }\n`,
+};
+
+const REQUEST_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+
+function callBoom(origin: string, name: string): Promise<Response> {
+  return postJson(origin, "/__fast/rpc", { id: rpcId("server/boom.server.ts", name), args: [] });
+}
+
+/** A hidden failure: 500, no secret in the body, and the body's request id in the log with the stack and cause. */
+async function expectHidden(server: Server, response: Response): Promise<string> {
+  expect(response.status).toBe(500);
+  const body = await response.text();
+  expect(body).not.toContain("hunter2");
+  expect(body).not.toContain("ECONNREFUSED");
+  expect(body).toContain("Internal Server Error");
+  const id = REQUEST_ID.exec(body)?.[0];
+  expect(id).toBeDefined();
+  await Bun.sleep(50);
+  const log = server.output();
+  const at = log.indexOf(id as string);
+  expect(at).toBeGreaterThan(-1);
+  const entry = log.slice(at, at + 4000);
+  expect(entry).toContain("password=hunter2");
+  expect(entry).toContain("at ");
+  expect(entry).toContain("ECONNREFUSED 10.0.0.5:5432");
+  return id as string;
+}
+
+describe("fast start: unexpected errors are hidden", () => {
+  let server: Server;
+  beforeAll(async () => {
+    const dir = writeApp("errors-start", ERROR_APP);
+    build(dir);
+    server = await serve(dir, "start");
+  });
+  afterAll(async () => {
+    await server.stop();
+  });
+
+  it("a route handler: a generic JSON body with a request id", async () => {
+    const response = await fetch(`${server.origin}/api/boom`);
+    const id = await expectHidden(server, response.clone());
+    expect(await response.json()).toEqual({ error: "Internal Server Error", requestId: id });
+  });
+
+  it("error(status, message) still sends its message", async () => {
+    const response = await fetch(`${server.origin}/api/teapot`);
+    expect(response.status).toBe(418);
+    expect(await response.json()).toEqual({ error: "I am a teapot" });
+    const refused = await callBoom(server.origin, "refuse");
+    expect(((await refused.json()) as { error: string }).error).toBe("Not your riff");
+  });
+
+  it("a loader, on a page load and on a client navigation's data fetch", async () => {
+    await expectHidden(server, await fetch(`${server.origin}/loaded`));
+    await expectHidden(
+      server,
+      await fetch(`${server.origin}/loaded`, { headers: { "x-fast-loader": "1" } }),
+    );
+  });
+
+  it("a page that throws while it renders", async () => {
+    await expectHidden(server, await fetch(`${server.origin}/thrown`));
+  });
+
+  it("an rpc call: a generic body with a request id", async () => {
+    const response = await callBoom(server.origin, "explode");
+    const id = await expectHidden(server, response.clone());
+    expect(await response.json()).toEqual({
+      ok: false,
+      error: "Internal Server Error",
+      requestId: id,
+    });
+  });
+});
+
+describe("fast start: a throwing middleware is hidden too", () => {
+  it("covers the handler beneath it", async () => {
+    const dir = writeApp("errors-middleware", MIDDLEWARE_APP);
+    build(dir);
+    const server = await serve(dir, "start");
+    try {
+      await expectHidden(server, await fetch(`${server.origin}/guarded`));
+      // With a middleware loaded, every path takes the general dispatch.
+      await expectHidden(server, await fetch(`${server.origin}/api/boom`));
+      await expectHidden(server, await fetch(`${server.origin}/thrown`));
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+});
+
+describe("fast start: security.hideErrors false", () => {
+  it("sends the message, as before", async () => {
+    const dir = writeApp(
+      "errors-shown",
+      ERROR_APP,
+      `export default { security: { hideErrors: false } };\n`,
+    );
+    build(dir);
+    const server = await serve(dir, "start");
+    try {
+      const response = await fetch(`${server.origin}/api/boom`);
+      expect(await response.json()).toEqual({ error: "password=hunter2" });
+      const rpc = await callBoom(server.origin, "explode");
+      expect(await rpc.json()).toEqual({ ok: false, error: "password=hunter2" });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+});
+
+describe("fast dev: errors are unchanged", () => {
+  it("handlers, RPC and middleware send the message; a page gets the overlay", async () => {
+    const dir = writeApp("errors-dev", MIDDLEWARE_APP);
+    const server = await serve(dir, "dev");
+    try {
+      const handler = await fetch(`${server.origin}/api/boom`);
+      expect(await handler.json()).toEqual({ error: "password=hunter2" });
+      const rpc = await callBoom(server.origin, "explode");
+      expect(await rpc.json()).toEqual({ ok: false, error: "password=hunter2" });
+      const guarded = await fetch(`${server.origin}/guarded`);
+      expect(await guarded.json()).toEqual({ ok: false, error: "password=hunter2" });
+      const page = await fetch(`${server.origin}/loaded`);
+      expect(page.status).toBe(500);
+      const overlay = await page.text();
+      expect(overlay).toContain("password=hunter2");
+      expect(overlay).not.toMatch(REQUEST_ID);
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+});
+
+describe("validateFastConfig(): security.hideErrors", () => {
+  it("takes a boolean", () => {
+    expect(validateFastConfig({ security: { hideErrors: false } }, root)).toBeDefined();
+    expect(messageOf({ security: { hideErrors: "no" } })).toBe(
+      'fast.config.ts: security.hideErrors must be true or false, not "no".',
+    );
+  });
+
+  it("is a type error as anything but a boolean", () => {
+    const dir = fixtureDir("hide-errors-types");
+    writeFixture(dir, {
+      "routes/config.ts":
+        `import { defineConfig } from "@fast/core/config";\n` +
+        `export const off = defineConfig({ security: { hideErrors: false } });\n` +
+        `export const text = defineConfig({ security: { hideErrors: "no" } });\n`,
+    });
+    try {
+      const { exitCode, output } = typecheck(dir);
+      expect(exitCode).not.toBe(0);
+      const lines = [...output.matchAll(/config\.ts\((\d+),\d+\): error/g)].map((m) =>
+        Number(m[1]),
+      );
+      expect([...new Set(lines)]).toEqual([3]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
