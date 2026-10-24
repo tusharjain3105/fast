@@ -120,7 +120,7 @@ const GAPS = [
     href: "docs/README.md",
   },
   {
-    text: "No streaming SSR: a page renders in full before any of it is sent (PRD-102).",
+    text: "No streaming SSR: a page renders in full before any of it is sent. PRD-102 is a design draft, not yet planned.",
     href: "prds/prd-102-async-components/prd.md",
   },
   {
@@ -128,7 +128,7 @@ const GAPS = [
     href: "prds/prd-88-route-types/prd.md",
   },
   {
-    text: "Lists are the exception to one-node updates: For re-runs every row on an update other than an append, which puts it behind Solid, Svelte, React and Vue on swaps and removals (PRD-94).",
+    text: "Lists are the exception to one-node updates: For re-runs every row on each update, which puts it behind Solid, Svelte, React and Vue on every list update measured, append included (PRD-94).",
     href: "prds/prd-94-for-touches-only-changes/prd.md",
   },
   {
@@ -197,16 +197,18 @@ export function GetStarted() {
       <pre class="code code-shell" data-testid="start-commands">
         <code>{`bun install
 cd apps
-bun create fast my-app
+bun create fast my-app   # or: bunx create-fast my-app
 cd my-app
 bun install
 bun run dev          # app and Studio at /__studio`}</code>
       </pre>
       <p>
-        <code>bun create fast</code> asks for a starter (the blog, or a blank app), Tailwind,
-        SQLite, a protected /admin area, git and install. Outside the repository the same command
-        fetches an unrelated npm package, so run it from <code>apps/</code> until {NAME} is
-        published. <a href={repoLink("docs/getting-started/index.mdx")}>Get started guide</a>
+        <code>bun create fast</code> and <code>bunx create-fast</code> run the same scaffolder,
+        linked from the workspace. It asks for a starter (the blog, or a blank app), Tailwind,
+        SQLite, a protected /admin area, git and install. Outside the repository both fetch from
+        npm, where <code>create-fast</code> is not {NAME}'s yet, so run them from <code>apps/</code>{" "}
+        until {NAME} is published.{" "}
+        <a href={repoLink("docs/getting-started/index.mdx")}>Get started guide</a>
       </p>
     </div>
   );

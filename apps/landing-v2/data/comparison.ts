@@ -110,7 +110,7 @@ export const GROUPS: Group[] = [
         label: "Route data loaders",
         fast: {
           value: "yes",
-          note: "export const loader, run on the server per route",
+          note: "export async function loader, run on the server per route",
           href: "docs/routing/loaders.mdx",
         },
         others: {
@@ -216,8 +216,8 @@ export const GROUPS: Group[] = [
             href: "https://nextjs.org/docs/app/getting-started/mutating-data",
           },
           elysia: {
-            value: "yes",
-            note: "Eden Treaty client, no codegen, end-to-end types",
+            value: "partial",
+            note: "End-to-end typed client for routes you write",
             href: "https://elysiajs.com/eden/overview.html",
           },
           tanstackStart: {
@@ -275,13 +275,13 @@ export const GROUPS: Group[] = [
         label: "Render mode chosen per route",
         fast: {
           value: "yes",
-          note: "SSR, static, ISR, PPR per route; hydrate = false sends no JS",
+          note: "renderMode ssr, static, isr or ppr per route; client rendering on navigation; hydrate = false sends no JS",
           href: "docs/rendering/isr-ppr-static.mdx",
         },
         others: {
           nextjs: {
             value: "yes",
-            note: "SSR, static, ISR, PPR via Cache Components, SPA, client-only",
+            note: "SSR, static, ISR, PPR via Cache Components",
             href: "https://nextjs.org/docs/app/getting-started/caching",
           },
           elysia: { value: "n/a", note: "No rendering modes", href: "https://elysiajs.com/" },
@@ -307,7 +307,7 @@ export const GROUPS: Group[] = [
         label: "Streaming SSR",
         fast: {
           value: "no",
-          note: "A page renders in full before sending; PRD-102 planned",
+          note: "A page renders in full before sending; PRD-102 is a design draft",
           href: "prds/prd-102-async-components/prd.md",
         },
         others: {
@@ -348,13 +348,13 @@ export const GROUPS: Group[] = [
         label: "Strict CSP with nonces or hashes, no setup",
         fast: {
           value: "yes",
-          note: "Nonce or hash by render mode, no setup",
+          note: "Nonce or hash by render mode, no setup; style attributes allowed unless styleAttributes: false",
           href: "docs/server/security-headers.mdx",
         },
         others: {
           nextjs: {
             value: "partial",
-            note: "Proxy nonce setup needed, forces dynamic rendering, PPR incompatible",
+            note: "Manual nonce via proxy, forces dynamic rendering; experimental SRI hashes",
             href: "https://nextjs.org/docs/app/guides/content-security-policy",
           },
           elysia: {
@@ -364,7 +364,7 @@ export const GROUPS: Group[] = [
           },
           tanstackStart: {
             value: "partial",
-            note: "Manual: ssr.nonce on router plus CSP middleware",
+            note: "Manual: CSP is yours to set in middleware",
             href: "https://tanstack.com/start/latest/docs/framework/react/guide/middleware",
           },
           vite: {
@@ -508,7 +508,7 @@ export const GROUPS: Group[] = [
           },
           elysia: {
             value: "yes",
-            note: "Typed Elysia.ws WebSocket plus SSE helper",
+            note: "Typed WebSocket through Elysia.ws",
             href: "https://elysiajs.com/patterns/websocket.html",
           },
           tanstackStart: {
@@ -550,8 +550,8 @@ export const GROUPS: Group[] = [
           },
           vite: { value: "n/a", note: "Build tool", href: "https://vite.dev/guide/" },
           solidStart: {
-            value: "no",
-            note: "No database docs in v2 section list",
+            value: "unverified",
+            note: "No database layer found in the v2 docs",
             href: "https://docs.solidjs.com/solid-start/v2",
           },
         },
@@ -593,7 +593,7 @@ export const GROUPS: Group[] = [
         label: "Hot reload that keeps state",
         fast: {
           value: "yes",
-          note: "Keeps signal values; a layout edit reloads",
+          note: "Keeps signal values; a layout edit reloads, and so does a nested component edit on a freshly loaded page",
           href: "docs/design/hmr.mdx",
         },
         others: {

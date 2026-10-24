@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
-const PORT = 3413;
+// LANDING_V2_PORT moves it when another server already holds the default.
+const PORT = Number(process.env.LANDING_V2_PORT ?? 3413);
 
 /** The same spec against `fast build` + `fast start`: what a deployed copy would serve. */
 export default defineConfig({

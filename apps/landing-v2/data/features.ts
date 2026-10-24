@@ -36,7 +36,7 @@ export const FEATURES: Feature[] = [
     id: "csp",
     row: "strict-csp",
     title: "A strict CSP you never wrote",
-    body: "Fast owns the HTML, so it seals every inline script and style it emits: a fresh nonce per response for SSR, a sha256 hash for static, ISR and PPR. No 'unsafe-inline'. This page is static and served under that policy. In dev, a violation opens the overlay, and the terminal names the config key that would allow it.",
+    body: "Fast owns the HTML, so it seals every inline script and style it emits: a fresh nonce per response for SSR, a sha256 hash for static, ISR and PPR. No 'unsafe-inline' for scripts or style elements; style=\"\" attributes are allowed by default (style-src-attr 'unsafe-inline'), and styleAttributes: false tightens that. This page is static and served under that policy. In dev, a violation opens the overlay, and the terminal names the config key that would allow it.",
     shot: {
       src: "/proof/csp-overlay.jpg",
       alt: "The fast dev error overlay reporting a Content Security Policy violation: an inline script and an image from another origin, blocked",
@@ -62,7 +62,7 @@ export const FEATURES: Feature[] = [
     id: "render-modes",
     row: "render-modes",
     title: "A render mode per route",
-    body: "SSR, static, ISR or PPR, chosen by one export in the route file. hydrate = false sends a page with no client script at all.",
+    body: "renderMode picks ssr, static, isr or ppr with one export in the route file; a client navigation renders in the browser; hydrate = false sends a page with no client script at all.",
     code: `// routes/index.tsx, this page
 export const renderMode = "static";`,
     doc: "docs/rendering/isr-ppr-static.mdx",

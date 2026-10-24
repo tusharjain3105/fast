@@ -163,9 +163,10 @@ export function Demo() {
           </div>
         </dl>
         <p class="pane-note">
-          Not a measurement of any one framework. In a re-render model, setting state in Board runs
-          Board and, by default, every Row under it, then diffs the result. Memoization, or the
-          React Compiler, can skip unchanged rows; that is work you or a compiler add. React
+          Not a measurement of any one framework. It models the scores lifted into Board, as when a
+          parent owns the list: setting that state runs Board and, by default, every Row under it,
+          then diffs the result. State kept in each Row would re-render only that row. Memoization,
+          or the React Compiler, can skip unchanged rows; that is work you or a compiler add. React
           DevTools' "highlight updates" shows the same picture.
         </p>
       </section>

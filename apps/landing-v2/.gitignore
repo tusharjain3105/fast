@@ -2,3 +2,4 @@ node_modules
 dist
 .fast
 test-results
+screenshots
