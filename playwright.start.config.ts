@@ -22,6 +22,7 @@ export default defineConfig({
     "page-returns.spec.ts",
     "active-links.spec.ts",
     "csp.spec.ts",
+    "csp-sweep.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

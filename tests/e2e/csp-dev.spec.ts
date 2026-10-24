@@ -60,6 +60,24 @@ interface DevServer {
   stop: () => Promise<void>;
 }
 
+function writeApp(files: Record<string, string>): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-csp-dev-")));
+  mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+  }
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "csp-dev", type: "module" }));
+  writeFileSync(
+    join(dir, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
+  );
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), body);
+  }
+  return dir;
+}
+
 async function startDev(dir: string): Promise<DevServer> {
   const proc: ChildProcess = spawn("bun", [CLI, "dev", "--port", "0"], {
     cwd: dir,
@@ -91,20 +109,7 @@ test.describe("fast dev: a CSP violation is reported, never fatal", () => {
   let dev: DevServer | null = null;
 
   test.beforeAll(async () => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-csp-dev-")));
-    mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
-    for (const pkg of ["core", "compiler"]) {
-      symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
-    }
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "csp-dev", type: "module" }));
-    writeFileSync(
-      join(dir, "tsconfig.json"),
-      JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
-    );
-    for (const [rel, body] of Object.entries(APP)) {
-      mkdirSync(dirname(join(dir, rel)), { recursive: true });
-      writeFileSync(join(dir, rel), body);
-    }
+    dir = writeApp(APP);
     dev = await startDev(dir);
   });
 
@@ -165,6 +170,7 @@ test.describe("fast dev: stylesheet edits and CSS imports under the enforced pol
   test.afterEach(() => writeFileSync(cssFile, original));
 
   for (const [mode, path, ready] of [
+    ["ssr", "/csp/sweep/ssr", "sweep-click"],
     ["static", "/interactive/static", "interactive-click"],
     ["ppr", "/ppr", "ppr-click"],
   ] as const) {
@@ -220,5 +226,93 @@ test.describe("fast dev: stylesheet edits and CSS imports under the enforced pol
     expect(await page.evaluate(() => (window as { kept?: boolean }).kept)).toBe(true);
     await page.waitForTimeout(300);
     expect(violations).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: Studio, a component edit and report-only, under the policy
+// ---------------------------------------------------------------------------
+test.describe("fast dev: Studio and a component edit under the enforced policy", () => {
+  test("the launcher shows on an app page and Studio opens live, with no violation", async ({
+    page,
+  }) => {
+    const violations = await watch(page);
+    await page.goto("/csp/sweep/ssr");
+    const launcher = page.locator("#__fast-studio-launcher");
+    await expect(launcher).toBeVisible();
+    await page.getByTestId("sweep-click").click();
+    await expect(page.getByTestId("sweep-click")).toHaveText("1");
+
+    const response = await page.goto("/__studio");
+    expect(response?.headers()["content-security-policy"]).toContain("'strict-dynamic'");
+    await expect(page.getByRole("status")).toContainText("live", { timeout: 10_000 });
+    await page.getByRole("link", { name: "Signals", exact: true }).click();
+    await expect(page).toHaveURL(/#\/signals$/);
+    await page.waitForTimeout(300);
+    // Studio's fonts come from Google, which a machine offline cannot reach: not a violation.
+    expect(violations).toEqual([]);
+  });
+
+  for (const [mode, file] of [
+    ["ssr", "ssr.tsx"],
+    ["static", "static.tsx"],
+  ] as const) {
+    test(`${mode}: a component edit is applied with no violation`, async ({ page }) => {
+      const source = join(FIXTURE, "routes", "csp", "sweep", file);
+      const original = readFileSync(source, "utf8");
+      try {
+        const violations = await watch(page);
+        await page.goto(`/csp/sweep/${mode}`);
+        await page.getByTestId("sweep-click").click();
+        await expect(page.getByTestId("sweep-click")).toHaveText("1");
+        writeFileSync(source, original.replace(`>${mode}</h1>`, `>${mode} edited</h1>`));
+        await expect(page.getByTestId("sweep-mode")).toHaveText(`${mode} edited`, {
+          timeout: 15_000,
+        });
+        // Still interactive: 2 if the edit kept the count, 1 if it remounted the page.
+        await page.getByTestId("sweep-click").click();
+        await expect(page.getByTestId("sweep-click")).toHaveText(/^[12]$/);
+        await page.waitForTimeout(300);
+        expect(violations).toEqual([]);
+      } finally {
+        writeFileSync(source, original);
+      }
+    });
+  }
+});
+
+test.describe("fast dev: reportOnly reports and blocks nothing", () => {
+  let dir = "";
+  let dev: DevServer | null = null;
+
+  test.beforeAll(async () => {
+    dir = writeApp({
+      ...APP,
+      "fast.config.ts": `export default { security: { csp: { reportOnly: true } } };\n`,
+    });
+    dev = await startDev(dir);
+  });
+
+  test.afterAll(async () => {
+    await dev?.stop();
+    if (dir !== "") rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("only the Report-Only header; the inline script runs and is still reported", async ({
+    page,
+  }) => {
+    const server = dev as DevServer;
+    const violations = await watch(page);
+    const response = await page.goto(server.origin);
+    const headers = response?.headers() ?? {};
+    expect(headers["content-security-policy"]).toBeUndefined();
+    expect(headers["content-security-policy-report-only"]).toContain("'strict-dynamic'");
+    await expect
+      .poll(() => page.evaluate(() => (window as { injected?: boolean }).injected))
+      .toBe(true);
+    await expect.poll(() => violations).toContain("script-src-elem blocked inline");
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await page.getByTestId("still-works").click();
+    await expect(page.getByTestId("still-works")).toHaveText("1");
   });
 });
