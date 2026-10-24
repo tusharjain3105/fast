@@ -104,6 +104,25 @@ When every case compares the same value, name it once with `on` and list the val
 
 A `Switch` uses one form. Mixing `on`/`is` with `when` in the same `Switch`, putting `is` and `when` on one `Match`, adding `is` or `when` to a `Match default`, or writing two `default` cases throws in development with the file and line. In a production build the `Switch` takes the first form it sees and the first `default`, skips cases of the other form, and reads a `Match default` with `is` or `when` as a plain default. `is` is typed against `on` when the type is given: `<Match<Status> is="idle">` is an error if `"idle"` is not a `Status`.
 
+### What removing a branch, row or case cleans up
+
+Each `Show` branch (and its `fallback`), each `Switch` case, each `For` row and each `conditional()` branch is a part of the page with its own cleanup. When it goes (the condition flips, the case changes, the row's item leaves the list) Fast disposes what the components inside it made while they rendered:
+
+- every `query()`: re-runs stop and the request in flight is aborted;
+- every `socket()`, `channel()` and `live()`: closed, with any pending reconnect cancelled;
+- every `compute()`, reactive prop, reactive text and `bind:`, and whatever an `onMount` handler made: removed from the signals it read, so it never runs again;
+- whatever nested branches and rows made, innermost first.
+
+`onUnmount` handlers run for the removed elements as before. Signals, stores and queries made outside every component (at module level) are untouched, even when a removed branch read them. Content the server rendered and the browser hydrated is cleaned up the same way, including a server row the browser rebuilds because it showed another item. An `Outlet` page, a layout and a `<Lazy>` follow the same rule, and `Portal` content goes with the part that holds the `Portal`.
+
+```tsx
+<Show when={open}>
+  <Comments postId={id} />   {/* its query() and channel() stop when the Show closes */}
+</Show>
+```
+
+Cleanup and lifecycle follow Fast's own insertion points (`mountApp`, hydration, `Outlet`, `Show`, `Switch`, `For`). A `Show` you append by hand, `container.appendChild(Show(...))`, does not fire `onMount` for its first branch, because nothing that knows about the document inserted it; render it from a component instead. Removing such nodes by hand (`container.remove()`) disposes nothing either: the part goes when Fast removes it.
+
 ## Compared with
 
 | | Fast | Next.js (React) | Astro | TanStack Start |
