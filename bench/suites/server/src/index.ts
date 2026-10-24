@@ -14,10 +14,13 @@ import {
   BATTERIES_PROFILE,
   BATTERIES_ROUTES,
   checkConformance,
+  checkSocketConformance,
   ROUTES,
+  SOCKET_ROUTES,
 } from "./conformance";
-import type { LoadedRoute } from "./conformance";
-import { runK6 } from "./k6";
+import type { LoadedRoute, SocketRoute } from "./conformance";
+import { runK6, runK6Socket } from "./k6";
+import type { LoadResult } from "./k6";
 import { prepareTarget, SERVER_TARGETS, startServer } from "./servers";
 import type { RunningServer, ServerTarget } from "./servers";
 
@@ -57,16 +60,26 @@ export function listenBacklogLimit(): number | null {
   return proc.exitCode === 0 && Number.isInteger(value) && value > 0 ? value : null;
 }
 
-function scenarioFor(
+// One room, fixed: the levels measure many independent clients, this measures one fan-out.
+const BROADCAST_CLIENTS = 100;
+// Time for every client to join the room before the sender starts.
+const BROADCAST_SETTLE_MS = 1000;
+
+const LATENCY_METRICS = {
+  p50: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
+  p99: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
+  // Any error is news: no tolerance.
+  errorRate: { unit: "fraction", better: "lower" },
+} as const;
+
+function measuredScenario(
   target: ServerTarget,
-  route: LoadedRoute,
-  connections: number,
-  duration: string,
+  name: string,
+  rpsUnit: string,
   guard: LoadGuard,
+  load: (server: RunningServer) => Promise<LoadResult>,
 ): MeasuredScenario {
   let server: RunningServer | null = null;
-  // Its own scenario name, so a batteries run is never compared with a bare one.
-  const name = `${target.batteries === true ? "batteries-" : ""}${route.name}/c=${connections}`;
   const label = `${target.id} ${name}`;
   return {
     name,
@@ -75,11 +88,8 @@ function scenarioFor(
     warmup: 1,
     iterations: ITERATIONS,
     metrics: {
-      rps: { unit: "req/s", better: "higher", tolerance: TIMING_TOLERANCE },
-      p50: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
-      p99: { unit: "ms", better: "lower", tolerance: TIMING_TOLERANCE },
-      // Any error is news: no tolerance.
-      errorRate: { unit: "fraction", better: "lower" },
+      rps: { unit: rpsUnit, better: "higher", tolerance: TIMING_TOLERANCE },
+      ...LATENCY_METRICS,
     },
     setup: async () => {
       await guard.begin(label);
@@ -87,15 +97,7 @@ function scenarioFor(
     },
     run: async () => {
       if (server === null) throw new Error(`${name} ${target.id}: no server running`);
-      const result = await runK6({
-        url: `${server.url}${route.path}`,
-        method: route.method,
-        body: route.requestBody,
-        connections,
-        duration,
-        ...(target.batteries === true ? { cookie: SESSION_COOKIE } : {}),
-      });
-      return { ...result };
+      return { ...(await load(server)) };
     },
     teardown: async () => {
       await server?.stop();
@@ -105,13 +107,68 @@ function scenarioFor(
   };
 }
 
+function scenarioFor(
+  target: ServerTarget,
+  route: LoadedRoute,
+  connections: number,
+  duration: string,
+  guard: LoadGuard,
+): MeasuredScenario {
+  // Its own scenario name, so a batteries run is never compared with a bare one.
+  const name = `${target.batteries === true ? "batteries-" : ""}${route.name}/c=${connections}`;
+  return measuredScenario(target, name, "req/s", guard, (server) =>
+    runK6({
+      url: `${server.url}${route.path}`,
+      method: route.method,
+      body: route.requestBody,
+      connections,
+      duration,
+      ...(target.batteries === true ? { cookie: SESSION_COOKIE } : {}),
+    }),
+  );
+}
+
+function socketScenarioFor(
+  target: ServerTarget,
+  route: SocketRoute,
+  connections: number,
+  seconds: number,
+  guard: LoadGuard,
+): MeasuredScenario {
+  const broadcast = route.name === "ws-broadcast";
+  return measuredScenario(target, `${route.name}/c=${connections}`, "msg/s", guard, (server) =>
+    runK6Socket({
+      url: `${server.url.replace(/^http/, "ws")}${route.path}`,
+      scenario: broadcast ? "broadcast" : "echo",
+      connections,
+      seconds,
+      ...(broadcast ? { settleMs: BROADCAST_SETTLE_MS } : {}),
+    }),
+  );
+}
+
+interface ConformingTargets {
+  targets: ServerTarget[];
+  /** Ids of the targets that also passed the WebSocket checks. */
+  sockets: Set<string>;
+}
+
+function logProblems(log: (line: string) => void, heading: string, problems: string[]): void {
+  log(heading);
+  for (const problem of problems) log(`    ${problem}`);
+}
+
 async function conformingTargets(
   targets: ServerTarget[],
+  checkSockets: boolean,
   log: (line: string) => void,
-): Promise<ServerTarget[]> {
+): Promise<ConformingTargets> {
   const passed: ServerTarget[] = [];
+  const sockets = new Set<string>();
   for (const target of targets) {
     let problems: string[];
+    let socketProblems: string[] = [];
+    const wantsSockets = checkSockets && target.sockets === true;
     try {
       prepareTarget(target);
       const server = await startServer(target);
@@ -120,20 +177,30 @@ async function conformingTargets(
           server.url,
           target.batteries === true ? BATTERIES_PROFILE : BARE_PROFILE,
         );
+        if (wantsSockets) socketProblems = await checkSocketConformance(server.url);
       } finally {
         await server.stop();
       }
     } catch (error) {
       problems = [error instanceof Error ? error.message : String(error)];
     }
-    if (problems.length === 0) {
-      passed.push(target);
+    if (problems.length > 0) {
+      logProblems(log, `  ${target.id}: fails conformance, excluded from this run`, problems);
       continue;
     }
-    log(`  ${target.id}: fails conformance, excluded from this run`);
-    for (const problem of problems) log(`    ${problem}`);
+    passed.push(target);
+    if (!wantsSockets) continue;
+    if (socketProblems.length === 0) {
+      sockets.add(target.id);
+      continue;
+    }
+    logProblems(
+      log,
+      `  ${target.id}: fails WebSocket conformance, excluded from the ws scenarios`,
+      socketProblems,
+    );
   }
-  return passed;
+  return { targets: passed, sockets };
 }
 
 export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
@@ -147,7 +214,9 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       guard = (options.loadGuard ?? ((log) => createLoadGuard({ log })))(context.log);
       context.log(`  ${guard.describe()}`);
       const active = guard;
-      const allNames = [...new Set([...ROUTES, ...BATTERIES_ROUTES].map((route) => route.name))];
+      const allNames = [
+        ...new Set([...ROUTES, ...BATTERIES_ROUTES, ...SOCKET_ROUTES].map((route) => route.name)),
+      ];
       const wanted = context.routes ?? [];
       const unknown = wanted.filter((name) => !allNames.includes(name));
       if (unknown.length > 0) {
@@ -167,7 +236,13 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
           (context.runtime === null || target.runtime.name === context.runtime) &&
           (context.batteries !== false || target.batteries !== true),
       );
-      const targets = await conformingTargets(chosen, context.log);
+      const names = wanted.length === 0 ? allNames : allNames.filter((n) => wanted.includes(n));
+      const socketRoutes = SOCKET_ROUTES.filter((route) => names.includes(route.name));
+      const { targets, sockets } = await conformingTargets(
+        chosen,
+        socketRoutes.length > 0,
+        context.log,
+      );
       const k6 = Bun.spawnSync([Bun.which("k6") ?? "k6", "version"])
         .stdout.toString()
         .trim();
@@ -186,8 +261,17 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       const scenarios: Scenario[] = [];
       // Route, then level, then framework: each server runs alone, and the frameworks
       // take turns, so a slow stretch of the machine does not land on one of them.
-      const names = wanted.length === 0 ? allNames : allNames.filter((n) => wanted.includes(n));
       for (const name of names) {
+        const socketRoute = socketRoutes.find((route) => route.name === name);
+        if (socketRoute !== undefined) {
+          const socketLevels = socketRoute.name === "ws-broadcast" ? [BROADCAST_CLIENTS] : levels;
+          for (const connections of socketLevels) {
+            for (const target of targets.filter((candidate) => sockets.has(candidate.id))) {
+              scenarios.push(socketScenarioFor(target, socketRoute, connections, seconds, active));
+            }
+          }
+          continue;
+        }
         for (const connections of levels) {
           for (const target of targets) {
             const routes = target.batteries === true ? BATTERIES_ROUTES : ROUTES;

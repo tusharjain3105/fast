@@ -29,7 +29,9 @@ function Items(): JSX.Element {
   );
 }
 
-new Elysia()
+const ROOM = "bench";
+
+const app = new Elysia()
   .use(html())
   .get("/plaintext", () => PLAINTEXT)
   .get("/json", () => JSON_BODY)
@@ -39,4 +41,19 @@ new Elysia()
   // PRD-106: no static plugin is installed, so the files are Bun.file responses.
   .get(STATIC_TEXT_PATH, () => Bun.file(`${PUBLIC_DIR}${STATIC_TEXT_PATH.slice(1)}`))
   .get(STATIC_IMAGE_PATH, () => Bun.file(`${PUBLIC_DIR}${STATIC_IMAGE_PATH.slice(1)}`))
+  // Elysia parses the JSON frame and sends the value back as JSON, as Fast's ws.send does.
+  .ws("/ws-echo", {
+    message(ws, message) {
+      ws.send(message);
+    },
+  })
+  // ws.publish skips the sender; the server's publish reaches the whole room.
+  .ws("/ws-broadcast", {
+    open(ws) {
+      ws.subscribe(ROOM);
+    },
+    message(_ws, message) {
+      app.server?.publish(ROOM, JSON.stringify(message));
+    },
+  })
   .listen(Number(process.env.PORT ?? 3000));

@@ -1,4 +1,6 @@
 // A plain Bun.serve that passes conformance, for suite tests that should not build the real apps.
+// With --broken-ws its WebSocket routes are wrong: the echo is upper-cased and the broadcast
+// skips the sender.
 import {
   expectedSsrBody,
   JSON_BODY,
@@ -9,10 +11,18 @@ import {
   userBody,
 } from "../../apps/shared/page";
 
-Bun.serve({
+const brokenSockets = process.argv.includes("--broken-ws");
+const ROOM = "bench";
+
+const server = Bun.serve({
   port: Number(process.env.PORT ?? 3000),
-  async fetch(request): Promise<Response> {
+  async fetch(request, bunServer): Promise<Response | undefined> {
     const { pathname } = new URL(request.url);
+    if (pathname === "/ws-echo" || pathname === "/ws-broadcast") {
+      return bunServer.upgrade(request, { data: { path: pathname } })
+        ? undefined
+        : new Response("upgrade failed", { status: 400 });
+    }
     if (pathname === "/plaintext") return new Response(PLAINTEXT);
     if (pathname === "/json") return Response.json(JSON_BODY);
     if (pathname.startsWith("/users/")) return Response.json(userBody(pathname.slice(7)));
@@ -24,5 +34,17 @@ Bun.serve({
       return new Response(Bun.file(`${PUBLIC_DIR}${pathname.slice(1)}`));
     }
     return new Response("not found", { status: 404 });
+  },
+  websocket: {
+    data: {} as { path: string },
+    open(ws): void {
+      if (ws.data.path === "/ws-broadcast") ws.subscribe(ROOM);
+    },
+    message(ws, message): void {
+      const text = typeof message === "string" ? message : message.toString();
+      if (ws.data.path === "/ws-echo") ws.send(brokenSockets ? text.toUpperCase() : text);
+      else if (brokenSockets) ws.publish(ROOM, text);
+      else server.publish(ROOM, text);
+    },
   },
 });
