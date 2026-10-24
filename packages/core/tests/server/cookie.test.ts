@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import {
+  _setCookieHeaders,
   createCookieAPI,
   createCookieAPIFromHeader,
   createElysiaCookieAPI,
@@ -145,5 +146,61 @@ describe("createElysiaCookieAPI: Elysia jar wrapper", () => {
     const jar = {};
     const api = createElysiaCookieAPI(jar);
     expect(() => api.delete("missing")).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-78 task 3: HttpOnly, SameSite=Lax, and Secure in production by default
+// ---------------------------------------------------------------------------
+describe("cookies.set(): the default attributes", () => {
+  const environment = Bun.env.NODE_ENV;
+  afterEach(() => {
+    Bun.env.NODE_ENV = environment;
+  });
+
+  it("development: HttpOnly and SameSite=Lax, no Secure", () => {
+    Bun.env.NODE_ENV = "development";
+    const api = createCookieAPI();
+    api.set("x", "y");
+    expect(_setCookieHeaders(api)).toEqual(["x=y; HttpOnly; SameSite=Lax"]);
+  });
+
+  it("production: HttpOnly, Secure and SameSite=Lax", () => {
+    Bun.env.NODE_ENV = "production";
+    const api = createCookieAPI();
+    api.set("x", "y");
+    expect(_setCookieHeaders(api)).toEqual(["x=y; HttpOnly; Secure; SameSite=Lax"]);
+  });
+
+  it("explicit options win over each default", () => {
+    Bun.env.NODE_ENV = "production";
+    const api = createCookieAPI();
+    api.set("theme", "dark", { httpOnly: false, secure: false, sameSite: "strict" });
+    api.set("embed", "1", { sameSite: "none", maxAge: 60, path: "/", domain: "example.com" });
+    expect(_setCookieHeaders(api)).toEqual([
+      "theme=dark; SameSite=Strict",
+      "embed=1; Max-Age=60; Domain=example.com; Path=/; HttpOnly; Secure; SameSite=None",
+    ]);
+  });
+
+  it("only writes are sent, a value is encoded, and delete expires the cookie", () => {
+    Bun.env.NODE_ENV = "development";
+    const api = createCookieAPIFromHeader("kept=1; gone=2");
+    api.set("note", "a b;c");
+    api.delete("gone");
+    expect(_setCookieHeaders(api)).toEqual([
+      "note=a%20b%3Bc; HttpOnly; SameSite=Lax",
+      "gone=; Max-Age=0",
+    ]);
+  });
+
+  it("the Elysia jar gets the same defaults, and explicit options win", () => {
+    Bun.env.NODE_ENV = "production";
+    const jar = { a: { value: "" }, b: { value: "" } } as Record<string, Record<string, unknown>>;
+    const api = createElysiaCookieAPI(jar);
+    api.set("a", "1");
+    api.set("b", "2", { httpOnly: false });
+    expect(jar.a).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax" });
+    expect(jar.b).toMatchObject({ httpOnly: false, secure: true, sameSite: "lax" });
   });
 });

@@ -18,8 +18,42 @@ interface CookieEntry {
   options: CookieSetOptions;
 }
 
-// sameSite defaults to "lax" — safest cross-site default per web platform norms.
-const DEFAULT_OPTIONS: CookieSetOptions = { sameSite: "lax" };
+/**
+ * PRD-78: HttpOnly so a script injected into the page cannot read it, SameSite=Lax so a
+ * cross-site form does not carry it, and Secure in production. A cookie the browser's
+ * JavaScript must read says `httpOnly: false`.
+ */
+function defaultOptions(): CookieSetOptions {
+  return { httpOnly: true, secure: Object.is(Bun.env.NODE_ENV, "production"), sameSite: "lax" };
+}
+
+const SAME_SITE: Record<NonNullable<CookieSetOptions["sameSite"]>, string> = {
+  strict: "Strict",
+  lax: "Lax",
+  none: "None",
+};
+
+function serializeCookie(name: string, entry: CookieEntry): string {
+  const { options } = entry;
+  const parts = [`${name}=${encodeURIComponent(entry.value)}`];
+  if (options.maxAge !== undefined) parts.push(`Max-Age=${options.maxAge}`);
+  if (options.domain !== undefined) parts.push(`Domain=${options.domain}`);
+  if (options.path !== undefined) parts.push(`Path=${options.path}`);
+  if (options.httpOnly === true) parts.push("HttpOnly");
+  if (options.secure === true) parts.push("Secure");
+  if (options.sameSite !== undefined) parts.push(`SameSite=${SAME_SITE[options.sameSite]}`);
+  return parts.join("; ");
+}
+
+// The writes each in-memory CookieAPI has staged, by cookie name.
+const stagedWrites = new WeakMap<CookieAPI, Map<string, CookieEntry>>();
+
+/** The Set-Cookie values for what `set` and `delete` staged on `api`, in write order. */
+export function _setCookieHeaders(api: CookieAPI): string[] {
+  const writes = stagedWrites.get(api);
+  if (writes === undefined) return [];
+  return [...writes].map(([name, entry]) => serializeCookie(name, entry));
+}
 
 // Parse a Cookie request header string into key-value pairs.
 // Only splits on the first "=" per pair so base64/JWT values are preserved.
@@ -45,20 +79,30 @@ export function createCookieAPI(initial?: Record<string, string>): CookieAPI {
     store.set(key, { value, options: {} });
   }
 
-  return {
+  const writes = new Map<string, CookieEntry>();
+  function write(name: string, entry: CookieEntry): void {
+    store.set(name, entry);
+    // Re-inserted so the staged order is the order of the latest writes.
+    writes.delete(name);
+    writes.set(name, entry);
+  }
+
+  const api: CookieAPI = {
     get(name: string): string | undefined {
       return store.get(name)?.value;
     },
 
     set(name: string, value: string, options?: CookieSetOptions): void {
-      store.set(name, { value, options: { ...DEFAULT_OPTIONS, ...options } });
+      write(name, { value, options: { ...defaultOptions(), ...options } });
     },
 
     delete(name: string): void {
       // Max-Age=0 signals the browser to expire the cookie immediately.
-      store.set(name, { value: "", options: { maxAge: 0 } });
+      write(name, { value: "", options: { maxAge: 0 } });
     },
   };
+  stagedWrites.set(api, writes);
+  return api;
 }
 
 // Construct a CookieAPI by parsing a raw Cookie header string.
@@ -79,7 +123,7 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
       const entry = cookieJar[name];
       if (!entry) return;
       entry.value = value;
-      const merged = { ...DEFAULT_OPTIONS, ...options };
+      const merged = { ...defaultOptions(), ...options };
       if (merged.maxAge !== undefined) entry.maxAge = merged.maxAge;
       if (merged.httpOnly !== undefined) entry.httpOnly = merged.httpOnly;
       if (merged.secure !== undefined) entry.secure = merged.secure;

@@ -152,6 +152,10 @@ const theme = cookies.get("theme") ?? "light";
 cookies.set("theme", "dark", { maxAge: 31_536_000, sameSite: "lax", path: "/" });
 ```
 
+`set` defaults to `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV` is `production`
+(as under `fast start`); an option you pass wins. A cookie the browser's JavaScript has to
+read says `httpOnly: false`.
+
 For sessions, use [`@fast/session`](../data/session.mdx) rather than setting cookies by hand. It signs the payload, forces `httpOnly`, and turns `secure` on in production.
 
 ## Compared with
