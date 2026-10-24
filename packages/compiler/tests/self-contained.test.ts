@@ -5,7 +5,7 @@ import { selfContainedProblem } from "../src/self-contained";
 // PRD-144: a preference's `apply` is copied into the head script, so it must not reach
 // anything outside itself but its parameters and browser globals.
 
-const GLOBALS = new Set(["Math", "document", "String", "undefined", "console"]);
+const GLOBALS = new Set(["Math", "document", "String", "undefined", "console", "window", "Object"]);
 
 function problem(source: string): string | null {
   return selfContainedProblem(source, GLOBALS);
@@ -41,6 +41,42 @@ describe("selfContainedProblem(): accepted", () => {
 
   it("member names and object keys are not variables", () => {
     expect(problem(`(value, html) => ({ outer: html.outer, value }).outer`)).toBeNull();
+  });
+});
+
+describe("selfContainedProblem(): accepted, scopes", () => {
+  it("a let declared in a switch case", () => {
+    expect(
+      problem(
+        `(value) => { switch (value) { case "a": let x = 1; return x; default: { const y = 2; return y; } } }`,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("selfContainedProblem(): refused, holes", () => {
+  it("this", () => {
+    expect(problem(`function (value) { return this.size; }`)).toContain("this");
+    expect(problem(`(value) => this`)).toContain("this");
+  });
+
+  it("an outer name in a catch clause's destructuring default", () => {
+    expect(problem(`(value) => { try { value(); } catch ({ m = zz }) { return m; } }`)).toContain(
+      '"zz"',
+    );
+  });
+
+  it("code from strings: eval, Function and constructor, through any object", () => {
+    expect(problem(`(value) => window.eval(value)`)).toContain("eval");
+    expect(problem(`(value) => new window.Function(value)`)).toContain("Function");
+    expect(problem(`(value) => Object.constructor("return 1")()`)).toContain("constructor");
+    expect(problem(`(value, html) => html["constructor"]`)).toContain("constructor");
+    expect(problem(`(value, html) => html.style.constructor`)).toContain("constructor");
+    expect(problem(`(value) => ({ eval: 1 }).eval`)).toContain("eval");
+  });
+
+  it("a key on window or document computed at run time", () => {
+    expect(problem(`(value) => window[value]`)).toContain("computed");
   });
 });
 

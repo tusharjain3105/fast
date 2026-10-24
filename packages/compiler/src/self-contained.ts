@@ -16,6 +16,13 @@ type Scope = { names: Set<string>; parent: Scope | null };
 
 const NON_CHILD_KEYS = new Set(["type", "start", "end", "range", "loc"]);
 
+// Names that turn a string into code, however they are reached: eval, Function, and any
+// function's constructor (Object.constructor("...") is Function).
+const CODE_FROM_STRINGS = new Set(["eval", "Function", "constructor"]);
+
+// Objects a computed key could reach eval or Function through.
+const GLOBAL_OBJECTS = new Set(["window", "globalThis", "self", "document"]);
+
 function isNode(value: unknown): value is AstNode {
   return value !== null && typeof value === "object" && typeof (value as AstNode).type === "string";
 }
@@ -136,7 +143,12 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
     problem ??= message;
   };
 
+  const codeFromStrings = (name: string): void => {
+    refuse(`it uses "${name}", which builds code from a string`);
+  };
+
   const reference = (name: string, scope: Scope): void => {
+    if (CODE_FROM_STRINGS.has(name)) codeFromStrings(name);
     if (declared(scope, name) || globals.has(name)) return;
     refuse(
       `it uses "${name}", which is not defined inside it: it is copied into the page's head script on its own`,
@@ -226,6 +238,9 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
       case "Identifier":
         reference(node.name as string, scope);
         return;
+      case "ThisExpression":
+        refuse("it uses this, which is not a value the head script passes");
+        return;
       case "ImportExpression":
         refuse("it uses import(): the head script cannot load modules");
         return;
@@ -266,7 +281,23 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
       case "CatchClause": {
         const names = new Set<string>();
         boundNames(child(node, "param"), names);
-        visit(child(node, "body"), { names, parent: scope });
+        const inner: Scope = { names, parent: scope };
+        patternReads(child(node, "param"), inner);
+        visit(child(node, "body"), inner);
+        return;
+      }
+      case "SwitchStatement": {
+        visit(child(node, "discriminant"), scope);
+        // The cases share one block: a let in one case is in scope in the others.
+        const cases = list(node, "cases");
+        const inner: Scope = {
+          names: blockNames(cases.flatMap((entry) => list(entry, "consequent"))),
+          parent: scope,
+        };
+        for (const entry of cases) {
+          visit(child(entry, "test"), inner);
+          for (const statement of list(entry, "consequent")) visit(statement, inner);
+        }
         return;
       }
       case "VariableDeclarator":
@@ -280,10 +311,31 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
       case "UpdateExpression":
         assignTarget(child(node, "argument"), scope);
         return;
-      case "MemberExpression":
-        visit(child(node, "object"), scope);
-        if (node.computed === true) visit(child(node, "property"), scope);
+      case "MemberExpression": {
+        const object = child(node, "object");
+        const property = child(node, "property");
+        visit(object, scope);
+        if (node.computed !== true) {
+          const name = property?.name;
+          if (typeof name === "string" && CODE_FROM_STRINGS.has(name)) codeFromStrings(name);
+          return;
+        }
+        const key = property?.value;
+        if (Object.is(property?.type, "Literal") && typeof key === "string") {
+          if (CODE_FROM_STRINGS.has(key)) codeFromStrings(key);
+          return;
+        }
+        const base = object?.name;
+        if (
+          Object.is(object?.type, "Identifier") &&
+          typeof base === "string" &&
+          GLOBAL_OBJECTS.has(base)
+        ) {
+          refuse(`it reads ${base}[...] with a computed key, which could reach eval or Function`);
+        }
+        visit(property, scope);
         return;
+      }
       case "Property":
       case "MethodDefinition":
       case "PropertyDefinition":
