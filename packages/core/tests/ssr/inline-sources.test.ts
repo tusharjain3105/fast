@@ -388,6 +388,8 @@ describe("_trustAppScripts(): a JSX <script src>, decided as it renders", () => 
     await expectUnmarked({ SRC: "https://evil.com/x.js", src: "/ok.js" });
     await expectUnmarked({ src: "/ok.js", SRC: "https://evil.com/x.js" });
     await expectUnmarked({ Src: "/ok.js" });
+    await expectUnmarked({ sRc: "/ok.js" });
+    await expectUnmarked({ src: "/ok.js", sRc: "https://evil.com/x.js" });
   });
 
   it("an attribute name that would inject another attribute is dropped, never trusted", async () => {

@@ -268,19 +268,28 @@ let _ssrFlag = false;
 // data-fast-ev marker: an event handler, or a reactive value hydration must
 // re-subscribe.
 // What the HTML tokenizer reads as one attribute name. Anything else written into
-// the markup as given could close the tag or add attributes of its own.
+// the markup as given could close the tag or add attributes of its own, and the
+// browser's setAttribute throws on it. The server and the client both leave it out.
 const ATTRIBUTE_NAME = /^[^\s"'>/=\u0000-\u001f\u007f-\u009f]+$/;
+// Each distinct name is tested once. Bounded: past the limit a name is just tested.
+const nameVerdicts = new Map<string, boolean>();
+const NAME_CACHE_LIMIT = 1000;
 const warnedNames = new Set<string>();
+const WARNED_LIMIT = 100;
 
 function refusedName(key: string): boolean {
-  if (ATTRIBUTE_NAME.test(key)) return false;
-  if (_isDev() && !warnedNames.has(key)) {
+  let refused = nameVerdicts.get(key);
+  if (refused === undefined) {
+    refused = !ATTRIBUTE_NAME.test(key);
+    if (nameVerdicts.size < NAME_CACHE_LIMIT) nameVerdicts.set(key, refused);
+  }
+  if (refused && warnedNames.size < WARNED_LIMIT && !warnedNames.has(key) && _isDev()) {
     warnedNames.add(key);
     console.warn(
-      `[fast] ${JSON.stringify(key)} is not a valid attribute name, so the server left it out.`,
+      `[fast] ${JSON.stringify(key)} is not a valid attribute name, so Fast left it out.`,
     );
   }
-  return true;
+  return refused;
 }
 
 function ssrAttribute(key: string, value: unknown): string {
@@ -718,6 +727,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
+        if (refusedName(key)) continue;
         if (key === "activeClass" && tag === "a") {
           binders.push((el) => _setActiveClass(el, value));
           continue;
@@ -798,6 +808,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children") continue;
+      // As the server does: a name setAttribute would throw on is left out.
+      if (refusedName(key)) continue;
       if (key === "key") {
         // Framework-level keyed-list identity (<For>) — never a DOM attribute.
         // Must be handled before the reactive-prop branch: the compiler wraps
