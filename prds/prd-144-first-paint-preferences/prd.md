@@ -19,7 +19,7 @@ A static page is one HTML file for everyone, so it cannot know a visitor's theme
 | Default | `"system"` where a media query fits; otherwise the declared value | `light` |
 | Storage | One cookie per preference (`fast-pref-<name>`), not `HttpOnly` (the script reads it), `SameSite=Lax`, `Path=/`, one year; exempt from PRD-78's `HttpOnly` default by design; never for secrets | `localStorage` (the server cannot read it) |
 | Validation | The script and the server apply only values that pass the declared list, range or pattern; anything else is ignored. Only `setAttribute`, `classList` and `style.setProperty` are used: no `innerHTML`, no `eval` | |
-| Runtime | `preference(name)` is a typed writable state (`"light" \| "dark" \| "system"`, `number`, ...); a write updates `<html>`, the cookie and other open tabs; during hydration it reads what the head script applied | |
+| Runtime | `preference(name)` is a typed writable state (`"light" \| "dark" \| "system"`, `number`, ...); a write updates `<html>`, the cookie and other open tabs; during hydration it reads what the head script applied; a read-only `.applied` gives the resolved value (`"system"` resolved through its media query), so a toggle works on the first click (user, 2026-10-25: a) | |
 | Visible text depending on a preference | Hydration keeps the server text and updates it after; the docs recommend CSS attribute selectors, which never flash | |
 | Cost when unused | An app without `preferences` emits nothing | |
 | Off switch | Opt-in: no `preferences`, no script | |
@@ -38,7 +38,7 @@ preferences: {
 
 // a component
 const theme = preference("theme");
-<button onClick={() => (theme.value = theme.value === "dark" ? "light" : "dark")}>Theme</button>
+<button onClick={() => (theme.value = theme.applied === "dark" ? "light" : "dark")}>Theme</button>
 ```
 
 ## Functional requirements
@@ -49,7 +49,7 @@ const theme = preference("theme");
 
 **FR3 Runtime.** `preference(name)` is typed from the config; a write updates `<html>`, the cookie and another open tab; hydration does not undo what the head script applied.
 
-**FR4 Cost.** The script is under 1 KB for a typical config and runs in under 1 ms; no new request; static HTML stays cacheable (no `Vary: Cookie`); nothing is emitted without `preferences`.
+**FR4 Cost.** The script is under 1 KB for a theme-only config, plus about 250 bytes per further preference (user, 2026-10-25: b) and runs in under 1 ms; no new request; static HTML stays cacheable (no `Vary: Cookie`); nothing is emitted without `preferences`.
 
 ## Testing
 
@@ -66,3 +66,9 @@ const theme = preference("theme");
 
 - Content that differs by preference beyond attributes, classes and CSS variables (PRD-140 persisted state).
 - Locale and language (routing).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-25 | Toggle from `"system"` needs two clicks; the PRD example (1,272 bytes) is over 1 KB | `.applied` read-only (a); budget 1 KB theme-only plus about 250 bytes per preference (b) (user: "go as suggested") | Decisions "Runtime", FR4, The shape |
