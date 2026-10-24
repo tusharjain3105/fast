@@ -313,6 +313,7 @@ function ssrAttribute(key: string, value: unknown): string {
   }
   _ssrFlag = reactive;
   if ((val === null || val === undefined) && omitsNullish(key)) return "";
+  if (isAbsentHandler(key, val)) return "";
 
   if (key === "className") return ` class="${escapeAttr(String(val))}"`;
   if (key === "style") {
@@ -334,6 +335,12 @@ function ssrAttribute(key: string, value: unknown): string {
 // data-* and aria-* with no value are left out, as a reactive one is removed on the client.
 function omitsNullish(key: string): boolean {
   return key.startsWith("data-") || key.startsWith("aria-");
+}
+
+// A forwarded optional handler (onClick={props.onClick}) with none given. Written out it
+// would be an inline handler, onclick="undefined", which the CSP refuses on every event.
+function isAbsentHandler(key: string, value: unknown): boolean {
+  return key.startsWith("on") && key.length > 2 && (value == null || value === false);
 }
 
 function ssrReactiveChild(child: ReactiveChild): string {
@@ -953,6 +960,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         // These must be set as DOM properties (not attributes) for correct behaviour.
         (el as HTMLElement & Record<string, unknown>)[key] = value;
       } else if ((value === null || value === undefined) && omitsNullish(key)) {
+        continue;
+      } else if (isAbsentHandler(key, value)) {
         continue;
       } else {
         el.setAttribute(key, String(value));
