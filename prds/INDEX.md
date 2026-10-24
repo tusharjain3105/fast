@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**96 of 123 PRDs complete**, 390 of 474 tasks ticked.
+**97 of 123 PRDs complete**, 392 of 474 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (27)
+## Open (26)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -50,9 +50,8 @@ its own commits and solution note saying the old number.
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | Not started |
-| 142 | [landing-v2](./prd-142-landing-v2/) | A second landing page, built on the latest Fast, that makes a developer want to try it | Not started |
 
-## Complete (96)
+## Complete (97)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -152,6 +151,7 @@ its own commits and solution note saying the old number.
 | 136 | [switch-on-is](./prd-136-switch-on-is/) | `<Switch on>` and `<Match is>` compare one value against many cases | 3 | yes |
 | 137 | [batch-settles-first](./prd-137-batch-settles-first/) | `batch()` settles every signal before anyone is notified | 1 | yes |
 | 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | 3 | yes |
+| 142 | [landing-v2](./prd-142-landing-v2/) | A second landing page, built on the latest Fast, that makes a developer want to try it | 2 | yes |
 
 ## Planned, with no folder yet
 
