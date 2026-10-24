@@ -31,7 +31,7 @@ PRD-70 defers the body cap and hidden errors to this PRD (PRD-70 Review log, 202
 | Production errors | The client gets a generic 500 body; the server log gets the full error. Development is unchanged and reaches the overlay (roadmap) | Send the message |
 | Cookie defaults | `HttpOnly` on and `Secure` in production, `SameSite=Lax`; a cookie that must be readable from JavaScript says `httpOnly: false` (roadmap) | Today's lax-only default |
 | CSRF | Form-encoded and `text/plain` POSTs need a token issued with the form, bound to the session, checked on submit (roadmap) | Origin check only |
-| Off switch | In `security`: `bodyLimit` (bytes or `false`), `hideErrors: false`, `csrf: false`; per-cookie options override the defaults | None |
+| Off switch | In `security`: `bodyLimit` (bytes or `false`), `hideErrors: false`, `csrf: false`; per-cookie options override the defaults. Typed on `FastConfig` and listed in `CONFIG_KEYS` like PRD-77's `security` keys (PM, 2026-10-25) | None |
 
 ## Functional requirements
 
@@ -52,7 +52,7 @@ another. JSON requests keep today's defence.
 ## Testing
 
 - CLI: 413 before buffering, `false` off; production versus development error bodies; cookie attributes in each mode; cross-origin form POST refused, same-origin with token accepted, a cross-session token refused.
-- e2e: a progressive form works with JavaScript off.
+- e2e: a hand-written `<form>` posting to a route handler works with JavaScript off and is refused without its token (PRD-49's `<Form>` reuses the token later).
 
 ## Migration
 
@@ -63,3 +63,10 @@ another. JSON requests keep today's defence.
 ## Out of scope
 
 - Headers and CSP (PRD-77); rate limiting (PRD-72); the preflight (PRD-60).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-25 | The e2e assumed PRD-49's forms exist | A hand-written form posting to a route handler | Testing |
+| 2026-10-25 | New `security` keys | Typed and in `CONFIG_KEYS`, as PRD-77 | Decisions "Off switch" |
