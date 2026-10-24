@@ -840,6 +840,9 @@ export default function Page() {
     const documentConfig = readDocumentConfig(fastConfig);
     const htmlOpen = htmlOpenTag(documentConfig);
     const viewportMeta = viewportTag(documentConfig);
+    // PRD-144: preference(name) on the server reads the declared preferences.
+    const { _setPreferenceSpecs } = await import("../../core/src/preferences/preference");
+    _setPreferenceSpecs(documentConfig.preferences);
     let routesDirInfo: import("./routes-dir").RoutesDir;
     const { readIconConfig } = await import("./icon-config");
     let iconSets: string[] | undefined;
@@ -4713,6 +4716,9 @@ export const layouts = {
       if (staticRoutes.length > 0) {
         const { appScriptSources, readSecurityConfig } = await import("./security-config");
         const documentConfig = readDocumentConfig(fastConfig);
+        // A pre-rendered page that reads preference(name) renders its default (PRD-144).
+        const { _setPreferenceSpecs } = await import("../../core/src/preferences/preference");
+        _setPreferenceSpecs(documentConfig.preferences);
         const staticResults = await prerenderStaticRoutes(staticRoutes, {
           outputDir: pathResolve(outDir, "static"),
           manifest: assetManifest,

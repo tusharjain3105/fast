@@ -31,7 +31,9 @@ export default defineConfig({
 const PAGES: Record<string, string> = {
   "routes/_layout.tsx": `import "./app.css";\nexport default function Layout({ children }) { return <div>{children}</div>; }\n`,
   "routes/app.css": `[data-theme="dark"] body { background: #000; }\n`,
-  "routes/live.tsx": `export default function Live() { return <p id="t">live</p>; }\n`,
+  "routes/live.tsx":
+    `import { preference } from "@fast/core";\n` +
+    `export default function Live() { const theme = preference("theme"); return <p id="t">{String(theme.value)}</p>; }\n`,
   "routes/still.tsx":
     `export const renderMode = "static";\n` +
     `export default function Still() { return <main><p>still</p></main>; }\n`,
@@ -426,12 +428,14 @@ describe("fast dev and fast start: the preferences head script", () => {
     expect(htmlTag(chosen.html)).toBe(
       '<html lang="en" data-theme="dark" data-density="compact" style="color-scheme:dark;--font-scale:1.25">',
     );
+    expect(chosen.html).toMatch(/<p id="t"[^>]*>(?:<!--[^>]*-->)?dark</);
     const tampered = await get(
       origin,
       "/live",
       'fast-pref-theme="><script>; fast-pref-fontScale=9; fast-pref-density=%E0%A4%A',
     );
     expect(htmlTag(tampered.html)).toBe(htmlTag(ssr.html));
+    expect(tampered.html).toMatch(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</);
   }
 
   it("fast dev", async () => {

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 import type { RouteFileInfo } from "../../core/src/router/scanner";
@@ -20,8 +20,15 @@ function importSpecifier(fromFile: string, target: string): string {
   return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
-/** The declaration file that types Ctx<P>, LoaderArgs<P> and socket(P), and pulls in the check. */
-export function renderRouteMap(files: RouteFileInfo[], outFile: string): string {
+/**
+ * The declaration file that types Ctx<P>, LoaderArgs<P> and socket(P), and pulls in the check.
+ * With a fast.config.ts, it also registers the config's type, which types preference(name).
+ */
+export function renderRouteMap(
+  files: RouteFileInfo[],
+  outFile: string,
+  options: { config?: string } = {},
+): string {
   const sockets = new Map<string, string | undefined>();
   for (const file of files) {
     const own = file.exports.names.includes("socket")
@@ -43,6 +50,13 @@ export function renderRouteMap(files: RouteFileInfo[], outFile: string): string 
     "  interface RouteMap {",
     ...lines,
     "  }",
+    ...(options.config === undefined
+      ? []
+      : [
+          "  interface FastRegister {",
+          `    config: typeof import(${JSON.stringify(importSpecifier(outFile, options.config))}) extends { default: infer C } ? C : never;`,
+          "  }",
+        ]),
     "}",
     "",
   ].join("\n");
@@ -88,6 +102,8 @@ export function writeRouteMap(projectRoot: string, files: RouteFileInfo[]): bool
   const checkFile = routeCheckPath(projectRoot);
   const checkChanged = writeIfChanged(checkFile, renderRouteCheck(files, checkFile));
   const mapFile = routeMapPath(projectRoot);
-  const mapChanged = writeIfChanged(mapFile, renderRouteMap(files, mapFile));
+  const configFile = join(projectRoot, "fast.config.ts");
+  const config = existsSync(configFile) ? configFile : undefined;
+  const mapChanged = writeIfChanged(mapFile, renderRouteMap(files, mapFile, { config }));
   return checkChanged || mapChanged;
 }
