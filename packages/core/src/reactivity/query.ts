@@ -117,8 +117,10 @@ export function query<T>(
   const sources = new Set<Set<Effect>>();
   let linkedEffect: Effect | null = null;
   let disposed = false;
-  // The status before the run in flight, restored if that run is dropped.
+  // The status and error before the run in flight, restored together if that
+  // run is dropped, so status "error" always comes with its error.
   let settledStatus: QueryStatus = "loading";
+  let settledError: Error | null = null;
 
   function dispose(): void {
     if (disposed) return;
@@ -133,6 +135,7 @@ export function query<T>(
     if (_loading.peek()) {
       _loading.value = false;
       _status.value = settledStatus;
+      _error.value = settledError;
     }
   }
 
@@ -151,7 +154,10 @@ export function query<T>(
 
     // Stale-while-revalidate: retain old data while re-fetching.
     const previous = _status.peek();
-    if (previous !== "loading") settledStatus = previous;
+    if (previous !== "loading") {
+      settledStatus = previous;
+      settledError = _error.peek();
+    }
     _loading.value = true;
     _status.value = "loading";
     _error.value = null;

@@ -28,8 +28,10 @@ import {
 
 import { _unmountApp, mountApp } from "../../src/client";
 import { _resetActiveLinkUpdater } from "../../src/dom/active-link";
+import { fireMountLifecycles } from "../../src/dom/events";
 import type { FastComponent } from "../../src/dom/h";
 import { channel } from "../../src/reactivity/channel";
+import { createCleanupScope, disposeScope, runInCleanupScope } from "../../src/reactivity/cleanup";
 import { _countSubscribers, _subscriberCount } from "../../src/reactivity/context";
 import { _setSSR } from "../../src/reactivity/env";
 import { live } from "../../src/reactivity/live";
@@ -896,6 +898,36 @@ describe("cleanup scopes: a query disposed mid-flight", () => {
     container.remove();
   });
 
+  it("after a failure, a refetch disposed mid-flight restores the error with the status", async () => {
+    const open = state(true);
+    let fail = true;
+    let q!: ReturnType<typeof query<number>>;
+    const container = attach(
+      Show({
+        when: open,
+        children: () => {
+          q = query(() => {
+            void source.value;
+            if (fail) return Promise.reject(new Error("first failed"));
+            return new Promise<number>(() => {});
+          });
+          return h("p", null, "q");
+        },
+      }),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(q.status.value).toBe("error");
+    fail = false;
+    source.value = 1;
+    expect(q.error.value).toBeNull();
+    open.value = false;
+    expect(q.loading.value).toBe(false);
+    expect(q.status.value).toBe("error");
+    expect(q.error.value?.message).toBe("first failed");
+    container.remove();
+  });
+
   it("stops loading and keeps its last settled status", async () => {
     const open = state(true);
     const { container, q, resolveLast } = branchWithQuery(open);
@@ -950,5 +982,47 @@ describe("cleanup scopes: ErrorBoundary", () => {
     expectRunning(1);
     expect(_subscriberCount(boom)).toBe(1);
     container.remove();
+  });
+});
+
+describe("cleanup scopes: edges", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  it("onMount on an element made outside every scope joins no scope, not even the firing one", () => {
+    const el = h("div", {
+      onMount: () => {
+        query((signal) => {
+          requests.push(signal);
+          return new Promise<never>(() => {});
+        });
+      },
+    }) as Element;
+    const container = attach(el);
+    const firing = createCleanupScope(null);
+    runInCleanupScope(firing, () => fireMountLifecycles(el));
+    disposeScope(firing);
+    expect(liveRequests()).toBe(1);
+    container.remove();
+  });
+
+  it("a callback unsubscribed and re-subscribed in one flush waits for the next write", () => {
+    const s = state(0);
+    const calls: string[] = [];
+    function second(v: number): void {
+      calls.push(`second:${v}`);
+    }
+    let unsubscribeSecond = (): void => {};
+    s.subscribe((v) => {
+      calls.push(`first:${v}`);
+      if (v !== 1) return;
+      unsubscribeSecond();
+      unsubscribeSecond = s.subscribe(second);
+    });
+    unsubscribeSecond = s.subscribe(second);
+    s.value = 1;
+    expect(calls).toEqual(["first:1"]);
+    s.value = 2;
+    expect(calls).toEqual(["first:1", "first:2", "second:2"]);
   });
 });
