@@ -16,6 +16,7 @@ const SPECS = readPreferenceSpecs({
   big: { type: "number", min: -1e20, max: 1e20, default: 0, target: { cssVar: "--big" } },
   scale: { type: "number", min: 0.8, max: 1.6, step: 0.05, default: 1, target: { cssVar: "--s" } },
   accent: { type: "string", pattern: /#[0-9a-f]{6}/i, default: "#336699" },
+  font: { type: "string", pattern: /.*/, default: "serif", target: { cssVar: "--font" } },
 });
 
 type Api = { s(name: string, value: unknown): boolean };
@@ -65,6 +66,13 @@ const TABLE: [name: string, stored: string][] = [
   ["accent", "abcdef"],
   ["accent", "#abcdefa"],
   ["accent", `#${"a".repeat(300)}`],
+  ["font", "Georgia, serif"],
+  ["font", "a;color:red"],
+  ["font", "a/*x"],
+  ["font", "x*/b"],
+  ["font", "a{"],
+  ["font", "a}"],
+  ["font", "a\\9"],
 ];
 
 // ---------------------------------------------------------------------------
@@ -80,5 +88,30 @@ describe("validPreference() and the head script: the same rules", () => {
       return [name, stored, validPreference(spec, stored) !== undefined, script.s(name, stored)];
     });
     expect(rows.filter(([, , server, browser]) => server !== browser)).toEqual([]);
+  });
+});
+
+describe("the head script: names that are not preferences", () => {
+  it("__proto__, constructor and hasOwnProperty are refused without throwing", () => {
+    const script = sandboxedScript();
+    for (const name of ["__proto__", "constructor", "hasOwnProperty", "toString", "nope"]) {
+      expect([name, script.s(name, "dark")]).toEqual([name, false]);
+    }
+  });
+});
+
+describe("a CSS variable's value: nothing that ends the declaration or opens a comment", () => {
+  it("both refuse /*, */, ;, {, } and a backslash", () => {
+    const script = sandboxedScript();
+    const font = SPECS.find((spec) => spec.name === "font");
+    if (font === undefined) throw new Error("font");
+    for (const stored of ["a;color:red", "a/*x", "x*/b", "a{", "a}", "a\\9"]) {
+      expect([stored, validPreference(font, stored), script.s("font", stored)]).toEqual([
+        stored,
+        undefined,
+        false,
+      ]);
+    }
+    expect(validPreference(font, "Georgia, serif")).toBe("Georgia, serif");
   });
 });

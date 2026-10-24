@@ -6,6 +6,8 @@ import { selfContainedProblem } from "../../compiler/src/self-contained";
 import {
   applySource,
   colorSchemeOf,
+  CSS_VAR_UNSAFE,
+  defaultAttributeFor,
   type PreferenceSpec,
   readPreferenceSpecs,
   validPreference,
@@ -198,6 +200,13 @@ function checkTarget(path: string, entry: Record<string, unknown>): void {
     return;
   }
   if ("cssVar" in target) {
+    for (const value of (entry.values as unknown[] | undefined) ?? []) {
+      if (typeof value === "string" && CSS_VAR_UNSAFE.test(value)) {
+        refuse(
+          `${path}.values has ${shown(value)}: a CSS variable value cannot hold /*, */, ;, {, } or a backslash.`,
+        );
+      }
+    }
     if (typeof target.cssVar !== "string" || !CSS_VAR.test(target.cssVar)) {
       refuse(
         `${path}.target.cssVar must be a custom property such as "--size", not ${shown(target.cssVar)}.`,
@@ -273,12 +282,65 @@ function checkValues(path: string, name: string, entry: Record<string, unknown>)
   refuse(`${path}.default must be ${allowed}, not ${shown(value)}.`);
 }
 
+// A regex quantifier: + or *, or {n,...} (a lone "{" is a literal).
+function quantifierAt(source: string, at: number): boolean {
+  const char = source[at];
+  return (
+    Object.is(char, "+") ||
+    Object.is(char, "*") ||
+    (Object.is(char, "{") && /^\{\d/.test(source.slice(at)))
+  );
+}
+
+/**
+ * Whether a pattern repeats a group that itself repeats, such as (a+)+: the shape that
+ * backtracks for a very long time on a crafted input.
+ */
+export function hasNestedQuantifier(source: string): boolean {
+  const groups: boolean[] = [];
+  for (let at = 0; at < source.length; at++) {
+    const char = source[at];
+    if (Object.is(char, "\\")) {
+      at++;
+      continue;
+    }
+    if (Object.is(char, "[")) {
+      for (at++; at < source.length && !Object.is(source[at], "]"); at++) {
+        if (Object.is(source[at], "\\")) at++;
+      }
+      continue;
+    }
+    if (Object.is(char, "(")) {
+      groups.push(false);
+      continue;
+    }
+    if (Object.is(char, ")")) {
+      const repeats = groups.pop() ?? false;
+      if (repeats && quantifierAt(source, at + 1)) return true;
+      if (repeats && groups.length > 0) groups[groups.length - 1] = true;
+      continue;
+    }
+    if (quantifierAt(source, at) && groups.length > 0) groups[groups.length - 1] = true;
+  }
+  return false;
+}
+
+// Two preferences writing one attribute or variable would undo each other.
+function targetKey(name: string, entry: Record<string, unknown>): string | undefined {
+  const target = entry.target;
+  if (target === undefined) return defaultAttributeFor(name);
+  if (typeof target === "string") return target;
+  if (isPlainObject(target) && typeof target.cssVar === "string") return target.cssVar;
+  return undefined;
+}
+
 /** The `preferences` check the validator runs at load. */
 export function checkPreferences(preferences: unknown): void {
   if (!isPlainObject(preferences)) {
     refuse(`preferences must be an object of named preferences, not ${shown(preferences)}.`);
   }
   let colorScheme: string | undefined;
+  const targets = new Map<string, string>();
   for (const [name, entry] of Object.entries(preferences)) {
     if (!NAME.test(name)) {
       refuse(
@@ -293,6 +355,17 @@ export function checkPreferences(preferences: unknown): void {
     checkTarget(path, entry);
     checkValues(path, name, entry);
     checkApply(path, entry.apply);
+    const key = targetKey(name, entry);
+    const owner = key === undefined ? undefined : targets.get(key);
+    if (key !== undefined && owner !== undefined) {
+      refuse(`${path}.target writes "${key}", which ${owner} writes too.`);
+    }
+    if (key !== undefined) targets.set(key, path);
+    if (entry.pattern instanceof RegExp && hasNestedQuantifier(entry.pattern.source)) {
+      console.warn(
+        `fast.config.ts: ${path}.pattern has nested quantifiers (${String(entry.pattern)}), which can take very long on a crafted cookie value. Stored values are capped at 256 characters; a pattern without a repeated repeat is safer.`,
+      );
+    }
     const query = (entry.system as { query?: string } | undefined)?.query;
     if (query !== undefined && colorSchemeOf(query) !== undefined) {
       if (colorScheme !== undefined) {

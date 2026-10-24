@@ -365,6 +365,29 @@ describe("validateFastConfig(): the preferences block", () => {
       "preferences.theme.apply cannot contain",
     ],
     [
+      "two preferences on one attribute",
+      { theme: THEME, mode: { values: ["a"], default: "a", target: "data-theme" } },
+      'preferences.mode.target writes "data-theme", which preferences.theme writes too',
+    ],
+    [
+      "two preferences on one CSS variable",
+      {
+        a: { type: "number", min: 0, max: 1, default: 0, target: { cssVar: "--x" } },
+        b: { type: "number", min: 0, max: 1, default: 0, target: { cssVar: "--x" } },
+      },
+      'preferences.b.target writes "--x", which preferences.a writes too',
+    ],
+    [
+      "a CSS variable value that could break out of its declaration",
+      { font: { values: ["serif", "a;b"], default: "serif", target: { cssVar: "--font" } } },
+      'preferences.font.values has "a;b": a CSS variable value cannot hold',
+    ],
+    [
+      "a CSS variable string default that could break out of its declaration",
+      { font: { type: "string", pattern: /.*/, default: "a/*b", target: { cssVar: "--font" } } },
+      "preferences.font.default must match preferences.font.pattern",
+    ],
+    [
       "two preferences following prefers-color-scheme",
       { theme: THEME, scheme: { ...THEME } },
       "only one preference can follow prefers-color-scheme",
@@ -376,6 +399,24 @@ describe("validateFastConfig(): the preferences block", () => {
       expect(messageOf(preferences)).toContain(message);
     });
   }
+
+  it("warns on a pattern with nested quantifiers, and still loads it", () => {
+    const warned: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]): void => {
+      warned.push(args.map(String).join(" "));
+    };
+    try {
+      expect(messageOf({ slow: { type: "string", pattern: /(a+)+b/, default: "ab" } })).toBe("");
+      expect(
+        messageOf({ quick: { type: "string", pattern: /[a-z]+(-[a-z]+)?/, default: "ab" } }),
+      ).toBe("");
+    } finally {
+      console.warn = original;
+    }
+    expect(warned.length).toBe(1);
+    expect(warned[0]).toContain("preferences.slow.pattern has nested quantifiers");
+  });
 
   it("fast config shows the block, apply and patterns readable", () => {
     const rows = resolvedConfigRows({

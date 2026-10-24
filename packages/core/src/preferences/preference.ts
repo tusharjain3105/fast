@@ -50,10 +50,14 @@ export interface Preference<T> {
   subscribe(cb: (value: T) => void): () => void;
 }
 
-/** What the head script puts on window: the applied choices, and a validating setter. */
+/**
+ * What the head script puts on window: the applied choices, a validating setter, and a
+ * re-read of the cookie that falls back to the default as a page load does.
+ */
 interface HeadScriptApi {
   c: Record<string, PreferenceValue>;
   s(name: string, value: unknown): boolean;
+  r(name: string): void;
 }
 
 const CHANNEL = "fast-preferences";
@@ -121,16 +125,6 @@ function appliedChoice(api: HeadScriptApi, name: string): PreferenceValue | unde
   return Object.hasOwn(api.c, name) ? api.c[name] : undefined;
 }
 
-function cookieValue(name: string): string | undefined {
-  const raw = `; ${document.cookie}`.split(`; ${PREFERENCE_COOKIE_PREFIX}${name}=`)[1];
-  if (raw === undefined) return undefined;
-  try {
-    return decodeURIComponent(raw.split(";")[0] ?? "");
-  } catch {
-    return undefined;
-  }
-}
-
 function writeCookie(name: string, value: PreferenceValue): void {
   const secure = Object.is(globalThis.location?.protocol, "https:") ? "; Secure" : "";
   document.cookie =
@@ -145,9 +139,10 @@ function listen(): void {
   channel.onmessage = (event: MessageEvent<unknown>): void => {
     const name = event.data;
     const api = headScript();
-    if (typeof name !== "string" || api === undefined) return;
-    // The head script validates it: a value the config does not allow changes nothing.
-    if (!api.s(name, cookieValue(name))) return;
+    // Own names only: "__proto__" or "constructor" names no preference.
+    if (typeof name !== "string" || api === undefined || !Object.hasOwn(api.c, name)) return;
+    // Read as a page load reads it: a deleted or tampered cookie means the default.
+    api.r(name);
     const entry = clientEntries.get(name);
     const value = appliedChoice(api, name);
     if (entry !== undefined && value !== undefined) entry.choice.value = value;

@@ -37,6 +37,12 @@ export const PREFERENCE_COOKIE_MAX_AGE = 31536000;
 // feed a slow pattern a long input.
 export const MAX_STRING_LENGTH = 256;
 
+/**
+ * What a CSS variable's value may not hold: a declaration end, a block, a comment or an
+ * escape. The head script is generated with this same pattern.
+ */
+export const CSS_VAR_UNSAFE = /\/\*|\*\/|[;{}\\]/;
+
 /** A stored number: the head script is generated with this same pattern. */
 export const NUMBER_TEXT = /^-?\d{1,15}(?:\.\d{1,15})?$/;
 
@@ -135,6 +141,14 @@ function onStep(value: number, range: { min: number; step?: number }): boolean {
  * The head script applies the same rules.
  */
 export function validPreference(spec: PreferenceSpec, value: unknown): PreferenceValue | undefined {
+  const valid = allowedValue(spec, value);
+  if (typeof valid === "string" && "cssVar" in spec.target && CSS_VAR_UNSAFE.test(valid)) {
+    return undefined;
+  }
+  return valid;
+}
+
+function allowedValue(spec: PreferenceSpec, value: unknown): PreferenceValue | undefined {
   if (Object.is(value, "system") && spec.system !== undefined) return "system";
   if (spec.values !== undefined) {
     return typeof value === "string" && spec.values.includes(value) ? value : undefined;

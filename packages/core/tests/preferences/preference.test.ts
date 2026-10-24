@@ -165,12 +165,53 @@ describe("preference(): in the browser", () => {
       for (let i = 0; i < 20 && theme.value !== "dark"; i++) await Bun.sleep(5);
       expect(theme.value).toBe("dark");
       expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-      // A tampered cookie another tab announces changes nothing.
+      // A tampered cookie another tab announces: as on the next page load, the default.
       document.cookie = "fast-pref-theme=blue; Path=/";
       other.postMessage("theme");
-      await Bun.sleep(30);
-      expect(theme.value).toBe("dark");
-      expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+      for (let i = 0; i < 20 && theme.value !== "system"; i++) await Bun.sleep(5);
+      expect(theme.value).toBe("system");
+      expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    } finally {
+      other.close();
+    }
+  });
+
+  it("another tab deleted the cookie: back to the default", async () => {
+    loadPage({ theme: "dark" });
+    const theme = preference("theme");
+    expect(theme.value).toBe("dark");
+    const other = new BroadcastChannel("fast-preferences");
+    try {
+      document.cookie = "fast-pref-theme=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
+      other.postMessage("theme");
+      for (let i = 0; i < 20 && theme.value !== "system"; i++) await Bun.sleep(5);
+      expect(theme.value).toBe("system");
+      expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    } finally {
+      other.close();
+    }
+  });
+
+  it("a message naming no declared preference is ignored", async () => {
+    loadPage();
+    preference("theme");
+    const api = (window as unknown as { __fastPrefs: Record<string, unknown> }).__fastPrefs;
+    const called: unknown[] = [];
+    for (const key of Object.keys(api)) {
+      const original = api[key];
+      if (typeof original !== "function") continue;
+      api[key] = (...args: unknown[]): unknown => {
+        called.push(args[0]);
+        return (original as (...a: unknown[]) => unknown)(...args);
+      };
+    }
+    const other = new BroadcastChannel("fast-preferences");
+    try {
+      for (const name of ["__proto__", "constructor", "hasOwnProperty", "nope"]) {
+        other.postMessage(name);
+      }
+      await Bun.sleep(40);
+      expect(called).toEqual([]);
     } finally {
       other.close();
     }

@@ -5,7 +5,13 @@
 // before the body paints. On ssr pages the server writes the same attributes first.
 
 import { escapeAttr } from "../dom/escape";
-import { NUMBER_TEXT, type PreferenceSpec, resolvedPreference, validPreference } from "./spec";
+import {
+  CSS_VAR_UNSAFE,
+  NUMBER_TEXT,
+  type PreferenceSpec,
+  resolvedPreference,
+  validPreference,
+} from "./spec";
 
 function literal(value: unknown): string {
   // `<` escaped: a value can never close the script element it is written into.
@@ -70,6 +76,9 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
   const cssVar = has((spec) => "cssVar" in spec.target);
   const scheme = has((spec) => spec.colorScheme !== undefined);
   const apply = has((spec) => spec.apply !== undefined);
+  // Only a string preference can hold text a CSS variable must not take: listed values
+  // are checked at load.
+  const stringVar = has((spec) => spec.pattern !== undefined && "cssVar" in spec.target);
 
   const validate = chain([
     [list, "s.v", "return s.v.indexOf(x)<0?u:x;"],
@@ -79,7 +88,12 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
       `{var r=s.r,t;if(typeof x=="string")x=/${NUMBER_TEXT.source}/.test(x)?+x:u;` +
         `return x>=r[0]&&x<=r[1]&&!(r[2]&&Math.abs((t=(x-r[0])/r[2])-Math.round(t))>1e-6)?x:u}`,
     ],
-    [string, "s.p", `return typeof x=="string"&&x.length<257&&s.p.test(x)?x:u`],
+    [
+      string,
+      "s.p",
+      `return typeof x=="string"&&x.length<257&&s.p.test(x)` +
+        `${stringVar ? `&&!(s.s&&/${CSS_VAR_UNSAFE.source}/.test(x))` : ""}?x:u`,
+    ],
   ]);
   const target = chain(
     [
@@ -94,7 +108,7 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
     "else ",
   );
   return (
-    `(function(){var h=document.documentElement,u,C={},P={${specs.map(entryOf).join(",")}};` +
+    `(function(){var h=document.documentElement,o={}.hasOwnProperty,u,C={},P={${specs.map(entryOf).join(",")}};` +
     `function v(s,x){${system ? `if(x==="system"&&s.q)return x;` : ""}${validate}}` +
     `function g(s,n){var x=("; "+document.cookie).split("; fast-pref-"+n+"=")[1];` +
     `if(x)try{x=decodeURIComponent(x.split(";")[0])}catch(e){x=u}x=v(s,x);return x===u?s.d:x}` +
@@ -108,7 +122,8 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
       ? `s.q&&matchMedia(s.q).addEventListener("change",function(){C[n]==="system"&&a(n,C[n])})`
       : "") +
     `}for(var n in P)i(n);` +
-    `window.__fastPrefs={c:C,s:function(n,x){if((x=v(P[n],x))===u)return!1;a(n,x);return!0}}})()`
+    `window.__fastPrefs={c:C,s:function(n,x){if(!o.call(P,n)||(x=v(P[n],x))===u)return!1;a(n,x);return!0},` +
+    `r:function(n){o.call(P,n)&&a(n,g(P[n],n))}}})()`
   );
 }
 
