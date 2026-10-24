@@ -23,6 +23,7 @@ export default defineConfig({
     "active-links.spec.ts",
     "csp.spec.ts",
     "csp-sweep.spec.ts",
+    "cleanup.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

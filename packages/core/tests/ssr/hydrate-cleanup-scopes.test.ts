@@ -24,6 +24,7 @@ import { _resetActiveLinkUpdater } from "../../src/dom/active-link";
 import { _resetDynamicIds, Dynamic } from "../../src/dom/dynamic";
 import { _renderOutletSSR } from "../../src/dom/layout-outlet";
 import { channel } from "../../src/reactivity/channel";
+import { createCleanupScope, disposeScope } from "../../src/reactivity/cleanup";
 import { _countSubscribers, _subscriberCount } from "../../src/reactivity/context";
 import { _setSSR, isSSR } from "../../src/reactivity/env";
 import { live } from "../../src/reactivity/live";
@@ -31,7 +32,7 @@ import { query } from "../../src/reactivity/query";
 import { readNavigationPath } from "../../src/router/nav-url";
 import { _routes, registerRoutes } from "../../src/router/routes";
 import { _reinitUrlStore } from "../../src/router/url";
-import { hydrateApp } from "../../src/ssr/hydrate";
+import { hydrate, hydrateApp } from "../../src/ssr/hydrate";
 import { _clearISRCache, handleISRRequest } from "../../src/ssr/isr";
 import { patchDynamicHoles, renderPPRHoles, renderPPRShell } from "../../src/ssr/ppr";
 import { renderToString } from "../../src/ssr/render";
@@ -721,5 +722,171 @@ describe("hydrated scopes: Outlet", () => {
     await flush();
     expect(document.body.textContent).toContain("out");
     expectAllDisposed();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: cases the task 2 review found untested
+// ---------------------------------------------------------------------------
+
+describe("hydrated scopes: stale For rows", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  function names(): string[] {
+    return Array.from(document.querySelectorAll(".widget")).map(
+      (el) => el.getAttribute("data-name") ?? "",
+    );
+  }
+
+  it("a row the server rendered for another item disposes its work at once and is rebuilt after a flush", async () => {
+    const items = state<Item[]>([{ id: 1 }, { id: 2 }]);
+    const clicks: number[] = [];
+    const Page = (): Node =>
+      h(
+        "ul",
+        null,
+        For({
+          each: items,
+          children: (item: Item) =>
+            h(
+              "li",
+              { key: item.id, onClick: () => clicks.push(item.id) },
+              h(Widget, { name: `row${item.id}` }),
+            ),
+        }),
+      );
+    const html = await serverHtml(Page);
+    // The browser's list is in another order: both server rows show the wrong item.
+    items.value = [{ id: 2 }, { id: 1 }];
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    hydrateApp(Page as never);
+
+    expect(names()).toEqual(["row1", "row2"]);
+    expect(requests.length).toBe(2);
+    expect(liveRequests()).toBe(0);
+    expect(openSockets()).toBe(0);
+    expect(openStreams()).toBe(0);
+    expect(_subscriberCount(source)).toBe(0);
+    expect(_subscriberCount(typed)).toBe(0);
+    // Until the rebuild, the server row still answers its events.
+    (document.querySelector("li") as HTMLElement).click();
+    expect(clicks.length).toBe(1);
+
+    await flush();
+    expect(names()).toEqual(["row2", "row1"]);
+    expectRunning(2);
+    items.value = [];
+    expectAllDisposed();
+  });
+
+  it("a Dynamic hole inside a stale row is not hydrated", async () => {
+    const items = state<Item[]>([{ id: 1 }, { id: 2 }]);
+    const Page = (): Node =>
+      h(
+        "ul",
+        null,
+        For({
+          each: items,
+          children: (item: Item) =>
+            h(
+              "li",
+              { key: item.id },
+              h(Dynamic, { fallback: () => h("i", null, "wait") }, (() =>
+                h(Widget, { name: `hole${item.id}` })) as unknown as Node),
+            ),
+        }),
+      );
+    _setSSR(true);
+    const shell = await renderPPRShell(Page);
+    const holes = await renderPPRHoles(Page);
+    _setSSR(false);
+    items.value = [{ id: 1 }, { id: 3 }];
+    document.body.innerHTML = `<div id="root">${shell}</div>`;
+    const root = document.getElementById("root") as HTMLElement;
+    patchDynamicHoles(root, holes);
+    hydrateApp(Page as never);
+
+    // Row 1 matches and its hole hydrates; row 2's server markup shows the wrong item.
+    expect(socketClosed("hole1")).toBe(false);
+    expect(socketClosed("hole2")).toBeUndefined();
+    expect(requests.length).toBe(1);
+
+    await flush();
+    expect(socketClosed("hole2")).toBeUndefined();
+    expect(socketClosed("hole3")).toBe(false);
+    expectRunning(2);
+    items.value = [];
+    expectAllDisposed();
+  });
+});
+
+describe("hydrated scopes: a server-navigation partial that throws", () => {
+  beforeEach(() => {
+    setUp();
+    resetRouter();
+  });
+  afterEach(() => {
+    tearDown();
+    resetRouter();
+  });
+
+  it("disposes what the failed hydration made, then renders the page on the client", async () => {
+    let clientRenders = 0;
+    const Remote = (): Node => {
+      if (isSSR) return h(Widget, { name: "server" });
+      clientRenders++;
+      const widget = h(Widget, { name: `remote${clientRenders}` });
+      if (clientRenders === 1) throw new Error("hydration failed");
+      return widget;
+    };
+    const Home = (): Node => h("p", null, "home");
+    registerRoutes([
+      { path: "/", page: Home, layouts: [Plain] },
+      { path: "/remote", page: Remote, layouts: [Plain], serverNav: true },
+    ]);
+    servePartials({ "/remote": Remote });
+    await hydrateRoute([Plain], Home);
+
+    navigate("/remote");
+    await flush();
+    await flush();
+    expect(clientRenders).toBe(2);
+    expect(socketClosed("remote1")).toBe(true);
+    expect(socketClosed("remote2")).toBe(false);
+    expect(widgetCount()).toBe(1);
+    expectRunning(1);
+  });
+});
+
+describe("hydrate(): reactive text with cleanup scopes", () => {
+  beforeEach(setUp);
+  afterEach(tearDown);
+
+  it("a subscription joins the scope given for its id and goes with it", () => {
+    _setSSR(false);
+    const host = document.createElement("div");
+    host.innerHTML =
+      `<div data-fast-hydratable="true">` +
+      `<!--fast:s1-->a<!--/fast--><!--fast:s2-->b<!--/fast--><!--fast:s3-->c<!--/fast-->` +
+      `</div>`;
+    const first = state("a");
+    const second = state("b");
+    const third = state("c");
+    const branch = createCleanupScope(null);
+    const gone = createCleanupScope(null);
+    disposeScope(gone);
+
+    hydrate(host, { s1: first, s2: second, s3: third }, { s1: branch, s3: gone });
+    // A scope already disposed takes the subscription back at once.
+    expect(_subscriberCount(third)).toBe(0);
+    expect(_subscriberCount(first)).toBe(1);
+    expect(_subscriberCount(second)).toBe(1);
+
+    disposeScope(branch);
+    expect(_subscriberCount(first)).toBe(0);
+    first.value = "A";
+    second.value = "B";
+    expect(host.textContent).toBe("aBc");
   });
 });
