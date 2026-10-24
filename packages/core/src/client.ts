@@ -39,6 +39,7 @@ export type { ResolveTitleInput, TitleConfig, TitleModule } from "./router/title
 export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
 
+import { fireMountLifecycles } from "./dom/events";
 import { _hardNavigate } from "./dom/layout-outlet";
 import { _isPageLoading } from "./router/hash-scroll";
 import { navigationUrl } from "./router/nav-url";
@@ -54,9 +55,11 @@ type ClientComponent = (props: Record<string, unknown>) => Node;
 export function mountApp(Page: ClientComponent, container?: Element): void {
   const root = container || document.getElementById("app") || document.body;
   const result = Page({});
-  if (result instanceof Node) {
-    root.appendChild(result);
-  }
+  if (!(result instanceof Node)) return;
+  // Captured before appending: appending a DocumentFragment empties it.
+  const inserted = result instanceof DocumentFragment ? Array.from(result.childNodes) : [result];
+  root.appendChild(result);
+  for (const node of inserted) if (node instanceof Element) fireMountLifecycles(node);
 }
 
 // Guard so repeated bootstrap()/initRouter() calls attach the click listener once.

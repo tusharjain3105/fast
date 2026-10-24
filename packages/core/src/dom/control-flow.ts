@@ -224,6 +224,9 @@ function fireUnmount(node: Node): void {
   if (node instanceof Element) fireUnmountLifecycles(node);
 }
 
+// Depth of <For> row renders in progress; see Show.
+let _forRowDepth = 0;
+
 // ---------------------------------------------------------------------------
 // Task 1 — <Show when={signal} fallback={<El/>}>
 // ---------------------------------------------------------------------------
@@ -283,9 +286,10 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
 
   type State = "children" | "fallback" | "none";
   let showing: State = "none";
-  // The first branch is built into a detached fragment; whoever inserts it
-  // fires onMount. A <For> renders every item to learn its key and discards
-  // the copies of rows it already shows, which must not mount.
+  // Inside a <For> row render, the For mounts the rows it inserts: it renders
+  // every item to learn its key and discards the copies of rows it already
+  // shows, which must not mount.
+  const insideForRow = _forRowDepth > 0;
   let building = true;
 
   // Each branch build is a region of the subtree this Show sits in; retired when
@@ -302,7 +306,7 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
     const rootEl = nodes.find((n) => n instanceof Element) ?? null;
     for (const n of nodes) insertBefore(end, n);
     showing = "children";
-    if (rootEl && !building) fireMount(rootEl);
+    if (rootEl && !(building && insideForRow)) fireMount(rootEl);
   }
 
   function showFallback(): void {
@@ -541,7 +545,12 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
   const rowScopes = new Map<string, OwnerScope | null>();
   function renderRow(item: T, index: number): { rendered: Node; scope: OwnerScope | null } {
     const scope = childScope(owner);
-    return { rendered: buildInScope(scope, () => renderFn(item, index)), scope };
+    _forRowDepth++;
+    try {
+      return { rendered: buildInScope(scope, () => renderFn(item, index)), scope };
+    } finally {
+      _forRowDepth--;
+    }
   }
   function retireRow(key: string): void {
     retireScope(rowScopes.get(key) ?? null);
@@ -966,11 +975,19 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
     const matched = firstMatch(matches, readValue(on));
     if (matched === activeMatch) return;
 
+    for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
+      fireUnmount(node);
+    }
     clearBetween(start, end);
     retireScope(caseScope);
     caseScope = null;
-    if (matched) insertBefore(end, buildCase(matched));
     activeMatch = matched;
+    if (!matched) return;
+    const built = buildCase(matched);
+    const inserted = built instanceof DocumentFragment ? Array.from(built.childNodes) : [built];
+    insertBefore(end, built);
+    // The first case is built into a detached fragment; whoever inserts it mounts it.
+    if (start.isConnected) for (const node of inserted) fireMount(node);
   }
 
   const hydrateMatch = isHydrating ? firstMatch(matches, readValue(on)) : null;

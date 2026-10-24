@@ -4,8 +4,9 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { For, Fragment, h, Show, state } from "@fast/core";
+import { For, Fragment, h, Match, Show, state, Switch } from "@fast/core";
 
+import { mountApp } from "../../src/client";
 import { fireMountLifecycles } from "../../src/dom/events";
 import { _setSSR } from "../../src/reactivity/env";
 import { hydrateApp } from "../../src/ssr/hydrate";
@@ -327,5 +328,145 @@ describe("For(): row lifecycle after hydration", () => {
     // stale row reports as item 1 both when it mounts and when it is removed.
     expect(events("unmount")).toEqual(["span1", "li1"]);
     expect(events("mount")).toEqual(["span1", "li1", "span1", "li1"]);
+  });
+});
+
+describe("For(): unkeyed rows (index keys)", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    calls = [];
+  });
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  function mountUnkeyed(items: ReturnType<typeof state<string[]>>): Element {
+    const root = h(
+      "ul",
+      null,
+      For({ each: items, children: (name: string) => tracked("li", name, name) }) as Node,
+    ) as Element;
+    document.body.appendChild(root);
+    fireMountLifecycles(root);
+    return root;
+  }
+
+  it("removing an item unmounts the last row once", () => {
+    const items = state(["a", "b", "c"]);
+    mountUnkeyed(items);
+    calls = [];
+
+    items.value = ["a", "c"];
+
+    // Rows are matched by index, so index 2 (built for "c") is the one removed.
+    expect(calls).toEqual(["unmount:c"]);
+  });
+
+  it("adding an item mounts the new row once", () => {
+    const items = state(["a"]);
+    mountUnkeyed(items);
+    calls = [];
+
+    items.value = ["a", "b"];
+    items.value = ["a", "b"];
+
+    expect(calls).toEqual(["mount:b"]);
+  });
+
+  it("reordering fires nothing", () => {
+    const items = state(["a", "b"]);
+    mountUnkeyed(items);
+    calls = [];
+
+    items.value = ["b", "a"];
+
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("Show(), Switch() and mountApp(): onMount outside For", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    calls = [];
+  });
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  it("mountApp: a Show's first branch mounts once", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    mountApp(
+      () => Show({ when: state(true), children: () => tracked("p", "p", "x") }) as Node,
+      host,
+    );
+
+    expect(calls).toEqual(["mount:p"]);
+  });
+
+  it("mountApp: an element at the root mounts once", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    mountApp(() => tracked("main", "main", tracked("p", "p", "x")), host);
+
+    expect(calls).toEqual(["mount:p", "mount:main"]);
+  });
+
+  it("appendChild into a connected container: a Show's first branch mounts once", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+
+    host.appendChild(Show({ when: state(true), children: () => tracked("p", "p", "x") }));
+
+    expect(calls).toEqual(["mount:p"]);
+  });
+
+  it("a Show inside a Match that swaps in later mounts once", () => {
+    const on = state("a");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    host.appendChild(
+      Switch({
+        on,
+        children: [
+          Match({ is: "a", children: () => tracked("span", "a", "a") }),
+          Match({
+            is: "b",
+            children: () =>
+              Show({ when: state(true), children: () => tracked("p", "b", "b") }) as Node,
+          }),
+        ],
+      } as Parameters<typeof Switch>[0]),
+    );
+    calls = [];
+
+    on.value = "b";
+
+    expect(calls).toEqual(["unmount:a", "mount:b"]);
+  });
+
+  it("an element inside a Match that swaps in later mounts once", () => {
+    const on = state("a");
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    host.appendChild(
+      Switch({
+        on,
+        children: [
+          Match({ is: "a", children: () => tracked("span", "a", "a") }),
+          Match({ is: "b", children: () => tracked("em", "b", "b") }),
+        ],
+      } as Parameters<typeof Switch>[0]),
+    );
+    calls = [];
+
+    on.value = "b";
+    on.value = "a";
+
+    expect(calls).toEqual(["unmount:a", "mount:b", "unmount:b", "mount:a"]);
   });
 });
