@@ -33,7 +33,7 @@
       "Step 1: Write an e2e spec that triggers a violation and expects it in the overlay and terminal",
       "Step 2: Report violations to the dev server and show them"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",

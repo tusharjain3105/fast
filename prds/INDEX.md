@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**94 of 121 PRDs complete**, 385 of 469 tasks ticked.
+**94 of 121 PRDs complete**, 386 of 469 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -33,7 +33,7 @@ its own commits and solution note saying the old number.
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
-| 77 | [headers-and-csp](./prd-77-headers-and-csp/) | A new app serves a strict CSP and the recommended security headers with no setup | In progress (3/5) |
+| 77 | [headers-and-csp](./prd-77-headers-and-csp/) | A new app serves a strict CSP and the recommended security headers with no setup | In progress (4/5) |
 | 78 | [request-boundary](./prd-78-request-boundary/) | The request boundary refuses forged forms, oversized bodies, and leaking errors by default | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
