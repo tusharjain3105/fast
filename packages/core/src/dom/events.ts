@@ -197,6 +197,9 @@ export function registerLifecycle(
 // Elements whose onMount has run and not been unmounted since. Hydration and
 // layout navigation walk subtrees that hold elements already mounted.
 const _mounted = new WeakSet<Element>();
+// Elements collected by a mount pass and not yet fired. An earlier handler in
+// the pass can unmount a later one (hide its Show branch, drop its For row).
+const _pendingMount = new WeakSet<Element>();
 
 // Scan the subtree rooted at `root` for elements with registered onMount
 // handlers and fire them in bottom-up order (children before parents).
@@ -211,11 +214,17 @@ export function fireMountLifecycles(root: Element): void {
     for (const child of Array.from(el.children)) {
       collect(child);
     }
-    if (_mountHandlers.has(el) && !_mounted.has(el)) queue.push(el);
+    if (_mountHandlers.has(el) && !_mounted.has(el)) {
+      queue.push(el);
+      _pendingMount.add(el);
+    }
   }
 
   collect(root);
   for (const el of queue) {
+    // Unmounted earlier in this pass, or mounted by a pass nested in a handler.
+    if (!_pendingMount.has(el) || _mounted.has(el)) continue;
+    _pendingMount.delete(el);
     _mounted.add(el);
     try {
       _mountHandlers.get(el)?.(el);
@@ -249,6 +258,7 @@ export function fireUnmountLifecycles(root: Element): void {
     }
     // Leaving the document: a later reinsertion of the same node mounts again.
     _mounted.delete(el);
+    _pendingMount.delete(el);
     if (_unmountHandlers.has(el) || _internalUnmountHandlers.has(el)) queue.push(el);
   }
 

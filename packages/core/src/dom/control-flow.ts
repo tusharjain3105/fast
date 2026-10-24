@@ -283,6 +283,10 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
 
   type State = "children" | "fallback" | "none";
   let showing: State = "none";
+  // The first branch is built into a detached fragment; whoever inserts it
+  // fires onMount. A <For> renders every item to learn its key and discards
+  // the copies of rows it already shows, which must not mount.
+  let building = true;
 
   // Each branch build is a region of the subtree this Show sits in; retired when
   // the branch is cleared, so a throw left behind in a hidden branch is dropped.
@@ -298,7 +302,7 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
     const rootEl = nodes.find((n) => n instanceof Element) ?? null;
     for (const n of nodes) insertBefore(end, n);
     showing = "children";
-    if (rootEl) fireMount(rootEl);
+    if (rootEl && !building) fireMount(rootEl);
   }
 
   function showFallback(): void {
@@ -369,6 +373,7 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
     // CSR initial render into the fragment.
     update(initialVal);
   }
+  building = false;
 
   // Subscribe for future reactive changes.
   if (!isSSR && isReactive(when)) {
@@ -581,11 +586,8 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     const wanted = new Set(newKeys);
     for (const [key, first] of Array.from(rowStarts)) {
       if (wanted.has(key)) continue;
-      for (const node of extents.get(key) ?? []) node.parentNode?.removeChild(node);
-      rowStarts.delete(key);
-      startNodes.delete(first);
+      removeRow(first, key, extents.get(key));
       extents.delete(key);
-      retireRow(key);
     }
 
     for (const [key, nodes] of fresh) {
@@ -611,6 +613,10 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       // oxlint-disable-next-line typescript/no-non-null-assertion -- rows are never empty
       insertionPoint = nodes[0]!;
     }
+
+    // A list still outside the document mounts with whatever inserts it.
+    if (!start.isConnected) return;
+    for (const nodes of fresh.values()) for (const node of nodes) fireMount(node);
   }
 
   if (adopted) {
@@ -643,6 +649,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       for (let i = 0; i < items.length; i++) retireScope(renderRow(items[i] as T, i).scope);
       afterHydration(() => {
         // An update may have landed first and tracked rows this clears.
+        for (const node of betweenMarkers()) fireUnmount(node);
         clearBetween(start, end);
         for (const key of Array.from(rowScopes.keys())) retireRow(key);
         rowStarts.clear();
@@ -672,7 +679,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       }
     }
 
-    for (const { boundary } of serverRows.slice(adoptedCount)) removeRow(boundary);
+    for (const { boundary } of serverRows.slice(adoptedCount)) removeRow(boundary, null);
     startNodes.delete(terminal.boundary);
     terminal.boundary.parentNode?.removeChild(terminal.boundary);
     _setIdCounters(terminal.counters);
@@ -681,14 +688,30 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     // while hydrating.
     if (items.length > adoptedCount || stale.length > 0) {
       afterHydration(() => {
-        for (const boundary of stale) removeRow(boundary);
+        for (const boundary of stale) removeRow(boundary, null);
       });
     }
   }
 
-  function removeRow(first: Node): void {
-    for (const node of rowExtent(first)) node.parentNode?.removeChild(node);
+  // The one place a row leaves the list. onUnmount fires for every element in
+  // the row while it is still attached, then its nodes go and, for a tracked
+  // row (`key` set), its scope is retired. `nodes` is the extent measured
+  // before any move; without it the extent is read from the DOM now.
+  function removeRow(first: Node, key: string | null, nodes: Node[] = rowExtent(first)): void {
+    for (const node of nodes) fireUnmount(node);
+    for (const node of nodes) node.parentNode?.removeChild(node);
     startNodes.delete(first);
+    if (key === null) return;
+    rowStarts.delete(key);
+    retireRow(key);
+  }
+
+  function betweenMarkers(): Node[] {
+    const nodes: Node[] = [];
+    for (let node = start.nextSibling; node && node !== end; node = node.nextSibling) {
+      nodes.push(node);
+    }
+    return nodes;
   }
 
   // hydrateApp() and _hydrateInto() are synchronous, so a microtask runs once
