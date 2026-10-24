@@ -47,7 +47,7 @@ export default defineConfig({
       reportTo: "/csp-report", // optional endpoint
     },                         // csp: false turns the CSP off
     headers: {
-      hsts: { maxAge: 63072000, includeSubDomains: true, preload: false }, // production only
+      hsts: { maxAge: 31536000, includeSubDomains: true, preload: false }, // production only
       referrerPolicy: "strict-origin-when-cross-origin",                   // literal union
       permissionsPolicy: { camera: [], microphone: [], geolocation: [], payment: [] },
       crossOriginOpenerPolicy: "same-origin",

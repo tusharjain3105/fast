@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**94 of 121 PRDs complete**, 386 of 469 tasks ticked.
+**95 of 121 PRDs complete**, 387 of 469 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (27)
+## Open (26)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -33,7 +33,6 @@ its own commits and solution note saying the old number.
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
-| 77 | [headers-and-csp](./prd-77-headers-and-csp/) | A new app serves a strict CSP and the recommended security headers with no setup | In progress (4/5) |
 | 78 | [request-boundary](./prd-78-request-boundary/) | The request boundary refuses forged forms, oversized bodies, and leaking errors by default | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
@@ -52,7 +51,7 @@ its own commits and solution note saying the old number.
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | Not started |
 
-## Complete (94)
+## Complete (95)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -107,6 +106,7 @@ its own commits and solution note saying the old number.
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
 | 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | 5 | yes |
+| 77 | [headers-and-csp](./prd-77-headers-and-csp/) | A new app serves a strict CSP and the recommended security headers with no setup | 5 | yes |
 | 81 | [studio-2-foundation](./prd-81-studio-2-foundation/) | Studio 2 foundation: traces, Requests, Speed, Playground | 5 | yes |
 | 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
 | 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |

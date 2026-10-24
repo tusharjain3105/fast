@@ -42,6 +42,6 @@
       "Step 1: Write the e2e sweep across all five render modes with the policy enforced",
       "Step 2: Update the gap list, docs, apps and create-fast templates, then run sync-create-fast"
     ],
-    "passes": false
+    "passes": true
   }
 ]
