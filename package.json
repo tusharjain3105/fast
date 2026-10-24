@@ -19,7 +19,7 @@
     "format:check": "scripts/git-files.sh '^((packages|apps)/.*\\.(ts|tsx|js|jsx|css)|bench/harness/.*\\.ts)$' oxfmt --check",
     "check": "bun run lint && bun run format:check && scripts/tsc-tracked.sh && bun run prds:check",
     "prepare": "husky",
-    "test:e2e": "bunx playwright test && bunx playwright test --config apps/starters/blog/playwright.config.ts && bun run test:e2e:prod && bun run test:e2e:start",
+    "test:e2e": "bunx playwright test && bunx playwright test --config apps/starters/blog/playwright.config.ts && bunx playwright test --config apps/landing-v2/playwright.config.ts && bunx playwright test --config apps/landing-v2/playwright.start.config.ts && bun run test:e2e:prod && bun run test:e2e:start",
     "test:e2e:prod": "bunx playwright test --config playwright.production.config.ts",
     "test:e2e:start": "bunx playwright test --config playwright.start.config.ts"
   },

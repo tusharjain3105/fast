@@ -239,6 +239,11 @@
     "routes/ws/index.tsx [anon]",
     "routes/ws/index.tsx [anon] in layouts"
   ],
+  "apps/landing-v2": [
+    "routes/_layout.tsx [anon]",
+    "routes/index.tsx [anon]",
+    "routes/index.tsx [anon] in layouts"
+  ],
   "bench/suites/server/apps/fast": [
     "routes/ssr.tsx [anon]",
     "routes/ssr.tsx [anon] in layouts"
