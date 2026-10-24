@@ -23,7 +23,9 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { validateFastConfig } from "../../cli/src/config";
 import { writeIconTypes } from "../../cli/src/icon-types";
+import { readSecurityConfig } from "../../cli/src/security-config";
 import { writeStarter } from "./starter-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -172,6 +174,11 @@ describe("create-fast: base project", () => {
         '  lang: "en",',
         "  // Static files served at the site root.",
         '  publicDir: "public",',
+        "  // Security headers and a strict Content-Security-Policy are on by default.",
+        "  // To load a script from another origin, list it here (additive, typed):",
+        "  // security: {",
+        '  //   csp: { scriptSrc: ["https://cdn.example.com"] },',
+        "  // },",
         "});",
         "",
       ].join("\n"),
@@ -183,6 +190,22 @@ describe("create-fast: base project", () => {
     expect(readFileSync(join(appDir, "routes/about/index.tsx"), "utf8")).toContain(
       'export const title = "About";',
     );
+  });
+
+  it("the commented security example, uncommented, is a valid config (PRD-77)", () => {
+    const config = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    const example = config
+      .split("\n")
+      .filter((line) => /^\s*\/\/ (security: \{|  |\},)/.test(line))
+      .map((line) => line.replace("// ", ""))
+      .join("\n");
+    expect(example).toContain("security: {");
+    const parsed: unknown = new Function(`return { ${example} };`)();
+    const valid = validateFastConfig(parsed, appDir) as { security: unknown };
+    const settings = readSecurityConfig(valid.security);
+    expect(settings.csp === false ? [] : settings.csp.additions.scriptSrc).toEqual([
+      "https://cdn.example.com",
+    ]);
   });
 
   it("home page demonstrates state() and links to the second page", () => {

@@ -9,4 +9,9 @@ export default defineConfig({
   lang: "en",
   // Static files served at the site root.
   publicDir: "public",
+  // Security headers and a strict Content-Security-Policy are on by default.
+  // To load a script from another origin, list it here (additive, typed):
+  // security: {
+  //   csp: { scriptSrc: ["https://cdn.example.com"] },
+  // },
 });

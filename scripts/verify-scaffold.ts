@@ -309,6 +309,22 @@ async function serveAndCheck(
         String(favicon?.status ?? "no response"),
       );
     }
+    // PRD-77, launch gate 2: with no configuration the app serves a strict CSP and the full
+    // header set; HSTS only from fast start.
+    const headers = (await fetch(`${base}/`).catch(() => null))?.headers;
+    const csp = headers?.get("content-security-policy") ?? "";
+    const missing = [
+      ["strict CSP", csp.includes("'strict-dynamic'") && csp.includes("object-src 'none'")],
+      ["nosniff", headers?.get("x-content-type-options") === "nosniff"],
+      ["Referrer-Policy", headers?.get("referrer-policy") === "strict-origin-when-cross-origin"],
+      ["Permissions-Policy", (headers?.get("permissions-policy") ?? "").includes("camera=()")],
+      ["COOP", headers?.get("cross-origin-opener-policy") === "same-origin"],
+      ["CORP", headers?.get("cross-origin-resource-policy") === "same-origin"],
+      ["HSTS", headers?.has("strict-transport-security") === (label === "start")],
+    ]
+      .filter(([, ok]) => !ok)
+      .map(([name]) => name);
+    record(app, `${label} security headers`, missing.length === 0, missing.join(", "));
     // PRD-131: the UI option's home page renders its Lucide icon as inline SVG.
     if (combo.starter === undefined && combo.tailwind) {
       const home = await (await fetch(`${base}/`)).text().catch(() => "");
@@ -346,6 +362,20 @@ async function checkConfig(
   );
   const listed = await sh(["bun", "x", "tsc", "--noEmit", "-p", ".", "--listFilesOnly"], appDir, env);
   record(app, "type-check covers fast.config.ts", listed.output.includes("/fast.config.ts"));
+
+  // PRD-77: the scaffold's commented security example, uncommented, type-checks.
+  if (source.includes("// security: {")) {
+    const securityProbe = join(appDir, "config-security-probe.ts");
+    writeFileSync(securityProbe, source.replace(/^(\s*)\/\/ (security: \{|  .*|\},)$/gm, "$1$2"));
+    try {
+      // Judged on the probe's own lines: other files can lack types until fast dev writes them.
+      const typed = await sh(["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
+      const errors = typed.output.split("\n").filter((l) => l.includes("config-security-probe.ts"));
+      record(app, "the security example type-checks", errors.length === 0, errors[0] ?? "");
+    } finally {
+      rmSync(securityProbe, { force: true });
+    }
+  }
 
   const probe = join(appDir, "config-typo-probe.ts");
   writeFileSync(
