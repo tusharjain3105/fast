@@ -7,7 +7,7 @@
       "Step 2: Implement in packages/core/src/flow/",
       "Step 3: bun run test and bun run check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
