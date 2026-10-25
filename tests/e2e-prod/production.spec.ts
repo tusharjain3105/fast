@@ -102,7 +102,8 @@ test.describe("request discrimination", () => {
 
   test("an unhandled method returns 405 with Allow", async ({ request }) => {
     // Previously 200 with a rendered page, which is the worst of both.
-    const res = await request.fetch("/tags", { method: "PUT" });
+    // A JSON body: an untyped PUT is refused by the CSRF check before routing (PRD-78).
+    const res = await request.fetch("/tags", { method: "PUT", data: {} });
     expect(res.status()).toBe(405);
     expect(res.headers().allow).toBe("GET, HEAD, POST");
   });
