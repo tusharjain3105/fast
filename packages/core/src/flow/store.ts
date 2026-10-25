@@ -69,12 +69,34 @@ export interface EffectRecord {
   readonly runId: string;
   readonly step: number;
   readonly name: string;
+  /** The JSON args `effect(name, args)` passed; undefined when it passed none. */
+  readonly args: unknown;
   readonly key: string;
   readonly status: EffectStatus;
   readonly attempts: number;
   readonly nextAt: number;
   readonly leaseUntil: number | null;
   readonly lastError: string | null;
+  /** When the step queued it; retries give up a fixed time after this. */
+  readonly createdAt: number;
+}
+
+/** The outcome of one try of an effect, written only while the runner still holds its lease. */
+export interface EffectAttempt {
+  readonly id: string;
+  readonly leaseUntil: number;
+  readonly status: EffectStatus;
+  readonly attempts: number;
+  readonly nextAt: number;
+  readonly lastError: string | null;
+}
+
+/** Due rows the runner may take: of these flows, due by `now`, unleased or with a lapsed lease. */
+export interface ClaimQuery {
+  readonly flows: readonly string[];
+  readonly now: number;
+  readonly leaseUntil: number;
+  readonly limit: number;
 }
 
 export interface FlowStore {
@@ -105,9 +127,25 @@ export interface FlowStore {
   listTimers(runId: string): TimerRecord[];
   /** Cancels every timer of the run; returns how many. */
   deleteTimers(runId: string): number;
+  getTimer(id: string): TimerRecord | null;
+  deleteTimer(id: string): void;
+  /** Effect-only timers stay listed after firing, until the run leaves the state. */
+  markTimerFired(id: string, at: number): void;
+  /** Leases due, unfired timers in due order; one transaction, so two runners never share one. */
+  claimTimers(query: ClaimQuery): TimerRecord[];
 
   insertEffect(effect: EffectRecord): void;
   listEffects(runId: string): EffectRecord[];
+  getEffect(id: string): EffectRecord | null;
+  /** Leases due, queued effects in due order. */
+  claimEffects(query: ClaimQuery): EffectRecord[];
+  /** False when the lease was lost (released or taken over), so nothing was written. */
+  finishEffect(attempt: EffectAttempt): boolean;
+
+  /** Drops the leases a runner holds, so another process can take the rows at once. */
+  releaseLease(kind: "timer" | "effect", id: string, leaseUntil: number): void;
+  /** The earliest due time of an unfired timer, a queued effect or an idle run, among these flows. */
+  nextDueAt(flows: readonly string[]): number | null;
 
   close(): void;
 }

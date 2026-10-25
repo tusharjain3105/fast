@@ -89,11 +89,17 @@ function loginFlow(trace: Trace = { handled: [], entered: [] }) {
     idle: "30m",
     initial: "identify",
     on: { reset: "identify" },
+    effects: {
+      hello: () => "hi",
+      "send-code": ({ accountId }: { accountId: string }, { key }) => [accountId, key],
+      remind: () => "remind",
+      welcome: () => "welcome",
+    },
     states: {
       identify: {
         enter: ({ effect }) => {
           trace.entered.push("identify");
-          effect("hello", () => "hi");
+          effect("hello");
         },
         after: { "10m": "identify" },
         on: {
@@ -114,7 +120,7 @@ function loginFlow(trace: Trace = { handled: [], entered: [] }) {
       otp: {
         enter: ({ data, effect }) => {
           trace.entered.push("otp");
-          effect("send-code", (key) => [data.accountId, key]);
+          effect("send-code", { accountId: data.accountId ?? "" });
         },
         after: { "10m": "identify", "5m": { effect: "remind" } },
         on: {
@@ -135,7 +141,7 @@ function loginFlow(trace: Trace = { handled: [], entered: [] }) {
         final: true,
         enter: ({ effect }) => {
           trace.entered.push("done");
-          effect("welcome", () => "welcome");
+          effect("welcome");
         },
       },
     },
@@ -305,7 +311,7 @@ describe("send(): event ids", () => {
       state: "identify",
       reason: "invalid",
       runId: run.id,
-      issues: ["event ids starting with $ are kept for the engine"],
+      issues: ["event ids starting with $ or timer: are kept for the engine"],
     });
     expect(store.getRun(run.id)?.rev).toBe(1);
     expect(store.listEvents(run.id)).toHaveLength(1);
@@ -626,17 +632,19 @@ describe("send(): entering the target state", () => {
         runId,
         step: 2,
         name: "send-code",
+        args: { accountId: "ada" },
         key: `run:${runId}:2:send-code`,
         status: "queued",
         attempts: 0,
         nextAt: clock,
         leaseUntil: null,
         lastError: null,
+        createdAt: clock,
       },
     ]);
-    // The effect functions are handed on after commit for the runner (task 3).
-    const queued = commits.at(-1)?.effects.find((effect) => effect.record.name === "send-code");
-    expect(queued?.fn(`run:${runId}:2:send-code`)).toEqual(["ada", `run:${runId}:2:send-code`]);
+    // The rows are handed on after commit; the runner resolves each function by name.
+    const queued = commits.at(-1)?.effects.find((effect) => effect.name === "send-code");
+    expect(queued?.args).toEqual({ accountId: "ada" });
   });
 
   it("replaces the old state's timers with the new state's", async () => {
@@ -762,6 +770,7 @@ describe("send(): the commit", () => {
   function racingFlow(races: number, calls: { count: number }) {
     return flow("racing", {
       initial: "a",
+      effects: { arrived: () => "arrived" },
       states: {
         a: {
           on: {
@@ -781,7 +790,7 @@ describe("send(): the commit", () => {
             },
           },
         },
-        b: { enter: ({ effect }) => effect("arrived", () => "arrived") },
+        b: { enter: ({ effect }) => effect("arrived") },
       },
     });
   }
@@ -873,6 +882,7 @@ describe("send(): the commit", () => {
   function writingFlow(write: (tx: Database) => void) {
     return flow("writing", {
       initial: "a",
+      effects: { shipped: () => "shipped" },
       states: {
         a: {
           on: {
@@ -888,7 +898,7 @@ describe("send(): the commit", () => {
           },
         },
         b: {
-          enter: ({ effect }) => effect("shipped", () => "shipped"),
+          enter: ({ effect }) => effect("shipped"),
           after: { "1h": "a" },
         },
       },
@@ -913,9 +923,10 @@ describe("send(): the commit", () => {
   it("a db.write that throws on a first event: the created run rolls back whole", async () => {
     const creating = flow("creating", {
       initial: "a",
+      effects: { hello: () => "hello" },
       states: {
         a: {
-          enter: ({ effect }) => effect("hello", () => "hello"),
+          enter: ({ effect }) => effect("hello"),
           after: { "1h": "b" },
           on: {
             go: {
@@ -994,7 +1005,7 @@ describe("send(): the commit", () => {
     const result = await engine.send(login, visitor, "submit", { identifier: "ada" });
     const commit = commits.at(-1);
     expect(commit?.run).toEqual(store.getRun(result.runId as string) ?? undefined);
-    expect(commit?.effects.map((effect) => effect.record.name)).toEqual(["hello", "send-code"]);
+    expect(commit?.effects.map((effect) => effect.name)).toEqual(["hello", "send-code"]);
   });
 });
 

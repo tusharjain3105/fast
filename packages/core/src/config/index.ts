@@ -489,6 +489,13 @@ export interface FastConfig {
    */
   studio?: boolean | FastStudioConfig;
   /**
+   * Flows: `fast dev` and `fast start` import every `.flow.ts` file under `flows/` and run
+   * the flow runner when at least one exists. `false` loads none and starts no runner.
+   *
+   * Default: true
+   */
+  flows?: boolean;
+  /**
    * Icon components from Iconify sets and SVG files.
    *
    * Default: each field's default

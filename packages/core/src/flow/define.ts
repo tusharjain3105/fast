@@ -8,6 +8,7 @@ import { defaultFlowEngine, EXPIRED_STATE } from "./engine";
 import { flowError } from "./errors";
 import { registerFlow } from "./registry";
 import type {
+  AnyEffect,
   AnyEnter,
   AnyHandle,
   CompiledEvent,
@@ -19,6 +20,7 @@ import type {
   FlowIgnore,
   FlowOptions,
   FlowSender,
+  NoEffects,
   PerOption,
   RunSnapshot,
   StepItem,
@@ -35,6 +37,7 @@ const DURATION_HINT = "(such as 30s, 10m, 1h, 3d)";
 // The options as they arrive at runtime: the types are not trusted here.
 interface RawFlowOptions {
   readonly data?: unknown;
+  readonly effects?: unknown;
   readonly per?: unknown;
   readonly from?: unknown;
   readonly idle?: unknown;
@@ -125,6 +128,14 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     }
   }
 
+  const rawEffects = options.effects ?? {};
+  if (!isObject(rawEffects)) fail("", "effects must be an object of named functions");
+  const effects: Record<string, AnyEffect> = {};
+  for (const [effectName, fn] of Object.entries(rawEffects)) {
+    if (typeof fn !== "function") fail("", `effect "${effectName}" must be a function`);
+    effects[effectName] = fn as AnyEffect;
+  }
+
   function stateTarget(where: string, target: string): string {
     if (!stateNames.has(target)) fail(where, `${JSON.stringify(target)} is not a state`);
     return target;
@@ -196,6 +207,12 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
         return { after: key, ms, target: { state: stateTarget(where, target) } };
       }
       if (isObject(target) && typeof target.effect === "string" && target.effect.length > 0) {
+        if (!Object.hasOwn(effects, target.effect)) {
+          fail(
+            where,
+            `after "${key}" names effect "${target.effect}", which effects does not declare`,
+          );
+        }
         return { after: key, ms, target: { effect: target.effect } };
       }
       return fail(where, `after "${key}" must name a state or be { effect: "name" }`);
@@ -273,6 +290,7 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     access: options.access as CompiledFlow["access"],
     on,
     external: [...(external as string[])],
+    effects,
     migrate: migrate as Record<string, string>,
     states,
     site,
@@ -299,10 +317,14 @@ function defineFlow<S extends string, D, DI>(
 }
 
 /** Defines a flow: states, the events each accepts, timers and effects. */
-export function flow<S extends string, T, D = FlowData, DI = FlowData, FE = Record<string, never>>(
-  name: string,
-  options: FlowOptions<S, T, D, DI, FE>,
-): FlowDefinition<S, D, DI> {
+export function flow<
+  S extends string,
+  T,
+  D = FlowData,
+  DI = FlowData,
+  FE = Record<string, never>,
+  EF = NoEffects,
+>(name: string, options: FlowOptions<S, T, D, DI, FE, EF>): FlowDefinition<S, D, DI> {
   return defineFlow(name, options as RawFlowOptions, definingSite());
 }
 
@@ -312,10 +334,10 @@ export function flow<S extends string, T, D = FlowData, DI = FlowData, FE = Reco
  * duration moves to the next state. The last step is final, or a trailing duration
  * leads to a final `done`, which `until` also reaches from any step.
  */
-function steps<D = FlowData, DI = FlowData, FE = Record<string, never>>(
+function steps<D = FlowData, DI = FlowData, FE = Record<string, never>, EF = NoEffects>(
   name: string,
-  options: StepsOptions<D, DI, FE>,
-  list: readonly StepItem<D>[],
+  options: StepsOptions<D, DI, FE, EF>,
+  list: readonly StepItem<D, EF>[],
 ): FlowDefinition<string, D, DI> {
   const raw = options as RawFlowOptions & { readonly until?: unknown };
   function fail(message: string): never {

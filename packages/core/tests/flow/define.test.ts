@@ -75,6 +75,7 @@ describe("flow(): a valid definition", () => {
   it("compiles after: transition timers and effect-only timers in milliseconds", () => {
     const seller = flow("seller", {
       initial: "review",
+      effects: { escalate: () => undefined },
       states: {
         review: { after: { "48h": { effect: "escalate" }, "7d": "closed" } },
         closed: { final: true },

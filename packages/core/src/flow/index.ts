@@ -14,18 +14,31 @@ export {
   type SendOptions,
   type SendReason,
   type SendResult,
+  type TimerOutcome,
 } from "./engine";
 export { type FlowError, type FlowErrorCode, isFlowError } from "./errors";
 export { isRunId } from "./ids";
 export { listFlows, lookupFlow } from "./registry";
+export {
+  createFlowRunner,
+  EFFECT_GIVE_UP_MS,
+  EFFECT_RETRY_FIRST_MS,
+  EFFECT_RETRY_MAX_MS,
+  effectRetryDelay,
+  type FlowRunner,
+  type FlowRunnerOptions,
+  type TickResult,
+} from "./runner";
 export {
   resolveFlowStore,
   type ResolvedFlowStore,
   type ResolveFlowStoreOptions,
 } from "./resolve-store";
 export { createSqliteFlowStore, type SqliteFlowStoreOptions } from "./sqlite-store";
-export type { QueuedEffect, StepCommit } from "./step";
+export type { StepCommit } from "./step";
 export type {
+  ClaimQuery,
+  EffectAttempt,
   EffectRecord,
   EffectStatus,
   EventRecord,
@@ -42,6 +55,10 @@ export type {
   CompiledFlow,
   CompiledState,
   CompiledTimer,
+  EffectArgsMap,
+  EffectContext,
+  EffectFunction,
+  EffectsOption,
   EnterArgs,
   EventOptions,
   EventSpec,
@@ -51,7 +68,9 @@ export type {
   FlowOptions,
   FlowSender,
   HandleArgs,
+  NoEffects,
   PerOption,
+  QueueEffect,
   RunRef,
   RunSnapshot,
   StartOptions,

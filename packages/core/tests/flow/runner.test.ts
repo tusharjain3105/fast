@@ -1,0 +1,587 @@
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  _setFlowEngine,
+  createFlowRunner,
+  createSqliteFlowStore,
+  EFFECT_GIVE_UP_MS,
+  effectRetryDelay,
+  flow,
+  isFlowError,
+} from "../../src/flow";
+import type { FlowRunner, FlowStore } from "../../src/flow";
+import { _resetFlowRegistry } from "../../src/flow/registry";
+import { objectSchema } from "./helpers";
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+
+let db: Database;
+let store: FlowStore;
+let clock: number;
+let runner: FlowRunner;
+
+function newRunner(on: FlowStore = store): FlowRunner {
+  return createFlowRunner({ store: on, now: () => clock, onError: () => undefined });
+}
+
+beforeEach(() => {
+  _resetFlowRegistry();
+  db = new Database(":memory:");
+  store = createSqliteFlowStore(db);
+  clock = 1_000_000;
+  runner = newRunner();
+  _setFlowEngine(runner.engine);
+});
+
+afterEach(async () => {
+  await runner.stop();
+  _setFlowEngine(null);
+});
+
+const visitor = { visitor: "v1" };
+
+interface Sent {
+  name: string;
+  args: unknown;
+  key: string;
+  attempt: number;
+  flow: string;
+}
+
+// Return type inferred on purpose: it carries the flow's state and data types.
+function otpFlow(sent: Sent[], options: { failSend?: () => boolean } = {}) {
+  return flow("otp", {
+    data: objectSchema<{ accountId: string; attempts: number }>({
+      defaults: { accountId: "ada", attempts: 0 },
+    }),
+    idle: "30m",
+    initial: "code",
+    effects: {
+      sendCode: ({ accountId }: { accountId: string }, { key, attempt, run }) => {
+        sent.push({ name: "sendCode", args: { accountId }, key, attempt, flow: run.flow });
+        if (options.failSend?.() ?? false) throw new Error("smtp down");
+      },
+      remind: (data: { accountId: string }, { key, attempt, run }) => {
+        sent.push({ name: "remind", args: data, key, attempt, flow: run.flow });
+      },
+    },
+    states: {
+      code: {
+        enter: ({ data, effect }) => effect("sendCode", { accountId: data.accountId }),
+        after: { "10m": "start", "5m": { effect: "remind" } },
+        on: {
+          verify: { handle: ({ to }) => to("done") },
+          wrong: {
+            handle: ({ fail, data }) => fail({ code: "no" }, { attempts: data.attempts + 1 }),
+          },
+        },
+      },
+      start: { on: { again: "code" } },
+      done: { final: true },
+    },
+  });
+}
+
+async function rejection(run: () => unknown): Promise<{ code: string; message: string }> {
+  try {
+    await run();
+  } catch (failure) {
+    expect(isFlowError(failure)).toBe(true);
+    return failure as { code: string; message: string };
+  }
+  throw new Error("expected a FlowError");
+}
+
+// ---------------------------------------------------------------------------
+// Task 3: named effects
+// ---------------------------------------------------------------------------
+
+describe("effect(): named effects", () => {
+  it("saves the name and JSON args in the effect row", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({ accountId: "ada" }, { key: visitor });
+    expect(store.listEffects(run.id)).toEqual([
+      expect.objectContaining({
+        name: "sendCode",
+        args: { accountId: "ada" },
+        key: `run:${run.id}:1:sendCode`,
+        status: "queued",
+        createdAt: clock,
+      }),
+    ]);
+  });
+
+  it("an unknown effect name throws FLOW_EFFECT, nothing saved", async () => {
+    const loose = flow("loose", {
+      initial: "a",
+      effects: { known: () => undefined },
+      states: { a: { enter: ({ effect }) => effect("unknown" as "known") } },
+    });
+    const failure = await rejection(() => loose.start({}, { key: visitor }));
+    expect(failure.code).toBe("FLOW_EFFECT");
+    expect(failure.message).toContain('"unknown"');
+    expect(failure.message).toContain("known");
+    expect(store.findLiveRun("loose", "v1")).toBeNull();
+  });
+
+  it("non-JSON args throw FLOW_EFFECT naming the field", async () => {
+    for (const [args, named] of [
+      [{ at: new Date(0) }, "args.at"],
+      [{ fn: () => 1 }, "args.fn"],
+      [{ n: Number.NaN }, "args.n"],
+      [{ big: 1n }, "args.big"],
+      [[1, undefined], "args[1]"],
+      [new Map(), "Map"],
+    ] as const) {
+      _resetFlowRegistry();
+      const bad = flow("bad", {
+        initial: "a",
+        effects: { go: (_args: unknown) => undefined },
+        states: { a: { enter: ({ effect }) => effect("go", args) } },
+      });
+      const failure = await rejection(() => bad.start({}, { key: visitor }));
+      expect(failure.code).toBe("FLOW_EFFECT");
+      expect(failure.message).toContain(named);
+    }
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    _resetFlowRegistry();
+    const loop = flow("loop", {
+      initial: "a",
+      effects: { go: (_args: unknown) => undefined },
+      states: { a: { enter: ({ effect }) => effect("go", cyclic) } },
+    });
+    expect((await rejection(() => loop.start({}, { key: visitor }))).code).toBe("FLOW_EFFECT");
+  });
+
+  it("args are copied when queued: a later change does not reach the row", async () => {
+    const shared = { list: [1] };
+    const copying = flow("copying", {
+      initial: "a",
+      effects: { go: (_args: { list: number[] }) => undefined },
+      states: {
+        a: {
+          enter: ({ effect }) => {
+            effect("go", shared);
+            shared.list.push(2);
+          },
+        },
+      },
+    });
+    const run = await copying.start({}, { key: visitor });
+    expect(store.listEffects(run.id)[0]?.args).toEqual({ list: [1] });
+  });
+
+  it("definition: an effect-only timer naming an undeclared effect throws", () => {
+    const define = (): unknown =>
+      flow("timed", {
+        initial: "a",
+        effects: { nudge: () => undefined },
+        states: { a: { after: { "48h": { effect: "escalate" } } } },
+      });
+    expect(define).toThrow(/state "a".*"escalate"/);
+  });
+
+  it("definition: effects must be functions", () => {
+    expect(() =>
+      flow("broken", {
+        initial: "a",
+        effects: { nudge: "send" as never },
+        states: { a: {} },
+      }),
+    ).toThrow(/effect "nudge" must be a function/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: timers
+// ---------------------------------------------------------------------------
+
+describe("runner: timers", () => {
+  it("a transition timer fires when due and moves the state, recorded as timer:<id>", async () => {
+    const sent: Sent[] = [];
+    const otp = otpFlow(sent);
+    const run = await otp.start({}, { key: visitor });
+    const transition = store.listTimers(run.id).find((timer) => "state" in timer.target);
+
+    clock += 10 * MINUTE - 1;
+    await runner.tick();
+    expect(store.getRun(run.id)?.state).toBe("code");
+
+    clock += 1;
+    const result = await runner.tick();
+    expect(result.timers).toBeGreaterThanOrEqual(1);
+    // rev 2 was the 5m effect-only timer.
+    expect(store.getRun(run.id)).toMatchObject({ state: "start", rev: 3 });
+    const fired = store.getEvent(run.id, `timer:${transition?.id}`);
+    expect(fired).toMatchObject({ name: "$timer", sender: "timer" });
+    // Leaving `code` cancelled its timers.
+    expect(store.listTimers(run.id)).toEqual([]);
+  });
+
+  it("leaving the state cancels its timers: nothing fires later", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    await runner.engine.send(otp, visitor, "verify");
+    clock += HOUR;
+    const result = await runner.tick();
+    expect(result.timers).toBe(0);
+    expect(store.getRun(run.id)?.state).toBe("done");
+  });
+
+  it("fail() keeps the state, so its timers stay and still fire", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    await runner.engine.send(otp, visitor, "wrong");
+    clock += 10 * MINUTE;
+    await runner.tick();
+    expect(store.getRun(run.id)?.state).toBe("start");
+  });
+
+  it("an effect-only timer runs its effect with the run's data at fire time and keeps the state", async () => {
+    const sent: Sent[] = [];
+    const otp = otpFlow(sent);
+    const run = await otp.start({}, { key: visitor });
+    await runner.tick();
+    await runner.engine.send(otp, visitor, "wrong");
+
+    clock += 5 * MINUTE;
+    await runner.tick();
+    const reminder = sent.find((entry) => entry.name === "remind");
+    expect(reminder?.args).toEqual({ accountId: "ada", attempts: 1 });
+    expect(store.getRun(run.id)?.state).toBe("code");
+    const effectTimer = store.listTimers(run.id).find((timer) => "effect" in timer.target);
+    expect(effectTimer?.firedAt).toBe(clock);
+
+    // Fired once: a later tick does not run it again.
+    clock += MINUTE;
+    await runner.tick();
+    expect(sent.filter((entry) => entry.name === "remind")).toHaveLength(1);
+  });
+
+  it("a timer fired twice applies once: the second is stale", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    const timer = store.listTimers(run.id).find((row) => "state" in row.target);
+    if (timer === undefined) throw new Error("no timer");
+    clock += 10 * MINUTE;
+    expect(await runner.engine.fireTimer(timer)).toBe("fired");
+    expect(await runner.engine.fireTimer(timer)).toBe("stale");
+    expect(store.getRun(run.id)?.rev).toBe(2);
+  });
+
+  it("a timer step leaves the idle clock where the last event set it", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    const idleAt = store.getRun(run.id)?.idleAt;
+    clock += 10 * MINUTE;
+    await runner.tick();
+    expect(store.getRun(run.id)?.idleAt).toBe(idleAt ?? -1);
+  });
+
+  it("idle: the runner moves an untouched run to expired and cancels its timers", async () => {
+    const quiet = flow("quiet", {
+      idle: "30m",
+      initial: "waiting",
+      states: { waiting: { after: { "2h": "late" } }, late: {} },
+    });
+    const run = await quiet.start({}, { key: visitor });
+    clock += 30 * MINUTE;
+    const result = await runner.tick();
+    expect(result.expired).toBe(1);
+    expect(store.getRun(run.id)).toMatchObject({ state: "expired", endedAt: clock });
+    expect(store.listTimers(run.id)).toEqual([]);
+  });
+
+  it("an overdue timer fires on runner start", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    // The server was down for an hour.
+    clock += 11 * MINUTE;
+    const restarted = newRunner();
+    await restarted.start();
+    expect(store.getRun(run.id)?.state).toBe("start");
+    await restarted.stop();
+  });
+
+  it("a timer of a flow this process does not define is left alone", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    _resetFlowRegistry();
+    clock += HOUR;
+    const result = await runner.tick();
+    expect(result).toEqual({ expired: 0, timers: 0, effects: 0 });
+    expect(store.getRun(run.id)?.state).toBe("code");
+    expect(store.listTimers(run.id).every((timer) => timer.leaseUntil === null)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: effects
+// ---------------------------------------------------------------------------
+
+describe("runner: effects", () => {
+  it("runs a queued effect after commit with its key, args and attempt; status done", async () => {
+    const sent: Sent[] = [];
+    const otp = otpFlow(sent);
+    const run = await otp.start({ accountId: "grace" }, { key: visitor });
+    expect(sent).toEqual([]);
+    const result = await runner.tick();
+    expect(result.effects).toBe(1);
+    expect(sent).toEqual([
+      {
+        name: "sendCode",
+        args: { accountId: "grace" },
+        key: `run:${run.id}:1:sendCode`,
+        attempt: 1,
+        flow: "otp",
+      },
+    ]);
+    expect(store.listEffects(run.id)[0]).toMatchObject({
+      status: "done",
+      attempts: 1,
+      leaseUntil: null,
+    });
+    await runner.tick();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("retries with backoff 1s, 2s, 4s ... capped at 1h, then failed after 24h", async () => {
+    const sent: Sent[] = [];
+    const otp = otpFlow(sent, { failSend: () => true });
+    const run = await otp.start({}, { key: visitor });
+    const queuedAt = clock;
+    const tries: number[] = [];
+    for (let guard = 0; guard < 200; guard++) {
+      const row = store.listEffects(run.id)[0];
+      if (row === undefined || row.status !== "queued") break;
+      clock = Math.max(clock, row.nextAt);
+      await runner.tick();
+      tries.push(clock);
+    }
+    const waits = tries.slice(1).map((at, index) => (at - (tries[index] ?? 0)) / SECOND);
+    expect(waits.slice(0, 13)).toEqual([1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 3600]);
+    expect(waits.slice(12).every((wait) => wait === 3600)).toBe(true);
+
+    const row = store.listEffects(run.id)[0];
+    expect(row).toMatchObject({ status: "failed", lastError: "smtp down", leaseUntil: null });
+    expect(row?.attempts).toBe(tries.length);
+    expect((tries.at(-1) ?? 0) - queuedAt).toBeLessThanOrEqual(EFFECT_GIVE_UP_MS);
+    expect((tries.at(-1) ?? 0) + effectRetryDelay(tries.length) - queuedAt).toBeGreaterThan(
+      EFFECT_GIVE_UP_MS,
+    );
+    const codes = sent.filter((entry) => entry.name === "sendCode");
+    expect(codes.map((entry) => entry.attempt)).toEqual(tries.map((_, index) => index + 1));
+    // A failed effect is never tried again by the runner.
+    clock += 2 * EFFECT_GIVE_UP_MS;
+    await runner.tick();
+    expect(sent.filter((entry) => entry.name === "sendCode")).toHaveLength(tries.length);
+  });
+
+  it("saves the last error and retries the next time it is due", async () => {
+    let failing = true;
+    const sent: Sent[] = [];
+    const otp = otpFlow(sent, { failSend: () => failing });
+    const run = await otp.start({}, { key: visitor });
+    await runner.tick();
+    expect(store.listEffects(run.id)[0]).toMatchObject({
+      status: "queued",
+      attempts: 1,
+      nextAt: clock + SECOND,
+      lastError: "smtp down",
+    });
+    failing = false;
+    clock += SECOND;
+    await runner.tick();
+    expect(store.listEffects(run.id)[0]).toMatchObject({ status: "done", attempts: 2 });
+    expect(sent.map((entry) => entry.key)).toEqual([
+      `run:${run.id}:1:sendCode`,
+      `run:${run.id}:1:sendCode`,
+    ]);
+  });
+
+  it("a failing effect never blocks the run: events still apply", async () => {
+    const otp = otpFlow([], { failSend: () => true });
+    const run = await otp.start({}, { key: visitor });
+    await runner.tick();
+    const result = await runner.engine.send(otp, visitor, "verify");
+    expect(result).toEqual({ applied: true, state: "done", runId: run.id });
+  });
+
+  it("an effect whose name the flow no longer declares backs off like a failure", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    _resetFlowRegistry();
+    flow("otp", { initial: "code", states: { code: {} } });
+    await runner.tick();
+    expect(store.listEffects(run.id)[0]).toMatchObject({
+      status: "queued",
+      attempts: 1,
+      lastError: 'flow "otp" declares no effect "sendCode"',
+    });
+  });
+
+  it("a crash after queueing: a new runner and a fresh registry run it with the saved args", async () => {
+    const before: Sent[] = [];
+    const otp = otpFlow(before);
+    const run = await otp.start({ accountId: "lin" }, { key: visitor });
+    // The first process claimed the effect and died before running it.
+    expect(
+      store.claimEffects({
+        flows: ["otp"],
+        now: clock,
+        leaseUntil: clock + 30 * SECOND,
+        limit: 10,
+      }),
+    ).toHaveLength(1);
+
+    _resetFlowRegistry();
+    const after: Sent[] = [];
+    otpFlow(after);
+    const reopened = createSqliteFlowStore(db);
+    const second = newRunner(reopened);
+    await second.tick();
+    expect(after).toEqual([]);
+
+    clock += 30 * SECOND;
+    await second.tick();
+    expect(after).toEqual([
+      expect.objectContaining({ name: "sendCode", args: { accountId: "lin" }, attempt: 1 }),
+    ]);
+    expect(before).toEqual([]);
+    expect(reopened.getEffect(store.listEffects(run.id)[0]?.id ?? "")?.status).toBe("done");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: the runner's lifecycle
+// ---------------------------------------------------------------------------
+
+describe("runner: start, wake and stop", () => {
+  it("wakes after a commit that queued an effect, without waiting for the poll", async () => {
+    const sent: Sent[] = [];
+    const otp = otpFlow(sent);
+    const slow = createFlowRunner({ store, now: () => clock, pollMs: 60_000 });
+    _setFlowEngine(slow.engine);
+    await slow.start();
+    await otp.start({}, { key: visitor });
+    for (let wait = 0; wait < 50 && sent.length === 0; wait++) await Bun.sleep(5);
+    expect(sent.map((entry) => entry.name)).toEqual(["sendCode"]);
+    await slow.stop();
+  });
+
+  it("wakes in-process for the next due row", async () => {
+    const realStart = Date.now();
+    const fired: string[] = [];
+    const soon = flow("soon", {
+      initial: "a",
+      effects: { ping: () => fired.push("ping") },
+      states: { a: { after: { "50ms": { effect: "ping" } } } },
+    });
+    const live = createFlowRunner({ store, pollMs: 60_000 });
+    _setFlowEngine(live.engine);
+    await live.start();
+    await soon.start({}, { key: visitor });
+    for (let wait = 0; wait < 100 && fired.length === 0; wait++) await Bun.sleep(5);
+    expect(fired).toEqual(["ping"]);
+    expect(Date.now() - realStart).toBeLessThan(2000);
+    await live.stop();
+  });
+
+  it("stop() releases the leases of rows it had not reached", async () => {
+    const otp = otpFlow([]);
+    for (let index = 0; index < 3; index++) {
+      await otp.start({}, { key: { visitor: `v${index}` } });
+    }
+    clock += 10 * MINUTE;
+    let stopping: Promise<void> | null = null;
+    const halting = createFlowRunner({
+      store,
+      now: () => clock,
+      onError: () => undefined,
+    });
+    _setFlowEngine(halting.engine);
+    // Stop as soon as the first timer's step commits.
+    const originalFire = halting.engine.fireTimer;
+    Object.assign(halting.engine, {
+      fireTimer: async (...args: Parameters<typeof originalFire>) => {
+        const outcome = await originalFire(...args);
+        stopping ??= halting.stop();
+        return outcome;
+      },
+    });
+    await halting.tick();
+    await stopping;
+    const timers = db
+      .query("SELECT lease_until FROM fast_flow_timers WHERE fired_at IS NULL")
+      .all() as { lease_until: number | null }[];
+    expect(timers.length).toBeGreaterThan(0);
+    expect(timers.every((row) => row.lease_until === null)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: two runners on one SQLite file
+// ---------------------------------------------------------------------------
+
+describe("runner: two runners on one file", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "fast-flow-runner-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("never run the same effect or timer twice", async () => {
+    const file = join(dir, "flows.db");
+    const storeA = createSqliteFlowStore(new Database(file));
+    const storeB = createSqliteFlowStore(new Database(file));
+    const runs: Record<string, number> = {};
+    const shared = flow("shared", {
+      initial: "a",
+      effects: {
+        hit: async (_args: unknown, { key }) => {
+          runs[key] = (runs[key] ?? 0) + 1;
+          await Bun.sleep(1);
+        },
+      },
+      states: {
+        a: {
+          enter: ({ effect }) => effect("hit"),
+          after: { "1m": "b", "30s": { effect: "hit" } },
+        },
+        b: { enter: ({ effect }) => effect("hit") },
+      },
+    });
+    const a = newRunner(storeA);
+    const b = newRunner(storeB);
+    _setFlowEngine(a.engine);
+    for (let index = 0; index < 40; index++) {
+      await shared.start({}, { key: { visitor: `v${index}` } });
+    }
+    for (let round = 0; round < 4; round++) {
+      clock += 30 * SECOND;
+      await Promise.all([a.tick(), b.tick(), a.tick(), b.tick()]);
+    }
+    // Per run: enter of a, the 30s effect timer, enter of b.
+    expect(Object.keys(runs)).toHaveLength(120);
+    expect(Object.values(runs).every((count) => count === 1)).toBe(true);
+    const timerEvents = storeA.database
+      .query("SELECT COUNT(*) AS n FROM fast_flow_events WHERE name = '$timer'")
+      .get() as { n: number };
+    expect(timerEvents.n).toBe(80);
+    const states = storeA.database
+      .query("SELECT state, COUNT(*) AS n FROM fast_flow_runs GROUP BY state")
+      .all();
+    expect(states).toEqual([{ state: "b", n: 40 }]);
+    storeA.close();
+    storeB.close();
+  });
+});

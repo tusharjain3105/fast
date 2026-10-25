@@ -6,11 +6,11 @@ import { validateStandard } from "../socket/standard-schema";
 import { flowError } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
-import { lookupFlow } from "./registry";
+import { lookupFlow, resolveRunFlow } from "./registry";
 import { resolveFlowStore } from "./resolve-store";
 import { commitStep, createStepCollector, runEnter, runHandler } from "./step";
 import type { StepCaller, StepCommit, StepPlan } from "./step";
-import type { EventRecord, EventSenderKind, FlowStore, RunRecord } from "./store";
+import type { EventRecord, EventSenderKind, FlowStore, RunRecord, TimerRecord } from "./store";
 import type {
   AnyFlow,
   CompiledEvent,
@@ -25,14 +25,17 @@ import { currentVersion } from "./version";
 export const EXPIRED_STATE = "expired";
 export const START_EVENT = "$start";
 export const IDLE_EVENT = "$idle";
-// Engine rows ($start, $idle:<rev>) use this prefix, so callers may not.
-const RESERVED_PREFIX = "$";
+export const TIMER_EVENT = "$timer";
+/** A fired timer's event id is this plus the timer id, so a double fire applies once. */
+export const TIMER_EVENT_ID_PREFIX = "timer:";
+// Engine rows ($start, $idle:<rev>, timer:<id>) use these prefixes, so callers may not.
+const RESERVED_PREFIXES = ["$", TIMER_EVENT_ID_PREFIX];
 
 export interface FlowEngineOptions {
   /** The store, or a loader called once on first use. */
   readonly store: FlowStore | (() => Promise<FlowStore>);
   readonly now?: () => number;
-  /** Called after each committed step with its queued effects; the runner executes them. */
+  /** Called after each committed step with the effect rows it queued; the runner executes them. */
   readonly onCommit?: (commit: StepCommit) => void;
 }
 
@@ -96,7 +99,16 @@ export interface FlowEngine {
   ): Promise<SendResult>;
   /** Moves live runs past their idle time to `expired`; returns how many moved. */
   expireIdle(options?: { readonly limit?: number }): Promise<number>;
+  /** Applies a due timer as a step with event id `timer:<id>` (FR4). The runner calls this. */
+  fireTimer(timer: TimerRecord): Promise<TimerOutcome>;
 }
+
+/**
+ * `fired`: applied. `stale`: the run ended, left the state or already fired it; the row
+ * is gone. `unknown-flow`: this process does not define the run's flow. `conflict`: two
+ * passes lost a rev race; the runner tries again later.
+ */
+export type TimerOutcome = "fired" | "stale" | "unknown-flow" | "conflict";
 
 async function validateData(flow: CompiledFlow, value: unknown): Promise<FlowData> {
   let data = value;
@@ -229,7 +241,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       request: undefined,
       session: undefined,
     };
-    const collector = createStepCollector(compiled.name);
+    const collector = createStepCollector(compiled);
     await runEnter({
       flow: compiled,
       run,
@@ -367,7 +379,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       request: sendOptions.request,
       session: sendOptions.session,
     };
-    const collector = createStepCollector(compiled.name);
+    const collector = createStepCollector(compiled);
     const created: RunRecord | null = isNew ? { ...run, rev: 1 } : null;
     const base = created ?? run;
     const step = base.rev + 1;
@@ -446,7 +458,8 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     input?: unknown,
     sendOptions: SendOptions = {},
   ): Promise<SendResult> {
-    if (sendOptions.eventId?.startsWith(RESERVED_PREFIX)) {
+    const eventId = sendOptions.eventId;
+    if (eventId !== undefined && RESERVED_PREFIXES.some((prefix) => eventId.startsWith(prefix))) {
       // A read only: refusing must not expire an idle run or write anything.
       const current = await find(flow, ref);
       return {
@@ -454,7 +467,9 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
         state: current?.state ?? flow._compiled.initial,
         reason: "invalid",
         runId: current?.id ?? null,
-        issues: [`event ids starting with ${RESERVED_PREFIX} are kept for the engine`],
+        issues: [
+          `event ids starting with ${RESERVED_PREFIXES.join(" or ")} are kept for the engine`,
+        ],
       };
     }
     const first = await attempt(flow, ref, event, input, sendOptions);
@@ -472,7 +487,94 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     };
   }
 
-  return { now: clock, store: getStore, start, find, draftForEvent, expireIdle, send };
+  // One pass of a timer step. The handler-free twin of attempt(): no input, no checks
+  // beyond "is this timer still live", and no caller.
+  async function fireTimerOnce(timer: TimerRecord): Promise<TimerOutcome> {
+    const store = await getStore();
+    const run = store.getRun(timer.runId);
+    if (run === null || run.endedAt !== null) {
+      store.deleteTimer(timer.id);
+      return "stale";
+    }
+    const flow = resolveRunFlow(run.flow, run.version);
+    if (flow === null) return "unknown-flow";
+    const compiled = flow._compiled;
+    const now = clock();
+    if (isIdle(run, now)) {
+      store.transaction(() => expireRun(store, run, now));
+      return "stale";
+    }
+
+    const step = run.rev + 1;
+    const collector = createStepCollector(compiled);
+    const caller: StepCaller = { actor: undefined, request: undefined, session: undefined };
+    const target = timer.target;
+    let state = run.state;
+    if ("state" in target) {
+      state = target.state;
+      if (compiled.states[state] === undefined) {
+        throw flowError(
+          "FLOW_HANDLER",
+          compiled.name,
+          `flow "${compiled.name}": timer ${timer.id} moves to "${state}", which is not a state`,
+        );
+      }
+      await runEnter({ flow: compiled, run, state, data: run.data, step, now, caller, collector });
+    } else {
+      // D4: an effect-only timer passes the run's data as it is when the timer fires.
+      collector.effectsFor(run.id, step, now)(target.effect, run.data);
+    }
+    collector.close();
+
+    const final = compiled.states[state]?.final ?? false;
+    // A timer is not a visit, so it leaves the idle clock where the last event set it.
+    const next: RunRecord = {
+      ...run,
+      state,
+      rev: step,
+      idleAt: final ? null : run.idleAt,
+      updatedAt: now,
+      endedAt: final ? now : null,
+    };
+    const plan: StepPlan = {
+      create: null,
+      update: {
+        run: next,
+        expectedRev: run.rev,
+        event: {
+          runId: run.id,
+          eventId: `${TIMER_EVENT_ID_PREFIX}${timer.id}`,
+          name: TIMER_EVENT,
+          input: null,
+          result: { applied: true, state, runId: run.id },
+          actor: null,
+          sender: "timer",
+          at: now,
+        },
+      },
+      enter: "state" in target ? state : null,
+      effects: collector.effects,
+      writes: collector.writes,
+      firedTimer: "state" in target ? undefined : timer.id,
+    };
+    const saved = store.transaction((): RunRecord | "stale" | null => {
+      const current = store.getTimer(timer.id);
+      if (current === null || current.firedAt !== null) return "stale";
+      return commitStep(store, compiled, plan, now);
+    });
+    if (saved === "stale") return "stale";
+    if (saved === null) return "conflict";
+    options.onCommit?.({ run: saved, effects: collector.effects });
+    return "fired";
+  }
+
+  async function fireTimer(timer: TimerRecord): Promise<TimerOutcome> {
+    const first = await fireTimerOnce(timer);
+    if (first !== "conflict") return first;
+    return fireTimerOnce(timer);
+  }
+
+  return { now: clock, store: getStore, start, find, draftForEvent, expireIdle, send, fireTimer };
 }
 
 let defaultEngine: FlowEngine | null = null;

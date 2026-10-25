@@ -1,4 +1,9 @@
-export type FlowErrorCode = "FLOW_DEFINITION" | "FLOW_DATA" | "FLOW_KEY" | "FLOW_HANDLER";
+export type FlowErrorCode =
+  | "FLOW_DEFINITION"
+  | "FLOW_DATA"
+  | "FLOW_KEY"
+  | "FLOW_HANDLER"
+  | "FLOW_EFFECT";
 
 export interface FlowError extends Error {
   readonly code: FlowErrorCode;

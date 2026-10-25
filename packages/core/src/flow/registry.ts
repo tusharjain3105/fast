@@ -1,5 +1,5 @@
 import { flowError } from "./errors";
-import type { AnyFlow } from "./types";
+import type { AnyEffect, AnyFlow } from "./types";
 
 // Name, then version: today one current definition per name. Pinned versions (task 4)
 // add entries beside `current` without changing how a name is claimed.
@@ -50,4 +50,19 @@ export function listFlows(): AnyFlow[] {
 
 export function _resetFlowRegistry(): void {
   flows.clear();
+}
+
+/**
+ * The definition a stored run executes: its pinned version when this process holds it,
+ * else the current one. Timers and effects resolve through here only.
+ */
+export function resolveRunFlow(name: string, version: string): AnyFlow | null {
+  return lookupFlow(name, version) ?? lookupFlow(name);
+}
+
+/** The function behind a queued effect, by the flow, version and name its row records. */
+export function resolveEffect(flowName: string, version: string, name: string): AnyEffect | null {
+  const effects = resolveRunFlow(flowName, version)?._compiled.effects;
+  if (effects === undefined || !Object.hasOwn(effects, name)) return null;
+  return effects[name] ?? null;
 }

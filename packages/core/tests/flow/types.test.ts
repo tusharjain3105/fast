@@ -14,6 +14,15 @@ describe("flow(): types", () => {
       from: "page",
       idle: "30m",
       initial: "identify",
+      effects: {
+        "send-code": ({ accountId }: { accountId: string }, { key, run, attempt }) => [
+          accountId,
+          key,
+          run.flow,
+          attempt,
+        ],
+        notify: () => undefined,
+      },
       states: {
         identify: {
           on: {
@@ -29,7 +38,7 @@ describe("flow(): types", () => {
           },
         },
         otp: {
-          enter: ({ data, effect }) => effect("send-code", (key) => [data.accountId, key]),
+          enter: ({ data, effect }) => effect("send-code", { accountId: data.accountId ?? "" }),
           after: { "10m": "identify" },
           on: {
             verify: {
@@ -62,11 +71,12 @@ describe("flow(): types", () => {
   it("a flow with one state and inline handlers infers its state names", () => {
     const single = flow("single", {
       initial: "only",
+      effects: { ping: () => "pong" },
       states: {
         only: {
           enter: ({ db, effect }) => {
             db.write((tx) => tx.exec("SELECT 1"));
-            effect("ping", (key) => key);
+            effect("ping");
           },
           on: {
             again: { handle: ({ to }) => to("only") },
@@ -83,13 +93,76 @@ describe("flow(): types", () => {
   it("a flow whose every state has inline functions infers its state names", () => {
     const busy = flow("busy", {
       initial: "a",
+      effects: { arrived: (at: number) => at },
       states: {
         a: { on: { go: { handle: ({ to }) => to("b") } } },
-        b: { enter: ({ effect }) => effect("arrived", (key) => key) },
+        b: { enter: ({ effect }) => effect("arrived", 1) },
       },
     });
     const initial: "a" | "b" = busy.initial;
     expect(initial).toBe("a");
+  });
+
+  it("effect(): names come from effects and args from each function", () => {
+    const mail = flow("mail", {
+      initial: "a",
+      effects: {
+        welcome: ({ userId }: { userId: string }) => userId,
+        ping: (_args?: { loud: boolean }) => undefined,
+      },
+      states: {
+        a: {
+          enter: ({ effect }) => {
+            effect("welcome", { userId: "u1" });
+            effect("ping");
+            effect("ping", { loud: true });
+            // @ts-expect-error: "nope" is not a declared effect
+            effect("nope", {});
+            // @ts-expect-error: welcome's args need userId
+            effect("welcome", { user: "u1" });
+            // @ts-expect-error: welcome's args are required
+            effect("welcome");
+          },
+          after: { "1h": { effect: "welcome" } },
+        },
+      },
+    });
+    expect(mail.name).toBe("mail");
+  });
+
+  it("an effect-only timer next to a transition keeps the effects' context typed", () => {
+    const timed = flow("timed", {
+      initial: "a",
+      effects: { remind: (_args: { id: string }, { key }) => key },
+      states: { a: { after: { "1h": "b", "2h": { effect: "remind" } } }, b: {} },
+    });
+    expect(timed.name).toBe("timed");
+  });
+
+  it("a flow without effects accepts no effect name", () => {
+    const quiet = flow("quiet", {
+      initial: "a",
+      states: {
+        a: {
+          // @ts-expect-error: no effects are declared
+          enter: ({ effect }) => effect("anything", {}),
+        },
+      },
+    });
+    expect(quiet.name).toBe("quiet");
+  });
+
+  it("flow.steps() takes effects too", () => {
+    const onboarding = flow.steps(
+      "onboarding",
+      {
+        per: "user",
+        until: "finished",
+        effects: { welcome: ({ userId }: { userId: string }) => userId },
+      },
+      [({ effect }) => effect("welcome", { userId: "u1" }), "1h"],
+    );
+    expect(onboarding.name).toBe("onboarding");
   });
 
   it("per function keys and flow-level events", () => {

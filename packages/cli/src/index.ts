@@ -3990,6 +3990,36 @@ export default undefined;
       fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
     } as typeof serveOptions;
 
+    // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
+    const { startFlows } = await import("./flows");
+    const flowsRuntime = await startFlows({
+      projectPath,
+      config: fastConfig,
+      onImportError: (file, error) => {
+        console.error(kleur.red(`[flows] could not load ${file}:`), error);
+      },
+    });
+    if (flowsRuntime !== null) {
+      const names = flowsRuntime.flows;
+      console.log(
+        kleur.dim(
+          `   Flows: ${names.length} flow${names.length === 1 ? "" : "s"} (${names.join(", ")}), runner started`,
+        ),
+      );
+      // Leases are released on the way out, so another process takes the rows at once.
+      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.once(signal, () => {
+          const stopped = flowsRuntime.stop().catch((error: unknown) => {
+            console.error(kleur.red("[flows] stopping the runner failed:"), error);
+          });
+          void Promise.race([stopped, Bun.sleep(5000)]).finally(() =>
+            process.exit(exitCodes[signal]),
+          );
+        });
+      }
+    }
+
     const appRoutes = isDev ? null : prodRoutes();
     const server = Bun.serve<WsData>(
       isDev

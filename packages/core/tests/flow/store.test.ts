@@ -215,12 +215,14 @@ describe("createSqliteFlowStore(): events, timers and effects", () => {
       runId: "run_aaaaaaaaaaaaaaaaaaaaaa",
       step: 2,
       name: "send-code",
+      args: { accountId: "ada" },
       key: "run:run_aaaaaaaaaaaaaaaaaaaaaa:2:send-code",
       status: "queued" as const,
       attempts: 0,
       nextAt: 1000,
       leaseUntil: null,
       lastError: null,
+      createdAt: 1000,
     };
     store.insertEffect(effect);
     expect(store.listEffects("run_aaaaaaaaaaaaaaaaaaaaaa")).toEqual([effect]);

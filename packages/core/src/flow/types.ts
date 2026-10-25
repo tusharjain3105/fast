@@ -38,9 +38,36 @@ export interface FlowDbAccess {
   write(fn: (tx: Database) => void): void;
 }
 
-export type EffectFunction = (idempotencyKey: string) => unknown;
+/** What an effect receives beside its args. `key` is stable across retries of the same effect. */
+export interface EffectContext {
+  readonly key: string;
+  readonly run: { readonly id: string; readonly flow: string };
+  /** 1 on the first try. */
+  readonly attempt: number;
+}
 
-export interface EnterArgs<S extends string, D> {
+/** An effect named on the flow: JSON args in, any outside call out. */
+export type EffectFunction<A = never> = (args: A, context: EffectContext) => unknown;
+
+/** Effect args by name: what `effect(name, args)` takes. Inferred from the `effects` option. */
+export type EffectArgsMap = Readonly<Record<string, unknown>>;
+
+/** No effects declared: `effect()` accepts no name. */
+export type NoEffects = Readonly<Record<never, never>>;
+
+/**
+ * The `effects` option, mapped from the args each name takes. A mapped type rather than a
+ * plain generic so each function's `context` parameter is typed without an annotation.
+ */
+export type EffectsOption<EF> = { readonly [K in keyof EF]: EffectFunction<EF[K]> };
+
+/** `effect(name, args)`: queues a declared effect; args are optional when the function's are. */
+export type QueueEffect<EF> = <K extends keyof EF & string>(
+  name: K,
+  ...args: undefined extends EF[K] ? [args?: EF[K]] : [args: EF[K]]
+) => void;
+
+export interface EnterArgs<S extends string, D, EF = NoEffects> {
   readonly data: Readonly<D>;
   readonly key: unknown;
   readonly run: FlowRunInfo<S>;
@@ -48,31 +75,33 @@ export interface EnterArgs<S extends string, D> {
   readonly request: Request | undefined;
   readonly session: unknown;
   readonly db: FlowDbAccess;
-  effect(name: string, fn: EffectFunction): void;
+  readonly effect: QueueEffect<EF>;
   start(other: AnyFlow, input?: FlowData): Promise<void>;
 }
 
-export interface HandleArgs<S extends string, D, I> extends EnterArgs<S, D> {
+export interface HandleArgs<S extends string, D, I, EF = NoEffects> extends EnterArgs<S, D, EF> {
   readonly input: I;
   to(state: S, patch?: Partial<D>): StepDecision<S>;
   fail(errors: Readonly<Record<string, string>>, patch?: Partial<D>): StepDecision<S>;
   ignore(): StepDecision<S>;
 }
 
-export type HandleFunction<S extends string, D, I> = (
-  args: HandleArgs<S, D, I>,
+export type HandleFunction<S extends string, D, I, EF = NoEffects> = (
+  args: HandleArgs<S, D, I, EF>,
 ) => StepDecision<S> | Promise<StepDecision<S>>;
 
-export type EnterFunction<S extends string, D> = (args: EnterArgs<S, D>) => void | Promise<void>;
+export type EnterFunction<S extends string, D, EF = NoEffects> = (
+  args: EnterArgs<S, D, EF>,
+) => void | Promise<void>;
 
 export interface RateLimitOption {
   readonly window: Duration;
   readonly max: number;
 }
 
-export interface EventOptions<S extends string, D, I> {
+export interface EventOptions<S extends string, D, I, EF = NoEffects> {
   readonly input?: StandardSchemaV1<unknown, I>;
-  readonly handle: HandleFunction<S, D, I> | S | FlowIgnore;
+  readonly handle: HandleFunction<S, D, I, EF> | S | FlowIgnore;
   readonly from?: FlowSender;
   /** Stored now; enforced once PRD-146 lands. */
   readonly rateLimit?: RateLimitOption;
@@ -80,15 +109,23 @@ export interface EventOptions<S extends string, D, I> {
 }
 
 /** An event: options with a handler, a state name to move to, or `ignore`. */
-export type EventSpec<S extends string, D, I> = S | FlowIgnore | EventOptions<S, D, I>;
+export type EventSpec<S extends string, D, I, EF = NoEffects> =
+  | S
+  | FlowIgnore
+  | EventOptions<S, D, I, EF>;
 
+/**
+ * An effect-only timer: calls the named effect with the run's data at fire time. The name
+ * is checked when the flow is defined, not by the type: naming the flow's effects here
+ * fixes their inference before the effect functions are read, untyping their context.
+ */
 export interface TimerEffect {
   readonly effect: string;
 }
 
-export interface StateOptions<S extends string, D, E> {
-  readonly on?: { readonly [K in keyof E]: EventSpec<S, D, E[K]> };
-  readonly enter?: EnterFunction<S, D>;
+export interface StateOptions<S extends string, D, E, EF = NoEffects> {
+  readonly on?: { readonly [K in keyof E]: EventSpec<S, D, E[K], EF> };
+  readonly enter?: EnterFunction<S, D, EF>;
   readonly after?: { readonly [key: Duration]: S | TimerEffect };
   readonly final?: boolean;
   readonly redirect?: string;
@@ -106,32 +143,47 @@ export interface AccessArgs<D> {
 }
 
 /** Options shared by `flow()` and `flow.steps()`. */
-export interface FlowBaseOptions<S extends string, D, DI, FE> {
+export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
   readonly data?: StandardSchemaV1<DI, D>;
+  /** Outside calls, named once; queued with `effect(name, args)` and run after the step commits. */
+  readonly effects?: EffectsOption<EF>;
   readonly per?: PerOption;
   readonly from?: FlowSender;
   readonly idle?: Duration;
   readonly view?: (args: ViewArgs<D>) => unknown;
   readonly access?: (args: AccessArgs<D>) => boolean | Promise<boolean>;
-  readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K]> };
+  readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K], EF> };
   readonly external?: readonly string[];
   readonly migrate?: Readonly<Record<string, S>>;
   readonly retain?: Duration;
 }
 
-export interface FlowOptions<S extends string, T, D, DI, FE> extends FlowBaseOptions<S, D, DI, FE> {
+export interface FlowOptions<
+  S extends string,
+  T,
+  D,
+  DI,
+  FE,
+  EF = NoEffects,
+> extends FlowBaseOptions<S, D, DI, FE, EF> {
   readonly initial: NoInfer<S>;
   // State names (S) come from the keys alone and event inputs (T) from each state's
   // events. Split so a flow whose every state has inline handlers still infers S:
   // TypeScript cannot read keys out of the reverse-mapped T before typing those handlers.
   readonly states: { readonly [K in S]: unknown } & {
-    readonly [K in keyof T]: StateOptions<S, D, T[K]>;
+    readonly [K in keyof T]: StateOptions<S, D, T[K], EF>;
   };
 }
 
-export type StepItem<D> = EnterFunction<string, D> | Duration;
+export type StepItem<D, EF = NoEffects> = EnterFunction<string, D, EF> | Duration;
 
-export interface StepsOptions<D, DI, FE> extends FlowBaseOptions<string, D, DI, FE> {
+export interface StepsOptions<D, DI, FE, EF = NoEffects> extends FlowBaseOptions<
+  string,
+  D,
+  DI,
+  FE,
+  EF
+> {
   /** An event that ends the run from any step. */
   readonly until?: string;
 }
@@ -142,6 +194,7 @@ export interface StepsOptions<D, DI, FE> extends FlowBaseOptions<string, D, DI, 
 
 export type AnyHandle = (args: never) => unknown;
 export type AnyEnter = (args: never) => void | Promise<void>;
+export type AnyEffect = (args: never, context: EffectContext) => unknown;
 
 export interface CompiledEvent {
   readonly name: string;
@@ -183,6 +236,7 @@ export interface CompiledFlow {
   readonly access: ((args: never) => boolean | Promise<boolean>) | undefined;
   readonly on: Readonly<Record<string, CompiledEvent>>;
   readonly external: readonly string[];
+  readonly effects: Readonly<Record<string, AnyEffect>>;
   readonly migrate: Readonly<Record<string, string>>;
   readonly states: Readonly<Record<string, CompiledState>>;
   /** Where the flow was defined, so a second file reusing the name is caught. */
