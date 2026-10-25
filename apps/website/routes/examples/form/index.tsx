@@ -34,6 +34,7 @@ function LoginForm() {
     setSubmitting(true);
     await fetch("/auth/sign-in", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: email(), password: password() }),
     });
     setSubmitting(false);
@@ -70,6 +71,7 @@ function LoginForm() {
   const onSubmit = async (data) => {
     await fetch("/auth/sign-in", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(data),
     });
   };
@@ -116,6 +118,7 @@ const loginForm = form({
   onSubmit: async (values) => {
     await fetch("/auth/sign-in", {
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(values),
     });
   },

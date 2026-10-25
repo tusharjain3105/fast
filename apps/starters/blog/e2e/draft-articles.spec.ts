@@ -19,7 +19,7 @@ test.describe("draft articles by slug", () => {
   });
 
   test("an anonymous visitor cannot like or comment on a draft", async ({ request }) => {
-    const like = await request.post(`/api${SEEDED_DRAFT}/like`, ANONYMOUS);
+    const like = await request.post(`/api${SEEDED_DRAFT}/like`, { ...ANONYMOUS, data: {} });
     expect(like.status()).toBe(404);
     const comment = await request.post(`/api${SEEDED_DRAFT}/comments`, {
       ...ANONYMOUS,
