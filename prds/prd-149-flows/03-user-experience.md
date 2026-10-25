@@ -18,6 +18,9 @@ The end user never sees "a flow". They see a login that behaves, every time. Eac
 | U12 | Opened the email link on another device | Depends on the link type; never a bare error, never a silent sign-in of a device the person cannot see | A single-use link token; the flow says what another device may do (see U12 in detail) |
 | U13 | Outage when an email was due | The email arrives once, late, after recovery | Overdue timers fire on boot; effects are keyed, so they are not sent twice |
 | U14 | Finished onboarding early | No more nudges | `finished` moves the run on; leaving cancels its timers |
+| U16 | Slow network on "Continue" | The button shows pending at once; after 8 s a "Still working" note; never a second code | Same event id on every resend; `run.pending`, `run.slow` |
+| U17 | Connection drops mid-step | "You're offline" with a retry; it resends by itself when back online and moves on once | Resend with the same id; `run.error`, `run.retry()` |
+| U18 | Stale tab acts after another tab moved on | The current step, with "This step was already completed" | 409 with the current state; `run.notice` |
 | U15 | Screen reader user | Moving to a new step moves focus to its heading and announces it | The run handle exposes the step change; Fast's `Switch` moves focus |
 
 ## U12 in detail: an email link opened somewhere else

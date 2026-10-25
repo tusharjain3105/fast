@@ -184,6 +184,35 @@ What the types give you:
 - `run.errors.code` exists because `verify`'s schema has `code`.
 - `run.view` is exactly what `view()` returns. `data` never reaches the browser.
 
+## What `run.state` is before anything happens (Proposed)
+
+`run.state` is never `undefined` and there is no `"loading"` state. The route is server-rendered, so the page always starts with the real state.
+
+| Situation | `run.state` on first render | Row in the database? |
+|---|---|---|
+| First visit, no run yet | The flow's `initial` (`"identify"`) | No. A run is created by its first event, so page views and bots create nothing |
+| A run in progress | Its current state, from the database | Yes |
+| The run ended | Its final state (`"done"`) until it is cleaned up, then `initial` again | Yes, until retention ends |
+| Idle too long | `"expired"`, a built-in state every flow with `idle` gets | Yes |
+| `per: "user"` with nobody signed in | The route's auth rule applies first (redirect to login); `use()` throws if reached anyway | No |
+| A keyed run that does not exist or fails `access()` | The page 404s | No |
+| Client-side navigation to the page | Same as above: the server partial carries the state with the HTML | |
+
+## Slow or flaky network (Proposed)
+
+The server decides every step, so the page never guesses the next state. What it does while waiting:
+
+| What the network does | What the page does |
+|---|---|
+| Slow answer | `run.pending` (or `run.pending("verify")`) is true at once; buttons bound to it disable. After 8 s `run.slow` turns true for a "Still working" note. The state stays put until the server answers |
+| Request fails (offline, timeout, 5xx) | The client resends the **same event id** 3 times with backoff, so a step applied but unanswered is not applied twice. Then `run.error` is `"offline"` and `run.retry()` resends it, also on the browser's `online` event |
+| Response lost after the server applied it | The resend gets the stored result (G1): one code sent, the page moves on |
+| Clicked before JavaScript loaded | The form posts natively (PRD-49) with a hidden event id; a second native submit carries the same id |
+| Two quick clicks of different events (`back`, then `submit`) | Sends from one page are queued per run, in order |
+| The tab was stale (the run moved on in another tab) | The server answers 409 with the current state and view; the page switches to it and shows `run.notice`: "This step was already completed" |
+| Live updates drop and reconnect | Each push carries `rev`; older pushes are ignored, and a reconnect fetches the current `rev` |
+| Countdowns (`cooldown`, `timeLeft`) | Computed from the server's due time and the server clock offset, not a local counter, so a slow answer does not skew them |
+
 ## Starting and reaching runs from the server
 
 ```ts
