@@ -27,7 +27,20 @@ bun run bench self          # Fast against its own previous runs
 bun run bench client        # js-framework-benchmark: Fast, Solid, Svelte, React, Vue
 bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), k6 at 50 and 200 connections
 bun run bench server --only fast,elysia --runtime bun
+bun run bench server --only fast,elysia --routes ssr,json --connections 50 --duration 60 --no-batteries
 ```
+
+The server suite can be narrowed for a targeted run:
+
+- `--routes ssr,json`: only these routes (unknown names fail and list the known ones), including
+  `ws-echo` and `ws-broadcast`.
+- `--connections 50`: only these connection levels.
+- `--duration 60`: seconds per measured run (default 5). Each scenario runs a warmup plus 3
+  measured runs, so one scenario takes about 4 x the duration. A run with a non-default duration
+  is compared with earlier runs but never becomes a baseline.
+- `--no-batteries`: skip the batteries variants.
+
+Baselines are kept per scenario, so a narrowed run is compared only on the scenarios it ran.
 
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
 earlier run of the same suite, machine and mode. The threshold is the larger of
@@ -106,6 +119,27 @@ for one server: it starts the server alone, does one warmup and 3 measured 5-sec
 runs, and stops it. Frameworks take turns per route and level. Requests per second
 and p50/p99 count successful responses only; the error rate counts the rest. The
 levels driven are recorded in the result's `environment.connections`.
+
+### WebSocket scenarios
+
+Only the bare `fast` and `elysia` apps serve WebSockets; the other targets run without them,
+nothing is excluded. Fast uses a route's `socket` export, Elysia its `.ws()` routes.
+
+| Route | Load | Measures |
+|---|---|---|
+| `ws-echo` (`/ws-echo`) | each k6 VU holds one connection, sends `{"id":n,"text":"hello"}` and waits for the same text back before the next, at the suite's levels | round trips per second, round-trip p50/p99 |
+| `ws-broadcast` (`/ws-broadcast`) | 100 clients in one room (`ws-broadcast/c=100`, whatever the levels); only VU 1 sends `{"id":n,"sentAt":ms}`, the next once its own copy is back | deliveries per second across all clients, send-to-receive p50/p99 on the receivers |
+
+Both report `rps` in `msg/s`. The error rate counts failed connections, replies that differ
+from the message, deliveries a receiver never got or got twice, and sends whose own copy never
+came back to the broadcast sender within 500ms (it then sends the next). A run where nothing
+came back reports the window as its latency rather than 0. The script is `k6/ws.js` (`k6/websockets`);
+it times with k6's test-run clock, which has microseconds and is shared by every VU, since
+`Date.now()` has whole milliseconds. The broadcast sender waits 1 second for the room to fill
+before its measured window. Before any load, the echo must come back byte for byte and a
+broadcast must reach 3 test clients, the sender included (the check resends every 200ms for up
+to 2 seconds, as a first connection can join the room late); an app that fails is excluded from
+the ws scenarios with its reasons and still runs the HTTP routes.
 
 1000 connections are off by default (PM decision, 2026-10-11). macOS caps a listen
 backlog at `kern.ipc.somaxconn`, 128 unless raised with sudo, and resets the

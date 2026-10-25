@@ -15,9 +15,12 @@ import {
   BATTERIES_PROFILE,
   BATTERIES_ROUTES,
   checkConformance,
+  checkSocketConformance,
   fetchHeaderNames,
   fetchRoutes,
+  fetchSocketEcho,
   ROUTES,
+  SOCKET_ROUTES,
 } from "../src/conformance";
 import type { RouteSpec } from "../src/conformance";
 import { prepareTarget, SERVER_TARGETS, startServer } from "../src/servers";
@@ -110,6 +113,9 @@ describe("server conformance: every implementation", () => {
   const bodies = new Map<string, Record<string, string>>();
   const headerNames = new Map<string, Record<string, string[]>>();
   const problems = new Map<string, string[]>();
+  const echoes = new Map<string, string>();
+  const socketProblems = new Map<string, string[]>();
+  const socketTargets = SERVER_TARGETS.filter((target) => target.sockets === true);
 
   beforeAll(async () => {
     for (const target of SERVER_TARGETS) {
@@ -120,6 +126,10 @@ describe("server conformance: every implementation", () => {
         bodies.set(target.id, await fetchRoutes(server.url, profile));
         headerNames.set(target.id, await fetchHeaderNames(server.url, profile));
         problems.set(target.id, await checkConformance(server.url, profile));
+        if (target.sockets === true) {
+          echoes.set(target.id, await fetchSocketEcho(server.url));
+          socketProblems.set(target.id, await checkSocketConformance(server.url));
+        }
       } finally {
         await server.stop();
       }
@@ -131,6 +141,25 @@ describe("server conformance: every implementation", () => {
       expect(problems.get(target.id)).toEqual([]);
     });
   }
+
+  it("only the bare Fast and Elysia apps serve the WebSocket routes", () => {
+    expect(socketTargets.map((target) => target.id)).toEqual(["fast", "elysia"]);
+  });
+
+  for (const target of socketTargets) {
+    it(`${target.id}: passes WebSocket conformance`, () => {
+      expect(socketProblems.get(target.id)).toEqual([]);
+    });
+  }
+
+  it("the ws-capable apps echo byte-identical text", () => {
+    for (const target of socketTargets) {
+      expect({ id: target.id, echo: echoes.get(target.id) }).toEqual({
+        id: target.id,
+        echo: '{"id":1,"text":"hello"}',
+      });
+    }
+  });
 
   function expectSameBodies(ids: string[], referenceId: string, routes: RouteSpec[]): void {
     const reference = bodies.get(referenceId);
@@ -205,4 +234,70 @@ describe("server conformance: a broken implementation", () => {
     expect(found.some((problem) => problem.startsWith("ssr: status 404"))).toBe(true);
     expect(found.some((problem) => problem.startsWith("plaintext"))).toBe(false);
   });
+});
+
+// ---------------------------------------------------------------------------
+// WebSocket conformance: an echo round trip and a broadcast to every client
+// ---------------------------------------------------------------------------
+
+describe("server conformance: WebSocket routes", () => {
+  function fixture(...args: string[]): ServerTarget {
+    return {
+      id: args.length === 0 ? "ws-good" : "ws-broken",
+      framework: { name: "fixture", version: "0.0.0" },
+      runtime: { name: "bun", version: Bun.version },
+      cwd: join(import.meta.dir, "fixtures"),
+      command: () => [process.execPath, "good-server.ts", ...args],
+    };
+  }
+
+  it("names ws-echo and ws-broadcast", () => {
+    expect(SOCKET_ROUTES.map((route) => `${route.name} ${route.path}`)).toEqual([
+      "ws-echo /ws-echo",
+      "ws-broadcast /ws-broadcast",
+    ]);
+  });
+
+  it("a conforming server: no problems", async () => {
+    const server = await startServer(fixture());
+    try {
+      expect(await checkSocketConformance(server.url)).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+
+  it("a server whose clients join the room late: passes, the check resends until all have it", async () => {
+    const server = await startServer({ ...fixture("--slow-join"), id: "ws-slow" });
+    try {
+      expect(await checkSocketConformance(server.url)).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+
+  it("a server that alters the echo and skips the sender: fails, naming both routes", async () => {
+    const server = await startServer(fixture("--broken-ws"));
+    try {
+      const found = await checkSocketConformance(server.url);
+      expect(found).toHaveLength(2);
+      expect(found[0]).toMatch(/^ws-echo: got "\{\\"ID\\":1,\\"TEXT\\":\\"HELLO\\"\}", expected/);
+      expect(found[1]).toMatch(/^ws-broadcast: client 1 of 3 got nothing within \d+ms/);
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+
+  it("a server without the routes: fails, naming both", async () => {
+    const server = await startServer({
+      ...fixture(),
+      command: () => [process.execPath, "broken-server.ts"],
+    });
+    try {
+      const found = await checkSocketConformance(server.url);
+      expect(found.map((problem) => problem.split(":")[0])).toEqual(["ws-echo", "ws-broadcast"]);
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
 });

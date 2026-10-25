@@ -57,6 +57,14 @@ export type Scenario = MeasuredScenario | ImportedScenario;
 export interface SuiteContext {
   only: string[];
   runtime: RuntimeName | null;
+  /** Route names to keep (`--routes`); empty keeps all. Suites without routes ignore it. */
+  routes?: string[];
+  /** Connection levels to run (`--connections`); empty keeps the suite's defaults. */
+  connections?: number[];
+  /** Seconds per measured run (`--duration`); null keeps the suite's default. */
+  durationSeconds?: number | null;
+  /** False drops the batteries variants (`--no-batteries`). */
+  batteries?: boolean;
   /** The run's output, for progress and conditions a suite reports as it goes. */
   log: (line: string) => void;
 }
@@ -83,6 +91,10 @@ export interface BenchArgs {
   suites: string[];
   only: string[];
   runtime: RuntimeName | null;
+  routes: string[];
+  connections: number[];
+  durationSeconds: number | null;
+  batteries: boolean;
 }
 
 export interface RunBenchOptions {
@@ -103,17 +115,48 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { only: { type: "string" }, runtime: { type: "string" } },
+    options: {
+      only: { type: "string" },
+      runtime: { type: "string" },
+      routes: { type: "string" },
+      connections: { type: "string" },
+      duration: { type: "string" },
+      "no-batteries": { type: "boolean" },
+    },
   });
   const runtime = values.runtime ?? null;
   if (runtime !== null && runtime !== "node" && runtime !== "bun") {
     throw new Error(`--runtime must be node or bun, got "${runtime}"`);
   }
-  const only = (values.only ?? "")
+  const connections = splitList(values.connections).map((raw) =>
+    positiveInteger(raw, "--connections"),
+  );
+  const durationSeconds =
+    values.duration === undefined ? null : positiveInteger(values.duration, "--duration");
+  return {
+    suites: positionals,
+    only: splitList(values.only),
+    runtime,
+    routes: splitList(values.routes),
+    connections,
+    durationSeconds,
+    batteries: values["no-batteries"] !== true,
+  };
+}
+
+function splitList(raw: string | undefined): string[] {
+  return (raw ?? "")
     .split(",")
     .map((name) => name.trim())
     .filter((name) => name.length > 0);
-  return { suites: positionals, only, runtime };
+}
+
+function positiveInteger(raw: string, flag: string): number {
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`${flag} takes positive whole numbers, got "${raw}"`);
+  }
+  return value;
 }
 
 function importedSamples(scenario: ImportedScenario): Map<string, number[]> {
@@ -367,7 +410,16 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
   const only = args.only.length === 0 && args.suites.length === 0 ? ["fast"] : args.only;
   let allSaved = true;
   for (const suite of chosen) {
-    const saved = await runSuite(suite, { only, runtime: args.runtime, log }, options);
+    const context: SuiteContext = {
+      only,
+      runtime: args.runtime,
+      routes: args.routes,
+      connections: args.connections,
+      durationSeconds: args.durationSeconds,
+      batteries: args.batteries,
+      log,
+    };
+    const saved = await runSuite(suite, context, options);
     allSaved &&= saved;
   }
   return allSaved ? 0 : 1;

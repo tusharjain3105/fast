@@ -318,3 +318,141 @@ export async function checkConformance(
   }
   return problems;
 }
+
+export interface SocketRoute {
+  name: "ws-echo" | "ws-broadcast";
+  path: string;
+}
+
+/** Served by the targets marked `sockets` only; checked with checkSocketConformance. */
+export const SOCKET_ROUTES: SocketRoute[] = [
+  { name: "ws-echo", path: "/ws-echo" },
+  { name: "ws-broadcast", path: "/ws-broadcast" },
+];
+
+export const SOCKET_ECHO_MESSAGE = JSON.stringify({ id: 1, text: "hello" });
+const BROADCAST_CLIENTS = 3;
+const SOCKET_TIMEOUT_MS = 2000;
+// The server joins a client to the room in its open handler, which can run after the client
+// already sees the connection open (Fast's first one also imports the route module). So the
+// sender tries again, a new id every RESEND_MS, until one message reaches every client.
+const RESEND_MS = 200;
+const POLL_MS = 10;
+
+function broadcastMessage(id: number): string {
+  return JSON.stringify({ id, sentAt: 0 });
+}
+
+function socketUrl(baseUrl: string, path: string): string {
+  return `${baseUrl.replace(/^http/, "ws")}${path}`;
+}
+
+function openSocket(url: string): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new Error(`did not open within ${SOCKET_TIMEOUT_MS}ms`));
+    }, SOCKET_TIMEOUT_MS);
+    socket.onopen = () => {
+      clearTimeout(timer);
+      resolve(socket);
+    };
+    socket.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error("connection failed"));
+    };
+  });
+}
+
+/** The next text frame, or null when none arrives in time. */
+function nextMessage(socket: WebSocket): Promise<string | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), SOCKET_TIMEOUT_MS);
+    socket.onmessage = (event) => {
+      clearTimeout(timer);
+      resolve(typeof event.data === "string" ? event.data : Buffer.from(event.data).toString());
+    };
+  });
+}
+
+/** What the echo route sends back for SOCKET_ECHO_MESSAGE; "" when nothing came. */
+export async function fetchSocketEcho(baseUrl: string): Promise<string> {
+  const socket = await openSocket(socketUrl(baseUrl, "/ws-echo"));
+  try {
+    const reply = nextMessage(socket);
+    socket.send(SOCKET_ECHO_MESSAGE);
+    return (await reply) ?? "";
+  } finally {
+    socket.close();
+  }
+}
+
+async function echoProblem(baseUrl: string): Promise<string | null> {
+  const reply = await fetchSocketEcho(baseUrl);
+  if (reply === SOCKET_ECHO_MESSAGE) return null;
+  if (reply === "") return `ws-echo: no reply within ${SOCKET_TIMEOUT_MS}ms`;
+  return `ws-echo: got ${JSON.stringify(reply)}, expected ${JSON.stringify(SOCKET_ECHO_MESSAGE)}`;
+}
+
+function inboxOf(socket: WebSocket): string[] {
+  const inbox: string[] = [];
+  socket.onmessage = (event) => {
+    inbox.push(typeof event.data === "string" ? event.data : Buffer.from(event.data).toString());
+  };
+  return inbox;
+}
+
+async function broadcastProblem(baseUrl: string): Promise<string | null> {
+  const url = socketUrl(baseUrl, "/ws-broadcast");
+  const clients: WebSocket[] = [];
+  try {
+    for (let index = 0; index < BROADCAST_CLIENTS; index++) clients.push(await openSocket(url));
+    const inboxes = clients.map((client) => inboxOf(client));
+    const sent: string[] = [];
+    const deadline = Date.now() + SOCKET_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const message = broadcastMessage(sent.length + 1);
+      sent.push(message);
+      clients[0]?.send(message);
+      const resendAt = Math.min(Date.now() + RESEND_MS, deadline);
+      while (Date.now() < resendAt) {
+        if (inboxes.every((inbox) => inbox.includes(message))) return null;
+        await Bun.sleep(POLL_MS);
+      }
+    }
+    for (const [index, inbox] of inboxes.entries()) {
+      const client = `client ${index + 1} of ${BROADCAST_CLIENTS}`;
+      const stray = inbox.find((frame) => !sent.includes(frame));
+      if (stray !== undefined) {
+        return `ws-broadcast: ${client} got ${JSON.stringify(stray)}, expected one of the ${sent.length} sent, e.g. ${JSON.stringify(sent[0])}`;
+      }
+      if (inbox.length === 0) {
+        return `ws-broadcast: ${client} got nothing within ${SOCKET_TIMEOUT_MS}ms (client 1 sent ${sent.length})`;
+      }
+    }
+    return `ws-broadcast: no message of the ${sent.length} client 1 sent reached all ${BROADCAST_CLIENTS} clients within ${SOCKET_TIMEOUT_MS}ms`;
+  } finally {
+    for (const client of clients) client.close();
+  }
+}
+
+async function attempt(name: string, check: () => Promise<string | null>): Promise<string | null> {
+  try {
+    return await check();
+  } catch (error) {
+    return `${name}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * One line per WebSocket route that is wrong: the echo must come back byte for byte, and a
+ * broadcast must reach every client in the room, the sender included.
+ */
+export async function checkSocketConformance(baseUrl: string): Promise<string[]> {
+  const problems = [
+    await attempt("ws-echo", () => echoProblem(baseUrl)),
+    await attempt("ws-broadcast", () => broadcastProblem(baseUrl)),
+  ];
+  return problems.filter((problem): problem is string => problem !== null);
+}
