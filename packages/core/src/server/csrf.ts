@@ -46,6 +46,15 @@ const CHECKED_TYPES = new Set([
 // GET, HEAD and OPTIONS must not change anything, so only these are checked.
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+// A cross-site page can send a POST, bodyless or not, with no preflight. It cannot send
+// PUT, PATCH or DELETE at all without one, so those are checked only for the body they
+// carry, which is what a forged form or untyped Blob would be (decision 1b).
+function hasBody(request: Request): boolean {
+  if (request.headers.has("transfer-encoding")) return true;
+  const length = request.headers.get("content-length");
+  return length !== null && length.trim() !== "" && length.trim() !== "0";
+}
+
 function base64url(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64url");
 }
@@ -113,11 +122,13 @@ export function csrfToken(): string {
 }
 
 /**
- * True for a request a cross-site page could send that may change something: POST, PUT,
- * PATCH or DELETE whose body is form-encoded, multipart, text/plain, or untyped.
+ * True for a request a cross-site page could send that may change something: a POST, or a
+ * PUT, PATCH or DELETE with a body, whose body is form-encoded, multipart, text/plain, or
+ * untyped (or absent, for a POST).
  */
 export function _needsCsrfCheck(request: Request): boolean {
   if (!UNSAFE_METHODS.has(request.method)) return false;
+  if (!Object.is(request.method, "POST") && !hasBody(request)) return false;
   const essence = typeEssence(request);
   return essence === null || CHECKED_TYPES.has(essence);
 }

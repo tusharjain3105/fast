@@ -956,7 +956,7 @@ for (const command of ["start", "dev"] as const) {
       expect(server.output().split("SUBMIT RAN").length).toBe(mark);
     });
 
-    it("no Content-Type: a no-cors post of an untyped Blob is refused, as are PUT, PATCH and DELETE", async () => {
+    it("no Content-Type: an untyped Blob and a bodyless POST are refused; PUT, PATCH and DELETE only with a body", async () => {
       const mark = server.output().split("SUBMIT RAN").length;
       const mine = await issue(server.origin, name);
       const untyped = await submit(server.origin, new Blob(['{"amount":1}']), mine.cookie, null, {
@@ -969,12 +969,23 @@ for (const command of ["start", "dev"] as const) {
         expect(
           (await submit(server.origin, "name=x", mine.cookie, undefined, {}, method)).status,
         ).toBe(403);
-        expect((await submit(server.origin, undefined, mine.cookie, null, {}, method)).status).toBe(
-          403,
-        );
+        expect(
+          (await submit(server.origin, new Blob(["x"]), mine.cookie, null, {}, method)).status,
+        ).toBe(403);
       }
       await Bun.sleep(50);
       expect(server.output().split("SUBMIT RAN").length).toBe(mark);
+      // Bodyless, they forge nothing and need no token (decision 1b).
+      for (const method of ["PUT", "PATCH", "DELETE"]) {
+        const bodyless = await submit(server.origin, undefined, "", null, {}, method);
+        expect(bodyless.status).toBe(200);
+      }
+    });
+
+    it("a token-less unsafe request to a route without that method is a 405, as before", async () => {
+      const refused = await submit(server.origin, "x=1", "", undefined, {}, "PUT", "/api/json");
+      expect(refused.status).toBe(405);
+      expect(refused.headers.get("allow")).toBe("POST");
     });
 
     it("bound to a database session's id; a cookie-adapter session is not bound", async () => {

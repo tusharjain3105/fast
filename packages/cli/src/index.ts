@@ -4070,19 +4070,24 @@ export default undefined;
       return studioCfg.enabled && isStudioPath(pathname, studioCfg.mountPath);
     }
 
-    /** `export const csrf = false` on the handler that would answer: a webhook. */
-    async function routeOptsOutOfCsrf(req: Request, pathname: string): Promise<boolean> {
+    /**
+     * Planned before the token is checked (decision 2b): a method no handler takes answers
+     * 405 as it always did, and `export const csrf = false` on the handler that would
+     * answer (a webhook) skips the check.
+     */
+    async function csrfAppliesTo(req: Request, pathname: string): Promise<boolean> {
       try {
         const table = await routeTableFor();
         const plan = planPath(table, routes, pathname);
         const decision = decideApi(plan, req.method.toUpperCase(), () => getRequestType(req));
-        if (decision.kind !== "handler") return false;
+        if (Object.is(decision.kind, "not-allowed")) return false;
+        if (decision.kind !== "handler") return true;
         const routeModule =
           prodModules.get(decision.file) ?? (await loadRouteModule(decision.file));
-        return Object.is(routeModule.csrf, false);
+        return !Object.is(routeModule.csrf, false);
       } catch {
         // A route that cannot load is answered (and reported) by the dispatch, still checked.
-        return false;
+        return true;
       }
     }
 
@@ -4094,8 +4099,8 @@ export default undefined;
         if (!_needsCsrfCheck(req)) return answer(req, ...rest);
         const { pathname } = new URL(req.url);
         if (csrfExempt(pathname)) return answer(req, ...rest);
-        return _hasValidCsrfToken(req)
-          .then((valid) => valid || routeOptsOutOfCsrf(req, pathname))
+        return csrfAppliesTo(req, pathname)
+          .then((applies) => !applies || _hasValidCsrfToken(req))
           .then((allowed) => (allowed ? answer(req, ...rest) : _csrfRefusal()));
       };
     }

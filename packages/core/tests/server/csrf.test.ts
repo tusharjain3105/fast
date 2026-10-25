@@ -65,9 +65,23 @@ describe("_needsCsrfCheck(): every unsafe method, and a body a cross-site page c
     ];
     for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
       for (const type of types) {
-        expect(_needsCsrfCheck(request(method, { "content-type": type }))).toBe(true);
+        const typed = request(method, { "content-type": type, "content-length": "5" });
+        expect(_needsCsrfCheck(typed)).toBe(true);
       }
-      expect(_needsCsrfCheck(request(method))).toBe(true);
+      expect(_needsCsrfCheck(request(method, { "content-length": "5" }))).toBe(true);
+      expect(_needsCsrfCheck(request(method, { "transfer-encoding": "chunked" }))).toBe(true);
+    }
+  });
+
+  it("POST always, with or without a body; PUT, PATCH and DELETE only with one (decision 1b)", () => {
+    // A bodyless POST can still change something, and a cross-site page can send one.
+    expect(_needsCsrfCheck(request("POST"))).toBe(true);
+    expect(_needsCsrfCheck(request("POST", { "content-length": "0" }))).toBe(true);
+    // Those methods cannot be sent cross-site without a preflight; bodyless, nothing is forged.
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      expect(_needsCsrfCheck(request(method))).toBe(false);
+      expect(_needsCsrfCheck(request(method, { "content-length": "0" }))).toBe(false);
+      expect(_needsCsrfCheck(request(method, { "content-length": "" }))).toBe(false);
     }
   });
 

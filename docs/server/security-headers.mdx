@@ -30,7 +30,7 @@ export default defineConfig({
     }, // headers: false turns the non-CSP headers off
     bodyLimit: 1_048_576, // bytes; a larger request body is a 413. false: no cap
     hideErrors: true, // fast start: unexpected errors answer generically, with a request id
-    csrf: true, // a form, text/plain or untyped POST, PUT, PATCH or DELETE needs the token
+    csrf: true, // a POST, or a PUT, PATCH or DELETE with a form, text/plain or untyped body, needs the token
   },
 });
 ```
@@ -213,12 +213,16 @@ Caused by: Error: connect ECONNREFUSED 10.0.0.5:5432
 
 **CSRF tokens for forms.** A page on another site can send your server a form, or a body
 with no `Content-Type` at all (`fetch` with `mode: "no-cors"`), and the browser sends your
-visitor's cookies with it. So a POST, PUT, PATCH or DELETE whose body is form-encoded,
-`multipart/form-data`, `text/plain` or untyped must carry the visitor's CSRF token, or it
-is refused with 403 before any middleware or handler runs. The token goes in a `_csrf`
-form field, or in the `X-Fast-Csrf` header from script on your page (a request with no
-form body, such as a `DELETE`), and must match the visitor's CSRF cookie. Content types
-are matched in any case and with any parameters. `csrfToken()` from `@fast/core/server`
+visitor's cookies with it. So a POST, with or without a body, and a PUT, PATCH or DELETE
+that carries a body, must carry the visitor's CSRF token when the body is form-encoded,
+`multipart/form-data`, `text/plain` or untyped, or the request is refused with 403 before
+any middleware or handler runs. A bodyless PUT, PATCH or DELETE needs no token: a
+cross-site page cannot send those methods without the browser's preflight, and with no
+body there is nothing forged. The route is matched first, so a method no handler takes
+still answers 405. The token goes in a `_csrf` form field, or in the `X-Fast-Csrf` header
+from script on your page (a bodyless POST, or an untyped body), and must match the
+visitor's CSRF cookie. Content types are matched in any case and with any parameters.
+`csrfToken()` from `@fast/core/server`
 issues both: call it in the page's loader and render the value in a hidden input.
 
 ```tsx
