@@ -37,7 +37,7 @@
       "Step 2: Implement in core and packages/cli",
       "Step 3: bun run test, bun run check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
