@@ -13,12 +13,42 @@ The end user never sees "a flow". They see a login that behaves, every time. Eac
 | U7 | Too many tries | A clear lock message with the time left; one email about it | The `locked` state, its timer, and an effect sent once |
 | U8 | Resend pressed repeatedly | A countdown; at most one code per 30 s | `cooldown` on the event |
 | U9 | Left for an hour, came back | "This sign-in expired, start again", with the identifier kept | `idle` moves the run to `expired`; the page renders that state |
-| U10 | Server restarted mid-login | Nothing visible; the next click works | The run lives in the database, not in memory |
+| U10 | Server restarted mid-login | Nothing visible; the next click works | The run lives in the database, not in memory. Cost: about 0.08 ms per step on SQLite (see Speed in 04) |
 | U11 | Deploy during login | Nothing visible, or a clear restart if the step they were on was removed | Runs record their version; removed states need a `migrate` |
-| U12 | Opened the email link on another device | That device continues the same run, or is told the link belongs to another sign-in | Links carry a signed token for the run and event |
+| U12 | Opened the email link on another device | Depends on the link type; never a bare error, never a silent sign-in of a device the person cannot see | A single-use link token; the flow says what another device may do (see U12 in detail) |
 | U13 | Outage when an email was due | The email arrives once, late, after recovery | Overdue timers fire on boot; effects are keyed, so they are not sent twice |
 | U14 | Finished onboarding early | No more nudges | `finished` moves the run on; leaving cancels its timers |
 | U15 | Screen reader user | Moving to a new step moves focus to its heading and announces it | The run handle exposes the step change; Fast's `Switch` moves focus |
+
+## U12 in detail: an email link opened somewhere else
+
+A login run lives in the browser that started it (the run cookie). Email links break that: a person starts on a laptop and opens the email on a phone. Three kinds of link appear in a login flow, and each needs a different answer.
+
+| Link | Example | Opened in the same browser | Opened on another device |
+|---|---|---|---|
+| Continue | "Sign in with this link" instead of typing the code | Applies the event, the page moves on, like typing the code | Signs in **this** device, and the starting tab shows "Finished on another device, send a new link to sign in here". Or, with `otherDevice: "code"`, shows a 6-digit code to type on the starting device |
+| Approve | New-device email: "Was this you? Chrome on Mac, Pune, 10:42" | Same as other device | Shows the requesting device, place and time, with "Yes, it was me" and "No, secure my account". The answer moves the waiting run on the other device |
+| Plain | Onboarding email "finish your profile" | An ordinary page link, not part of the run | Same |
+
+Why a continue link never signs in the *starting* device from a click elsewhere: an attacker can start a sign-in with someone else's email on their own laptop. If the victim's click signed in the device that started the run, the attacker would be in. Signing in the device that clicked is safe, because only the mailbox owner can click.
+
+Rules that hold for every link:
+
+- **The token is random and single-use**, stored hashed with its run, event and expiry (15 minutes by default). The URL holds no run id or user id.
+- **Opening a link never applies the event.** A GET shows a page with a button; the button posts the event. Mail scanners (Outlook Safe Links, Gmail previews) open links before the person does, and must not sign anyone in or use up the link.
+- **A second click is harmless.** The event id is derived from the token, so G1 returns the first result: "You already signed in with this link".
+- **An expired or used link explains itself** and offers to start again on this device, with the identifier kept.
+- **The starting tab updates live** when the run moves on elsewhere (U4's push).
+
+In the flow it is one helper:
+
+```ts
+otp: {
+  enter: ({ data, effect, link }) =>
+    effect("send-code", () => sendOtp(data.accountId!, {
+      link: link("verify", { expires: "15m", otherDevice: "continue-here" }),   // or "code", or "approve"
+    })),
+```
 
 ## Wording the flow should make easy
 

@@ -8,7 +8,7 @@ Everything below is proposed API, written to be read and argued with. Names are 
 2. An event handler is ordinary async code. It returns the next state with `to(...)`, or rejects the input with `fail(...)`.
 3. Anything that talks to the outside world (email, SMS, payment) goes in `effect(name, fn)`. It runs after the step is saved, once, and is retried if it fails.
 4. `after: { "1h": "nextState" }` moves on by itself. Leaving the state cancels it.
-5. The page reads the run with `login.use()`. It only offers the events the current state allows.
+5. The page reads the run with `login.use()`. It only offers the events the current state allows, and only events marked `from: "page"` (per event, or once for the whole flow). Everything else is server-only.
 
 There is no rule about which code may run twice, and no wrapper for `Date.now()`: a handler runs once per event, like a request handler.
 
@@ -28,6 +28,7 @@ export const login = flow("login", {
     attempts: z.number().default(0),
     newDevice: z.boolean().default(false),
   }),
+  from: "page",       // every event here comes from the login page; the default is server-only
   run: "visitor",     // one run per browser (HttpOnly cookie); "user" binds it to the signed-in user
   idle: "30m",        // untouched this long -> `expired`
   initial: "identify",

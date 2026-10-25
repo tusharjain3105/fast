@@ -24,6 +24,7 @@ fast_flow_events   run_id, event_id, name, input (json, secrets masked), result 
                    primary key (run_id, event_id)
 fast_flow_timers   id, run_id, state_entry, due_at, target, lease_until, fired_at
 fast_flow_effects  id, run_id, step, name, key, status, attempts, next_at, lease_until, last_error
+fast_flow_links    token_hash, run_id, event, other_device, expires_at, used_at
 ```
 
 `rev` is incremented on every step and used as an optimistic lock: `update ... where id = ? and rev = ?`.
@@ -51,7 +52,7 @@ send("verify", {code}, id=e9) -> event e9 already in fast_flow_events?  yes -> r
 ## The runner
 
 - It runs inside `fast dev` and `fast start`; there is no separate worker to deploy.
-- It polls due timers and queued effects every second, and on start. It claims each row with a lease (`lease_until = now + 30s`), so several server processes can share one database without running the same timer twice. Postgres uses `FOR UPDATE SKIP LOCKED`. SQLite has a single writer, so the lease alone is enough.
+- It polls due timers and queued effects every 5 s when idle and on start, and wakes early for the next due row (see Speed). It claims each row with a lease (`lease_until = now + 30s`), so several server processes can share one database without running the same timer twice. Postgres uses `FOR UPDATE SKIP LOCKED`. SQLite has a single writer, so the lease alone is enough.
 - A timer firing is an internal event, with event id `timer:<id>`, so G1 covers it.
 - An effect is retried with exponential backoff: 1 s, doubling, up to 1 h between tries, for 24 h by default. After that it moves to `failed`, shows in Studio and `fast flows`, and can be retried by hand. A failing effect never blocks the run.
 - On shutdown, leases are released so another process can pick the work up at once.
@@ -65,12 +66,15 @@ send("verify", {code}, id=e9) -> event e9 already in fast_flow_events?  yes -> r
 | `"user"` | The signed-in user's id | Nothing in the browser. Requires a session |
 | function | Whatever it returns (an order id, a tenant id) | Up to the app |
 
-The run id is never in the URL by default, so it does not leak through referrers, logs or shared links. A link from an email carries a short-lived signed token for one event on one run, not the run id.
+The run id is never in the URL by default, so it does not leak through referrers, logs or shared links. A link from an email carries a random single-use token for one event on one run, not the run id (U12 in 03 has the rules for links opened on another device).
+
+A run keyed by a function (an order id) can be opened by a page only when the flow defines `access({ data, session })` and it returns true. Without it, the run is reachable from the server only.
 
 ## Security
 
 - Every event goes through CSRF (PRD-78), its input schema (PRD-145) and its rate limit (PRD-146).
 - A client can only send events the current state lists. The state machine is the authorization for step order.
+- An event is server-only unless it, or the flow, says `from: "page"`. A payment webhook's `paid` can never be sent from a browser.
 - `data` never leaves the server. `view()` is the only projection the browser gets, and it is checked by a response schema in dev.
 - Secrets in event input (`password`, `code`) are masked in the event log. Schema fields can be marked `.meta({ secret: true })`, and fields named `password`, `code`, `otp` or `token` are masked by default.
 - Event history is kept for 30 days after a run ends, configurable, then deleted.
@@ -82,10 +86,36 @@ The run id is never in the URL by default, so it does not leak through referrers
 - **Removing or renaming** a state that live runs occupy fails `fast build`, listing the counts, unless the flow declares `migrate: { oldState: "newState" }`. The build reads live counts only when `fast build --check-flows` is given database access. Otherwise it warns, and `fast start` refuses to start with the list.
 - **Changing `data`'s schema** works like any migration: new fields need defaults, and removed fields are ignored.
 
+## Speed: the database is the truth, memory only gives hints
+
+Measured on this machine (bun:sqlite, WAL, `synchronous=NORMAL`, file on disk, 20,000 runs, load average about 12), with the exact writes from the diagram above:
+
+| Operation | Time |
+|---|---|
+| One full step: duplicate check, load, update with `rev`, event row, cancel timers, add timer, queue effect | 0.08 ms |
+| The same event again (double click, retry): answered from the event row | 0.003 ms |
+| Load a run to server-render the page | 0.003 ms |
+| The runner's due-timer query | 0.003 ms |
+
+- One SQLite writer handles about 12,000 steps a second. A login is three or four steps, so 100 sign-ins a second uses about 3% of it.
+- Postgres was not measured here: one round trip per step, about 0.5 to 2 ms in the same region, with steps on different runs running in parallel.
+- A login already reads the account and writes a session, so a flow adds about one small transaction per click.
+- Contention is per run (one person's clicks), never across runs.
+
+**Why not Redis as the store.** Its default persistence writes to disk once a second, so a crash loses the last second of steps, and a lost step is a lost "paid" or a second OTP. It cannot share a transaction with the app's own tables (see `handle({ db })` in the case studies), and it is one more service to run. G6 would become "usually".
+
+**Where memory and Redis do help:**
+
+- **Wake-ups.** The runner keeps an in-process timer for the next due row, so a `"10s"` timer fires on time without fast polling. The database poll (every 5 s when idle) is the safety net after a crash.
+- **Live updates.** One process pushes in memory. Several processes use `@fast/cache` Redis pub/sub when it is configured, otherwise the poll.
+- **No read cache in v1.** Reads take 3 microseconds; a cache would only add stale reads across processes.
+- **Large schedules.** A million onboarding runs are a million timer rows on a partial index of `due_at`; the runner claims them 100 at a time.
+- **Durability setting.** `synchronous=NORMAL` survives a process crash. A power cut can drop the last commits; `flows: { durability: "full" }` trades speed for that.
+
 ## What this costs
 
 - Per event: one transaction with about four writes. On SQLite this takes well under 1 ms; on Postgres, one round trip.
-- At rest: a poll per second while flows exist, one indexed query.
+- At rest: one indexed query every 5 s while flows exist, plus an in-process timer for the next due row.
 - Bundle: the client handle is planned at under 2 KB gzip. The definition stays on the server.
 
 ## Not in the first version

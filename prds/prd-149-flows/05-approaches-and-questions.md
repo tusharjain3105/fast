@@ -97,3 +97,22 @@ Answer in one batch. My pick is marked on each.
 **Q9. Where it sits in the roadmap.**
 - a) After PRD-145, PRD-146 and PRD-49, since it builds on all three, as the first post-beta headline feature *(pick)*
 - b) Before the beta, as the launch USP. That delays the beta by the size of this work, roughly 3 PRDs.
+
+## Changes found by the case studies (Proposed, folded into the draft)
+
+The order and seller-verification case studies stress the design harder than login. They found these gaps. Each is my recommended answer, applied to the draft for review, not yet approved.
+
+| # | Gap the case study hit | Proposed answer | Where |
+|---|---|---|---|
+| C1 | A browser could send `paid` | Events are server-only unless marked `from: "page"`, per event or for the whole flow | 02 rules, 04 Security |
+| C2 | Anyone with an order URL could open its run | A function-keyed run opens from a page only through `access({ data, session })`; no `access`, no page | 04 Which run a page sees |
+| C3 | Webhooks retry with their own ids, and arrive late | `send(key, event, input, { eventId })`; a server `send` returns `{ applied, state, reason }` instead of throwing on a stale event | case studies |
+| C4 | Reserving stock must commit with the step | `handle({ db })` is the step's own transaction when flows use the app database | case studies |
+| C5 | A payment can succeed after the order was cancelled by its timer | `external: ["paid", ...]`: each listed event must be handled or `ignore`d in every state, checked at type-check and dev start | case studies |
+| C6 | A reviewer SLA needs a reminder without changing state | `after: { "48h": { effect: "escalate" } }` | case studies |
+| C7 | Reviewers need a queue | `flow.list({ state, order, limit })`, indexed on flow and state | case studies |
+| C8 | A privacy request arrives mid-flow | `flow.erase(key)` deletes data and event inputs and keeps a stub; retention per flow | case studies |
+| C9 | Identity and bank checks could run in parallel | Not in v1: two child flows that `send` to the parent; a `join` helper later | 04 Not in v1 |
+| C10 | Email links opened on another device (U12) | `link(event, { expires, otherDevice: "continue-here" \| "code" \| "approve" })`, single-use, GET never applies it | 03 U12 in detail |
+
+Two smaller details the case studies also use: an effect receives its idempotency key as an argument (`effect("refund", (key) => ...)`), and a handler can return `ignore()` to drop an event without an error.
