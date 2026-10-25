@@ -49,6 +49,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
 7. PRD-138 e2e suites from different checkouts do not collide on a port (Shipped 2026-10-25; hit during PRD-136, 2026-10-20). A small dev-tooling fix that can run any time.
+8. Flows, the USP (approved 2026-10-25; started now on the user's word, ahead of the post-beta slot in PRD-149's Q9): PRD-149 the engine (no unbuilt dependencies), then PRD-150 the page side (after PRD-149, PRD-78 and PRD-145), then PRD-151 Studio and `fast flows` (after PRD-149).
 
 ### Decisions taken by the PM on the user's delegation (2026-10-11), for later review
 

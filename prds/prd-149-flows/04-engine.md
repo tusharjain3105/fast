@@ -32,22 +32,26 @@ fast_flow_links    token_hash, run_id, event, other_device, expires_at, used_at
 ## One event, step by step
 
 ```text
-browser                         server (one transaction)                                    after commit
--------                         ------------------------                                    ------------
+browser                         server                                                      after commit
+-------                         ------                                                      ------------
 send("verify", {code}, id=e9) -> event e9 already in fast_flow_events?  yes -> return stored result
-                                 load run, check `verify` allowed in `otp`, validate input (PRD-145)
-                                 run handle() -> to("done") | fail(...)
-                                 write: state, data, rev+1, event e9 + result,
+                                 load run (rev 7), check `verify` allowed in `otp`, validate input
+                                 run handle() -> to("done") | fail(...)    (outside the transaction)
+                                 run enter() of the target state
+                                 one transaction, only if rev is still 7:
+                                 write: state, data, rev+1, event e9 + result, db.write callbacks,
                                         cancel timers of `otp`, add timers of `done`,
                                         queue effects from `done.enter`
-                                 commit (rev check; on conflict reload and retry the handler once)
+                                 commit (on a rev conflict: reload, run the handler once more)
                               <- { state: "done", view, errors }                             runner picks up queued effects
                                  push the new state to the run's other open pages
 ```
 
 - **The event id** is created in the browser when the user acts: one per submit. With JavaScript off it is a hidden field rendered into the form, so a resubmitted form carries the same id.
 - **Handlers and outside calls.** Handlers may read from outside services (look up an account, check a password). They should not cause outside effects; that is what `effect()` is for. Dev mode warns when a handler calls `fetch` with a non-GET method or a known mail or payment SDK.
-- **`enter` hooks** run inside the same transaction as the step that enters the state. The effects they declare are only queued there.
+- **The handler runs outside the transaction**, so a slow lookup never holds SQLite's single writer. That is also why outside calls must be effects: a conflict runs the handler again.
+- **App writes that must commit with the step** use `db.write((tx) => ...)`: a synchronous function run inside the commit, because `bun:sqlite` transactions cannot await.
+- **`enter` hooks** run after the handler, also outside the transaction; the effects, timers and writes they declare commit with the step.
 
 ## The runner
 

@@ -1,34 +1,114 @@
-# PRD - PRD-149: A multi-step activity is one typed flow that survives refreshes, restarts and double clicks, and schedules its own follow-ups
+# PRD - PRD-149: A multi-step activity is one flow whose runs survive restarts and retries, and schedule their own follow-ups
 
-**Type:** feature (USP candidate)
-**Services:** `@fast/core` (`flow()`, client handle), `@fast/cli` (runner in `fast dev` and `fast start`, `fast flows`), Studio (flow graph and live instances), docs
-**Depends on:** PRD-145 (event input schemas), PRD-146 (rate limits per event), PRD-49 (events from forms without JavaScript), the SSE/socket layer (live updates). None of these is required for a first slice.
-**Status:** Draft, decisions pending approval. Not wired into a roadmap.
+**Type:** feature (USP), part 1 of 3: the engine. PRD-150 is the page side, PRD-151 Studio and the CLI.
+**Services:** `@fast/core` (`flow()`, `flow.steps()`, the engine, `testFlow`), `@fast/cli` (flow discovery and the runner in `fast dev` and `fast start`), docs
+**Depends on:** nothing unbuilt. Input checks use the Standard Schema helper the socket layer already has (`packages/core/src/socket/standard-schema.ts`); PRD-145 later swaps in its shared adapter. `rateLimit` waits for PRD-146.
+**Approved:** 2026-10-25 (user: "Lock all as recommended but implement runId as well for reference later... make sure it can also be used to identify a flow apart from per"; "Engine first, no deps"; "3 PRDs"; `per` "looks natural"; design docs below "looks good")
 
 ## Read in this order
 
 | File | What it holds |
 |---|---|
 | [01-problem.md](./01-problem.md) | What goes wrong today, from the developer's and the end user's side |
-| [02-developer-experience.md](./02-developer-experience.md) | The login flow written end to end, the onboarding emails, testing, Studio |
-| [03-user-experience.md](./03-user-experience.md) | Every end-user situation the flow must get right (refresh, two tabs, back, new device, outage) |
-| [04-engine.md](./04-engine.md) | How exactly-once and survive-a-restart are guaranteed: data model, runner, versioning, security |
-| [05-approaches-and-questions.md](./05-approaches-and-questions.md) | Three approaches, the recommendation, the questions, and the changes C1-C10 found by the case studies |
-| [API options](https://claude.ai/artifact/TC6nQKTf8KyW5QNbJRRHcE) | The same login written four ways: states object, folder per flow, compiled script, pure reducer |
-| [Case studies](https://claude.ai/artifact/4RjYS6qLBmup5ektYfDRFH) | An order and a marketplace seller verification written in the API and pushed through their hard situations |
+| [02-developer-experience.md](./02-developer-experience.md) | The login flow end to end, onboarding emails, first-render state, slow network, static pages, testing |
+| [03-user-experience.md](./03-user-experience.md) | U1 to U18: every end-user situation the flows must get right (most are PRD-150's e2e) |
+| [04-engine.md](./04-engine.md) | Guarantees G1 to G6, data model, the step, the runner, speed, security, versioning |
+| [05-approaches-and-questions.md](./05-approaches-and-questions.md) | Approaches, the answered questions, changes C1 to C10 from the case studies |
+| [API options](https://claude.ai/artifact/TC6nQKTf8KyW5QNbJRRHcE) | The same login written four ways; option A chosen; the **property reference** this PRD implements |
+| [Case studies](https://claude.ai/artifact/4RjYS6qLBmup5ektYfDRFH) | An order and a seller verification pushed through their hard situations; the Vercel Workflow comparison |
 
-## One-paragraph pitch
+Where the design docs and this file differ, this file wins.
 
-Write the activity as states and events in one server file. Fast stores each run, so a refresh renders the current step from the server (no spinner, no lost place), a retried or double-clicked event is applied once, a server restart loses nothing, and `after("1h", ...)` timers fire even if the server was down at that hour. The page gets a typed, reactive handle that only offers the events the current state allows, and Studio draws the machine and shows every live run. No replay, no determinism rules, no new infrastructure: it runs on the app's own database.
+## Overview
 
-## Decisions (all Proposed)
+One activity a person thinks of as one thing (log in, check out, verify a seller) is several requests, branches and side effects spread over minutes or weeks. Today each Fast app rebuilds it from a session flag, a few tables, a failure counter and a job queue, and gets double sends, skipped steps and lost follow-ups (01). This PRD builds the server engine: a flow definition, runs saved in the database, steps applied once, timers and effects that survive restarts, a server API, and a test harness with a fake clock. Nothing here touches the browser; PRD-150 adds the page handle on top.
 
-| Question | Proposed | Alternatives |
+## Decisions
+
+| Question | Decision | Alternatives considered |
 |---|---|---|
-| Model | Explicit states and events, plain async code in each transition; a `steps()` shorthand for linear chains that compiles to the same states (Approach C in 05) | Replayed imperative code (B); states only (A) |
-| Storage | The app's database: SQLite by default (a `.fast/flows.db` file when the app has none), Postgres through `Bun.sql`; one adapter interface | Redis; a hosted service |
-| Exactly once | Every event carries an id; a transition commits state, event record and scheduled effects in one transaction with a version check; effects run after commit with a stable idempotency key | At-least-once, documented |
-| Timers | Stored rows with a due time, picked up by the runner under a lease; overdue timers fire on boot | `setTimeout` |
-| Which run a page sees | A run id in an HttpOnly cookie scoped to the flow, or bound to the signed-in user; never only in `localStorage` | URL parameter |
-| Definition changes | Each run records the flow's version hash; a deploy that removes a state a live run sits in fails the build unless the flow declares a `migrate` for it | Old runs keep old code |
-| Off switch | Opt-in: no `flow()`, no tables, no runner | |
+| Name | `flow()` (Q1a) | `journey()`, `machine()`, `workflow()` |
+| Shape | Option A: one object of `states` with `on`, `enter`, `after`; `flow.steps()` for linear schedules (Q2a, API options page). B's `urls` and `screen` opt-ins are PRD-150 | Folder per flow (B), compiled script (C), reducer (D) |
+| Which run | `per: "visitor" \| "user" \| (key) => string`, default `"visitor"`. The engine takes the resolved key; PRD-150 reads the cookie or session | `run:` (renamed in review) |
+| Run id | Every run has an opaque id, `run_` plus 22 random base62 characters, unguessable and stable for the run's life. Every server call accepts `{ id }` in place of the `per` key, `ctx.run.id` is available in handlers and effects, and history, logs and errors carry it. Knowing an id grants nothing from a page: PRD-150 still applies the cookie, session or `access()` check (user: "implement runId as well... can also be used to identify a flow apart from per") | Key only |
+| Storage | The app's database when `db/index.ts` exports a `createDb()` instance, else `.fast/flows.db`. SQLite only in v1, because Fast's database layer is SQLite only; a store interface keeps Postgres open (Q3a, narrowed to what Fast supports today) | Separate file always; Redis |
+| Guarantees | G1 to G6 in 04: an event id applies once, a step saves state, data, event, timers and effects together, events on a run apply in order, effects run at least once with a stable key, timers fire after downtime, nothing lives only in memory (Q4a) | Exactly-once promise |
+| Who sends | Events are server-only unless the event or the flow says `from: "page"` (C1). The engine records the sender kind; PRD-150 enforces it at the HTTP edge | Page by default |
+| Handler and transaction | The handler runs before the write transaction, so a slow lookup never blocks other runs; the commit checks `rev` and on a conflict reloads and runs the handler once more. App writes that must commit with the step go through `db.write((tx) => ...)`, a synchronous function run inside the commit (C4, refined: `bun:sqlite` transactions cannot await) | Handler inside the transaction |
+| Late outside events | `external: [...]`: every state must handle each listed event or mark it `ignore`; checked when the flow is defined (C5) | Unchecked |
+| Server sends | `send(key, event, input?, { eventId, actor })` returns `{ applied, state, reason, runId }` and does not throw on a stale or refused event (C3) | Throw |
+| Timers | Rows with a due time; transition timers and effect-only timers (`{ effect }`, C6); cancelled on leaving the state; overdue ones fire on start | `setTimeout` |
+| Effects | Queued in the step, run after commit with key `run:<id>:<step>:<name>`, retried from 1 s doubling to 1 h for 24 h, then `failed` and kept for a manual retry | Fail the step |
+| Runner | Inside `fast dev` and `fast start`; leases so several processes can share a database; an in-process wake for the next due row plus a 5 s poll; absent when no flow exists | A separate worker |
+| Changing a flow | A version hash of states, events and timers per run; adding is safe; a deploy that removes or renames an occupied state refuses to start until `migrate` maps it (Q7a) | Old code for old runs |
+| Queries and privacy | `flow.list({ state, order, limit })` (C7); `flow.erase(key)` and `retain` (default 30 days of history after a run ends) (C8); input fields named `password`, `code`, `otp`, `token` or marked secret are masked in history | None |
+| Not in v1 | Parallel states and sub-flows that wait for children (C9), Postgres, serverless | |
+| Off switch | Opt-in: no flow defined means no tables, no runner, nothing loaded | |
+
+## The shape
+
+The login and onboarding in `02-developer-experience.md`, server side only, plus:
+
+```ts
+const r = await login.send({ id: "run_4f9Kq2..." }, "verify", { code: "123456" }, { eventId: "e9" });
+// { applied: true, state: "done", runId: "run_4f9Kq2...", reason: undefined }
+
+await order.send({ orderId: "1042" }, "paid", { paymentId }, { eventId: evt.id });   // by per key
+const run = await order.get({ id: r.runId });                                          // or by id
+```
+
+## Functional requirements
+
+**FR1 Definition.** `flow(name, options)` validates at definition time: `initial` and every `to` target that can be read statically name a state; every `external` event is handled or ignored in every non-final state; `after` keys parse as durations; names are unique. A bad definition throws with the flow and state named. `data` is a Standard Schema; defaults apply when a run starts. `flow.steps(name, options, list)` compiles functions and durations into the same states, with `until` as a flow-level event.
+
+**FR2 Runs.** A run is created by `start()` or by its first event, never by a read. It is addressed by its `per` key or by `{ id }`. One live run per flow and key (a unique index ignoring ended runs). `start()` for a key with a live run returns that run. `idle` moves an untouched run to the built-in `expired` state.
+
+**FR3 The step.** `send` applies an event in this order: an event id already recorded returns its stored result; the run must exist (or be creatable by this event) and its state must accept the event (or the flow's `on` does); a `from: "page"` check when the caller says the send came from a page; `cooldown`; input checked against the event's schema (issues returned, nothing saved); the handler runs with `input`, `data`, `to`, `fail`, `ignore`, `effect`, `db`, `key`, `run` (`id`, `state`), `actor`, `request` and `session` as passed by the caller; `enter` of the target state runs; then one transaction checks `rev`, writes the state, merged data (checked against the `data` schema), the event and its result, cancels the old state's timers, adds the new state's, queues effects and runs `db.write` callbacks. A `rev` conflict reloads and runs the handler once more, then reports `reason: "conflict"`. `fail()` saves its patch and the errors and keeps the state. A final state ends the run and cancels its timers.
+
+**FR4 Timers and effects.** Transition and effect-only timers are rows; a fired timer is an event with id `timer:<id>`, so FR3 covers it. Effects run after commit with their key; failures back off as decided; `failed` effects never block the run. The runner claims rows with a 30 s lease, releases them on shutdown, fires overdue rows on start, wakes in-process for the next due row and polls every 5 s. It runs in `fast dev` and `fast start` when the app has flows, found under `flows/**/*.flow.ts`.
+
+**FR5 Server API.** `flow.start(input, options?)`, `flow.send(keyOrId, event, input?, options?)`, `flow.get(keyOrId)` (state, data, version, timers, effects, history), `flow.list(query)`, `flow.erase(keyOrId)`. `start(otherFlow, input)` inside a handler or `enter` is queued in the step and is idempotent.
+
+**FR6 Versioning.** Each run stores the version hash of its flow. Adding states or events is allowed. On start, if a live run sits in a state the definition no longer has and `migrate` does not map it, the runner refuses to start and names the flow, the state and the count. `migrate` moves those runs on start, as a recorded event.
+
+**FR7 Retention and masking.** History older than `retain` after a run ends is deleted by the runner. Masked fields are stored as `"[masked]"`. `erase` deletes data and inputs and keeps `{ id, flow, erasedAt }`.
+
+**FR8 Testing.** `testFlow(flow, { key, data, effects: "record" | "run" })` from `@fast/core/testing` runs the same engine on an in-memory SQLite store with a fake clock: `send`, `advance(duration)` (fires due timers in order), `state`, `data`, `run.id`, `effects.names()`, `effects.run(name)`.
+
+## Non-functional requirements
+
+- A step on file SQLite stays under 1 ms on a quiet machine (measured design target: 0.08 ms, 04 Speed); a duplicate event and a run load stay under 0.05 ms. A bench test in `packages/core/tests` guards a generous ceiling.
+- No flow defined: no tables created, no runner timer, no import of the engine from the request path.
+
+## Testing
+
+- Unit (`packages/core/tests/flow/`): definition checks, every FR3 branch, rev conflict, data schema, timers, effects with backoff on the fake clock, runner leases with two runners on one file, overdue timers on start, versioning refusal and `migrate`, retention, masking, `erase`, `flow.steps`, run ids.
+- CLI (`packages/cli/tests/`): `fast dev` and `fast start` find `flows/`, start the runner only when flows exist, refuse to start on an unmapped removed state, and fire a due timer after a restart.
+- The case studies (order, seller) as unit tests through `testFlow`, including the late payment after cancel and the stale identity result.
+
+## Migration
+
+- New docs page `docs/server/flows.mdx` (five sections, engine and server API; PRD-150 adds the page part).
+- `PRODUCT.md`: a Flows section.
+- `prds/ROADMAP-launch.md`: started 2026-10-25 ahead of Q9's post-beta slot, on the user's word.
+- No app changes; the blog starter's login becomes a flow in PRD-150.
+
+## Out of scope
+
+- Everything in the browser (PRD-150): `use()`, cookies, the HTTP endpoint, forms, links, live updates, `urls`, `screen`.
+- Studio and `fast flows` (PRD-151).
+- Parallel states, waiting on child flows, Postgres, serverless.
+
+## Review log
+
+| Comment | Decision | Where |
+|---|---|---|
+| U12 unclear | Three link kinds, never sign in the starting device from another, GET never applies | 03, PRD-150 |
+| U10 perf, memory or Redis? | Database is the truth; memory wakes the runner; Redis only for fan-out | 04 Speed |
+| Normal OTP still works? | Yes; links are optional | 03 |
+| `run` property unclear | Renamed to `per` | 02, 04, 05 |
+| Default `state`, slow internet | Real state on first render; resend with the same id | 02, 03 U16 to U18, PRD-150 |
+| Static pages | PPR hole recommended; BYPASS otherwise | 02, PRD-150 |
+| Other API shapes | A, plus B's `urls` and `screen` as PRD-150 opt-ins | API options page |
+| Why `effect` | Atomic with the step, survives crashes, retried, keyed; handler runs outside the transaction | 04, this file FR3 |
+| Run id | Opaque `run_` id usable anywhere a key is | Decisions, FR2, FR5 |

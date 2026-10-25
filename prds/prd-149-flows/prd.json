@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "flow() and flow.steps() definitions with definition-time checks; the store (app db/index.ts or .fast/flows.db) and its tables; runs created by start() or a first event; per keys and opaque run ids; idle to expired (FR1, FR2)",
+    "steps": [
+      "Step 1: Unit tests in packages/core/tests/flow/ for every definition error, store selection, run creation, key and id addressing; see them fail",
+      "Step 2: Implement in packages/core/src/flow/",
+      "Step 3: bun run test and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The step: event-id dedupe, allowed events, from check, cooldown, input schema, handler and enter outside the transaction, rev-checked commit with one rerun, db.write, fail and ignore, final states, send result shape (FR3)",
+    "steps": [
+      "Step 1: Unit tests for each FR3 branch, including a forced rev conflict and a rejected data patch; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Timers, effects and the runner: transition and effect-only timers, cancel on leave, effect keys and backoff, leases, overdue on start, wake plus 5 s poll; discovery of flows/**/*.flow.ts and the runner in fast dev and fast start only when flows exist (FR4)",
+    "steps": [
+      "Step 1: Unit tests on a fake clock and two runners on one file; CLI tests for discovery, no runner without flows, a timer firing after restart; see them fail",
+      "Step 2: Implement in core and packages/cli",
+      "Step 3: bun run test, bun run check, CI=1 bun run test:e2e"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Server API (start, send, get, list, erase, start of another flow), versioning with migrate and refusal to start, retention and secret masking (FR5, FR6, FR7)",
+    "steps": [
+      "Step 1: Unit and CLI tests for each call, the version refusal, migrate, retention and masking; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test and bun run check"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "testFlow with a fake clock and recorded effects; the order and seller case studies as tests; the step bench ceiling; docs/server/flows.mdx and PRODUCT.md (FR8, non-functional)",
+    "steps": [
+      "Step 1: Write the case-study tests and the bench ceiling; see them fail",
+      "Step 2: Implement testFlow, write the docs page and the PRODUCT.md section",
+      "Step 3: bun run test, bun run check, bun run docs checks if any"
+    ],
+    "passes": false
+  }
+]

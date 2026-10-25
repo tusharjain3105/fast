@@ -25,7 +25,7 @@ The end user never sees "a flow". They see a login that behaves, every time. Eac
 
 ## U12 in detail: an email link opened somewhere else
 
-A login run lives in the browser that started it (the run cookie). Email links break that: a person starts on a laptop and opens the email on a phone. Three kinds of link appear in a login flow, and each needs a different answer.
+Typing a code on the device that started the sign-in always works, wherever the code was read; links are an optional extra. A login run lives in the browser that started it (the run cookie). Email links break that: a person starts on a laptop and opens the email on a phone. Three kinds of link appear in a login flow, and each needs a different answer.
 
 | Link | Example | Opened in the same browser | Opened on another device |
 |---|---|---|---|
