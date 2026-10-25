@@ -120,3 +120,4 @@ Two smaller details the case studies also use: an effect receives its idempotenc
 ## Decided in review
 
 - The option that says which run a request belongs to is `per:` (`per: "visitor"`, `per: "user"`, `per: ({ orderId }) => orderId`). `run` means only the run itself, as in `const run = login.use()`.
+- **Q7 changed:** runs are pinned to the flow code they started with (taken from Vercel Workflow), stored in the database; `migrate` and `fast flows upgrade` move runs on purpose. Details in 04.

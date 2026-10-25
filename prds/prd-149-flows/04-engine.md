@@ -24,6 +24,7 @@ fast_flow_events   run_id, event_id, name, input (json, secrets masked), result 
                    primary key (run_id, event_id)
 fast_flow_timers   id, run_id, state_entry, due_at, target, lease_until, fired_at
 fast_flow_effects  id, run_id, step, name, key, status, attempts, next_at, lease_until, last_error
+fast_flow_versions flow, version, code, created_at, retired_at
 fast_flow_links    token_hash, run_id, event, other_device, expires_at, used_at
 ```
 
@@ -83,12 +84,19 @@ A run keyed by a function (an order id) can be opened by a page only when the fl
 - Secrets in event input (`password`, `code`) are masked in the event log. Schema fields can be marked `.meta({ secret: true })`, and fields named `password`, `code`, `otp` or `token` are masked by default.
 - Event history is kept for 30 days after a run ends, configurable, then deleted.
 
-## Changing a flow after deploy
+## Changing a flow after deploy: runs are pinned
 
-- Each run records a version: a hash of the flow's states, events and timers. Handler bodies are not part of it.
-- **Adding** states or events is safe.
-- **Removing or renaming** a state that live runs occupy fails `fast build`, listing the counts, unless the flow declares `migrate: { oldState: "newState" }`. The build reads live counts only when `fast build --check-flows` is given database access. Otherwise it warns, and `fast start` refuses to start with the list.
-- **Changing `data`'s schema** works like any migration: new fields need defaults, and removed fields are ignored.
+A run finishes on the flow code it started with, as Vercel Workflow does. A seller who started verification three weeks ago is not moved onto today's rules halfway through.
+
+- **What a version is.** At `fast build`, and at `fast start` for unbuilt apps, each flow file is bundled with what it imports into one self-contained module. The hash of that bundle is the version. Bun built-ins and native modules stay external.
+- **Where old versions live.** In the database, table `fast_flow_versions (flow, version, code, created_at, retired_at)`, written the first time a server starts with that version. A new machine or a fresh container can therefore still run a three-week-old run: nothing depends on old build folders.
+- **Which code runs.** New runs use the latest version. Events, timers and effects for an existing run load its pinned version (loaded once per process, cached). A version is retired when no live run uses it, and its code is deleted after `retain`.
+- **Moving runs forward on purpose.** A bug in a pinned version should not wait three weeks. `fast flows upgrade <flow> [--from <version>] [--map old:new]` moves live runs to the latest version as a recorded event; `migrate: { oldState: "newState" }` in the flow is the same map kept in code and applied by that command. Studio offers the same action (PRD-151).
+- **Pages always run the latest code.** A page renders a pinned run with today's components, so it must still know the run's state. A deploy whose latest definition lacks a state that live page-facing runs (any event `from: "page"`) occupy fails to start until `migrate` maps it, as before. Server-only states (a review queue, a schedule) have no such limit.
+- **Development.** `fast dev` does not pin: every edit applies to existing runs at once, and an occupied state that disappears prints a warning naming the runs and moves them to `initial`.
+- **Off switch.** `pin: false` on a flow, or `flows: { pin: false }` in config, runs every run on the latest code with the `migrate` rules above.
+- **Data schema.** A pinned run keeps its `data` shape; upgrading it checks the data against the new schema and refuses runs that do not fit, listing them.
+- **Limits, stated plainly.** Old code still talks to today's database tables and today's outside services. Pinning protects the flow's logic, not a table the app has since dropped.
 
 ## Speed: the database is the truth, memory only gives hints
 

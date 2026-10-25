@@ -31,17 +31,17 @@
   },
   {
     "category": "functional",
-    "description": "Server API (start, send, get, list, erase, start of another flow), versioning with migrate and refusal to start, retention and secret masking (FR5, FR6, FR7)",
+    "description": "Server API (start, send, get, list, erase, start of another flow); pinned versions: bundle per flow at build, fast_flow_versions, runs execute their pinned version, retirement, fast flows upgrade with --from and --map, migrate, the page-facing refusal, fast dev without pinning, pin: false (FR5, FR6)",
     "steps": [
-      "Step 1: Unit and CLI tests for each call, the version refusal, migrate, retention and masking; see them fail",
-      "Step 2: Implement",
-      "Step 3: bun run test and bun run check"
+      "Step 1: Unit and CLI tests for each call and for a run that keeps v1's handler after v2 is built, upgrade, migrate and the refusal; see them fail",
+      "Step 2: Implement in core and packages/cli",
+      "Step 3: bun run test, bun run check"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "testFlow with a fake clock and recorded effects; the order and seller case studies as tests; the step bench ceiling; docs/server/flows.mdx and PRODUCT.md (FR8, non-functional)",
+    "description": "testFlow with a fake clock and recorded effects; retention and secret masking; the order and seller case studies as tests; the step bench ceiling; docs/server/flows.mdx and PRODUCT.md (FR7, FR8, non-functional)",
     "steps": [
       "Step 1: Write the case-study tests and the bench ceiling; see them fail",
       "Step 2: Implement testFlow, write the docs page and the PRODUCT.md section",

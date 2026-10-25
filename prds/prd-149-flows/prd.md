@@ -40,7 +40,7 @@ One activity a person thinks of as one thing (log in, check out, verify a seller
 | Timers | Rows with a due time; transition timers and effect-only timers (`{ effect }`, C6); cancelled on leaving the state; overdue ones fire on start | `setTimeout` |
 | Effects | Queued in the step, run after commit with key `run:<id>:<step>:<name>`, retried from 1 s doubling to 1 h for 24 h, then `failed` and kept for a manual retry | Fail the step |
 | Runner | Inside `fast dev` and `fast start`; leases so several processes can share a database; an in-process wake for the next due row plus a 5 s poll; absent when no flow exists | A separate worker |
-| Changing a flow | A version hash of states, events and timers per run; adding is safe; a deploy that removes or renames an occupied state refuses to start until `migrate` maps it (Q7a) | Old code for old runs |
+| Changing a flow | Runs are pinned: a run finishes on the bundled flow code it started with, stored in `fast_flow_versions` so any machine can load it. `fast flows upgrade` (and `migrate` in code) moves runs forward on purpose. Pages render with the latest code, so a removed state that live page-facing runs occupy still needs `migrate`. `fast dev` never pins. Off switch: `pin: false` per flow or `flows: { pin: false }` (user: "let's take" pinning from Vercel Workflow, 2026-10-25) | Migrate only (the earlier Q7a) |
 | Queries and privacy | `flow.list({ state, order, limit })` (C7); `flow.erase(key)` and `retain` (default 30 days of history after a run ends) (C8); input fields named `password`, `code`, `otp`, `token` or marked secret are masked in history | None |
 | Not in v1 | Parallel states and sub-flows that wait for children (C9), Postgres, serverless | |
 | Off switch | Opt-in: no flow defined means no tables, no runner, nothing loaded | |
@@ -69,7 +69,7 @@ const run = await order.get({ id: r.runId });                                   
 
 **FR5 Server API.** `flow.start(input, options?)`, `flow.send(keyOrId, event, input?, options?)`, `flow.get(keyOrId)` (state, data, version, timers, effects, history), `flow.list(query)`, `flow.erase(keyOrId)`. `start(otherFlow, input)` inside a handler or `enter` is queued in the step and is idempotent.
 
-**FR6 Versioning.** Each run stores the version hash of its flow. Adding states or events is allowed. On start, if a live run sits in a state the definition no longer has and `migrate` does not map it, the runner refuses to start and names the flow, the state and the count. `migrate` moves those runs on start, as a recorded event.
+**FR6 Pinned versions.** `fast build` (or `fast start` for an unbuilt app) bundles each flow file with its imports; the bundle's hash is the version, saved with its code in `fast_flow_versions` on first start. New runs use the latest version; every event, timer and effect of an existing run runs its pinned version. Retired versions (no live runs) are deleted after `retain`. `fast flows upgrade <flow> [--from] [--map]` moves live runs to the latest version as recorded events, checking `data` against the new schema and listing runs that do not fit. A start whose latest definition lacks a state occupied by live page-facing runs, with no `migrate` entry, refuses to start and names the flow, state and count. `fast dev` runs everything on the latest code and moves orphaned runs to `initial` with a warning. `pin: false` restores latest-code behaviour.
 
 **FR7 Retention and masking.** History older than `retain` after a run ends is deleted by the runner. Masked fields are stored as `"[masked]"`. `erase` deletes data and inputs and keeps `{ id, flow, erasedAt }`.
 
@@ -82,7 +82,8 @@ const run = await order.get({ id: r.runId });                                   
 
 ## Testing
 
-- Unit (`packages/core/tests/flow/`): definition checks, every FR3 branch, rev conflict, data schema, timers, effects with backoff on the fake clock, runner leases with two runners on one file, overdue timers on start, versioning refusal and `migrate`, retention, masking, `erase`, `flow.steps`, run ids.
+- Unit (`packages/core/tests/flow/`): definition checks, every FR3 branch, rev conflict, data schema, timers, effects with backoff on the fake clock, runner leases with two runners on one file, overdue timers on start, pinned versions (a run started on v1 keeps v1's handler after v2 is deployed), `upgrade` and `migrate`, retention, masking, `erase`, `flow.steps`, run ids.
+- CLI: build, change a handler, rebuild, restart; an old run uses the old handler, a new run the new one, and `fast flows upgrade` moves the old one.
 - CLI (`packages/cli/tests/`): `fast dev` and `fast start` find `flows/`, start the runner only when flows exist, refuse to start on an unmapped removed state, and fire a due timer after a restart.
 - The case studies (order, seller) as unit tests through `testFlow`, including the late payment after cancel and the stale identity result.
 
@@ -112,3 +113,4 @@ const run = await order.get({ id: r.runId });                                   
 | Other API shapes | A, plus B's `urls` and `screen` as PRD-150 opt-ins | API options page |
 | Why `effect` | Atomic with the step, survives crashes, retried, keyed; handler runs outside the transaction | 04, this file FR3 |
 | Run id | Opaque `run_` id usable anywhere a key is | Decisions, FR2, FR5 |
+| Take pinning from Vercel | Runs pinned to their bundled version, kept in the database; `upgrade` moves them on purpose; `pin: false` off switch | Decisions, FR6, 04 |
