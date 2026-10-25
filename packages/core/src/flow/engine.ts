@@ -25,6 +25,8 @@ import { currentVersion } from "./version";
 export const EXPIRED_STATE = "expired";
 export const START_EVENT = "$start";
 export const IDLE_EVENT = "$idle";
+// Engine rows ($start, $idle:<rev>) use this prefix, so callers may not.
+const RESERVED_PREFIX = "$";
 
 export interface FlowEngineOptions {
   /** The store, or a loader called once on first use. */
@@ -335,9 +337,10 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     const spec: CompiledEvent | undefined =
       compiled.states[run.state]?.on[event] ?? compiled.on[event];
     if (spec === undefined) return refuse("not-allowed");
-    if (Object.is(spec.kind, "ignore")) return refuse("ignored");
+    // From before ignore: a page learns nothing about server-only events, ignored or not.
     const sender = sendOptions.sender ?? "server";
     if (Object.is(sender, "page") && !Object.is(spec.from, "page")) return refuse("server-only");
+    if (Object.is(spec.kind, "ignore")) return refuse("ignored");
 
     const now = clock();
     if (spec.cooldownMs !== undefined && !isNew) {
@@ -443,6 +446,17 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     input?: unknown,
     sendOptions: SendOptions = {},
   ): Promise<SendResult> {
+    if (sendOptions.eventId?.startsWith(RESERVED_PREFIX)) {
+      // A read only: refusing must not expire an idle run or write anything.
+      const current = await find(flow, ref);
+      return {
+        applied: false,
+        state: current?.state ?? flow._compiled.initial,
+        reason: "invalid",
+        runId: current?.id ?? null,
+        issues: [`event ids starting with ${RESERVED_PREFIX} are kept for the engine`],
+      };
+    }
     const first = await attempt(flow, ref, event, input, sendOptions);
     if (first.kind === "done") return first.result;
     // Another step won the race: run the handler once more against the reloaded run.

@@ -119,9 +119,14 @@ export interface FlowBaseOptions<S extends string, D, DI, FE> {
   readonly retain?: Duration;
 }
 
-export interface FlowOptions<T, D, DI, FE> extends FlowBaseOptions<keyof T & string, D, DI, FE> {
-  readonly initial: NoInfer<keyof T & string>;
-  readonly states: { readonly [K in keyof T]: StateOptions<keyof T & string, D, T[K]> };
+export interface FlowOptions<S extends string, T, D, DI, FE> extends FlowBaseOptions<S, D, DI, FE> {
+  readonly initial: NoInfer<S>;
+  // State names (S) come from the keys alone and event inputs (T) from each state's
+  // events. Split so a flow whose every state has inline handlers still infers S:
+  // TypeScript cannot read keys out of the reverse-mapped T before typing those handlers.
+  readonly states: { readonly [K in S]: unknown } & {
+    readonly [K in keyof T]: StateOptions<S, D, T[K]>;
+  };
 }
 
 export type StepItem<D> = EnterFunction<string, D> | Duration;

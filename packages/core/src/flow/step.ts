@@ -210,7 +210,13 @@ export function commitStep(
     saved = plan.create.run;
   }
   if (plan.update !== null) {
-    if (!store.updateRun(plan.update.run, plan.update.expectedRev)) return null;
+    if (!store.updateRun(plan.update.run, plan.update.expectedRev)) {
+      // Returning null here would commit the half-made run; throwing rolls it back.
+      if (plan.create !== null) {
+        throw new Error(`commitStep(): run ${plan.create.run.id} changed while it was created`);
+      }
+      return null;
+    }
     store.insertEvent(plan.update.event);
     saved = plan.update.run;
   }

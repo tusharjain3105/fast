@@ -1,5 +1,8 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   _setFlowEngine,
@@ -11,6 +14,7 @@ import {
 } from "../../src/flow";
 import type { FlowEngine, FlowStore, StepCommit } from "../../src/flow";
 import { _resetFlowRegistry } from "../../src/flow/registry";
+import { commitStep } from "../../src/flow/step";
 import type { StandardSchemaV1 } from "../../src/socket/standard-schema";
 import { objectSchema } from "./helpers";
 
@@ -286,6 +290,47 @@ describe("send(): event ids", () => {
     expect(trace.handled).toEqual(["submit"]);
   });
 
+  it("a reserved $ event id on an existing run: invalid, nothing saved", async () => {
+    const login = loginFlow();
+    const run = await login.start({}, { key: visitor });
+    const result = await engine.send(
+      login,
+      visitor,
+      "submit",
+      { identifier: "ada" },
+      { eventId: "$start" },
+    );
+    expect(result).toEqual({
+      applied: false,
+      state: "identify",
+      reason: "invalid",
+      runId: run.id,
+      issues: ["event ids starting with $ are kept for the engine"],
+    });
+    expect(store.getRun(run.id)?.rev).toBe(1);
+    expect(store.listEvents(run.id)).toHaveLength(1);
+  });
+
+  it("a reserved $ event id on a first event: invalid, no run created", async () => {
+    const trace: Trace = { handled: [], entered: [] };
+    const login = loginFlow(trace);
+    const result = await engine.send(
+      login,
+      visitor,
+      "submit",
+      { identifier: "ada" },
+      { eventId: "$idle:3" },
+    );
+    expect(result).toMatchObject({
+      applied: false,
+      state: "identify",
+      reason: "invalid",
+      runId: null,
+    });
+    expect(store.findLiveRun("login", "v1")).toBeNull();
+    expect(trace).toEqual({ handled: [], entered: [] });
+  });
+
   it("the id is checked before the state: a stale retry still gets its result", async () => {
     const login = loginFlow();
     const first = await engine.send(
@@ -333,6 +378,18 @@ describe("send(): sender, cooldown and input", () => {
     const run = await checkout.start({}, { key: visitor });
     const result = await engine.send(checkout, visitor, "paid", undefined, { sender: "page" });
     expect(result).toEqual({ applied: false, state: "cart", reason: "server-only", runId: run.id });
+  });
+
+  it("from a page: a server-only event set to ignore is refused as server-only", async () => {
+    const login = loginFlow();
+    const run = await login.start({}, { key: visitor });
+    const result = await engine.send(login, visitor, "noise", undefined, { sender: "page" });
+    expect(result).toEqual({
+      applied: false,
+      state: "identify",
+      reason: "server-only",
+      runId: run.id,
+    });
   });
 
   it("from a page: an event marked from page applies and the sender is recorded", async () => {
@@ -480,6 +537,23 @@ describe("send(): the handler", () => {
     expect(trace.entered).toEqual(["identify", "otp"]);
   });
 
+  it("fail() on a first event: creates the run in the initial state with its timers", async () => {
+    const login = loginFlow();
+    const result = await engine.send(login, visitor, "submit", { identifier: "ab" });
+    const runId = result.runId as string;
+    expect(result).toEqual({
+      applied: true,
+      state: "identify",
+      runId,
+      errors: { identifier: "Too short" },
+    });
+    expect(store.getRun(runId)).toMatchObject({ state: "identify", rev: 2, endedAt: null });
+    expect(store.listTimers(runId)).toEqual([
+      expect.objectContaining({ dueAt: clock + 10 * MINUTE, target: { state: "identify" } }),
+    ]);
+    expect(store.listEffects(runId).map((effect) => effect.key)).toEqual([`run:${runId}:1:hello`]);
+  });
+
   it("a data patch the data schema rejects: throws naming the flow, nothing saved", async () => {
     const login = loginFlow();
     const sent = await engine.send(login, visitor, "submit", { identifier: "ada" });
@@ -507,8 +581,7 @@ describe("send(): the handler", () => {
   it("to() an unknown state: throws naming it", async () => {
     const broken = flow("broken", {
       initial: "a",
-      // A second state lets TypeScript infer the states past the contextually typed handler.
-      states: { a: { on: { go: { handle: ({ to }) => to("nowhere" as "a") } } }, b: {} },
+      states: { a: { on: { go: { handle: ({ to }) => to("nowhere" as "a") } } } },
     });
     await broken.start({}, { key: visitor });
     const failure = await rejection(engine.send(broken, visitor, "go"));
@@ -673,7 +746,6 @@ describe("start(): the initial state is entered", () => {
               tx.query("INSERT INTO audit (note) VALUES ('started')").run();
             }),
         },
-        b: {},
       },
     });
     await audited.start({}, { key: visitor });
@@ -709,7 +781,7 @@ describe("send(): the commit", () => {
             },
           },
         },
-        b: {},
+        b: { enter: ({ effect }) => effect("arrived", () => "arrived") },
       },
     });
   }
@@ -725,6 +797,58 @@ describe("send(): the commit", () => {
     expect(calls.count).toBe(2);
     expect(store.getRun(run.id)?.rev).toBe(3);
     expect(db.query("SELECT note FROM audit").all()).toEqual([{ note: "go" }]);
+    // The losing pass queued nothing: one effect row, keyed with the rev it committed at.
+    expect(store.listEffects(run.id).map((effect) => effect.key)).toEqual([
+      `run:${run.id}:3:arrived`,
+    ]);
+  });
+
+  it("a conflict with the same event id: the loser gets the winner's stored result", async () => {
+    let calls = 0;
+    const winner = { applied: true, state: "b", runId: "" };
+    const duplicate = flow("duplicate", {
+      initial: "a",
+      states: {
+        a: {
+          on: {
+            go: {
+              handle: ({ run, to, db: access }) => {
+                calls += 1;
+                access.write((tx) => {
+                  tx.query("INSERT INTO audit (note) VALUES ('loser')").run();
+                });
+                // The same event, sent twice, commits first on another request.
+                const stored = store.getRun(run.id);
+                if (stored !== null) {
+                  store.transaction(() => {
+                    store.updateRun({ ...stored, state: "b", rev: stored.rev + 1 }, stored.rev);
+                    store.insertEvent({
+                      runId: run.id,
+                      eventId: "dup",
+                      name: "go",
+                      input: null,
+                      result: { ...winner, runId: run.id },
+                      actor: null,
+                      sender: "server",
+                      at: clock,
+                    });
+                    db.query("INSERT INTO audit (note) VALUES ('winner')").run();
+                  });
+                }
+                return to("b");
+              },
+            },
+          },
+        },
+        b: {},
+      },
+    });
+    const run = await duplicate.start({}, { key: visitor });
+    const result = await engine.send(duplicate, visitor, "go", undefined, { eventId: "dup" });
+    expect(result).toEqual({ ...winner, runId: run.id });
+    expect(calls).toBe(1);
+    expect(db.query("SELECT note FROM audit").all()).toEqual([{ note: "winner" }]);
+    expect(store.listEvents(run.id).filter((event) => event.eventId === "dup")).toHaveLength(1);
   });
 
   it("a second conflict: reports conflict, saves nothing and runs no db.write", async () => {
@@ -763,7 +887,10 @@ describe("send(): the commit", () => {
             },
           },
         },
-        b: { after: { "1h": "a" } },
+        b: {
+          enter: ({ effect }) => effect("shipped", () => "shipped"),
+          after: { "1h": "a" },
+        },
       },
     });
   }
@@ -779,7 +906,41 @@ describe("send(): the commit", () => {
     expect(store.getRun(run.id)).toMatchObject({ state: "a", rev: 1 });
     expect(store.getEvent(run.id, "w1")).toBeNull();
     expect(store.listTimers(run.id)).toEqual([]);
+    expect(store.listEffects(run.id)).toEqual([]);
     expect(db.query("SELECT note FROM audit").all()).toEqual([]);
+  });
+
+  it("a db.write that throws on a first event: the created run rolls back whole", async () => {
+    const creating = flow("creating", {
+      initial: "a",
+      states: {
+        a: {
+          enter: ({ effect }) => effect("hello", () => "hello"),
+          after: { "1h": "b" },
+          on: {
+            go: {
+              handle: ({ fail, db: access }) => {
+                access.write(() => {
+                  throw new Error("stock gone");
+                });
+                return fail({ stock: "gone" });
+              },
+            },
+          },
+        },
+        b: {},
+      },
+    });
+    await expect(engine.send(creating, visitor, "go")).rejects.toThrow("stock gone");
+    expect(store.findLiveRun("creating", "v1")).toBeNull();
+    for (const table of [
+      "fast_flow_runs",
+      "fast_flow_events",
+      "fast_flow_timers",
+      "fast_flow_effects",
+    ]) {
+      expect(db.query(`SELECT COUNT(*) AS n FROM ${table}`).get()).toEqual({ n: 0 });
+    }
   });
 
   it("a db.write that returns a Promise: rejected and rolled back", async () => {
@@ -790,11 +951,101 @@ describe("send(): the commit", () => {
     expect(db.query("SELECT note FROM audit").all()).toEqual([]);
   });
 
+  it("commitStep(): a created run whose update conflicts throws, so nothing commits", () => {
+    const run = {
+      id: "run_aaaaaaaaaaaaaaaaaaaaaa",
+      flow: "login",
+      version: "v1",
+      key: "v1",
+      state: "identify",
+      data: {},
+      rev: 1,
+      idleAt: null,
+      createdAt: clock,
+      updatedAt: clock,
+      endedAt: null,
+    };
+    const event = {
+      runId: run.id,
+      eventId: "e1",
+      name: "submit",
+      input: null,
+      result: null,
+      actor: null,
+      sender: "server" as const,
+      at: clock,
+    };
+    const plan = {
+      create: { run, event: { ...event, eventId: "$start" } },
+      update: { run: { ...run, rev: 2 }, expectedRev: 7, event },
+      enter: null,
+      effects: [],
+      writes: [],
+    };
+    const compiled = loginFlow()._compiled;
+    expect(() => store.transaction(() => commitStep(store, compiled, plan, clock))).toThrow(
+      /changed while it was created/,
+    );
+    expect(store.getRun(run.id)).toBeNull();
+  });
+
   it("onCommit: called after the commit with the run and its queued effects", async () => {
     const login = loginFlow();
     const result = await engine.send(login, visitor, "submit", { identifier: "ada" });
     const commit = commits.at(-1);
     expect(commit?.run).toEqual(store.getRun(result.runId as string) ?? undefined);
     expect(commit?.effects.map((effect) => effect.record.name)).toEqual(["hello", "send-code"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: handler and enter run outside the write transaction
+// ---------------------------------------------------------------------------
+
+describe("send(): handler and enter hold no write lock", () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "fast-flow-step-"));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("another connection can write while the handler and enter run", async () => {
+    const file = join(dir, "flows.db");
+    const fileStore = createSqliteFlowStore(new Database(file));
+    fileStore.database.exec("CREATE TABLE audit (note TEXT)");
+    const other = new Database(file);
+    // No waiting: a held write lock would fail at once with SQLITE_BUSY.
+    other.exec("PRAGMA busy_timeout = 0");
+    const writeElsewhere = (note: string): void => {
+      other.query("INSERT INTO audit (note) VALUES (?)").run(note);
+    };
+    // The probe works: inside a write transaction the other connection is refused.
+    expect(() => fileStore.transaction(() => writeElsewhere("inside"))).toThrow();
+    const locking = flow("locking", {
+      initial: "a",
+      states: {
+        a: {
+          on: {
+            go: {
+              handle: async ({ to }) => {
+                writeElsewhere("handler");
+                return to("b");
+              },
+            },
+          },
+        },
+        b: { enter: () => writeElsewhere("enter") },
+      },
+    });
+    const fileEngine = createFlowEngine({ store: fileStore, now: () => clock });
+    await fileEngine.send(locking, visitor, "go");
+    expect(other.query("SELECT note FROM audit").all()).toEqual([
+      { note: "handler" },
+      { note: "enter" },
+    ]);
+    other.close();
+    fileStore.close();
   });
 });

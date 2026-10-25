@@ -59,6 +59,39 @@ describe("flow(): types", () => {
     ).toThrow();
   });
 
+  it("a flow with one state and inline handlers infers its state names", () => {
+    const single = flow("single", {
+      initial: "only",
+      states: {
+        only: {
+          enter: ({ db, effect }) => {
+            db.write((tx) => tx.exec("SELECT 1"));
+            effect("ping", (key) => key);
+          },
+          on: {
+            again: { handle: ({ to }) => to("only") },
+            // @ts-expect-error: "elsewhere" is not a state
+            stray: { handle: ({ to }) => to("elsewhere") },
+          },
+        },
+      },
+    });
+    const initial: "only" = single.initial;
+    expect(initial).toBe("only");
+  });
+
+  it("a flow whose every state has inline functions infers its state names", () => {
+    const busy = flow("busy", {
+      initial: "a",
+      states: {
+        a: { on: { go: { handle: ({ to }) => to("b") } } },
+        b: { enter: ({ effect }) => effect("arrived", (key) => key) },
+      },
+    });
+    const initial: "a" | "b" = busy.initial;
+    expect(initial).toBe("a");
+  });
+
   it("per function keys and flow-level events", () => {
     const order = flow("order", {
       per: ({ orderId }: { orderId: string }) => orderId,

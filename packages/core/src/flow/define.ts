@@ -299,10 +299,10 @@ function defineFlow<S extends string, D, DI>(
 }
 
 /** Defines a flow: states, the events each accepts, timers and effects. */
-export function flow<T, D = FlowData, DI = FlowData, FE = Record<string, never>>(
+export function flow<S extends string, T, D = FlowData, DI = FlowData, FE = Record<string, never>>(
   name: string,
-  options: FlowOptions<T, D, DI, FE>,
-): FlowDefinition<keyof T & string, D, DI> {
+  options: FlowOptions<S, T, D, DI, FE>,
+): FlowDefinition<S, D, DI> {
   return defineFlow(name, options as RawFlowOptions, definingSite());
 }
 
