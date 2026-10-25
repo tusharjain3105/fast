@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -577,4 +585,48 @@ describe("fast dev and fast build: apply checked at load", () => {
       );
     }
   }, 90_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: the Preferences docs page
+// ---------------------------------------------------------------------------
+
+describe("docs: the Preferences page", () => {
+  const page = (): string =>
+    readFileSync(join(REPO, "docs", "rendering", "preferences.mdx"), "utf8");
+
+  it("has the five reference sections and the rules the code enforces", () => {
+    const text = page();
+    for (const heading of [
+      "## API",
+      "## Why",
+      "## How to use",
+      "## Compared with",
+      "## Examples",
+    ]) {
+      expect(text).toContain(`\n${heading}\n`);
+    }
+    for (const fact of [
+      "fast-pref-<name>",
+      "SameSite=Lax",
+      ":root:not([data-theme])",
+      "self-contained",
+      ".applied",
+      "1 KB",
+      "250 bytes",
+      "PRD-140",
+      "preferences.",
+    ]) {
+      expect([fact, text.includes(fact)]).toEqual([fact, true]);
+    }
+  });
+
+  it("is linked from the docs index and from fast.config.ts's reference", () => {
+    expect(readFileSync(join(REPO, "docs", "README.md"), "utf8")).toContain(
+      "[preferences](rendering/preferences.mdx)",
+    );
+    expect(readFileSync(join(REPO, "docs", "tooling", "config.mdx"), "utf8")).toContain(
+      "../rendering/preferences.mdx",
+    );
+  });
 });
