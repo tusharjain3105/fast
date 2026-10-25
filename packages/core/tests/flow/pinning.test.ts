@@ -141,6 +141,20 @@ async function deploy(options: GreetOptions & { readonly helper?: string }): Pro
   return { flow: latest, bundle };
 }
 
+// Writes flows/<name>.flow.ts, imports it as the latest and installs its bundle.
+async function deployFile(name: string, source: string): Promise<FlowBundle> {
+  mkdirSync(join(root, "flows"), { recursive: true });
+  const file = join(root, "flows", `${name}.flow.ts`);
+  generation += 1;
+  writeFileSync(file, source);
+  await import(`${file}?deploy=${generation}`);
+  const bundle = await bundleFlowFile(root, file);
+  versions?.uninstall();
+  versions = installFlowVersions({ store, root, bundles: [bundle], now: () => clock });
+  versions.sync();
+  return bundle;
+}
+
 async function drain(): Promise<void> {
   for (let round = 0; round < 10; round++) {
     const result = await runner.tick();
@@ -504,5 +518,229 @@ describe("retire(): versions no live run uses", () => {
     await send(v2.flow, run.id, "go");
     await send(v2.flow, run.id, "stop");
     expect(versions?.retire()).toEqual([{ flow: "greet", versions: [v1.bundle.version] }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 review: the version does not depend on where the app is
+// ---------------------------------------------------------------------------
+
+describe("bundleFlowFile(): a stable version", () => {
+  // A small app with a helper and a CommonJS dependency, which Bun gives absolute paths.
+  function makeApp(at: string): void {
+    mkdirSync(join(at, "flows", "lib"), { recursive: true });
+    mkdirSync(join(at, "node_modules", "cjsdep"), { recursive: true });
+    writeFileSync(join(at, "flows", "lib", "x.ts"), 'export const x = () => "x";\n');
+    writeFileSync(
+      join(at, "node_modules", "cjsdep", "index.js"),
+      "module.exports = { file: __filename, dir: __dirname };\n",
+    );
+    writeFileSync(
+      join(at, "node_modules", "cjsdep", "package.json"),
+      '{ "name": "cjsdep", "main": "index.js" }\n',
+    );
+    writeFileSync(
+      join(at, "flows", "a.flow.ts"),
+      'import { x } from "./lib/x";\nimport dep from "cjsdep";\nexport const y = () => x() + dep.file;\n',
+    );
+  }
+
+  // Bundles in a separate process started in `cwd`, as fast build would be.
+  function versionFrom(app: string, cwd: string): string {
+    const script =
+      `const { bundleFlowFile } = await import(${JSON.stringify(join(CORE, "src", "flow", "pinning.ts"))});\n` +
+      `const bundle = await bundleFlowFile(${JSON.stringify(app)}, ${JSON.stringify(join(app, "flows", "a.flow.ts"))});\n` +
+      "console.log(bundle.version);\n";
+    const result = Bun.spawnSync(["bun", "-e", script], { cwd });
+    const out = new TextDecoder().decode(result.stdout).trim();
+    if (result.exitCode !== 0) throw new Error(new TextDecoder().decode(result.stderr));
+    return out;
+  }
+
+  it("the same app gives the same version from any cwd and at any absolute path", () => {
+    const first = join(root, "copy-one", "app");
+    const second = join(root, "elsewhere", "deeper", "copy-two");
+    makeApp(first);
+    makeApp(second);
+    const versions = [
+      versionFrom(first, first),
+      versionFrom(first, root),
+      versionFrom(first, tmpdir()),
+      versionFrom(second, second),
+      versionFrom(second, "/"),
+    ];
+    expect(versions[0]).toMatch(/^[0-9a-f]{16}$/);
+    expect(new Set(versions).size).toBe(1);
+  });
+
+  it("stored code names no absolute path of the app; loading puts the app's root back", async () => {
+    makeApp(root);
+    const bundle = await bundleFlowFile(root, join(root, "flows", "a.flow.ts"));
+    expect(bundle.code).not.toContain(root);
+    expect(bundle.code).not.toMatch(/^\/\/ .*a\.flow\.ts$/m);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 review: rolling back to a purged version
+// ---------------------------------------------------------------------------
+
+describe("sync(): the latest version always has its code", () => {
+  it("a retired, purged version deployed again gets its code back and pins new runs", async () => {
+    const v1 = await deploy({ tag: "v1", extra: 'retain: "1d",' });
+    const first = await runner.engine.start(v1.flow, { id: "first" });
+    const v2 = await deploy({ tag: "v2", extra: 'retain: "1d",' });
+    // Loads v1's code, so its file is written.
+    await send(v2.flow, first.id, "go");
+    const file = join(root, ".fast", "flows-versions", `${v1.bundle.version}.js`);
+    expect(existsSync(file)).toBe(true);
+    await runner.engine.upgrade(v2.flow);
+    versions?.retire();
+    clock += 2 * DAY;
+    versions?.retire();
+    expect(store.getVersion("greet", v1.bundle.version)?.code).toBeNull();
+    expect(existsSync(file)).toBe(false);
+
+    const back = await deploy({ tag: "v1", extra: 'retain: "1d",' });
+    expect(back.bundle.version).toBe(v1.bundle.version);
+    const row = store.getVersion("greet", v1.bundle.version);
+    expect(row?.code).toBe(v1.bundle.code);
+    expect(row?.retiredAt).toBeNull();
+    const fresh = await runner.engine.start(back.flow, { id: "fresh" });
+    expect(fresh.version).toBe(v1.bundle.version);
+
+    const forward = await deploy({ tag: "v2", extra: 'retain: "1d",' });
+    await send(forward.flow, fresh.id, "go");
+    expect(store.getRun(fresh.id)?.data).toMatchObject({ by: "v1" });
+  });
+
+  it("the latest version's code is never purged, even when it was marked retired", async () => {
+    const v1 = await deploy({ tag: "v1", extra: 'retain: "1d",' });
+    store.database.query("UPDATE fast_flow_versions SET retired_at = 1").run();
+    clock += 2 * DAY;
+    versions?.retire();
+    expect(store.getVersion("greet", v1.bundle.version)?.code).toBe(v1.bundle.code);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 review: the app's database module is shared, not bundled
+// ---------------------------------------------------------------------------
+
+describe("pinned code and db/index.ts", () => {
+  function ledgerSource(tag: string): string {
+    return `
+import { flow } from "@fast/core/flow";
+import { conn } from "../db";
+const TAG = ${JSON.stringify(tag)};
+export const ledger = flow("ledger", {
+  per: ({ id }) => id,
+  initial: "a",
+  states: {
+    a: {
+      on: {
+        write: {
+          handle: ({ to, db }) => {
+            db.write((tx) => {
+              tx.query("INSERT INTO ledger (entry) VALUES (?)").run("tx-" + TAG);
+              conn().query("INSERT INTO ledger (entry) VALUES (?)").run("module-" + TAG);
+            });
+            return to("a");
+          },
+        },
+      },
+    },
+  },
+});
+`;
+  }
+
+  it("is imported, not bundled: db.write via tx and via the module's db both commit", async () => {
+    mkdirSync(join(root, "db"), { recursive: true });
+    writeFileSync(
+      join(root, "db", "index.ts"),
+      "globalThis.__dbOpens = (globalThis.__dbOpens ?? 0) + 1;\n" +
+        "export function conn() { return globalThis.__pinDb; }\n",
+    );
+    const shared = globalThis as unknown as { __dbOpens?: number; __pinDb?: Database };
+    shared.__dbOpens = 0;
+    shared.__pinDb = store.database;
+    store.database.exec("CREATE TABLE ledger (entry TEXT)");
+
+    const v1 = await deployFile("ledger", ledgerSource("v1"));
+    expect(v1.code).not.toContain("__dbOpens");
+    expect(v1.code).not.toContain(root);
+    const run = await runner.engine.start(lookupFlow("ledger") as AnyFlow, { id: "l" });
+    const v2 = await deployFile("ledger", ledgerSource("v2"));
+    expect(v2.version).not.toBe(v1.version);
+
+    const result = await send(lookupFlow("ledger") as AnyFlow, run.id, "write");
+    expect(result).toMatchObject({ applied: true });
+    const entries = store.database.query("SELECT entry FROM ledger ORDER BY rowid").all();
+    expect(entries).toEqual([{ entry: "tx-v1" }, { entry: "module-v1" }]);
+    // One module instance for the app and every pinned version.
+    expect(shared.__dbOpens).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 review: stored code that fails to load
+// ---------------------------------------------------------------------------
+
+describe("applyOrphanRules(): old code that does not load", () => {
+  it("is treated as no stored code: refused with a clear message, not a crash", async () => {
+    const v1 = await deploy({ tag: "v1", states: PAGE_AND_SERVER });
+    const asking = await runner.engine.start(v1.flow, { id: "p" });
+    await send(v1.flow, asking.id, "go");
+    const reviewing = await runner.engine.start(v1.flow, { id: "s" });
+    await send(v1.flow, reviewing.id, "review");
+    store.database
+      .query("UPDATE fast_flow_versions SET code = ? WHERE version = ?")
+      .run('throw new Error("boom");', v1.bundle.version);
+    await deploy({ tag: "v2", states: BOTH_GONE });
+
+    const report = await applyOrphanRules(runner.engine, { mode: "start" });
+    expect(report.refused.map((state) => state.state).sort()).toEqual(["asking", "reviewing"]);
+    for (const state of report.refused) {
+      expect(state.message).toContain("could not load its stored code");
+      expect(state.message).toContain("boom");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 review: start() of another flow from pinned code
+// ---------------------------------------------------------------------------
+
+describe("start() from a pinned handler", () => {
+  function pairSource(tag: string): string {
+    return `
+import { flow } from "@fast/core/flow";
+const TAG = ${JSON.stringify(tag)};
+export const buddy = flow("buddy", {
+  per: ({ id }) => id,
+  initial: "hello",
+  states: { hello: { enter: ({ data, db }) => { globalThis.__pinLog.calls.push("buddy enter " + TAG); } } },
+});
+export const leader = flow("leader", {
+  per: ({ id }) => id,
+  initial: "a",
+  states: {
+    a: { on: { go: { handle: async ({ to, start }) => { await start(buddy, { id: "b-" + TAG }); return to("a"); } } } },
+  },
+});
+`;
+  }
+
+  it("starts the other flow on its latest code and version", async () => {
+    const v1 = await deployFile("pair", pairSource("v1"));
+    const run = await runner.engine.start(lookupFlow("leader") as AnyFlow, { id: "lead" });
+    const v2 = await deployFile("pair", pairSource("v2"));
+    await send(lookupFlow("leader") as AnyFlow, run.id, "go");
+    const started = store.findLiveRun("buddy", "b-v1");
+    expect(store.getRun(run.id)?.version).toBe(v1.version);
+    expect(started?.version).toBe(v2.version);
+    expect(log()).toContain("buddy enter v2");
+    expect(log()).not.toContain("buddy enter v1");
   });
 });

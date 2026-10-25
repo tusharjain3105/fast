@@ -486,3 +486,38 @@ describe("start() inside a handler or enter", () => {
     expect((await onboarding.get({ user: "new" }))?.erased).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 4 review: list() refuses bad queries
+// ---------------------------------------------------------------------------
+
+describe("flow.list(): bad input", () => {
+  it("an unknown order, a NaN or negative limit or offset: FLOW_QUERY naming it", async () => {
+    const order = orderFlow();
+    await order.start({ orderId: "1" });
+    const bad: unknown[] = [
+      { order: "constructor" },
+      { order: "toString" },
+      { limit: Number.NaN },
+      { limit: -1 },
+      { limit: Infinity },
+      { offset: Number.NaN },
+      { offset: 1.5 },
+      { state: 3 },
+    ];
+    for (const query of bad) {
+      const failure = await rejection(order.list(query as never));
+      expect(failure.code).toBe("FLOW_QUERY");
+    }
+    expect((await rejection(order.list({ order: "constructor" as never }))).message).toContain(
+      '"constructor"',
+    );
+  });
+
+  it("limit above 1000 is capped, 0 returns nothing", async () => {
+    const order = orderFlow();
+    await order.start({ orderId: "1" });
+    expect(await order.list({ limit: 5000 })).toHaveLength(1);
+    expect(await order.list({ limit: 0 })).toEqual([]);
+  });
+});

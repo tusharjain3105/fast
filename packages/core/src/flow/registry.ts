@@ -55,6 +55,13 @@ export function registerFlow(flow: AnyFlow): void {
  * Runs `load` (an import of a pinned version's module) with flow() calls captured
  * rather than registered, so old code never replaces the latest definitions. One
  * capture at a time: imports are queued.
+ *
+ * The window is the whole import, and it is process-wide: a flow() call made anywhere
+ * while it is open is captured, not registered. flow() runs when a flow file is first
+ * evaluated, which happens at startup and on a `fast dev` reload, both before pinned
+ * code is loaded (dev loads none), so in practice only the pinned module's own calls
+ * land here. A pinned bundle's imports are all bundled in or are Fast itself, so its
+ * evaluation defines no flow outside the bundle.
  */
 export function captureFlows(load: () => Promise<unknown>): Promise<AnyFlow[]> {
   const next = captureChain.then(async () => {

@@ -12,7 +12,14 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { findFlowFiles, flowsEnabled, flowsPinning, runFlowsCommand } from "../src/flows";
+import {
+  findFlowFiles,
+  flowsEnabled,
+  flowsPinning,
+  readFlowBundles,
+  runFlowsCommand,
+  writeFlowBundles,
+} from "../src/flows";
 
 // PRD-149 task 3: fast dev and fast start find flows/**/*.flow.ts, start the runner only
 // when there is one, and a timer due while the server was down fires on the next start.
@@ -466,4 +473,87 @@ describe("fast dev: no pinning", () => {
     expect(after.result).toMatchObject({ applied: true, state: "c" });
     await server.stop();
   }, 30_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 4 review: a manifest older than the flow files is not used
+// ---------------------------------------------------------------------------
+
+describe("readFlowBundles(): stale builds", () => {
+  const outDir = (): string => join(dir, ".fast", "dist");
+
+  async function build(): Promise<void> {
+    await writeFlowBundles(dir, outDir());
+    // A later edit must land on a later mtime than the manifest.
+    await Bun.sleep(20);
+  }
+
+  it("a fresh build: the bundles it wrote", async () => {
+    write("flows/a.flow.ts", "export const a = 1;\n");
+    await build();
+    const bundles = readFlowBundles(dir, findFlowFiles(dir));
+    expect(bundles?.map((bundle) => bundle.file)).toEqual([join(dir, "flows/a.flow.ts")]);
+  });
+
+  it("no build: null", () => {
+    write("flows/a.flow.ts", "export const a = 1;\n");
+    expect(readFlowBundles(dir, findFlowFiles(dir))).toBeNull();
+  });
+
+  it("a flow file added or removed since the build: null", async () => {
+    write("flows/a.flow.ts", "export const a = 1;\n");
+    await build();
+    write("flows/b.flow.ts", "export const b = 1;\n");
+    expect(readFlowBundles(dir, findFlowFiles(dir))).toBeNull();
+    rmSync(join(dir, "flows/b.flow.ts"));
+    rmSync(join(dir, "flows/a.flow.ts"));
+    expect(readFlowBundles(dir, [])).toBeNull();
+  });
+
+  it("a flow file or a helper under flows/ edited after the build: null", async () => {
+    write("flows/a.flow.ts", "export const a = 1;\n");
+    write("flows/lib/helper.ts", "export const h = 1;\n");
+    await build();
+    write("flows/lib/helper.ts", "export const h = 2;\n");
+    expect(readFlowBundles(dir, findFlowFiles(dir))).toBeNull();
+    await build();
+    expect(readFlowBundles(dir, findFlowFiles(dir))).not.toBeNull();
+    write("flows/a.flow.ts", "export const a = 2;\n");
+    expect(readFlowBundles(dir, findFlowFiles(dir))).toBeNull();
+  });
+
+  it("a bundle file missing from the build: null", async () => {
+    write("flows/a.flow.ts", "export const a = 1;\n");
+    await build();
+    const manifest = JSON.parse(readFileSync(join(outDir(), "flows", "manifest.json"), "utf8")) as {
+      version: string;
+    }[];
+    rmSync(join(outDir(), "flows", `${manifest[0]?.version}.js`));
+    expect(readFlowBundles(dir, findFlowFiles(dir))).toBeNull();
+  });
+});
+
+describe("fast start: stored code that fails to load", () => {
+  it("refuses with a clear message instead of crashing", async () => {
+    writeApp({ ...PIN_ROUTES, "flows/pin.flow.ts": pinFlow("v1") });
+    expect(cli(["build"]).code).toBe(0);
+    const first = await serve("start");
+    const run = await begin(first, "p");
+    await step(first, run.id, "go");
+    await first.stop();
+
+    const { Database } = await import("bun:sqlite");
+    const db = new Database(join(dir, ".fast", "flows.db"));
+    db.query("UPDATE fast_flow_versions SET code = ?").run('throw new Error("boom");');
+    db.close();
+    const withoutB = `
+    a: { on: { go: { handle: ({ to }) => to("c", { by: TAG }) } } },
+    c: {},`;
+    write("flows/pin.flow.ts", pinFlow("v2", { states: withoutB }));
+    expect(cli(["build"]).code).toBe(0);
+    const refused = cli(["start", "--port", "0"]);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("could not load its stored code: boom");
+    expect(refused.out).not.toContain("    at ");
+  }, 60_000);
 });

@@ -8,7 +8,15 @@
 // version, and refuses to start when a page-facing state with live runs is gone.
 // `fast dev` never pins and re-imports flow files when they change.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import type { FlowBundle, FlowRunner, FlowVersions } from "../../core/src/flow";
@@ -86,20 +94,59 @@ export async function writeFlowBundles(projectPath: string, outDir: string): Pro
   const dir = join(outDir, BUNDLES_DIR);
   mkdirSync(dir, { recursive: true });
   for (const bundle of bundles) writeFileSync(join(dir, `${bundle.version}.js`), bundle.code);
-  const manifest: ManifestEntry[] = bundles.map((bundle) => ({
-    file: relative(projectPath, bundle.file),
+  // Named as discovery found them, so readFlowBundles() compares like with like.
+  const manifest: ManifestEntry[] = bundles.map((bundle, index) => ({
+    file: relative(projectPath, files[index] ?? bundle.file),
     version: bundle.version,
   }));
   writeFileSync(join(dir, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   return bundles;
 }
 
-/** The bundles `fast build` wrote, or null for an unbuilt app. */
-export function readFlowBundles(projectPath: string): FlowBundle[] | null {
+// The newest change to anything under flows/, which a flow file may import.
+function newestFlowsChange(projectPath: string): number {
+  let newest = 0;
+  function walk(dir: string): void {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP.has(entry.name)) walk(full);
+        continue;
+      }
+      newest = Math.max(newest, statSync(full).mtimeMs);
+    }
+  }
+  walk(join(projectPath, FLOWS_DIR));
+  return newest;
+}
+
+/**
+ * The bundles `fast build` wrote for these flow files, or null when there are none or
+ * they are stale: a flow file added or removed since, a bundle missing, or anything
+ * under flows/ changed after the build. fast start then bundles the files itself.
+ * An edit to a module outside flows/ is not seen until the next build.
+ */
+export function readFlowBundles(
+  projectPath: string,
+  files: readonly string[],
+): FlowBundle[] | null {
   const dir = join(projectPath, ".fast", "dist", BUNDLES_DIR);
   const manifestFile = join(dir, MANIFEST);
   if (!existsSync(manifestFile)) return null;
   const manifest = JSON.parse(readFileSync(manifestFile, "utf8")) as ManifestEntry[];
+  const built = manifest.map((entry) => resolve(projectPath, entry.file)).sort();
+  const current = files.map((file) => resolve(file)).sort();
+  if (built.length !== current.length || built.some((file, index) => file !== current[index])) {
+    return null;
+  }
+  if (manifest.some((entry) => !existsSync(join(dir, `${entry.version}.js`)))) return null;
+  if (newestFlowsChange(projectPath) > statSync(manifestFile).mtimeMs) return null;
   return manifest.map((entry) => ({
     file: resolve(projectPath, entry.file),
     version: entry.version,
@@ -183,25 +230,28 @@ export async function startFlows(options: StartFlowsOptions): Promise<FlowsRunti
 
   const pinned = !isDev && flowsPinning(options.config);
   let versions: FlowVersions | null = null;
-  if (pinned) {
-    const bundles = readFlowBundles(projectPath) ?? (await bundleFlows(projectPath, files));
-    versions = core.installFlowVersions({ store, root: projectPath, bundles });
-    versions.sync();
-  }
-
-  const orphans = await core.applyOrphanRules(runner.engine, { mode: isDev ? "dev" : "start" });
-  if (orphans.refused.length > 0) {
+  try {
+    if (pinned) {
+      const bundles =
+        readFlowBundles(projectPath, files) ?? (await bundleFlows(projectPath, files));
+      versions = core.installFlowVersions({ store, root: projectPath, bundles });
+      versions.sync();
+    }
+    const orphans = await core.applyOrphanRules(runner.engine, { mode: isDev ? "dev" : "start" });
+    if (orphans.refused.length > 0) throw refusal(orphans.refused.map((state) => state.message));
+    for (const line of orphans.warnings) options.onNotice?.(line);
+    for (const run of isDev ? [] : orphans.moved) {
+      options.onNotice?.(
+        `run ${run.id} of ${run.fromState} moved to "${run.toState}" by migrate (version ${run.fromVersion})`,
+      );
+    }
+    versions?.retire();
+  } catch (error) {
+    // Nothing started yet: leave no provider, loader or open database behind.
     versions?.uninstall();
     store.close();
-    throw refusal(orphans.refused.map((state) => state.message));
+    throw error;
   }
-  for (const line of orphans.warnings) options.onNotice?.(line);
-  for (const run of isDev ? [] : orphans.moved) {
-    options.onNotice?.(
-      `run ${run.id} of ${run.fromState} moved to "${run.toState}" by migrate (version ${run.fromVersion})`,
-    );
-  }
-  versions?.retire();
 
   // flow.start() and send() in routes now commit through the engine that wakes the runner.
   core._setFlowEngine(runner.engine);
@@ -389,7 +439,8 @@ async function upgradeCommand(
   let versions: FlowVersions | null = null;
   try {
     if (flowsPinning(options.config)) {
-      const bundles = readFlowBundles(projectPath) ?? (await bundleFlows(projectPath, files));
+      const bundles =
+        readFlowBundles(projectPath, files) ?? (await bundleFlows(projectPath, files));
       versions = core.installFlowVersions({ store, root: projectPath, bundles });
       versions.sync();
     }

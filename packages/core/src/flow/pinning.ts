@@ -3,8 +3,8 @@
 // process can run an old run on the code it started with. The CLI wires this into
 // `fast build`, `fast start` and `fast flows upgrade`; `fast dev` never pins.
 
-import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { FlowEngine, UpgradedRun } from "./engine";
 import { randomBase62 } from "./ids";
@@ -30,19 +30,86 @@ export function flowVersionHash(code: string): string {
 }
 
 /**
- * Bundles one flow file and what it imports into one module. Fast's own packages stay
- * imports, so old code shares today's engine and registry; Bun built-ins and native
- * modules stay external as Bun's bun target leaves them.
+ * Stands for the app's root in stored code. Bun writes absolute paths into a bundle
+ * (CommonJS `__filename`, an external app module), so they are stored as this and
+ * put back when the code is loaded: the version is the same wherever the app lives.
+ */
+export const APP_ROOT_PLACEHOLDER = "@@FAST_APP_ROOT@@";
+
+// Bun heads each bundled module with `// <path>`, relative to the process's cwd.
+const MODULE_HEADER = /^\/\/ (?!@bun\b)\S+\.(?:[cm]?[jt]sx?|json)\n/gm;
+
+/** The bundle as it is hashed and stored: no module headers, the app's root a placeholder. */
+export function normalizeBundle(code: string, roots: readonly string[]): string {
+  let out = code.replace(MODULE_HEADER, "");
+  // Longest first, so a root that contains another is replaced whole.
+  for (const root of [...new Set(roots)].sort((a, b) => b.length - a.length)) {
+    out = out.replaceAll(root, APP_ROOT_PLACEHOLDER);
+  }
+  return out;
+}
+
+/** Stored code made runnable for the app at `root`. */
+export function restoreBundle(code: string, root: string): string {
+  return code.replaceAll(APP_ROOT_PLACEHOLDER, root);
+}
+
+const DB_ENTRY = /^index\.(?:ts|tsx|js|jsx|mts|mjs)$/;
+
+function realOrSame(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * Keeps the app's `db/index.*` an import of the live module rather than a bundled
+ * copy: pinned code then shares the app's one connection, so a `db.write()` that uses
+ * the module's db inside the commit cannot lock against it. Changes to db/index.ts
+ * are not pinned.
+ */
+function appDbExternal(root: string): import("bun").BunPlugin {
+  const dbDir = join(root, "db");
+  return {
+    name: "fast-flow-app-db",
+    setup(build) {
+      build.onResolve({ filter: /(?:^|\/)db(?:\/index(?:\.[cm]?[jt]sx?)?)?$/ }, (args) => {
+        if (!args.path.startsWith(".") && !isAbsolute(args.path)) return undefined;
+        const target = resolve(args.importer === "" ? root : dirname(args.importer), args.path);
+        const candidates = [
+          target,
+          ...["ts", "tsx", "js", "jsx", "mts", "mjs"].map((ext) => join(target, `index.${ext}`)),
+        ];
+        const entry = candidates.find(
+          (candidate) =>
+            Object.is(dirname(candidate), dbDir) &&
+            DB_ENTRY.test(basename(candidate)) &&
+            existsSync(candidate),
+        );
+        return entry === undefined ? undefined : { path: entry, external: true };
+      });
+    },
+  };
+}
+
+/**
+ * Bundles one flow file and what it imports into one module. Fast's own packages and
+ * the app's db/index.* stay imports, so old code shares today's engine, registry and
+ * database connection; Bun built-ins and native modules stay external as Bun's bun
+ * target leaves them.
  */
 export async function bundleFlowFile(root: string, file: string): Promise<FlowBundle> {
+  const appRoot = realOrSame(root);
   const result = await Bun.build({
-    entrypoints: [file],
-    root,
+    entrypoints: [realOrSame(file)],
+    root: appRoot,
     target: "bun",
     format: "esm",
     external: ["@fast/*"],
-    // Paths in the output are relative to the app, so moving the app keeps its versions.
     sourcemap: "none",
+    plugins: [appDbExternal(appRoot)],
   });
   if (!result.success) {
     const messages = result.logs.map((entry) => String(entry.message ?? entry)).join("\n");
@@ -50,8 +117,8 @@ export async function bundleFlowFile(root: string, file: string): Promise<FlowBu
   }
   const output = result.outputs[0];
   if (output === undefined) throw new Error(`bundling ${file} produced no output`);
-  const code = await output.text();
-  return { file: realpathSync(file), version: flowVersionHash(code), code };
+  const code = normalizeBundle(await output.text(), [appRoot, resolve(root)]);
+  return { file: realOrSame(file), version: flowVersionHash(code), code };
 }
 
 function siteFile(flow: AnyFlow): string | null {
@@ -75,7 +142,10 @@ export interface FlowVersionsOptions {
 }
 
 export interface FlowVersions {
-  /** Saves the latest version of every defined flow unless it is already saved; returns those added. */
+  /**
+   * Saves the latest version of every defined flow: adds it, or gives a version
+   * deployed again its code back and clears its retirement. Returns the rows written.
+   */
   sync(): VersionRecord[];
   /**
    * Retires versions no live run uses and deletes the code of those retired for the
@@ -122,7 +192,7 @@ export function installFlowVersions(options: FlowVersionsOptions): FlowVersions 
       mkdirSync(dir, { recursive: true });
       // Written whole then renamed, so another process never imports half a file.
       const partial = `${file}.${randomBase62(8)}.tmp`;
-      writeFileSync(partial, code);
+      writeFileSync(partial, restoreBundle(code, realOrSame(root)));
       renameSync(partial, file);
     }
     return captureFlows(() => import(`${file}?install=${install}`));
@@ -159,7 +229,7 @@ export function installFlowVersions(options: FlowVersionsOptions): FlowVersions 
         createdAt: now,
         retiredAt: null,
       };
-      if (store.insertVersion(record)) added.push(record);
+      if (store.saveLatestVersion(record)) added.push(record);
     }
     return added;
   }
@@ -169,8 +239,12 @@ export function installFlowVersions(options: FlowVersionsOptions): FlowVersions 
     const retired: { flow: string; versions: string[] }[] = [];
     for (const flow of listFlows()) {
       const latest = currentVersion(flow);
-      const versions = store.retireVersions(flow.name, latest, now, flow._compiled.retainMs);
-      if (versions.length > 0) retired.push({ flow: flow.name, versions });
+      const outcome = store.retireVersions(flow.name, latest, now, flow._compiled.retainMs);
+      if (outcome.retired.length > 0) retired.push({ flow: flow.name, versions: outcome.retired });
+      for (const version of outcome.purged) {
+        modules.delete(version);
+        rmSync(join(root, VERSIONS_DIR, `${version}.js`), { force: true });
+      }
     }
     return retired;
   }
@@ -261,7 +335,14 @@ export async function applyOrphanRules(
     }
 
     // Still runnable on its pinned code, and no page needs to render it with today's.
-    const pinned = await loadRunFlow(group.flow, group.version);
+    let pinned: AnyFlow | null = null;
+    let loadError: string | null = null;
+    try {
+      pinned = await loadRunFlow(group.flow, group.version);
+    } catch (error) {
+      // Old code that no longer imports cannot run the run: as good as no code.
+      loadError = error instanceof Error ? error.message : String(error);
+    }
     const keepsRunning =
       pinned !== null &&
       pinned !== latest &&
@@ -286,9 +367,11 @@ export async function applyOrphanRules(
     }
 
     const why =
-      pinned === null || pinned === latest
-        ? "no stored code can run it"
-        : "a page renders it with the latest code";
+      loadError !== null
+        ? `version ${group.version} could not load its stored code: ${loadError}`
+        : pinned === null || pinned === latest
+          ? "no stored code can run it"
+          : "a page renders it with the latest code";
     refused.push({
       flow: group.flow,
       state: group.state,

@@ -213,6 +213,11 @@ function toVersion(row: VersionRow): VersionRecord {
 }
 
 const MAX_LIST = 1000;
+
+// A NaN would bind as NULL and drop LIMIT; the engine refuses one, the store falls back.
+function wholeOr(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? Math.floor(value) : fallback;
+}
 const DEFAULT_LIST = 50;
 
 const LIST_ORDER = {
@@ -417,9 +422,10 @@ export function createSqliteFlowStore(
       where.push("version = ?");
       params.push(query.version);
     }
-    const limit = Math.min(Math.max(0, Math.floor(query.limit ?? DEFAULT_LIST)), MAX_LIST);
-    const offset = Math.max(0, Math.floor(query.offset ?? 0));
-    const order = LIST_ORDER[query.order ?? "newest"] ?? LIST_ORDER.newest;
+    const limit = Math.min(Math.max(0, wholeOr(query.limit, DEFAULT_LIST)), MAX_LIST);
+    const offset = Math.max(0, wholeOr(query.offset, 0));
+    const name = query.order ?? "newest";
+    const order = Object.hasOwn(LIST_ORDER, name) ? LIST_ORDER[name] : LIST_ORDER.newest;
     const rows = db
       .query(
         `SELECT * FROM fast_flow_runs WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
@@ -474,13 +480,17 @@ export function createSqliteFlowStore(
     return true;
   }
 
-  function insertVersion(version: VersionRecord): boolean {
+  function saveLatestVersion(version: VersionRecord): boolean {
+    // A rollback redeploys a version whose code retirement may have deleted.
     const result = db
       .query(
-        `INSERT OR IGNORE INTO fast_flow_versions (flow, version, code, created_at, retired_at)
-          VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO fast_flow_versions (flow, version, code, created_at, retired_at)
+          VALUES (?1, ?2, ?3, ?4, NULL)
+          ON CONFLICT (flow, version) DO UPDATE
+            SET code = COALESCE(fast_flow_versions.code, excluded.code), retired_at = NULL
+            WHERE fast_flow_versions.code IS NULL OR fast_flow_versions.retired_at IS NOT NULL`,
       )
-      .run(version.flow, version.version, version.code, version.createdAt, version.retiredAt);
+      .run(version.flow, version.version, version.code, version.createdAt);
     return result.changes === 1;
   }
 
@@ -500,14 +510,20 @@ export function createSqliteFlowStore(
     return rows.map(toVersion);
   }
 
-  function retireVersions(flow: string, latest: string, now: number, retainMs: number): string[] {
+  function retireVersions(
+    flow: string,
+    latest: string,
+    now: number,
+    retainMs: number,
+  ): { retired: string[]; purged: string[] } {
     return transaction(() => {
       const inUse = `EXISTS (SELECT 1 FROM fast_flow_runs r
         WHERE r.flow = v.flow AND r.version = v.version AND r.ended_at IS NULL)`;
       db.query(
         `UPDATE fast_flow_versions AS v SET retired_at = NULL
-          WHERE v.flow = ?1 AND v.retired_at IS NOT NULL AND v.code IS NOT NULL AND ${inUse}`,
-      ).run(flow);
+          WHERE v.flow = ?1 AND v.retired_at IS NOT NULL
+            AND (v.version = ?2 OR (v.code IS NOT NULL AND ${inUse}))`,
+      ).run(flow, latest);
       const retired = db
         .query(
           `UPDATE fast_flow_versions AS v SET retired_at = ?3
@@ -515,11 +531,18 @@ export function createSqliteFlowStore(
             RETURNING version`,
         )
         .all(flow, latest, now) as { version: string }[];
-      db.query(
-        `UPDATE fast_flow_versions SET code = NULL
-          WHERE flow = ?1 AND retired_at IS NOT NULL AND retired_at <= ?2 AND code IS NOT NULL`,
-      ).run(flow, now - retainMs);
-      return retired.map((row) => row.version);
+      const purged = db
+        .query(
+          `UPDATE fast_flow_versions SET code = NULL
+            WHERE flow = ?1 AND version <> ?2 AND retired_at IS NOT NULL AND retired_at <= ?3
+              AND code IS NOT NULL
+            RETURNING version`,
+        )
+        .all(flow, latest, now - retainMs) as { version: string }[];
+      return {
+        retired: retired.map((row) => row.version),
+        purged: purged.map((row) => row.version),
+      };
     });
   }
 
@@ -814,7 +837,7 @@ export function createSqliteFlowStore(
     liveRunGroups,
     listLiveRuns,
     eraseRun,
-    insertVersion,
+    saveLatestVersion,
     getVersion,
     listVersions,
     retireVersions,

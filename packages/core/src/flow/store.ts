@@ -183,16 +183,26 @@ export interface FlowStore {
    */
   eraseRun(id: string, now: number): boolean;
 
-  /** Adds the version unless the flow already has it; true when added. */
-  insertVersion(version: VersionRecord): boolean;
+  /**
+   * Saves a flow's latest version: adds it, or, when the row exists with its code
+   * deleted or marked retired (a rollback), restores the code and clears the mark.
+   * True when anything was written.
+   */
+  saveLatestVersion(version: VersionRecord): boolean;
   getVersion(flow: string, version: string): VersionRecord | null;
   listVersions(flow?: string): VersionRecord[];
   /**
    * Marks retired the versions of `flow` other than `latest` that no live run uses,
    * clears the mark on any a live run uses again, and deletes the code of versions
-   * retired for at least `retainMs`. Returns the versions newly retired.
+   * retired for at least `retainMs`, never `latest`'s. Returns the versions newly
+   * retired and those whose code was deleted.
    */
-  retireVersions(flow: string, latest: string, now: number, retainMs: number): string[];
+  retireVersions(
+    flow: string,
+    latest: string,
+    now: number,
+    retainMs: number,
+  ): { readonly retired: string[]; readonly purged: string[] };
 
   getEvent(runId: string, eventId: string): EventRecord | null;
   insertEvent(event: EventRecord): void;

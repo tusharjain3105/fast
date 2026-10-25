@@ -755,6 +755,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   }
 
   async function list(flow: AnyFlow, query: ListQuery = {}): Promise<RunRecord[]> {
+    checkListQuery(flow._compiled.name, query);
     const store = await getStore();
     return store.listRuns(flow.name, query);
   }
@@ -922,6 +923,34 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     erase,
     upgrade,
   };
+}
+
+const LIST_ORDERS = new Set(["newest", "oldest", "updated"]);
+
+// The store binds these into SQL; anything else is refused before it gets there.
+function checkListQuery(flowName: string, query: ListQuery): void {
+  function refuse(message: string): never {
+    throw flowError("FLOW_QUERY", flowName, `flow "${flowName}": list(): ${message}`);
+  }
+  if (query.order !== undefined && !LIST_ORDERS.has(query.order)) {
+    refuse(`order ${JSON.stringify(query.order)} is not newest, oldest or updated`);
+  }
+  for (const field of ["limit", "offset"] as const) {
+    const value: unknown = query[field];
+    if (value === undefined) continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      refuse(`${field} must be a whole number from 0, not ${String(value)}`);
+    }
+  }
+  const states = typeof query.state === "string" ? [query.state] : (query.state ?? []);
+  if (!Array.isArray(states) || !states.every((state) => typeof state === "string")) {
+    refuse("state must be a state name or a list of them");
+  }
+  for (const field of ["version", "live"] as const) {
+    const value: unknown = query[field];
+    const expected = Object.is(field, "live") ? "boolean" : "string";
+    if (value !== undefined && typeof value !== expected) refuse(`${field} must be a ${expected}`);
+  }
 }
 
 function erasedStub(run: RunRecord, erasedAt: number): ErasedRun {
