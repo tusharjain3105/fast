@@ -9,12 +9,14 @@ import type {
   EventRecord,
   EventSenderKind,
   FlowStore,
+  LiveRunGroup,
   RunRecord,
   Synchronous,
   TimerRecord,
   TimerTarget,
+  VersionRecord,
 } from "./store";
-import type { FlowData } from "./types";
+import type { FlowData, ListQuery } from "./types";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS fast_flow_runs (
@@ -28,11 +30,13 @@ CREATE TABLE IF NOT EXISTS fast_flow_runs (
   idle_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  ended_at INTEGER
+  ended_at INTEGER,
+  erased_at INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS fast_flow_runs_live
   ON fast_flow_runs (flow, run_key) WHERE ended_at IS NULL;
-CREATE INDEX IF NOT EXISTS fast_flow_runs_state ON fast_flow_runs (flow, state);
+CREATE INDEX IF NOT EXISTS fast_flow_runs_key ON fast_flow_runs (flow, run_key);
+CREATE INDEX IF NOT EXISTS fast_flow_runs_created ON fast_flow_runs (flow, created_at);
 CREATE INDEX IF NOT EXISTS fast_flow_runs_idle
   ON fast_flow_runs (idle_at) WHERE idle_at IS NOT NULL AND ended_at IS NULL;
 
@@ -87,7 +91,35 @@ CREATE INDEX IF NOT EXISTS fast_flow_effects_due ON fast_flow_effects (next_at)
   WHERE status = 'queued' AND lease_until IS NULL;
 CREATE INDEX IF NOT EXISTS fast_flow_effects_leased ON fast_flow_effects (lease_until)
   WHERE status = 'queued' AND lease_until IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS fast_flow_versions (
+  flow TEXT NOT NULL,
+  version TEXT NOT NULL,
+  code TEXT,
+  created_at INTEGER NOT NULL,
+  retired_at INTEGER,
+  PRIMARY KEY (flow, version)
+);
 `;
+
+// Indexes that need a column a database made before it lacks; created after the upgrade.
+const LATE_INDEXES = `
+CREATE INDEX IF NOT EXISTS fast_flow_runs_state ON fast_flow_runs (flow, state, created_at);
+`;
+
+// A database made by an earlier build of the engine gains the columns added since.
+function upgradeSchema(db: Database): void {
+  const columns = db.query("PRAGMA table_info(fast_flow_runs)").all() as { name: string }[];
+  if (!columns.some((column) => Object.is(column.name, "erased_at"))) {
+    db.exec("ALTER TABLE fast_flow_runs ADD COLUMN erased_at INTEGER");
+  }
+  const stateIndex = db.query("PRAGMA index_info(fast_flow_runs_state)").all() as {
+    name: string;
+  }[];
+  // The first (flow, state) index cannot serve list()'s ordering; replace it.
+  if (stateIndex.length === 2) db.exec("DROP INDEX fast_flow_runs_state");
+  db.exec(LATE_INDEXES);
+}
 
 interface RunRow {
   id: string;
@@ -101,6 +133,15 @@ interface RunRow {
   created_at: number;
   updated_at: number;
   ended_at: number | null;
+  erased_at: number | null;
+}
+
+interface VersionRow {
+  flow: string;
+  version: string;
+  code: string | null;
+  created_at: number;
+  retired_at: number | null;
 }
 
 interface EventRow {
@@ -157,8 +198,28 @@ function toRun(row: RunRow): RunRecord {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     endedAt: row.ended_at,
+    erasedAt: row.erased_at,
   };
 }
+
+function toVersion(row: VersionRow): VersionRecord {
+  return {
+    flow: row.flow,
+    version: row.version,
+    code: row.code,
+    createdAt: row.created_at,
+    retiredAt: row.retired_at,
+  };
+}
+
+const MAX_LIST = 1000;
+const DEFAULT_LIST = 50;
+
+const LIST_ORDER = {
+  newest: "created_at DESC, rowid DESC",
+  oldest: "created_at ASC, rowid ASC",
+  updated: "updated_at DESC, rowid DESC",
+} as const;
 
 function parseJson(text: string | null): unknown {
   return text === null ? null : (JSON.parse(text) as unknown);
@@ -249,6 +310,7 @@ export function createSqliteFlowStore(
 ): FlowStore {
   const ownsDatabase = options.ownsDatabase ?? true;
   db.exec(SCHEMA);
+  upgradeSchema(db);
   let depth = 0;
 
   function transaction<T>(fn: () => Synchronous<T>): T {
@@ -334,6 +396,131 @@ export function createSqliteFlowStore(
       )
       .all(now, limit) as RunRow[];
     return rows.map(toRun);
+  }
+
+  function listRuns(flow: string, query: ListQuery): RunRecord[] {
+    const where = ["flow = ?", "erased_at IS NULL"];
+    const params: (string | number)[] = [flow];
+    const states =
+      query.state === undefined
+        ? []
+        : typeof query.state === "string"
+          ? [query.state]
+          : query.state;
+    if (states.length > 0) {
+      where.push(`state IN (${states.map(() => "?").join(", ")})`);
+      params.push(...states);
+    }
+    if (query.live !== undefined)
+      where.push(query.live ? "ended_at IS NULL" : "ended_at IS NOT NULL");
+    if (query.version !== undefined) {
+      where.push("version = ?");
+      params.push(query.version);
+    }
+    const limit = Math.min(Math.max(0, Math.floor(query.limit ?? DEFAULT_LIST)), MAX_LIST);
+    const offset = Math.max(0, Math.floor(query.offset ?? 0));
+    const order = LIST_ORDER[query.order ?? "newest"] ?? LIST_ORDER.newest;
+    const rows = db
+      .query(
+        `SELECT * FROM fast_flow_runs WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as RunRow[];
+    return rows.map(toRun);
+  }
+
+  function listRunsByKey(flow: string, key: string): RunRecord[] {
+    const rows = db
+      .query("SELECT * FROM fast_flow_runs WHERE flow = ? AND run_key = ? ORDER BY created_at")
+      .all(flow, key) as RunRow[];
+    return rows.map(toRun);
+  }
+
+  function liveRunGroups(): LiveRunGroup[] {
+    return db
+      .query(
+        `SELECT flow, version, state, COUNT(*) AS count FROM fast_flow_runs
+          WHERE ended_at IS NULL GROUP BY flow, version, state ORDER BY flow, state, version`,
+      )
+      .all() as LiveRunGroup[];
+  }
+
+  function listLiveRuns(
+    flow: string,
+    filter: { readonly version?: string; readonly state?: string },
+  ): RunRecord[] {
+    const rows = db
+      .query(
+        `SELECT * FROM fast_flow_runs WHERE flow = ?1 AND ended_at IS NULL
+          AND (?2 IS NULL OR version = ?2) AND (?3 IS NULL OR state = ?3)
+          ORDER BY created_at, rowid`,
+      )
+      .all(flow, filter.version ?? null, filter.state ?? null) as RunRow[];
+    return rows.map(toRun);
+  }
+
+  function eraseRun(id: string, now: number): boolean {
+    const changed = db
+      .query(
+        `UPDATE fast_flow_runs
+          SET data = '{}', run_key = id, rev = rev + 1, idle_at = NULL, updated_at = ?1,
+              ended_at = COALESCE(ended_at, ?1), erased_at = ?1
+          WHERE id = ?2`,
+      )
+      .run(now, id).changes;
+    if (changed === 0) return false;
+    db.query("DELETE FROM fast_flow_events WHERE run_id = ?").run(id);
+    db.query("DELETE FROM fast_flow_timers WHERE run_id = ?").run(id);
+    db.query("DELETE FROM fast_flow_effects WHERE run_id = ?").run(id);
+    return true;
+  }
+
+  function insertVersion(version: VersionRecord): boolean {
+    const result = db
+      .query(
+        `INSERT OR IGNORE INTO fast_flow_versions (flow, version, code, created_at, retired_at)
+          VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(version.flow, version.version, version.code, version.createdAt, version.retiredAt);
+    return result.changes === 1;
+  }
+
+  function getVersion(flow: string, version: string): VersionRecord | null {
+    const row = db
+      .query("SELECT * FROM fast_flow_versions WHERE flow = ? AND version = ?")
+      .get(flow, version) as VersionRow | null;
+    return row === null ? null : toVersion(row);
+  }
+
+  function listVersions(flow?: string): VersionRecord[] {
+    const rows = db
+      .query(
+        "SELECT * FROM fast_flow_versions WHERE ?1 IS NULL OR flow = ?1 ORDER BY flow, created_at",
+      )
+      .all(flow ?? null) as VersionRow[];
+    return rows.map(toVersion);
+  }
+
+  function retireVersions(flow: string, latest: string, now: number, retainMs: number): string[] {
+    return transaction(() => {
+      const inUse = `EXISTS (SELECT 1 FROM fast_flow_runs r
+        WHERE r.flow = v.flow AND r.version = v.version AND r.ended_at IS NULL)`;
+      db.query(
+        `UPDATE fast_flow_versions AS v SET retired_at = NULL
+          WHERE v.flow = ?1 AND v.retired_at IS NOT NULL AND v.code IS NOT NULL AND ${inUse}`,
+      ).run(flow);
+      const retired = db
+        .query(
+          `UPDATE fast_flow_versions AS v SET retired_at = ?3
+            WHERE v.flow = ?1 AND v.version <> ?2 AND v.retired_at IS NULL AND NOT ${inUse}
+            RETURNING version`,
+        )
+        .all(flow, latest, now) as { version: string }[];
+      db.query(
+        `UPDATE fast_flow_versions SET code = NULL
+          WHERE flow = ?1 AND retired_at IS NOT NULL AND retired_at <= ?2 AND code IS NOT NULL`,
+      ).run(flow, now - retainMs);
+      return retired.map((row) => row.version);
+    });
   }
 
   function getEvent(runId: string, eventId: string): EventRecord | null {
@@ -622,6 +809,15 @@ export function createSqliteFlowStore(
     insertRun,
     updateRun,
     listIdleRuns,
+    listRuns,
+    listRunsByKey,
+    liveRunGroups,
+    listLiveRuns,
+    eraseRun,
+    insertVersion,
+    getVersion,
+    listVersions,
+    retireVersions,
     getEvent,
     insertEvent,
     listEvents,

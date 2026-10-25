@@ -30,6 +30,7 @@ function sampleRun(overrides: Partial<RunRecord> = {}): RunRecord {
     createdAt: 1000,
     updatedAt: 1000,
     endedAt: null,
+    erasedAt: null,
     ...overrides,
   };
 }
@@ -47,6 +48,7 @@ describe("createSqliteFlowStore(): tables", () => {
       "fast_flow_events",
       "fast_flow_runs",
       "fast_flow_timers",
+      "fast_flow_versions",
     ]);
   });
 

@@ -1,0 +1,303 @@
+// Pinned versions (PRD-149 FR6): each flow file is bundled with its imports, the
+// bundle's hash is the version, and the code is kept in fast_flow_versions so any
+// process can run an old run on the code it started with. The CLI wires this into
+// `fast build`, `fast start` and `fast flows upgrade`; `fast dev` never pins.
+
+import { existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+
+import type { FlowEngine, UpgradedRun } from "./engine";
+import { randomBase62 } from "./ids";
+import { _setVersionLoader, captureFlows, listFlows, loadRunFlow, lookupFlow } from "./registry";
+import type { FlowStore, VersionRecord } from "./store";
+import type { AnyFlow, CompiledFlow } from "./types";
+import { _setVersionProvider, currentVersion, UNVERSIONED } from "./version";
+
+/** Where a pinned version's code is written so it can be imported. */
+export const VERSIONS_DIR = join(".fast", "flows-versions");
+
+/** One flow file bundled with what it imports. */
+export interface FlowBundle {
+  /** The flow file, absolute. */
+  readonly file: string;
+  readonly version: string;
+  readonly code: string;
+}
+
+/** The version of a bundle: the first 16 hex characters of its SHA-256. */
+export function flowVersionHash(code: string): string {
+  return new Bun.CryptoHasher("sha256").update(code).digest("hex").slice(0, 16);
+}
+
+/**
+ * Bundles one flow file and what it imports into one module. Fast's own packages stay
+ * imports, so old code shares today's engine and registry; Bun built-ins and native
+ * modules stay external as Bun's bun target leaves them.
+ */
+export async function bundleFlowFile(root: string, file: string): Promise<FlowBundle> {
+  const result = await Bun.build({
+    entrypoints: [file],
+    root,
+    target: "bun",
+    format: "esm",
+    external: ["@fast/*"],
+    // Paths in the output are relative to the app, so moving the app keeps its versions.
+    sourcemap: "none",
+  });
+  if (!result.success) {
+    const messages = result.logs.map((entry) => String(entry.message ?? entry)).join("\n");
+    throw new Error(`could not bundle ${file}:\n${messages}`);
+  }
+  const output = result.outputs[0];
+  if (output === undefined) throw new Error(`bundling ${file} produced no output`);
+  const code = await output.text();
+  return { file: realpathSync(file), version: flowVersionHash(code), code };
+}
+
+function siteFile(flow: AnyFlow): string | null {
+  const site = flow._compiled.site;
+  if (site === null) return null;
+  const path = isAbsolute(site) ? site : resolve(process.cwd(), site);
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+export interface FlowVersionsOptions {
+  readonly store: FlowStore;
+  /** The app's root; pinned code is written under `.fast/flows-versions/`. */
+  readonly root: string;
+  /** The latest bundle of each flow file. */
+  readonly bundles: readonly FlowBundle[];
+  readonly now?: () => number;
+}
+
+export interface FlowVersions {
+  /** Saves the latest version of every defined flow unless it is already saved; returns those added. */
+  sync(): VersionRecord[];
+  /**
+   * Retires versions no live run uses and deletes the code of those retired for the
+   * flow's `retain`. Returns the newly retired versions per flow.
+   */
+  retire(): { readonly flow: string; readonly versions: readonly string[] }[];
+  /** Removes the provider and loader: runs go back to the latest code. */
+  uninstall(): void;
+}
+
+// Each install imports pinned files under a fresh query, so a version imported by an
+// earlier install in this process is evaluated again into this install's capture.
+let installs = 0;
+
+/**
+ * Makes new runs record their flow's bundle hash and existing runs load their pinned
+ * version's stored code, once per process.
+ */
+export function installFlowVersions(options: FlowVersionsOptions): FlowVersions {
+  const { store, root } = options;
+  const clock = options.now ?? Date.now;
+  const byFile = new Map<string, FlowBundle>();
+  for (const bundle of options.bundles) byFile.set(bundle.file, bundle);
+  const versionOf = new WeakMap<AnyFlow, string>();
+  installs += 1;
+  const install = installs;
+
+  function provide(flow: AnyFlow): string {
+    const known = versionOf.get(flow);
+    if (known !== undefined) return known;
+    const file = siteFile(flow);
+    const version = (file === null ? undefined : byFile.get(file)?.version) ?? UNVERSIONED;
+    versionOf.set(flow, version);
+    return version;
+  }
+
+  // One import per version: a file defining two flows is loaded once for both.
+  const modules = new Map<string, Promise<AnyFlow[]>>();
+
+  function importVersion(version: string, code: string): Promise<AnyFlow[]> {
+    const dir = join(root, VERSIONS_DIR);
+    const file = join(dir, `${version}.js`);
+    if (!existsSync(file)) {
+      mkdirSync(dir, { recursive: true });
+      // Written whole then renamed, so another process never imports half a file.
+      const partial = `${file}.${randomBase62(8)}.tmp`;
+      writeFileSync(partial, code);
+      renameSync(partial, file);
+    }
+    return captureFlows(() => import(`${file}?install=${install}`));
+  }
+
+  async function load(name: string, version: string): Promise<AnyFlow | null> {
+    let loading = modules.get(version);
+    if (loading === undefined) {
+      const row = store.getVersion(name, version);
+      if (row === null || row.code === null) return null;
+      loading = importVersion(version, row.code);
+      modules.set(version, loading);
+      // A failed import is tried again on the next run that needs it.
+      loading.catch(() => modules.delete(version));
+    }
+    const flows = await loading;
+    return flows.find((flow) => Object.is(flow.name, name)) ?? null;
+  }
+
+  _setVersionProvider(provide);
+  _setVersionLoader(load);
+
+  function sync(): VersionRecord[] {
+    const added: VersionRecord[] = [];
+    const now = clock();
+    for (const flow of listFlows()) {
+      const file = siteFile(flow);
+      const bundle = file === null ? undefined : byFile.get(file);
+      if (bundle === undefined) continue;
+      const record: VersionRecord = {
+        flow: flow.name,
+        version: bundle.version,
+        code: bundle.code,
+        createdAt: now,
+        retiredAt: null,
+      };
+      if (store.insertVersion(record)) added.push(record);
+    }
+    return added;
+  }
+
+  function retire(): { flow: string; versions: string[] }[] {
+    const now = clock();
+    const retired: { flow: string; versions: string[] }[] = [];
+    for (const flow of listFlows()) {
+      const latest = currentVersion(flow);
+      const versions = store.retireVersions(flow.name, latest, now, flow._compiled.retainMs);
+      if (versions.length > 0) retired.push({ flow: flow.name, versions });
+    }
+    return retired;
+  }
+
+  return {
+    sync,
+    retire,
+    uninstall() {
+      _setVersionProvider(null);
+      _setVersionLoader(null);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// A deploy that drops a state live runs occupy
+// ---------------------------------------------------------------------------
+
+/** A page renders a run in this state: an event of it, or the flow, says `from: "page"`. */
+export function isPageFacing(flow: CompiledFlow, state: string): boolean {
+  if (Object.is(flow.from, "page")) return true;
+  const events = [...Object.values(flow.states[state]?.on ?? {}), ...Object.values(flow.on)];
+  return events.some((event) => Object.is(event.from, "page"));
+}
+
+export interface RefusedState {
+  readonly flow: string;
+  readonly state: string;
+  readonly version: string;
+  readonly count: number;
+  readonly message: string;
+}
+
+export interface OrphanReport {
+  /** States that stop `fast start`; empty in dev. */
+  readonly refused: readonly RefusedState[];
+  /** Runs moved onto the latest definition (`migrate` at start, `initial` in dev). */
+  readonly moved: readonly UpgradedRun[];
+  /** One line per moved group in dev, naming the runs. */
+  readonly warnings: readonly string[];
+}
+
+export interface OrphanRulesOptions {
+  /** `start` refuses unmapped page-facing states; `dev` moves every orphaned run to `initial`. */
+  readonly mode: "start" | "dev";
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * Checks live runs against the latest definitions. In `start`, a state the latest
+ * lacks is fine while the run's pinned code still has it and no page renders it;
+ * otherwise `migrate` must map it (those runs move now) or the start is refused.
+ * In `dev` nothing is pinned, so such runs move to `migrate`'s state or `initial`.
+ */
+export async function applyOrphanRules(
+  engine: FlowEngine,
+  options: OrphanRulesOptions,
+): Promise<OrphanReport> {
+  const store = await engine.store();
+  const refused: RefusedState[] = [];
+  const moved: UpgradedRun[] = [];
+  const warnings: string[] = [];
+
+  for (const group of store.liveRunGroups()) {
+    const latest = lookupFlow(group.flow);
+    if (latest === null) continue;
+    const compiled = latest._compiled;
+    if (compiled.states[group.state] !== undefined) continue;
+
+    if (Object.is(options.mode, "dev")) {
+      const report = await engine.upgrade(latest, {
+        state: group.state,
+        orphansOnly: true,
+        fallback: compiled.initial,
+        checkData: false,
+      });
+      moved.push(...report.moved);
+      if (report.moved.length > 0) {
+        const target = report.moved[0].toState;
+        warnings.push(
+          `flow "${group.flow}": state "${group.state}" is gone; moved ${plural(report.moved.length, "run")} to "${target}": ${report.moved.map((run) => run.id).join(", ")}`,
+        );
+      }
+      continue;
+    }
+
+    // Still runnable on its pinned code, and no page needs to render it with today's.
+    const pinned = await loadRunFlow(group.flow, group.version);
+    const keepsRunning =
+      pinned !== null &&
+      pinned !== latest &&
+      pinned._compiled.states[group.state] !== undefined &&
+      !isPageFacing(pinned._compiled, group.state);
+    if (keepsRunning) continue;
+
+    const mapped = compiled.migrate[group.state];
+    if (mapped !== undefined) {
+      const report = await engine.upgrade(latest, { state: group.state, from: group.version });
+      moved.push(...report.moved);
+      for (const unfit of report.unfit) {
+        refused.push({
+          flow: group.flow,
+          state: group.state,
+          version: group.version,
+          count: 1,
+          message: `flow "${group.flow}": run ${unfit.id} in state "${group.state}" cannot move to "${mapped}": ${unfit.reason}`,
+        });
+      }
+      continue;
+    }
+
+    const why =
+      pinned === null || pinned === latest
+        ? "no stored code can run it"
+        : "a page renders it with the latest code";
+    refused.push({
+      flow: group.flow,
+      state: group.state,
+      version: group.version,
+      count: group.count,
+      message:
+        `flow "${group.flow}": state "${group.state}" is gone from the latest definition, and ${plural(group.count, "live run")} ${group.count === 1 ? "is" : "are"} in it (${why}). ` +
+        `Map it with migrate: { ${group.state}: "<state>" } in the flow, or run fast flows upgrade ${group.flow} --map ${group.state}:<state>`,
+    });
+  }
+  return { refused, moved, warnings };
+}

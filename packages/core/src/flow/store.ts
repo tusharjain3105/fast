@@ -4,7 +4,9 @@
 
 import type { Database } from "bun:sqlite";
 
-import type { FlowData } from "./types";
+import type { EventSenderKind, FlowData, ListQuery } from "./types";
+
+export type { EventSenderKind } from "./types";
 
 /** A transaction function's return type: a Promise is refused, because the commit cannot await. */
 export type Synchronous<T> = T extends PromiseLike<unknown> ? never : T;
@@ -33,10 +35,8 @@ export interface RunRecord {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly endedAt: number | null;
+  readonly erasedAt: number | null;
 }
-
-/** `page` and `server` are callers; `timer` is a fired timer. */
-export type EventSenderKind = "page" | "server" | "timer";
 
 export interface EventRecord {
   readonly runId: string;
@@ -111,6 +111,23 @@ export interface TimerFailure {
   readonly lastError: string;
 }
 
+/** One bundled version of a flow's code (PRD-149 FR6). `code` is null once deleted after retirement. */
+export interface VersionRecord {
+  readonly flow: string;
+  readonly version: string;
+  readonly code: string | null;
+  readonly createdAt: number;
+  readonly retiredAt: number | null;
+}
+
+/** How many live runs of a flow sit in one state on one version. */
+export interface LiveRunGroup {
+  readonly flow: string;
+  readonly version: string;
+  readonly state: string;
+  readonly count: number;
+}
+
 /** How claims count tries, so a process that dies mid-try still backs off and gives up. */
 export interface RetryPolicy {
   /** The wait after the `attempts`-th try. */
@@ -149,6 +166,33 @@ export interface FlowStore {
   /** Writes `run` only while the stored rev is `expectedRev`; false on a conflict. */
   updateRun(run: RunRecord, expectedRev: number): boolean;
   listIdleRuns(now: number, limit: number): RunRecord[];
+  /** Runs of a flow by the query's filters; erased runs are left out. */
+  listRuns(flow: string, query: ListQuery): RunRecord[];
+  /** Every run, live or ended, a flow has had for a key. */
+  listRunsByKey(flow: string, key: string): RunRecord[];
+  /** Live runs grouped by flow, version and state. */
+  liveRunGroups(): LiveRunGroup[];
+  /** Live runs of a flow, optionally only those on one version or in one state. */
+  listLiveRuns(
+    flow: string,
+    filter: { readonly version?: string; readonly state?: string },
+  ): RunRecord[];
+  /**
+   * Removes the run's data, key, events, timers and effects and ends it; the row stays
+   * as a stub. Call inside a transaction. False when the run does not exist.
+   */
+  eraseRun(id: string, now: number): boolean;
+
+  /** Adds the version unless the flow already has it; true when added. */
+  insertVersion(version: VersionRecord): boolean;
+  getVersion(flow: string, version: string): VersionRecord | null;
+  listVersions(flow?: string): VersionRecord[];
+  /**
+   * Marks retired the versions of `flow` other than `latest` that no live run uses,
+   * clears the mark on any a live run uses again, and deletes the code of versions
+   * retired for at least `retainMs`. Returns the versions newly retired.
+   */
+  retireVersions(flow: string, latest: string, now: number, retainMs: number): string[];
 
   getEvent(runId: string, eventId: string): EventRecord | null;
   insertEvent(event: EventRecord): void;

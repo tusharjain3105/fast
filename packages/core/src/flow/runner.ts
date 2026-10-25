@@ -4,7 +4,7 @@
 
 import { createFlowEngine } from "./engine";
 import type { FlowEngine } from "./engine";
-import { listFlows, resolveEffect } from "./registry";
+import { listFlows, loadEffect } from "./registry";
 import type { StepCommit } from "./step";
 import type { EffectRecord, FlowStore, RetryPolicy, TimerRecord } from "./store";
 
@@ -154,10 +154,11 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     // Counted when claimed, so a try the process died during still counts.
     const attempt = effect.attempts;
     const run = store.getRun(effect.runId);
-    const fn = run === null ? null : resolveEffect(run.flow, run.version, effect.name);
     const held = holdLease(store, effect);
     let failure: unknown = null;
     try {
+      // The run's pinned version: an effect queued by v1 code runs v1's function.
+      const fn = run === null ? null : await loadEffect(run.flow, run.version, effect.name);
       if (run === null) {
         failure = new Error(`run ${effect.runId} no longer exists`);
       } else if (fn === null) {

@@ -175,4 +175,41 @@ describe("flow(): types", () => {
     });
     expect(order.name).toBe("order");
   });
+
+  it("userKey names a field of data; the server API is typed from the flow", async () => {
+    const onboarding = flow("onboarding", {
+      data: objectSchema<{ userId: string; plan?: string }>({ required: ["userId"] }),
+      per: "user",
+      userKey: "userId",
+      initial: "welcome",
+      states: { welcome: { on: { finished: "done" } }, done: { final: true } },
+    });
+    flow("typo", {
+      data: objectSchema<{ userId: string }>({ required: ["userId"] }),
+      per: "user",
+      // @ts-expect-error userKey must be a key of the data
+      userKey: "userid",
+      initial: "a",
+      states: { a: {} },
+    });
+    const send: (
+      ref: object,
+      event: string,
+    ) => Promise<{ applied: boolean; runId: string | null }> = onboarding.send;
+    const get = async (): Promise<string | undefined> => {
+      const run = await onboarding.get({ user: "u1" });
+      if (run === null || run.erased) return undefined;
+      const state: "welcome" | "done" = run.state;
+      const userId: string = run.data.userId;
+      return `${state}${userId}${run.history.length}${run.timers.length}${run.effects.length}`;
+    };
+    const list = async (): Promise<number> =>
+      (await onboarding.list({ state: ["welcome"], order: "updated", limit: 5 })).length;
+    expect([typeof send, typeof get, typeof list, typeof onboarding.erase]).toEqual([
+      "function",
+      "function",
+      "function",
+      "function",
+    ]);
+  });
 });

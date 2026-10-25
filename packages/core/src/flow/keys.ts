@@ -51,8 +51,26 @@ export function resolveRunRef(flow: CompiledFlow, ref: unknown): ResolvedRef {
   return { kind: "key", key: resolveKey(flow, ref) };
 }
 
-/** `start()`'s key: the explicit one, else a per function reads the input. */
-export function resolveStartKey(flow: CompiledFlow, input: unknown, key: unknown): string {
+/**
+ * `start()`'s key: the explicit one, else a per function reads the input, else a
+ * `userKey` flow reads that field of the run's checked data.
+ */
+export function resolveStartKey(
+  flow: CompiledFlow,
+  input: unknown,
+  key: unknown,
+  data: Readonly<Record<string, unknown>>,
+): string {
   if (key !== undefined) return resolveKey(flow, key);
-  return resolveKey(flow, typeof flow.per === "function" ? (input ?? {}) : undefined);
+  if (typeof flow.per === "function") return resolveKey(flow, input ?? {});
+  if (flow.userKey === null) return resolveKey(flow, undefined);
+  const user: unknown = data[flow.userKey];
+  if (typeof user !== "string" || user.length === 0) {
+    throw flowError(
+      "FLOW_KEY",
+      flow.name,
+      `flow "${flow.name}": userKey is "${flow.userKey}", so start() needs data.${flow.userKey} as a non-empty string`,
+    );
+  }
+  return user;
 }

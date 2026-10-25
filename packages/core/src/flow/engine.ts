@@ -1,31 +1,51 @@
 // Runs: creation by start() or a first event, lookup by key or id, idle expiry, and
 // the step that applies an event (FR3): checks, handler and enter outside the
-// transaction, then one rev-checked commit.
+// transaction, then one rev-checked commit. Also the server API's reads (FR5) and
+// moving runs onto the latest version (FR6).
 
 import { validateStandard } from "../socket/standard-schema";
 import { flowError } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
-import { lookupFlow, resolveRunFlow } from "./registry";
+import { loadRunFlow, lookupFlow } from "./registry";
 import { resolveFlowStore } from "./resolve-store";
 import { commitStep, createStepCollector, runEnter, runHandler } from "./step";
-import type { StepCaller, StepCommit, StepPlan } from "./step";
-import type { EventRecord, EventSenderKind, FlowStore, RunRecord, TimerRecord } from "./store";
+import type { QueuedStart, StepCaller, StepCommit, StepPlan } from "./step";
+import type {
+  EffectRecord,
+  EventRecord,
+  EventSenderKind,
+  FlowStore,
+  RunRecord,
+  TimerRecord,
+} from "./store";
 import type {
   AnyFlow,
   CompiledEvent,
   CompiledFlow,
+  ErasedRun,
   FlowData,
+  ListQuery,
+  RunDetails,
   RunRef,
+  SendOptions,
+  SendReason,
+  SendResult,
   StartOptions,
   StepDecision,
 } from "./types";
 import { currentVersion } from "./version";
 
+export type { SendOptions, SendReason, SendResult } from "./types";
+
 export const EXPIRED_STATE = "expired";
 export const START_EVENT = "$start";
 export const IDLE_EVENT = "$idle";
 export const TIMER_EVENT = "$timer";
+/** A run moved onto the latest version by `upgrade()`, `fast flows upgrade` or `fast dev`. */
+export const UPGRADE_EVENT = "$upgrade";
+// A start() inside a step may start a flow whose enter starts another; this bounds a cycle.
+const MAX_START_DEPTH = 8;
 /** A fired timer's event id is this plus the timer id, so a double fire applies once. */
 export const TIMER_EVENT_ID_PREFIX = "timer:";
 // Engine rows ($start, $idle:<rev>, timer:<id>) use these prefixes, so callers may not.
@@ -37,39 +57,6 @@ export interface FlowEngineOptions {
   readonly now?: () => number;
   /** Called after each committed step with the effect rows it queued; the runner executes them. */
   readonly onCommit?: (commit: StepCommit) => void;
-}
-
-/** Why an event did not apply. A send never throws for these. */
-export type SendReason =
-  | "missing"
-  | "ended"
-  | "not-allowed"
-  | "server-only"
-  | "cooldown"
-  | "invalid"
-  | "ignored"
-  | "conflict";
-
-export interface SendResult {
-  readonly applied: boolean;
-  readonly state: string;
-  readonly reason?: SendReason;
-  /** Null when no run exists and this event could not create one. */
-  readonly runId: string | null;
-  /** From `fail()`: the step applied, its patch saved, and the state kept. */
-  readonly errors?: Readonly<Record<string, string>>;
-  /** The input failed the event's schema; nothing was saved. */
-  readonly issues?: readonly string[];
-}
-
-export interface SendOptions {
-  /** One per user action; a repeat returns the first result. Generated when absent. */
-  readonly eventId?: string;
-  readonly actor?: string;
-  /** Who sent it. `page` is refused for events not marked `from: "page"`. Default `server`. */
-  readonly sender?: EventSenderKind;
-  readonly request?: Request;
-  readonly session?: unknown;
 }
 
 /**
@@ -101,6 +88,52 @@ export interface FlowEngine {
   expireIdle(options?: { readonly limit?: number }): Promise<number>;
   /** Applies a due timer as a step with event id `timer:<id>` (FR4). The runner calls this. */
   fireTimer(timer: TimerRecord): Promise<TimerOutcome>;
+  /** The live run for a key, or any run by `{ id }`, with its timers, effects and history. */
+  get(flow: AnyFlow, ref: RunRef): Promise<RunDetails | ErasedRun | null>;
+  list(flow: AnyFlow, query?: ListQuery): Promise<RunRecord[]>;
+  erase(flow: AnyFlow, ref: RunRef): Promise<ErasedRun[]>;
+  /** Moves live runs onto `flow`'s latest version as recorded `$upgrade` events (FR6). */
+  upgrade(flow: AnyFlow, options?: UpgradeOptions): Promise<UpgradeReport>;
+}
+
+export interface UpgradeOptions {
+  /** Only runs pinned to this version. */
+  readonly from?: string;
+  /** Only runs in this state. */
+  readonly state?: string;
+  /** Old state to new state; wins over the flow's `migrate`. */
+  readonly map?: Readonly<Record<string, string>>;
+  /** Where a run goes whose state is gone and unmapped; unset lists it as unfit. */
+  readonly fallback?: string;
+  /** Check data against the latest schema and leave runs that fail. Default true. */
+  readonly checkData?: boolean;
+  /** Only runs whose state the latest definition lacks; their version is left alone otherwise. */
+  readonly orphansOnly?: boolean;
+  readonly actor?: string;
+}
+
+export interface UpgradedRun {
+  readonly id: string;
+  readonly key: string;
+  readonly fromVersion: string;
+  readonly fromState: string;
+  readonly toState: string;
+}
+
+/** A run `upgrade()` left where it was, and why. */
+export interface UnfitRun {
+  readonly id: string;
+  readonly key: string;
+  readonly version: string;
+  readonly state: string;
+  readonly reason: string;
+}
+
+export interface UpgradeReport {
+  readonly flow: string;
+  readonly version: string;
+  readonly moved: readonly UpgradedRun[];
+  readonly unfit: readonly UnfitRun[];
 }
 
 /**
@@ -147,6 +180,7 @@ function newRun(flow: AnyFlow, key: string, data: FlowData, now: number, rev: nu
     createdAt: now,
     updatedAt: now,
     endedAt: null,
+    erasedAt: null,
   };
 }
 
@@ -222,25 +256,39 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     return storePromise;
   }
 
-  async function start(
-    flow: AnyFlow,
-    input?: unknown,
-    startOptions: StartOptions = {},
-  ): Promise<RunRecord> {
-    const compiled = flow._compiled;
-    const key = resolveStartKey(compiled, input, startOptions.key);
-    const data = await validateData(compiled, input ?? {});
-    const store = await getStore();
-    const now = clock();
-    const existing = store.findLiveRun(compiled.name, key);
-    if (existing !== null && !isIdle(existing, now)) return existing;
+  // A run start() will create: its initial enter has run and its plan is ready to
+  // commit. `existing` when the key already has a live run, so nothing ran.
+  type PreparedStart =
+    | { readonly kind: "existing"; readonly run: RunRecord }
+    | {
+        readonly kind: "new";
+        readonly flow: AnyFlow;
+        readonly run: RunRecord;
+        readonly plan: StepPlan;
+        readonly nested: readonly PreparedStart[];
+      };
 
-    const run = newRun(flow, key, data, now, 1);
-    const caller: StepCaller = {
-      actor: startOptions.actor,
-      request: undefined,
-      session: undefined,
-    };
+  async function prepareStart(
+    flow: AnyFlow,
+    input: unknown,
+    key: RunRef | undefined,
+    caller: StepCaller,
+    now: number,
+    depth: number,
+  ): Promise<PreparedStart> {
+    const compiled = flow._compiled;
+    // Key errors come before data errors, except for a userKey, which reads the data.
+    const early =
+      key !== undefined || typeof compiled.per === "function" || compiled.userKey === null
+        ? resolveStartKey(compiled, input, key, {})
+        : null;
+    const data = await validateData(compiled, input ?? {});
+    const runKey = early ?? resolveStartKey(compiled, input, key, data);
+    const store = await getStore();
+    const existing = store.findLiveRun(compiled.name, runKey);
+    if (existing !== null && !isIdle(existing, now)) return { kind: "existing", run: existing };
+
+    const run = newRun(flow, runKey, data, now, 1);
     const collector = createStepCollector(compiled);
     await runEnter({
       flow: compiled,
@@ -253,7 +301,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       collector,
     });
     collector.close();
-
+    const nested = await prepareStarts(compiled, collector.starts, caller, now, depth + 1);
     const plan: StepPlan = {
       create: { run, event: startEvent(run, caller, "server", now) },
       update: null,
@@ -261,21 +309,89 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       effects: collector.effects,
       writes: collector.writes,
     };
-    const outcome = store.transaction((): { run: RunRecord; created: boolean } => {
-      const live = store.findLiveRun(compiled.name, key);
-      if (live !== null) {
-        if (!isIdle(live, now)) return { run: live, created: false };
-        if (expireRun(store, live, now) === null) {
-          throw new Error(`flow "${compiled.name}": could not expire run ${live.id}`);
-        }
+    return { kind: "new", flow, run, plan, nested };
+  }
+
+  // The start() calls a step queued, each on its flow's latest definition.
+  async function prepareStarts(
+    from: CompiledFlow,
+    queued: readonly QueuedStart[],
+    caller: StepCaller,
+    now: number,
+    depth: number,
+  ): Promise<PreparedStart[]> {
+    if (queued.length === 0) return [];
+    if (depth > MAX_START_DEPTH) {
+      throw flowError(
+        "FLOW_HANDLER",
+        from.name,
+        `flow "${from.name}": start() inside a step nested more than ${MAX_START_DEPTH} deep; do two flows start each other?`,
+      );
+    }
+    const prepared: PreparedStart[] = [];
+    for (const item of queued) {
+      const latest = lookupFlow(item.flow.name) ?? item.flow;
+      prepared.push(await prepareStart(latest, item.input, item.key, caller, now, depth));
+    }
+    return prepared;
+  }
+
+  /**
+   * Call inside a store transaction. Inserts the prepared run unless its key has a
+   * live run by now (start() is idempotent per key), then the runs it started.
+   * Returns the created run, or null when one was already live.
+   */
+  function commitStart(
+    store: FlowStore,
+    prepared: PreparedStart,
+    now: number,
+    commits: StepCommit[],
+  ): RunRecord | null {
+    if (prepared.kind === "existing") return null;
+    const { flow, run, plan } = prepared;
+    const compiled = flow._compiled;
+    const live = store.findLiveRun(compiled.name, run.key);
+    if (live !== null) {
+      if (!isIdle(live, now)) return null;
+      if (expireRun(store, live, now) === null) {
+        throw new Error(`flow "${compiled.name}": could not expire run ${live.id}`);
       }
-      if (commitStep(store, compiled, plan, now) === null) {
-        throw new Error(`flow "${compiled.name}": could not insert run ${run.id}`);
-      }
-      return { run, created: true };
-    });
-    if (outcome.created) options.onCommit?.({ run, effects: collector.effects });
-    return outcome.run;
+    }
+    if (commitStep(store, compiled, plan, now) === null) {
+      throw new Error(`flow "${compiled.name}": could not insert run ${run.id}`);
+    }
+    commits.push({ run, effects: plan.effects as EffectRecord[] });
+    for (const nested of prepared.nested) commitStart(store, nested, now, commits);
+    return run;
+  }
+
+  function notify(commits: readonly StepCommit[]): void {
+    for (const commit of commits) options.onCommit?.(commit);
+  }
+
+  async function start(
+    flow: AnyFlow,
+    input?: unknown,
+    startOptions: StartOptions = {},
+  ): Promise<RunRecord> {
+    const compiled = flow._compiled;
+    const caller: StepCaller = {
+      actor: startOptions.actor,
+      request: undefined,
+      session: undefined,
+    };
+    const now = clock();
+    const prepared = await prepareStart(flow, input, startOptions.key, caller, now, 0);
+    if (prepared.kind === "existing") return prepared.run;
+    const store = await getStore();
+    const commits: StepCommit[] = [];
+    const run = store.transaction(
+      (): RunRecord =>
+        commitStart(store, prepared, now, commits) ??
+        (store.findLiveRun(compiled.name, prepared.run.key) as RunRecord),
+    );
+    notify(commits);
+    return run;
   }
 
   async function find(flow: AnyFlow, ref: RunRef): Promise<RunRecord | null> {
@@ -330,14 +446,21 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     input: unknown,
     sendOptions: SendOptions,
   ): Promise<Attempt> {
-    const compiled = flow._compiled;
     const store = await getStore();
     const draft = await draftForEvent(flow, ref, event);
     if (draft.kind === "missing") {
-      return done({ applied: false, state: compiled.initial, reason: "missing", runId: null });
+      return done({
+        applied: false,
+        state: flow._compiled.initial,
+        reason: "missing",
+        runId: null,
+      });
     }
     const run = draft.run;
     const isNew = draft.kind === "new";
+    // An existing run steps on the code it started with; a new one on the latest.
+    const definition = isNew ? flow : runDefinition(flow, run);
+    const compiled = (definition instanceof Promise ? await definition : definition)._compiled;
     const refuse = (reason: SendReason): Attempt =>
       done({ applied: false, state: run.state, reason, runId: isNew ? null : run.id });
 
@@ -409,6 +532,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       await runEnter({ ...context, state, data, step });
     }
     collector.close();
+    const starts = await prepareStarts(compiled, collector.starts, caller, now, 1);
 
     const final = compiled.states[state]?.final ?? false;
     const next: RunRecord = {
@@ -445,9 +569,15 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       effects: collector.effects,
       writes: collector.writes,
     };
-    const saved = store.transaction(() => commitStep(store, compiled, plan, now));
+    const commits: StepCommit[] = [];
+    const saved = store.transaction((): RunRecord | null => {
+      const committed = commitStep(store, compiled, plan, now);
+      if (committed === null) return null;
+      for (const prepared of starts) commitStart(store, prepared, now, commits);
+      return committed;
+    });
     if (saved === null) return { kind: "conflict", run };
-    options.onCommit?.({ run: saved, effects: collector.effects });
+    notify([{ run: saved, effects: collector.effects }, ...commits]);
     return done(result);
   }
 
@@ -496,8 +626,10 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       store.deleteTimer(timer.id);
       return "stale";
     }
-    const flow = resolveRunFlow(run.flow, run.version);
-    if (flow === null) return "unknown-flow";
+    const latest = lookupFlow(run.flow);
+    if (latest === null) return "unknown-flow";
+    const definition = runDefinition(latest, run);
+    const flow = definition instanceof Promise ? await definition : definition;
     const compiled = flow._compiled;
     const now = clock();
     if (isIdle(run, now)) {
@@ -525,6 +657,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       collector.effectsFor(run.id, step, now)(target.effect, run.data);
     }
     collector.close();
+    const starts = await prepareStarts(compiled, collector.starts, caller, now, 1);
 
     const final = compiled.states[state]?.final ?? false;
     // A timer is not a visit, so it leaves the idle clock where the last event set it.
@@ -557,14 +690,18 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       writes: collector.writes,
       firedTimer: "state" in target ? undefined : timer.id,
     };
+    const commits: StepCommit[] = [];
     const saved = store.transaction((): RunRecord | "stale" | null => {
       const current = store.getTimer(timer.id);
       if (current === null || current.firedAt !== null) return "stale";
-      return commitStep(store, compiled, plan, now);
+      const committed = commitStep(store, compiled, plan, now);
+      if (committed === null) return null;
+      for (const prepared of starts) commitStart(store, prepared, now, commits);
+      return committed;
     });
     if (saved === "stale") return "stale";
     if (saved === null) return "conflict";
-    options.onCommit?.({ run: saved, effects: collector.effects });
+    notify([{ run: saved, effects: collector.effects }, ...commits]);
     return "fired";
   }
 
@@ -574,7 +711,234 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     return fireTimerOnce(timer);
   }
 
-  return { now: clock, store: getStore, start, find, draftForEvent, expireIdle, send, fireTimer };
+  async function get(flow: AnyFlow, ref: RunRef): Promise<RunDetails | ErasedRun | null> {
+    const resolved = resolveRunRef(flow._compiled, ref);
+    const store = await getStore();
+    const run =
+      resolved.kind === "key"
+        ? store.findLiveRun(flow.name, resolved.key)
+        : store.getRun(resolved.id);
+    if (run === null || !Object.is(run.flow, flow.name)) return null;
+    if (run.erasedAt !== null) return erasedStub(run, run.erasedAt);
+    return {
+      ...run,
+      erased: false,
+      timers: store.listTimers(run.id).map((timer) => ({
+        id: timer.id,
+        dueAt: timer.dueAt,
+        target: timer.target,
+        firedAt: timer.firedAt,
+        failedAt: timer.failedAt,
+        attempts: timer.attempts,
+        lastError: timer.lastError,
+      })),
+      effects: store.listEffects(run.id).map((effect) => ({
+        id: effect.id,
+        name: effect.name,
+        args: effect.args,
+        key: effect.key,
+        status: effect.status,
+        attempts: effect.attempts,
+        nextAt: effect.nextAt,
+        lastError: effect.lastError,
+      })),
+      history: store.listEvents(run.id).map((entry) => ({
+        eventId: entry.eventId,
+        name: entry.name,
+        input: entry.input,
+        result: entry.result,
+        actor: entry.actor,
+        sender: entry.sender,
+        at: entry.at,
+      })),
+    };
+  }
+
+  async function list(flow: AnyFlow, query: ListQuery = {}): Promise<RunRecord[]> {
+    const store = await getStore();
+    return store.listRuns(flow.name, query);
+  }
+
+  async function erase(flow: AnyFlow, ref: RunRef): Promise<ErasedRun[]> {
+    const resolved = resolveRunRef(flow._compiled, ref);
+    const store = await getStore();
+    let runs: RunRecord[];
+    if (resolved.kind === "key") {
+      runs = store.listRunsByKey(flow.name, resolved.key);
+    } else {
+      const run = store.getRun(resolved.id);
+      runs = run !== null && Object.is(run.flow, flow.name) ? [run] : [];
+    }
+    const now = clock();
+    return store.transaction((): ErasedRun[] =>
+      runs.map((run) => {
+        if (run.erasedAt !== null) return erasedStub(run, run.erasedAt);
+        store.eraseRun(run.id, now);
+        return erasedStub(run, now);
+      }),
+    );
+  }
+
+  async function upgrade(
+    flow: AnyFlow,
+    upgradeOptions: UpgradeOptions = {},
+  ): Promise<UpgradeReport> {
+    const compiled = flow._compiled;
+    const version = currentVersion(flow);
+    const map = { ...compiled.migrate, ...upgradeOptions.map };
+    for (const [from, to] of Object.entries(map)) {
+      if (compiled.states[to] === undefined) {
+        throw flowError(
+          "FLOW_DEFINITION",
+          compiled.name,
+          `flow "${compiled.name}": map ${from}:${to} names "${to}", which is not a state of the latest definition`,
+        );
+      }
+    }
+    const store = await getStore();
+    const runs = store
+      .listLiveRuns(compiled.name, { version: upgradeOptions.from, state: upgradeOptions.state })
+      .filter((run) => {
+        const orphan = compiled.states[run.state] === undefined;
+        return upgradeOptions.orphansOnly === true
+          ? orphan
+          : orphan || !Object.is(run.version, version);
+      });
+    const moved: UpgradedRun[] = [];
+    const unfit: UnfitRun[] = [];
+    for (const run of runs) {
+      const outcome = await upgradeRun(store, flow, version, run, map, upgradeOptions);
+      if ("reason" in outcome) unfit.push(outcome);
+      else moved.push(outcome);
+    }
+    return { flow: compiled.name, version, moved, unfit };
+  }
+
+  async function upgradeRun(
+    store: FlowStore,
+    flow: AnyFlow,
+    version: string,
+    run: RunRecord,
+    map: Readonly<Record<string, string>>,
+    upgradeOptions: UpgradeOptions,
+  ): Promise<UpgradedRun | UnfitRun> {
+    const compiled = flow._compiled;
+    const unfitRun = (reason: string): UnfitRun => ({
+      id: run.id,
+      key: run.key,
+      version: run.version,
+      state: run.state,
+      reason,
+    });
+    const known = compiled.states[run.state] !== undefined;
+    const target = map[run.state] ?? (known ? run.state : upgradeOptions.fallback);
+    if (target === undefined || compiled.states[target] === undefined) {
+      return unfitRun(
+        `state "${run.state}" is not in the latest definition; map it with migrate or --map ${run.state}:<state>`,
+      );
+    }
+    let data = run.data;
+    if (upgradeOptions.checkData !== false) {
+      try {
+        data = await validateData(compiled, run.data);
+      } catch (error) {
+        return unfitRun(error instanceof Error ? error.message : String(error));
+      }
+    }
+    const now = clock();
+    const final = compiled.states[target]?.final ?? false;
+    const next: RunRecord = {
+      ...run,
+      version,
+      state: target,
+      data,
+      rev: run.rev + 1,
+      idleAt: final ? null : run.idleAt,
+      updatedAt: now,
+      endedAt: final ? now : null,
+    };
+    const moves = !Object.is(target, run.state);
+    const plan: StepPlan = {
+      create: null,
+      update: {
+        run: next,
+        expectedRev: run.rev,
+        event: {
+          runId: run.id,
+          eventId: `${UPGRADE_EVENT}:${next.rev}`,
+          name: UPGRADE_EVENT,
+          input: {
+            fromVersion: run.version,
+            toVersion: version,
+            fromState: run.state,
+            toState: target,
+          },
+          result: { applied: true, state: target, runId: run.id },
+          actor: upgradeOptions.actor ?? null,
+          sender: "server",
+          at: now,
+        },
+      },
+      // A moved run gets the new state's timers; enter is not run, so nothing is sent.
+      enter: moves ? target : null,
+      effects: [],
+      writes: [],
+    };
+    const saved = store.transaction((): RunRecord | null => {
+      const committed = commitStep(store, compiled, plan, now);
+      if (committed === null || moves) return committed;
+      // A run kept in its state keeps its timers, less those the latest code cannot fire.
+      for (const timer of store.listTimers(run.id)) {
+        const valid =
+          "state" in timer.target
+            ? compiled.states[timer.target.state] !== undefined
+            : Object.hasOwn(compiled.effects, timer.target.effect);
+        if (!valid) store.deleteTimer(timer.id);
+      }
+      return committed;
+    });
+    if (saved === null) return unfitRun("it changed while upgrading; run the upgrade again");
+    options.onCommit?.({ run: saved, effects: [] });
+    return {
+      id: run.id,
+      key: run.key,
+      fromVersion: run.version,
+      fromState: run.state,
+      toState: target,
+    };
+  }
+
+  return {
+    now: clock,
+    store: getStore,
+    start,
+    find,
+    draftForEvent,
+    expireIdle,
+    send,
+    fireTimer,
+    get,
+    list,
+    erase,
+    upgrade,
+  };
+}
+
+function erasedStub(run: RunRecord, erasedAt: number): ErasedRun {
+  return { erased: true, id: run.id, flow: run.flow, erasedAt };
+}
+
+/**
+ * The definition a stored run steps with: `flow` (the latest) when the run is on it,
+ * else its pinned version when this process can load it.
+ */
+function runDefinition(flow: AnyFlow, run: RunRecord): AnyFlow | Promise<AnyFlow> {
+  // The common case answers without a microtask: a step should not wait on a lookup.
+  if (Object.is(run.version, currentVersion(flow)) || !flow._compiled.pin) return flow;
+  return loadRunFlow(run.flow, run.version).then((pinned) =>
+    // The registry answers with its current definition when the run is not pinned.
+    pinned === null || pinned === lookupFlow(run.flow) ? flow : pinned,
+  );
 }
 
 let defaultEngine: FlowEngine | null = null;

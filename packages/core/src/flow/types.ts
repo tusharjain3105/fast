@@ -76,7 +76,11 @@ export interface EnterArgs<S extends string, D, EF = NoEffects> {
   readonly session: unknown;
   readonly db: FlowDbAccess;
   readonly effect: QueueEffect<EF>;
-  start(other: AnyFlow, input?: FlowData): Promise<void>;
+  /**
+   * Starts a run of another flow with this step: saved in the same commit, dropped with
+   * a refused or rolled-back step, and a no-op when that key already has a live run.
+   */
+  start(other: AnyFlow, input?: FlowData, options?: StartOptions): Promise<void>;
 }
 
 export interface HandleArgs<S extends string, D, I, EF = NoEffects> extends EnterArgs<S, D, EF> {
@@ -148,6 +152,13 @@ export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
   /** Outside calls, named once; queued with `effect(name, args)` and run after the step commits. */
   readonly effects?: EffectsOption<EF>;
   readonly per?: PerOption;
+  /**
+   * With `per: "user"`: the data field holding the user id, so `start({ userId })` keys
+   * the run by it. Without it, `start()` takes the key explicitly.
+   */
+  readonly userKey?: NoInfer<keyof D & string>;
+  /** False runs every run on the latest code instead of the version it started on. */
+  readonly pin?: boolean;
   readonly from?: FlowSender;
   readonly idle?: Duration;
   readonly view?: (args: ViewArgs<D>) => unknown;
@@ -228,6 +239,10 @@ export interface CompiledFlow {
   readonly name: string;
   readonly initial: string;
   readonly per: PerOption;
+  /** The data field `start()` reads a `per: "user"` key from, or null. */
+  readonly userKey: string | null;
+  /** False: runs ignore their pinned version and run on the latest definition. */
+  readonly pin: boolean;
   readonly from: FlowSender;
   readonly idleMs: number | null;
   readonly retainMs: number;
@@ -262,6 +277,106 @@ export interface RunSnapshot<S extends string = string, D = FlowData> {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly endedAt: number | null;
+  /** Set once `erase()` removed the run's data. */
+  readonly erasedAt: number | null;
+}
+
+/** Why an event did not apply. A send never throws for these. */
+export type SendReason =
+  | "missing"
+  | "ended"
+  | "not-allowed"
+  | "server-only"
+  | "cooldown"
+  | "invalid"
+  | "ignored"
+  | "conflict";
+
+export interface SendResult {
+  readonly applied: boolean;
+  readonly state: string;
+  readonly reason?: SendReason;
+  /** Null when no run exists and this event could not create one. */
+  readonly runId: string | null;
+  /** From `fail()`: the step applied, its patch saved, and the state kept. */
+  readonly errors?: Readonly<Record<string, string>>;
+  /** The input failed the event's schema; nothing was saved. */
+  readonly issues?: readonly string[];
+}
+
+/** `page` and `server` are callers; `timer` is a fired timer. */
+export type EventSenderKind = "page" | "server" | "timer";
+
+export interface SendOptions {
+  /** One per user action; a repeat returns the first result. Generated when absent. */
+  readonly eventId?: string;
+  readonly actor?: string;
+  /** Who sent it. `page` is refused for events not marked `from: "page"`. Default `server`. */
+  readonly sender?: EventSenderKind;
+  readonly request?: Request;
+  readonly session?: unknown;
+}
+
+/** One entry of a run's history. Inputs are as the step saved them. */
+export interface RunHistoryEntry {
+  readonly eventId: string;
+  readonly name: string;
+  readonly input: unknown;
+  readonly result: unknown;
+  readonly actor: string | null;
+  readonly sender: EventSenderKind;
+  readonly at: number;
+}
+
+export interface RunTimer {
+  readonly id: string;
+  readonly dueAt: number;
+  readonly target: { readonly state: string } | { readonly effect: string };
+  readonly firedAt: number | null;
+  readonly failedAt: number | null;
+  readonly attempts: number;
+  readonly lastError: string | null;
+}
+
+export interface RunEffect {
+  readonly id: string;
+  readonly name: string;
+  readonly args: unknown;
+  readonly key: string;
+  readonly status: "queued" | "done" | "failed";
+  readonly attempts: number;
+  readonly nextAt: number;
+  readonly lastError: string | null;
+}
+
+/** `flow.get()`: the run, its pending and fired timers, its effects and its history. */
+export interface RunDetails<S extends string = string, D = FlowData> extends RunSnapshot<S, D> {
+  readonly erased: false;
+  readonly timers: readonly RunTimer[];
+  readonly effects: readonly RunEffect[];
+  readonly history: readonly RunHistoryEntry[];
+}
+
+/** What `erase()` leaves of a run. */
+export interface ErasedRun {
+  readonly erased: true;
+  readonly id: string;
+  readonly flow: string;
+  readonly erasedAt: number;
+}
+
+/** `flow.list()`: filters on the (flow, state) index, newest first by default. */
+export interface ListQuery<S extends string = string> {
+  readonly state?: S | readonly S[];
+  /** True: live runs only. False: ended runs only. Unset: both. */
+  readonly live?: boolean;
+  /** Only runs pinned to this version. */
+  readonly version?: string;
+  /** `newest` and `oldest` by creation, `updated` by last step, latest first. */
+  readonly order?: "newest" | "oldest" | "updated";
+  /** Default 50, at most 1000. */
+  readonly limit?: number;
+  readonly offset?: number;
 }
 
 export interface StartOptions {
@@ -276,6 +391,16 @@ export interface FlowDefinition<S extends string = string, D = FlowData, DI = Fl
   readonly _compiled: CompiledFlow;
   /** Starts a run for the key, or returns the live run it already has. */
   start(input?: DI, options?: StartOptions): Promise<RunSnapshot<S, D>>;
+  /** Applies one event to the run the key or `{ id }` names. Never throws for a refused event. */
+  send(ref: RunRef, event: string, input?: unknown, options?: SendOptions): Promise<SendResult>;
+  /** The live run for a key, or any run by `{ id }`; an erased run is its stub. A read never creates. */
+  get(ref: RunRef): Promise<RunDetails<S, D> | ErasedRun | null>;
+  list(query?: ListQuery<S>): Promise<RunSnapshot<S, D>[]>;
+  /**
+   * Deletes the data, event inputs, timers and effects of the run `{ id }` names, or of
+   * every run (live or ended) of a key, keeping a stub `{ id, flow, erasedAt }` for each.
+   */
+  erase(ref: RunRef): Promise<ErasedRun[]>;
 }
 
 // Accepts any definition regardless of its state and data types.

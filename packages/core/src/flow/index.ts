@@ -15,10 +15,27 @@ export {
   type SendReason,
   type SendResult,
   type TimerOutcome,
+  type UnfitRun,
+  type UpgradedRun,
+  type UpgradeOptions,
+  type UpgradeReport,
 } from "./engine";
 export { type FlowError, type FlowErrorCode, isFlowError } from "./errors";
 export { isRunId } from "./ids";
 export { listFlows, lookupFlow } from "./registry";
+export {
+  applyOrphanRules,
+  bundleFlowFile,
+  type FlowBundle,
+  type FlowVersions,
+  type FlowVersionsOptions,
+  flowVersionHash,
+  installFlowVersions,
+  isPageFacing,
+  type OrphanReport,
+  type OrphanRulesOptions,
+  type RefusedState,
+} from "./pinning";
 export {
   createFlowRunner,
   EFFECT_GIVE_UP_MS,
@@ -46,10 +63,12 @@ export type {
   EventRecord,
   EventSenderKind,
   FlowStore,
+  LiveRunGroup,
   RunRecord,
   Synchronous,
   TimerRecord,
   TimerTarget,
+  VersionRecord,
 } from "./store";
 export type {
   AnyFlow,
@@ -62,6 +81,7 @@ export type {
   EffectFunction,
   EffectsOption,
   EnterArgs,
+  ErasedRun,
   EventOptions,
   EventSpec,
   FlowData,
@@ -70,11 +90,16 @@ export type {
   FlowOptions,
   FlowSender,
   HandleArgs,
+  ListQuery,
   NoEffects,
   PerOption,
   QueueEffect,
+  RunDetails,
+  RunEffect,
+  RunHistoryEntry,
   RunRef,
   RunSnapshot,
+  RunTimer,
   StartOptions,
   StateOptions,
   StepDecision,

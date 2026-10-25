@@ -18,6 +18,7 @@ import {
   type FastSecurityHeadersConfig,
   type FastServerConfig,
   type FastSsrConfig,
+  type FastFlowsConfig,
   type FastStudioConfig,
   type PermissionsFeature,
   type ReferrerPolicyValue,
@@ -58,6 +59,7 @@ const BLOCK_VARIABLES: Record<string, string> = {
   server: "server",
   ssr: "ssr",
   studio: "studio",
+  flows: "flows",
   security: "security",
   csp: "security.csp",
   headers: "security.headers",
@@ -143,13 +145,16 @@ describe("FastConfig: one documented member per listed key", () => {
     const ssr: Equal<keyof FastSsrConfig, FieldsOf<"ssr">> = true;
     const routes: Equal<keyof FastRoutesConfig, FieldsOf<"routes">> = true;
     const studio: Equal<keyof FastStudioConfig, FieldsOf<"studio">> = true;
+    const flows: Equal<keyof FastFlowsConfig, FieldsOf<"flows">> = true;
     const memory: Equal<keyof FastPublicMemoryConfig, FieldsOf<"publicMaxMemoryBytes">> = true;
     const icons: Equal<keyof FastIconsConfig, FieldsOf<"icons">> = true;
     const security: Equal<keyof FastSecurityConfig, FieldsOf<"security">> = true;
     const csp: Equal<keyof FastCspConfig, FieldsOf<"security.csp">> = true;
     const headers: Equal<keyof FastSecurityHeadersConfig, FieldsOf<"security.headers">> = true;
     const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
-    expect([top, server, cache, dev, ssr, routes, studio, memory, icons]).not.toContain(false);
+    expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
+      false,
+    );
     expect([security, csp, headers, hsts]).not.toContain(false);
   });
 

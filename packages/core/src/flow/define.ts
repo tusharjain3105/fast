@@ -6,8 +6,11 @@ import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { parseDuration } from "./duration";
 import { defaultFlowEngine, EXPIRED_STATE } from "./engine";
 import { flowError } from "./errors";
-import { registerFlow } from "./registry";
+import { lookupFlow, registerFlow } from "./registry";
 import type {
+  AnyFlow,
+  ErasedRun,
+  RunDetails,
   AnyEffect,
   AnyEnter,
   AnyHandle,
@@ -39,6 +42,8 @@ interface RawFlowOptions {
   readonly data?: unknown;
   readonly effects?: unknown;
   readonly per?: unknown;
+  readonly userKey?: unknown;
+  readonly pin?: unknown;
   readonly from?: unknown;
   readonly idle?: unknown;
   readonly view?: unknown;
@@ -114,6 +119,20 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
   const per = options.per ?? "visitor";
   if (per !== "visitor" && per !== "user" && typeof per !== "function") {
     fail("", 'per must be "visitor", "user" or a function');
+  }
+
+  const userKey = options.userKey ?? null;
+  if (userKey !== null && (typeof userKey !== "string" || userKey.length === 0)) {
+    fail("", "userKey must name a field of data");
+  }
+  if (userKey !== null && per !== "user") {
+    fail(
+      "",
+      `userKey needs per: "user"; with per ${typeof per === "function" ? "a function" : `"${String(per)}"`} the key comes from elsewhere`,
+    );
+  }
+  if (options.pin !== undefined && typeof options.pin !== "boolean") {
+    fail("", "pin must be true or false");
   }
 
   const flowFrom = options.from ?? "server";
@@ -282,6 +301,8 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     name,
     initial,
     per: per as PerOption,
+    userKey: userKey as string | null,
+    pin: options.pin !== false,
     from: flowFrom,
     idleMs,
     retainMs,
@@ -303,13 +324,31 @@ function defineFlow<S extends string, D, DI>(
   site: string | null,
 ): FlowDefinition<S, D, DI> {
   const compiled = compileFlow(name, options, site);
+  // The definition registered under this name now: `fast dev` re-imports an edited flow
+  // file, so a route holding the first copy must reach the new one, and a pinned
+  // version's bundled copy of another flow must start runs on that flow's latest code.
+  function latest(): AnyFlow {
+    return lookupFlow(compiled.name) ?? definition;
+  }
   const definition: FlowDefinition<S, D, DI> = {
     name: compiled.name,
     initial: compiled.initial as S,
     _compiled: compiled,
     async start(input, startOptions) {
-      const run = await defaultFlowEngine().start(definition, input, startOptions);
+      const run = await defaultFlowEngine().start(latest(), input, startOptions);
       return run as RunSnapshot<S, D>;
+    },
+    send(ref, event, input, sendOptions) {
+      return defaultFlowEngine().send(latest(), ref, event, input, sendOptions);
+    },
+    async get(ref) {
+      return (await defaultFlowEngine().get(latest(), ref)) as RunDetails<S, D> | ErasedRun | null;
+    },
+    async list(query) {
+      return (await defaultFlowEngine().list(latest(), query)) as RunSnapshot<S, D>[];
+    },
+    erase(ref) {
+      return defaultFlowEngine().erase(latest(), ref);
     },
   };
   registerFlow(definition);

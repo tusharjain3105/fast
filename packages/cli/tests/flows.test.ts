@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-import { findFlowFiles, flowsEnabled } from "../src/flows";
+import { findFlowFiles, flowsEnabled, flowsPinning, runFlowsCommand } from "../src/flows";
 
 // PRD-149 task 3: fast dev and fast start find flows/**/*.flow.ts, start the runner only
 // when there is one, and a timer due while the server was down fires on the next start.
@@ -217,4 +217,253 @@ describe("fast dev and fast start: the flow runner", () => {
     await second.stop();
     expect(fired()).toBe("r1\n");
   }, 40_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: pinned versions, upgrade and the start-time refusal
+// ---------------------------------------------------------------------------
+
+describe("flowsPinning(): the config off switch", () => {
+  it("on unless fast.config.ts says flows: { pin: false }; flows: false still works", () => {
+    expect(flowsPinning(undefined)).toBe(true);
+    expect(flowsPinning({ flows: true })).toBe(true);
+    expect(flowsPinning({ flows: {} })).toBe(true);
+    expect(flowsPinning({ flows: { pin: true } })).toBe(true);
+    expect(flowsPinning({ flows: { pin: false } })).toBe(false);
+    expect(flowsEnabled({ flows: { pin: false } })).toBe(true);
+    expect(flowsEnabled({ flows: false })).toBe(false);
+  });
+});
+
+describe("runFlowsCommand(): arguments", () => {
+  async function run(args: string[]): Promise<{ code: number; out: string }> {
+    let out = "";
+    const code = await runFlowsCommand({
+      projectPath: dir,
+      config: undefined,
+      args,
+      log: (line) => (out += `${line}\n`),
+      error: (line) => (out += `${line}\n`),
+    });
+    return { code, out };
+  }
+
+  it("no subcommand or an unknown one: usage and exit 1", async () => {
+    expect(await run([])).toMatchObject({ code: 1 });
+    const unknown = await run(["frobnicate"]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.out).toContain("Unknown flows command: frobnicate");
+    expect(unknown.out).toContain("upgrade <flow>");
+  });
+
+  it("upgrade: needs a flow, and --map takes old:new", async () => {
+    expect((await run(["upgrade"])).out).toContain("name the flow to upgrade");
+    expect((await run(["upgrade", "pin", "--map", "nocolon"])).out).toContain(
+      '--map takes old:new, got "nocolon"',
+    );
+    expect((await run(["upgrade", "pin", "--from"])).out).toContain("--from needs a value");
+  });
+
+  it("upgrade in an app without flows: says so", async () => {
+    const result = await run(["upgrade", "pin"]);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("this app has no flows");
+  });
+});
+
+// A flow whose steps record which version ran them. `b` is page-facing.
+function pinFlow(tag: string, options: { states?: string; extra?: string } = {}): string {
+  const states =
+    options.states ??
+    `
+    a: { on: { go: { handle: ({ to }) => to("b", { by: TAG }) } } },
+    b: { on: { again: { from: "page", handle: ({ to }) => to("b", { by: TAG }) } } },`;
+  return (
+    `import { flow } from "@fast/core/flow";\n` +
+    `const TAG = ${JSON.stringify(tag)};\n` +
+    `export const pin = flow("pin", {\n` +
+    `  per: ({ id }: { id: string }) => id,\n` +
+    `  initial: "a",\n` +
+    `  ${options.extra ?? ""}\n` +
+    `  states: {${states}\n  },\n` +
+    `});\n`
+  );
+}
+
+const PIN_ROUTES = {
+  "routes/api/begin.ts":
+    `import { pin } from "../../flows/pin.flow";\n` +
+    `export async function GET({ query }: { query: Record<string, string> }) {\n` +
+    `  const run = await pin.start({ id: query.id });\n` +
+    `  return { id: run.id, version: run.version };\n` +
+    `}\n`,
+  "routes/api/step.ts":
+    `import { pin } from "../../flows/pin.flow";\n` +
+    `export async function GET({ query }: { query: Record<string, string> }) {\n` +
+    `  const result = await pin.send({ id: query.id }, query.event);\n` +
+    `  const run = await pin.get({ id: query.id });\n` +
+    `  return { result, run };\n` +
+    `}\n`,
+};
+
+interface StepAnswer {
+  result: { applied: boolean; state: string };
+  run: { state: string; version: string; data: { by?: string } };
+}
+
+async function begin(server: Server, id: string): Promise<{ id: string; version: string }> {
+  return (await (await fetch(`${server.origin}/api/begin?id=${id}`)).json()) as {
+    id: string;
+    version: string;
+  };
+}
+
+async function step(server: Server, runId: string, event: string): Promise<StepAnswer> {
+  return (await (
+    await fetch(`${server.origin}/api/step?id=${runId}&event=${event}`)
+  ).json()) as StepAnswer;
+}
+
+function cli(args: string[]): { code: number; out: string } {
+  const result = Bun.spawnSync(["bun", CLI, ...args], { cwd: dir });
+  return {
+    code: result.exitCode,
+    out: new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr),
+  };
+}
+
+function manifestVersion(): string {
+  const manifest = JSON.parse(
+    readFileSync(join(dir, ".fast", "dist", "flows", "manifest.json"), "utf8"),
+  ) as {
+    file: string;
+    version: string;
+  }[];
+  return manifest[0]?.version ?? "";
+}
+
+describe("fast build and fast start: runs are pinned to their version", () => {
+  it("an old run keeps the old handler after a rebuild; a new run uses the new one; upgrade moves the old one", async () => {
+    writeApp({ ...PIN_ROUTES, "flows/pin.flow.ts": pinFlow("v1") });
+    expect(cli(["build"]).code).toBe(0);
+    const v1 = manifestVersion();
+    expect(v1).toMatch(/^[0-9a-f]{16}$/);
+
+    const first = await serve("start");
+    expect(first.output()).toContain("runs pinned to their version");
+    const old = await begin(first, "old");
+    expect(old.version).toBe(v1);
+    await first.stop();
+
+    write("flows/pin.flow.ts", pinFlow("v2"));
+    expect(cli(["build"]).code).toBe(0);
+    const v2 = manifestVersion();
+    expect(v2).not.toBe(v1);
+
+    const second = await serve("start");
+    const oldStep = await step(second, old.id, "go");
+    expect(oldStep.run).toMatchObject({ state: "b", version: v1, data: { by: "v1" } });
+    const fresh = await begin(second, "new");
+    expect(fresh.version).toBe(v2);
+    expect((await step(second, fresh.id, "go")).run.data.by).toBe("v2");
+    await second.stop();
+
+    const upgraded = cli(["flows", "upgrade", "pin", "--from", v1]);
+    expect(upgraded.code).toBe(0);
+    expect(upgraded.out).toContain(`moved ${old.id}`);
+    expect(upgraded.out).toContain("1 run(s) moved");
+
+    const third = await serve("start");
+    const after = await step(third, old.id, "again");
+    expect(after.run).toMatchObject({ version: v2, data: { by: "v2" } });
+    await third.stop();
+  }, 60_000);
+
+  it("flow files fast build did not bundle are bundled at fast start", async () => {
+    writeApp({ ...PIN_ROUTES, "flows/pin.flow.ts": pinFlow("v1") });
+    expect(cli(["build"]).code).toBe(0);
+    rmSync(join(dir, ".fast", "dist", "flows"), { recursive: true });
+    const server = await serve("start");
+    const run = await begin(server, "x");
+    expect(run.version).toMatch(/^[0-9a-f]{16}$/);
+    await server.stop();
+  }, 30_000);
+
+  it("refuses to start when a page-facing state with live runs is gone; migrate lets it start", async () => {
+    writeApp({ ...PIN_ROUTES, "flows/pin.flow.ts": pinFlow("v1") });
+    expect(cli(["build"]).code).toBe(0);
+    const first = await serve("start");
+    const run = await begin(first, "p");
+    await step(first, run.id, "go");
+    await first.stop();
+
+    const withoutB = `
+    a: { on: { go: { handle: ({ to }) => to("c", { by: TAG }) } } },
+    c: { on: { again: "c" } },`;
+    write("flows/pin.flow.ts", pinFlow("v2", { states: withoutB }));
+    expect(cli(["build"]).code).toBe(0);
+    const refused = cli(["start", "--port", "0"]);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('flow "pin": state "b" is gone');
+    expect(refused.out).toContain("1 live run");
+    expect(refused.out).toContain("--map b:<state>");
+
+    write("flows/pin.flow.ts", pinFlow("v3", { states: withoutB, extra: 'migrate: { b: "c" },' }));
+    expect(cli(["build"]).code).toBe(0);
+    const second = await serve("start");
+    expect(second.output()).toContain('moved to "c" by migrate');
+    const moved = await step(second, run.id, "again");
+    expect(moved.run.state).toBe("c");
+    await second.stop();
+  }, 60_000);
+
+  it("flows: { pin: false }: an old run uses the latest code, and build bundles nothing", async () => {
+    writeApp({
+      ...PIN_ROUTES,
+      "fast.config.ts": "export default { flows: { pin: false } };\n",
+      "flows/pin.flow.ts": pinFlow("v1"),
+    });
+    expect(cli(["build"]).code).toBe(0);
+    expect(existsSync(join(dir, ".fast", "dist", "flows"))).toBe(false);
+    const first = await serve("start");
+    expect(first.output()).not.toContain("runs pinned");
+    const old = await begin(first, "old");
+    await first.stop();
+
+    write("flows/pin.flow.ts", pinFlow("v2"));
+    const second = await serve("start");
+    expect((await step(second, old.id, "go")).run.data.by).toBe("v2");
+    await second.stop();
+  }, 60_000);
+});
+
+describe("fast dev: no pinning", () => {
+  it("re-imports an edited flow file: the next event runs the new code", async () => {
+    writeApp({ ...PIN_ROUTES, "flows/pin.flow.ts": pinFlow("v1") });
+    const server = await serve("dev");
+    const run = await begin(server, "d");
+    expect((await step(server, run.id, "go")).run.data.by).toBe("v1");
+
+    write("flows/pin.flow.ts", pinFlow("v2"));
+    expect(await waitFor(() => server.output().includes("flows reloaded: pin"), 5000)).toBe(true);
+    expect((await step(server, run.id, "again")).run.data.by).toBe("v2");
+    await server.stop();
+  }, 30_000);
+
+  it("a removed occupied state: warns naming the runs and moves them to initial", async () => {
+    writeApp({ ...PIN_ROUTES, "flows/pin.flow.ts": pinFlow("v1") });
+    const server = await serve("dev");
+    const run = await begin(server, "d");
+    await step(server, run.id, "go");
+
+    const withoutB = `
+    a: { on: { go: { handle: ({ to }) => to("c", { by: TAG }) } } },
+    c: {},`;
+    write("flows/pin.flow.ts", pinFlow("v2", { states: withoutB }));
+    expect(await waitFor(() => server.output().includes(run.id), 5000)).toBe(true);
+    expect(server.output()).toContain('state "b" is gone; moved 1 run to "a"');
+    const after = await step(server, run.id, "go");
+    expect(after.result).toMatchObject({ applied: true, state: "c" });
+    await server.stop();
+  }, 30_000);
 });

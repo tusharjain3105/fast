@@ -1,15 +1,26 @@
 import { flowError } from "./errors";
 import type { AnyEffect, AnyFlow } from "./types";
+import { currentVersion } from "./version";
 
-// Name, then version: today one current definition per name. Pinned versions (task 4)
-// add entries beside `current` without changing how a name is claimed.
+// Name, then version: one current (latest) definition per name, plus the pinned
+// versions this process has loaded from their stored code.
 interface RegistryEntry {
   readonly site: string | null;
   current: AnyFlow;
   readonly versions: Map<string, AnyFlow>;
+  // Versions whose code is gone or never stored, so a run on one is not looked up again.
+  readonly missing: Set<string>;
 }
 
 const flows = new Map<string, RegistryEntry>();
+
+/** Loads a pinned version's definition from its stored code; null when there is none. */
+export type VersionLoader = (flow: string, version: string) => Promise<AnyFlow | null>;
+
+let loader: VersionLoader | null = null;
+// While a pinned module is imported, its flow() calls land here instead of the registry.
+let capture: AnyFlow[] | null = null;
+let captureChain: Promise<unknown> = Promise.resolve();
 
 function sameSite(a: string | null, b: string | null): boolean {
   return Object.is(a, b);
@@ -20,10 +31,14 @@ function sameSite(a: string | null, b: string | null): boolean {
  * re-imports modules); another file using the name is a definition error.
  */
 export function registerFlow(flow: AnyFlow): void {
+  if (capture !== null) {
+    capture.push(flow);
+    return;
+  }
   const site = flow._compiled.site;
   const existing = flows.get(flow.name);
   if (existing === undefined) {
-    flows.set(flow.name, { site, current: flow, versions: new Map() });
+    flows.set(flow.name, { site, current: flow, versions: new Map(), missing: new Set() });
     return;
   }
   if (!sameSite(existing.site, site)) {
@@ -36,7 +51,27 @@ export function registerFlow(flow: AnyFlow): void {
   existing.current = flow;
 }
 
-/** The current definition for a name, or a pinned one when `version` is given and known. */
+/**
+ * Runs `load` (an import of a pinned version's module) with flow() calls captured
+ * rather than registered, so old code never replaces the latest definitions. One
+ * capture at a time: imports are queued.
+ */
+export function captureFlows(load: () => Promise<unknown>): Promise<AnyFlow[]> {
+  const next = captureChain.then(async () => {
+    const captured: AnyFlow[] = [];
+    capture = captured;
+    try {
+      await load();
+    } finally {
+      capture = null;
+    }
+    return captured;
+  });
+  captureChain = next.catch(() => undefined);
+  return next;
+}
+
+/** The current definition for a name, or a pinned one when `version` is given and loaded. */
 export function lookupFlow(name: string, version?: string): AnyFlow | null {
   const entry = flows.get(name);
   if (entry === undefined) return null;
@@ -50,19 +85,52 @@ export function listFlows(): AnyFlow[] {
 
 export function _resetFlowRegistry(): void {
   flows.clear();
+  loader = null;
+}
+
+/** Installs how pinned versions are loaded (the CLI does on `fast start`); null turns pinning off. */
+export function _setVersionLoader(next: VersionLoader | null): void {
+  loader = next;
+  for (const entry of flows.values()) {
+    entry.versions.clear();
+    entry.missing.clear();
+  }
+}
+
+/** Adds a loaded pinned definition; the loader's results go through here. */
+export function registerPinned(name: string, version: string, flow: AnyFlow): void {
+  flows.get(name)?.versions.set(version, flow);
 }
 
 /**
- * The definition a stored run executes: its pinned version when this process holds it,
- * else the current one. Timers and effects resolve through here only.
+ * The definition a stored run executes: the latest when the run is on it, when the
+ * flow says `pin: false` or when no loader is installed; else its pinned version,
+ * loaded once per process and cached. A version with no stored code runs the latest.
  */
-export function resolveRunFlow(name: string, version: string): AnyFlow | null {
-  return lookupFlow(name, version) ?? lookupFlow(name);
+export async function loadRunFlow(name: string, version: string): Promise<AnyFlow | null> {
+  const entry = flows.get(name);
+  if (entry === undefined) return null;
+  const current = entry.current;
+  if (loader === null || !current._compiled.pin) return current;
+  const pinned = entry.versions.get(version);
+  if (pinned !== undefined) return pinned;
+  if (entry.missing.has(version) || Object.is(currentVersion(current), version)) return current;
+  const loaded = await loader(name, version);
+  if (loaded === null) {
+    entry.missing.add(version);
+    return current;
+  }
+  entry.versions.set(version, loaded);
+  return loaded;
 }
 
 /** The function behind a queued effect, by the flow, version and name its row records. */
-export function resolveEffect(flowName: string, version: string, name: string): AnyEffect | null {
-  const effects = resolveRunFlow(flowName, version)?._compiled.effects;
+export async function loadEffect(
+  flowName: string,
+  version: string,
+  name: string,
+): Promise<AnyEffect | null> {
+  const effects = (await loadRunFlow(flowName, version))?._compiled.effects;
   if (effects === undefined || !Object.hasOwn(effects, name)) return null;
   return effects[name] ?? null;
 }

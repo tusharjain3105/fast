@@ -980,6 +980,7 @@ describe("send(): the commit", () => {
       createdAt: clock,
       updatedAt: clock,
       endedAt: null,
+      erasedAt: null,
     };
     const event = {
       runId: run.id,

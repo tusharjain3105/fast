@@ -15,6 +15,8 @@ import type {
   FlowData,
   FlowDbAccess,
   HandleArgs,
+  RunRef,
+  StartOptions,
   StepDecision,
 } from "./types";
 
@@ -69,10 +71,19 @@ export interface StepCaller {
   readonly session: unknown;
 }
 
+/** A `start(otherFlow, input)` call made inside a step, saved with the step's commit. */
+export interface QueuedStart {
+  readonly flow: AnyFlow;
+  readonly input: unknown;
+  readonly key: RunRef | undefined;
+}
+
 /** Effects and `db.write()` callbacks gathered by one step's handler and enter hooks. */
 export interface StepCollector {
   readonly effects: EffectRecord[];
   readonly writes: ((tx: Database) => void)[];
+  readonly starts: QueuedStart[];
+  queueStart(other: unknown, input: unknown, options: StartOptions | undefined): void;
   readonly db: FlowDbAccess;
   effectsFor(runId: string, step: number, now: number): (name: string, args?: unknown) => void;
   /** After the commit: later `effect()` or `db.write()` calls would be lost, so they throw. */
@@ -85,6 +96,7 @@ export function createStepCollector(flow: CompiledFlow): StepCollector {
   // How many times each name was queued per step, so a repeat gets its own key.
   const queuedCounts = new Map<string, number>();
   const writes: ((tx: Database) => void)[] = [];
+  const starts: QueuedStart[] = [];
   let closed = false;
 
   function ensureOpen(what: string): void {
@@ -99,6 +111,19 @@ export function createStepCollector(flow: CompiledFlow): StepCollector {
   return {
     effects,
     writes,
+    starts,
+    queueStart(other, input, options) {
+      ensureOpen("start()");
+      const target = other as Partial<AnyFlow> | null;
+      if (typeof target?.name !== "string" || typeof target._compiled !== "object") {
+        throw flowError(
+          "FLOW_HANDLER",
+          flowName,
+          `flow "${flowName}": start() takes a flow definition, the value flow() returned`,
+        );
+      }
+      starts.push({ flow: target as AnyFlow, input, key: options?.key });
+    },
     db: {
       write(fn) {
         ensureOpen("db.write()");
@@ -166,7 +191,7 @@ interface EnterContext {
 }
 
 function enterArgs(context: EnterContext): EnterArgs<string, FlowData, EffectArgsMap> {
-  const { flow, run, caller, collector } = context;
+  const { run, caller, collector } = context;
   return {
     data: context.data,
     key: run.key,
@@ -176,12 +201,8 @@ function enterArgs(context: EnterContext): EnterArgs<string, FlowData, EffectArg
     session: caller.session,
     db: collector.db,
     effect: collector.effectsFor(run.id, context.step, context.now),
-    start: async (_other: AnyFlow): Promise<void> => {
-      throw flowError(
-        "FLOW_HANDLER",
-        flow.name,
-        `flow "${flow.name}": start() of another flow inside a step is not available yet`,
-      );
+    start: async (other: AnyFlow, input?: FlowData, options?: StartOptions): Promise<void> => {
+      collector.queueStart(other, input, options);
     },
   };
 }
