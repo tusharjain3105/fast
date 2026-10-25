@@ -1,18 +1,26 @@
 // PRD-78 FR4: a hand-written form posting to a route handler, with JavaScript off,
-// carries its CSRF token; the same form without it is refused.
+// carries its CSRF token; the same form without it is refused, unless the route opts out.
 import { expect, test } from "@playwright/test";
 
 test.use({ javaScriptEnabled: false });
 
+// fast start (the start config, port 3101) is production: __Host- and Secure. fast dev
+// over plain http uses a name without the prefix and without Secure, which Safari keeps.
+function production(baseURL: string | undefined): boolean {
+  return (baseURL ?? "").endsWith(":3101");
+}
+
 test.describe("CSRF tokens, JavaScript off", () => {
-  test("a form with its token posts; the __Host- cookie is kept on http://localhost", async ({
+  test("a form with its token posts, under the mode's cookie", async ({
     page,
     context,
+    baseURL,
   }) => {
     await page.goto("/csrf");
-    const cookie = (await context.cookies()).find((c) => c.name === "__Host-fast-csrf");
+    const name = production(baseURL) ? "__Host-fast-csrf" : "fast-csrf";
+    const cookie = (await context.cookies()).find((c) => c.name === name);
     expect(cookie).toBeDefined();
-    expect(cookie?.secure).toBe(true);
+    expect(cookie?.secure).toBe(production(baseURL));
     expect(cookie?.httpOnly).toBe(true);
     expect(cookie?.path).toBe("/");
     await page.fill('input[name="name"]', "ada");
@@ -30,5 +38,14 @@ test.describe("CSRF tokens, JavaScript off", () => {
     ]);
     expect(response.status()).toBe(403);
     await expect(page.locator("body")).toContainText("Forbidden");
+  });
+
+  test("a route with export const csrf = false takes the form without a token", async ({
+    page,
+  }) => {
+    await page.goto("/csrf/to-hook");
+    await page.fill('input[name="name"]', "paid");
+    await page.click('button[type="submit"]');
+    await expect(page.locator("#hooked")).toHaveText("Hooked paid");
   });
 });

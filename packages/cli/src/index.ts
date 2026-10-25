@@ -4062,20 +4062,41 @@ export default undefined;
     // ---- PRD-78: a form post without the visitor's CSRF token is a 403 ----
     const csrf = readCsrf(fastConfig?.security);
 
+    // Fast's own endpoints refuse anything but JSON themselves; Studio is dev tooling, and
+    // its path is exempt only while it is served, never a user route at that path.
+    function csrfExempt(pathname: string): boolean {
+      if (Object.is(pathname, RPC_PATH)) return true;
+      if (isDev && Object.is(pathname, CSP_REPORT_PATH)) return true;
+      return studioCfg.enabled && isStudioPath(pathname, studioCfg.mountPath);
+    }
+
+    /** `export const csrf = false` on the handler that would answer: a webhook. */
+    async function routeOptsOutOfCsrf(req: Request, pathname: string): Promise<boolean> {
+      try {
+        const table = await routeTableFor();
+        const plan = planPath(table, routes, pathname);
+        const decision = decideApi(plan, req.method.toUpperCase(), () => getRequestType(req));
+        if (decision.kind !== "handler") return false;
+        const routeModule =
+          prodModules.get(decision.file) ?? (await loadRouteModule(decision.file));
+        return Object.is(routeModule.csrf, false);
+      } catch {
+        // A route that cannot load is answered (and reported) by the dispatch, still checked.
+        return false;
+      }
+    }
+
     function csrfChecked<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
       if (!csrf) return answer;
       return (req, ...rest) => {
         if (!_needsCsrfCheck(req)) return answer(req, ...rest);
-        // Fast's own endpoints refuse anything but JSON themselves; Studio is dev tooling.
         const { pathname } = new URL(req.url);
-        if (isFrameworkPath(pathname) || (isDev && Object.is(pathname, CSP_REPORT_PATH))) {
-          return answer(req, ...rest);
-        }
-        return _hasValidCsrfToken(req).then((valid) =>
-          valid ? answer(req, ...rest) : _csrfRefusal(),
-        );
+        if (csrfExempt(pathname)) return answer(req, ...rest);
+        return _hasValidCsrfToken(req)
+          .then((valid) => valid || routeOptsOutOfCsrf(req, pathname))
+          .then((allowed) => (allowed ? answer(req, ...rest) : _csrfRefusal()));
       };
     }
 

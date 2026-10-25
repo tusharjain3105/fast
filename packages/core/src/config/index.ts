@@ -412,10 +412,12 @@ export interface FastSecurityConfig {
    */
   hideErrors?: boolean;
   /**
-   * A form-encoded, multipart or `text/plain` POST must carry the visitor's CSRF token in a
-   * `_csrf` field matching the `__Host-fast-csrf` cookie (`csrfToken()` issues both), or it
-   * is refused with 403 before any middleware or handler runs. JSON is refused cross-site by
-   * the browser's preflight and needs no token. `false` turns the check off.
+   * A POST, PUT, PATCH or DELETE whose body is form-encoded, multipart, `text/plain` or
+   * untyped must carry the visitor's CSRF token (a `_csrf` field or the `X-Fast-Csrf`
+   * header) matching its cookie, which `csrfToken()` issues, or it is refused with 403
+   * before any middleware or handler runs. JSON is refused cross-site by the browser's
+   * preflight and needs no token. A route opts out with `export const csrf = false`;
+   * `false` here turns the check off for the app.
    *
    * Default: true
    */

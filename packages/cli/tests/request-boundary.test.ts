@@ -786,7 +786,13 @@ for (const command of ["start", "dev"] as const) {
 // Task 4: CSRF tokens for form posts
 // ---------------------------------------------------------------------------
 
-const CSRF_COOKIE = "__Host-fast-csrf";
+// fast start is production: __Host- and Secure. fast dev over http: a plain name, no Secure.
+function csrfCookieName(command: "start" | "dev"): string {
+  return command === "start" ? "__Host-fast-csrf" : "fast-csrf";
+}
+
+const DB_SESSION = "fast_session=0f8e2a8c-58d4-4b7a-9d55-1b0c7a3c2f11";
+const OTHER_DB_SESSION = "fast_session=6d1b9f0e-2c3a-4e5f-8a7b-9c0d1e2f3a4b";
 
 const CSRF_APP: Record<string, string> = {
   "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
@@ -798,14 +804,21 @@ const CSRF_APP: Record<string, string> = {
     `<input name="name" /><p id="again">{data.again}</p></form>);\n` +
     `}\n`,
   "routes/api/submit.ts":
-    `export async function POST({ request }) {\n` +
+    `async function answer({ request }) {\n` +
     `  console.log("SUBMIT RAN");\n` +
-    `  const type = request.headers.get("content-type") ?? "";\n` +
-    `  if (type.startsWith("text/plain")) return { text: await request.text() };\n` +
+    `  const type = (request.headers.get("content-type") ?? "").toLowerCase();\n` +
+    `  if (!type.includes("form")) return { text: await request.text() };\n` +
     `  const form = await request.formData();\n` +
     `  return { name: form.get("name") };\n` +
-    `}\n`,
+    `}\n` +
+    `export const POST = answer;\nexport const PUT = answer;\nexport const PATCH = answer;\nexport const DELETE = answer;\n`,
   "routes/api/json.ts": `export function POST({ body }) { return { got: body }; }\n`,
+  "routes/api/hook.ts":
+    `import type { Route } from "@fast/core";\n` +
+    `// A webhook: the sender has no token.\n` +
+    `export const csrf: Route["csrf"] = false;\n` +
+    `export async function POST({ request }) { return { hook: (await request.formData()).get("event") }; }\n`,
+  "routes/tools/save.ts": `export function POST() { return { saved: true }; }\n`,
 };
 
 interface Issued {
@@ -815,36 +828,46 @@ interface Issued {
 }
 
 /** Renders the form page as a browser with `cookie` would, and reads the token it issued. */
-async function issue(origin: string, cookie = ""): Promise<Issued> {
+async function issue(origin: string, name: string, cookie = ""): Promise<Issued> {
   const response = await fetch(`${origin}/form`, { headers: cookie === "" ? {} : { cookie } });
   expect(response.status).toBe(200);
   const html = await response.text();
   const token = /name="_csrf" value="([^"]+)"/.exec(html)?.[1] ?? "";
-  const setCookie = response.headers.getSetCookie().find((c) => c.startsWith(`${CSRF_COOKIE}=`));
-  const value =
-    setCookie === undefined ? "" : setCookie.slice(CSRF_COOKIE.length + 1).split(";")[0];
-  return { cookie: `${CSRF_COOKIE}=${value ?? ""}`, token, setCookie: setCookie ?? "" };
+  const setCookie = response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+  const value = setCookie === undefined ? "" : setCookie.slice(name.length + 1).split(";")[0];
+  return { cookie: `${name}=${value ?? ""}`, token, setCookie: setCookie ?? "" };
 }
 
 function submit(
   origin: string,
-  body: string,
+  body: BodyInit | undefined,
   cookie: string,
-  type = "application/x-www-form-urlencoded",
+  type: string | null = "application/x-www-form-urlencoded",
   extra: Record<string, string> = {},
+  method = "POST",
+  path = "/api/submit",
 ): Promise<Response> {
-  return fetch(`${origin}/api/submit`, {
-    method: "POST",
-    headers: { "content-type": type, ...(cookie === "" ? {} : { cookie }), ...extra },
+  return fetch(origin + path, {
+    method,
+    headers: {
+      ...(type === null ? {} : { "content-type": type }),
+      ...(cookie === "" ? {} : { cookie }),
+      ...extra,
+    },
     body,
   });
 }
 
 for (const command of ["start", "dev"] as const) {
   describe(`fast ${command}: CSRF tokens for form posts`, () => {
+    const name = csrfCookieName(command);
     let server: Server;
     beforeAll(async () => {
-      const dir = writeApp(`csrf-${command}`, CSRF_APP);
+      const dir = writeApp(
+        `csrf-${command}`,
+        CSRF_APP,
+        `export default { studio: { path: "/tools" } };\n`,
+      );
       if (command === "start") build(dir);
       server = await serve(dir, command);
     });
@@ -852,12 +875,13 @@ for (const command of ["start", "dev"] as const) {
       await server.stop();
     });
 
-    it("issues a __Host- cookie and the same token for the form, once per request", async () => {
-      const issued = await issue(server.origin);
+    it("issues the mode's cookie and the same token for the form, once per request", async () => {
+      const issued = await issue(server.origin, name);
       expect(issued.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-      expect(issued.cookie).toBe(`${CSRF_COOKIE}=${issued.token}`);
+      expect(issued.cookie).toBe(`${name}=${issued.token}`);
+      const secure = command === "start" ? "; Secure" : "";
       expect(issued.setCookie).toBe(
-        `${CSRF_COOKIE}=${issued.token}; Path=/; HttpOnly; Secure; SameSite=Lax`,
+        `${name}=${issued.token}; Path=/; HttpOnly${secure}; SameSite=Lax`,
       );
       // Rendered twice in one request: one token.
       const html = await (
@@ -869,32 +893,49 @@ for (const command of ["start", "dev"] as const) {
       expect(again.headers.getSetCookie()).toEqual([]);
     });
 
-    it("same origin with the token: accepted, as a form, multipart or text/plain", async () => {
-      const issued = await issue(server.origin);
+    it("same origin with the token: accepted as a form, multipart, text/plain or a header", async () => {
+      const issued = await issue(server.origin, name);
       const encoded = await submit(server.origin, `_csrf=${issued.token}&name=ada`, issued.cookie);
       expect(await encoded.json()).toEqual({ name: "ada" });
       const form = new FormData();
       form.set("_csrf", issued.token);
       form.set("name", "grace");
-      const multipart = await fetch(`${server.origin}/api/submit`, {
-        method: "POST",
-        headers: { cookie: issued.cookie },
-        body: form,
-      });
+      const multipart = await submit(server.origin, form, issued.cookie, null);
       expect(await multipart.json()).toEqual({ name: "grace" });
       const text = await submit(
         server.origin,
         `name=lin\r\n_csrf=${issued.token}\r\n`,
         issued.cookie,
-        "text/plain",
+        "TEXT/PLAIN; charset=utf-8",
       );
       expect(await text.json()).toEqual({ text: `name=lin\r\n_csrf=${issued.token}\r\n` });
+      const mixed = await submit(
+        server.origin,
+        `_csrf=${issued.token}&name=mixed`,
+        issued.cookie,
+        "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+      );
+      expect(await mixed.json()).toEqual({ name: "mixed" });
+      // Script on the page with no form body sends the token in X-Fast-Csrf.
+      for (const method of ["PUT", "PATCH", "DELETE"]) {
+        const sent = await submit(
+          server.origin,
+          undefined,
+          issued.cookie,
+          null,
+          {
+            "x-fast-csrf": issued.token,
+          },
+          method,
+        );
+        expect(sent.status).toBe(200);
+      }
     });
 
     it("missing, wrong or another jar's token: 403 before the handler runs", async () => {
       const mark = server.output().split("SUBMIT RAN").length;
-      const mine = await issue(server.origin);
-      const theirs = await issue(server.origin);
+      const mine = await issue(server.origin, name);
+      const theirs = await issue(server.origin, name);
       const refused = [
         await submit(server.origin, "name=x", mine.cookie),
         await submit(server.origin, `_csrf=${mine.token}&name=x`, ""),
@@ -902,6 +943,7 @@ for (const command of ["start", "dev"] as const) {
         await submit(server.origin, `_csrf=${theirs.token}&name=x`, mine.cookie),
         await submit(server.origin, "name=x", mine.cookie, "text/plain"),
         await submit(server.origin, "name=x", mine.cookie, "multipart/form-data; boundary=b"),
+        await submit(server.origin, "name=x", mine.cookie, "Text/Plain;Charset=UTF-8"),
       ];
       for (const response of refused) expect(response.status).toBe(403);
       // An attacker's page: cross-site, with the victim's cookie but not the token.
@@ -914,20 +956,60 @@ for (const command of ["start", "dev"] as const) {
       expect(server.output().split("SUBMIT RAN").length).toBe(mark);
     });
 
-    it("bound to the @fast/session cookie when there is one", async () => {
-      const session = "fast_session=s1";
-      const issued = await issue(server.origin, session);
-      const both = `${session}; ${issued.cookie}`;
+    it("no Content-Type: a no-cors post of an untyped Blob is refused, as are PUT, PATCH and DELETE", async () => {
+      const mark = server.output().split("SUBMIT RAN").length;
+      const mine = await issue(server.origin, name);
+      const untyped = await submit(server.origin, new Blob(['{"amount":1}']), mine.cookie, null, {
+        "sec-fetch-site": "cross-site",
+      });
+      expect(untyped.status).toBe(403);
+      const empty = await submit(server.origin, undefined, mine.cookie, null);
+      expect(empty.status).toBe(403);
+      for (const method of ["PUT", "PATCH", "DELETE"]) {
+        expect(
+          (await submit(server.origin, "name=x", mine.cookie, undefined, {}, method)).status,
+        ).toBe(403);
+        expect((await submit(server.origin, undefined, mine.cookie, null, {}, method)).status).toBe(
+          403,
+        );
+      }
+      await Bun.sleep(50);
+      expect(server.output().split("SUBMIT RAN").length).toBe(mark);
+    });
+
+    it("bound to a database session's id; a cookie-adapter session is not bound", async () => {
+      const issued = await issue(server.origin, name, DB_SESSION);
+      expect(issued.token).toContain(".");
+      const both = `${DB_SESSION}; ${issued.cookie}`;
       expect((await submit(server.origin, `_csrf=${issued.token}`, both)).status).toBe(200);
       // The same token under another session, or with the session gone: refused.
-      const other = `fast_session=s2; ${issued.cookie}`;
+      const other = `${OTHER_DB_SESSION}; ${issued.cookie}`;
       expect((await submit(server.origin, `_csrf=${issued.token}`, other)).status).toBe(403);
       expect((await submit(server.origin, `_csrf=${issued.token}`, issued.cookie)).status).toBe(
         403,
       );
       // A page rendered for the new session issues a token bound to it.
-      const fresh = await issue(server.origin, other);
+      const fresh = await issue(server.origin, name, other);
       expect(fresh.token).not.toBe(issued.token);
+      // A signed-cookie session changes value as it is rewritten, so its token is unbound.
+      const jwt = "fast_session=eyJhbGciOiJIUzI1NiJ9.eyJ1IjoxfQ.c2ln";
+      const unbound = await issue(server.origin, name, jwt);
+      expect(unbound.token).not.toContain(".");
+      const rewritten = `fast_session=eyJhbGciOiJIUzI1NiJ9.eyJ1IjoyfQ.b3RoZXI; ${unbound.cookie}`;
+      expect((await submit(server.origin, `_csrf=${unbound.token}`, rewritten)).status).toBe(200);
+    });
+
+    it("a route with export const csrf = false takes a post without a token", async () => {
+      const hook = await submit(
+        server.origin,
+        "event=paid",
+        "",
+        undefined,
+        {},
+        "POST",
+        "/api/hook",
+      );
+      expect(await hook.json()).toEqual({ hook: "paid" });
     });
 
     it("JSON keeps today's defence: no token needed", async () => {
@@ -935,6 +1017,13 @@ for (const command of ["start", "dev"] as const) {
         got: { a: 1 },
       });
     });
+
+    if (command === "start") {
+      it("Studio's path is exempt only while Studio is on: fast start checks it", async () => {
+        const saved = await submit(server.origin, "x=1", "", undefined, {}, "POST", "/tools/save");
+        expect(saved.status).toBe(403);
+      });
+    }
   });
 }
 
@@ -963,7 +1052,10 @@ describe("security.csrf: false", () => {
         `export const off = defineConfig({ security: { csrf: false } });\n` +
         `export const field: "_csrf" = CSRF_FIELD;\n` +
         `export const token: string = csrfToken();\n` +
-        `export const text = defineConfig({ security: { csrf: "off" } });\n`,
+        `export const text = defineConfig({ security: { csrf: "off" } });\n` +
+        `import type { Route } from "@fast/core";\n` +
+        `export const routeOff: Route["csrf"] = false;\n` +
+        `export const routeOn: Route["csrf"] = true;\n`,
     });
     try {
       const { exitCode, output } = typecheck(dir);
@@ -971,7 +1063,7 @@ describe("security.csrf: false", () => {
       const lines = [...output.matchAll(/config\.ts\((\d+),\d+\): error/g)].map((m) =>
         Number(m[1]),
       );
-      expect([...new Set(lines)]).toEqual([6]);
+      expect([...new Set(lines)]).toEqual([6, 9]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -37,6 +37,9 @@ async function startApp(
     "tsconfig.json",
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
   );
+  // These apps exercise routing with bare POST, PUT and DELETE calls; PRD-78's CSRF check
+  // has its own tests (request-boundary.test.ts), so it is off here.
+  write("fast.config.ts", `export default { security: { csrf: false } };\n`);
   for (const [rel, body] of Object.entries(files)) write(rel, body);
 
   if (Object.is(command, "start")) {
@@ -590,7 +593,7 @@ describe("cache fill origin - server.origin and fast dev", () => {
   beforeAll(async () => {
     configured = await startApp("fill-origin-config", {
       ...ORIGIN_PAGES,
-      "fast.config.ts": `export default { server: { origin: "https://shop.example" } };\n`,
+      "fast.config.ts": `export default { server: { origin: "https://shop.example" }, security: { csrf: false } };\n`,
     });
     dev = await startApp("fill-origin-dev", ORIGIN_PAGES, "dev");
   }, 90_000);
@@ -727,7 +730,7 @@ describe("fast start - constant handlers as pre-built static Responses", () => {
     on = await startApp("constant-on", CONSTANT_APP);
     off = await startApp("constant-off", {
       ...CONSTANT_APP,
-      "fast.config.ts": `export default { server: { constantRoutes: false } };\n`,
+      "fast.config.ts": `export default { server: { constantRoutes: false }, security: { csrf: false } };\n`,
     });
   }, 90_000);
 

@@ -475,7 +475,8 @@ export const CONFIG_KEYS = [
     accepts: ["boolean"],
     defaultValue: true,
     defaultText: "true",
-    summary: "A form or text/plain POST without the visitor's `_csrf` token is a 403.",
+    summary:
+      "An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403.",
   },
 ] as const satisfies readonly ConfigKeyInfo[];
 

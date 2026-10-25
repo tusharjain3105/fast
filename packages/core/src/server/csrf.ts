@@ -1,12 +1,12 @@
 // PRD-78 FR4: CSRF tokens for form posts.
 //
-// A cross-site page can post a form (form-encoded, multipart or text/plain) with no
-// preflight, and the browser attaches the visitor's cookies. Fast puts a random token
-// in a __Host- cookie and the same token in the form; a post must carry both, and they
-// must match. The attacker's page can neither read the cookie (HttpOnly, and another
-// origin) nor set it (__Host- binds it to this host, over https, at Path=/). No secret
-// to configure. With @fast/session, the token also names the session it was issued
-// for, so one session's token does not pass in another.
+// A cross-site page can send a form (form-encoded, multipart or text/plain) or an untyped
+// body with no preflight, and the browser attaches the visitor's cookies. Fast puts a
+// random token in a cookie and the same token in the form (or the X-Fast-Csrf header); an
+// unsafe request must carry both, matching. The attacker's page can neither read the
+// cookie (HttpOnly, another origin) nor, in production, set it (__Host- binds it to this
+// host, over https, at Path=/). No secret to configure. With @fast/session's database
+// adapter, the token also names the session it was issued for.
 
 import { serverStorage } from "./context";
 import { parseCookieHeader } from "./cookie";
@@ -14,28 +14,51 @@ import { parseCookieHeader } from "./cookie";
 /** The form field a post carries its token in. */
 export const CSRF_FIELD = "_csrf";
 
-/** The cookie holding the visitor's token. */
+/** The header script on the page sends the token in, for a request with no form body. */
+export const CSRF_HEADER = "x-fast-csrf";
+
+/** The cookie holding the visitor's token in production, or over https. */
 export const CSRF_COOKIE = "__Host-fast-csrf";
+
+// Over plain http in development: Safari refuses a Secure cookie on http://localhost, and
+// __Host- requires Secure, so dev form posts would all be refused there.
+const DEV_CSRF_COOKIE = "fast-csrf";
 
 // @fast/session's cookie, named here because core does not depend on the package.
 const SESSION_COOKIE = "fast_session";
 
-// 32 random bytes: 43 base64url characters.
+// The database adapter's cookie is the session's id, a UUID that stays put while the
+// session lives. The cookie adapter's is a signed token rewritten with the data, so a
+// token bound to it would fail every form open across a session write (decision 1b).
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// 32 random bytes: 43 base64url characters, then the session binding when there is one.
 const TOKEN = /^[A-Za-z0-9_-]{43}(?:\.[A-Za-z0-9_-]{22})?$/;
 
+// What a cross-site page can send without a preflight: a form, multipart, text/plain,
+// or a body with no Content-Type at all (fetch with no-cors and an untyped Blob).
 const CHECKED_TYPES = new Set([
   "application/x-www-form-urlencoded",
   "multipart/form-data",
   "text/plain",
 ]);
 
+// GET, HEAD and OPTIONS must not change anything, so only these are checked.
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 function base64url(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64url");
 }
 
-// The session a token is bound to: a digest of the session cookie, or "" for none.
+function typeEssence(request: Request): string | null {
+  const type = request.headers.get("content-type");
+  if (type === null) return null;
+  return type.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+// The session a token is bound to: a digest of a database session's id, or "" for none.
 function sessionBinding(session: string | undefined): string {
-  if (session === undefined || session === "") return "";
+  if (session === undefined || !SESSION_ID.test(session)) return "";
   const hasher = new Bun.CryptoHasher("sha256");
   hasher.update(session);
   return base64url(hasher.digest()).slice(0, 22);
@@ -44,6 +67,12 @@ function sessionBinding(session: string | undefined): string {
 function bindingOf(token: string): string {
   const dot = token.indexOf(".");
   return dot === -1 ? "" : token.slice(dot + 1);
+}
+
+/** The cookie the token lives in for `request`: __Host- in production or over https. */
+export function _csrfCookieName(request: Request): string {
+  if (Object.is(Bun.env.NODE_ENV, "production")) return CSRF_COOKIE;
+  return new URL(request.url).protocol === "https:" ? CSRF_COOKIE : DEV_CSRF_COOKIE;
 }
 
 /**
@@ -65,29 +94,32 @@ export function csrfToken(): string {
         "call it in a loader (or a route handler) and render the value it returns.",
     );
   }
+  const name = _csrfCookieName(context.request);
   const binding = sessionBinding(context.cookies.get(SESSION_COOKIE));
-  const current = context.cookies.get(CSRF_COOKIE);
+  const current = context.cookies.get(name);
   if (current !== undefined && TOKEN.test(current) && Object.is(bindingOf(current), binding)) {
     return current;
   }
   const random = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const token = binding === "" ? random : `${random}.${binding}`;
-  // __Host- requires Secure and Path=/ with no Domain, whatever the mode.
-  context.cookies.set(CSRF_COOKIE, token, {
+  // __Host- requires Secure and Path=/ with no Domain.
+  context.cookies.set(name, token, {
     httpOnly: true,
-    secure: true,
+    secure: Object.is(name, CSRF_COOKIE),
     sameSite: "lax",
     path: "/",
   });
   return token;
 }
 
-/** True for a POST a cross-site form could send: form-encoded, multipart or text/plain. */
+/**
+ * True for a request a cross-site page could send that may change something: POST, PUT,
+ * PATCH or DELETE whose body is form-encoded, multipart, text/plain, or untyped.
+ */
 export function _needsCsrfCheck(request: Request): boolean {
-  if (!Object.is(request.method, "POST")) return false;
-  const type = request.headers.get("content-type");
-  if (type === null) return false;
-  return CHECKED_TYPES.has(type.split(";")[0]?.trim().toLowerCase() ?? "");
+  if (!UNSAFE_METHODS.has(request.method)) return false;
+  const essence = typeEssence(request);
+  return essence === null || CHECKED_TYPES.has(essence);
 }
 
 // A text/plain form body is one `name=value` line per field, unescaped.
@@ -98,11 +130,13 @@ function textField(text: string): string | undefined {
   return undefined;
 }
 
+// The form field, read from a copy so the handler can still read the body. Only a form or
+// text/plain body is read: an untyped one carries its token in the header.
 async function fieldOf(request: Request): Promise<string | undefined> {
-  const type = request.headers.get("content-type")?.toLowerCase() ?? "";
+  const essence = typeEssence(request);
+  if (essence === null || request.body === null) return undefined;
   try {
-    // A copy: the handler reads the body itself.
-    if (type.startsWith("text/plain")) return textField(await request.clone().text());
+    if (Object.is(essence, "text/plain")) return textField(await request.clone().text());
     const value = (await request.clone().formData()).get(CSRF_FIELD);
     return typeof value === "string" ? value : undefined;
   } catch {
@@ -110,9 +144,6 @@ async function fieldOf(request: Request): Promise<string | undefined> {
   }
 }
 
-// Constant time over the length, so a guess learns nothing from how fast it fails. Not
-// node:crypto's timingSafeEqual: a page importing csrfToken() pulls this module into the
-// client build, where node modules are stubs.
 function sameToken(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let difference = 0;
@@ -121,23 +152,25 @@ function sameToken(a: string, b: string): boolean {
 }
 
 /**
- * Whether a post `_needsCsrfCheck` refuses carries the visitor's token: the field
- * matches the cookie, and the token names the session the request carries (or none).
+ * Whether a request `_needsCsrfCheck` names carries the visitor's token: the X-Fast-Csrf
+ * header or the form field matches the cookie, and the token names the database session
+ * the request carries (or none). No cookie, or one of the wrong shape, is refused before
+ * the body is read, so a token-less upload is never buffered for the check.
  */
 export async function _hasValidCsrfToken(request: Request): Promise<boolean> {
   const cookies = parseCookieHeader(request.headers.get("cookie") ?? "");
-  const cookie = cookies[CSRF_COOKIE];
+  const cookie = cookies[_csrfCookieName(request)];
   if (cookie === undefined || !TOKEN.test(cookie)) return false;
-  const field = await fieldOf(request);
-  if (field === undefined || !sameToken(field, cookie)) return false;
-  return Object.is(bindingOf(cookie), sessionBinding(cookies[SESSION_COOKIE]));
+  if (!Object.is(bindingOf(cookie), sessionBinding(cookies[SESSION_COOKIE]))) return false;
+  const sent = request.headers.get(CSRF_HEADER) ?? (await fieldOf(request));
+  return sent !== undefined && sameToken(sent, cookie);
 }
 
 /** The 403 a post without a valid token gets. */
 export function _csrfRefusal(): Response {
   return new Response(
-    `Forbidden: this form post has no valid ${CSRF_FIELD} token. Render csrfToken() into a ` +
-      `hidden input named "${CSRF_FIELD}".`,
+    `Forbidden: this request has no valid CSRF token. Render csrfToken() into a hidden ` +
+      `input named "${CSRF_FIELD}", or send it in the ${CSRF_HEADER} header.`,
     { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } },
   );
 }

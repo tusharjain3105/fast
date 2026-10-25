@@ -126,6 +126,14 @@ export const ROUTE_EXPORTS = [
       "Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`.",
   },
   {
+    name: "csrf",
+    kind: "config",
+    type: "`false`",
+    defaultValue: "checked, a form or untyped request needs the visitor's token",
+    summary:
+      "`false`: this route's handlers take unsafe requests without a CSRF token, for a webhook whose sender has none.",
+  },
+  {
     name: "guard",
     kind: "config",
     type: "`GuardFn`",
