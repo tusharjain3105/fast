@@ -125,8 +125,13 @@ module loads:
   `String`, `Number`, `document`, `window`, `matchMedia`, `getComputedStyle`, `CSS`,
   `navigator`, `console` and the other built-ins. It must be self-contained: no imports, no
   variables from `fast.config.ts`, no `this`.
-- It cannot build code from a string: `eval`, `Function` and `.constructor` are refused,
-  however they are reached.
+- A check at load refuses the usual ways to build code from strings, load or send
+  anything, or write markup: `eval`, `Function`, `constructor`, `setTimeout`,
+  `setInterval`, `fetch`, `XMLHttpRequest`, `write`, `writeln`, `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `createElement`, `srcdoc`, `getOwnPropertyDescriptor`,
+  `defineProperty`, `__proto__` and `prototype`, and any computed key but a number
+  (`list[0]`). It is a guard against mistakes in your own code, not a sandbox: `apply` is
+  code you wrote, and it runs with the page's full rights.
 - It cannot be `async` or a generator, and cannot contain `</script` or `<!--`.
 - It receives a value that has already passed validation, and `<html>`. It runs after the
   target is set, in the browser only; an `ssr` page's server-written attributes do not

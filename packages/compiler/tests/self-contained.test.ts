@@ -111,3 +111,65 @@ describe("selfContainedProblem(): refused", () => {
     expect(problem(`(value) => {`)).toContain("parse");
   });
 });
+
+describe("selfContainedProblem(): refused, the second review's bypasses", () => {
+  it("a computed key on an alias of window, and a computed destructuring key", () => {
+    expect(problem(`(value) => { const w = window; return w["ev" + "al"]; }`)).toContain(
+      "computed",
+    );
+    expect(problem(`(value) => { const { ["ev" + "al"]: run } = window; return run; }`)).toContain(
+      "computed",
+    );
+  });
+
+  it("Object.getOwnPropertyDescriptor(window, 'eval')", () => {
+    expect(problem(`(value) => Object.getOwnPropertyDescriptor(window, "eval")`)).toContain(
+      "getOwnPropertyDescriptor",
+    );
+  });
+
+  it("a concatenated or template-literal key to constructor", () => {
+    expect(problem(`(value) => [].filter["con" + "structor"]`)).toContain("computed");
+    expect(problem("(value) => [].filter[`constructor`]")).toContain("computed");
+  });
+
+  it("timers and the network: window.setTimeout(string), fetch", () => {
+    expect(problem(`(value) => window.setTimeout("alert(1)")`)).toContain("setTimeout");
+    expect(problem(`(value) => window.fetch("/x")`)).toContain("fetch");
+    expect(problem(`(value) => fetch("/x")`)).toContain("fetch");
+  });
+
+  it("writing markup: document.write, createElement, innerHTML", () => {
+    expect(problem(`(value) => document.write(value)`)).toContain("write");
+    expect(problem(`(value) => document.createElement("script")`)).toContain("createElement");
+    expect(problem(`(value, html) => { html.innerHTML = value; }`)).toContain("innerHTML");
+    expect(problem(`(value) => { const { write } = document; return write; }`)).toContain(
+      '"write"',
+    );
+  });
+
+  it("the rest of the listed names", () => {
+    for (const name of [
+      "setInterval",
+      "XMLHttpRequest",
+      "writeln",
+      "outerHTML",
+      "insertAdjacentHTML",
+      "srcdoc",
+      "defineProperty",
+      "__proto__",
+      "prototype",
+    ]) {
+      expect([name, problem(`(value, html) => html.${name}`)]).toEqual([
+        name,
+        expect.stringContaining(name),
+      ]);
+    }
+  });
+});
+
+describe("selfContainedProblem(): accepted, a numeric key", () => {
+  it("an index into an array", () => {
+    expect(problem(`(value) => { const parts = [1, 2]; return parts[0] + parts[1]; }`)).toBeNull();
+  });
+});

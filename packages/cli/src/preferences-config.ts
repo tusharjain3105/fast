@@ -37,7 +37,9 @@ const RESERVED_ATTRIBUTES = new Set(["style", "class", "lang"]);
 
 /**
  * What apply may use besides its parameters and locals: the language's built-ins and the
- * browser objects a head script reads. No timers, network or code from strings.
+ * browser objects a head script reads. Timers and the network are not on the list, and the
+ * check refuses the names that build code from strings or write markup. It is a build-time
+ * guard against mistakes in code the developer wrote, not a sandbox for untrusted code.
  */
 export const APPLY_GLOBALS: ReadonlySet<string> = new Set([
   "undefined",

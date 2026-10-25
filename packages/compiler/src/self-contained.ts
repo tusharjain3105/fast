@@ -16,12 +16,33 @@ type Scope = { names: Set<string>; parent: Scope | null };
 
 const NON_CHILD_KEYS = new Set(["type", "start", "end", "range", "loc"]);
 
-// Names that turn a string into code, however they are reached: eval, Function, and any
-// function's constructor (Object.constructor("...") is Function).
-const CODE_FROM_STRINGS = new Set(["eval", "Function", "constructor"]);
+// Names apply may not use, as a variable, a member or a destructured key: they build code
+// from strings, load or send something, write markup, or reach into prototypes. A guard
+// against mistakes in code the developer wrote, not a sandbox.
+const REFUSED_NAMES = new Set([
+  "eval",
+  "Function",
+  "constructor",
+  "setTimeout",
+  "setInterval",
+  "fetch",
+  "XMLHttpRequest",
+  "write",
+  "writeln",
+  "innerHTML",
+  "outerHTML",
+  "insertAdjacentHTML",
+  "createElement",
+  "srcdoc",
+  "getOwnPropertyDescriptor",
+  "defineProperty",
+  "__proto__",
+  "prototype",
+]);
 
-// Objects a computed key could reach eval or Function through.
-const GLOBAL_OBJECTS = new Set(["window", "globalThis", "self", "document"]);
+function isNumericLiteral(node: AstNode | null): boolean {
+  return node !== null && Object.is(node.type, "Literal") && typeof node.value === "number";
+}
 
 function isNode(value: unknown): value is AstNode {
   return value !== null && typeof value === "object" && typeof (value as AstNode).type === "string";
@@ -143,12 +164,30 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
     problem ??= message;
   };
 
-  const codeFromStrings = (name: string): void => {
-    refuse(`it uses "${name}", which builds code from a string`);
+  const refusedName = (name: string): void => {
+    refuse(
+      `it uses "${name}": apply may not build code from strings, load or send anything, write markup or reach into prototypes`,
+    );
+  };
+
+  const computedKey = (key: AstNode | null): void => {
+    const literal = typeof key?.value === "string" ? ` (${JSON.stringify(key.value)})` : "";
+    refuse(`it reads a computed key${literal}: only a number may index, such as list[0]`);
+  };
+
+  // A destructured property's key, as the member it reads.
+  const patternKey = (property: AstNode): void => {
+    const key = child(property, "key");
+    if (property.computed === true) {
+      if (!isNumericLiteral(key)) computedKey(key);
+      return;
+    }
+    const name = key?.name ?? key?.value;
+    if (typeof name === "string" && REFUSED_NAMES.has(name)) refusedName(name);
   };
 
   const reference = (name: string, scope: Scope): void => {
-    if (CODE_FROM_STRINGS.has(name)) codeFromStrings(name);
+    if (REFUSED_NAMES.has(name)) refusedName(name);
     if (declared(scope, name) || globals.has(name)) return;
     refuse(
       `it uses "${name}", which is not defined inside it: it is copied into the page's head script on its own`,
@@ -168,7 +207,7 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
           assignTarget(child(property, "argument"), scope);
           continue;
         }
-        if (property.computed === true) visit(child(property, "key"), scope);
+        patternKey(property);
         assignTarget(child(property, "value"), scope);
       }
       return;
@@ -197,7 +236,7 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
       visit(child(pattern, "right"), scope);
     } else if (Object.is(pattern.type, "ObjectPattern")) {
       for (const property of list(pattern, "properties")) {
-        if (property.computed === true) visit(child(property, "key"), scope);
+        if (!Object.is(property.type, "RestElement")) patternKey(property);
         patternReads(
           Object.is(property.type, "RestElement")
             ? child(property, "argument")
@@ -312,28 +351,14 @@ export function selfContainedProblem(source: string, globals: ReadonlySet<string
         assignTarget(child(node, "argument"), scope);
         return;
       case "MemberExpression": {
-        const object = child(node, "object");
         const property = child(node, "property");
-        visit(object, scope);
-        if (node.computed !== true) {
-          const name = property?.name;
-          if (typeof name === "string" && CODE_FROM_STRINGS.has(name)) codeFromStrings(name);
+        visit(child(node, "object"), scope);
+        if (node.computed === true) {
+          if (!isNumericLiteral(property)) computedKey(property);
           return;
         }
-        const key = property?.value;
-        if (Object.is(property?.type, "Literal") && typeof key === "string") {
-          if (CODE_FROM_STRINGS.has(key)) codeFromStrings(key);
-          return;
-        }
-        const base = object?.name;
-        if (
-          Object.is(object?.type, "Identifier") &&
-          typeof base === "string" &&
-          GLOBAL_OBJECTS.has(base)
-        ) {
-          refuse(`it reads ${base}[...] with a computed key, which could reach eval or Function`);
-        }
-        visit(property, scope);
+        const name = property?.name;
+        if (typeof name === "string" && REFUSED_NAMES.has(name)) refusedName(name);
         return;
       }
       case "Property":
