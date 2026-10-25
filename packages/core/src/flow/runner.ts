@@ -4,7 +4,8 @@
 
 import { createFlowEngine } from "./engine";
 import type { FlowEngine } from "./engine";
-import { listFlows, loadEffect } from "./registry";
+import { registryFlows } from "./registry";
+import type { FlowResolver } from "./registry";
 import type { StepCommit } from "./step";
 import type { EffectRecord, FlowStore, RetryPolicy, TimerRecord } from "./store";
 
@@ -12,6 +13,10 @@ const DEFAULT_POLL_MS = 5000;
 const DEFAULT_LEASE_MS = 30_000;
 // Rows claimed per query; a backlog drains over back-to-back ticks.
 const CLAIM_LIMIT = 100;
+/** How often ended runs past their flow's `retain` lose their history (FR7). */
+export const RETENTION_SWEEP_MS = 3_600_000;
+// Runs erased per flow per sweep; a backlog drains over later sweeps.
+const PURGE_LIMIT = 500;
 
 /** The first retry of a failed effect or timer waits this long, doubling after each failure. */
 export const EFFECT_RETRY_FIRST_MS = 1000;
@@ -39,10 +44,14 @@ export interface FlowRunnerOptions {
   readonly renewMs?: number;
   /** Something the runner cannot record on a row: a lost lease, a store error. */
   readonly onError?: (error: unknown, what: string) => void;
+  /** Where definitions are looked up. Default: the process registry. */
+  readonly flows?: FlowResolver;
 }
 
 export interface TickResult {
   readonly expired: number;
+  /** Ended runs whose history retention deleted this tick. */
+  readonly purged: number;
   /** Timers claimed and started this tick. */
   readonly timers: number;
   /** Effects claimed and started this tick. */
@@ -80,6 +89,8 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   const renewMs = options.renewMs ?? Math.max(1, Math.floor(leaseMs / 3));
   const report = options.onError ?? reportToConsole;
+  const flows = options.flows ?? registryFlows;
+  let lastSweepAt: number | null = null;
 
   let started = false;
   let stopping = false;
@@ -89,10 +100,22 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
   // Work runs detached from the tick, so a hung effect never holds up the next claim.
   const inFlight = new Set<Promise<void>>();
 
-  const engine = createFlowEngine({ store: options.store, now: clock, onCommit });
+  const engine = createFlowEngine({ store: options.store, now: clock, onCommit, flows });
 
   function flowNames(): string[] {
-    return listFlows().map((flow) => flow.name);
+    return flows.list().map((flow) => flow.name);
+  }
+
+  // Each flow's own `retain`: ended runs older than it keep only their stub.
+  function sweepHistory(store: FlowStore): number {
+    const now = clock();
+    if (lastSweepAt !== null && now - lastSweepAt < RETENTION_SWEEP_MS) return 0;
+    lastSweepAt = now;
+    let purged = 0;
+    for (const flow of flows.list()) {
+      purged += store.purgeEndedRuns(flow.name, now - flow._compiled.retainMs, now, PURGE_LIMIT);
+    }
+    return purged;
   }
 
   function detach(work: Promise<void>, what: string): void {
@@ -158,7 +181,7 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     let failure: unknown = null;
     try {
       // The run's pinned version: an effect queued by v1 code runs v1's function.
-      const fn = run === null ? null : await loadEffect(run.flow, run.version, effect.name);
+      const fn = run === null ? null : await flows.loadEffect(run.flow, run.version, effect.name);
       if (run === null) {
         failure = new Error(`run ${effect.runId} no longer exists`);
       } else if (fn === null) {
@@ -197,12 +220,13 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
   }
 
   async function tickOnce(): Promise<TickResult> {
-    if (stopping) return { expired: 0, timers: 0, effects: 0 };
+    if (stopping) return { expired: 0, purged: 0, timers: 0, effects: 0 };
     const store = await engine.store();
-    const flows = flowNames();
+    const names = flowNames();
     const expired = await engine.expireIdle();
+    const purged = sweepHistory(store);
 
-    const claim = { flows, leaseMs, limit: CLAIM_LIMIT, retry: RETRY };
+    const claim = { flows: names, leaseMs, limit: CLAIM_LIMIT, retry: RETRY };
     const timers = store.claimTimers({ ...claim, now: clock() });
     for (const timer of timers) {
       detach(fire(store, timer), `timer ${timer.id} of run ${timer.runId}`);
@@ -211,7 +235,7 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     for (const effect of effects) {
       detach(runEffect(store, effect), `effect ${effect.id} of run ${effect.runId}`);
     }
-    return { expired, timers: timers.length, effects: effects.length };
+    return { expired, purged, timers: timers.length, effects: effects.length };
   }
 
   function tick(): Promise<TickResult> {

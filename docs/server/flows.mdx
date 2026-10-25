@@ -1,0 +1,448 @@
+# Flows
+
+A flow is one activity a person thinks of as one thing (signing in, checking out,
+verifying a seller) written as states and the events each state accepts. Its runs
+are saved in the database, every event applies once, and the timers and outside
+calls it schedules survive a restart. This page covers the engine and the server
+API; the page side (`login.use()`, forms, live updates) comes in a later release.
+
+## API
+
+```ts
+import { flow, ignore } from "@fast/core/flow";
+import { testFlow } from "@fast/core/testing";
+
+flow(name: string, options: FlowOptions): FlowDefinition;
+flow.steps(name: string, options: StepsOptions, list: (EnterFunction | Duration)[]): FlowDefinition;
+```
+
+Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js`,
+`.jsx`). `fast dev` and `fast start` load them and run the runner.
+
+### Flow options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `initial` | required | The state a new run starts in |
+| `states` | required | `{ [state]: StateOptions }` |
+| `data` | none | A Standard Schema (Zod, Valibot, ArkType...) for the run's data. Defaults apply at start; every patch is checked against it |
+| `effects` | `{}` | Outside calls, named once: `{ sendCode: (args, { key, run, attempt }) => ... }` |
+| `per` | `"visitor"` | Which run a key reaches: `"visitor"`, `"user"`, or a function of your own key, such as `({ orderId }) => orderId` |
+| `userKey` | none | With `per: "user"`: the data field holding the user id, so `start({ userId })` keys the run by it |
+| `from` | `"server"` | Who may send the flow's events: `"page"` or `"server"`. Each event can override it |
+| `on` | `{}` | Events accepted in every state, such as `{ finished: "done" }` |
+| `external` | `[]` | Events from outside systems (webhooks) that every non-final state must handle or set to `ignore`; checked when the flow is defined |
+| `idle` | none | A run untouched this long moves to the built-in final state `expired` |
+| `retain` | `"30d"` | How long an ended run keeps its history before only a stub is left. Also how long a retired version's code is kept |
+| `secret` | `[]` | Extra input field names masked in history, besides `password`, `code`, `otp` and `token` |
+| `migrate` | `{}` | `{ oldState: "newState" }`: where runs in a removed state go on upgrade |
+| `pin` | `true` | `false` runs every run on the latest code instead of the version it started on |
+| `view`, `access` | none | Stored now; the page part reads them |
+
+### State options
+
+| Option | Meaning |
+|---|---|
+| `on` | `{ [event]: "target" \| ignore \| EventOptions }` |
+| `enter` | Runs on every entry into the state, after the handler, before the step is saved. Queue effects here |
+| `after` | `{ "10m": "target" }` moves on by itself; `{ "48h": { effect: "escalate" } }` calls an effect with the run's data and stays. Leaving the state cancels both |
+| `final` | The run ends here; its timers are cancelled |
+| `redirect`, `title` | Stored for the page part |
+
+### Event options
+
+| Option | Meaning |
+|---|---|
+| `handle` | `async ({ input, data, to, fail, ignore, effect, db, start, key, run, actor, request, session }) => to(state, patch) \| fail(errors, patch) \| ignore()`, or a state name, or `ignore` |
+| `input` | A Standard Schema; invalid input returns `reason: "invalid"` with `issues` and saves nothing |
+| `from` | `"page"` or `"server"`, overriding the flow's |
+| `cooldown` | `"30s"`: the same event is refused for this long after it last applied |
+| `secret` | Extra input field names masked in history for this event |
+| `rateLimit` | `{ window, max }`, stored; enforced once rate limits land |
+
+### Server API
+
+```ts
+login.start(input?, { key?, actor? }): Promise<RunSnapshot>;          // returns the live run when the key has one
+login.send(ref, event, input?, { eventId?, actor?, sender?, request?, session? }): Promise<SendResult>;
+login.get(ref): Promise<RunDetails | ErasedRun | null>;                // state, data, version, timers, effects, history
+login.list({ state?, live?, version?, order?, limit?, offset? }): Promise<RunSnapshot[]>;
+login.erase(ref): Promise<ErasedRun[]>;
+
+// ref: a per key ({ visitor }, { user }, or what the per function reads) or { id: "run_..." }
+interface SendResult {
+  applied: boolean;
+  state: string;
+  runId: string | null;
+  reason?: "missing" | "ended" | "not-allowed" | "server-only" | "cooldown" | "invalid" | "ignored" | "conflict";
+  errors?: Record<string, string>;   // from fail()
+  issues?: string[];                 // from the input schema
+}
+```
+
+`send` never throws for a refused event. It throws for developer errors: a handler
+that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
+undeclared effect or non-JSON args (`FLOW_EFFECT`), a bad key (`FLOW_KEY`).
+
+### testFlow
+
+```ts
+testFlow(flow, { key?, data?, effects?: "record" | "run", now?, flows? }): TestFlow;
+
+t.send(event, input?, options?)   // the send result
+t.start(input?)
+t.advance("15m")                  // fires due timers and effects in order on the fake clock
+t.state; t.data; t.run.id; t.history; t.timers; t.now
+t.effects.names(); t.effects.calls(); t.effects.run("refund")
+t.server                          // start, send, get, list, erase on the same store and clock
+t.database                        // the in-memory database, for db.write() assertions
+```
+
+### Configuration
+
+```ts
+// fast.config.ts
+export default defineConfig({
+  flows: false,            // no flow files loaded, no runner
+  // flows: { pin: false } // runs always step on the latest code
+});
+```
+
+## Why
+
+**One activity is several requests, branches and follow-ups.** A sign-in is a lookup,
+a password or a code, a lockout and a "new device" email. Built by hand it is a
+session flag, a failure counter, an OTP table with an expiry and a job queue, and
+each piece gets the edge cases wrong on its own: a double click sends two codes, a
+refresh lands on the first step, a follow-up email goes out after the user already
+finished. A flow puts the whole activity in one definition, and the engine owns the
+parts that are hard to get right.
+
+**The database is the truth.** A run is a row; nothing about it lives only in
+memory. Kill the process at any line and the run carries on correctly at the next
+start. A step on file SQLite costs well under a millisecond (about 0.08 ms measured),
+so storing every step is not the expensive part of a request.
+
+**What the engine guarantees:**
+
+| Guarantee | Meaning |
+|---|---|
+| Events apply once | An event id changes a run at most once. A retry, even one that arrives after the run ended, gets the first result back |
+| Steps are atomic | The state, the data patch, the event record, the timers started and cancelled, the effects queued and the `db.write()` callbacks are saved in one transaction |
+| Order | Events on one run apply one at a time. A stale event (sent from a state the run has left) is refused with the current state |
+| Effects run at least once, keyed for once | An effect runs after its step is saved and is retried until it succeeds or gives up. Its `key` is stable across retries, so a provider that honours idempotency keys delivers once |
+| Timers fire | At or after their due time, including after downtime: overdue timers fire on the next start |
+
+The one thing no framework can promise is an outside call that happens exactly once.
+The key is what lets the email, SMS or payment provider drop the duplicate.
+
+**Handlers run outside the transaction.** A slow lookup never holds SQLite's single
+writer. The step's transaction then checks the run's revision; if another event won
+the race, the handler runs once more against the reloaded run. That is why outside
+calls belong in effects, not in handlers: a handler may run twice, an effect is
+queued once.
+
+**Effects are named, not inline.** The function lives on the flow and the row stores
+its name and JSON args, so a restart can still run it. Nothing is replayed.
+
+**Runs are pinned to the code they started with.** A seller who started verification
+three weeks ago finishes on that version's rules. `fast build` (or `fast start` for an
+unbuilt app) bundles each flow file; the bundle's hash is the version and its code is
+stored in the database, so any machine can run an old run.
+
+## How to use
+
+Write the states, then the events each one accepts. Return `to(state, patch)` to
+move on, `fail(errors, patch)` to stay with field errors, or `ignore()` to drop the
+event:
+
+```ts
+// flows/login.flow.ts
+export const login = flow("login", {
+  data: z.object({ accountId: z.string().optional(), attempts: z.number().default(0) }),
+  from: "page",
+  idle: "30m",
+  initial: "identify",
+  effects: {
+    sendCode: ({ accountId }: { accountId: string }, { key }) =>
+      sms.sendOtp(accountId, { idempotencyKey: key }),
+  },
+  states: {
+    identify: {
+      on: {
+        submit: {
+          input: z.object({ identifier: z.string().min(3) }),
+          async handle({ input, to, fail }) {
+            const account = await findAccount(input.identifier);
+            if (!account) return fail({ identifier: "No account with that email" });
+            return to("otp", { accountId: account.id, attempts: 0 });
+          },
+        },
+      },
+    },
+    otp: {
+      enter: ({ data, effect }) => effect("sendCode", { accountId: data.accountId! }),
+      after: { "10m": "identify" },
+      on: {
+        verify: {
+          input: z.object({ code: z.string().regex(/^\d{6}$/) }),
+          async handle({ input, data, to, fail }) {
+            if (await checkOtp(data.accountId!, input.code)) return to("done");
+            const attempts = data.attempts + 1;
+            if (attempts >= 5) return to("locked", { attempts });
+            return fail({ code: "That code is not right" }, { attempts });
+          },
+        },
+        resend: { cooldown: "30s", handle: "otp" },
+      },
+    },
+    locked: { after: { "15m": "identify" } },
+    done: { final: true },
+  },
+});
+```
+
+### Which run a key reaches
+
+| `per` | Key | Typical use |
+|---|---|---|
+| `"visitor"` | `{ visitor: id }` | One run per browser (the page part sets the cookie) |
+| `"user"` | `{ user: id }`, or `start({ userId })` with `userKey: "userId"` | One run per signed-in user |
+| a function | what it returns from your key, such as `{ orderId }` | One run per order, tenant or document |
+
+One live run per flow and key. `start()` for a key with a live run returns that run.
+A run is created by `start()` or by its first event, never by a read. Every run also
+has an opaque id, `run_` plus 22 random characters; every server call accepts
+`{ id }` in place of the key, and `run.id` is passed to handlers, enter hooks and
+effects.
+
+### Effects
+
+Name each outside call once in `effects` and queue it with `effect(name, args)` from
+a handler or an `enter` hook. Args must be JSON; a `Date`, a `Map`, a function or a
+cycle throws `FLOW_EFFECT` at queue time, naming the field. Effects run after the step
+is saved, with:
+
+- `key`: `run:<runId>:<step>:<name>`, the same on every retry. The same effect queued
+  twice in one step gets `:2`, `:3`.
+- `attempt`: 1 on the first try.
+
+A failed effect is retried 1 s later, doubling up to 1 h between tries, and is marked
+`failed` once its next try would land more than 24 h after its first. These limits are
+fixed in this version. A failed effect never blocks the run; it shows in `get()` with
+its `lastError`.
+
+### App writes that commit with the step
+
+`db.write((tx) => ...)` runs a synchronous function inside the step's transaction, on
+the flow store's database. When the app's `db/index.ts` exports a `createDb()`
+instance, flows live in that database, so reserving stock and moving the order to
+`paying` commit together or not at all. A returned Promise throws: `bun:sqlite`
+transactions cannot await.
+
+### Outside systems and late events
+
+Mark webhook events `external` and handle or `ignore` them in every state. A payment
+that lands after the order was cancelled then has somewhere to go:
+
+```ts
+export const csrf = false;   // the provider signs the request instead
+
+export const POST = route({}, async ({ request }) => {
+  const evt = await payments.verify(request);
+  const result = await order.send({ orderId: evt.orderId }, "paid", { paymentId: evt.paymentId }, {
+    eventId: evt.id,                       // the provider's id: its retries apply once
+  });
+  return Response.json({ applied: result.applied });   // 200 either way, or the provider retries
+});
+```
+
+A repeat of an event id returns the stored result of the first one, so a provider's
+third delivery answers `applied: true` exactly as the first did.
+
+### Starting another flow
+
+`start(otherFlow, input)` inside a handler or `enter` creates the other run in the
+same commit, and is a no-op when that key already has a live run. Login starting
+onboarding for a new user is one line.
+
+### Timers and the runner
+
+The runner lives inside `fast dev` and `fast start`; there is no worker to deploy.
+It claims due timers and queued effects with a 30 s lease, so several processes can
+share one database, wakes in-process for the next due row and polls every 5 s as a
+safety net. On shutdown it finishes the work it started and releases the rest. A fired
+timer is recorded in history as `$timer`; idle expiry as `$idle`.
+
+### Changing a flow after deploy
+
+New runs use the latest version. Events, timers and effects of an existing run use the
+version it started on. To move runs forward on purpose:
+
+```bash
+fast flows upgrade seller --map documents:identity
+```
+
+`migrate: { documents: "identity" }` in the flow is the same map kept in code. A run
+whose data fails the new schema is listed and left where it is. A start whose latest
+definition drops a state that live page-facing runs occupy refuses to start until
+`migrate` maps it. `fast dev` never pins: an edit applies to existing runs at once.
+`pin: false` on a flow, or `flows: { pin: false }` in config, turns pinning off.
+
+### History, retention, masking and erasure
+
+- **Masking.** Input fields named `password`, `code`, `otp` or `token`, in any case and
+  at any depth, plus the names in the flow's or the event's `secret`, are stored as
+  `"[masked]"`. The handler receives the real input. The stored result of an event
+  holds its state and errors, never its input, so a repeat answer leaks nothing.
+  Data and effect args are stored as given: keep secrets out of them.
+- **Retention.** Once an hour the runner turns runs that ended more than `retain` ago
+  into a stub: events, timers, effects and data are deleted, and `get({ id })` returns
+  `{ erased: true, id, flow, erasedAt }`. Live runs keep their history however old.
+- **Erasure.** `erase(key)` does the same at once for every run the key has had;
+  `erase({ id })` for one run.
+
+### Testing
+
+`testFlow` runs the real engine and runner on an in-memory SQLite store with a fake
+clock. Effects are recorded, not called, unless you pass `effects: "run"`; run a
+recorded one on demand with `t.effects.run(name)`. With `data`, the run is started
+with it before the first event, as server code would; without it, the first event
+creates the run, as a page would. Nothing global changes and nothing is written to
+disk.
+
+### The off switch
+
+A flow is opt-in. An app with no flow files creates no tables, starts no runner and
+never loads the engine from the request path (it lives in `@fast/core/flow`, which
+`@fast/core` and `@fast/core/server` do not import). `flows: false` in
+`fast.config.ts` turns flows off even when flow files exist.
+
+### Limits
+
+- SQLite only: the app's database, or `.fast/flows.db` when the app has none.
+- No parallel states and no sub-flows that wait for a child's result. `start()` and
+  `send()` between flows cover login and onboarding.
+- No serverless deploys: timers need a process that stays up (`fast start`).
+- The page part (`use()`, the run cookie, forms, live updates, links) comes in a
+  later release, as do `fast flows` subcommands beyond `upgrade` and the Studio view.
+- `rateLimit`, `view` and `access` are stored but not enforced until then.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Multi-step activity | `flow()`: states, events, timers, effects | None built in; Vercel Workflow or a queue such as Inngest | None built in | None built in |
+| Where runs live | The app's own database | The workflow service's store | Yours to build | Yours to build |
+| Follow-up emails and timeouts | `after`, rows that fire after downtime | Cron or the workflow service | Cron | Cron |
+| Exactly one code per click | Event ids plus effect keys | By hand | By hand | By hand |
+| App writes in the same transaction | `db.write()` | No | No | No |
+| Changing the code mid-run | Pinned versions, `fast flows upgrade` | Vercel Workflow pins to the deployment | n/a | n/a |
+| Testing with time | `testFlow` with a fake clock | The service's test tools | n/a | n/a |
+
+Vercel Workflow writes an activity as a function replayed from an event log, which
+suits long scripts and agent loops. A flow declares states instead, which suits a
+person stepping through screens plus the emails that follow, and needs nothing beyond
+the database.
+
+## Examples
+
+### The order that was paid after it was cancelled
+
+```ts
+const Paid = z.object({ paymentId: z.string() });
+
+export const order = flow("order", {
+  data: z.object({ orderId: z.string(), userId: z.string(), total: z.number(), paymentId: z.string().optional() }),
+  per: ({ orderId }: { orderId: string }) => orderId,
+  external: ["paid"],
+  initial: "checkout",
+  effects: {
+    createPayment: ({ orderId, amount }: { orderId: string; amount: number }, { key }) =>
+      payments.create({ orderId, amount, idempotencyKey: key }),
+    refund: ({ paymentId }: { paymentId: string }, { key }) =>
+      payments.refund(paymentId, { idempotencyKey: key }),
+  },
+  states: {
+    checkout: { on: { pay: { from: "page", handle: "paying" }, paid: ignore } },
+    paying: {
+      enter: ({ data, effect }) => effect("createPayment", { orderId: data.orderId, amount: data.total }),
+      after: { "15m": "cancelled" },
+      on: { paid: { input: Paid, handle: ({ input, to }) => to("paid", { paymentId: input.paymentId }) } },
+    },
+    cancelled: {
+      // The bank confirmed after the timer gave up. The money is real: give it back.
+      on: { paid: { input: Paid, handle: ({ input, to }) => to("refunded", { paymentId: input.paymentId }) } },
+    },
+    paid: { on: { paid: ignore } },
+    refunded: {
+      final: true,
+      enter: ({ data, effect }) => effect("refund", { paymentId: data.paymentId! }),
+    },
+  },
+});
+```
+
+```ts
+it("a payment that lands after the 15-minute cancel is refunded", async () => {
+  const t = testFlow(order, { data: { orderId: "o1", userId: "u1", total: 2400 } });
+  await t.send("pay", undefined, { sender: "page" });
+  await t.advance("15m");
+  expect(t.state).toBe("cancelled");
+
+  await t.send("paid", { paymentId: "pi_1" }, { eventId: "evt_1" });
+  await t.send("paid", { paymentId: "pi_1" }, { eventId: "evt_1" });   // the provider's retry
+  expect(t.state).toBe("refunded");
+  expect(t.effects.names().filter((name) => name === "refund")).toHaveLength(1);
+});
+```
+
+### Onboarding emails as a schedule
+
+```ts
+export const onboarding = flow.steps(
+  "onboarding",
+  { data: z.object({ userId: z.string() }), per: "user", userKey: "userId", until: "finished", effects: { welcome, nudge, followUp } },
+  [
+    ({ data, effect }) => effect("welcome", data),
+    "1h",
+    ({ data, effect }) => effect("nudge", data),
+    "3d",
+    ({ data, effect }) => effect("followUp", data),
+  ],
+);
+
+await onboarding.start({ userId });                    // idempotent per user
+await onboarding.send({ user: userId }, "finished");   // pending emails are cancelled
+```
+
+### A reviewers' queue with an SLA
+
+```ts
+review: {
+  after: { "48h": { effect: "escalate" } },   // one escalation; the case stays in review
+  on: {
+    approve: { from: "server", handle: "bank" },
+    reject: { from: "server", input: Reason, handle: ({ input, to }) => to("rejected", { reason: input.reason }) },
+  },
+},
+
+const queue = await seller.list({ state: "review", order: "oldest", limit: 50 });
+const result = await seller.send({ user: userId }, "approve", undefined, { actor: reviewer.id });
+if (!result.applied) return `Another reviewer already moved this to ${result.state}`;
+```
+
+### A stale answer from an outside check
+
+Give each request to an outside system a reference the flow can match, and drop
+answers for a request that has since been replaced:
+
+```ts
+idvResult: {
+  from: "server",
+  handle({ input, data, to, ignore }) {
+    if (input.reference !== `${data.userId}:${data.attempt}`) return ignore();
+    return input.outcome === "clear" ? to("bank") : to("review");
+  },
+},
+```

@@ -141,3 +141,25 @@ export async function loadEffect(
   if (effects === undefined || !Object.hasOwn(effects, name)) return null;
   return effects[name] ?? null;
 }
+
+/**
+ * Where an engine and its runner find flow definitions. The process registry by
+ * default; testFlow passes its own so a test reaches the definitions it was given.
+ */
+export interface FlowResolver {
+  /** The latest definition for a name. */
+  lookup(name: string): AnyFlow | null;
+  /** Every flow whose timers and effects this runner may claim. */
+  list(): AnyFlow[];
+  /** The definition a stored run steps with (its pinned version, or the latest). */
+  loadRun(name: string, version: string): Promise<AnyFlow | null>;
+  /** The function behind a queued effect. */
+  loadEffect(flow: string, version: string, name: string): Promise<AnyEffect | null>;
+}
+
+export const registryFlows: FlowResolver = {
+  lookup: (name) => lookupFlow(name),
+  list: listFlows,
+  loadRun: loadRunFlow,
+  loadEffect,
+};

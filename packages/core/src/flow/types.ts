@@ -110,6 +110,11 @@ export interface EventOptions<S extends string, D, I, EF = NoEffects> {
   /** Stored now; enforced once PRD-146 lands. */
   readonly rateLimit?: RateLimitOption;
   readonly cooldown?: Duration;
+  /**
+   * Input field names stored as `"[masked]"` in history, at any depth and in any case,
+   * besides `password`, `code`, `otp`, `token` and the flow's own `secret`.
+   */
+  readonly secret?: readonly string[];
 }
 
 /** An event: options with a handler, a state name to move to, or `ignore`. */
@@ -166,7 +171,13 @@ export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
   readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K], EF> };
   readonly external?: readonly string[];
   readonly migrate?: Readonly<Record<string, S>>;
+  /** How long an ended run keeps its history before only a stub is left. Default 30 days. */
   readonly retain?: Duration;
+  /**
+   * Input field names every event stores as `"[masked]"` in history, at any depth and
+   * in any case. `password`, `code`, `otp` and `token` are always masked.
+   */
+  readonly secret?: readonly string[];
 }
 
 export interface FlowOptions<
@@ -216,6 +227,8 @@ export interface CompiledEvent {
   readonly from: FlowSender;
   readonly cooldownMs: number | undefined;
   readonly rateLimit: { readonly windowMs: number; readonly max: number } | undefined;
+  /** Lower-cased input field names masked in history: the defaults, the flow's and the event's. */
+  readonly secret: ReadonlySet<string>;
 }
 
 export interface CompiledTimer {

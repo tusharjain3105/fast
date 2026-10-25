@@ -7,7 +7,9 @@ import { validateStandard } from "../socket/standard-schema";
 import { flowError } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
-import { loadRunFlow, lookupFlow } from "./registry";
+import { maskSecrets } from "./mask";
+import { registryFlows } from "./registry";
+import type { FlowResolver } from "./registry";
 import { resolveFlowStore } from "./resolve-store";
 import { commitStep, createStepCollector, runEnter, runHandler } from "./step";
 import type { QueuedStart, StepCaller, StepCommit, StepPlan } from "./step";
@@ -57,6 +59,8 @@ export interface FlowEngineOptions {
   readonly now?: () => number;
   /** Called after each committed step with the effect rows it queued; the runner executes them. */
   readonly onCommit?: (commit: StepCommit) => void;
+  /** Where definitions are looked up. Default: the process registry. */
+  readonly flows?: FlowResolver;
 }
 
 /**
@@ -244,6 +248,7 @@ function acceptsAtStart(flow: CompiledFlow, event: string): boolean {
 
 export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   const clock = options.now ?? Date.now;
+  const flows = options.flows ?? registryFlows;
   let storePromise: Promise<FlowStore> | null = null;
 
   function getStore(): Promise<FlowStore> {
@@ -330,7 +335,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     }
     const prepared: PreparedStart[] = [];
     for (const item of queued) {
-      const latest = lookupFlow(item.flow.name) ?? item.flow;
+      const latest = flows.lookup(item.flow.name) ?? item.flow;
       prepared.push(await prepareStart(latest, item.input, item.key, caller, now, depth));
     }
     return prepared;
@@ -432,7 +437,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     let moved = 0;
     for (const run of store.listIdleRuns(now, expireOptions.limit ?? 100)) {
       // A run of a flow this process does not define is left for a process that does.
-      if (lookupFlow(run.flow) === null) continue;
+      if (flows.lookup(run.flow) === null) continue;
       if (store.transaction(() => expireRun(store, run, now)) !== null) moved += 1;
     }
     return moved;
@@ -448,6 +453,10 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   ): Promise<Attempt> {
     const store = await getStore();
     const draft = await draftForEvent(flow, ref, event);
+    if (draft.kind !== "found" && sendOptions.eventId !== undefined) {
+      const recorded = recordedOnEndedRun(store, flow._compiled, ref, sendOptions.eventId);
+      if (recorded !== null) return done(recorded.result as SendResult);
+    }
     if (draft.kind === "missing") {
       return done({
         applied: false,
@@ -459,7 +468,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     const run = draft.run;
     const isNew = draft.kind === "new";
     // An existing run steps on the code it started with; a new one on the latest.
-    const definition = isNew ? flow : runDefinition(flow, run);
+    const definition = isNew ? flow : runDefinition(flows, flow, run);
     const compiled = (definition instanceof Promise ? await definition : definition)._compiled;
     const refuse = (reason: SendReason): Attempt =>
       done({ applied: false, state: run.state, reason, runId: isNew ? null : run.id });
@@ -558,7 +567,8 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
           runId: run.id,
           eventId: sendOptions.eventId ?? `evt_${randomBase62(22)}`,
           name: event,
-          input: checkedInput ?? null,
+          // Only the stored copy is masked; the handler above saw the real input.
+          input: maskSecrets(checkedInput ?? null, spec.secret),
           result,
           actor: sendOptions.actor ?? null,
           sender,
@@ -626,9 +636,9 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       store.deleteTimer(timer.id);
       return "stale";
     }
-    const latest = lookupFlow(run.flow);
+    const latest = flows.lookup(run.flow);
     if (latest === null) return "unknown-flow";
-    const definition = runDefinition(latest, run);
+    const definition = runDefinition(flows, latest, run);
     const flow = definition instanceof Promise ? await definition : definition;
     const compiled = flow._compiled;
     const now = clock();
@@ -953,6 +963,27 @@ function checkListQuery(flowName: string, query: ListQuery): void {
   }
 }
 
+/**
+ * An event id an ended run of this key already applied. A retry that arrives after
+ * the run ended (a provider resending the webhook that ended it) gets the first
+ * answer back instead of `missing` or a fresh run.
+ */
+function recordedOnEndedRun(
+  store: FlowStore,
+  flow: CompiledFlow,
+  ref: RunRef,
+  eventId: string,
+): EventRecord | null {
+  const resolved = resolveRunRef(flow, ref);
+  if (resolved.kind === "id") return null;
+  const ended = store.listRunsByKey(flow.name, resolved.key).filter((run) => run.endedAt !== null);
+  for (const run of ended.reverse()) {
+    const recorded = store.getEvent(run.id, eventId);
+    if (recorded !== null) return recorded;
+  }
+  return null;
+}
+
 function erasedStub(run: RunRecord, erasedAt: number): ErasedRun {
   return { erased: true, id: run.id, flow: run.flow, erasedAt };
 }
@@ -961,12 +992,16 @@ function erasedStub(run: RunRecord, erasedAt: number): ErasedRun {
  * The definition a stored run steps with: `flow` (the latest) when the run is on it,
  * else its pinned version when this process can load it.
  */
-function runDefinition(flow: AnyFlow, run: RunRecord): AnyFlow | Promise<AnyFlow> {
+function runDefinition(
+  flows: FlowResolver,
+  flow: AnyFlow,
+  run: RunRecord,
+): AnyFlow | Promise<AnyFlow> {
   // The common case answers without a microtask: a step should not wait on a lookup.
   if (Object.is(run.version, currentVersion(flow)) || !flow._compiled.pin) return flow;
-  return loadRunFlow(run.flow, run.version).then((pinned) =>
+  return flows.loadRun(run.flow, run.version).then((pinned) =>
     // The registry answers with its current definition when the run is not pinned.
-    pinned === null || pinned === lookupFlow(run.flow) ? flow : pinned,
+    pinned === null || pinned === flows.lookup(run.flow) ? flow : pinned,
   );
 }
 

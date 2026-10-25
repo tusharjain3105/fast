@@ -22,7 +22,8 @@ export {
 } from "./engine";
 export { type FlowError, type FlowErrorCode, isFlowError } from "./errors";
 export { isRunId } from "./ids";
-export { listFlows, lookupFlow } from "./registry";
+export { DEFAULT_SECRET_FIELDS, MASKED, maskSecrets } from "./mask";
+export { type FlowResolver, listFlows, lookupFlow, registryFlows } from "./registry";
 export {
   applyOrphanRules,
   bundleFlowFile,
@@ -42,6 +43,7 @@ export {
   EFFECT_RETRY_FIRST_MS,
   EFFECT_RETRY_MAX_MS,
   effectRetryDelay,
+  RETENTION_SWEEP_MS,
   type FlowRunner,
   type FlowRunnerOptions,
   type TickResult,

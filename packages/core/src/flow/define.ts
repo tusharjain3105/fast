@@ -6,6 +6,7 @@ import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { parseDuration } from "./duration";
 import { defaultFlowEngine, EXPIRED_STATE } from "./engine";
 import { flowError } from "./errors";
+import { secretFields } from "./mask";
 import { lookupFlow, registerFlow } from "./registry";
 import type {
   AnyFlow,
@@ -52,6 +53,7 @@ interface RawFlowOptions {
   readonly external?: unknown;
   readonly migrate?: unknown;
   readonly retain?: unknown;
+  readonly secret?: unknown;
   readonly initial?: unknown;
   readonly states?: unknown;
 }
@@ -107,6 +109,19 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     );
   }
   const retainMs = duration("", "retain", options.retain ?? DEFAULT_RETAIN);
+
+  function secretList(where: string, value: unknown): string[] {
+    if (value === undefined) return [];
+    if (
+      !Array.isArray(value) ||
+      !value.every((field) => typeof field === "string" && field.length > 0)
+    ) {
+      fail(where, "secret must be a list of field names");
+    }
+    return value as string[];
+  }
+  const flowSecret = secretList("", options.secret);
+  const flowSecretFields = secretFields(flowSecret);
 
   const stateNames = new Set(Object.keys(rawStates));
   if (idleMs !== null) stateNames.add(EXPIRED_STATE);
@@ -172,6 +187,7 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
       from: flowFrom as FlowSender,
       cooldownMs: undefined,
       rateLimit: undefined,
+      secret: flowSecretFields,
     };
     if (isIgnore(spec)) return { ...base, kind: "ignore" };
     if (typeof spec === "string")
@@ -196,7 +212,16 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
         max: limit.max as number,
       };
     }
-    const checked = { ...base, input: spec.input, from: from as FlowSender, cooldownMs, rateLimit };
+    const eventSecret = secretList(where, spec.secret);
+    const secret = eventSecret.length === 0 ? base.secret : secretFields(flowSecret, eventSecret);
+    const checked = {
+      ...base,
+      input: spec.input,
+      from: from as FlowSender,
+      cooldownMs,
+      rateLimit,
+      secret,
+    };
 
     const handle = spec.handle;
     if (typeof handle === "function")

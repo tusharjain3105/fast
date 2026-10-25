@@ -331,7 +331,7 @@ describe("runner: timers", () => {
     _resetFlowRegistry();
     clock += HOUR;
     const result = await pass();
-    expect(result).toEqual({ expired: 0, timers: 0, effects: 0 });
+    expect(result).toEqual({ expired: 0, purged: 0, timers: 0, effects: 0 });
     expect(store.getRun(run.id)?.state).toBe("code");
     expect(store.listTimers(run.id).every((timer) => timer.leaseUntil === null)).toBe(true);
   });

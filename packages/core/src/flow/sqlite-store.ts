@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS fast_flow_versions (
 // Indexes that need a column a database made before it lacks; created after the upgrade.
 const LATE_INDEXES = `
 CREATE INDEX IF NOT EXISTS fast_flow_runs_state ON fast_flow_runs (flow, state, created_at);
+CREATE INDEX IF NOT EXISTS fast_flow_runs_ended ON fast_flow_runs (flow, ended_at)
+  WHERE ended_at IS NOT NULL AND erased_at IS NULL;
 `;
 
 // A database made by an earlier build of the engine gains the columns added since.
@@ -480,6 +482,18 @@ export function createSqliteFlowStore(
     return true;
   }
 
+  function purgeEndedRuns(flow: string, endedBefore: number, now: number, limit: number): number {
+    const ids = db
+      .query(
+        `SELECT id FROM fast_flow_runs
+          WHERE flow = ?1 AND ended_at IS NOT NULL AND erased_at IS NULL AND ended_at <= ?2
+          ORDER BY ended_at LIMIT ?3`,
+      )
+      .all(flow, endedBefore, limit) as { id: string }[];
+    if (ids.length === 0) return 0;
+    return transaction(() => ids.filter((row) => eraseRun(row.id, now)).length);
+  }
+
   function saveLatestVersion(version: VersionRecord): boolean {
     // A rollback redeploys a version whose code retirement may have deleted.
     const result = db
@@ -837,6 +851,7 @@ export function createSqliteFlowStore(
     liveRunGroups,
     listLiveRuns,
     eraseRun,
+    purgeEndedRuns,
     saveLatestVersion,
     getVersion,
     listVersions,

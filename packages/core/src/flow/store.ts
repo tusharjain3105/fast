@@ -182,6 +182,11 @@ export interface FlowStore {
    * as a stub. Call inside a transaction. False when the run does not exist.
    */
   eraseRun(id: string, now: number): boolean;
+  /**
+   * Retention (FR7): erases, as `eraseRun` does, up to `limit` runs of `flow` that ended
+   * at or before `endedBefore` and are not erased yet. Returns how many.
+   */
+  purgeEndedRuns(flow: string, endedBefore: number, now: number, limit: number): number;
 
   /**
    * Saves a flow's latest version: adds it, or, when the row exists with its code
