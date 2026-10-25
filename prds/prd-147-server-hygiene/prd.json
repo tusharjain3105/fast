@@ -1,0 +1,4 @@
+[
+  {"category": "functional", "description": "server.timeout with ctx.signal and 503, per-route export, streaming exempt (FR1)", "steps": ["Step 1: CLI tests; see them fail", "Step 2: Implement", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "server.accessLog text and json, and server.allowedHosts with dev defaults; config types, CONFIG_KEYS and docs (FR2, FR3)", "steps": ["Step 1: CLI tests; see them fail", "Step 2: Implement", "Step 3: Run every suite"], "passes": false}
+]

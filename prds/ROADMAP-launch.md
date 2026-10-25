@@ -337,6 +337,10 @@ which is done.
 |---|---|---|
 | PRD-77 | Headers and strict CSP, nonce or hash per render mode, with no configuration | Large |
 | PRD-78 | The request boundary: CSRF for non-JSON posts, hardened cookie defaults, no leaked error messages, body-size cap | Medium |
+| PRD-145 | Runtime validation: `route()` and `rpc(schema, fn)` with any Standard Schema library, `validation: "required"` by default, 422/400 problem+json, response schemas that never leak an undeclared field, JSON body guard. After PRD-78 | Large |
+| PRD-146 | `rateLimit()` middleware and the real client IP behind a proxy (`server.trustProxy`). After PRD-78 | Medium |
+| PRD-147 | Request timeout, access log, host allowlist. After PRD-146 | Small |
+| PRD-148 | `sanitizeHtml()` and a raw-HTML prop that accepts only its output. Any time | Small |
 
 The security roadmap's four open questions are answered before PRD-77 starts. This roadmap answers
 one of them: the apps in `apps/` migrate **during** the work, because they are the only evidence the
