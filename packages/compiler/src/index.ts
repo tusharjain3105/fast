@@ -29,40 +29,58 @@ export { compileSSRTemplates } from "./ssr-templates";
 // AST helpers — reactive .value detection
 // ---------------------------------------------------------------------------
 
-// Member names that read a signal: .value, and a preference's .applied (PRD-144). Wrapping
-// some other object's .applied costs a compute and changes nothing.
-const REACTIVE_MEMBERS: ReadonlySet<string> = new Set(["value", "applied"]);
+const NO_PREFERENCES: ReadonlySet<string> = new Set();
+
+/**
+ * A preference's `.applied` (PRD-144): on an identifier bound to `preference(...)`, or on
+ * the call itself. Any other object's `.applied` is plain data.
+ */
+function isPreferenceApplied(m: MemberExpression, preferenceIds: ReadonlySet<string>): boolean {
+  if (m.computed || m.property.type !== "Identifier") return false;
+  if ((m.property as IdentifierName).name !== "applied") return false;
+  const object = m.object as Expression;
+  if (object.type === "Identifier") return preferenceIds.has((object as IdentifierReference).name);
+  return (
+    object.type === "CallExpression" &&
+    factoryName((object as CallExpression).callee as Expression) === "preference"
+  );
+}
 
 // Returns true if node contains a .value member access (existing signal read).
 // Handles all expression forms that could contain a signal read.
-function containsValueAccess(node: Expression): boolean {
+function containsValueAccess(
+  node: Expression,
+  preferenceIds: ReadonlySet<string> = NO_PREFERENCES,
+): boolean {
   switch (node.type) {
     case "MemberExpression": {
       const m = node as MemberExpression;
       if (
         !m.computed &&
         m.property.type === "Identifier" &&
-        REACTIVE_MEMBERS.has((m.property as IdentifierName).name)
+        (m.property as IdentifierName).name === "value"
       ) {
         return true;
       }
-      return containsValueAccess(m.object as Expression);
+      if (isPreferenceApplied(m, preferenceIds)) return true;
+      return containsValueAccess(m.object as Expression, preferenceIds);
     }
 
     case "BinaryExpression":
     case "LogicalExpression": {
       const b = node as BinaryExpression | LogicalExpression;
       return (
-        containsValueAccess(b.left as Expression) || containsValueAccess(b.right as Expression)
+        containsValueAccess(b.left as Expression, preferenceIds) ||
+        containsValueAccess(b.right as Expression, preferenceIds)
       );
     }
 
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
       return (
-        containsValueAccess(c.test as Expression) ||
-        containsValueAccess(c.consequent as Expression) ||
-        containsValueAccess(c.alternate as Expression)
+        containsValueAccess(c.test as Expression, preferenceIds) ||
+        containsValueAccess(c.consequent as Expression, preferenceIds) ||
+        containsValueAccess(c.alternate as Expression, preferenceIds)
       );
     }
 
@@ -70,41 +88,48 @@ function containsValueAccess(node: Expression): boolean {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const call = node as any;
       return (
-        containsValueAccess(call.callee) ||
+        containsValueAccess(call.callee, preferenceIds) ||
         // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
-        (call.arguments as any[]).some((a) => a.type !== "SpreadElement" && containsValueAccess(a))
+        (call.arguments as any[]).some(
+          (a) => a.type !== "SpreadElement" && containsValueAccess(a, preferenceIds),
+        )
       );
     }
 
     case "UnaryExpression":
     case "AwaitExpression":
-      return containsValueAccess((node as UnaryExpression).argument as Expression);
+      return containsValueAccess((node as UnaryExpression).argument as Expression, preferenceIds);
 
     case "ChainExpression":
     case "ParenthesizedExpression":
-      return containsValueAccess(wrappedExpression(node));
+      return containsValueAccess(wrappedExpression(node), preferenceIds);
 
     case "TemplateLiteral":
-      return ((node as TemplateLiteral).expressions as Expression[]).some(containsValueAccess);
+      return ((node as TemplateLiteral).expressions as Expression[]).some((e) =>
+        containsValueAccess(e, preferenceIds),
+      );
 
     case "SequenceExpression":
-      return ((node as SequenceExpression).expressions as Expression[]).some(containsValueAccess);
+      return ((node as SequenceExpression).expressions as Expression[]).some((e) =>
+        containsValueAccess(e, preferenceIds),
+      );
 
     case "ArrayExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).elements.some(
         // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
-        (e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e),
+        (e: any) =>
+          e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e, preferenceIds),
       );
     }
 
     case "ObjectExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
-        if (p.type === "SpreadElement") return containsValueAccess(p.argument);
+        if (p.type === "SpreadElement") return containsValueAccess(p.argument, preferenceIds);
         if (p.type === "Property") {
-          if (p.computed && containsValueAccess(p.key)) return true;
-          return containsValueAccess(p.value);
+          if (p.computed && containsValueAccess(p.key, preferenceIds)) return true;
+          return containsValueAccess(p.value, preferenceIds);
         }
         return false;
       });
@@ -287,6 +312,8 @@ interface ReactiveIdentifiers {
   storeRootIds: Set<string>;
   /** Value imports: what they hold is only known at runtime, so bind: defers to _bindSource */
   importedIds: Set<string>;
+  /** Identifiers from preference(): `.applied` is a reactive read on them (PRD-144) */
+  preferenceIds: Set<string>;
   /** Union of both sets for quick lookup */
   allIds: Set<string>;
 }
@@ -332,6 +359,7 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const searchParamIds = new Set<string>();
   const storeRootIds = new Set<string>();
   const importedIds = new Set<string>();
+  const preferenceIds = new Set<string>();
 
   const visitor = new Visitor({
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
@@ -359,6 +387,7 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
         }
         if (calleeName === "form") formIds.add(varName);
         if (calleeName === "store") storeRootIds.add(varName);
+        if (calleeName === "preference") preferenceIds.add(varName);
       }
     },
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
@@ -395,6 +424,7 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
     searchParamIds,
     storeRootIds,
     importedIds,
+    preferenceIds,
     allIds,
   };
 }
@@ -554,7 +584,11 @@ function rewriteBindDirectives(
 // Returns true if the expression contains a bare reactive identifier (one that
 // does NOT already have .value appended). Skips over foo.value MemberExpressions
 // to avoid matching the object of an already-correct access.
-function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean {
+function containsReactiveIdentifier(
+  node: Expression,
+  ids: Set<string>,
+  preferenceIds: ReadonlySet<string> = NO_PREFERENCES,
+): boolean {
   if (!ids.size) return false;
 
   switch (node.type) {
@@ -571,39 +605,42 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       ) {
         return false;
       }
-      return containsReactiveIdentifier(m.object as Expression, ids);
+      if (isPreferenceApplied(m, preferenceIds)) return false;
+      return containsReactiveIdentifier(m.object as Expression, ids, preferenceIds);
     }
 
     case "BinaryExpression":
     case "LogicalExpression": {
       const b = node as BinaryExpression | LogicalExpression;
       return (
-        containsReactiveIdentifier(b.left as Expression, ids) ||
-        containsReactiveIdentifier(b.right as Expression, ids)
+        containsReactiveIdentifier(b.left as Expression, ids, preferenceIds) ||
+        containsReactiveIdentifier(b.right as Expression, ids, preferenceIds)
       );
     }
 
     case "UnaryExpression": {
       const u = node as UnaryExpression;
-      return readsOperand(u) && containsReactiveIdentifier(u.argument as Expression, ids);
+      return (
+        readsOperand(u) && containsReactiveIdentifier(u.argument as Expression, ids, preferenceIds)
+      );
     }
 
     case "ChainExpression":
     case "ParenthesizedExpression":
-      return containsReactiveIdentifier(wrappedExpression(node), ids);
+      return containsReactiveIdentifier(wrappedExpression(node), ids, preferenceIds);
 
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
       return (
-        containsReactiveIdentifier(c.test as Expression, ids) ||
-        containsReactiveIdentifier(c.consequent as Expression, ids) ||
-        containsReactiveIdentifier(c.alternate as Expression, ids)
+        containsReactiveIdentifier(c.test as Expression, ids, preferenceIds) ||
+        containsReactiveIdentifier(c.consequent as Expression, ids, preferenceIds) ||
+        containsReactiveIdentifier(c.alternate as Expression, ids, preferenceIds)
       );
     }
 
     case "TemplateLiteral":
       return ((node as TemplateLiteral).expressions as Expression[]).some((e) =>
-        containsReactiveIdentifier(e, ids),
+        containsReactiveIdentifier(e, ids, preferenceIds),
       );
 
     case "CallExpression": {
@@ -612,10 +649,10 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       // reactive (callee MemberExpression has name as its object) and into
       // all arguments — covers {fn(name)} where name is a reactive arg.
       return (
-        containsReactiveIdentifier(call.callee, ids) ||
+        containsReactiveIdentifier(call.callee, ids, preferenceIds) ||
         // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
         (call.arguments as any[]).some(
-          (a) => a.type !== "SpreadElement" && containsReactiveIdentifier(a, ids),
+          (a) => a.type !== "SpreadElement" && containsReactiveIdentifier(a, ids, preferenceIds),
         )
       );
     }
@@ -625,17 +662,23 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       return (node as any).elements.some(
         // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
         (e: any) =>
-          e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids),
+          e &&
+          containsReactiveIdentifier(
+            e.type === "SpreadElement" ? e.argument : e,
+            ids,
+            preferenceIds,
+          ),
       );
     }
 
     case "ObjectExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
-        if (p.type === "SpreadElement") return containsReactiveIdentifier(p.argument, ids);
+        if (p.type === "SpreadElement")
+          return containsReactiveIdentifier(p.argument, ids, preferenceIds);
         if (p.type === "Property") {
-          if (p.computed && containsReactiveIdentifier(p.key, ids)) return true;
-          return containsReactiveIdentifier(p.value, ids);
+          if (p.computed && containsReactiveIdentifier(p.key, ids, preferenceIds)) return true;
+          return containsReactiveIdentifier(p.value, ids, preferenceIds);
         }
         return false;
       });
@@ -755,6 +798,7 @@ function rewriteReactiveIdentifiers(
   ids: Set<string>,
   s: MagicString,
   searchParamIds: ReadonlySet<string>,
+  preferenceIds: ReadonlySet<string> = NO_PREFERENCES,
 ): void {
   if (!ids.size) return;
 
@@ -778,7 +822,8 @@ function rewriteReactiveIdentifiers(
       if (!m.computed && m.property?.type === "Identifier" && m.property.name === "value") {
         return;
       }
-      rewriteReactiveIdentifiers(m.object, ids, s, searchParamIds);
+      if (isPreferenceApplied(m, preferenceIds)) return;
+      rewriteReactiveIdentifiers(m.object, ids, s, searchParamIds, preferenceIds);
       break;
     }
 
@@ -786,36 +831,36 @@ function rewriteReactiveIdentifiers(
     case "LogicalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const b = node as any;
-      rewriteReactiveIdentifiers(b.left, ids, s, searchParamIds);
-      rewriteReactiveIdentifiers(b.right, ids, s, searchParamIds);
+      rewriteReactiveIdentifiers(b.left, ids, s, searchParamIds, preferenceIds);
+      rewriteReactiveIdentifiers(b.right, ids, s, searchParamIds, preferenceIds);
       break;
     }
 
     case "UnaryExpression": {
       const u = node as UnaryExpression;
       if (readsOperand(u)) {
-        rewriteReactiveIdentifiers(u.argument as Expression, ids, s, searchParamIds);
+        rewriteReactiveIdentifiers(u.argument as Expression, ids, s, searchParamIds, preferenceIds);
       }
       break;
     }
 
     case "ChainExpression":
     case "ParenthesizedExpression":
-      rewriteReactiveIdentifiers(wrappedExpression(node), ids, s, searchParamIds);
+      rewriteReactiveIdentifiers(wrappedExpression(node), ids, s, searchParamIds, preferenceIds);
       break;
 
     case "ConditionalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const c = node as any;
-      rewriteReactiveIdentifiers(c.test, ids, s, searchParamIds);
-      rewriteReactiveIdentifiers(c.consequent, ids, s, searchParamIds);
-      rewriteReactiveIdentifiers(c.alternate, ids, s, searchParamIds);
+      rewriteReactiveIdentifiers(c.test, ids, s, searchParamIds, preferenceIds);
+      rewriteReactiveIdentifiers(c.consequent, ids, s, searchParamIds, preferenceIds);
+      rewriteReactiveIdentifiers(c.alternate, ids, s, searchParamIds, preferenceIds);
       break;
     }
 
     case "TemplateLiteral": {
       for (const expr of (node as TemplateLiteral).expressions as Expression[]) {
-        rewriteReactiveIdentifiers(expr, ids, s, searchParamIds);
+        rewriteReactiveIdentifiers(expr, ids, s, searchParamIds, preferenceIds);
       }
       break;
     }
@@ -830,8 +875,8 @@ function rewriteReactiveIdentifiers(
       // before the method name by appending to the object identifier.
       // q.href(value) calls the searchParam()'s own link builder (PRD-135); a bare
       // q.href is a field of its value, so only the callee of a call is exempt.
-      if (!isSearchParamHrefCallee(call.callee, searchParamIds)) {
-        rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds);
+      if (!isSearchParamHrefCallee(call.callee, searchParamIds, preferenceIds)) {
+        rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds, preferenceIds);
       }
       // searchParam.href([page, 2]): each pair starts with the param itself, not its value.
       const pairs = factoryName(call.callee) === "searchParam.href";
@@ -840,11 +885,11 @@ function rewriteReactiveIdentifiers(
         if (arg.type === "SpreadElement") continue;
         if (pairs && arg.type === "ArrayExpression" && arg.elements[0]?.type === "Identifier") {
           for (const el of arg.elements.slice(1)) {
-            if (el) rewriteReactiveIdentifiers(el, ids, s, searchParamIds);
+            if (el) rewriteReactiveIdentifiers(el, ids, s, searchParamIds, preferenceIds);
           }
           continue;
         }
-        rewriteReactiveIdentifiers(arg, ids, s, searchParamIds);
+        rewriteReactiveIdentifiers(arg, ids, s, searchParamIds, preferenceIds);
       }
       break;
     }
@@ -853,14 +898,15 @@ function rewriteReactiveIdentifiers(
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const prop of (node as any).properties) {
         if (prop.type === "SpreadElement") {
-          rewriteReactiveIdentifiers(prop.argument, ids, s, searchParamIds);
+          rewriteReactiveIdentifiers(prop.argument, ids, s, searchParamIds, preferenceIds);
         } else if (prop.type === "Property") {
           if (prop.shorthand && prop.value.type === "Identifier" && ids.has(prop.value.name)) {
             // Expand shorthand: { color } -> { color: color.value }
             s.prependLeft(prop.value.start, `${prop.value.name}: `);
           }
-          if (prop.computed) rewriteReactiveIdentifiers(prop.key, ids, s, searchParamIds);
-          rewriteReactiveIdentifiers(prop.value, ids, s, searchParamIds);
+          if (prop.computed)
+            rewriteReactiveIdentifiers(prop.key, ids, s, searchParamIds, preferenceIds);
+          rewriteReactiveIdentifiers(prop.value, ids, s, searchParamIds, preferenceIds);
         }
       }
       break;
@@ -875,6 +921,7 @@ function rewriteReactiveIdentifiers(
           ids,
           s,
           searchParamIds,
+          preferenceIds,
         );
       }
       break;
@@ -1488,9 +1535,16 @@ export function transform(
       if (isComputeCall(expr as Expression)) return;
       if (isStaticLiteral(expr as Expression)) return;
 
-      const hasDotValue = containsValueAccess(expr as Expression);
+      const hasDotValue = containsValueAccess(
+        expr as Expression,
+        reactiveIdentifiers.preferenceIds,
+      );
       const hasCondLogic = containsConditionalOrLogical(expr as Expression);
-      const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
+      const hasBareReactive = containsReactiveIdentifier(
+        expr as Expression,
+        reactiveIds,
+        reactiveIdentifiers.preferenceIds,
+      );
       const hasLocalStoreAccess = containsStoreAccess(expr as Expression, storeIds);
       const hasImportedAccess = containsStoreAccess(expr as Expression, importedRoots);
       const importedTests: IdentifierReference[] = [];
@@ -1515,6 +1569,7 @@ export function transform(
           reactiveIds,
           s,
           reactiveIdentifiers.searchParamIds,
+          reactiveIdentifiers.preferenceIds,
         );
       }
       unwrapImportedTests(importedTests);
