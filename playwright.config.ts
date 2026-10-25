@@ -1,5 +1,11 @@
 import { defineConfig } from "@playwright/test";
+
+import { e2ePort, e2eReuse } from "./tests/e2e/e2e-port";
+import { requireFreePort } from "./tests/e2e/e2e-port-guard";
 import { linkFixturePackages } from "./tests/e2e/link-fixture-packages";
+
+const PORT = e2ePort(3100);
+requireFreePort(PORT, "playwright.config.ts");
 
 // At config load, not in globalSetup: Playwright starts webServer before
 // globalSetup, and a dev server that boots before the links exist caches the
@@ -15,13 +21,13 @@ export default defineConfig({
   // causing cold-start timeouts; one worker keeps hydration timing stable.
   workers: 1,
   use: {
-    baseURL: "http://localhost:3100",
+    baseURL: `http://localhost:${PORT}`,
     headless: true,
   },
   webServer: {
-    command: "bun run packages/cli/src/index.ts dev tests/e2e/fixture-app --port 3100",
-    port: 3100,
+    command: `bun run packages/cli/src/index.ts dev tests/e2e/fixture-app --port ${PORT}`,
+    port: PORT,
     timeout: 20_000,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: e2eReuse(),
   },
 });

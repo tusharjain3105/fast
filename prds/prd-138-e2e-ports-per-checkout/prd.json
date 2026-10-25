@@ -6,7 +6,7 @@
       "Step 1: Write unit tests for e2ePort (stable, in range, differs by path, offset override) and e2eReuse (off by default, on with FAST_E2E_REUSE); see them fail",
       "Step 2: Add tests/e2e/e2e-port.ts"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -15,7 +15,7 @@
       "Step 1: Write a check that a busy port fails naming the port and checkout, and that no spec runs against it; see it fail",
       "Step 2: Switch the dev, start, production and blog configs to the helper, and the sweep config if it binds a port"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -24,6 +24,6 @@
       "Step 1: Run the switch-on spec from two worktrees at once and record the result",
       "Step 2: Update the CLAUDE.md Testing section and any doc naming the old ports"
     ],
-    "passes": false
+    "passes": true
   }
 ]
