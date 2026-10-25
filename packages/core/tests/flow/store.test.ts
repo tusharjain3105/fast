@@ -112,6 +112,58 @@ describe("createSqliteFlowStore(): runs", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Task 2: transactions are synchronous; the step reads the last event by name
+// ---------------------------------------------------------------------------
+
+describe("createSqliteFlowStore(): synchronous transactions", () => {
+  let store: FlowStore;
+  beforeEach(() => {
+    store = createSqliteFlowStore(new Database(":memory:"));
+  });
+
+  it("transaction(): a function returning a Promise throws and rolls back", () => {
+    const asyncWork = async (): Promise<void> => {
+      store.insertRun(sampleRun());
+    };
+    // @ts-expect-error: bun:sqlite transactions cannot await, so the type refuses a Promise
+    expect(() => store.transaction(asyncWork)).toThrow(/synchronous/);
+    expect(store.getRun("run_aaaaaaaaaaaaaaaaaaaaaa")).toBeNull();
+  });
+
+  it("transaction(): a nested function returning a Promise also throws", () => {
+    expect(() =>
+      store.transaction(() => {
+        store.insertRun(sampleRun());
+        // @ts-expect-error: a Promise-returning function is a compile error
+        store.transaction(() => Promise.resolve(1));
+      }),
+    ).toThrow(/synchronous/);
+    expect(store.getRun("run_aaaaaaaaaaaaaaaaaaaaaa")).toBeNull();
+  });
+
+  it("transaction(): returns the function's value", () => {
+    const value: number = store.transaction(() => 42);
+    expect(value).toBe(42);
+  });
+
+  it("lastEventAt(): the time of the run's latest event with that name", () => {
+    store.insertRun(sampleRun());
+    const base = {
+      runId: "run_aaaaaaaaaaaaaaaaaaaaaa",
+      input: null,
+      result: null,
+      actor: null,
+      sender: "server" as const,
+    };
+    expect(store.lastEventAt("run_aaaaaaaaaaaaaaaaaaaaaa", "resend")).toBeNull();
+    store.insertEvent({ ...base, eventId: "e1", name: "resend", at: 1000 });
+    store.insertEvent({ ...base, eventId: "e2", name: "resend", at: 3000 });
+    store.insertEvent({ ...base, eventId: "e3", name: "verify", at: 5000 });
+    expect(store.lastEventAt("run_aaaaaaaaaaaaaaaaaaaaaa", "resend")).toBe(3000);
+  });
+});
+
 describe("createSqliteFlowStore(): events, timers and effects", () => {
   let store: FlowStore;
   beforeEach(() => {

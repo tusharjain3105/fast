@@ -2,7 +2,23 @@
 // inside one `bun:sqlite` transaction, which cannot await. SQLite is the only
 // implementation in v1; the interface keeps Postgres open.
 
+import type { Database } from "bun:sqlite";
+
 import type { FlowData } from "./types";
+
+/** A transaction function's return type: a Promise is refused, because the commit cannot await. */
+export type Synchronous<T> = T extends PromiseLike<unknown> ? never : T;
+
+/** Throws when a function that must be synchronous returned a Promise; call inside the transaction. */
+export function assertSynchronous(value: unknown, what: string): void {
+  if (typeof (value as { then?: unknown } | null)?.then !== "function") return;
+  // The Promise runs on after the rollback; swallow its outcome so it is not reported twice.
+  (value as PromiseLike<unknown>).then(undefined, () => undefined);
+  throw new Error(
+    `${what} must be synchronous: bun:sqlite transactions cannot await, so a returned Promise ` +
+      "would run after the commit. Do async work before the step, in the handler or enter.",
+  );
+}
 
 export interface RunRecord {
   readonly id: string;
@@ -63,8 +79,13 @@ export interface EffectRecord {
 
 export interface FlowStore {
   readonly kind: "sqlite";
-  /** Runs `fn` in one write transaction; nested calls join it. A throw rolls it all back. */
-  transaction<T>(fn: () => T): T;
+  /**
+   * Runs `fn` in one write transaction; nested calls join it. A throw rolls it all back,
+   * and so does a returned Promise, which throws.
+   */
+  transaction<T>(fn: () => Synchronous<T>): T;
+  /** The database the transaction writes to; `db.write()` callbacks receive it. */
+  readonly database: Database;
 
   getRun(id: string): RunRecord | null;
   findLiveRun(flow: string, key: string): RunRecord | null;
@@ -77,6 +98,8 @@ export interface FlowStore {
   getEvent(runId: string, eventId: string): EventRecord | null;
   insertEvent(event: EventRecord): void;
   listEvents(runId: string): EventRecord[];
+  /** When the run last recorded an event with this name, for `cooldown`. */
+  lastEventAt(runId: string, name: string): number | null;
 
   insertTimer(timer: TimerRecord): void;
   listTimers(runId: string): TimerRecord[];

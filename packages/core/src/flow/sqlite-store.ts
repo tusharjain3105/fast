@@ -1,11 +1,13 @@
 import type { Database } from "bun:sqlite";
 
+import { assertSynchronous } from "./store";
 import type {
   EffectRecord,
   EventRecord,
   EventSenderKind,
   FlowStore,
   RunRecord,
+  Synchronous,
   TimerRecord,
   TimerTarget,
 } from "./store";
@@ -197,13 +199,18 @@ export function createSqliteFlowStore(
   db.exec(SCHEMA);
   let depth = 0;
 
-  function transaction<T>(fn: () => T): T {
+  function transaction<T>(fn: () => Synchronous<T>): T {
+    function checked(): T {
+      const value = fn();
+      assertSynchronous(value, "A flow store transaction");
+      return value;
+    }
     // Nested calls join the outer transaction; bun:sqlite would open a savepoint,
     // which is not needed because a step either commits whole or not at all.
-    if (depth > 0) return fn();
+    if (depth > 0) return checked();
     depth += 1;
     try {
-      return db.transaction(fn).immediate();
+      return db.transaction(checked).immediate();
     } finally {
       depth -= 1;
     }
@@ -307,6 +314,13 @@ export function createSqliteFlowStore(
     return rows.map(toEvent);
   }
 
+  function lastEventAt(runId: string, name: string): number | null {
+    const row = db
+      .query("SELECT MAX(at) AS at FROM fast_flow_events WHERE run_id = ? AND name = ?")
+      .get(runId, name) as { at: number | null };
+    return row.at;
+  }
+
   function insertTimer(timer: TimerRecord): void {
     db.query(
       `INSERT INTO fast_flow_timers (id, run_id, state_entry, due_at, target, lease_until, fired_at)
@@ -362,6 +376,7 @@ export function createSqliteFlowStore(
   return {
     kind: "sqlite",
     transaction,
+    database: db,
     getRun,
     findLiveRun,
     insertRun,
@@ -370,6 +385,7 @@ export function createSqliteFlowStore(
     getEvent,
     insertEvent,
     listEvents,
+    lastEventAt,
     insertTimer,
     listTimers,
     deleteTimers,

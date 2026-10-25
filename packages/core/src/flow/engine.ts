@@ -1,14 +1,25 @@
-// Runs: creation by start() or a first event, lookup by key or id, and idle expiry.
-// The step pipeline (PRD-149 task 2) builds on draftForEvent() and the store.
+// Runs: creation by start() or a first event, lookup by key or id, idle expiry, and
+// the step that applies an event (FR3): checks, handler and enter outside the
+// transaction, then one rev-checked commit.
 
 import { validateStandard } from "../socket/standard-schema";
 import { flowError } from "./errors";
-import { newRunId } from "./ids";
+import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
 import { lookupFlow } from "./registry";
 import { resolveFlowStore } from "./resolve-store";
-import type { FlowStore, RunRecord } from "./store";
-import type { AnyFlow, CompiledFlow, FlowData, RunRef, StartOptions } from "./types";
+import { commitStep, createStepCollector, runEnter, runHandler } from "./step";
+import type { StepCaller, StepCommit, StepPlan } from "./step";
+import type { EventRecord, EventSenderKind, FlowStore, RunRecord } from "./store";
+import type {
+  AnyFlow,
+  CompiledEvent,
+  CompiledFlow,
+  FlowData,
+  RunRef,
+  StartOptions,
+  StepDecision,
+} from "./types";
 import { currentVersion } from "./version";
 
 export const EXPIRED_STATE = "expired";
@@ -19,6 +30,41 @@ export interface FlowEngineOptions {
   /** The store, or a loader called once on first use. */
   readonly store: FlowStore | (() => Promise<FlowStore>);
   readonly now?: () => number;
+  /** Called after each committed step with its queued effects; the runner executes them. */
+  readonly onCommit?: (commit: StepCommit) => void;
+}
+
+/** Why an event did not apply. A send never throws for these. */
+export type SendReason =
+  | "missing"
+  | "ended"
+  | "not-allowed"
+  | "server-only"
+  | "cooldown"
+  | "invalid"
+  | "ignored"
+  | "conflict";
+
+export interface SendResult {
+  readonly applied: boolean;
+  readonly state: string;
+  readonly reason?: SendReason;
+  /** Null when no run exists and this event could not create one. */
+  readonly runId: string | null;
+  /** From `fail()`: the step applied, its patch saved, and the state kept. */
+  readonly errors?: Readonly<Record<string, string>>;
+  /** The input failed the event's schema; nothing was saved. */
+  readonly issues?: readonly string[];
+}
+
+export interface SendOptions {
+  /** One per user action; a repeat returns the first result. Generated when absent. */
+  readonly eventId?: string;
+  readonly actor?: string;
+  /** Who sent it. `page` is refused for events not marked `from: "page"`. Default `server`. */
+  readonly sender?: EventSenderKind;
+  readonly request?: Request;
+  readonly session?: unknown;
 }
 
 /**
@@ -38,6 +84,14 @@ export interface FlowEngine {
   /** A read: never creates a run. */
   find(flow: AnyFlow, ref: RunRef): Promise<RunRecord | null>;
   draftForEvent(flow: AnyFlow, ref: RunRef, event: string): Promise<EventRunDraft>;
+  /** Applies one event (FR3). The server API and the page endpoint wrap this. */
+  send(
+    flow: AnyFlow,
+    ref: RunRef,
+    event: string,
+    input?: unknown,
+    options?: SendOptions,
+  ): Promise<SendResult>;
   /** Moves live runs past their idle time to `expired`; returns how many moved. */
   expireIdle(options?: { readonly limit?: number }): Promise<number>;
 }
@@ -108,6 +162,33 @@ function expireRun(store: FlowStore, run: RunRecord, now: number): RunRecord | n
   return next;
 }
 
+type Attempt =
+  | { readonly kind: "done"; readonly result: SendResult }
+  | { readonly kind: "conflict"; readonly run: RunRecord };
+
+function done(result: SendResult): Attempt {
+  return { kind: "done", result };
+}
+
+function startEvent(
+  run: RunRecord,
+  caller: StepCaller,
+  sender: EventSenderKind,
+  now: number,
+): EventRecord {
+  return {
+    runId: run.id,
+    eventId: START_EVENT,
+    name: START_EVENT,
+    // The start input is the run's data, already stored on the run.
+    input: null,
+    result: { applied: true, state: run.state, runId: run.id },
+    actor: caller.actor ?? null,
+    sender,
+    at: now,
+  };
+}
+
 function acceptsAtStart(flow: CompiledFlow, event: string): boolean {
   const accepted = flow.states[flow.initial]?.on[event] ?? flow.on[event];
   return accepted !== undefined && !Object.is(accepted.kind, "ignore");
@@ -137,27 +218,50 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     const data = await validateData(compiled, input ?? {});
     const store = await getStore();
     const now = clock();
-    return store.transaction(() => {
+    const existing = store.findLiveRun(compiled.name, key);
+    if (existing !== null && !isIdle(existing, now)) return existing;
+
+    const run = newRun(flow, key, data, now, 1);
+    const caller: StepCaller = {
+      actor: startOptions.actor,
+      request: undefined,
+      session: undefined,
+    };
+    const collector = createStepCollector(compiled.name);
+    await runEnter({
+      flow: compiled,
+      run,
+      state: run.state,
+      data: run.data,
+      step: run.rev,
+      now,
+      caller,
+      collector,
+    });
+    collector.close();
+
+    const plan: StepPlan = {
+      create: { run, event: startEvent(run, caller, "server", now) },
+      update: null,
+      enter: run.state,
+      effects: collector.effects,
+      writes: collector.writes,
+    };
+    const outcome = store.transaction((): { run: RunRecord; created: boolean } => {
       const live = store.findLiveRun(compiled.name, key);
       if (live !== null) {
-        if (!isIdle(live, now)) return live;
-        expireRun(store, live, now);
+        if (!isIdle(live, now)) return { run: live, created: false };
+        if (expireRun(store, live, now) === null) {
+          throw new Error(`flow "${compiled.name}": could not expire run ${live.id}`);
+        }
       }
-      const run = newRun(flow, key, data, now, 1);
-      store.insertRun(run);
-      store.insertEvent({
-        runId: run.id,
-        eventId: START_EVENT,
-        name: START_EVENT,
-        // The start input is the run's data, already stored on the run.
-        input: null,
-        result: { applied: true, state: run.state, runId: run.id },
-        actor: startOptions.actor ?? null,
-        sender: "server",
-        at: now,
-      });
-      return run;
+      if (commitStep(store, compiled, plan, now) === null) {
+        throw new Error(`flow "${compiled.name}": could not insert run ${run.id}`);
+      }
+      return { run, created: true };
     });
+    if (outcome.created) options.onCommit?.({ run, effects: collector.effects });
+    return outcome.run;
   }
 
   async function find(flow: AnyFlow, ref: RunRef): Promise<RunRecord | null> {
@@ -204,7 +308,157 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     return moved;
   }
 
-  return { now: clock, store: getStore, start, find, draftForEvent, expireIdle };
+  // One pass of the step. A rev conflict returns `conflict` before anything is saved.
+  async function attempt(
+    flow: AnyFlow,
+    ref: RunRef,
+    event: string,
+    input: unknown,
+    sendOptions: SendOptions,
+  ): Promise<Attempt> {
+    const compiled = flow._compiled;
+    const store = await getStore();
+    const draft = await draftForEvent(flow, ref, event);
+    if (draft.kind === "missing") {
+      return done({ applied: false, state: compiled.initial, reason: "missing", runId: null });
+    }
+    const run = draft.run;
+    const isNew = draft.kind === "new";
+    const refuse = (reason: SendReason): Attempt =>
+      done({ applied: false, state: run.state, reason, runId: isNew ? null : run.id });
+
+    if (!isNew && sendOptions.eventId !== undefined) {
+      const recorded = store.getEvent(run.id, sendOptions.eventId);
+      if (recorded !== null) return done(recorded.result as SendResult);
+    }
+    if (run.endedAt !== null) return refuse("ended");
+    const spec: CompiledEvent | undefined =
+      compiled.states[run.state]?.on[event] ?? compiled.on[event];
+    if (spec === undefined) return refuse("not-allowed");
+    if (Object.is(spec.kind, "ignore")) return refuse("ignored");
+    const sender = sendOptions.sender ?? "server";
+    if (Object.is(sender, "page") && !Object.is(spec.from, "page")) return refuse("server-only");
+
+    const now = clock();
+    if (spec.cooldownMs !== undefined && !isNew) {
+      const last = store.lastEventAt(run.id, event);
+      if (last !== null && now - last < spec.cooldownMs) return refuse("cooldown");
+    }
+    let checkedInput = input;
+    if (spec.input !== undefined) {
+      const checked = await validateStandard(spec.input, input);
+      if (!checked.ok) {
+        return done({
+          applied: false,
+          state: run.state,
+          reason: "invalid",
+          runId: isNew ? null : run.id,
+          issues: checked.issues,
+        });
+      }
+      checkedInput = checked.value;
+    }
+
+    const caller: StepCaller = {
+      actor: sendOptions.actor,
+      request: sendOptions.request,
+      session: sendOptions.session,
+    };
+    const collector = createStepCollector(compiled.name);
+    const created: RunRecord | null = isNew ? { ...run, rev: 1 } : null;
+    const base = created ?? run;
+    const step = base.rev + 1;
+    const context = { flow: compiled, run: base, now, caller, collector };
+
+    // A run created by this event enters its initial state first, as start() would.
+    if (created !== null) {
+      await runEnter({ ...context, state: created.state, data: created.data, step: created.rev });
+    }
+    const decision: StepDecision =
+      spec.handle === undefined
+        ? { kind: "to", state: spec.target as string, patch: undefined }
+        : await runHandler(
+            { ...context, state: base.state, data: base.data, step, event, input: checkedInput },
+            spec.handle,
+          );
+    if (Object.is(decision.kind, "ignore")) {
+      collector.close();
+      return refuse("ignored");
+    }
+
+    const patch = decision.kind === "ignore" ? undefined : decision.patch;
+    const data =
+      patch === undefined ? base.data : await validateData(compiled, { ...base.data, ...patch });
+    const state = decision.kind === "to" ? decision.state : base.state;
+    if (decision.kind === "to") {
+      await runEnter({ ...context, state, data, step });
+    }
+    collector.close();
+
+    const final = compiled.states[state]?.final ?? false;
+    const next: RunRecord = {
+      ...base,
+      state,
+      data,
+      rev: step,
+      idleAt: final || compiled.idleMs === null ? null : now + compiled.idleMs,
+      updatedAt: now,
+      endedAt: final ? now : null,
+    };
+    const result: SendResult =
+      decision.kind === "fail"
+        ? { applied: true, state, runId: run.id, errors: decision.errors }
+        : { applied: true, state, runId: run.id };
+    const plan: StepPlan = {
+      create:
+        created === null ? null : { run: created, event: startEvent(created, caller, sender, now) },
+      update: {
+        run: next,
+        expectedRev: base.rev,
+        event: {
+          runId: run.id,
+          eventId: sendOptions.eventId ?? `evt_${randomBase62(22)}`,
+          name: event,
+          input: checkedInput ?? null,
+          result,
+          actor: sendOptions.actor ?? null,
+          sender,
+          at: now,
+        },
+      },
+      enter: decision.kind === "to" ? state : created === null ? null : created.state,
+      effects: collector.effects,
+      writes: collector.writes,
+    };
+    const saved = store.transaction(() => commitStep(store, compiled, plan, now));
+    if (saved === null) return { kind: "conflict", run };
+    options.onCommit?.({ run: saved, effects: collector.effects });
+    return done(result);
+  }
+
+  async function send(
+    flow: AnyFlow,
+    ref: RunRef,
+    event: string,
+    input?: unknown,
+    sendOptions: SendOptions = {},
+  ): Promise<SendResult> {
+    const first = await attempt(flow, ref, event, input, sendOptions);
+    if (first.kind === "done") return first.result;
+    // Another step won the race: run the handler once more against the reloaded run.
+    const second = await attempt(flow, ref, event, input, sendOptions);
+    if (second.kind === "done") return second.result;
+    const store = await getStore();
+    const current = store.getRun(second.run.id) ?? store.findLiveRun(flow.name, second.run.key);
+    return {
+      applied: false,
+      state: current?.state ?? second.run.state,
+      reason: "conflict",
+      runId: current?.id ?? null,
+    };
+  }
+
+  return { now: clock, store: getStore, start, find, draftForEvent, expireIdle, send };
 }
 
 let defaultEngine: FlowEngine | null = null;

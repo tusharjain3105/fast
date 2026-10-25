@@ -11,6 +11,9 @@ export {
   type EventRunDraft,
   type FlowEngine,
   type FlowEngineOptions,
+  type SendOptions,
+  type SendReason,
+  type SendResult,
 } from "./engine";
 export { type FlowError, type FlowErrorCode, isFlowError } from "./errors";
 export { isRunId } from "./ids";
@@ -21,6 +24,7 @@ export {
   type ResolveFlowStoreOptions,
 } from "./resolve-store";
 export { createSqliteFlowStore, type SqliteFlowStoreOptions } from "./sqlite-store";
+export type { QueuedEffect, StepCommit } from "./step";
 export type {
   EffectRecord,
   EffectStatus,
@@ -28,6 +32,7 @@ export type {
   EventSenderKind,
   FlowStore,
   RunRecord,
+  Synchronous,
   TimerRecord,
   TimerTarget,
 } from "./store";
