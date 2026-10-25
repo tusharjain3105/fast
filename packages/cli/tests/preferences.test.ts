@@ -318,6 +318,11 @@ describe("validateFastConfig(): the preferences block", () => {
       "preferences.s.pattern cannot have the g or y flag",
     ],
     [
+      "a multiline pattern",
+      { s: { type: "string", pattern: /x/m, default: "x" } },
+      "preferences.s.pattern cannot have the m flag",
+    ],
+    [
       "a string default failing the pattern",
       { s: { type: "string", pattern: /[a-z]+/, default: "X1" } },
       "preferences.s.default must match preferences.s.pattern",

@@ -46,8 +46,9 @@ export const CSS_VAR_UNSAFE = /\/\*|\*\/|[;{}\\]/;
 /** A stored number: the head script is generated with this same pattern. */
 export const NUMBER_TEXT = /^-?\d{1,15}(?:\.\d{1,15})?$/;
 
-// Flags that make RegExp.test stateful or change nothing a full match needs.
-const DROPPED_FLAGS = /[gyd]/g;
+// Flags dropped from a pattern: g and y make RegExp.test stateful, m lets ^ and $ match at a
+// line break so one line would pass for the whole value, and d changes nothing a test needs.
+const DROPPED_FLAGS = /[gymd]/g;
 
 /** `fontScale` to `data-font-scale`. */
 export function defaultAttributeFor(name: string): string {

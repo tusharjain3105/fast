@@ -164,6 +164,11 @@ function checkKind(path: string, entry: Record<string, unknown>): void {
         `${path}.pattern cannot have the g or y flag: they make each test depend on the last.`,
       );
     }
+    if (pattern.flags.includes("m")) {
+      refuse(
+        `${path}.pattern cannot have the m flag: the whole value must match, not one line of it.`,
+      );
+    }
     if (pattern.source.includes("<!--")) refuse(`${path}.pattern cannot contain "<!--".`);
     only(["min", "max", "step"], "number");
     return;

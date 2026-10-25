@@ -115,3 +115,30 @@ describe("a CSS variable's value: nothing that ends the declaration or opens a c
     expect(validPreference(font, "Georgia, serif")).toBe("Georgia, serif");
   });
 });
+
+describe("a pattern's m flag: still a whole-value match", () => {
+  it("both refuse a value that matches on one line only", () => {
+    const specs = readPreferenceSpecs({
+      code: { type: "string", pattern: /ok/m, default: "ok" },
+    });
+    const html = {
+      setAttribute(): void {},
+      style: { setProperty(): void {} },
+      classList: { add(): void {}, remove(): void {} },
+    };
+    const window: { __fastPrefs?: Api } = {};
+    runInNewContext(preferenceScript(specs), {
+      window,
+      document: { cookie: "", documentElement: html },
+      matchMedia: () => ({ matches: false, addEventListener(): void {} }),
+    });
+    const spec = specs[0];
+    if (spec === undefined || window.__fastPrefs === undefined) throw new Error("setup");
+    for (const stored of ["ok\nx", "x\nok", "ok\n"]) {
+      expect([stored, validPreference(spec, stored), window.__fastPrefs.s("code", stored)]).toEqual(
+        [stored, undefined, false],
+      );
+    }
+    expect(validPreference(spec, "ok")).toBe("ok");
+  });
+});
