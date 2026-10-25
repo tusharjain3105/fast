@@ -116,3 +116,7 @@ The order and seller-verification case studies stress the design harder than log
 | C10 | Email links opened on another device (U12) | `link(event, { expires, otherDevice: "continue-here" \| "code" \| "approve" })`, single-use, GET never applies it | 03 U12 in detail |
 
 Two smaller details the case studies also use: an effect receives its idempotency key as an argument (`effect("refund", (key) => ...)`), and a handler can return `ignore()` to drop an event without an error.
+
+## Decided in review
+
+- The option that says which run a request belongs to is `per:` (`per: "visitor"`, `per: "user"`, `per: ({ orderId }) => orderId`). `run` means only the run itself, as in `const run = login.use()`.

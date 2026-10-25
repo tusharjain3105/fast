@@ -60,7 +60,7 @@ send("verify", {code}, id=e9) -> event e9 already in fast_flow_events?  yes -> r
 
 ## Which run a page sees
 
-| `run:` | Run key | Where the id lives |
+| `per:` | Run key | Where the id lives |
 |---|---|---|
 | `"visitor"` | A random id per browser and flow | HttpOnly, SameSite=Lax cookie `fast-flow-<name>` |
 | `"user"` | The signed-in user's id | Nothing in the browser. Requires a session |

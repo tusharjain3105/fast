@@ -29,7 +29,7 @@ export const login = flow("login", {
     newDevice: z.boolean().default(false),
   }),
   from: "page",       // every event here comes from the login page; the default is server-only
-  run: "visitor",     // one run per browser (HttpOnly cookie); "user" binds it to the signed-in user
+  per: "visitor",     // one run per browser (HttpOnly cookie); "user" = one per signed-in user
   idle: "30m",        // untouched this long -> `expired`
   initial: "identify",
 
@@ -115,7 +115,7 @@ export const login = flow("login", {
 // flows/onboarding.flow.ts
 export const onboarding = flow("onboarding", {
   data: z.object({ userId: z.string() }),
-  run: "user",
+  per: "user",
   initial: "welcome",
   on: { finished: "done" },                          // from any state: the user completed onboarding
   states: {
@@ -133,7 +133,7 @@ await onboarding.send({ user: userId }, "finished");  // pending nudge and follo
 The same schedule as a linear shorthand (compiles to the states above):
 
 ```ts
-export const onboarding = flow.steps("onboarding", { data: z.object({ userId: z.string() }), run: "user", until: "finished" }, [
+export const onboarding = flow.steps("onboarding", { data: z.object({ userId: z.string() }), per: "user", until: "finished" }, [
   ({ data, effect }) => effect("welcome", () => mail.welcome(data.userId)),
   "1h",
   ({ data, effect }) => effect("nudge", () => mail.nudge(data.userId)),
@@ -197,6 +197,33 @@ What the types give you:
 | `per: "user"` with nobody signed in | The route's auth rule applies first (redirect to login); `use()` throws if reached anyway | No |
 | A keyed run that does not exist or fails `access()` | The page 404s | No |
 | Client-side navigation to the page | Same as above: the server partial carries the state with the HTML | |
+
+## On a static, ISR or PPR page
+
+A flow is per visitor or per user, and a cached page is the same for everyone, so the flow part must be rendered per request.
+
+| Page mode | What happens |
+|---|---|
+| `ssr` | Works as described |
+| `ppr` (recommended for a mostly static page) | Wrap the flow in `<Dynamic>`. The shell is cached; the flow hole renders the visitor's current state on every request, so refresh still lands on the right step |
+| `static` or `isr` without a hole | Still correct: `use()` reads the run cookie or session, so Fast's existing BYPASS rule renders the page per request (`X-Fast-Cache: BYPASS`) and `fast dev` warns with the `<Dynamic>` fix. The page is just not cached |
+| Prebuilt HTML with no Fast server behind it | Not supported: events, timers and effects need `fast start`. The build fails for a page that uses a flow |
+
+There is deliberately no "render `initial` at build time and switch after load" mode: a visitor on the code step would see the first step flash on every refresh (U1).
+
+```tsx
+export const renderMode = "ppr";
+
+export default function Login() {
+  return (
+    <Layout>                                   {/* cached shell */}
+      <Dynamic fallback={<LoginSkeleton />}>
+        <LoginSteps />                         {/* calls login.use(); rendered per request */}
+      </Dynamic>
+    </Layout>
+  );
+}
+```
 
 ## Slow or flaky network (Proposed)
 
