@@ -6,7 +6,7 @@ Everything below is proposed API, written to be read and argued with. Names are 
 
 1. A flow is a set of **states**. Each state lists the **events** it accepts.
 2. An event handler is ordinary async code. It returns the next state with `to(...)`, or rejects the input with `fail(...)`.
-3. Anything that talks to the outside world (email, SMS, payment) goes in `effect(name, fn)`. It runs after the step is saved, once, and is retried if it fails.
+3. Anything that talks to the outside world (email, SMS, payment) is named once in the flow's `effects` and queued with `effect(name, args)`. The args are plain JSON saved with the step, so a queued email still goes out after a crash. It runs after the step is saved, and is retried if it fails.
 4. `after: { "1h": "nextState" }` moves on by itself. Leaving the state cancels it.
 5. The page reads the run with `login.use()`. It only offers the events the current state allows, and only events marked `from: "page"` (per event, or once for the whole flow). Everything else is server-only.
 
@@ -32,6 +32,14 @@ export const login = flow("login", {
   per: "visitor",     // one run per browser (HttpOnly cookie); "user" = one per signed-in user
   idle: "30m",        // untouched this long -> `expired`
   initial: "identify",
+
+  // Outside calls, named once. Queued with effect(name, args); args are JSON, saved with the step.
+  // `key` is stable across retries, so a provider that accepts one sends exactly once.
+  effects: {
+    sendCode: ({ accountId }: { accountId: string }, { key }) => sendOtp(accountId, { idempotencyKey: key }),
+    lockEmail: ({ accountId }: { accountId: string }) => sendLockNotice(accountId),
+    newDeviceEmail: ({ accountId }: { accountId: string }) => sendNewSignInEmail(accountId),
+  },
 
   // What the page may see. Nothing else crosses to the browser.
   view: ({ data, account }) => ({ method: data.method, maskedContact: account?.masked }),
@@ -71,7 +79,7 @@ export const login = flow("login", {
     otp: {
       // Runs on every entry into `otp`, after the step is saved. Exactly one code per entry,
       // however many times the click that caused it was retried.
-      enter: ({ data, effect }) => effect("send-code", () => sendOtp(data.accountId!)),
+      enter: ({ data, effect }) => effect("sendCode", { accountId: data.accountId! }),
       after: { "10m": "identify" },                         // the code expired: start over, cancelled on leaving
       on: {
         verify: {
@@ -89,7 +97,7 @@ export const login = flow("login", {
     },
 
     locked: {
-      enter: ({ data, effect }) => effect("lock-email", () => sendLockNotice(data.accountId!)),
+      enter: ({ data, effect }) => effect("lockEmail", { accountId: data.accountId! }),
       after: { "15m": "identify" },
     },
 
@@ -99,7 +107,7 @@ export const login = flow("login", {
         await session.signIn(data.accountId!);
         if (data.newDevice) {
           await rememberDevice(data.accountId!, request);
-          effect("new-device-email", () => sendNewSignInEmail(data.accountId!));
+          effect("newDeviceEmail", { accountId: data.accountId! });
         }
         await start(onboarding, { userId: data.accountId! });   // no-op if this user already has one
       },
@@ -116,12 +124,18 @@ export const login = flow("login", {
 export const onboarding = flow("onboarding", {
   data: z.object({ userId: z.string() }),
   per: "user",
+  userKey: "userId",                                 // start({ userId }) keys the run by that user
+  effects: {
+    welcome: ({ userId }: { userId: string }, { key }) => mail.welcome(userId, { idempotencyKey: key }),
+    nudge: ({ userId }: { userId: string }) => mail.nudge(userId),
+    followUp: ({ userId }: { userId: string }) => mail.followUp(userId),
+  },
   initial: "welcome",
   on: { finished: "done" },                          // from any state: the user completed onboarding
   states: {
-    welcome:  { enter: ({ data, effect }) => effect("welcome", () => mail.welcome(data.userId)),  after: { "1h": "nudge" } },
-    nudge:    { enter: ({ data, effect }) => effect("nudge", () => mail.nudge(data.userId)),      after: { "3d": "followUp" } },
-    followUp: { enter: ({ data, effect }) => effect("follow-up", () => mail.followUp(data.userId)) },
+    welcome:  { enter: ({ data, effect }) => effect("welcome", data),  after: { "1h": "nudge" } },
+    nudge:    { enter: ({ data, effect }) => effect("nudge", data),      after: { "3d": "followUp" } },
+    followUp: { enter: ({ data, effect }) => effect("followUp", data) },
     done:     { final: true },
   },
 });
@@ -133,12 +147,12 @@ await onboarding.send({ user: userId }, "finished");  // pending nudge and follo
 The same schedule as a linear shorthand (compiles to the states above):
 
 ```ts
-export const onboarding = flow.steps("onboarding", { data: z.object({ userId: z.string() }), per: "user", until: "finished" }, [
-  ({ data, effect }) => effect("welcome", () => mail.welcome(data.userId)),
+export const onboarding = flow.steps("onboarding", { data: z.object({ userId: z.string() }), per: "user", userKey: "userId", until: "finished", effects: { welcome, nudge, followUp } }, [
+  ({ data, effect }) => effect("welcome", data),
   "1h",
-  ({ data, effect }) => effect("nudge", () => mail.nudge(data.userId)),
+  ({ data, effect }) => effect("nudge", data),
   "3d",
-  ({ data, effect }) => effect("follow-up", () => mail.followUp(data.userId)),
+  ({ data, effect }) => effect("followUp", data),
 ]);
 ```
 

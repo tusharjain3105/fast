@@ -23,7 +23,7 @@ fast_flow_runs     id, flow, version, run_key, state, data (json), rev, idle_at,
 fast_flow_events   run_id, event_id, name, input (json, secrets masked), result (json), at
                    primary key (run_id, event_id)
 fast_flow_timers   id, run_id, state_entry, due_at, target, lease_until, fired_at
-fast_flow_effects  id, run_id, step, name, key, status, attempts, next_at, lease_until, last_error
+fast_flow_effects  id, run_id, step, name, args (json), key, status, attempts, next_at, lease_until, last_error
 fast_flow_versions flow, version, code, created_at, retired_at
 fast_flow_links    token_hash, run_id, event, other_device, expires_at, used_at
 ```
@@ -59,6 +59,7 @@ send("verify", {code}, id=e9) -> event e9 already in fast_flow_events?  yes -> r
 - It runs inside `fast dev` and `fast start`; there is no separate worker to deploy.
 - It polls due timers and queued effects every 5 s when idle and on start, and wakes early for the next due row (see Speed). It claims each row with a lease (`lease_until = now + 30s`), so several server processes can share one database without running the same timer twice. Postgres uses `FOR UPDATE SKIP LOCKED`. SQLite has a single writer, so the lease alone is enough.
 - A timer firing is an internal event, with event id `timer:<id>`, so G1 covers it.
+- **Effects survive a restart.** The function lives on the flow (`effects: { name: fn }`), and the row stores only its name and JSON args. After a crash the runner loads the run's pinned flow version, looks up the function by name and calls it with the saved args. Nothing is replayed.
 - An effect is retried with exponential backoff: 1 s, doubling, up to 1 h between tries, for 24 h by default. After that it moves to `failed`, shows in Studio and `fast flows`, and can be retried by hand. A failing effect never blocks the run.
 - On shutdown, leases are released so another process can pick the work up at once.
 - The runner does not exist when no flow is defined.
