@@ -123,14 +123,30 @@ const CASES: { name: string; scheme?: "light" | "dark"; cookies: Record<string, 
   {
     name: "tampered: markup and a CSS break-out",
     cookies: {
-      theme: '"><script>alert(1)</script>',
+      theme: '"><script>window.__injected=1;alert(1)</script>',
       fontScale: "1.23",
-      accent: "#336699;color:red",
+      accent: '#336699" onmouseover="window.__injected=1',
       density: "compact x",
     },
     frame: DEFAULTS_LIGHT,
   },
 ];
+
+// What an injected value would leave behind: <html>'s attribute names, <head>'s elements,
+// and a flag the injected script would set.
+async function documentShape(page: Page): Promise<{ html: string[]; head: string[]; injected: boolean }> {
+  return page.evaluate(() => ({
+    html: document.documentElement.getAttributeNames().sort(),
+    head: [...document.head.children].map((element) => element.tagName),
+    injected: "__injected" in window,
+  }));
+}
+
+// The cookies as the browser holds them, by name, to check nothing rewrote one.
+async function storedCookies(context: BrowserContext): Promise<Record<string, string>> {
+  const cookies = await context.cookies();
+  return Object.fromEntries(cookies.map((cookie) => [cookie.name, cookie.value]));
+}
 
 // ---------------------------------------------------------------------------
 // Task 3: the first frame in every render mode
@@ -142,6 +158,7 @@ test.describe("preferences: the first frame in every render mode", () => {
       browser,
       baseURL,
     }) => {
+      let clean: Awaited<ReturnType<typeof documentShape>> | undefined;
       for (const entry of CASES) {
         const context = await newContext(browser, baseURL ?? "", {
           scheme: entry.scheme,
@@ -149,7 +166,20 @@ test.describe("preferences: the first frame in every render mode", () => {
         });
         try {
           const page = await context.newPage();
+          const dialogs: string[] = [];
+          page.on("dialog", (dialog) => {
+            dialogs.push(dialog.message());
+            void dialog.dismiss();
+          });
+          const before = await storedCookies(context);
           expect([entry.name, await firstFrame(page, mode)]).toEqual([entry.name, entry.frame]);
+          // Nothing a value carries reaches the document, runs, or rewrites the cookie.
+          const shape = await documentShape(page);
+          clean ??= shape;
+          expect([entry.name, shape]).toEqual([entry.name, { ...clean, injected: false }]);
+          expect(shape.html).toEqual(["class", "data-accent", "data-theme", "lang", "style"]);
+          expect(dialogs).toEqual([]);
+          expect(await storedCookies(context)).toEqual(before);
           // Hydration keeps it, and the text shows the visitor's own choice.
           await expect(page.getByTestId("prefs-applied")).toHaveText(entry.frame.theme ?? "");
           expect(await page.evaluate(() => document.documentElement.getAttribute("data-theme"))).toBe(
