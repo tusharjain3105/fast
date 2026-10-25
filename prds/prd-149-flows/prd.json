@@ -27,7 +27,7 @@
       "Step 2: Implement in core and packages/cli",
       "Step 3: bun run test, bun run check, CI=1 bun run test:e2e"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
