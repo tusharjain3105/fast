@@ -1,0 +1,240 @@
+# 02. Developer experience
+
+Everything below is proposed API, written to be read and argued with. Names are placeholders (see question Q1 in 05).
+
+## The rules a developer has to learn
+
+1. A flow is a set of **states**. Each state lists the **events** it accepts.
+2. An event handler is ordinary async code. It returns the next state with `to(...)`, or rejects the input with `fail(...)`.
+3. Anything that talks to the outside world (email, SMS, payment) goes in `effect(name, fn)`. It runs after the step is saved, once, and is retried if it fails.
+4. `after: { "1h": "nextState" }` moves on by itself. Leaving the state cancels it.
+5. The page reads the run with `login.use()`. It only offers the events the current state allows.
+
+There is no rule about which code may run twice, and no wrapper for `Date.now()`: a handler runs once per event, like a request handler.
+
+## Login, end to end
+
+```ts
+// flows/login.flow.ts   (server-only: the client build replaces it with a typed handle, like .server.ts)
+import { flow } from "@fast/core/flow";
+import { z } from "zod";
+import { onboarding } from "./onboarding.flow";
+
+export const login = flow("login", {
+  // Data saved with each run. Server-only: the page never sees it unless `view` exposes it.
+  data: z.object({
+    accountId: z.string().optional(),
+    method: z.enum(["password", "otp"]).optional(),
+    attempts: z.number().default(0),
+    newDevice: z.boolean().default(false),
+  }),
+  run: "visitor",     // one run per browser (HttpOnly cookie); "user" binds it to the signed-in user
+  idle: "30m",        // untouched this long -> `expired`
+  initial: "identify",
+
+  // What the page may see. Nothing else crosses to the browser.
+  view: ({ data, account }) => ({ method: data.method, maskedContact: account?.masked }),
+
+  states: {
+    identify: {
+      on: {
+        submit: {
+          input: z.object({ identifier: z.string().trim().min(3) }),
+          rateLimit: { window: "1m", max: 10 },
+          async handle({ input, to, fail, request }) {
+            const account = await findAccount(input.identifier);   // email, username or phone
+            if (!account) return fail({ identifier: "No account with that email, username or phone" });
+            const newDevice = !(await knownDevice(account.id, request));
+            return to(account.prefersOtp ? "otp" : "password", { accountId: account.id, method: account.prefersOtp ? "otp" : "password", newDevice });
+          },
+        },
+      },
+    },
+
+    password: {
+      on: {
+        submit: {
+          input: z.object({ password: z.string().min(1) }),
+          async handle({ input, data, to, fail }) {
+            if (await checkPassword(data.accountId!, input.password)) return to(data.newDevice ? "otp" : "done");
+            const attempts = data.attempts + 1;
+            if (attempts >= 5) return to("locked", { attempts });
+            return fail({ password: `Wrong password, ${5 - attempts} tries left` }, { attempts });
+          },
+        },
+        useOtp: { handle: ({ to }) => to("otp", { method: "otp" }) },
+        back: { handle: ({ to }) => to("identify") },
+      },
+    },
+
+    otp: {
+      // Runs on every entry into `otp`, after the step is saved. Exactly one code per entry,
+      // however many times the click that caused it was retried.
+      enter: ({ data, effect }) => effect("send-code", () => sendOtp(data.accountId!)),
+      after: { "10m": "identify" },                         // the code expired: start over, cancelled on leaving
+      on: {
+        verify: {
+          input: z.object({ code: z.string().regex(/^\d{6}$/) }),
+          async handle({ input, data, to, fail }) {
+            if (await checkOtp(data.accountId!, input.code)) return to("done");
+            const attempts = data.attempts + 1;
+            if (attempts >= 5) return to("locked", { attempts });
+            return fail({ code: "That code is not right" }, { attempts });
+          },
+        },
+        resend: { cooldown: "30s", handle: ({ to }) => to("otp") },   // re-entering sends a fresh code
+        back: { handle: ({ to }) => to("identify") },
+      },
+    },
+
+    locked: {
+      enter: ({ data, effect }) => effect("lock-email", () => sendLockNotice(data.accountId!)),
+      after: { "15m": "identify" },
+    },
+
+    done: {
+      final: true,
+      async enter({ data, effect, session, start, request }) {
+        await session.signIn(data.accountId!);
+        if (data.newDevice) {
+          await rememberDevice(data.accountId!, request);
+          effect("new-device-email", () => sendNewSignInEmail(data.accountId!));
+        }
+        await start(onboarding, { userId: data.accountId! });   // no-op if this user already has one
+      },
+      redirect: "/app",
+    },
+  },
+});
+```
+
+### Onboarding emails: the schedule as its own flow
+
+```ts
+// flows/onboarding.flow.ts
+export const onboarding = flow("onboarding", {
+  data: z.object({ userId: z.string() }),
+  run: "user",
+  initial: "welcome",
+  on: { finished: "done" },                          // from any state: the user completed onboarding
+  states: {
+    welcome:  { enter: ({ data, effect }) => effect("welcome", () => mail.welcome(data.userId)),  after: { "1h": "nudge" } },
+    nudge:    { enter: ({ data, effect }) => effect("nudge", () => mail.nudge(data.userId)),      after: { "3d": "followUp" } },
+    followUp: { enter: ({ data, effect }) => effect("follow-up", () => mail.followUp(data.userId)) },
+    done:     { final: true },
+  },
+});
+
+// Anywhere on the server, when the user finishes the checklist:
+await onboarding.send({ user: userId }, "finished");  // pending nudge and follow-up are cancelled by leaving the state
+```
+
+The same schedule as a linear shorthand (compiles to the states above):
+
+```ts
+export const onboarding = flow.steps("onboarding", { data: z.object({ userId: z.string() }), run: "user", until: "finished" }, [
+  ({ data, effect }) => effect("welcome", () => mail.welcome(data.userId)),
+  "1h",
+  ({ data, effect }) => effect("nudge", () => mail.nudge(data.userId)),
+  "3d",
+  ({ data, effect }) => effect("follow-up", () => mail.followUp(data.userId)),
+]);
+```
+
+## The page
+
+```tsx
+// routes/login.tsx
+import { login } from "../flows/login.flow";
+
+export default function Login() {
+  const run = login.use();   // SSR renders the run's current state; hydration adopts it; updates are reactive
+
+  return (
+    <Switch on={run.state}>
+      <Match is="identify">
+        <form action={run.event("submit")}>                     {/* works without JavaScript (PRD-49) */}
+          <input name="identifier" autocomplete="username" />
+          <p>{run.errors.identifier}</p>
+          <button disabled={run.pending}>Continue</button>
+        </form>
+      </Match>
+      <Match is="otp">
+        <p>We sent a code to {run.view.maskedContact}</p>
+        <form action={run.event("verify")}>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" />
+          <p>{run.errors.code}</p>
+        </form>
+        <button onClick={() => run.send("resend")} disabled={!run.can("resend")}>
+          Resend {run.cooldown("resend") > 0 ? `in ${run.cooldown("resend")}s` : ""}
+        </button>
+      </Match>
+      <Match is="password">...</Match>
+      <Match is="locked"><p>Too many tries. Try again in {run.timeLeft} minutes.</p></Match>
+    </Switch>
+  );
+}
+```
+
+What the types give you:
+
+- `run.state` is `"identify" | "password" | "otp" | "locked" | "done"`.
+- `run.send("verify", { code })` only type-checks while `run.state` is `"otp"`, and `code` is typed from the schema.
+- `run.errors.code` exists because `verify`'s schema has `code`.
+- `run.view` is exactly what `view()` returns. `data` never reaches the browser.
+
+## Starting and reaching runs from the server
+
+```ts
+await onboarding.start({ userId });                    // idempotent per run key
+await onboarding.send({ user: userId }, "finished");   // from a webhook, an rpc(), another flow
+const r = await onboarding.get({ user: userId });      // { state, data, history } for admin pages
+```
+
+## Testing, time included
+
+```ts
+import { testFlow } from "@fast/core/testing";
+
+it("locks after five wrong codes and unlocks after 15 minutes", async () => {
+  const t = testFlow(login, { effects: "record" });        // fake clock, in-memory store, effects recorded not run
+  await t.send("submit", { identifier: "ada@example.com" });
+  expect(t.state).toBe("otp");
+  expect(t.effects.names()).toEqual(["send-code"]);
+
+  for (let i = 0; i < 5; i++) await t.send("verify", { code: "000000" });
+  expect(t.state).toBe("locked");
+
+  await t.advance("15m");
+  expect(t.state).toBe("identify");
+});
+
+it("a retried submit sends one code", async () => {
+  const t = testFlow(login, { effects: "record" });
+  await t.send("submit", { identifier: "ada@example.com" }, { eventId: "e1" });
+  await t.send("submit", { identifier: "ada@example.com" }, { eventId: "e1" });   // the retry
+  expect(t.effects.names()).toEqual(["send-code"]);
+});
+```
+
+## Seeing it: Studio and the CLI
+
+- **Graph:** drawn from the definition (states, events, timers), with the share of runs sitting in each state.
+- **Runs:** search by user or run id. A run's timeline shows each event with its input (secrets masked), each state change, effects with their attempts, and pending timers with their due time.
+- **Actions:** retry a failed effect, cancel a run, send an event. In dev only, move a run's clock forward.
+
+```bash
+fast flows                       # flows, runs per state, failing effects
+fast flows show run_7Kq2         # one run's timeline
+fast flows retry run_7Kq2 send-code
+fast flows advance run_7Kq2 1h   # dev only
+```
+
+## What the developer did not have to build
+
+- A session flag for "identified as X".
+- An OTP table with expiry, a failure counter or a lockout table.
+- A queue, a worker or a cron entry for the emails.
+- Code to cancel follow-ups.
+- Step-order checks in every handler.
+- Idempotency keys.
