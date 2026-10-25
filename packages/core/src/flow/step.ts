@@ -82,6 +82,8 @@ export interface StepCollector {
 export function createStepCollector(flow: CompiledFlow): StepCollector {
   const flowName = flow.name;
   const effects: EffectRecord[] = [];
+  // How many times each name was queued per step, so a repeat gets its own key.
+  const queuedCounts = new Map<string, number>();
   const writes: ((tx: Database) => void)[] = [];
   let closed = false;
 
@@ -124,19 +126,25 @@ export function createStepCollector(flow: CompiledFlow): StepCollector {
             `flow "${flowName}": effect("${name}") args must be JSON: ${problem}`,
           );
         }
+        const countKey = `${step}:${name}`;
+        const count = (queuedCounts.get(countKey) ?? 0) + 1;
+        queuedCounts.set(countKey, count);
+        const key = `run:${runId}:${step}:${name}`;
         effects.push({
           id: `eff_${randomBase62(22)}`,
           runId,
           step,
           name,
           args: args === undefined ? undefined : (JSON.parse(JSON.stringify(args)) as unknown),
-          key: `run:${runId}:${step}:${name}`,
+          // The first keeps the plain key; a provider deduping on it must not drop the second.
+          key: count === 1 ? key : `${key}:${count}`,
           status: "queued",
           attempts: 0,
           nextAt: now,
           leaseUntil: null,
           lastError: null,
           createdAt: now,
+          firstAttemptAt: null,
         });
       };
     },
@@ -290,6 +298,10 @@ export function commitStep(
           target: timer.target,
           leaseUntil: null,
           firedAt: null,
+          attempts: 0,
+          firstAttemptAt: null,
+          lastError: null,
+          failedAt: null,
         });
       }
     }

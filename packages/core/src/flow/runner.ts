@@ -6,24 +6,26 @@ import { createFlowEngine } from "./engine";
 import type { FlowEngine } from "./engine";
 import { listFlows, resolveEffect } from "./registry";
 import type { StepCommit } from "./step";
-import type { EffectRecord, FlowStore, TimerRecord } from "./store";
+import type { EffectRecord, FlowStore, RetryPolicy, TimerRecord } from "./store";
 
 const DEFAULT_POLL_MS = 5000;
 const DEFAULT_LEASE_MS = 30_000;
 // Rows claimed per query; a backlog drains over back-to-back ticks.
 const CLAIM_LIMIT = 100;
 
-/** The first retry of a failed effect waits this long, doubling after each failure. */
+/** The first retry of a failed effect or timer waits this long, doubling after each failure. */
 export const EFFECT_RETRY_FIRST_MS = 1000;
 /** The longest wait between two tries. */
 export const EFFECT_RETRY_MAX_MS = 3_600_000;
-/** An effect whose next try would fall later than this after it was queued is `failed`. */
+/** A row whose next try would fall later than this after its first try is `failed`. */
 export const EFFECT_GIVE_UP_MS = 86_400_000;
 
 /** The wait after the `attempts`-th failed try: 1 s, 2 s, 4 s ... capped at 1 h. */
 export function effectRetryDelay(attempts: number): number {
   return Math.min(EFFECT_RETRY_FIRST_MS * 2 ** Math.max(0, attempts - 1), EFFECT_RETRY_MAX_MS);
 }
+
+const RETRY: RetryPolicy = { delay: effectRetryDelay, giveUpMs: EFFECT_GIVE_UP_MS };
 
 export interface FlowRunnerOptions {
   /** The store, or a loader called once on first use. */
@@ -33,26 +35,34 @@ export interface FlowRunnerOptions {
   readonly pollMs?: number;
   /** How long a claimed row stays with this runner before another may take it. */
   readonly leaseMs?: number;
-  /** A timer or effect that threw in a way the runner cannot record on the row. */
+  /** How often a running effect's lease is renewed. Default a third of `leaseMs`. */
+  readonly renewMs?: number;
+  /** Something the runner cannot record on a row: a lost lease, a store error. */
   readonly onError?: (error: unknown, what: string) => void;
 }
 
 export interface TickResult {
   readonly expired: number;
+  /** Timers claimed and started this tick. */
   readonly timers: number;
-  /** Effects tried this tick, whether they succeeded or not. */
+  /** Effects claimed and started this tick. */
   readonly effects: number;
 }
 
 export interface FlowRunner {
   /** The engine whose commits wake this runner; install it with `_setFlowEngine()`. */
   readonly engine: FlowEngine;
-  /** Fires everything overdue, then keeps watching. */
+  /** Claims and starts everything overdue, then keeps watching. Never waits on an effect. */
   start(): Promise<void>;
-  /** Stops watching, waits for the tick in progress and releases its leases. */
+  /** Stops watching and waits for the timers and effects already started to finish. */
   stop(): Promise<void>;
-  /** One pass over everything due now. Tests drive the runner with this and a fake clock. */
+  /**
+   * One pass: expires idle runs, then claims what is due and starts it. Resolves once
+   * started, not finished; `settle()` waits for the work itself.
+   */
   tick(): Promise<TickResult>;
+  /** Resolves when every timer and effect this runner started has finished. */
+  settle(): Promise<void>;
 }
 
 function message(error: unknown): string {
@@ -68,12 +78,16 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
   const clock = options.now ?? Date.now;
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
+  const renewMs = options.renewMs ?? Math.max(1, Math.floor(leaseMs / 3));
   const report = options.onError ?? reportToConsole;
 
   let started = false;
   let stopping = false;
   let wakeHandle: ReturnType<typeof setTimeout> | null = null;
+  let scheduleQueued = false;
   let chain: Promise<unknown> = Promise.resolve();
+  // Work runs detached from the tick, so a hung effect never holds up the next claim.
+  const inFlight = new Set<Promise<void>>();
 
   const engine = createFlowEngine({ store: options.store, now: clock, onCommit });
 
@@ -81,108 +95,133 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     return listFlows().map((flow) => flow.name);
   }
 
-  async function fire(store: FlowStore, timer: TimerRecord): Promise<boolean> {
+  function detach(work: Promise<void>, what: string): void {
+    const tracked = work
+      .catch((error: unknown) => report(error, what))
+      .finally(() => {
+        inFlight.delete(tracked);
+        requestSchedule();
+      });
+    inFlight.add(tracked);
+  }
+
+  async function fire(store: FlowStore, timer: TimerRecord): Promise<void> {
+    const lease = timer.leaseUntil ?? 0;
     try {
       const outcome = await engine.fireTimer(timer);
       if (Object.is(outcome, "conflict") || Object.is(outcome, "unknown-flow")) {
-        store.releaseLease("timer", timer.id, timer.leaseUntil ?? 0);
+        store.releaseLease("timer", timer.id, lease);
       }
-      return Object.is(outcome, "fired");
     } catch (error) {
-      // The lease is kept, so the timer is tried again once it lapses rather than at once.
-      report(error, `timer ${timer.id} of run ${timer.runId}`);
-      return false;
+      // Backs off like an effect, so a broken enter hook is neither a hot loop nor forever.
+      const now = clock();
+      const retryAt = now + effectRetryDelay(timer.attempts);
+      const giveUp = retryAt - (timer.firstAttemptAt ?? now) > EFFECT_GIVE_UP_MS;
+      const kept = store.failTimer({
+        id: timer.id,
+        leaseUntil: lease,
+        retryAt: giveUp ? null : retryAt,
+        now,
+        lastError: message(error),
+      });
+      if (!kept) report(error, `timer ${timer.id} of run ${timer.runId} (lease lost)`);
     }
   }
 
+  // Keeps the lease ahead of the clock while the effect runs; a takeover ends it.
+  function holdLease(
+    store: FlowStore,
+    effect: EffectRecord,
+  ): { current(): number; release(): void } {
+    let lease = effect.leaseUntil ?? 0;
+    const renew = setInterval(() => {
+      const next = Math.max(lease, clock() + leaseMs);
+      if (store.renewLease("effect", effect.id, lease, next)) {
+        lease = next;
+        return;
+      }
+      clearInterval(renew);
+      report(
+        new Error("another runner took the effect over"),
+        `effect ${effect.id} of run ${effect.runId} (lease lost)`,
+      );
+    }, renewMs);
+    renew.unref?.();
+    return { current: () => lease, release: () => clearInterval(renew) };
+  }
+
   async function runEffect(store: FlowStore, effect: EffectRecord): Promise<void> {
-    const lease = effect.leaseUntil ?? 0;
-    const attempt = effect.attempts + 1;
+    // Counted when claimed, so a try the process died during still counts.
+    const attempt = effect.attempts;
     const run = store.getRun(effect.runId);
-    let failure: unknown = null;
     const fn = run === null ? null : resolveEffect(run.flow, run.version, effect.name);
-    if (run === null) {
-      failure = new Error(`run ${effect.runId} no longer exists`);
-    } else if (fn === null) {
-      failure = new Error(`flow "${run.flow}" declares no effect "${effect.name}"`);
-    } else {
-      try {
+    const held = holdLease(store, effect);
+    let failure: unknown = null;
+    try {
+      if (run === null) {
+        failure = new Error(`run ${effect.runId} no longer exists`);
+      } else if (fn === null) {
+        failure = new Error(`flow "${run.flow}" declares no effect "${effect.name}"`);
+      } else {
         await (fn as (args: unknown, context: unknown) => unknown)(effect.args, {
           key: effect.key,
           run: { id: run.id, flow: run.flow },
           attempt,
         });
-      } catch (error) {
-        failure = error ?? new Error("effect threw");
       }
+    } catch (error) {
+      failure = error ?? new Error("effect threw");
+    } finally {
+      held.release();
     }
+
     const now = clock();
-    if (failure === null) {
-      store.finishEffect({
-        id: effect.id,
-        leaseUntil: lease,
-        status: "done",
-        attempts: attempt,
-        nextAt: now,
-        lastError: effect.lastError,
-      });
-      return;
-    }
     const retryAt = now + effectRetryDelay(attempt);
-    const giveUp = retryAt - effect.createdAt > EFFECT_GIVE_UP_MS;
-    store.finishEffect({
+    const giveUp = retryAt - (effect.firstAttemptAt ?? now) > EFFECT_GIVE_UP_MS;
+    const status = failure === null ? "done" : giveUp ? "failed" : "queued";
+    const written = store.finishEffect({
       id: effect.id,
-      leaseUntil: lease,
-      status: giveUp ? "failed" : "queued",
+      leaseUntil: held.current(),
+      status,
       attempts: attempt,
-      nextAt: giveUp ? now : retryAt,
-      lastError: message(failure),
+      nextAt: Object.is(status, "queued") ? retryAt : now,
+      lastError: failure === null ? effect.lastError : message(failure),
     });
+    if (!written) {
+      report(
+        new Error(`effect finished as ${status} after its lease was lost; not recorded`),
+        `effect ${effect.id} of run ${effect.runId} (lease lost)`,
+      );
+    }
   }
 
   async function tickOnce(): Promise<TickResult> {
+    if (stopping) return { expired: 0, timers: 0, effects: 0 };
     const store = await engine.store();
     const flows = flowNames();
     const expired = await engine.expireIdle();
 
-    let timers = 0;
-    let now = clock();
-    const dueTimers = store.claimTimers({
-      flows,
-      now,
-      leaseUntil: now + leaseMs,
-      limit: CLAIM_LIMIT,
-    });
-    for (const [index, timer] of dueTimers.entries()) {
-      if (stopping) {
-        for (const left of dueTimers.slice(index)) {
-          store.releaseLease("timer", left.id, left.leaseUntil ?? 0);
-        }
-        break;
-      }
-      if (await fire(store, timer)) timers += 1;
+    const claim = { flows, leaseMs, limit: CLAIM_LIMIT, retry: RETRY };
+    const timers = store.claimTimers({ ...claim, now: clock() });
+    for (const timer of timers) {
+      detach(fire(store, timer), `timer ${timer.id} of run ${timer.runId}`);
     }
-
-    // Claimed after the timers, so effects their steps queued run in this same tick.
-    now = clock();
-    const dueEffects = stopping
-      ? []
-      : store.claimEffects({ flows, now, leaseUntil: now + leaseMs, limit: CLAIM_LIMIT });
-    await Promise.all(
-      dueEffects.map((effect) =>
-        runEffect(store, effect).catch((error: unknown) => {
-          report(error, `effect ${effect.id} of run ${effect.runId}`);
-        }),
-      ),
-    );
-    return { expired, timers, effects: dueEffects.length };
+    const effects = store.claimEffects({ ...claim, now: clock() });
+    for (const effect of effects) {
+      detach(runEffect(store, effect), `effect ${effect.id} of run ${effect.runId}`);
+    }
+    return { expired, timers: timers.length, effects: effects.length };
   }
 
   function tick(): Promise<TickResult> {
-    // Ticks run one after another, never interleaved, so one row is never taken twice here.
+    // Claims run one after another, never interleaved.
     const next = chain.then(tickOnce);
     chain = next.catch(() => undefined);
     return next;
+  }
+
+  async function settle(): Promise<void> {
+    while (inFlight.size > 0) await Promise.all(inFlight);
   }
 
   function wakeIn(delay: number): void {
@@ -204,6 +243,16 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     wakeIn(wait);
   }
 
+  // A burst of commits or finished effects asks the database once, not once each.
+  function requestSchedule(): void {
+    if (!started || scheduleQueued) return;
+    scheduleQueued = true;
+    queueMicrotask(() => {
+      scheduleQueued = false;
+      void scheduleNext().catch((error: unknown) => report(error, "schedule"));
+    });
+  }
+
   async function loop(): Promise<void> {
     if (!started) return;
     try {
@@ -221,7 +270,7 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
       return;
     }
     // New timers may be due sooner than the wake already set.
-    void scheduleNext().catch((error: unknown) => report(error, "schedule"));
+    requestSchedule();
   }
 
   async function start(): Promise<void> {
@@ -237,8 +286,9 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     if (wakeHandle !== null) clearTimeout(wakeHandle);
     wakeHandle = null;
     await chain;
+    await settle();
     stopping = false;
   }
 
-  return { engine, start, stop, tick };
+  return { engine, start, stop, tick, settle };
 }

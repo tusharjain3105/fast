@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { assertSynchronous } from "./store";
 import type {
   ClaimQuery,
+  TimerFailure,
   EffectAttempt,
   EffectRecord,
   EventRecord,
@@ -54,10 +55,17 @@ CREATE TABLE IF NOT EXISTS fast_flow_timers (
   due_at INTEGER NOT NULL,
   target TEXT NOT NULL,
   lease_until INTEGER,
-  fired_at INTEGER
+  fired_at INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  first_attempt_at INTEGER,
+  last_error TEXT,
+  failed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS fast_flow_timers_run ON fast_flow_timers (run_id);
-CREATE INDEX IF NOT EXISTS fast_flow_timers_due ON fast_flow_timers (due_at) WHERE fired_at IS NULL;
+CREATE INDEX IF NOT EXISTS fast_flow_timers_due ON fast_flow_timers (due_at)
+  WHERE fired_at IS NULL AND failed_at IS NULL AND lease_until IS NULL;
+CREATE INDEX IF NOT EXISTS fast_flow_timers_leased ON fast_flow_timers (lease_until)
+  WHERE fired_at IS NULL AND failed_at IS NULL AND lease_until IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS fast_flow_effects (
   id TEXT PRIMARY KEY,
@@ -71,10 +79,14 @@ CREATE TABLE IF NOT EXISTS fast_flow_effects (
   next_at INTEGER NOT NULL,
   lease_until INTEGER,
   last_error TEXT,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  first_attempt_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS fast_flow_effects_run ON fast_flow_effects (run_id);
-CREATE INDEX IF NOT EXISTS fast_flow_effects_due ON fast_flow_effects (next_at) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS fast_flow_effects_due ON fast_flow_effects (next_at)
+  WHERE status = 'queued' AND lease_until IS NULL;
+CREATE INDEX IF NOT EXISTS fast_flow_effects_leased ON fast_flow_effects (lease_until)
+  WHERE status = 'queued' AND lease_until IS NOT NULL;
 `;
 
 interface RunRow {
@@ -110,6 +122,10 @@ interface TimerRow {
   target: string;
   lease_until: number | null;
   fired_at: number | null;
+  attempts: number;
+  first_attempt_at: number | null;
+  last_error: string | null;
+  failed_at: number | null;
 }
 
 interface EffectRow {
@@ -125,6 +141,7 @@ interface EffectRow {
   lease_until: number | null;
   last_error: string | null;
   created_at: number;
+  first_attempt_at: number | null;
 }
 
 function toRun(row: RunRow): RunRecord {
@@ -173,6 +190,10 @@ function toTimer(row: TimerRow): TimerRecord {
     target: JSON.parse(row.target) as TimerTarget,
     leaseUntil: row.lease_until,
     firedAt: row.fired_at,
+    attempts: row.attempts,
+    firstAttemptAt: row.first_attempt_at,
+    lastError: row.last_error,
+    failedAt: row.failed_at,
   };
 }
 
@@ -191,7 +212,24 @@ function toEffect(row: EffectRow): EffectRecord {
     leaseUntil: row.lease_until,
     lastError: row.last_error,
     createdAt: row.created_at,
+    firstAttemptAt: row.first_attempt_at,
   };
+}
+
+// One claim, for timers or effects: select due rows, fail those tried past the limit,
+// lease and count a try on the rest.
+interface ClaimShape {
+  readonly table: "fast_flow_timers" | "fast_flow_effects";
+  readonly due: string;
+  readonly live: string;
+}
+
+interface ClaimedRow {
+  id: string;
+  attempts: number;
+  first_attempt_at: number | null;
+  last_error: string | null;
+  lease_until: number | null;
 }
 
 // The flows a claim covers, as one bound parameter read with json_each.
@@ -337,8 +375,10 @@ export function createSqliteFlowStore(
 
   function insertTimer(timer: TimerRecord): void {
     db.query(
-      `INSERT INTO fast_flow_timers (id, run_id, state_entry, due_at, target, lease_until, fired_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO fast_flow_timers
+        (id, run_id, state_entry, due_at, target, lease_until, fired_at, attempts,
+         first_attempt_at, last_error, failed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       timer.id,
       timer.runId,
@@ -347,6 +387,10 @@ export function createSqliteFlowStore(
       JSON.stringify(timer.target),
       timer.leaseUntil,
       timer.firedAt,
+      timer.attempts,
+      timer.firstAttemptAt,
+      timer.lastError,
+      timer.failedAt,
     );
   }
 
@@ -377,30 +421,82 @@ export function createSqliteFlowStore(
     );
   }
 
-  function claimTimers(query: ClaimQuery): TimerRecord[] {
+  function claim<R extends ClaimedRow>(shape: ClaimShape, query: ClaimQuery): R[] {
     if (query.flows.length === 0) return [];
+    const { now, retry } = query;
     return transaction(() => {
       const rows = db
         .query(
-          `SELECT t.* FROM fast_flow_timers t JOIN fast_flow_runs r ON r.id = t.run_id
-            WHERE t.fired_at IS NULL AND t.due_at <= ?1
-              AND (t.lease_until IS NULL OR t.lease_until <= ?1)
+          `SELECT x.* FROM ${shape.table} x JOIN fast_flow_runs r ON r.id = x.run_id
+            WHERE ${shape.live} AND x.${shape.due} <= ?1
+              AND (x.lease_until IS NULL OR x.lease_until <= ?1)
               AND r.flow IN (SELECT value FROM json_each(?2))
-            ORDER BY t.due_at, t.rowid LIMIT ?3`,
+            ORDER BY x.${shape.due}, x.rowid LIMIT ?3`,
         )
-        .all(query.now, flowList(query.flows), query.limit) as TimerRow[];
-      const lease = db.query("UPDATE fast_flow_timers SET lease_until = ? WHERE id = ?");
-      for (const row of rows) lease.run(query.leaseUntil, row.id);
-      return rows.map((row) => toTimer({ ...row, lease_until: query.leaseUntil }));
+        .all(now, flowList(query.flows), query.limit) as R[];
+      const failed = shape.table === "fast_flow_timers" ? "failed_at = ?1" : "status = 'failed'";
+      const giveUp = db.query(
+        `UPDATE ${shape.table} SET ${failed}, last_error = ?2, lease_until = NULL WHERE id = ?3`,
+      );
+      const lease = db.query(
+        `UPDATE ${shape.table} SET lease_until = ?, attempts = ?, first_attempt_at = ? WHERE id = ?`,
+      );
+      const claimed: R[] = [];
+      for (const row of rows) {
+        const firstAttemptAt = row.first_attempt_at ?? now;
+        // Tried before and past the limit: the process died during each try.
+        if (row.attempts > 0 && now - firstAttemptAt > retry.giveUpMs) {
+          const reason = `gave up after ${row.attempts} tries; the runner stopped during the last`;
+          giveUp.run(now, row.last_error ?? reason, row.id);
+          continue;
+        }
+        const attempts = row.attempts + 1;
+        const leaseUntil = now + Math.max(query.leaseMs, retry.delay(attempts));
+        lease.run(leaseUntil, attempts, firstAttemptAt, row.id);
+        claimed.push({
+          ...row,
+          lease_until: leaseUntil,
+          attempts,
+          first_attempt_at: firstAttemptAt,
+        });
+      }
+      return claimed;
     });
+  }
+
+  function claimTimers(query: ClaimQuery): TimerRecord[] {
+    const shape: ClaimShape = {
+      table: "fast_flow_timers",
+      due: "due_at",
+      live: "x.fired_at IS NULL AND x.failed_at IS NULL",
+    };
+    return claim<TimerRow & ClaimedRow>(shape, query).map(toTimer);
+  }
+
+  function failTimer(failure: TimerFailure): boolean {
+    const result =
+      failure.retryAt === null
+        ? db
+            .query(
+              `UPDATE fast_flow_timers SET failed_at = ?, last_error = ?, lease_until = NULL
+                WHERE id = ? AND lease_until = ?`,
+            )
+            .run(failure.now, failure.lastError, failure.id, failure.leaseUntil)
+        : db
+            .query(
+              `UPDATE fast_flow_timers SET lease_until = ?, last_error = ?
+                WHERE id = ? AND lease_until = ?`,
+            )
+            .run(failure.retryAt, failure.lastError, failure.id, failure.leaseUntil);
+    return result.changes === 1;
   }
 
   function insertEffect(effect: EffectRecord): void {
     db.query(
       `INSERT INTO fast_flow_effects
         (id, run_id, step, name, args, key, status, attempts, next_at, lease_until, last_error,
-         created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         created_at, first_attempt_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       effect.id,
       effect.runId,
@@ -414,6 +510,7 @@ export function createSqliteFlowStore(
       effect.leaseUntil,
       effect.lastError,
       effect.createdAt,
+      effect.firstAttemptAt,
     );
   }
 
@@ -425,21 +522,12 @@ export function createSqliteFlowStore(
   }
 
   function claimEffects(query: ClaimQuery): EffectRecord[] {
-    if (query.flows.length === 0) return [];
-    return transaction(() => {
-      const rows = db
-        .query(
-          `SELECT e.* FROM fast_flow_effects e JOIN fast_flow_runs r ON r.id = e.run_id
-            WHERE e.status = 'queued' AND e.next_at <= ?1
-              AND (e.lease_until IS NULL OR e.lease_until <= ?1)
-              AND r.flow IN (SELECT value FROM json_each(?2))
-            ORDER BY e.next_at, e.rowid LIMIT ?3`,
-        )
-        .all(query.now, flowList(query.flows), query.limit) as EffectRow[];
-      const lease = db.query("UPDATE fast_flow_effects SET lease_until = ? WHERE id = ?");
-      for (const row of rows) lease.run(query.leaseUntil, row.id);
-      return rows.map((row) => toEffect({ ...row, lease_until: query.leaseUntil }));
-    });
+    const shape: ClaimShape = {
+      table: "fast_flow_effects",
+      due: "next_at",
+      live: "x.status = 'queued'",
+    };
+    return claim<EffectRow & ClaimedRow>(shape, query).map(toEffect);
   }
 
   function finishEffect(attempt: EffectAttempt): boolean {
@@ -460,35 +548,62 @@ export function createSqliteFlowStore(
     return result.changes === 1;
   }
 
-  function releaseLease(kind: "timer" | "effect", id: string, leaseUntil: number): void {
-    const table = Object.is(kind, "timer") ? "fast_flow_timers" : "fast_flow_effects";
-    db.query(`UPDATE ${table} SET lease_until = NULL WHERE id = ? AND lease_until = ?`).run(
-      id,
-      leaseUntil,
-    );
+  function leaseTable(kind: "timer" | "effect"): string {
+    return Object.is(kind, "timer") ? "fast_flow_timers" : "fast_flow_effects";
   }
+
+  function releaseLease(kind: "timer" | "effect", id: string, leaseUntil: number): void {
+    db.query(
+      `UPDATE ${leaseTable(kind)} SET lease_until = NULL WHERE id = ? AND lease_until = ?`,
+    ).run(id, leaseUntil);
+  }
+
+  function renewLease(
+    kind: "timer" | "effect",
+    id: string,
+    leaseUntil: number,
+    next: number,
+  ): boolean {
+    const result = db
+      .query(`UPDATE ${leaseTable(kind)} SET lease_until = ? WHERE id = ? AND lease_until = ?`)
+      .run(next, id, leaseUntil);
+    return result.changes === 1;
+  }
+
+  // Each query walks one partial index in order and stops at the first row of a known flow.
+  const NEXT_DUE = [
+    `SELECT t.due_at AS due FROM fast_flow_timers t JOIN fast_flow_runs r ON r.id = t.run_id
+      WHERE t.fired_at IS NULL AND t.failed_at IS NULL AND t.lease_until IS NULL
+        AND r.flow IN (SELECT value FROM json_each(?1))
+      ORDER BY t.due_at LIMIT 1`,
+    // A claim leases a row only once it is due, so a lease always ends after the due time.
+    `SELECT t.lease_until AS due FROM fast_flow_timers t JOIN fast_flow_runs r ON r.id = t.run_id
+      WHERE t.fired_at IS NULL AND t.failed_at IS NULL AND t.lease_until IS NOT NULL
+        AND r.flow IN (SELECT value FROM json_each(?1))
+      ORDER BY t.lease_until LIMIT 1`,
+    `SELECT e.next_at AS due FROM fast_flow_effects e JOIN fast_flow_runs r ON r.id = e.run_id
+      WHERE e.status = 'queued' AND e.lease_until IS NULL
+        AND r.flow IN (SELECT value FROM json_each(?1))
+      ORDER BY e.next_at LIMIT 1`,
+    `SELECT e.lease_until AS due FROM fast_flow_effects e JOIN fast_flow_runs r ON r.id = e.run_id
+      WHERE e.status = 'queued' AND e.lease_until IS NOT NULL
+        AND r.flow IN (SELECT value FROM json_each(?1))
+      ORDER BY e.lease_until LIMIT 1`,
+    `SELECT idle_at AS due FROM fast_flow_runs
+      WHERE idle_at IS NOT NULL AND ended_at IS NULL
+        AND flow IN (SELECT value FROM json_each(?1))
+      ORDER BY idle_at LIMIT 1`,
+  ];
 
   function nextDueAt(flows: readonly string[]): number | null {
     if (flows.length === 0) return null;
-    // A leased row is due again when its lease lapses.
-    const row = db
-      .query(
-        `SELECT MIN(due) AS due FROM (
-          SELECT MAX(t.due_at, COALESCE(t.lease_until, 0)) AS due
-            FROM fast_flow_timers t JOIN fast_flow_runs r ON r.id = t.run_id
-            WHERE t.fired_at IS NULL AND r.flow IN (SELECT value FROM json_each(?1))
-          UNION ALL
-          SELECT MAX(e.next_at, COALESCE(e.lease_until, 0))
-            FROM fast_flow_effects e JOIN fast_flow_runs r ON r.id = e.run_id
-            WHERE e.status = 'queued' AND r.flow IN (SELECT value FROM json_each(?1))
-          UNION ALL
-          SELECT idle_at FROM fast_flow_runs
-            WHERE idle_at IS NOT NULL AND ended_at IS NULL
-              AND flow IN (SELECT value FROM json_each(?1))
-        )`,
-      )
-      .get(flowList(flows)) as { due: number | null };
-    return row.due;
+    const list = flowList(flows);
+    let earliest: number | null = null;
+    for (const sql of NEXT_DUE) {
+      const row = db.query(sql).get(list) as { due: number } | null;
+      if (row !== null && (earliest === null || row.due < earliest)) earliest = row.due;
+    }
+    return earliest;
   }
 
   function listEffects(runId: string): EffectRecord[] {
@@ -518,12 +633,14 @@ export function createSqliteFlowStore(
     deleteTimer,
     markTimerFired,
     claimTimers,
+    failTimer,
     insertEffect,
     listEffects,
     getEffect,
     claimEffects,
     finishEffect,
     releaseLease,
+    renewLease,
     nextDueAt,
     close: () => {
       if (ownsDatabase) db.close();

@@ -640,6 +640,7 @@ describe("send(): entering the target state", () => {
         leaseUntil: null,
         lastError: null,
         createdAt: clock,
+        firstAttemptAt: null,
       },
     ]);
     // The rows are handed on after commit; the runner resolves each function by name.
@@ -668,6 +669,10 @@ describe("send(): entering the target state", () => {
         target: { effect: "remind" },
         leaseUntil: null,
         firedAt: null,
+        attempts: 0,
+        firstAttemptAt: null,
+        lastError: null,
+        failedAt: null,
       },
       expect.objectContaining({
         stateEntry: 2,

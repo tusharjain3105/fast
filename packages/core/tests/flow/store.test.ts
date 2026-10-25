@@ -198,6 +198,10 @@ describe("createSqliteFlowStore(): events, timers and effects", () => {
       target: { state: "identify" },
       leaseUntil: null,
       firedAt: null,
+      attempts: 0,
+      firstAttemptAt: null,
+      lastError: null,
+      failedAt: null,
     };
     store.insertTimer(timer);
     store.insertTimer({ ...timer, id: "tmr_2", target: { effect: "nudge" } });
@@ -223,6 +227,7 @@ describe("createSqliteFlowStore(): events, timers and effects", () => {
       leaseUntil: null,
       lastError: null,
       createdAt: 1000,
+      firstAttemptAt: null,
     };
     store.insertEffect(effect);
     expect(store.listEffects("run_aaaaaaaaaaaaaaaaaaaaaa")).toEqual([effect]);

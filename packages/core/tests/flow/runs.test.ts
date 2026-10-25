@@ -312,6 +312,10 @@ describe("idle: the built-in expired state", () => {
       target: { state: "identify" },
       leaseUntil: null,
       firedAt: null,
+      attempts: 0,
+      firstAttemptAt: null,
+      lastError: null,
+      failedAt: null,
     });
 
     clock += 29 * MINUTE;

@@ -13,7 +13,7 @@ import {
   flow,
   isFlowError,
 } from "../../src/flow";
-import type { FlowRunner, FlowStore } from "../../src/flow";
+import type { FlowRunner, FlowStore, TickResult } from "../../src/flow";
 import { _resetFlowRegistry } from "../../src/flow/registry";
 import { objectSchema } from "./helpers";
 
@@ -45,6 +45,21 @@ afterEach(async () => {
 });
 
 const visitor = { visitor: "v1" };
+
+// One tick, then wait for the timers and effects it started.
+async function pass(on: FlowRunner = runner): Promise<TickResult> {
+  const result = await on.tick();
+  await on.settle();
+  return result;
+}
+
+// Ticks until nothing more is due now: a fired timer's effects are claimed on the next tick.
+async function drain(on: FlowRunner = runner): Promise<void> {
+  for (let round = 0; round < 10; round++) {
+    const result = await pass(on);
+    if (result.timers + result.effects === 0) return;
+  }
+}
 
 interface Sent {
   name: string;
@@ -211,11 +226,11 @@ describe("runner: timers", () => {
     const transition = store.listTimers(run.id).find((timer) => "state" in timer.target);
 
     clock += 10 * MINUTE - 1;
-    await runner.tick();
+    await drain();
     expect(store.getRun(run.id)?.state).toBe("code");
 
     clock += 1;
-    const result = await runner.tick();
+    const result = await pass();
     expect(result.timers).toBeGreaterThanOrEqual(1);
     // rev 2 was the 5m effect-only timer.
     expect(store.getRun(run.id)).toMatchObject({ state: "start", rev: 3 });
@@ -230,7 +245,7 @@ describe("runner: timers", () => {
     const run = await otp.start({}, { key: visitor });
     await runner.engine.send(otp, visitor, "verify");
     clock += HOUR;
-    const result = await runner.tick();
+    const result = await pass();
     expect(result.timers).toBe(0);
     expect(store.getRun(run.id)?.state).toBe("done");
   });
@@ -240,7 +255,7 @@ describe("runner: timers", () => {
     const run = await otp.start({}, { key: visitor });
     await runner.engine.send(otp, visitor, "wrong");
     clock += 10 * MINUTE;
-    await runner.tick();
+    await drain();
     expect(store.getRun(run.id)?.state).toBe("start");
   });
 
@@ -248,11 +263,11 @@ describe("runner: timers", () => {
     const sent: Sent[] = [];
     const otp = otpFlow(sent);
     const run = await otp.start({}, { key: visitor });
-    await runner.tick();
+    await drain();
     await runner.engine.send(otp, visitor, "wrong");
 
     clock += 5 * MINUTE;
-    await runner.tick();
+    await drain();
     const reminder = sent.find((entry) => entry.name === "remind");
     expect(reminder?.args).toEqual({ accountId: "ada", attempts: 1 });
     expect(store.getRun(run.id)?.state).toBe("code");
@@ -261,7 +276,7 @@ describe("runner: timers", () => {
 
     // Fired once: a later tick does not run it again.
     clock += MINUTE;
-    await runner.tick();
+    await drain();
     expect(sent.filter((entry) => entry.name === "remind")).toHaveLength(1);
   });
 
@@ -281,7 +296,7 @@ describe("runner: timers", () => {
     const run = await otp.start({}, { key: visitor });
     const idleAt = store.getRun(run.id)?.idleAt;
     clock += 10 * MINUTE;
-    await runner.tick();
+    await drain();
     expect(store.getRun(run.id)?.idleAt).toBe(idleAt ?? -1);
   });
 
@@ -293,7 +308,7 @@ describe("runner: timers", () => {
     });
     const run = await quiet.start({}, { key: visitor });
     clock += 30 * MINUTE;
-    const result = await runner.tick();
+    const result = await pass();
     expect(result.expired).toBe(1);
     expect(store.getRun(run.id)).toMatchObject({ state: "expired", endedAt: clock });
     expect(store.listTimers(run.id)).toEqual([]);
@@ -315,7 +330,7 @@ describe("runner: timers", () => {
     const run = await otp.start({}, { key: visitor });
     _resetFlowRegistry();
     clock += HOUR;
-    const result = await runner.tick();
+    const result = await pass();
     expect(result).toEqual({ expired: 0, timers: 0, effects: 0 });
     expect(store.getRun(run.id)?.state).toBe("code");
     expect(store.listTimers(run.id).every((timer) => timer.leaseUntil === null)).toBe(true);
@@ -332,7 +347,7 @@ describe("runner: effects", () => {
     const otp = otpFlow(sent);
     const run = await otp.start({ accountId: "grace" }, { key: visitor });
     expect(sent).toEqual([]);
-    const result = await runner.tick();
+    const result = await pass();
     expect(result.effects).toBe(1);
     expect(sent).toEqual([
       {
@@ -348,7 +363,7 @@ describe("runner: effects", () => {
       attempts: 1,
       leaseUntil: null,
     });
-    await runner.tick();
+    await drain();
     expect(sent).toHaveLength(1);
   });
 
@@ -362,7 +377,7 @@ describe("runner: effects", () => {
       const row = store.listEffects(run.id)[0];
       if (row === undefined || row.status !== "queued") break;
       clock = Math.max(clock, row.nextAt);
-      await runner.tick();
+      await drain();
       tries.push(clock);
     }
     const waits = tries.slice(1).map((at, index) => (at - (tries[index] ?? 0)) / SECOND);
@@ -380,7 +395,7 @@ describe("runner: effects", () => {
     expect(codes.map((entry) => entry.attempt)).toEqual(tries.map((_, index) => index + 1));
     // A failed effect is never tried again by the runner.
     clock += 2 * EFFECT_GIVE_UP_MS;
-    await runner.tick();
+    await drain();
     expect(sent.filter((entry) => entry.name === "sendCode")).toHaveLength(tries.length);
   });
 
@@ -389,7 +404,7 @@ describe("runner: effects", () => {
     const sent: Sent[] = [];
     const otp = otpFlow(sent, { failSend: () => failing });
     const run = await otp.start({}, { key: visitor });
-    await runner.tick();
+    await drain();
     expect(store.listEffects(run.id)[0]).toMatchObject({
       status: "queued",
       attempts: 1,
@@ -398,7 +413,7 @@ describe("runner: effects", () => {
     });
     failing = false;
     clock += SECOND;
-    await runner.tick();
+    await drain();
     expect(store.listEffects(run.id)[0]).toMatchObject({ status: "done", attempts: 2 });
     expect(sent.map((entry) => entry.key)).toEqual([
       `run:${run.id}:1:sendCode`,
@@ -409,7 +424,7 @@ describe("runner: effects", () => {
   it("a failing effect never blocks the run: events still apply", async () => {
     const otp = otpFlow([], { failSend: () => true });
     const run = await otp.start({}, { key: visitor });
-    await runner.tick();
+    await drain();
     const result = await runner.engine.send(otp, visitor, "verify");
     expect(result).toEqual({ applied: true, state: "done", runId: run.id });
   });
@@ -419,7 +434,7 @@ describe("runner: effects", () => {
     const run = await otp.start({}, { key: visitor });
     _resetFlowRegistry();
     flow("otp", { initial: "code", states: { code: {} } });
-    await runner.tick();
+    await drain();
     expect(store.listEffects(run.id)[0]).toMatchObject({
       status: "queued",
       attempts: 1,
@@ -436,8 +451,9 @@ describe("runner: effects", () => {
       store.claimEffects({
         flows: ["otp"],
         now: clock,
-        leaseUntil: clock + 30 * SECOND,
+        leaseMs: 30 * SECOND,
         limit: 10,
+        retry: { delay: effectRetryDelay, giveUpMs: EFFECT_GIVE_UP_MS },
       }),
     ).toHaveLength(1);
 
@@ -446,13 +462,14 @@ describe("runner: effects", () => {
     otpFlow(after);
     const reopened = createSqliteFlowStore(db);
     const second = newRunner(reopened);
-    await second.tick();
+    await drain(second);
     expect(after).toEqual([]);
 
     clock += 30 * SECOND;
-    await second.tick();
+    await drain(second);
     expect(after).toEqual([
-      expect.objectContaining({ name: "sendCode", args: { accountId: "lin" }, attempt: 1 }),
+      // The try the first process died during counts.
+      expect.objectContaining({ name: "sendCode", args: { accountId: "lin" }, attempt: 2 }),
     ]);
     expect(before).toEqual([]);
     expect(reopened.getEffect(store.listEffects(run.id)[0]?.id ?? "")?.status).toBe("done");
@@ -494,35 +511,275 @@ describe("runner: start, wake and stop", () => {
     await live.stop();
   });
 
-  it("stop() releases the leases of rows it had not reached", async () => {
+  it("stop() waits for started work, leaving no lease behind", async () => {
     const otp = otpFlow([]);
     for (let index = 0; index < 3; index++) {
       await otp.start({}, { key: { visitor: `v${index}` } });
     }
     clock += 10 * MINUTE;
-    let stopping: Promise<void> | null = null;
-    const halting = createFlowRunner({
+    const halting = newRunner();
+    _setFlowEngine(halting.engine);
+    await halting.tick();
+    await halting.stop();
+    const leased = db
+      .query("SELECT COUNT(*) AS n FROM fast_flow_effects WHERE lease_until IS NOT NULL")
+      .get() as { n: number };
+    expect(leased.n).toBe(0);
+    expect(store.listTimers(store.findLiveRun("otp", "v0")?.id ?? "")).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3 review: hung effects, lease renewal, crash loops, failing timers, keys
+// ---------------------------------------------------------------------------
+
+interface Gate {
+  readonly wait: Promise<void>;
+  open(): void;
+}
+
+function gate(): Gate {
+  let open = (): void => undefined;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
+}
+
+async function until(check: () => boolean, ms = 1000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!check() && Date.now() < deadline) await Bun.sleep(2);
+  expect(check()).toBe(true);
+}
+
+const RETRY = { delay: effectRetryDelay, giveUpMs: EFFECT_GIVE_UP_MS };
+
+describe("runner: work that hangs or outlives its lease", () => {
+  it("a never-resolving effect: start() resolves and a timer still fires", async () => {
+    const hang = gate();
+    const stuck = flow("stuck", {
+      initial: "a",
+      effects: { forever: () => hang.wait },
+      states: { a: { enter: ({ effect }) => effect("forever"), after: { "1m": "b" } }, b: {} },
+    });
+    const run = await stuck.start({}, { key: visitor });
+    const errors: unknown[] = [];
+    const live = createFlowRunner({
       store,
       now: () => clock,
-      onError: () => undefined,
+      pollMs: 60_000,
+      renewMs: 2,
+      onError: (error) => errors.push(error),
     });
-    _setFlowEngine(halting.engine);
-    // Stop as soon as the first timer's step commits.
-    const originalFire = halting.engine.fireTimer;
-    Object.assign(halting.engine, {
-      fireTimer: async (...args: Parameters<typeof originalFire>) => {
-        const outcome = await originalFire(...args);
-        stopping ??= halting.stop();
-        return outcome;
+    _setFlowEngine(live.engine);
+    const started = await Promise.race([live.start().then(() => "started"), Bun.sleep(500)]);
+    expect(started).toBe("started");
+    expect(store.listEffects(run.id)[0]?.leaseUntil).not.toBeNull();
+
+    // Renewed past the jump below, so the hung effect is not claimed a second time.
+    await Bun.sleep(10);
+    clock += MINUTE;
+    await Bun.sleep(10);
+    await live.tick();
+    await until(() => store.getRun(run.id)?.state === "b");
+    hang.open();
+    await live.stop();
+    expect(store.listEffects(run.id)[0]).toMatchObject({ status: "done", attempts: 1 });
+    expect(errors).toEqual([]);
+  });
+
+  it("renews the lease while an effect runs, so another runner never takes it over", async () => {
+    const hang = gate();
+    let calls = 0;
+    const slow = flow("slow", {
+      initial: "a",
+      effects: {
+        work: async () => {
+          calls += 1;
+          await hang.wait;
+        },
+      },
+      states: { a: { enter: ({ effect }) => effect("work") } },
+    });
+    const run = await slow.start({}, { key: visitor });
+    const holder = createFlowRunner({ store, now: () => clock, renewMs: 2 });
+    const other = newRunner(createSqliteFlowStore(db));
+    await holder.tick();
+    await until(() => calls === 1);
+
+    for (let step = 0; step < 4; step++) {
+      clock += 20 * SECOND;
+      // Long enough for a renewal at the new clock.
+      await Bun.sleep(15);
+      expect((await other.tick()).effects).toBe(0);
+    }
+    hang.open();
+    await holder.settle();
+    expect(calls).toBe(1);
+    expect(store.listEffects(run.id)[0]).toMatchObject({ status: "done", attempts: 1 });
+  });
+
+  it("a lapsed lease is taken over; the first runner's late finish is reported, not written", async () => {
+    const hang = gate();
+    let calls = 0;
+    const slow = flow("slow", {
+      initial: "a",
+      effects: {
+        work: async () => {
+          calls += 1;
+          if (calls === 1) await hang.wait;
+        },
+      },
+      states: { a: { enter: ({ effect }) => effect("work") } },
+    });
+    const run = await slow.start({}, { key: visitor });
+    const errors: string[] = [];
+    // A renewal period longer than the test: the holder as good as stopped renewing.
+    const holder = createFlowRunner({
+      store,
+      now: () => clock,
+      renewMs: 3_600_000,
+      onError: (_error, what) => errors.push(what),
+    });
+    await holder.tick();
+    await until(() => calls === 1);
+
+    clock += 31 * SECOND;
+    const other = newRunner(createSqliteFlowStore(db));
+    expect((await pass(other)).effects).toBe(1);
+    expect(calls).toBe(2);
+    expect(store.listEffects(run.id)[0]).toMatchObject({ status: "done", attempts: 2 });
+
+    hang.open();
+    await holder.settle();
+    expect(errors).toEqual([expect.stringContaining("lease lost")]);
+    expect(store.listEffects(run.id)[0]).toMatchObject({ status: "done", attempts: 2 });
+  });
+
+  it("an effect whose process dies on every try still backs off and ends failed after 24h", async () => {
+    const otp = otpFlow([]);
+    const run = await otp.start({}, { key: visitor });
+    const firstTry = clock;
+    const waits: number[] = [];
+    for (let guard = 0; guard < 500; guard++) {
+      const claimed = store.claimEffects({
+        flows: ["otp"],
+        now: clock,
+        leaseMs: 30 * SECOND,
+        limit: 10,
+        retry: RETRY,
+      });
+      if (claimed.length === 0) break;
+      // The process dies holding the lease; the next try waits for it to lapse.
+      const leaseUntil = claimed[0]?.leaseUntil ?? clock;
+      waits.push((leaseUntil - clock) / SECOND);
+      clock = leaseUntil;
+    }
+    expect(waits.slice(0, 7)).toEqual([30, 30, 30, 30, 30, 32, 64]);
+    expect(waits.slice(-3)).toEqual([3600, 3600, 3600]);
+    const row = store.listEffects(run.id)[0];
+    expect(row).toMatchObject({ status: "failed", leaseUntil: null, firstAttemptAt: firstTry });
+    expect(row?.lastError).toContain("gave up");
+    expect(clock - firstTry).toBeGreaterThan(EFFECT_GIVE_UP_MS);
+    expect(clock - firstTry).toBeLessThan(EFFECT_GIVE_UP_MS + 2 * HOUR);
+  });
+
+  it("a timer whose step keeps throwing backs off and ends failed, visible on the row", async () => {
+    let throws = 0;
+    const broken = flow("broken", {
+      initial: "a",
+      states: {
+        a: { after: { "1m": "b" } },
+        b: {
+          enter: () => {
+            throws += 1;
+            throw new Error("enter broke");
+          },
+        },
       },
     });
-    await halting.tick();
-    await stopping;
-    const timers = db
-      .query("SELECT lease_until FROM fast_flow_timers WHERE fired_at IS NULL")
-      .all() as { lease_until: number | null }[];
-    expect(timers.length).toBeGreaterThan(0);
-    expect(timers.every((row) => row.lease_until === null)).toBe(true);
+    const run = await broken.start({}, { key: visitor });
+    clock += MINUTE;
+    await pass();
+    const first = store.listTimers(run.id)[0];
+    expect(first).toMatchObject({
+      attempts: 1,
+      lastError: "enter broke",
+      leaseUntil: clock + SECOND,
+      failedAt: null,
+    });
+    // A hot loop would show here: nothing is due until the backoff ends.
+    expect((await pass()).timers).toBe(0);
+
+    const firstTry = clock;
+    for (let guard = 0; guard < 200; guard++) {
+      const timer = store.listTimers(run.id)[0];
+      if (timer === undefined || timer.failedAt !== null) break;
+      clock = Math.max(clock, timer.leaseUntil ?? clock);
+      await pass();
+    }
+    const failed = store.listTimers(run.id)[0];
+    expect(failed).toMatchObject({ lastError: "enter broke", leaseUntil: null });
+    expect(failed?.failedAt).toBe(clock);
+    expect(clock - firstTry).toBeLessThanOrEqual(EFFECT_GIVE_UP_MS);
+    expect(throws).toBe(failed?.attempts ?? -1);
+    expect(store.getRun(run.id)?.state).toBe("a");
+    clock += 2 * EFFECT_GIVE_UP_MS;
+    expect((await pass()).timers).toBe(0);
+    expect(store.nextDueAt(["broken"])).toBeNull();
+  });
+});
+
+describe("effect(): keys", () => {
+  it("the same effect queued twice in one step: the second key gets :2", async () => {
+    const twice = flow("twice", {
+      initial: "a",
+      effects: { ping: (_n: number) => undefined, pong: () => undefined },
+      states: {
+        a: {
+          enter: ({ effect }) => {
+            effect("ping", 1);
+            effect("pong");
+            effect("ping", 2);
+            effect("ping", 3);
+          },
+          on: { again: "a" },
+        },
+      },
+    });
+    const run = await twice.start({}, { key: visitor });
+    await runner.engine.send(twice, visitor, "again");
+    expect(store.listEffects(run.id).map((effect) => effect.key)).toEqual([
+      `run:${run.id}:1:ping`,
+      `run:${run.id}:1:pong`,
+      `run:${run.id}:1:ping:2`,
+      `run:${run.id}:1:ping:3`,
+      `run:${run.id}:2:ping`,
+      `run:${run.id}:2:pong`,
+      `run:${run.id}:2:ping:2`,
+      `run:${run.id}:2:ping:3`,
+    ]);
+  });
+});
+
+describe("store: nextDueAt", () => {
+  it("the earliest of unleased due times, leases, and idle times", async () => {
+    const otp = otpFlow([]);
+    await otp.start({}, { key: visitor });
+    // The queued effect is due now.
+    expect(store.nextDueAt(["otp"])).toBe(clock);
+    store.claimEffects({
+      flows: ["otp"],
+      now: clock,
+      leaseMs: 30 * SECOND,
+      limit: 10,
+      retry: RETRY,
+    });
+    // A leased row is due again when its lease ends, before the 5m timer.
+    expect(store.nextDueAt(["otp"])).toBe(clock + 30 * SECOND);
+    store.database.exec("UPDATE fast_flow_effects SET status = 'done', lease_until = NULL");
+    expect(store.nextDueAt(["otp"])).toBe(clock + 5 * MINUTE);
+    expect(store.nextDueAt(["other"])).toBeNull();
   });
 });
 
@@ -569,6 +826,7 @@ describe("runner: two runners on one file", () => {
     for (let round = 0; round < 4; round++) {
       clock += 30 * SECOND;
       await Promise.all([a.tick(), b.tick(), a.tick(), b.tick()]);
+      await Promise.all([a.settle(), b.settle()]);
     }
     // Per run: enter of a, the 30s effect timer, enter of b.
     expect(Object.keys(runs)).toHaveLength(120);

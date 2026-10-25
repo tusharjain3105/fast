@@ -58,8 +58,16 @@ export interface TimerRecord {
   readonly stateEntry: number;
   readonly dueAt: number;
   readonly target: TimerTarget;
+  /** Also holds a timer whose step threw until its next try. */
   readonly leaseUntil: number | null;
   readonly firedAt: number | null;
+  /** Tries so far, counted when claimed. */
+  readonly attempts: number;
+  /** When it was first tried; retries give up a fixed time after this. */
+  readonly firstAttemptAt: number | null;
+  readonly lastError: string | null;
+  /** Set when its step kept throwing past the retry limit; it never fires after that. */
+  readonly failedAt: number | null;
 }
 
 export type EffectStatus = "queued" | "done" | "failed";
@@ -77,8 +85,10 @@ export interface EffectRecord {
   readonly nextAt: number;
   readonly leaseUntil: number | null;
   readonly lastError: string | null;
-  /** When the step queued it; retries give up a fixed time after this. */
+  /** When the step queued it. */
   readonly createdAt: number;
+  /** When it was first tried; retries give up a fixed time after this, not after queueing. */
+  readonly firstAttemptAt: number | null;
 }
 
 /** The outcome of one try of an effect, written only while the runner still holds its lease. */
@@ -91,12 +101,35 @@ export interface EffectAttempt {
   readonly lastError: string | null;
 }
 
-/** Due rows the runner may take: of these flows, due by `now`, unleased or with a lapsed lease. */
+/** A timer whose step threw: held until `retryAt`, or failed for good. */
+export interface TimerFailure {
+  readonly id: string;
+  readonly leaseUntil: number;
+  /** Null gives up: the timer is marked failed at `now`. */
+  readonly retryAt: number | null;
+  readonly now: number;
+  readonly lastError: string;
+}
+
+/** How claims count tries, so a process that dies mid-try still backs off and gives up. */
+export interface RetryPolicy {
+  /** The wait after the `attempts`-th try. */
+  delay(attempts: number): number;
+  /** A row first tried longer ago than this is failed instead of claimed again. */
+  readonly giveUpMs: number;
+}
+
+/**
+ * Due rows the runner may take: of these flows, due by `now`, unleased or with a lapsed
+ * lease. Each claimed row's attempts go up by one, and its lease covers at least the
+ * retry wait, so a crash during the try retries on the same schedule as a throw.
+ */
 export interface ClaimQuery {
   readonly flows: readonly string[];
   readonly now: number;
-  readonly leaseUntil: number;
+  readonly leaseMs: number;
   readonly limit: number;
+  readonly retry: RetryPolicy;
 }
 
 export interface FlowStore {
@@ -133,6 +166,8 @@ export interface FlowStore {
   markTimerFired(id: string, at: number): void;
   /** Leases due, unfired timers in due order; one transaction, so two runners never share one. */
   claimTimers(query: ClaimQuery): TimerRecord[];
+  /** False when the lease was lost, so nothing was written. */
+  failTimer(failure: TimerFailure): boolean;
 
   insertEffect(effect: EffectRecord): void;
   listEffects(runId: string): EffectRecord[];
@@ -144,6 +179,8 @@ export interface FlowStore {
 
   /** Drops the leases a runner holds, so another process can take the rows at once. */
   releaseLease(kind: "timer" | "effect", id: string, leaseUntil: number): void;
+  /** Moves a held lease from `leaseUntil` to `next`; false when another runner has the row. */
+  renewLease(kind: "timer" | "effect", id: string, leaseUntil: number, next: number): boolean;
   /** The earliest due time of an unfired timer, a queued effect or an idle run, among these flows. */
   nextDueAt(flows: readonly string[]): number | null;
 

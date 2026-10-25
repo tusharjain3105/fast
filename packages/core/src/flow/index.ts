@@ -38,6 +38,8 @@ export { createSqliteFlowStore, type SqliteFlowStoreOptions } from "./sqlite-sto
 export type { StepCommit } from "./step";
 export type {
   ClaimQuery,
+  RetryPolicy,
+  TimerFailure,
   EffectAttempt,
   EffectRecord,
   EffectStatus,
