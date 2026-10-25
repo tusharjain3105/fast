@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**98 of 130 PRDs complete**, 399 of 498 tasks ticked.
+**99 of 130 PRDs complete**, 400 of 498 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (32)
+## Open (31)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -53,11 +53,10 @@ its own commits and solution note saying the old number.
 | 146 | [rate-limit-and-client-ip](./prd-146-rate-limit-and-client-ip/) | Login and API routes can be rate limited, keyed on the real client IP behind a proxy | Not started |
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
-| 149 | [flows](./prd-149-flows/) | A multi-step activity is one flow whose runs survive restarts and retries, and schedule their own follow-ups | In progress (4/5) |
 | 150 | [flow-pages](./prd-150-flow-pages/) | A page shows a flow run's real step on first paint and sends its events safely over any network, with or without JavaScript | Not started |
 | 151 | [flow-studio-cli](./prd-151-flow-studio-cli/) | Every flow and run is visible and fixable from Studio and the terminal | Not started |
 
-## Complete (98)
+## Complete (99)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -159,6 +158,7 @@ its own commits and solution note saying the old number.
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | 3 | yes |
 | 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | 3 | yes |
 | 142 | [landing-v2](./prd-142-landing-v2/) | A second landing page, built on the latest Fast, that makes a developer want to try it | 2 | yes |
+| 149 | [flows](./prd-149-flows/) | A multi-step activity is one flow whose runs survive restarts and retries, and schedule their own follow-ups | 5 | yes |
 
 ## Planned, with no folder yet
 
