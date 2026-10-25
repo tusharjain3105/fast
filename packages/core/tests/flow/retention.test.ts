@@ -1,7 +1,13 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { createFlowRunner, createSqliteFlowStore, flow, isFlowError } from "../../src/flow";
+import {
+  createFlowRunner,
+  createSqliteFlowStore,
+  flow,
+  isFlowError,
+  maskSecrets,
+} from "../../src/flow";
 import type { FlowEngine, FlowRunner, FlowStore } from "../../src/flow";
 import { _resetFlowRegistry } from "../../src/flow/registry";
 import { testFlow } from "../../src/testing";
@@ -120,6 +126,14 @@ describe("flow history: masking", () => {
     expect(change?.input).toEqual({ pin: "[masked]", newPin: "[masked]", note: "x" });
   });
 
+  it("an own __proto__ field is copied as data, masked inside, and the prototype is untouched", () => {
+    const input = JSON.parse('{"__proto__": {"password": "hunter22"}, "name": "Ada"}') as object;
+    const masked = maskSecrets(input) as Record<string, unknown>;
+    expect(Object.getPrototypeOf(masked)).toBe(Object.prototype);
+    expect(Object.hasOwn(masked, "__proto__")).toBe(true);
+    expect(JSON.stringify(masked)).toBe('{"__proto__":{"password":"[masked]"},"name":"Ada"}');
+  });
+
   it("secret must be a list of field names", () => {
     expect(() =>
       flow("bad", {
@@ -153,7 +167,7 @@ describe("flow history: masking", () => {
       { token: "tok_other" },
       { eventId: "n1" },
     );
-    expect(again).toEqual(first);
+    expect(again).toEqual({ ...first, duplicate: true });
     const rows = store.database.query("SELECT input, result FROM fast_flow_events").all();
     expect(JSON.stringify(rows)).not.toContain("tok_secret");
   });
@@ -244,6 +258,37 @@ describe("flow history: retention", () => {
     clock += HOUR;
     await runner.tick();
     expect(store.getRun(third)?.erasedAt).not.toBeNull();
+  });
+
+  it("a run with a queued or running effect is kept until the effect is done or failed", async () => {
+    const flaky = flow("flaky", {
+      initial: "a",
+      retain: "1h",
+      effects: {
+        fail: (): void => {
+          throw new Error("provider down");
+        },
+      },
+      states: {
+        a: { on: { finish: "b" } },
+        b: { final: true, enter: ({ effect }) => effect("fail") },
+      },
+    });
+    await engine.send(flaky, visitor, "finish");
+    const id = store.listRunsByKey("flaky", "v1")[0]?.id ?? "";
+    for (let hour = 0; hour < 23; hour++) {
+      clock += HOUR;
+      await runner.tick();
+      await runner.settle();
+    }
+    expect(store.getRun(id)?.erasedAt).toBeNull();
+    expect(store.listEffects(id)[0]?.status).toBe("queued");
+    for (let hour = 0; hour < 4; hour++) {
+      clock += HOUR;
+      await runner.tick();
+      await runner.settle();
+    }
+    expect(store.getRun(id)?.erasedAt).not.toBeNull();
   });
 
   it("an erased run is left as it is", async () => {

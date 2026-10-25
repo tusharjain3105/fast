@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { readdirSync } from "node:fs";
 
 import { _setFlowEngine, defaultFlowEngine, flow } from "../../src/flow";
 import { _resetFlowRegistry, listFlows } from "../../src/flow/registry";
@@ -154,12 +153,12 @@ describe("testFlow(): the harness", () => {
     expect(await b.server.list()).toEqual([]);
   });
 
-  it("writes nothing to disk", async () => {
-    const before = readdirSync(process.cwd()).sort();
+  // Asserted on the store itself: a listing of the working directory races other test files.
+  it("writes nothing to disk: the store is in memory", async () => {
     const t = testFlow(counter());
     await t.send("add");
     await t.advance("10m");
+    expect(t.database.filename).toBe(":memory:");
     t.close();
-    expect(readdirSync(process.cwd()).sort()).toEqual(before);
   });
 });

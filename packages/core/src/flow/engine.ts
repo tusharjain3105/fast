@@ -453,9 +453,9 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   ): Promise<Attempt> {
     const store = await getStore();
     const draft = await draftForEvent(flow, ref, event);
-    if (draft.kind !== "found" && sendOptions.eventId !== undefined) {
-      const recorded = recordedOnEndedRun(store, flow._compiled, ref, sendOptions.eventId);
-      if (recorded !== null) return done(recorded.result as SendResult);
+    if (sendOptions.eventId !== undefined) {
+      const recorded = recordedEvent(store, flow._compiled, ref, draft, sendOptions.eventId);
+      if (recorded !== null) return done({ ...(recorded.result as SendResult), duplicate: true });
     }
     if (draft.kind === "missing") {
       return done({
@@ -473,10 +473,6 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     const refuse = (reason: SendReason): Attempt =>
       done({ applied: false, state: run.state, reason, runId: isNew ? null : run.id });
 
-    if (!isNew && sendOptions.eventId !== undefined) {
-      const recorded = store.getEvent(run.id, sendOptions.eventId);
-      if (recorded !== null) return done(recorded.result as SendResult);
-    }
     if (run.endedAt !== null) return refuse("ended");
     const spec: CompiledEvent | undefined =
       compiled.states[run.state]?.on[event] ?? compiled.on[event];
@@ -964,24 +960,24 @@ function checkListQuery(flowName: string, query: ListQuery): void {
 }
 
 /**
- * An event id an ended run of this key already applied. A retry that arrives after
- * the run ended (a provider resending the webhook that ended it) gets the first
- * answer back instead of `missing` or a fresh run.
+ * The event this id already applied: on the run the draft found, else on an ended run
+ * of the same key, newest first. A provider resending the webhook that ended a run
+ * gets that first answer back, and never applies it to the key's next run.
  */
-function recordedOnEndedRun(
+function recordedEvent(
   store: FlowStore,
   flow: CompiledFlow,
   ref: RunRef,
+  draft: EventRunDraft,
   eventId: string,
 ): EventRecord | null {
-  const resolved = resolveRunRef(flow, ref);
-  if (resolved.kind === "id") return null;
-  const ended = store.listRunsByKey(flow.name, resolved.key).filter((run) => run.endedAt !== null);
-  for (const run of ended.reverse()) {
-    const recorded = store.getEvent(run.id, eventId);
+  if (draft.kind === "found") {
+    const recorded = store.getEvent(draft.run.id, eventId);
     if (recorded !== null) return recorded;
   }
-  return null;
+  const resolved = resolveRunRef(flow, ref);
+  if (resolved.kind === "id") return null;
+  return store.findEndedRunEvent(flow.name, resolved.key, eventId);
 }
 
 function erasedStub(run: RunRecord, erasedAt: number): ErasedRun {

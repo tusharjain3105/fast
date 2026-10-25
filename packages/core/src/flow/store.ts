@@ -184,7 +184,8 @@ export interface FlowStore {
   eraseRun(id: string, now: number): boolean;
   /**
    * Retention (FR7): erases, as `eraseRun` does, up to `limit` runs of `flow` that ended
-   * at or before `endedBefore` and are not erased yet. Returns how many.
+   * at or before `endedBefore` and are not erased yet. A run with a queued effect
+   * (waiting, retrying or running) is skipped until it is done or failed. Returns how many.
    */
   purgeEndedRuns(flow: string, endedBefore: number, now: number, limit: number): number;
 
@@ -214,6 +215,8 @@ export interface FlowStore {
   listEvents(runId: string): EventRecord[];
   /** When the run last recorded an event with this name, for `cooldown`. */
   lastEventAt(runId: string, name: string): number | null;
+  /** The event with this id on the most recently ended run of `flow` and `key`, if any. */
+  findEndedRunEvent(flow: string, key: string, eventId: string): EventRecord | null;
 
   insertTimer(timer: TimerRecord): void;
   listTimers(runId: string): TimerRecord[];

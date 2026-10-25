@@ -238,7 +238,7 @@ describe("case study: login (02)", () => {
       { identifier: "ada@example.com" },
       { ...page, eventId: "e1" },
     );
-    expect(retry).toEqual(first);
+    expect(retry).toEqual({ ...first, duplicate: true });
     expect(t.effects.names()).toEqual(["sendCode"]);
   });
 
@@ -270,9 +270,10 @@ describe("case study: login (02)", () => {
     expect(stored?.input).toEqual({ password: "[masked]" });
     expect(JSON.stringify(t.history)).not.toContain("letmein");
     // The retry is answered from the stored result, which never held the input.
-    expect(await t.send("submit", { password: "letmein" }, { ...page, eventId: "p1" })).toEqual(
-      wrong,
-    );
+    expect(await t.send("submit", { password: "letmein" }, { ...page, eventId: "p1" })).toEqual({
+      ...wrong,
+      duplicate: true,
+    });
   });
 
   it("a new device: password, then a code, then signed in, one email, onboarding started", async () => {
@@ -648,7 +649,7 @@ describe("case study: order", () => {
     const retry = await t.send("paid", { paymentId: "pi_1" }, { eventId: "evt_1" });
     expect(t.state).toBe("refunded");
     // The provider's retry arrives after the run ended and still gets the first answer.
-    expect(retry).toEqual(first);
+    expect(retry).toEqual({ ...first, duplicate: true });
     expect(t.effects.names().filter((name) => Object.is(name, "refund"))).toHaveLength(1);
     expect(holds(t)).toEqual([]);
 
@@ -683,6 +684,8 @@ describe("case study: order", () => {
       );
     }
     expect(results.every((result) => result.applied && Object.is(result.state, "paid"))).toBe(true);
+    // A webhook handler can tell the provider's resends apart.
+    expect(results.map((result) => result.duplicate === true)).toEqual([false, true, true]);
     expect(t.history.filter((entry) => Object.is(entry.name, "paid"))).toHaveLength(1);
     expect(t.effects.names().filter((name) => Object.is(name, "confirmationEmail"))).toHaveLength(
       1,

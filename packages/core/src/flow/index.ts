@@ -74,6 +74,7 @@ export type {
 } from "./store";
 export type {
   AnyFlow,
+  BuiltInState,
   CompiledEvent,
   CompiledFlow,
   CompiledState,

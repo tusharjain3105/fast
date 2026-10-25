@@ -1,7 +1,8 @@
 // `@fast/core/testing`: calling an app's server functions from `bun test` the way
-// the browser does (PRD-82), and driving a flow's runs on a fake clock (PRD-149). A call goes through the same endpoint code as a
-// real one, so the app's middleware, its request context and the rpc codec all
-// apply. Studio's Playground writes tests that use it.
+// the browser does (PRD-82), and driving a flow's runs on a fake clock (PRD-149). A
+// call goes through the same endpoint code as a real one, so the app's middleware,
+// its request context and the rpc codec all apply. Studio's Playground writes tests
+// that use it.
 
 import { join } from "node:path";
 

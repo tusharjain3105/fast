@@ -315,6 +315,11 @@ export interface SendResult {
   readonly errors?: Readonly<Record<string, string>>;
   /** The input failed the event's schema; nothing was saved. */
   readonly issues?: readonly string[];
+  /**
+   * The event id was already applied: this is that first result, replayed, and nothing
+   * changed now. Absent on a first send.
+   */
+  readonly duplicate?: true;
 }
 
 /** `page` and `server` are callers; `timer` is a fired timer. */
@@ -398,17 +403,20 @@ export interface StartOptions {
   readonly actor?: string;
 }
 
+/** States every flow has without declaring them: `expired`, reached through `idle`. */
+export type BuiltInState = "expired";
+
 export interface FlowDefinition<S extends string = string, D = FlowData, DI = FlowData> {
   readonly name: string;
   readonly initial: S;
   readonly _compiled: CompiledFlow;
   /** Starts a run for the key, or returns the live run it already has. */
-  start(input?: DI, options?: StartOptions): Promise<RunSnapshot<S, D>>;
+  start(input?: DI, options?: StartOptions): Promise<RunSnapshot<S | BuiltInState, D>>;
   /** Applies one event to the run the key or `{ id }` names. Never throws for a refused event. */
   send(ref: RunRef, event: string, input?: unknown, options?: SendOptions): Promise<SendResult>;
   /** The live run for a key, or any run by `{ id }`; an erased run is its stub. A read never creates. */
-  get(ref: RunRef): Promise<RunDetails<S, D> | ErasedRun | null>;
-  list(query?: ListQuery<S>): Promise<RunSnapshot<S, D>[]>;
+  get(ref: RunRef): Promise<RunDetails<S | BuiltInState, D> | ErasedRun | null>;
+  list(query?: ListQuery<S | BuiltInState>): Promise<RunSnapshot<S | BuiltInState, D>[]>;
   /**
    * Deletes the data, event inputs, timers and effects of the run `{ id }` names, or of
    * every run (live or ended) of a key, keeping a stub `{ id, flow, erasedAt }` for each.

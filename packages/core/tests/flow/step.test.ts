@@ -264,7 +264,7 @@ describe("send(): event ids", () => {
     const first = await engine.send(login, visitor, "verify", { code: "1" }, { eventId: "e9" });
     const rev = store.getRun(first.runId as string)?.rev;
     const again = await engine.send(login, visitor, "verify", { code: "1" }, { eventId: "e9" });
-    expect(again).toEqual(first);
+    expect(again).toEqual({ ...first, duplicate: true });
     expect(first).toEqual({
       applied: true,
       state: "otp",
@@ -292,7 +292,7 @@ describe("send(): event ids", () => {
       { identifier: "ada" },
       { eventId: "e1" },
     );
-    expect(again).toEqual(first);
+    expect(again).toEqual({ ...first, duplicate: true });
     expect(trace.handled).toEqual(["submit"]);
   });
 
@@ -354,7 +354,7 @@ describe("send(): event ids", () => {
       {},
       { eventId: "e1" },
     );
-    expect(again).toEqual(first);
+    expect(again).toEqual({ ...first, duplicate: true });
   });
 });
 
@@ -859,7 +859,7 @@ describe("send(): the commit", () => {
     });
     const run = await duplicate.start({}, { key: visitor });
     const result = await engine.send(duplicate, visitor, "go", undefined, { eventId: "dup" });
-    expect(result).toEqual({ ...winner, runId: run.id });
+    expect(result).toEqual({ ...winner, runId: run.id, duplicate: true });
     expect(calls).toBe(1);
     expect(db.query("SELECT note FROM audit").all()).toEqual([{ note: "winner" }]);
     expect(store.listEvents(run.id).filter((event) => event.eventId === "dup")).toHaveLength(1);

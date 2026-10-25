@@ -32,7 +32,7 @@ Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js
 | `from` | `"server"` | Who may send the flow's events: `"page"` or `"server"`. Each event can override it |
 | `on` | `{}` | Events accepted in every state, such as `{ finished: "done" }` |
 | `external` | `[]` | Events from outside systems (webhooks) that every non-final state must handle or set to `ignore`; checked when the flow is defined |
-| `idle` | none | A run untouched this long moves to the built-in final state `expired` |
+| `idle` | none | A run untouched this long moves to the built-in final state `expired`, which the run and `list()` types include |
 | `retain` | `"30d"` | How long an ended run keeps its history before only a stub is left. Also how long a retired version's code is kept |
 | `secret` | `[]` | Extra input field names masked in history, besides `password`, `code`, `otp` and `token` |
 | `migrate` | `{}` | `{ oldState: "newState" }`: where runs in a removed state go on upgrade |
@@ -76,6 +76,7 @@ interface SendResult {
   runId: string | null;
   reason?: "missing" | "ended" | "not-allowed" | "server-only" | "cooldown" | "invalid" | "ignored" | "conflict";
   errors?: Record<string, string>;   // from fail()
+  duplicate?: true;                  // a replay: this event id was already applied
   issues?: string[];                 // from the input schema
 }
 ```
@@ -127,7 +128,7 @@ so storing every step is not the expensive part of a request.
 
 | Guarantee | Meaning |
 |---|---|
-| Events apply once | An event id changes a run at most once. A retry, even one that arrives after the run ended, gets the first result back |
+| Events apply once | An event id changes a run at most once. A retry gets the first result back with `duplicate: true`: on the run it applied to, or, when sent by key, on the key's most recently ended run that recorded it, even if a new run for the key is live by then. A retry by `{ id }` checks that run only |
 | Steps are atomic | The state, the data patch, the event record, the timers started and cancelled, the effects queued and the `db.write()` callbacks are saved in one transaction |
 | Order | Events on one run apply one at a time. A stale event (sent from a state the run has left) is refused with the current state |
 | Effects run at least once, keyed for once | An effect runs after its step is saved and is retried until it succeeds or gives up. Its `key` is stable across retries, so a provider that honours idempotency keys delivers once |
@@ -253,12 +254,15 @@ export const POST = route({}, async ({ request }) => {
   const result = await order.send({ orderId: evt.orderId }, "paid", { paymentId: evt.paymentId }, {
     eventId: evt.id,                       // the provider's id: its retries apply once
   });
-  return Response.json({ applied: result.applied });   // 200 either way, or the provider retries
+  // 200 either way, or the provider retries; result.duplicate marks one of its resends
+  return Response.json({ applied: result.applied, duplicate: result.duplicate === true });
 });
 ```
 
-A repeat of an event id returns the stored result of the first one, so a provider's
-third delivery answers `applied: true` exactly as the first did.
+A repeat of an event id returns the stored result of the first one with
+`duplicate: true`, so a provider's third delivery answers `applied: true` as the first
+did, and the handler can still tell it was a resend. Nothing is applied twice, also
+when the run that event ended has since been replaced by a new run for the same key.
 
 ### Starting another flow
 
@@ -295,10 +299,14 @@ definition drops a state that live page-facing runs occupy refuses to start unti
   at any depth, plus the names in the flow's or the event's `secret`, are stored as
   `"[masked]"`. The handler receives the real input. The stored result of an event
   holds its state and errors, never its input, so a repeat answer leaks nothing.
-  Data and effect args are stored as given: keep secrets out of them.
+  Names match exactly (apart from case): `newPassword` or `pin` are not masked unless
+  listed, as in `secret: ["newPassword", "pin"]`. Data and effect args are stored as
+  given: keep secrets out of them.
 - **Retention.** Once an hour the runner turns runs that ended more than `retain` ago
   into a stub: events, timers, effects and data are deleted, and `get({ id })` returns
-  `{ erased: true, id, flow, erasedAt }`. Live runs keep their history however old.
+  `{ erased: true, id, flow, erasedAt }`. Live runs keep their history however old, and
+  an ended run with an effect still queued or retrying is kept until the effect is done
+  or failed.
 - **Erasure.** `erase(key)` does the same at once for every run the key has had;
   `erase({ id })` for one run.
 

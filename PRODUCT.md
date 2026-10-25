@@ -707,7 +707,7 @@ await onboarding.send({ user: userId }, "finished");  // leaving the state cance
 
 | Guarantee | How |
 |---|---|
-| An event applies once | Event ids; a retry gets the first result back |
+| An event applies once | Event ids; a retry gets the first result back, marked `duplicate: true` |
 | A step is atomic | State, data, event, timers, effects and `db.write()` commit in one SQLite transaction |
 | Effects run at least once | Queued with the step, run after commit with a stable `key`, retried 1 s doubling to 1 h for 24 h |
 | Timers fire after downtime | Timer rows; the runner in `fast dev` / `fast start` fires overdue ones on start |

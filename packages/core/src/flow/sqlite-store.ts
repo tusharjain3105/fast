@@ -487,6 +487,9 @@ export function createSqliteFlowStore(
       .query(
         `SELECT id FROM fast_flow_runs
           WHERE flow = ?1 AND ended_at IS NOT NULL AND erased_at IS NULL AND ended_at <= ?2
+            AND NOT EXISTS (
+              SELECT 1 FROM fast_flow_effects AS e WHERE e.run_id = fast_flow_runs.id AND e.status = 'queued'
+            )
           ORDER BY ended_at LIMIT ?3`,
       )
       .all(flow, endedBefore, limit) as { id: string }[];
@@ -558,6 +561,18 @@ export function createSqliteFlowStore(
         purged: purged.map((row) => row.version),
       };
     });
+  }
+
+  function findEndedRunEvent(flow: string, key: string, eventId: string): EventRecord | null {
+    const row = db
+      .query(
+        `SELECT e.* FROM fast_flow_runs AS r
+          JOIN fast_flow_events AS e ON e.run_id = r.id AND e.event_id = ?3
+          WHERE r.flow = ?1 AND r.run_key = ?2 AND r.ended_at IS NOT NULL
+          ORDER BY r.ended_at DESC, r.rowid DESC LIMIT 1`,
+      )
+      .get(flow, key, eventId) as EventRow | null;
+    return row === null ? null : toEvent(row);
   }
 
   function getEvent(runId: string, eventId: string): EventRecord | null {
@@ -857,6 +872,7 @@ export function createSqliteFlowStore(
     listVersions,
     retireVersions,
     getEvent,
+    findEndedRunEvent,
     insertEvent,
     listEvents,
     lastEventAt,

@@ -40,7 +40,13 @@ export function maskSecrets(
   } else {
     const copy: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      copy[key] = fields.has(key.toLowerCase()) ? MASKED : maskSecrets(item, fields, seen);
+      // defineProperty keeps an own "__proto__" key (JSON.parse makes one) as data, not the prototype.
+      Object.defineProperty(copy, key, {
+        value: fields.has(key.toLowerCase()) ? MASKED : maskSecrets(item, fields, seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     masked = copy;
   }

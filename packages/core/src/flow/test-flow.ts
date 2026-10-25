@@ -14,6 +14,7 @@ import { createSqliteFlowStore } from "./sqlite-store";
 import type { EventRecord, RunRecord, TimerRecord } from "./store";
 import type {
   AnyEffect,
+  BuiltInState,
   AnyFlow,
   EffectContext,
   ErasedRun,
@@ -68,20 +69,20 @@ export interface TestFlowEffects {
 
 /** The server API (`flow.start`, `send`, `get`, `list`, `erase`) on the harness's store and clock. */
 export interface TestFlowServer<S extends string, D, DI> {
-  start(input?: DI, options?: StartOptions): Promise<RunSnapshot<S, D>>;
+  start(input?: DI, options?: StartOptions): Promise<RunSnapshot<S | BuiltInState, D>>;
   send(ref: RunRef, event: string, input?: unknown, options?: SendOptions): Promise<SendResult>;
-  get(ref: RunRef): Promise<RunDetails<S, D> | ErasedRun | null>;
-  list(query?: ListQuery<S>): Promise<RunSnapshot<S, D>[]>;
+  get(ref: RunRef): Promise<RunDetails<S | BuiltInState, D> | ErasedRun | null>;
+  list(query?: ListQuery<S | BuiltInState>): Promise<RunSnapshot<S | BuiltInState, D>[]>;
   erase(ref: RunRef): Promise<ErasedRun[]>;
 }
 
 export interface TestFlow<S extends string = string, D = FlowData, DI = FlowData> {
   readonly key: RunRef;
-  /** The run's state, or `initial` before it exists. `expired` is built in for flows with `idle`. */
-  readonly state: S | "expired";
+  /** The run's state, or `initial` before it exists. */
+  readonly state: S | BuiltInState;
   readonly data: D;
   /** The run; throws before it exists. */
-  readonly run: RunSnapshot<S, D>;
+  readonly run: RunSnapshot<S | BuiltInState, D>;
   readonly history: RunHistoryEntry[];
   /** The run's timer rows: pending ones, and effect-only ones fired in the current state. */
   readonly timers: RunTimer[];
@@ -91,13 +92,13 @@ export interface TestFlow<S extends string = string, D = FlowData, DI = FlowData
   readonly server: TestFlowServer<S, D, DI>;
   /** The in-memory database the steps commit to, for `db.write()` assertions. */
   readonly database: Database;
-  start(input?: DI): Promise<RunSnapshot<S, D>>;
+  start(input?: DI): Promise<RunSnapshot<S | BuiltInState, D>>;
   /** Sends one event to the run (server sender unless `options.sender` says `page`). */
   send(event: string, input?: unknown, options?: SendOptions): Promise<SendResult>;
   /** Moves the clock on, firing due timers and effects in order on the way. */
   advance(by: Duration | number): Promise<void>;
   /** The run with its timers, effects and history; null before it exists or once erased. */
-  get(): Promise<RunDetails<S, D> | null>;
+  get(): Promise<RunDetails<S | BuiltInState, D> | null>;
   close(): void;
 }
 
@@ -278,12 +279,12 @@ export function testFlow<S extends string, D, DI>(
     return currentId === null ? null : store.getRun(currentId);
   }
 
-  async function start(input?: DI): Promise<RunSnapshot<S, D>> {
+  async function start(input?: DI): Promise<RunSnapshot<S | BuiltInState, D>> {
     autoStarted = true;
     const run = await engine.start(definition, input ?? options.data ?? {}, { key });
     currentId = run.id;
     await drain();
-    return run as RunSnapshot<S, D>;
+    return run as RunSnapshot<S | BuiltInState, D>;
   }
 
   async function send(
@@ -298,11 +299,11 @@ export function testFlow<S extends string, D, DI>(
     return result;
   }
 
-  async function get(): Promise<RunDetails<S, D> | null> {
+  async function get(): Promise<RunDetails<S | BuiltInState, D> | null> {
     const run = current();
     if (run === null) return null;
     const details = await engine.get(definition, { id: run.id });
-    return details === null || details.erased ? null : (details as RunDetails<S, D>);
+    return details === null || details.erased ? null : (details as RunDetails<S | BuiltInState, D>);
   }
 
   const effects: TestFlowEffects = {
@@ -333,7 +334,7 @@ export function testFlow<S extends string, D, DI>(
     async start(input, startOptions) {
       const run = await engine.start(definition, input ?? {}, startOptions);
       await drain();
-      return run as RunSnapshot<S, D>;
+      return run as RunSnapshot<S | BuiltInState, D>;
     },
     async send(ref, event, input, sendOptions) {
       const result = await engine.send(definition, ref, event, input, sendOptions);
@@ -341,28 +342,31 @@ export function testFlow<S extends string, D, DI>(
       return result;
     },
     async get(ref) {
-      return (await engine.get(definition, ref)) as RunDetails<S, D> | ErasedRun | null;
+      return (await engine.get(definition, ref)) as
+        | RunDetails<S | BuiltInState, D>
+        | ErasedRun
+        | null;
     },
     async list(query) {
-      return (await engine.list(definition, query)) as RunSnapshot<S, D>[];
+      return (await engine.list(definition, query)) as RunSnapshot<S | BuiltInState, D>[];
     },
     erase: (ref) => engine.erase(definition, ref),
   };
 
   return {
     key,
-    get state(): S | "expired" {
-      return (current()?.state ?? definition.initial) as S | "expired";
+    get state(): S | BuiltInState {
+      return (current()?.state ?? definition.initial) as S | BuiltInState;
     },
     get data(): D {
       return (current()?.data ?? {}) as D;
     },
-    get run(): RunSnapshot<S, D> {
+    get run(): RunSnapshot<S | BuiltInState, D> {
       const run = current();
       if (run === null) {
         throw new Error("testFlow(): no run yet; send an event or call start() first");
       }
-      return run as RunSnapshot<S, D>;
+      return run as RunSnapshot<S | BuiltInState, D>;
     },
     get history(): RunHistoryEntry[] {
       const run = current();

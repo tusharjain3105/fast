@@ -10,6 +10,7 @@ import { secretFields } from "./mask";
 import { lookupFlow, registerFlow } from "./registry";
 import type {
   AnyFlow,
+  BuiltInState,
   ErasedRun,
   RunDetails,
   AnyEffect,
@@ -361,16 +362,22 @@ function defineFlow<S extends string, D, DI>(
     _compiled: compiled,
     async start(input, startOptions) {
       const run = await defaultFlowEngine().start(latest(), input, startOptions);
-      return run as RunSnapshot<S, D>;
+      return run as RunSnapshot<S | BuiltInState, D>;
     },
     send(ref, event, input, sendOptions) {
       return defaultFlowEngine().send(latest(), ref, event, input, sendOptions);
     },
     async get(ref) {
-      return (await defaultFlowEngine().get(latest(), ref)) as RunDetails<S, D> | ErasedRun | null;
+      return (await defaultFlowEngine().get(latest(), ref)) as
+        | RunDetails<S | BuiltInState, D>
+        | ErasedRun
+        | null;
     },
     async list(query) {
-      return (await defaultFlowEngine().list(latest(), query)) as RunSnapshot<S, D>[];
+      return (await defaultFlowEngine().list(latest(), query)) as RunSnapshot<
+        S | BuiltInState,
+        D
+      >[];
     },
     erase(ref) {
       return defaultFlowEngine().erase(latest(), ref);
