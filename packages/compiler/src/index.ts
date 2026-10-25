@@ -875,7 +875,7 @@ function rewriteReactiveIdentifiers(
       // before the method name by appending to the object identifier.
       // q.href(value) calls the searchParam()'s own link builder (PRD-135); a bare
       // q.href is a field of its value, so only the callee of a call is exempt.
-      if (!isSearchParamHrefCallee(call.callee, searchParamIds, preferenceIds)) {
+      if (!isSearchParamHrefCallee(call.callee, searchParamIds)) {
         rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds, preferenceIds);
       }
       // searchParam.href([page, 2]): each pair starts with the param itself, not its value.
