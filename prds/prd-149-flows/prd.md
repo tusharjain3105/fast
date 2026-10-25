@@ -14,6 +14,7 @@
 | [03-user-experience.md](./03-user-experience.md) | Every end-user situation the flow must get right (refresh, two tabs, back, new device, outage) |
 | [04-engine.md](./04-engine.md) | How exactly-once and survive-a-restart are guaranteed: data model, runner, versioning, security |
 | [05-approaches-and-questions.md](./05-approaches-and-questions.md) | Three approaches, the recommendation, the questions, and the changes C1-C10 found by the case studies |
+| [API options](https://claude.ai/artifact/TC6nQKTf8KyW5QNbJRRHcE) | The same login written four ways: states object, folder per flow, compiled script, pure reducer |
 | [Case studies](https://claude.ai/artifact/4RjYS6qLBmup5ektYfDRFH) | An order and a marketplace seller verification written in the API and pushed through their hard situations |
 
 ## One-paragraph pitch
