@@ -6,15 +6,7 @@ import type { FastRegister } from "../index";
 import { type Computed, compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
 import { type State, state } from "../reactivity/state";
-import { serverStorage } from "../server/context";
-import { isTrackedFill } from "../ssr/request-reads";
-import {
-  PREFERENCE_COOKIE_MAX_AGE,
-  PREFERENCE_COOKIE_PREFIX,
-  type PreferenceSpec,
-  type PreferenceValue,
-  validPreference,
-} from "./spec";
+import { PREFERENCE_COOKIE_MAX_AGE, PREFERENCE_COOKIE_PREFIX, type PreferenceValue } from "./spec";
 
 type RegisteredPreferences = FastRegister extends { config: infer C }
   ? C extends { preferences?: infer P }
@@ -71,52 +63,24 @@ interface HeadScriptApi {
 
 const CHANNEL = "fast-preferences";
 
-const specs = new Map<string, PreferenceSpec>();
-
-/** The server's copy of the declared preferences, set once from fast.config.ts. */
-export function _setPreferenceSpecs(list: readonly PreferenceSpec[]): void {
-  specs.clear();
-  for (const spec of list) specs.set(spec.name, spec);
-}
-
-function undeclared(name: string): Error {
+/** The error for a name fast.config.ts does not declare. */
+export function _undeclaredPreference(name: string): Error {
   return new Error(
     `preference(${JSON.stringify(name)}): fast.config.ts declares no preference named ${JSON.stringify(name)}.`,
   );
 }
 
-// ---------------------------------------------------------------------------
-// Server: the request's cookie, or the default
-// ---------------------------------------------------------------------------
+type ServerPreference = (name: string) => Preference<PreferenceValue>;
 
-function serverChoice(spec: PreferenceSpec): PreferenceValue {
-  const context = serverStorage.getStore();
-  // A cache fill is served to every visitor: it renders the default, and the head script
-  // applies each visitor's own choice. Checked first, so the fill records no cookie read.
-  if (context === undefined || isTrackedFill(context)) return spec.default;
-  return validPreference(spec, context.cookies.get(spec.cookie)) ?? spec.default;
-}
+// The server's side lives in ./server.ts, which the server installs, so a browser bundle
+// never carries the cookie validator or the cache-fill check.
+let serverPreference: ServerPreference = (name) => {
+  throw _undeclaredPreference(name);
+};
 
-function serverPreference(name: string): Preference<PreferenceValue> {
-  const spec = specs.get(name);
-  if (spec === undefined) throw undeclared(name);
-  return {
-    get value(): PreferenceValue {
-      return serverChoice(spec);
-    },
-    get applied(): PreferenceValue {
-      const choice = serverChoice(spec);
-      // No media query on the server: "system" renders as the query not matching.
-      return Object.is(choice, "system") && spec.system !== undefined ? spec.system.else : choice;
-    },
-    set value(_next: PreferenceValue) {
-      throw new Error(
-        `preference(${JSON.stringify(name)}): a preference is written in the browser, where the visitor chooses it.`,
-      );
-    },
-    peek: () => serverChoice(spec),
-    subscribe: () => () => {},
-  };
+/** Installed by ./server.ts. */
+export function _setServerPreference(next: ServerPreference): void {
+  serverPreference = next;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,7 +157,7 @@ function clientPreference(name: string): Preference<PreferenceValue> {
   // What the head script applied before the body painted: starting from it, hydration
   // leaves <html> as it is.
   const applied = api === undefined ? undefined : appliedChoice(api, name);
-  if (api === undefined || applied === undefined) throw undeclared(name);
+  if (api === undefined || applied === undefined) throw _undeclaredPreference(name);
   const choice = state<PreferenceValue>(applied);
   const resolved = resolvedState(api, name, choice);
   const handle: Preference<PreferenceValue> = {

@@ -14,7 +14,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { plugin } from "bun";
 
 import { _renderOutletSSR } from "../../../core/src/dom/layout-outlet";
-import { _setPreferenceSpecs } from "../../../core/src/preferences/preference";
+import { _setPreferenceSpecs } from "../../../core/src/preferences/server";
 import { readPreferenceSpecs } from "../../../core/src/preferences/spec";
 import { renderToString } from "../../../core/src/ssr/render";
 import { runWithServerUrl } from "../../../core/src/ssr/server-url";

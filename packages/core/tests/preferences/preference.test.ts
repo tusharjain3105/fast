@@ -10,11 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { h } from "../../src/dom/h";
 import { _renderOutletSSR } from "../../src/dom/layout-outlet";
 import { preferenceScript } from "../../src/preferences/head";
-import {
-  _resetPreferences,
-  _setPreferenceSpecs,
-  preference,
-} from "../../src/preferences/preference";
+import { _resetPreferences, preference } from "../../src/preferences/preference";
+import { _setPreferenceSpecs } from "../../src/preferences/server";
 import { readPreferenceSpecs } from "../../src/preferences/spec";
 import { compute } from "../../src/reactivity/compute";
 import { withTracking } from "../../src/reactivity/context";
