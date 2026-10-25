@@ -24,6 +24,7 @@ export default defineConfig({
     "csp.spec.ts",
     "csp-sweep.spec.ts",
     "cleanup.spec.ts",
+    "preferences.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

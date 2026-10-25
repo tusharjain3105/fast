@@ -14,6 +14,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { plugin } from "bun";
 
 import { _renderOutletSSR } from "../../../core/src/dom/layout-outlet";
+import { _setPreferenceSpecs } from "../../../core/src/preferences/preference";
+import { readPreferenceSpecs } from "../../../core/src/preferences/spec";
 import { renderToString } from "../../../core/src/ssr/render";
 import { runWithServerUrl } from "../../../core/src/ssr/server-url";
 import { transform } from "../../src/index";
@@ -234,6 +236,12 @@ async function render(
 }
 
 if (fixture.memoryDb === true) await prepareDatabase();
+// As the server does: preference(name) reads the app's declared preferences (PRD-144).
+const configFile = join(appDir, "fast.config.ts");
+if (existsSync(configFile)) {
+  const config = (await import(configFile)).default as { preferences?: unknown } | undefined;
+  _setPreferenceSpecs(readPreferenceSpecs(config?.preferences));
+}
 const viewers: [string, string | undefined][] = [["anon", undefined]];
 if (fixture.sessionEmail !== undefined) {
   viewers.push(["signed in", await signIn(fixture.sessionEmail)]);

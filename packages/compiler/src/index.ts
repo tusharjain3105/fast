@@ -29,6 +29,10 @@ export { compileSSRTemplates } from "./ssr-templates";
 // AST helpers — reactive .value detection
 // ---------------------------------------------------------------------------
 
+// Member names that read a signal: .value, and a preference's .applied (PRD-144). Wrapping
+// some other object's .applied costs a compute and changes nothing.
+const REACTIVE_MEMBERS: ReadonlySet<string> = new Set(["value", "applied"]);
+
 // Returns true if node contains a .value member access (existing signal read).
 // Handles all expression forms that could contain a signal read.
 function containsValueAccess(node: Expression): boolean {
@@ -38,7 +42,7 @@ function containsValueAccess(node: Expression): boolean {
       if (
         !m.computed &&
         m.property.type === "Identifier" &&
-        (m.property as IdentifierName).name === "value"
+        REACTIVE_MEMBERS.has((m.property as IdentifierName).name)
       ) {
         return true;
       }
