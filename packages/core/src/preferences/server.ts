@@ -49,4 +49,3 @@ function serverPreference(name: string): Preference<PreferenceValue> {
     subscribe: () => () => {},
   };
 }
-
