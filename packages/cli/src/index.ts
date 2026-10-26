@@ -149,7 +149,11 @@ if (!command) {
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
   console.log("  db       Database management");
-  console.log("  flows    Manage flow runs (flows upgrade <flow>)");
+  // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
+  const { findFlowFiles } = await import("./flows");
+  if (findFlowFiles(process.cwd()).length > 0) {
+    console.log("  flows    Flow runs: list, show, retry, cancel, send, advance, upgrade");
+  }
   console.log("  studio   Open Fast Studio");
   console.log("  upgrade  Move this app to the newest local Fast release\n");
   process.exit(0);
@@ -4913,7 +4917,7 @@ console.log("[binary] argv spoofed");
     break;
   }
 
-  // PRD-149: `fast flows upgrade <flow>`; PRD-151 adds the rest of the family.
+  // PRD-149: `fast flows upgrade <flow>`; PRD-151: list, show, retry, cancel, send, advance.
   case "flows": {
     const { loadFastConfig } = await import("./routes-dir");
     const { runFlowsCommand } = await import("./flows");

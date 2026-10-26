@@ -20,6 +20,9 @@ import {
 import { join, relative, resolve } from "node:path";
 
 import type { FlowBundle, FlowRunner, FlowVersions } from "../../core/src/flow";
+import { OPERATE_USAGE, runOperateCommand } from "./flows-cli";
+
+const OPERATE_COMMANDS = new Set(["show", "retry", "cancel", "send", "advance"]);
 
 const FLOWS_DIR = "flows";
 const FLOW_FILE = /\.flow\.(ts|tsx|js|jsx)$/;
@@ -330,7 +333,7 @@ function watchFlows(
 }
 
 // ---------------------------------------------------------------------------
-// fast flows: the command family (PRD-151 adds more subcommands)
+// fast flows: the command family. upgrade is here; the rest is in flows-cli.ts
 // ---------------------------------------------------------------------------
 
 export interface FlowsCommandOptions {
@@ -343,9 +346,11 @@ export interface FlowsCommandOptions {
 }
 
 const FLOWS_USAGE = [
-  "Usage: fast flows <command>",
+  "Usage: fast flows [command] [--db <path>] [--json]",
   "",
   "Commands:",
+  OPERATE_USAGE,
+  "",
   "  upgrade <flow> [--from <version>] [--map old:new]...",
   "      Move live runs of <flow> onto its latest version. migrate in the flow and",
   "      --map name where runs in a removed state go; runs whose state or data do",
@@ -391,10 +396,23 @@ function parseUpgradeArgs(args: readonly string[]): UpgradeArgs | string {
 export async function runFlowsCommand(options: FlowsCommandOptions): Promise<number> {
   const log = options.log ?? console.log;
   const error = options.error ?? console.error;
-  const [subcommand, ...rest] = options.args;
-  if (subcommand === undefined || Object.is(subcommand, "help")) {
+  // Flags may come first (`fast flows --db prod.db`); the first other word is the command.
+  const commandIndex = options.args.findIndex(
+    (arg, index) => !arg.startsWith("--") && !Object.is(options.args[index - 1], "--db"),
+  );
+  const subcommand = commandIndex === -1 ? undefined : options.args[commandIndex];
+  const rest = options.args.filter((_, index) => index !== commandIndex);
+  if (Object.is(subcommand, "help") || options.args.includes("--help")) {
     log(FLOWS_USAGE);
-    return subcommand === undefined ? 1 : 0;
+    return 0;
+  }
+  if (subcommand === undefined || OPERATE_COMMANDS.has(subcommand)) {
+    return runOperateCommand(
+      { projectPath: options.projectPath, config: options.config, log, error },
+      subcommand,
+      rest,
+      FLOWS_USAGE,
+    );
   }
   if (!Object.is(subcommand, "upgrade")) {
     error(`Unknown flows command: ${subcommand}\n\n${FLOWS_USAGE}`);
