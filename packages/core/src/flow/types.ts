@@ -267,6 +267,8 @@ export interface CompiledFlow {
   readonly effects: Readonly<Record<string, AnyEffect>>;
   readonly migrate: Readonly<Record<string, string>>;
   readonly states: Readonly<Record<string, CompiledState>>;
+  /** Lower-cased field names the flow masks: the defaults and its own `secret`. */
+  readonly secret: ReadonlySet<string>;
   /** Where the flow was defined, so a second file reusing the name is caught. */
   readonly site: string | null;
 }

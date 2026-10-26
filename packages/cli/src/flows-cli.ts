@@ -13,6 +13,7 @@ import {
   type ActionResult,
   advanceRun,
   cancelRun,
+  failingEffects,
   type FlowOverview,
   flowsOverview,
   retryRunEffect,
@@ -32,6 +33,8 @@ export interface FlowsCliOptions {
 /** What the flow files and flags gave the command to work with. */
 interface Session {
   readonly store: FlowStore;
+  /** The database file the store is on. */
+  readonly path: string;
   readonly engine: FlowEngine;
   readonly json: boolean;
   readonly context: ActionContext;
@@ -78,7 +81,12 @@ export function parseFlowsFlags(
   return { rest, db, json };
 }
 
-/** `db/index.ts`'s database when the app has one, else `.fast/flows.db`: what `fast dev` uses. */
+/**
+ * `db/index.ts`'s database when the app has one, else `.fast/flows.db`: what `fast dev`
+ * uses. Never creates `.fast/flows.db`. Reading `db/index.ts`'s path means importing it,
+ * as `fast dev` does, which opens the app's own development database (creating it when
+ * missing); the `--db` file is never touched by this.
+ */
 async function devStorePath(root: string): Promise<string> {
   const entry = ["db/index.ts", "db/index.js"].map((f) => join(root, f)).find(existsSync);
   if (entry !== undefined) {
@@ -101,9 +109,16 @@ function samePath(a: string, b: string): boolean {
   return Object.is(real(a), real(b));
 }
 
-async function openDbFile(path: string): Promise<FlowStore | string> {
+/**
+ * A `--db` file, never created and never migrated: `list` and `show` open it read-only,
+ * and a schema older than this engine is refused rather than upgraded (that is
+ * `fast start`'s job on the app's own server).
+ */
+async function openDbFile(path: string, readonly: boolean): Promise<FlowStore | string> {
   if (!existsSync(path)) return `no database at ${path}`;
-  const db = new Database(path, { readwrite: true, create: false });
+  const db = readonly
+    ? new Database(path, { readonly: true })
+    : new Database(path, { readwrite: true, create: false });
   const tables = db
     .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'fast_flow_runs'")
     .all();
@@ -114,7 +129,12 @@ async function openDbFile(path: string): Promise<FlowStore | string> {
   // A live app may hold the write lock for a moment; wait as the app's own store does.
   db.exec("PRAGMA busy_timeout = 5000;");
   const { createSqliteFlowStore } = await import("../../core/src/flow/sqlite-store");
-  return createSqliteFlowStore(db);
+  try {
+    return createSqliteFlowStore(db, { migrate: false });
+  } catch (failure) {
+    db.close();
+    return `${path}: ${failure instanceof Error ? failure.message : String(failure)}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -252,12 +272,10 @@ export async function runOperateCommand(
     error(`${name}: wrong arguments\n\n${usage}`);
     return 1;
   }
-  if (Object.is(subcommand, "advance")) {
-    const refusal = await advanceRefusal(options.projectPath, parsed.db);
-    if (refusal !== null) {
-      error(`${name}: ${refusal}`);
-      return 1;
-    }
+  // Before anything is opened: production never gets as far as a database.
+  if (Object.is(subcommand, "advance") && Object.is(process.env.NODE_ENV, "production")) {
+    error(`${name}: advancing a run's clock is for development only; NODE_ENV is production`);
+    return 1;
   }
   let input: unknown;
   if (Object.is(subcommand, "send") && args[2] !== undefined) {
@@ -275,6 +293,13 @@ export async function runOperateCommand(
     return 1;
   }
   try {
+    if (Object.is(subcommand, "advance")) {
+      const refusal = await advanceRefusal(options.projectPath, session.path);
+      if (refusal !== null) {
+        error(`${name}: ${refusal}`);
+        return 1;
+      }
+    }
     if (subcommand === undefined) return await listCommand(session, log);
     const runId = args[0] as string;
     if (Object.is(subcommand, "show")) return await showCommand(session, runId, log, error);
@@ -298,17 +323,17 @@ export async function runOperateCommand(
   }
 }
 
-// The rule (PRD-151 E2): a clock moves only on the app's own development store.
-async function advanceRefusal(root: string, db: string | null): Promise<string | null> {
+// The rule (PRD-151 E2): a clock moves only on the app's own development store, and
+// never under NODE_ENV=production. Checked on the store the session actually opened.
+async function advanceRefusal(root: string, storePath: string): Promise<string | null> {
   if (Object.is(process.env.NODE_ENV, "production")) {
     return "advancing a run's clock is for development only; NODE_ENV is production";
   }
-  if (db === null) return null;
   const dev = await devStorePath(root);
-  if (samePath(resolve(root, db), dev)) return null;
+  if (samePath(storePath, dev)) return null;
   return (
     `advance only works on this app's development store (${relative(root, dev) || dev}), ` +
-    `not ${db}; a production clock is never moved`
+    `not ${relative(root, storePath) || storePath}; a production clock is never moved`
   );
 }
 
@@ -326,10 +351,15 @@ async function openSession(
   }
   const core = await import("../../core/src/flow");
   let store: FlowStore;
+  let path: string;
   if (db === null) {
-    store = (await core.resolveFlowStore({ root: projectPath })).store;
+    const resolved = await core.resolveFlowStore({ root: projectPath });
+    store = resolved.store;
+    path = resolve(projectPath, resolved.path);
   } else {
-    const opened = await openDbFile(resolve(projectPath, db));
+    path = resolve(projectPath, db);
+    const readonly = subcommand === undefined || Object.is(subcommand, "show");
+    const opened = await openDbFile(path, readonly);
     if (typeof opened === "string") return opened;
     store = opened;
   }
@@ -360,6 +390,7 @@ async function openSession(
   const engine = core.createFlowEngine({ store });
   return {
     store,
+    path,
     engine,
     json,
     context: { engine, lookup: (flow) => core.lookupFlow(flow), actor: "cli" },
@@ -373,7 +404,7 @@ async function openSession(
 async function listCommand(session: Session, log: (line: string) => void): Promise<number> {
   const core = await import("../../core/src/flow");
   const flows = flowsOverview(session.store, core.listFlows(), core.describeFlow);
-  const failing = session.store.listFailingEffects({ limit: FAILING_LIMIT });
+  const failing = failingEffects(session.store, (flow) => core.lookupFlow(flow), FAILING_LIMIT);
   if (session.json) {
     log(JSON.stringify({ flows, failing }, null, 2));
     return 0;

@@ -315,6 +315,72 @@ function flowList(flows: readonly string[]): string {
 export interface SqliteFlowStoreOptions {
   /** False for the app's own database, so `close()` leaves it open for the app. */
   readonly ownsDatabase?: boolean;
+  /**
+   * False never creates or upgrades a table or index (`fast flows --db` on a production
+   * file); a schema older than this engine's throws instead. Default true.
+   */
+  readonly migrate?: boolean;
+}
+
+// The columns each table needs; a database missing any predates this engine.
+const REQUIRED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  fast_flow_runs: [
+    "id",
+    "flow",
+    "version",
+    "run_key",
+    "state",
+    "data",
+    "rev",
+    "idle_at",
+    "created_at",
+    "updated_at",
+    "ended_at",
+    "erased_at",
+  ],
+  fast_flow_events: ["run_id", "event_id", "name", "input", "result", "actor", "sender", "at"],
+  fast_flow_timers: [
+    "id",
+    "run_id",
+    "state_entry",
+    "due_at",
+    "target",
+    "lease_until",
+    "fired_at",
+    "attempts",
+    "first_attempt_at",
+    "last_error",
+    "failed_at",
+  ],
+  fast_flow_effects: [
+    "id",
+    "run_id",
+    "step",
+    "name",
+    "args",
+    "key",
+    "status",
+    "attempts",
+    "next_at",
+    "lease_until",
+    "last_error",
+    "created_at",
+    "first_attempt_at",
+  ],
+  fast_flow_versions: ["flow", "version", "code", "created_at", "retired_at"],
+};
+
+/** Why `db`'s flow tables are not what this engine reads and writes, or null when they are. */
+export function flowSchemaProblem(db: Database): string | null {
+  for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
+    const columns = (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+      (column) => column.name,
+    );
+    if (columns.length === 0) return `table ${table} is missing`;
+    const missing = required.filter((name) => !columns.includes(name));
+    if (missing.length > 0) return `table ${table} lacks ${missing.join(", ")}`;
+  }
+  return null;
 }
 
 /** A flow store on a `bun:sqlite` database; creates the flow tables if they are missing. */
@@ -323,8 +389,18 @@ export function createSqliteFlowStore(
   options: SqliteFlowStoreOptions = {},
 ): FlowStore {
   const ownsDatabase = options.ownsDatabase ?? true;
-  db.exec(SCHEMA);
-  upgradeSchema(db);
+  if (options.migrate === false) {
+    const problem = flowSchemaProblem(db);
+    if (problem !== null) {
+      throw new Error(
+        `the flow schema is older than this engine (${problem}); start the app with this Fast ` +
+          "version (fast start) to upgrade it, then try again",
+      );
+    }
+  } else {
+    db.exec(SCHEMA);
+    upgradeSchema(db);
+  }
   let depth = 0;
 
   function transaction<T>(fn: () => Synchronous<T>): T {

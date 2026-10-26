@@ -360,7 +360,9 @@ definition drops a state that live page-facing runs occupy refuses to start unti
   holds its state and errors, never its input, so a repeat answer leaks nothing.
   Names match exactly (apart from case): `newPassword` or `pin` are not masked unless
   listed, as in `secret: ["newPassword", "pin"]`. Data and effect args are stored as
-  given: keep secrets out of them.
+  given, not masked at rest (an effect needs its real args); Studio and `fast flows`
+  mask the same field names when they display them, and their search never matches on
+  them. Keep secrets out of data where you can.
 - **Retention.** Once an hour the runner turns runs that ended more than `retain` ago
   into a stub: events, timers, effects and data are deleted, and `get({ id })` returns
   `{ erased: true, id, flow, erasedAt }`. Live runs keep their history however old, and

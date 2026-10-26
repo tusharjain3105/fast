@@ -112,9 +112,13 @@ async function loadOverview(): Promise<void> {
   }
 }
 
+// The search text the run list last loaded, so a pause in typing that changed nothing asks nothing.
+let lastSearch = "";
+
 async function loadRuns(): Promise<void> {
   const params = new URLSearchParams();
   const text = runQuery.value.trim();
+  lastSearch = text;
   // A search looks through every flow and state; without one, the graph's pick filters.
   if (text !== "") params.set("q", text);
   else {
@@ -150,7 +154,8 @@ function refresh(): void {
 }
 
 setInterval(() => {
-  if (activeView.value === "flows") refresh();
+  // A background tab polls nothing; the next visible tick catches up.
+  if (activeView.value === "flows" && !document.hidden) refresh();
 }, POLL_MS);
 
 /** Opens a run in the Flows view: the Mail panel links each message to its run. */
@@ -404,9 +409,13 @@ function stateTone(run: { state: string; endedAt: number | null }): string {
 
 function RunList(): Node {
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  // One request once typing pauses, and none when the text did not change.
   function onSearch(): void {
     if (searchTimer !== null) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => void loadRuns(), 200);
+    searchTimer = setTimeout(() => {
+      if (Object.is(runQuery.value.trim(), lastSearch)) return;
+      void loadRuns();
+    }, 300);
   }
   return (
     <div className="section">

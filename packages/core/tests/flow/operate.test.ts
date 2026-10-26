@@ -7,6 +7,7 @@ import {
   createFlowRunner,
   createSqliteFlowStore,
   flow,
+  flowSchemaProblem,
   isFlowError,
 } from "../../src/flow";
 import type { FlowEngine, FlowStore } from "../../src/flow";
@@ -309,5 +310,32 @@ describe("store.listFailingEffects(): failed and retrying effects", () => {
       { id: effect?.id, flow: "signup", name: "sendCode", status: "failed", lastError: "down" },
     ]);
     expect(store.listFailingEffects({ flow: "order" })).toEqual([]);
+  });
+});
+
+describe("engine.cancel(): a run already in the flow's own cancelled state", () => {
+  it("is refused, and nothing is written", async () => {
+    const run = await order().start({ id: "o2" });
+    await engine.cancel(run.id);
+    const events = store.listEvents(run.id).length;
+    const again = await engine.cancel(run.id, { actor: "studio" });
+    expect(again).toMatchObject({ applied: false, reason: "cancelled", state: "cancelled" });
+    expect(again.message).toContain("already cancelled");
+    expect(store.listEvents(run.id)).toHaveLength(events);
+    expect(store.listEffects(run.id)).toHaveLength(1);
+  });
+});
+
+describe("createSqliteFlowStore(): migrate false, for a database it must not change", () => {
+  it("a current schema opens; an old one is reported, and neither is altered", () => {
+    const db = new Database(":memory:");
+    createSqliteFlowStore(db, { ownsDatabase: false });
+    expect(flowSchemaProblem(db)).toBeNull();
+    const old = new Database(":memory:");
+    old.exec("CREATE TABLE fast_flow_runs (id TEXT PRIMARY KEY, flow TEXT)");
+    expect(flowSchemaProblem(old)).toContain("fast_flow_runs");
+    expect(() => createSqliteFlowStore(old, { migrate: false })).toThrow("schema");
+    const columns = old.query("PRAGMA table_info(fast_flow_runs)").all();
+    expect(columns).toHaveLength(2);
   });
 });

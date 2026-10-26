@@ -298,3 +298,69 @@ describe("Studio Flows: actions, each recorded with the actor studio", () => {
     expect(lastEvent(id)).toMatchObject({ name: "$advance", actor: "studio" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// Review fixes: secrets never shown, writes only from Studio's own origin
+// ---------------------------------------------------------------------------
+
+describe("Studio Flows: secrets in data and effect args are masked on display", () => {
+  function vault() {
+    return flow("vault", {
+      per: ({ email }: { email: string }) => email,
+      initial: "open",
+      secret: ["pin"],
+      effects: { remember: () => undefined },
+      states: {
+        open: {
+          enter: ({ data, effect }) => effect("remember", { email: data.email, otp: "991122" }),
+        },
+      },
+    });
+  }
+
+  it("the timeline masks run data and effect args; the store keeps the real values", async () => {
+    const run = await vault().start({ email: "ada@x", pin: "4321", profile: { token: "t0k" } });
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const { body } = await getJson(handler, `/api/flows/runs/${run.id}`);
+    expect(body.run.data).toEqual({
+      email: "ada@x",
+      pin: "[masked]",
+      profile: { token: "[masked]" },
+    });
+    const effect = body.entries.find((e: { kind: string }) => e.kind === "effect");
+    expect(effect.args).toEqual({ email: "ada@x", otp: "[masked]" });
+    expect(store.getRun(run.id)?.data).toMatchObject({ pin: "4321" });
+    expect(store.listEffects(run.id)[0]?.args).toEqual({ email: "ada@x", otp: "991122" });
+  });
+
+  it("search never matches on a secret field's value", async () => {
+    const run = await vault().start({ email: "ada@x", pin: "4321" });
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    expect((await getJson(handler, "/api/flows/runs?q=4321")).body).toEqual([]);
+    const byEmail = (await getJson(handler, "/api/flows/runs?q=ada@x")).body;
+    expect(byEmail.map((r: { id: string }) => r.id)).toEqual([run.id]);
+  });
+});
+
+describe("Studio: writes only from Studio's own origin", () => {
+  it("a POST from another origin is refused; same origin and no origin are allowed", async () => {
+    const id = (await signup().start({ email: "ada@x" })).id;
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    function post(origin: string | null): Promise<Response> {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (origin !== null) headers.Origin = origin;
+      return handler(
+        new Request(`http://localhost:3000/__studio/api/flows/runs/${id}/advance`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ by: "1m" }),
+        }),
+      ) as Promise<Response>;
+    }
+    expect((await post("http://evil.example")).status).toBe(403);
+    expect((await post("http://localhost:3001")).status).toBe(403);
+    expect(store.listEvents(id).some((e) => e.name === "$advance")).toBe(false);
+    expect((await post("http://localhost:3000")).status).toBe(200);
+    expect((await post(null)).status).toBe(200);
+  });
+});

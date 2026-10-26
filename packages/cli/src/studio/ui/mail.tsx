@@ -34,7 +34,7 @@ async function loadMail(): Promise<void> {
 }
 
 setInterval(() => {
-  if (activeView.value === "mail") void loadMail();
+  if (activeView.value === "mail" && !document.hidden) void loadMail();
 }, POLL_MS);
 
 const current = compute((): MailRecord | null => {

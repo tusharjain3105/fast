@@ -6,12 +6,15 @@
 
 import type {
   AnyFlow,
+  FailingEffect,
   FlowEngine,
   FlowGraph,
   FlowStore,
   RunRecord,
   RunSearch,
 } from "../../core/src/flow";
+// mask.ts imports nothing of the engine, so Studio may load it in any dev server.
+import { DEFAULT_SECRET_FIELDS, maskSecrets, secretFields } from "../../core/src/flow/mask";
 
 export interface FlowOverview {
   readonly name: string;
@@ -79,8 +82,56 @@ function summary(run: RunRecord): RunSummary {
   };
 }
 
-export function searchRuns(store: FlowStore, query: RunSearch): RunSummary[] {
-  return store.searchRuns(query).map(summary);
+const DEFAULT_SECRETS = secretFields();
+
+/**
+ * Field names masked when a run is shown: the flow's own and every event's `secret`,
+ * plus the defaults. Stored data and effect args stay as they are: effects need them.
+ */
+export function displaySecrets(definition: AnyFlow | null): ReadonlySet<string> {
+  if (definition === null) return DEFAULT_SECRETS;
+  const compiled = definition._compiled;
+  const names = new Set([...DEFAULT_SECRET_FIELDS, ...compiled.secret]);
+  const events = [
+    ...Object.values(compiled.on),
+    ...Object.values(compiled.states).flatMap((s) => Object.values(s.on)),
+  ];
+  for (const event of events) for (const name of event.secret) names.add(name);
+  return names;
+}
+
+/**
+ * The store matches text in a run's raw data; a run found only through a secret field
+ * (a pin, a token) is dropped here, so a search never reveals what display masks.
+ */
+export function searchRuns(
+  store: FlowStore,
+  query: RunSearch,
+  lookup: (flow: string) => AnyFlow | null = () => null,
+): RunSummary[] {
+  const text = query.text?.trim().toLowerCase() ?? "";
+  return store
+    .searchRuns(query)
+    .filter((run) => {
+      if (text === "") return true;
+      if (run.id.toLowerCase().startsWith(text) || run.key.toLowerCase().includes(text))
+        return true;
+      const shown = JSON.stringify(maskSecrets(run.data, displaySecrets(lookup(run.flow))));
+      return shown.toLowerCase().includes(text);
+    })
+    .map(summary);
+}
+
+/** Failed and retrying effects with their args masked for display. */
+export function failingEffects(
+  store: FlowStore,
+  lookup: (flow: string) => AnyFlow | null,
+  limit: number,
+): FailingEffect[] {
+  return store.listFailingEffects({ limit }).map((effect) => ({
+    ...effect,
+    args: maskSecrets(effect.args, displaySecrets(lookup(effect.flow))),
+  }));
 }
 
 /** One line of a run's story: an event (and the state change it made) or an effect. */
@@ -164,6 +215,7 @@ export function runTimeline(
 ): RunTimeline | null {
   const run = store.getRun(runId);
   if (run === null || run.erasedAt !== null) return null;
+  const secrets = displaySecrets(definition);
   const entries: TimelineEntry[] = [];
   let state: string | null = null;
   for (const event of store.listEvents(run.id)) {
@@ -174,7 +226,7 @@ export function runTimeline(
       at: event.at,
       eventId: event.eventId,
       name: event.name,
-      input: event.input,
+      input: maskSecrets(event.input, secrets),
       actor: event.actor,
       sender: event.sender,
       applied: result.applied,
@@ -190,7 +242,7 @@ export function runTimeline(
       at: effect.createdAt,
       id: effect.id,
       name: effect.name,
-      args: effect.args,
+      args: maskSecrets(effect.args, secrets),
       key: effect.key,
       status: effect.status,
       attempts: effect.attempts,
@@ -209,7 +261,12 @@ export function runTimeline(
     lastError: timer.lastError,
   }));
   return {
-    run: { ...summary(run), data: run.data, rev: run.rev, idleAt: run.idleAt },
+    run: {
+      ...summary(run),
+      data: maskSecrets(run.data, secrets),
+      rev: run.rev,
+      idleAt: run.idleAt,
+    },
     entries,
     timers,
     accepts:

@@ -250,3 +250,28 @@ describe("dev mail catcher: an effect's mail", () => {
     expect(existsSync(join(dir, ".fast", "dev-mail.jsonl"))).toBe(false);
   }, 40_000);
 });
+
+describe("createDevMailFile(): reads only when the file changed", () => {
+  it("sees a message another process appended, and parses nothing when unchanged", () => {
+    const mail = createDevMailFile(dir);
+    mail.save(record(1));
+    expect(mail.list()).toHaveLength(1);
+    const other = createDevMailFile(dir);
+    other.save(record(2));
+    expect(mail.list().map((m) => m.id)).toEqual(["mail_2", "mail_1"]);
+    expect(mail.hasMail()).toBe(true);
+    const parse = JSON.parse;
+    let parses = 0;
+    JSON.parse = ((text: string) => {
+      parses += 1;
+      return parse(text);
+    }) as typeof JSON.parse;
+    try {
+      mail.list();
+      mail.hasMail();
+    } finally {
+      JSON.parse = parse;
+    }
+    expect(parses).toBe(0);
+  });
+});

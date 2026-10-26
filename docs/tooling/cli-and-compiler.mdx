@@ -150,7 +150,9 @@ text, or the same data Studio reads with `--json`. Times are ISO 8601 in UTC.
 **Which database.** Without `--db`, the app's flow store: the database `db/index.ts`
 exports, else `.fast/flows.db`. `--db <path>` opens any SQLite file the engine wrote,
 such as a copy of production or the file of a stopped app; a missing file or one without
-flow tables is refused and nothing is created. Flows the file has but the app does not
+flow tables is refused and nothing is created. `fast flows` and `show` open it read-only;
+no command ever creates or upgrades its tables, and a file whose flow schema is older
+than the CLI is refused (start the app with this Fast version to upgrade it). Flows the file has but the app does not
 define are listed without a graph, and `send` is refused for them, since only the flow
 files have the handlers.
 
@@ -160,8 +162,13 @@ those `retry`, `send` or `cancel` queue are run by the app's runner, at once whe
 running, or on its next start.
 
 **`advance` is for development only.** It is refused when `NODE_ENV` is `production`,
-and with `--db` unless the path is the app's own development store. A production clock is
-never moved, even on a copy.
+and on any store that is not the app's own development store: the database `db/index.ts`
+exports, else `.fast/flows.db`, whether reached with or without `--db`. Finding that
+path imports `db/index.ts`, as `fast dev` does. A production clock is never moved, even
+on a copy.
+
+Data and effect args are shown with the same fields masked as event inputs (`password`,
+`code`, `otp`, `token` and the flow's `secret`), in text and in `--json`.
 
 ## Compared with
 

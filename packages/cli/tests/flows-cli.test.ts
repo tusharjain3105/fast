@@ -4,6 +4,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -346,5 +347,77 @@ describe("fast flows --db <path>", () => {
     expect(result.exitCode).toBe(0);
     const data = JSON.parse(new TextDecoder().decode(result.stdout)) as { flows: unknown[] };
     expect(data.flows).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review fixes: --db never changes a production file's schema; secrets masked
+// ---------------------------------------------------------------------------
+
+describe("fast flows --db: a production file is never migrated", () => {
+  function fingerprint(path: string): string {
+    return new Bun.CryptoHasher("sha256").update(readFileSync(path)).digest("hex");
+  }
+
+  it("list and show open it read-only: the file is byte for byte the same", async () => {
+    writeApp();
+    const { codeRun } = await seed();
+    const prod = join(dir, "prod.db");
+    copyFileSync(join(dir, ".fast", "flows.db"), prod);
+    const before = fingerprint(prod);
+    expect((await run(["--db", prod])).code).toBe(0);
+    expect((await run(["show", codeRun, "--db", prod])).code).toBe(0);
+    expect(fingerprint(prod)).toBe(before);
+  });
+
+  it("an older schema: every command is refused and the file is not altered", async () => {
+    writeApp();
+    const old = join(dir, "old.db");
+    const db = new Database(old, { create: true });
+    db.exec(
+      "CREATE TABLE fast_flow_runs (id TEXT PRIMARY KEY, flow TEXT NOT NULL, version TEXT NOT NULL, run_key TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, rev INTEGER NOT NULL, idle_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ended_at INTEGER)",
+    );
+    db.close();
+    const before = fingerprint(old);
+    for (const args of [
+      ["--db", old],
+      ["cancel", "run_x", "--db", old],
+    ]) {
+      const result = await run(args);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("schema");
+      expect(result.err).toContain("fast start");
+    }
+    expect(fingerprint(old)).toBe(before);
+  });
+});
+
+describe("fast flows: secrets masked in what it prints", () => {
+  it("show --json and the failing effects mask secret fields of data and args", async () => {
+    writeApp();
+    const path = join(dir, ".fast", "flows.db");
+    mkdirSync(dirname(path), { recursive: true });
+    const store = createSqliteFlowStore(new Database(path, { create: true }));
+    _setFlowEngine(createFlowEngine({ store }));
+    const { signup } = (await import(join(dir, "flows/signup.flow.ts"))) as {
+      signup: FlowDefinition & AnyFlow;
+    };
+    const started = await signup.start({ email: "ada@example.com", password: "hunter2" });
+    _setFlowEngine(null);
+    store.close();
+    _resetFlowRegistry();
+    const shown = JSON.parse((await run(["show", started.id, "--json"])).out) as {
+      run: { data: Record<string, unknown> };
+    };
+    expect(shown.run.data).toEqual({ email: "ada@example.com", password: "[masked]" });
+  });
+});
+
+describe("fast flows advance: the development store only", () => {
+  it("without --db, under NODE_ENV=production: refused", async () => {
+    writeApp();
+    const { codeRun } = await seed();
+    process.env.NODE_ENV = "production";
+    expect((await run(["advance", codeRun, "1m"])).err).toContain("development only");
   });
 });

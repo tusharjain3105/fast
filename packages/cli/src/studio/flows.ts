@@ -70,12 +70,16 @@ export function createStudioFlows(options: StudioFlowsOptions): StudioFlowsProvi
     async search(query) {
       const store = await engine().store();
       const text = query.q?.trim();
-      return searchRuns(store, {
-        flow: query.flow || undefined,
-        state: query.state || undefined,
-        text: text === "" ? undefined : text,
-        limit: SEARCH_LIMIT,
-      });
+      return searchRuns(
+        store,
+        {
+          flow: query.flow || undefined,
+          state: query.state || undefined,
+          text: text === "" ? undefined : text,
+          limit: SEARCH_LIMIT,
+        },
+        lookup,
+      );
     },
     async run(id) {
       const store = await engine().store();

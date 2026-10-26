@@ -132,6 +132,7 @@ export interface OperatorOptions {
 export type OperatorReason =
   | "missing"
   | "ended"
+  | "cancelled"
   | "no-effect"
   | "nothing-due"
   | "invalid"
@@ -1038,6 +1039,10 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     return operate(runId, async (store, run) => {
       if (run.endedAt !== null) {
         return refused(run.id, run.state, "ended", `run ${run.id} already ended in "${run.state}"`);
+      }
+      // A flow's own cancelled state can be live; cancelling again would rerun its enter.
+      if (Object.is(run.state, CANCELLED_STATE)) {
+        return refused(run.id, run.state, "cancelled", `run ${run.id} is already cancelled`);
       }
       const now = clock();
       const latest = flows.lookup(run.flow);

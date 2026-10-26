@@ -48,10 +48,13 @@ any text in the run's data, such as an email. A run's timeline lists, oldest fir
 
 - events, with their input as stored (secrets masked), who sent them (`server`, `page`,
   `timer`, or the actor), and the state change they made, or the errors from `fail()`;
-- effects, with their status (queued, retrying, done, failed), tries, args and last error;
+- effects, with their status (queued, retrying, done, failed), tries, args and last error
+  (args and the run's data shown with secret fields masked, as event inputs are; search
+  never matches on those fields);
 - pending timers, with their due time.
 
-**Actions**, each recorded in the run's history with the actor `studio`:
+**Actions**, each recorded in the run's history with the actor `studio`. Like every
+Studio write, they are refused (403) when posted from a page on another origin:
 
 | Action | Effect |
 |---|---|

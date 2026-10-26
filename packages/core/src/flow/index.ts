@@ -65,7 +65,11 @@ export {
   type ResolvedFlowStore,
   type ResolveFlowStoreOptions,
 } from "./resolve-store";
-export { createSqliteFlowStore, type SqliteFlowStoreOptions } from "./sqlite-store";
+export {
+  createSqliteFlowStore,
+  flowSchemaProblem,
+  type SqliteFlowStoreOptions,
+} from "./sqlite-store";
 export type { StepCommit } from "./step";
 export type {
   ClaimQuery,

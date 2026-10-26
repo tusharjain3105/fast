@@ -334,6 +334,7 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     effects,
     migrate: migrate as Record<string, string>,
     states,
+    secret: flowSecretFields,
     site,
   };
 }

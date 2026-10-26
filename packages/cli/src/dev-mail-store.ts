@@ -2,14 +2,7 @@
 // .fast/dev-mail.jsonl. Outside the app's database, so the catcher never adds a table
 // to it, and it survives a dev server restart.
 
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DevMailRecord } from "../../core/src/flow/dev-mail";
@@ -37,8 +30,22 @@ export function createDevMailFile(root: string, options: DevMailFileOptions = {}
   const dir = join(root, ".fast");
   const path = join(dir, FILE);
 
+  // Parsed once per change of the file: Studio asks on every request whether to offer Mail.
+  let cache: { readonly stamp: string; readonly records: DevMailRecord[] } | null = null;
+
+  function stamp(): string | null {
+    try {
+      const info = statSync(path);
+      return `${info.mtimeMs}:${info.size}`;
+    } catch {
+      return null;
+    }
+  }
+
   function read(): DevMailRecord[] {
-    if (!existsSync(path)) return [];
+    const current = stamp();
+    if (current === null) return [];
+    if (cache !== null && Object.is(cache.stamp, current)) return cache.records;
     const records: DevMailRecord[] = [];
     for (const line of readFileSync(path, "utf8").split("\n")) {
       if (line.trim() === "") continue;
@@ -48,6 +55,7 @@ export function createDevMailFile(root: string, options: DevMailFileOptions = {}
         // A line cut short by a crash mid-write is skipped, not fatal.
       }
     }
+    cache = { stamp: current, records };
     return records;
   }
 
@@ -60,8 +68,8 @@ export function createDevMailFile(root: string, options: DevMailFileOptions = {}
       const kept = records.slice(-keep);
       writeFileSync(path, kept.map((r) => `${JSON.stringify(r)}\n`).join(""));
     },
-    list: () => read().reverse(),
-    hasMail: () => existsSync(path) && read().length > 0,
+    list: () => read().slice().reverse(),
+    hasMail: () => read().length > 0,
     clear() {
       rmSync(path, { force: true });
     },

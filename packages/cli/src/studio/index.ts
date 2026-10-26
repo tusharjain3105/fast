@@ -152,6 +152,13 @@ export function createStudioHandler(
     // Reserved prefix, but feature disabled (e.g. production) → hide it entirely.
     if (!ctx.enabled) return notFound();
 
+    // Studio's writes (migrations, dry runs, flow actions) are for Studio's own page: a
+    // page on another origin posting here, a CSRF from any site the developer has open,
+    // is refused. A request with no Origin (curl, a test) is not from a browser page.
+    if (!SAFE_METHODS.has(req.method) && !sameOrigin(req)) {
+      return new Response("Cross-origin Studio request refused", { status: 403 });
+    }
+
     // Shell: GET on the mount root (with or without a trailing slash).
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
       // Studio's document is made per request, so its inline blocks take a nonce (PRD-77).
@@ -358,6 +365,19 @@ export function createStudioHandler(
 
     return notFound();
   };
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function sameOrigin(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (origin === null) return true;
+  try {
+    return Object.is(new URL(origin).host, new URL(req.url).host);
+  } catch {
+    // "null" (a sandboxed frame, a file) or garbage: not Studio's page.
+    return false;
+  }
 }
 
 // Views shown only when the app has what they show.
