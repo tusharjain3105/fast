@@ -6,10 +6,14 @@ import type {
   FastHstsConfig,
   FastSecurityConfig,
   FastSecurityHeadersConfig,
+  FastSecurityJsonConfig,
 } from "../../core/src/config";
 import {
   CSP_SOURCE_KEYS,
   DEFAULT_BODY_LIMIT,
+  DEFAULT_JSON_MAX_DEPTH,
+  DEFAULT_JSON_MAX_KEYS,
+  DEFAULT_JSON_MAX_STRING_LENGTH,
   PERMISSIONS_FEATURES,
 } from "../../core/src/config/keys";
 import {
@@ -21,6 +25,7 @@ import {
   type HeaderSettings,
   type SecuritySettings,
 } from "../../core/src/security/headers";
+import type { JsonLimits } from "../../core/src/validation/body-guard";
 import { editDistance } from "./route-export-warnings";
 
 const SCHEMES = new Set(["https:", "http:", "wss:", "ws:", "data:", "blob:"]);
@@ -142,6 +147,16 @@ function checkBodyLimit(value: unknown): void {
   }
 }
 
+function limitCheck(path: string, unit: string): (value: unknown) => void {
+  return (value) => {
+    if (value === false) return;
+    const limit = value as number;
+    if (!Number.isInteger(limit) || limit < 1) {
+      refuse(`${path} must be a positive whole number of ${unit} or false, not ${limit}.`);
+    }
+  };
+}
+
 /**
  * The checks past each key's type, by key path. The validator runs one after the key's
  * value has the right type.
@@ -158,6 +173,9 @@ export const SECURITY_VALUE_CHECKS: Record<string, (value: unknown) => void> = {
   "security.headers.hsts": checkPreload,
   "security.headers.permissionsPolicy": checkPermissions,
   "security.bodyLimit": checkBodyLimit,
+  "security.json.maxDepth": limitCheck("security.json.maxDepth", "levels"),
+  "security.json.maxKeys": limitCheck("security.json.maxKeys", "keys"),
+  "security.json.maxStringLength": limitCheck("security.json.maxStringLength", "characters"),
 };
 
 /** `security.hideErrors` of a validated config. `fast dev` never hides an error. */
@@ -173,6 +191,18 @@ export function readCsrf(security: unknown): boolean {
 /** `security.bodyLimit` of a validated config: bytes, or false for no cap. */
 export function readBodyLimit(security: unknown): number | false {
   return (security as FastSecurityConfig | undefined)?.bodyLimit ?? DEFAULT_BODY_LIMIT;
+}
+
+/** `security.json` of a validated config, the defaults filled in. */
+export function readJsonLimits(security: unknown): JsonLimits {
+  const json = (security as FastSecurityConfig | undefined)?.json;
+  return {
+    maxDepth: (json as FastSecurityJsonConfig | undefined)?.maxDepth ?? DEFAULT_JSON_MAX_DEPTH,
+    maxKeys: (json as FastSecurityJsonConfig | undefined)?.maxKeys ?? DEFAULT_JSON_MAX_KEYS,
+    maxStringLength:
+      (json as FastSecurityJsonConfig | undefined)?.maxStringLength ??
+      DEFAULT_JSON_MAX_STRING_LENGTH,
+  };
 }
 
 function readHeaders(headers: unknown): HeaderSettings | false {

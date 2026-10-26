@@ -387,6 +387,28 @@ export interface FastSecurityHeadersConfig {
   crossOriginResourcePolicy?: CrossOriginResourcePolicyValue | false;
 }
 
+/** `security.json`: each limit a positive whole number, or `false` for none. */
+export interface FastSecurityJsonConfig {
+  /**
+   * How deep objects and arrays may nest; `{ "a": [1] }` is 2 deep.
+   *
+   * Default: 64
+   */
+  maxDepth?: number | false;
+  /**
+   * The most keys one object may have.
+   *
+   * Default: 1000
+   */
+  maxKeys?: number | false;
+  /**
+   * The most characters (UTF-16 code units) a string or an object key may have.
+   *
+   * Default: 1048576
+   */
+  maxStringLength?: number | false;
+}
+
 /**
  * Security headers and the Content-Security-Policy on every response the server sends, and
  * what the server refuses at the request boundary.
@@ -412,6 +434,14 @@ export interface FastSecurityConfig {
    * Default: 1048576
    */
   bodyLimit?: number | false;
+  /**
+   * Limits on every JSON body Fast parses (route `ctx.body`, `route()` bodies, `rpc()`
+   * calls), checked before any schema or handler. A body over one, or with a
+   * `__proto__`, `constructor` or `prototype` key at any depth, is a 400.
+   *
+   * Default: each field's default
+   */
+  json?: FastSecurityJsonConfig;
   /**
    * In `fast start`, an unexpected throw in a handler, loader, page, middleware or `rpc()`
    * answers a generic body with a request id; the server log has the message, stack and

@@ -12,6 +12,7 @@ import {
   type StandardOutput,
   type StandardSchemaV1,
 } from "../socket/standard-schema";
+import { checkParsedBody, parseJsonBody } from "./body-guard";
 import { type ValidationIssue, validationProblem } from "./error";
 import { checkResponse } from "./response";
 
@@ -88,7 +89,12 @@ type BodyRead = { ok: true; value: unknown } | { ok: false; issue: ValidationIss
  * request tells the two apart.
  */
 async function readBody(ctx: RouteHandlerContext): Promise<BodyRead> {
-  if (ctx.body !== undefined) return { ok: true, value: ctx.body };
+  if (ctx.body !== undefined) {
+    // Fast's server has guarded its own parse already; a body another host parsed has not.
+    const refused = checkParsedBody(ctx.body);
+    if (refused === undefined) return { ok: true, value: ctx.body };
+    return { ok: false, issue: { path: ["body", ...refused.path], message: refused.message } };
+  }
   const request = ctx.request;
   if (request.body === null) return { ok: true, value: undefined };
   const type = request.headers.get("content-type");
@@ -109,11 +115,9 @@ async function readBody(ctx: RouteHandlerContext): Promise<BodyRead> {
       },
     };
   }
-  try {
-    return { ok: true, value: JSON.parse(text) };
-  } catch {
-    return { ok: false, issue: { path: ["body"], message: "Malformed JSON" } };
-  }
+  const read = parseJsonBody(text);
+  if (read.ok) return read;
+  return { ok: false, issue: { path: ["body", ...read.issue.path], message: read.issue.message } };
 }
 
 /**

@@ -19,6 +19,7 @@ import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../ser
 import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
 import { checkStandard } from "../socket/standard-schema";
+import { parseJsonBody } from "../validation/body-guard";
 import { validationProblem } from "../validation/error";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
@@ -89,12 +90,16 @@ export async function handleRpcRequest(
   // the cheap half of CSRF defence and costs a legitimate caller nothing.
   if (!isJsonRequest(request)) return badRequest();
 
-  let payload: unknown;
+  let text: string;
   try {
-    payload = await request.json();
+    text = await request.text();
   } catch {
     return badRequest();
   }
+  // The body guard (PRD-145 FR4) answers like any other unreadable payload: uniform.
+  const read = parseJsonBody(text);
+  if (!read.ok) return badRequest();
+  const payload = read.value;
 
   if (payload === null || typeof payload !== "object") return badRequest();
   const { id, args } = payload as { id?: unknown; args?: unknown };

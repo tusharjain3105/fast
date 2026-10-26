@@ -23,6 +23,10 @@ export const DEFAULT_LANG = "en";
 export const DEFAULT_VIEWPORT = "width=device-width, initial-scale=1";
 /** The largest request body the server takes by default: 1 MiB. */
 export const DEFAULT_BODY_LIMIT = 1_048_576;
+/** The body guard's defaults: how deep a JSON body may nest, keys per object, string length. */
+export const DEFAULT_JSON_MAX_DEPTH = 64;
+export const DEFAULT_JSON_MAX_KEYS = 1000;
+export const DEFAULT_JSON_MAX_STRING_LENGTH = 1_048_576;
 
 const BLOCK_DEFAULT = "each field's default";
 
@@ -477,6 +481,38 @@ export const CONFIG_KEYS = [
     defaultValue: DEFAULT_BODY_LIMIT,
     defaultText: String(DEFAULT_BODY_LIMIT),
     summary: "The most bytes a request body may have; a larger one is a 413 before it is read.",
+  },
+  {
+    path: "security.json",
+    type: "object",
+    accepts: ["object"],
+    defaultText: BLOCK_DEFAULT,
+    summary:
+      "Limits on every JSON body, checked before any schema or handler; a body over one is a 400.",
+  },
+  {
+    path: "security.json.maxDepth",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_JSON_MAX_DEPTH,
+    defaultText: String(DEFAULT_JSON_MAX_DEPTH),
+    summary: "How deep objects and arrays may nest. `false`: no limit.",
+  },
+  {
+    path: "security.json.maxKeys",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_JSON_MAX_KEYS,
+    defaultText: String(DEFAULT_JSON_MAX_KEYS),
+    summary: "The most keys one object may have. `false`: no limit.",
+  },
+  {
+    path: "security.json.maxStringLength",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_JSON_MAX_STRING_LENGTH,
+    defaultText: String(DEFAULT_JSON_MAX_STRING_LENGTH),
+    summary: "The most characters a string or key may have. `false`: no limit.",
   },
   {
     path: "security.hideErrors",

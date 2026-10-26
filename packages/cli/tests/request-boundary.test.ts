@@ -344,7 +344,8 @@ describe("security.bodyLimit: configured", () => {
       const dir = writeApp(
         `body-off-${command}`,
         APP,
-        `export default { security: { bodyLimit: false } };\n`,
+        // The body guard's string limit (PRD-145) would refuse the 3 MiB string on its own.
+        `export default { security: { bodyLimit: false, json: { maxStringLength: false } } };\n`,
       );
       if (command === "start") build(dir);
       const server = await serve(dir, command);

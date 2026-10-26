@@ -784,8 +784,17 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readBodyLimit, readCsrf, readHideErrors, readSecurityConfig } =
-      await import("./security-config");
+    const {
+      appScriptSources,
+      readBodyLimit,
+      readCsrf,
+      readHideErrors,
+      readJsonLimits,
+      readSecurityConfig,
+    } = await import("./security-config");
+    const { configureJsonGuard, parseJsonBody } =
+      await import("../../core/src/validation/body-guard");
+    const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
@@ -1654,6 +1663,8 @@ export default function Page() {
     // true if the order of the fetch ever changes.
     // PRD-78: fast start answers an unexpected throw generically; the log keeps the detail.
     const hideErrors = !isDev && readHideErrors(fastConfig?.security);
+    // PRD-145 FR4: the limits every JSON body is checked against, here and in rpc().
+    configureJsonGuard(readJsonLimits(fastConfig?.security));
 
     /** Logs a failure under the request id its hidden answer names, when there is one. */
     function logFailure(label: string, error: unknown, requestId: string | undefined): void {
@@ -2061,15 +2072,25 @@ export default function Page() {
 
     /**
      * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
-     * can still read the request itself (`formData()`, `text()`).
+     * can still read the request itself (`formData()`, `text()`). A body the guard refuses
+     * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
+     * stays undefined, as before: a handler may read the raw text itself.
      */
-    async function parsedBody(req: Request): Promise<unknown> {
-      if (req.body === null || !isJsonType(req.headers.get("content-type"))) return undefined;
-      try {
-        return await req.clone().json();
-      } catch {
-        return undefined;
+    async function parsedBody(req: Request): Promise<{ body: unknown } | { refused: Response }> {
+      if (req.body === null || !isJsonType(req.headers.get("content-type"))) {
+        return { body: undefined };
       }
+      let text: string;
+      try {
+        text = await req.clone().text();
+      } catch {
+        return { body: undefined };
+      }
+      const read = parseJsonBody(text);
+      if (read.ok) return { body: read.value };
+      if (read.malformed) return { body: undefined };
+      const issue = { path: ["body", ...read.issue.path], message: read.issue.message };
+      return { refused: validationProblem(400, [issue]) };
     }
 
     function invokeApi(
@@ -2126,7 +2147,9 @@ export default function Page() {
     ): Promise<Response> {
       const at = url ?? req;
       try {
-        const body = await parsedBody(req);
+        const parsed = await parsedBody(req);
+        if ("refused" in parsed) return parsed.refused;
+        const body = parsed.body;
         const ctx =
           url === undefined
             ? lazyContext(req, params, body)
@@ -2173,11 +2196,12 @@ export default function Page() {
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      const body = await parsedBody(req);
+      const parsed = await parsedBody(req);
+      if ("refused" in parsed) return parsed.refused;
       try {
         return settleApi(
           req,
-          inRequestScope(req, () => handler(directContext(req, body, plain))),
+          inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
         );
       } catch (e) {
         return apiFailure(req, e);

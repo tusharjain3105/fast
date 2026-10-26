@@ -76,6 +76,10 @@ Every key Fast reads:
 | `security.headers.crossOriginOpenerPolicy` | string or false | "same-origin" | `Cross-Origin-Opener-Policy`. |
 | `security.headers.crossOriginResourcePolicy` | string or false | "same-origin" | `Cross-Origin-Resource-Policy`. |
 | `security.bodyLimit` | number or false | 1048576 | The most bytes a request body may have; a larger one is a 413 before it is read. |
+| `security.json` | object | each field's default | Limits on every JSON body, checked before any schema or handler; a body over one is a 400. |
+| `security.json.maxDepth` | number or false | 64 | How deep objects and arrays may nest. `false`: no limit. |
+| `security.json.maxKeys` | number or false | 1000 | The most keys one object may have. `false`: no limit. |
+| `security.json.maxStringLength` | number or false | 1048576 | The most characters a string or key may have. `false`: no limit. |
 | `security.hideErrors` | boolean | true, in fast start only | An unexpected server error answers a generic body with a request id; the log has the rest. |
 | `security.csrf` | boolean | true | An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403. |
 
