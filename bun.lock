@@ -42,6 +42,7 @@
         "@fast/compiler": "workspace:*",
         "@fast/core": "workspace:*",
         "@fast/session": "workspace:*",
+        "zod": "^4.3.6",
       },
       "devDependencies": {
         "@tailwindcss/postcss": "^4.2.1",

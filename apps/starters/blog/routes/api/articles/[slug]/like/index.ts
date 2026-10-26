@@ -1,9 +1,12 @@
 // POST /api/articles/:slug/like - increment the like counter. Drafts are 404 except to their author.
+import { route } from "@fast/core/server";
+
 import db from "../../../../../db";
 import { findVisibleArticle } from "../../../../../lib/articles.server";
+import { SlugParams } from "../../../../../lib/schemas";
 import { session } from "../../../../../session";
 
-export async function POST({ params, request }: { params: { slug: string }; request: Request }) {
+export const POST = route({ params: SlugParams }, async ({ params, request }) => {
   const viewer = (await session.get(request))?.email ?? null;
   const article = findVisibleArticle(params.slug, viewer);
   if (article === null) {
@@ -14,4 +17,4 @@ export async function POST({ params, request }: { params: { slug: string }; requ
   }
   db._db.run("UPDATE articles SET likes = likes + 1 WHERE id = ?", [article.id]);
   return { likes: article.likes + 1 };
-}
+});

@@ -97,6 +97,18 @@ test.describe("Fast Blog - auth", () => {
     await expect(page.getByTestId("nav-new")).toBeVisible();
   });
 
+  test("sign up with bad input shows the schema's messages (PRD-145)", async ({ page }) => {
+    await page.goto("/login");
+    await page.getByPlaceholder("you@example.com").fill("not-an-email");
+    await page.getByPlaceholder("Password (6+ chars)").fill("abc");
+    await page.getByTestId("signup-btn").click();
+
+    await expect(page.getByTestId("auth-error")).toHaveText(
+      "Enter a valid email address. A password needs 6 or more characters.",
+    );
+    await expect(page.getByTestId("nav-login")).toBeVisible();
+  });
+
   test("logout returns to the signed-out nav", async ({ page }) => {
     await signInDemo(page);
     await page.getByTestId("logout-btn").click();

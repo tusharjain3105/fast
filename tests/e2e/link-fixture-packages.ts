@@ -15,4 +15,8 @@ export function linkFixturePackages(repoRoot: string): void {
       symlinkSync(join(repoRoot, "packages", pkg), link);
     }
   }
+
+  // The PRD-145 endpoints use Zod, which core already installs for its own tests.
+  const zod = join(repoRoot, "tests", "e2e", "fixture-app", "node_modules", "zod");
+  if (!existsSync(zod)) symlinkSync(join(repoRoot, "packages", "core", "node_modules", "zod"), zod);
 }

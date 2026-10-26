@@ -39,7 +39,8 @@ settings instead of shipping a `.env`.
 | `routes/new/index.tsx` | `bind:value` two-way binding, posting to an API route |
 | `routes/drafts/index.tsx` | Per-user data, the loader reads the session |
 | `routes/login/index.tsx` | Sign up and sign in against the auth API routes |
-| `routes/api/**/index.ts` | File-based API routes (GET, POST) |
+| `routes/api/**/index.ts` | File-based API routes (GET, POST), input checked by `route()` schemas |
+| `lib/schemas.ts` | Zod schemas: normalised emails, and the only user fields `/api/auth/me` sends |
 | `session.ts` | Cookie sessions with `@fast/session` |
 | `db/` | SQLite schema, migrations and seed through `@fast/core/server` |
 | `routes/_ui/` | Tailwind v4 UI kit: Button, Card, Input |

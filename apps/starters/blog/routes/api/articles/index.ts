@@ -1,13 +1,18 @@
 // /api/articles - list (GET ?status=) and create (POST). Reads the DB server-side.
+import { route } from "@fast/core/server";
+import { z } from "zod";
+
 import db from "../../../db";
 import { session } from "../../../session";
 
-interface CreateBody {
-  title?: string;
-  body?: string;
-  status?: string;
-  author?: string;
-}
+const Status = z.enum(["published", "draft"]);
+
+// The author comes from the session, never the body, so the schema does not declare one.
+const CreateArticle = z.object({
+  title: z.string().trim().min(1, "A title is required.").max(200),
+  body: z.string().trim().min(1, "A body is required.").max(100_000),
+  status: Status.default("draft"),
+});
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -16,42 +21,41 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-export async function GET({ request, query }: { request: Request; query: Record<string, string> }) {
-  const wantsDrafts = query?.status === "draft";
+export const GET = route(
+  { query: z.object({ status: Status.default("published") }) },
+  async ({ request, query }) => {
+    const wantsDrafts = query.status === "draft";
 
-  // Published articles are public. Drafts are not: they are unfinished writing,
-  // and the row carries the author's email. This endpoint used to serve every
-  // author's drafts to anyone who asked, because only POST checked the session.
-  if (!wantsDrafts) {
+    // Published articles are public. Drafts are not: they are unfinished writing,
+    // and the row carries the author's email. This endpoint used to serve every
+    // author's drafts to anyone who asked, because only POST checked the session.
+    if (!wantsDrafts) {
+      const articles = db._db
+        .query(
+          "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'published' ORDER BY createdAt DESC",
+        )
+        .all();
+      return { articles };
+    }
+
+    const user = await session.get(request);
+    if (!user) return json({ error: "You must be signed in to view drafts." }, 401);
+
+    // Scoped to the caller: signing in must not reveal other people's drafts.
     const articles = db._db
       .query(
-        "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'published' ORDER BY createdAt DESC",
+        "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'draft' AND author = ? ORDER BY createdAt DESC",
       )
-      .all();
+      .all(user.email);
     return { articles };
-  }
+  },
+);
 
-  const user = await session.get(request);
-  if (!user) return json({ error: "You must be signed in to view drafts." }, 401);
-
-  // Scoped to the caller: signing in must not reveal other people's drafts.
-  const articles = db._db
-    .query(
-      "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'draft' AND author = ? ORDER BY createdAt DESC",
-    )
-    .all(user.email);
-  return { articles };
-}
-
-export async function POST({ request, body }: { request: Request; body?: CreateBody }) {
+export const POST = route({ body: CreateArticle }, async ({ request, body }) => {
   const user = await session.get(request);
   if (!user) return json({ error: "You must be signed in to publish." }, 401);
 
-  const title = (body?.title ?? "").trim();
-  const content = (body?.body ?? "").trim();
-  if (!title || !content) return json({ error: "title and body are required" }, 400);
-
-  const status = body?.status === "published" ? "published" : "draft";
+  const { title, body: content, status } = body;
   const author = user.email;
   const base =
     title
@@ -66,4 +70,4 @@ export async function POST({ request, body }: { request: Request; body?: CreateB
     [slug, title, content, status, author, 0, new Date().toISOString()],
   );
   return { ok: true, slug, status };
-}
+});

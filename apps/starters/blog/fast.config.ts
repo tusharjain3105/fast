@@ -7,6 +7,4 @@ export default defineConfig({
   titleTemplate: "%s | Blog",
   // The document language, for screen readers and search engines.
   lang: "en",
-  // The API routes take input without schemas yet; PRD-145 task 5 adds them and removes this.
-  validation: "optional",
 });
