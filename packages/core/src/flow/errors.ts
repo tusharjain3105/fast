@@ -4,7 +4,8 @@ export type FlowErrorCode =
   | "FLOW_KEY"
   | "FLOW_HANDLER"
   | "FLOW_EFFECT"
-  | "FLOW_QUERY";
+  | "FLOW_QUERY"
+  | "FLOW_OPERATION";
 
 export interface FlowError extends Error {
   readonly code: FlowErrorCode;

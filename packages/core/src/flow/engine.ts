@@ -4,6 +4,7 @@
 // moving runs onto the latest version (FR6).
 
 import { validateStandard } from "../socket/standard-schema";
+import { parseDuration } from "./duration";
 import { flowError } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
@@ -48,6 +49,10 @@ export const IDLE_EVENT = "$idle";
 export const TIMER_EVENT = "$timer";
 /** A run moved onto the latest version by `upgrade()`, `fast flows upgrade` or `fast dev`. */
 export const UPGRADE_EVENT = "$upgrade";
+/** Operator actions from Studio and `fast flows` (PRD-151), recorded in the run's history. */
+export const CANCEL_EVENT = "$cancel";
+export const RETRY_EVENT = "$retry";
+export const ADVANCE_EVENT = "$advance";
 // A start() inside a step may start a flow whose enter starts another; this bounds a cycle.
 const MAX_START_DEPTH = 8;
 /** A fired timer's event id is this plus the timer id, so a double fire applies once. */
@@ -100,6 +105,50 @@ export interface FlowEngine {
   erase(flow: AnyFlow, ref: RunRef): Promise<ErasedRun[]>;
   /** Moves live runs onto `flow`'s latest version as recorded `$upgrade` events (FR6). */
   upgrade(flow: AnyFlow, options?: UpgradeOptions): Promise<UpgradeReport>;
+  /**
+   * Ends a live run in `cancelled` (PRD-151 E1): its timers are cancelled and queued
+   * effects left to finish. A flow that declares its own `cancelled` state is moved
+   * there as a step instead, its `enter` run.
+   */
+  cancel(runId: string, options?: OperatorOptions): Promise<OperatorResult>;
+  /**
+   * Queues the run's failed effects (or ones backing off after an error) named `effect`,
+   * by name or id, to run now with their tries reset.
+   */
+  retryEffect(runId: string, effect: string, options?: OperatorOptions): Promise<OperatorResult>;
+  /**
+   * Development only (E2): moves the run's pending timers and idle time earlier by `by`,
+   * so the runner fires what is now due. Throws under NODE_ENV=production.
+   */
+  advance(runId: string, by: string | number, options?: OperatorOptions): Promise<OperatorResult>;
+}
+
+export interface OperatorOptions {
+  /** Who did it: `studio`, `cli`, or a person. Stored on the history entry. */
+  readonly actor?: string;
+}
+
+/** Why an operator action did nothing. Nothing is written for any of them. */
+export type OperatorReason =
+  | "missing"
+  | "ended"
+  | "no-effect"
+  | "nothing-due"
+  | "invalid"
+  | "conflict";
+
+export interface OperatorResult {
+  readonly applied: boolean;
+  readonly runId: string;
+  /** The run's state after the action; null when there is no such run. */
+  readonly state: string | null;
+  readonly reason?: OperatorReason;
+  /** A sentence for Studio and the terminal, set when the action was refused. */
+  readonly message?: string;
+  /** retryEffect(): the effect ids queued again. */
+  readonly effects?: readonly string[];
+  /** advance(): how many timers moved. */
+  readonly timers?: number;
 }
 
 export interface UpgradeOptions {
@@ -917,6 +966,275 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     };
   }
 
+  function refused(
+    runId: string,
+    state: string | null,
+    reason: OperatorReason,
+    message: string,
+  ): OperatorResult {
+    return { applied: false, runId, state, reason, message };
+  }
+
+  function operatorEvent(
+    run: RunRecord,
+    rev: number,
+    name: string,
+    input: unknown,
+    state: string,
+    actor: string | undefined,
+    now: number,
+  ): EventRecord {
+    return {
+      runId: run.id,
+      eventId: `${name}:${rev}`,
+      name,
+      input,
+      result: { applied: true, state, runId: run.id },
+      actor: actor ?? null,
+      sender: "server",
+      at: now,
+    };
+  }
+
+  /**
+   * Saves an operator action as a step of its own: the run's rev moves on (so a racing
+   * event reruns against it), the history entry is written, then `writes` run inside
+   * the same transaction. Null on a rev conflict, with nothing written.
+   */
+  function recordOperation(
+    store: FlowStore,
+    run: RunRecord,
+    next: RunRecord,
+    event: EventRecord,
+    writes: () => void,
+  ): RunRecord | null {
+    return store.transaction((): RunRecord | null => {
+      if (!store.updateRun(next, run.rev)) return null;
+      store.insertEvent(event);
+      writes();
+      return next;
+    });
+  }
+
+  // Up to two passes, as send() does: a step that won a rev race is reloaded once.
+  async function operate(
+    runId: string,
+    once: (store: FlowStore, run: RunRecord) => Promise<OperatorResult | null>,
+  ): Promise<OperatorResult> {
+    const store = await getStore();
+    for (let pass = 0; pass < 2; pass++) {
+      const run = store.getRun(runId);
+      if (run === null || run.erasedAt !== null) {
+        return refused(runId, null, "missing", `no run ${runId}`);
+      }
+      const result = await once(store, run);
+      if (result !== null) return result;
+    }
+    const current = store.getRun(runId);
+    return refused(runId, current?.state ?? null, "conflict", "the run kept changing; try again");
+  }
+
+  async function cancel(runId: string, opts: OperatorOptions = {}): Promise<OperatorResult> {
+    return operate(runId, async (store, run) => {
+      if (run.endedAt !== null) {
+        return refused(run.id, run.state, "ended", `run ${run.id} already ended in "${run.state}"`);
+      }
+      const now = clock();
+      const latest = flows.lookup(run.flow);
+      const definition = latest === null ? null : await runDefinition(flows, latest, run);
+      const own = definition?._compiled.states[CANCELLED_STATE];
+      if (definition !== null && own !== undefined && !own.builtIn) {
+        return cancelIntoOwnState(store, definition, run, now, opts.actor);
+      }
+      const next: RunRecord = {
+        ...run,
+        state: CANCELLED_STATE,
+        rev: run.rev + 1,
+        idleAt: null,
+        updatedAt: now,
+        endedAt: now,
+      };
+      const event = operatorEvent(
+        run,
+        next.rev,
+        CANCEL_EVENT,
+        null,
+        CANCELLED_STATE,
+        opts.actor,
+        now,
+      );
+      const saved = recordOperation(store, run, next, event, () => store.deleteTimers(run.id));
+      if (saved === null) return null;
+      options.onCommit?.({ run: saved, effects: [] });
+      return { applied: true, runId: run.id, state: CANCELLED_STATE };
+    });
+  }
+
+  // The flow's own `cancelled`: a step like any event's, so its enter queues what it queues.
+  async function cancelIntoOwnState(
+    store: FlowStore,
+    flow: AnyFlow,
+    run: RunRecord,
+    now: number,
+    actor: string | undefined,
+  ): Promise<OperatorResult | null> {
+    const compiled = flow._compiled;
+    const caller: StepCaller = { actor, request: undefined, session: undefined };
+    const collector = createStepCollector(compiled);
+    const step = run.rev + 1;
+    await runEnter({
+      flow: compiled,
+      run,
+      state: CANCELLED_STATE,
+      data: run.data,
+      step,
+      now,
+      caller,
+      collector,
+    });
+    collector.close();
+    const starts = await prepareStarts(compiled, collector.starts, caller, now, 1);
+    const final = compiled.states[CANCELLED_STATE]?.final ?? false;
+    const next: RunRecord = {
+      ...run,
+      state: CANCELLED_STATE,
+      rev: step,
+      idleAt: final ? null : run.idleAt,
+      updatedAt: now,
+      endedAt: final ? now : null,
+    };
+    const plan: StepPlan = {
+      create: null,
+      update: {
+        run: next,
+        expectedRev: run.rev,
+        event: operatorEvent(run, step, CANCEL_EVENT, null, CANCELLED_STATE, actor, now),
+      },
+      enter: CANCELLED_STATE,
+      effects: collector.effects,
+      writes: collector.writes,
+    };
+    const commits: StepCommit[] = [];
+    const saved = store.transaction((): RunRecord | null => {
+      const committed = commitStep(store, compiled, plan, now);
+      if (committed === null) return null;
+      for (const prepared of starts) commitStart(store, prepared, now, commits);
+      return committed;
+    });
+    if (saved === null) return null;
+    notify([{ run: saved, effects: collector.effects }, ...commits]);
+    return { applied: true, runId: run.id, state: CANCELLED_STATE };
+  }
+
+  function retryable(effect: EffectRecord, now: number): boolean {
+    if (Object.is(effect.status, "failed")) return true;
+    const running = effect.leaseUntil !== null && effect.leaseUntil > now;
+    return Object.is(effect.status, "queued") && effect.lastError !== null && !running;
+  }
+
+  async function retryEffect(
+    runId: string,
+    effect: string,
+    opts: OperatorOptions = {},
+  ): Promise<OperatorResult> {
+    return operate(runId, async (store, run) => {
+      const now = clock();
+      const all = store.listEffects(run.id);
+      const named = all.filter((row) => Object.is(row.id, effect) || Object.is(row.name, effect));
+      const targets = named.filter((row) => retryable(row, now));
+      if (targets.length === 0) {
+        const candidates = [
+          ...new Set(all.filter((row) => retryable(row, now)).map((r) => r.name)),
+        ];
+        const what = named.length === 0 ? `no effect "${effect}"` : `"${effect}" has not failed`;
+        const hint =
+          candidates.length === 0
+            ? "nothing on it has failed"
+            : `failing: ${candidates.join(", ")}`;
+        return refused(run.id, run.state, "no-effect", `run ${run.id}: ${what}; ${hint}`);
+      }
+      const ids = targets.map((row) => row.id);
+      const next: RunRecord = { ...run, rev: run.rev + 1, updatedAt: now };
+      const name = targets[0]?.name ?? effect;
+      const event = operatorEvent(
+        run,
+        next.rev,
+        RETRY_EVENT,
+        { effect: name, ids },
+        run.state,
+        opts.actor,
+        now,
+      );
+      const saved = recordOperation(store, run, next, event, () => {
+        for (const id of ids) store.retryEffect(id, now);
+      });
+      if (saved === null) return null;
+      const queued = ids.map((id) => store.getEffect(id)).filter((row) => row !== null);
+      // Effects in the commit wake the runner at once.
+      options.onCommit?.({ run: saved, effects: queued });
+      return { applied: true, runId: run.id, state: run.state, effects: ids };
+    });
+  }
+
+  async function advance(
+    runId: string,
+    by: string | number,
+    opts: OperatorOptions = {},
+  ): Promise<OperatorResult> {
+    if (Object.is(process.env.NODE_ENV, "production")) {
+      throw flowError(
+        "FLOW_OPERATION",
+        "",
+        "advancing a run's clock is for development only; NODE_ENV is production",
+      );
+    }
+    const ms = typeof by === "number" ? by : parseDuration(by);
+    const label = typeof by === "number" ? `${by}ms` : by;
+    return operate(runId, async (store, run) => {
+      if (ms === null || !Number.isFinite(ms) || ms <= 0) {
+        return refused(
+          run.id,
+          run.state,
+          "invalid",
+          `${JSON.stringify(by)} is not a duration such as 10m or 1h`,
+        );
+      }
+      if (run.endedAt !== null) {
+        return refused(run.id, run.state, "ended", `run ${run.id} already ended in "${run.state}"`);
+      }
+      const pending = store
+        .listTimers(run.id)
+        .filter((t) => t.firedAt === null && t.failedAt === null && t.leaseUntil === null).length;
+      if (pending === 0 && run.idleAt === null) {
+        return refused(run.id, run.state, "nothing-due", `run ${run.id} has no pending timers`);
+      }
+      const now = clock();
+      const next: RunRecord = {
+        ...run,
+        rev: run.rev + 1,
+        idleAt: run.idleAt === null ? null : run.idleAt - ms,
+        updatedAt: now,
+      };
+      let moved = 0;
+      const event = operatorEvent(
+        run,
+        next.rev,
+        ADVANCE_EVENT,
+        { by: label, ms, timers: pending },
+        run.state,
+        opts.actor,
+        now,
+      );
+      const saved = recordOperation(store, run, next, event, () => {
+        moved = store.shiftTimers(run.id, ms);
+      });
+      if (saved === null) return null;
+      // No effects: the runner looks again for what is due now.
+      options.onCommit?.({ run: saved, effects: [] });
+      return { applied: true, runId: run.id, state: run.state, timers: moved };
+    });
+  }
+
   return {
     now: clock,
     store: getStore,
@@ -930,6 +1248,9 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     list,
     erase,
     upgrade,
+    cancel,
+    retryEffect,
+    advance,
   };
 }
 

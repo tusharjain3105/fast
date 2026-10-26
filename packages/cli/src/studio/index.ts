@@ -290,6 +290,36 @@ export function createStudioHandler(
     if (flows?.available() === true && pathname.startsWith(`${mountPath}/api/flows`)) {
       const rest = pathname.slice(`${mountPath}/api/flows`.length);
       if (req.method === "GET" && rest === "") return jsonResponse(flows.overview());
+      if (req.method === "GET" && rest === "/runs") {
+        const params = new URL(req.url).searchParams;
+        return jsonResponse(
+          flows.search({
+            q: params.get("q") ?? undefined,
+            flow: params.get("flow") ?? undefined,
+            state: params.get("state") ?? undefined,
+          }),
+        );
+      }
+      const match = /^\/runs\/([^/]+)(?:\/(cancel|retry|send|advance))?$/.exec(rest);
+      if (match !== null) {
+        const id = decodeURIComponent(match[1] as string);
+        const action = match[2];
+        if (req.method === "GET" && action === undefined) {
+          return flows.run(id).then((run) => (run === null ? notFound() : jsonResponse(run)));
+        }
+        if (req.method === "POST" && action === "cancel") {
+          return jsonAction(req, () => flows.cancel(id));
+        }
+        if (req.method === "POST" && action === "retry") {
+          return jsonAction(req, (body) => flows.retry(id, String(body.effect ?? "")));
+        }
+        if (req.method === "POST" && action === "send") {
+          return jsonAction(req, (body) => flows.send(id, String(body.event ?? ""), body.input));
+        }
+        if (req.method === "POST" && action === "advance") {
+          return jsonAction(req, (body) => flows.advance(id, String(body.by ?? "")));
+        }
+      }
     }
 
     // Studio UI client modules, compiled on the fly (PRD-28 task 4).

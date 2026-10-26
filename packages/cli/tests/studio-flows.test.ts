@@ -37,7 +37,15 @@ function signup() {
     states: {
       email: { on: { submit: { handle: ({ to }) => to("code") } } },
       code: {
-        on: { verify: "done", back: "email" },
+        enter: ({ effect }) => effect("sendCode"),
+        on: {
+          verify: "done",
+          back: "email",
+          check: {
+            handle: ({ input, to, fail }) =>
+              (input as { code?: string }).code === "1" ? to("done") : fail({ code: "wrong" }),
+          },
+        },
         after: { "10m": "email", "1h": { effect: "nudge" } },
       },
       done: { final: true },
@@ -51,6 +59,21 @@ function provider(): StudioFlowsProvider {
 
 async function getJson(handler: ReturnType<typeof createStudioHandler>, path: string) {
   const res = (await handler(new Request(`http://localhost:3000/__studio${path}`))) as Response;
+  return { status: res.status, body: res.status === 200 ? await res.json() : null };
+}
+
+async function postJson(
+  handler: ReturnType<typeof createStudioHandler>,
+  path: string,
+  body: unknown = {},
+) {
+  const res = (await handler(
+    new Request(`http://localhost:3000/__studio${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  )) as Response;
   return { status: res.status, body: res.status === 200 ? await res.json() : null };
 }
 
@@ -154,5 +177,124 @@ describe("layoutFlowGraph(): states in declaration order, moves as arcs", () => 
       expect(arc.labelY).toBeGreaterThan(0);
       expect(arc.labelY).toBeLessThan(layout.height);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: search, a run's timeline and the actions
+// ---------------------------------------------------------------------------
+
+describe("Studio Flows: search", () => {
+  it("by run id, key or data; by flow and state from the graph", async () => {
+    const definition = signup();
+    const a = await definition.start({ email: "ada@example.com" });
+    clock += 1;
+    const b = await definition.start({ email: "grace@example.com" });
+    await definition.send({ id: b.id }, "submit");
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+
+    const byKey = await getJson(handler, "/api/flows/runs?q=grace");
+    expect(byKey.body.map((r: { id: string }) => r.id)).toEqual([b.id]);
+    const byId = await getJson(handler, `/api/flows/runs?q=${a.id}`);
+    expect(byId.body).toMatchObject([{ id: a.id, flow: "signup", state: "email" }]);
+    const inCode = await getJson(handler, "/api/flows/runs?flow=signup&state=code");
+    expect(inCode.body.map((r: { id: string }) => r.id)).toEqual([b.id]);
+  });
+});
+
+describe("Studio Flows: a run's timeline", () => {
+  it("events with masked inputs and the states they moved between, effects, pending timers", async () => {
+    const definition = signup();
+    const run = await definition.start({ email: "ada@x" });
+    await definition.send({ id: run.id }, "submit");
+    await definition.send({ id: run.id }, "check", { code: "0", password: "hunter2" });
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+
+    const { status, body } = await getJson(handler, `/api/flows/runs/${run.id}`);
+    expect(status).toBe(200);
+    expect(body.run).toMatchObject({ id: run.id, state: "code", key: "ada@x" });
+    const events = body.entries.filter((e: { kind: string }) => e.kind === "event");
+    expect(events.map((e: { name: string }) => e.name)).toEqual(["$start", "submit", "check"]);
+    expect(events[1]).toMatchObject({ from: "email", to: "code", applied: true });
+    expect(events[2]).toMatchObject({
+      from: "code",
+      to: "code",
+      input: { code: "[masked]", password: "[masked]" },
+      errors: { code: "wrong" },
+    });
+    const effects = body.entries.filter((e: { kind: string }) => e.kind === "effect");
+    expect(effects).toMatchObject([{ name: "sendCode", status: "queued", attempts: 0 }]);
+    expect(body.timers).toMatchObject([
+      { dueAt: clock + 600_000, target: { state: "email" }, status: "pending" },
+      { dueAt: clock + 3_600_000, target: { effect: "nudge" }, status: "pending" },
+    ]);
+    expect(body.accepts).toEqual(["verify", "back", "check"]);
+  });
+
+  it("an unknown run: 404", async () => {
+    signup();
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    expect((await getJson(handler, "/api/flows/runs/run_nope")).status).toBe(404);
+  });
+});
+
+describe("Studio Flows: actions, each recorded with the actor studio", () => {
+  async function inCode(): Promise<string> {
+    const definition = signup();
+    const run = await definition.start({ email: "ada@x" });
+    await definition.send({ id: run.id }, "submit");
+    return run.id;
+  }
+
+  function lastEvent(id: string) {
+    return store.listEvents(id).at(-1);
+  }
+
+  it("cancel: the run ends in cancelled", async () => {
+    const id = await inCode();
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const { body } = await postJson(handler, `/api/flows/runs/${id}/cancel`);
+    expect(body).toMatchObject({ applied: true, state: "cancelled" });
+    expect(lastEvent(id)).toMatchObject({ name: "$cancel", actor: "studio" });
+  });
+
+  it("send: a server event with JSON input", async () => {
+    const id = await inCode();
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const { body } = await postJson(handler, `/api/flows/runs/${id}/send`, {
+      event: "check",
+      input: { code: "1" },
+    });
+    expect(body).toMatchObject({ applied: true, state: "done" });
+    expect(lastEvent(id)).toMatchObject({ name: "check", actor: "studio", sender: "server" });
+  });
+
+  it("send: a refused event says why", async () => {
+    const id = await inCode();
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const { body } = await postJson(handler, `/api/flows/runs/${id}/send`, { event: "submit" });
+    expect(body).toMatchObject({ applied: false, reason: "not-allowed" });
+    expect(body.message).toContain("not-allowed");
+  });
+
+  it("retry: a failed effect is queued again", async () => {
+    const id = await inCode();
+    const [effect] = store.listEffects(id);
+    store.database
+      .query("UPDATE fast_flow_effects SET status = 'failed', last_error = 'down' WHERE id = ?")
+      .run(effect?.id ?? "");
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const { body } = await postJson(handler, `/api/flows/runs/${id}/retry`, { effect: "sendCode" });
+    expect(body).toMatchObject({ applied: true, effects: [effect?.id] });
+    expect(lastEvent(id)).toMatchObject({ name: "$retry", actor: "studio" });
+  });
+
+  it("advance: moves the run's timers earlier", async () => {
+    const id = await inCode();
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const { body } = await postJson(handler, `/api/flows/runs/${id}/advance`, { by: "10m" });
+    expect(body).toMatchObject({ applied: true, timers: 2 });
+    expect(store.listTimers(id)[0]?.dueAt).toBe(clock);
+    expect(lastEvent(id)).toMatchObject({ name: "$advance", actor: "studio" });
   });
 });

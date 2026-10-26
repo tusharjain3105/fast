@@ -402,6 +402,33 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .fg-swatch-event { background: var(--muted); }
 .fg-swatch-timer { background: var(--sig); }
 .flow-item { grid-template-columns: minmax(0, 1fr) auto; }
+.run-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; row-gap: 2px; padding: 8px 10px; }
+.run-item .meta { grid-column: 1 / -1; }
+.rail .section { margin-top: 18px; }
+.tl-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.tl-title .label { overflow-wrap: anywhere; }
+.tl-key { font-size: 12px; overflow-wrap: anywhere; }
+.tl-actions { border-bottom: 1px solid var(--line); }
+.advance { flex: 0 0 88px; }
+.advance .input, .send-input .input { min-height: 40px; font-size: 13px; }
+.send-input { flex: 1 1 220px; min-width: 0; }
+.field-inline .select { min-width: 120px; }
+.tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tl-row { display: grid; grid-template-columns: 72px 14px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.tl-row:last-child { border-bottom: 0; }
+.tl-time { font-size: 11px; color: var(--muted); padding-top: 2px; }
+.tl-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; background: var(--srv); }
+.tl-dot.refused { background: var(--muted); }
+.tl-dot.fx { border-radius: 3px; background: var(--sig); }
+.tl-dot.fx.done { background: var(--ok); }
+.tl-dot.fx.failed { background: var(--err); }
+.tl-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tl-name { font-size: 12px; font-weight: 500; }
+.tl-who { font-size: 12px; }
+.tl-input { font-size: 11px; color: var(--muted); background: var(--sunk); padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.tl-error { font-size: 12px; color: var(--err); overflow-wrap: anywhere; }
+.tl-timers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 `;
 
 function darkTokens(selector: string): string {

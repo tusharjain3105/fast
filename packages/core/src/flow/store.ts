@@ -149,6 +149,22 @@ export interface ClaimQuery {
   readonly retry: RetryPolicy;
 }
 
+/** Studio's and `fast flows`'s run search (PRD-151 FR2). */
+export interface RunSearch {
+  readonly flow?: string;
+  readonly state?: string;
+  /** A run id or its start, a key or part of one, or text in the run's data. */
+  readonly text?: string;
+  readonly live?: boolean;
+  /** Default 50, at most 1000. */
+  readonly limit?: number;
+}
+
+/** An effect that failed for good, or is still retrying after an error, with its run's flow. */
+export interface FailingEffect extends EffectRecord {
+  readonly flow: string;
+}
+
 export interface FlowStore {
   readonly kind: "sqlite";
   /**
@@ -168,6 +184,8 @@ export interface FlowStore {
   listIdleRuns(now: number, limit: number): RunRecord[];
   /** Runs of a flow by the query's filters; erased runs are left out. */
   listRuns(flow: string, query: ListQuery): RunRecord[];
+  /** Runs matching a search, latest change first; erased runs are left out. */
+  searchRuns(query: RunSearch): RunRecord[];
   /** Every run, live or ended, a flow has had for a key. */
   listRunsByKey(flow: string, key: string): RunRecord[];
   /** Live runs grouped by flow, version and state. */
@@ -222,6 +240,8 @@ export interface FlowStore {
   listTimers(runId: string): TimerRecord[];
   /** Cancels every timer of the run; returns how many. */
   deleteTimers(runId: string): number;
+  /** Moves the run's unfired, unleased timers `ms` earlier (dev clock advance); returns how many. */
+  shiftTimers(runId: string, ms: number): number;
   getTimer(id: string): TimerRecord | null;
   deleteTimer(id: string): void;
   /** Effect-only timers stay listed after firing, until the run leaves the state. */
@@ -236,6 +256,13 @@ export interface FlowStore {
   getEffect(id: string): EffectRecord | null;
   /** Leases due, queued effects in due order. */
   claimEffects(query: ClaimQuery): EffectRecord[];
+  /**
+   * Queues a failed effect, or one backing off after an error, to run at `now` with its
+   * tries reset. False when it is done, untried, running under a lease, or gone.
+   */
+  retryEffect(id: string, now: number): boolean;
+  /** Failed effects and queued ones whose last try threw, newest first. */
+  listFailingEffects(query: { readonly flow?: string; readonly limit?: number }): FailingEffect[];
   /** False when the lease was lost (released or taken over), so nothing was written. */
   finishEffect(attempt: EffectAttempt): boolean;
 

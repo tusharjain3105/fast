@@ -8,9 +8,11 @@ import type {
   EffectRecord,
   EventRecord,
   EventSenderKind,
+  FailingEffect,
   FlowStore,
   LiveRunGroup,
   RunRecord,
+  RunSearch,
   Synchronous,
   TimerRecord,
   TimerTarget,
@@ -228,6 +230,11 @@ const LIST_ORDER = {
   updated: "updated_at DESC, rowid DESC",
 } as const;
 
+// Search text is matched literally: % and _ are not wildcards to the person typing.
+function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
 function parseJson(text: string | null): unknown {
   return text === null ? null : (JSON.parse(text) as unknown);
 }
@@ -433,6 +440,37 @@ export function createSqliteFlowStore(
         `SELECT * FROM fast_flow_runs WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
       )
       .all(...params, limit, offset) as RunRow[];
+    return rows.map(toRun);
+  }
+
+  function searchRuns(query: RunSearch): RunRecord[] {
+    const where = ["erased_at IS NULL"];
+    const params: (string | number)[] = [];
+    if (query.flow !== undefined) {
+      where.push("flow = ?");
+      params.push(query.flow);
+    }
+    if (query.state !== undefined) {
+      where.push("state = ?");
+      params.push(query.state);
+    }
+    if (query.live !== undefined)
+      where.push(query.live ? "ended_at IS NULL" : "ended_at IS NOT NULL");
+    const text = query.text?.trim() ?? "";
+    if (text !== "") {
+      const like = `%${escapeLike(text)}%`;
+      where.push(
+        "(id = ? OR id LIKE ? ESCAPE '\\' OR run_key LIKE ? ESCAPE '\\' OR data LIKE ? ESCAPE '\\')",
+      );
+      params.push(text, `${escapeLike(text)}%`, like, like);
+    }
+    const limit = Math.min(Math.max(0, wholeOr(query.limit, DEFAULT_LIST)), MAX_LIST);
+    const rows = db
+      .query(
+        `SELECT * FROM fast_flow_runs WHERE ${where.join(" AND ")}
+          ORDER BY updated_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(...params, limit) as RunRow[];
     return rows.map(toRun);
   }
 
@@ -644,6 +682,15 @@ export function createSqliteFlowStore(
     return db.query("DELETE FROM fast_flow_timers WHERE run_id = ?").run(runId).changes;
   }
 
+  function shiftTimers(runId: string, ms: number): number {
+    return db
+      .query(
+        `UPDATE fast_flow_timers SET due_at = due_at - ?1
+          WHERE run_id = ?2 AND fired_at IS NULL AND failed_at IS NULL AND lease_until IS NULL`,
+      )
+      .run(ms, runId).changes;
+  }
+
   function getTimer(id: string): TimerRecord | null {
     const row = db.query("SELECT * FROM fast_flow_timers WHERE id = ?").get(id) as TimerRow | null;
     return row === null ? null : toTimer(row);
@@ -769,6 +816,35 @@ export function createSqliteFlowStore(
     return claim<EffectRow & ClaimedRow>(shape, query).map(toEffect);
   }
 
+  function retryEffect(id: string, now: number): boolean {
+    // A queued effect whose lease has not lapsed is running now; it is left alone.
+    const result = db
+      .query(
+        `UPDATE fast_flow_effects
+          SET status = 'queued', attempts = 0, next_at = ?1, lease_until = NULL, first_attempt_at = NULL
+          WHERE id = ?2 AND (status = 'failed' OR (status = 'queued' AND last_error IS NOT NULL
+            AND (lease_until IS NULL OR lease_until <= ?1)))`,
+      )
+      .run(now, id);
+    return result.changes === 1;
+  }
+
+  function listFailingEffects(query: {
+    readonly flow?: string;
+    readonly limit?: number;
+  }): FailingEffect[] {
+    const limit = Math.min(Math.max(0, wholeOr(query.limit, DEFAULT_LIST)), MAX_LIST);
+    const rows = db
+      .query(
+        `SELECT e.*, r.flow AS flow FROM fast_flow_effects e JOIN fast_flow_runs r ON r.id = e.run_id
+          WHERE (e.status = 'failed' OR (e.status = 'queued' AND e.last_error IS NOT NULL))
+            AND (?1 IS NULL OR r.flow = ?1)
+          ORDER BY e.created_at DESC, e.rowid DESC LIMIT ?2`,
+      )
+      .all(query.flow ?? null, limit) as (EffectRow & { flow: string })[];
+    return rows.map((row) => ({ ...toEffect(row), flow: row.flow }));
+  }
+
   function finishEffect(attempt: EffectAttempt): boolean {
     const result = db
       .query(
@@ -862,6 +938,7 @@ export function createSqliteFlowStore(
     updateRun,
     listIdleRuns,
     listRuns,
+    searchRuns,
     listRunsByKey,
     liveRunGroups,
     listLiveRuns,
@@ -879,6 +956,7 @@ export function createSqliteFlowStore(
     insertTimer,
     listTimers,
     deleteTimers,
+    shiftTimers,
     getTimer,
     deleteTimer,
     markTimerFired,
@@ -888,6 +966,8 @@ export function createSqliteFlowStore(
     listEffects,
     getEffect,
     claimEffects,
+    retryEffect,
+    listFailingEffects,
     finishEffect,
     releaseLease,
     renewLease,
