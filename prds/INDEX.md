@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**95 of 121 PRDs complete**, 387 of 469 tasks ticked.
+**100 of 130 PRDs complete**, 404 of 498 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (26)
+## Open (30)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -49,9 +49,13 @@ its own commits and solution note saying the old number.
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
-| 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | Not started |
+| 145 | [validated-input](./prd-145-validated-input/) | Every input a route or server function accepts is checked at runtime against a schema, and every response can be | Not started |
+| 146 | [rate-limit-and-client-ip](./prd-146-rate-limit-and-client-ip/) | Login and API routes can be rate limited, keyed on the real client IP behind a proxy | Not started |
+| 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
+| 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
+| 150 | [flow-pages](./prd-150-flow-pages/) | A page shows a flow run's real step on first paint and sends its events safely over any network, with or without JavaScript | Not started |
 
-## Complete (95)
+## Complete (100)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -150,6 +154,11 @@ its own commits and solution note saying the old number.
 | 135 | [search-param-parity](./prd-135-search-param-parity/) | `searchParam()` parity with nuqs: built-in parsers, throttled URL, typed links | 3 | yes |
 | 136 | [switch-on-is](./prd-136-switch-on-is/) | `<Switch on>` and `<Match is>` compare one value against many cases | 3 | yes |
 | 137 | [batch-settles-first](./prd-137-batch-settles-first/) | `batch()` settles every signal before anyone is notified | 1 | yes |
+| 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | 3 | yes |
+| 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | 3 | yes |
+| 142 | [landing-v2](./prd-142-landing-v2/) | A second landing page, built on the latest Fast, that makes a developer want to try it | 2 | yes |
+| 149 | [flows](./prd-149-flows/) | A multi-step activity is one flow whose runs survive restarts and retries, and schedule their own follow-ups | 5 | yes |
+| 151 | [flow-studio-cli](./prd-151-flow-studio-cli/) | Every flow and run is visible and fixable from Studio and the terminal | 4 | yes |
 
 ## Planned, with no folder yet
 

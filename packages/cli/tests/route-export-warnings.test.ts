@@ -213,6 +213,7 @@ export default function A() { return null; }
       join(REPO, "tests/e2e/fixture-app/routes"),
       join(REPO, "apps/starters/blog/routes"),
       join(REPO, "apps/website/routes"),
+      join(REPO, "apps/landing-v2/routes"),
       ...readdirSync(templates)
         .map((name) => join(templates, name, "routes"))
         .filter((dir) => existsSync(dir)),

@@ -1,3 +1,5 @@
+import type { CleanupScope } from "./cleanup";
+
 // Runtime environment flag. True when running on the server (no DOM).
 // Exported so tests can override it to exercise both code paths.
 export let isSSR: boolean = typeof globalThis.document === "undefined";
@@ -71,17 +73,23 @@ export function _currentRenderIds(): RenderIds {
 
 const _hydrationRegistry: Record<string, unknown> = {};
 
+// The cleanup scope each reactive text id was collected in during the current
+// hydration run. hydrate() subscribes after the run, so it subscribes into the
+// scope recorded here (PRD-141).
+let _hydrationScopes: Record<string, CleanupScope | null> = {};
+
 export function _nextControlFlowId(): string {
   return `cf${_currentRenderIds().cf++}`;
 }
 
-export function _nextSSRId(value: unknown): string {
+export function _nextSSRId(value: unknown, cleanup: CleanupScope | null = null): string {
   const scope = _currentRenderIds();
   const id = `c${scope.ssr++}`;
   if (isSSR) {
     scope.registry[id] = value;
   } else if (isHydrating) {
     _hydrationRegistry[id] = value;
+    _hydrationScopes[id] = cleanup;
   }
   return id;
 }
@@ -98,6 +106,10 @@ export function _getSSRRegistry(): Record<string, unknown> {
 
 export function _getHydrationRegistry(): Record<string, unknown> {
   return { ..._hydrationRegistry };
+}
+
+export function _getHydrationScopes(): Record<string, CleanupScope | null> {
+  return _hydrationScopes;
 }
 
 export function _setHydrationData(data: Record<string, unknown>): void {
@@ -150,6 +162,7 @@ export function _resetSSRRegistry(): void {
   scope.ssr = 0;
   scope.cf = 0;
   scope.registry = {};
+  _hydrationScopes = {};
   // Note: we do NOT reset _hydrationRegistry here because it's populated once
   // at the start of hydration and must persist until all components have run.
 }
@@ -182,6 +195,9 @@ interface HydrationBindings {
   events: EventBinding[];
   props: PropBinding[];
   binders: ElementBinder[];
+  // The cleanup scope the element was rendered in: its bindings are attached
+  // after the run, into this scope (PRD-141).
+  scope: CleanupScope | null;
 }
 
 const _eventHandlerMap: Record<string, HydrationBindings> = {};
@@ -194,6 +210,7 @@ export function _nextEventId(
   events?: EventBinding[],
   props?: PropBinding[],
   binders?: ElementBinder[],
+  scope: CleanupScope | null = null,
 ): string {
   const id = `e${_currentRenderIds().event++}`;
   if (isHydrating && (events || props || binders)) {
@@ -201,6 +218,7 @@ export function _nextEventId(
       events: events ?? [],
       props: props ?? [],
       binders: binders ?? [],
+      scope,
     };
   }
   return id;

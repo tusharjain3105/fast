@@ -237,15 +237,49 @@ describe("bench: kept out of the root workspaces", () => {
 
 describe("runner: parseBenchArgs", () => {
   it("no arguments: every suite, no filters", () => {
-    expect(parseBenchArgs([])).toEqual({ suites: [], only: [], runtime: null });
+    expect(parseBenchArgs([])).toEqual({
+      suites: [],
+      only: [],
+      runtime: null,
+      routes: [],
+      connections: [],
+      durationSeconds: null,
+      batteries: true,
+    });
   });
 
   it("suite names, --only and --runtime", () => {
-    expect(parseBenchArgs(["app", "--only", "next,fast", "--runtime", "bun"])).toEqual({
+    expect(parseBenchArgs(["app", "--only", "next,fast", "--runtime", "bun"])).toMatchObject({
       suites: ["app"],
       only: ["next", "fast"],
       runtime: "bun",
     });
+  });
+
+  it("--routes, --connections, --duration and --no-batteries", () => {
+    expect(
+      parseBenchArgs([
+        "server",
+        "--routes",
+        "ssr, json",
+        "--connections",
+        "50",
+        "--duration",
+        "60",
+        "--no-batteries",
+      ]),
+    ).toMatchObject({
+      routes: ["ssr", "json"],
+      connections: [50],
+      durationSeconds: 60,
+      batteries: false,
+    });
+  });
+
+  it("a duration or connection count that is not a positive whole number: throws", () => {
+    expect(() => parseBenchArgs(["--duration", "0"])).toThrow(/--duration/);
+    expect(() => parseBenchArgs(["--duration", "1.5"])).toThrow(/--duration/);
+    expect(() => parseBenchArgs(["--connections", "50,abc"])).toThrow(/--connections/);
   });
 
   it("an unknown runtime: throws", () => {

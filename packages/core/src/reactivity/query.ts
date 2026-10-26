@@ -1,5 +1,6 @@
 import { queueNotification } from "./batch";
-import { markSignal, withTracking } from "./context";
+import { onScopeDispose } from "./cleanup";
+import { _trackInto, type Effect, markSignal, unlinkEffect } from "./context";
 import {
   getDevtoolsHooks,
   nextDevId,
@@ -20,8 +21,17 @@ export interface QueryResult<T> {
   readonly loading: State<boolean>;
   readonly error: State<Error | null>;
   readonly status: State<QueryStatus>;
+  /** Runs the getter again. After `dispose()` it does nothing. */
   refetch(): void;
+  /** Sets `data` now and refetches in the background. After `dispose()` it only sets `data`. */
   mutate(newData: T): void;
+  /**
+   * Stops the query: no more re-runs, the request in flight is aborted and a
+   * late result is ignored. The signals keep their last values, and `loading`
+   * settles to false. Safe to call twice; a no-op on the server. A query made
+   * while a part of the page rendered is disposed when that part goes.
+   */
+  dispose(): void;
   // Internal promise - CLI SSR pipeline awaits this before renderToString
   readonly _ssrPromise: Promise<void> | null;
   /**
@@ -111,9 +121,40 @@ export function query<T>(
   let _runId = 0;
   let _controller: AbortController | null = null;
 
+  // The subscriber sets the current run's effect joined, so a disposed query
+  // leaves every one of them (PRD-141).
+  const sources = new Set<Set<Effect>>();
+  let linkedEffect: Effect | null = null;
+  let disposed = false;
+  // The status and error before the run in flight, restored together if that
+  // run is dropped, so status "error" always comes with its error.
+  let settledStatus: QueryStatus = "loading";
+  let settledError: Error | null = null;
+
+  function dispose(): void {
+    // Each request's run ends with the request (PRD-117): nothing to stop here.
+    if (disposed || isSSR) return;
+    disposed = true;
+    // A run still on its way sees a newer id and drops its result.
+    _runId++;
+    _controller?.abort();
+    _controller = null;
+    unlinkEffect(linkedEffect, sources);
+    linkedEffect = null;
+    // A dropped run never finishes loading: show the last settled outcome.
+    if (_loading.peek()) {
+      _loading.value = false;
+      _status.value = settledStatus;
+      _error.value = settledError;
+    }
+  }
+
+  // Made while a part of the page rendered: goes with that part.
+  onScopeDispose(dispose);
+
   function _run(): void {
     // Server-side: fetching is handled above via _ssrPromise.
-    if (isSSR) return;
+    if (isSSR || disposed) return;
 
     const currentRunId = ++_runId;
 
@@ -122,6 +163,11 @@ export function query<T>(
     const signal = _controller.signal;
 
     // Stale-while-revalidate: retain old data while re-fetching.
+    const previous = _status.peek();
+    if (previous !== "loading") {
+      settledStatus = previous;
+      settledError = _error.peek();
+    }
     _loading.value = true;
     _status.value = "loading";
     _error.value = null;
@@ -136,8 +182,11 @@ export function query<T>(
     // Devtools: dependency set is rebuilt each run; ownerId attributes the deps
     // read inside getter to this query node.
     getDevtoolsHooks()?.clearEdges(__devId);
-    withTracking(
+    unlinkEffect(linkedEffect, sources);
+    linkedEffect = scopedEffect;
+    _trackInto(
       scopedEffect,
+      sources,
       () => {
         promise = getter(signal);
       },
@@ -176,6 +225,7 @@ export function query<T>(
       return isSSR ? serverRun().promise : null;
     },
     _ssrKey: ssrKey,
+    dispose,
 
     refetch(): void {
       _run();
@@ -189,6 +239,8 @@ export function query<T>(
       _loading.value = false;
       _error.value = null;
 
+      // Disposed: the new value is kept, nothing refetches it.
+      if (disposed) return;
       const mutateRunId = ++_runId;
       if (_controller) _controller.abort();
       _controller = new AbortController();

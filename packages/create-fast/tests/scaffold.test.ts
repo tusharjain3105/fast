@@ -147,6 +147,11 @@ describe("create-fast: base project", () => {
     expect(existsSync(join(appDir, "db/index.ts"))).toBe(false);
   });
 
+  it("ignores .fast, local databases and .env in git (PRD-151: caught dev mail lives in .fast)", () => {
+    const ignore = readFileSync(join(appDir, ".gitignore"), "utf8").split("\n");
+    for (const line of ["node_modules", ".fast", ".env", "*.db"]) expect(ignore).toContain(line);
+  });
+
   it("wires @fast/* workspace deps and dev/build/start scripts inside the repo", async () => {
     const app = repoApp("create-fast-ws");
     await runScaffold(app.cwd, app.name);
@@ -1220,6 +1225,8 @@ describe("create-fast - blank file lists are unchanged", () => {
 
   const PLAIN = [
     ".env.example",
+    // PRD-151: ignores .fast (build output, flows.db, caught dev mail).
+    ".gitignore",
     ".oxfmtrc.json",
     ".oxlintrc.json",
     "README.md",

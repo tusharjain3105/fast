@@ -1,0 +1,22 @@
+{
+  "name": "landing-v2",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "fast dev --port 3412",
+    "build": "fast build",
+    "start": "fast start --port 3413",
+    "proof": "bun scripts/capture-proof.ts",
+    "screenshots": "bun scripts/capture-page.ts"
+  },
+  "dependencies": {
+    "@fast/cli": "workspace:*",
+    "@fast/compiler": "workspace:*",
+    "@fast/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "latest"
+  }
+}

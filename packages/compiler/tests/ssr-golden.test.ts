@@ -12,7 +12,7 @@ const EXPECTED_KEYS = JSON.parse(
 
 // The golden test for the SSR compile target: every page, nested in its
 // layouts, and every layout of the e2e fixture app, the blog starter, the
-// website and the bench app, rendered once through jsx() and once compiled to
+// website, landing-v2 and the bench app, rendered once through jsx() and once compiled to
 // templates. Markup and hydration state must match byte for byte.
 //
 // It must not pass by rendering nothing: no module may fail to import, a page
@@ -53,6 +53,7 @@ const APPS: GoldenApp[] = [
     fixture: { params: { slug: "why-fast" } },
     expectedThrows: {},
   },
+  { dir: "apps/landing-v2", fixture: {}, expectedThrows: {} },
   { dir: "bench/suites/server/apps/fast", fixture: {}, expectedThrows: {} },
 ];
 

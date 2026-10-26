@@ -11,6 +11,7 @@
 //     hydration once the hole's content is patched in (PRD-103).
 // ---------------------------------------------------------------------------
 
+import { type CleanupScope, getCleanupScope } from "../reactivity/cleanup";
 import {
   _currentRenderIds,
   _getHydrationRoot,
@@ -64,6 +65,8 @@ export const DYNAMIC_PATCHED_EVENT = "fast:dynamic";
 export interface PendingHole {
   el: Element;
   render: () => void;
+  // The part of the page the hole sits in: its content hydrates into it (PRD-141).
+  scope: CleanupScope | null;
 }
 
 const pendingHoles: PendingHole[] = [];
@@ -137,7 +140,11 @@ export function Dynamic({ children, fallback }: DynamicProps): Node {
     const id = nextDynamicId();
     const el = _getHydrationRoot()?.querySelector(`[data-dynamic-id="${id}"]`) ?? null;
     if (el !== null) {
-      pendingHoles.push({ el, render: () => void resolveContent(children) });
+      pendingHoles.push({
+        el,
+        render: () => void resolveContent(children),
+        scope: getCleanupScope(),
+      });
       return document.createDocumentFragment();
     }
   }

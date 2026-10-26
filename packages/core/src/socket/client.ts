@@ -1,5 +1,6 @@
 import type { RouteMap } from "../index";
 import { _resolveChannelUrl } from "../reactivity/channel";
+import { onScopeDispose } from "../reactivity/cleanup";
 import { isSSR } from "../reactivity/env";
 import { calcDelay, type ReconnectOptions } from "../reactivity/live";
 import { state } from "../reactivity/state";
@@ -157,7 +158,7 @@ export function socket<P extends SocketPath>(
 
   connect();
 
-  return {
+  const connection: SocketClient<ClientSend<P>, ClientReceive<P>> = {
     status,
     last,
     send(message: ClientSend<P>): void {
@@ -179,4 +180,7 @@ export function socket<P extends SocketPath>(
       status.value = "closed";
     },
   };
+  // Made while a part of the page rendered: closes when that part goes (PRD-141).
+  onScopeDispose(() => connection.close());
+  return connection;
 }

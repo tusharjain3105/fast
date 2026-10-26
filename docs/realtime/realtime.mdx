@@ -181,6 +181,18 @@ feed.on("riff:created", (riff) => { ... });
 
 Always return the cleanup function from an `sse` handler. It runs on disconnect, and without it every dropped connection leaks a subscription.
 
+### When a connection closes
+
+A `socket()`, `channel()` or `live()` opened while a component renders belongs to the part of the page that component sits in: a `<Show>` or `<Switch>` branch, a `<For>` row, an `Outlet` page or layout, a `<Lazy>`, or the app root. When that part goes, Fast calls its `close()`: the socket or event stream is closed, a pending reconnect is cancelled, and the server sees the disconnect (its `close` hook runs, the viewer count drops). Navigating to another page closes what the old page opened; the layout's connections stay open while the layout does. Content the server rendered and the browser hydrated behaves the same. Handlers added with `on()` go with the connection.
+
+A connection opened outside every component, at module level as in the layout example above, lives as long as the page. Call `close()` yourself when you are done with it. On the server nothing connects, so there is nothing to close.
+
+```tsx
+<Show when={chatOpen}>
+  <ChatPanel />   {/* its channel() closes when the panel does */}
+</Show>
+```
+
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |

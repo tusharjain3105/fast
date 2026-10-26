@@ -18,6 +18,7 @@
 
 // Set of non-bubbling event types that must be attached directly to elements.
 import { releaseInstance } from "../hmr/registry";
+import { type CleanupScope, getCleanupScope, runInCleanupScope } from "../reactivity/cleanup";
 
 export const NON_BUBBLING_EVENTS = new Set([
   "focus",
@@ -169,6 +170,9 @@ export type LifecycleType = "mount" | "unmount" | "render" | "beforerender";
 export const LIFECYCLE_EVENTS = new Set<string>(["mount", "unmount", "render", "beforerender"]);
 
 const _mountHandlers = new WeakMap<Element, (el: Element) => void>();
+// The cleanup scope an element with onMount was created in: its handler runs in
+// it, so a query() or compute() made there goes with the element's part (PRD-141).
+const _mountScopes = new WeakMap<Element, CleanupScope>();
 const _unmountHandlers = new WeakMap<Element, () => void>();
 const _renderHandlers = new WeakMap<Element, () => void>();
 const _beforeRenderHandlers = new WeakMap<Element, () => boolean | undefined>();
@@ -179,9 +183,12 @@ export function registerLifecycle(
   handler: (...args: unknown[]) => unknown,
 ): void {
   switch (type) {
-    case "mount":
+    case "mount": {
       _mountHandlers.set(el, handler as (el: Element) => void);
+      const scope = getCleanupScope();
+      if (scope !== null) _mountScopes.set(el, scope);
       break;
+    }
     case "unmount":
       _unmountHandlers.set(el, handler as () => void);
       break;
@@ -227,7 +234,8 @@ export function fireMountLifecycles(root: Element): void {
     _pendingMount.delete(el);
     _mounted.add(el);
     try {
-      _mountHandlers.get(el)?.(el);
+      const handler = _mountHandlers.get(el);
+      if (handler !== undefined) runInCleanupScope(_mountScopes.get(el) ?? null, () => handler(el));
     } catch (error) {
       // One component's failure must not leave its siblings and ancestors unmounted.
       console.error("[fast] onMount handler threw:", error);

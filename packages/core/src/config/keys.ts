@@ -304,6 +304,24 @@ export const CONFIG_KEYS = [
     summary: "Where `fast dev` mounts Studio.",
   },
   {
+    path: "flows",
+    type: "boolean or object",
+    accepts: ["boolean", "object"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "Load `flows/**/*.flow.ts` and run the flow runner in `fast dev` and `fast start`. `false` turns both off.",
+  },
+  {
+    path: "flows.pin",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "Run each flow run on the bundled code it started with. `false` runs every run on the latest code.",
+  },
+  {
     path: "icons",
     type: "object",
     accepts: ["object"],

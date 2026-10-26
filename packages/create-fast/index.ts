@@ -258,6 +258,12 @@ const templates = templatesDir;
 
 async function scaffoldBlank(): Promise<void> {
   await cp(join(templates, "base"), targetDir, { recursive: true });
+  // Written here, not shipped as a template file: package packers drop a .gitignore.
+  // .fast holds build output, flows.db and the dev mail catcher's messages.
+  await writeFile(
+    join(targetDir, ".gitignore"),
+    ["node_modules", "dist", ".fast", ".env", "*.db", "*.db-*", ""].join("\n"),
+  );
 
   // Overlays — copied over the base (overwrite where files collide).
   // Each feature has a plain variant and, where it renders UI, a tailwind one
