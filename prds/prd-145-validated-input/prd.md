@@ -103,3 +103,11 @@ Content-Type: application/problem+json
 - OpenAPI generation and a typed fetch client (a later PRD, which reuses the same schemas and JSON Schema).
 - Validating in the browser before sending.
 - A global input sanitizer (decided against; PRD-148 covers rendering user HTML).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-26 | The PRD checks `rpc()` return values but gives no syntax for the response schema | `rpc(argsSchema, fn, { response })`: an optional third argument; `rpc(schema, fn)` unchanged (user: 1a, tracker) | Decisions "Shape" |
+| 2026-10-26 | Open-ended schemas (`looseObject`, `.passthrough()`, `z.any()`, `z.record()`, Valibot `looseObject`) send fields the author did not name | Kept: the author chose an open schema; the docs say never use one for data holding secrets (user: 3a, tracker) | Decisions "Responses", task 5 docs |
+| 2026-10-26 | A handler returning a `Response` skips the response schema | Kept as the documented escape hatch for streams, files and redirects (user: 4a, tracker) | Decisions "Responses", task 5 docs |
