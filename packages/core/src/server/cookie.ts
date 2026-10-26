@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export interface CookieSetOptions {
   maxAge?: number;
   httpOnly?: boolean;
@@ -18,8 +20,57 @@ interface CookieEntry {
   options: CookieSetOptions;
 }
 
-// sameSite defaults to "lax" — safest cross-site default per web platform norms.
-const DEFAULT_OPTIONS: CookieSetOptions = { sameSite: "lax" };
+/**
+ * PRD-78: Path=/ so a cookie set while answering one URL reaches every page, HttpOnly so
+ * a script injected into the page cannot read it, SameSite=Lax so a cross-site form does
+ * not carry it, and Secure in production. A cookie the browser's JavaScript must read
+ * says `httpOnly: false`.
+ */
+function defaultOptions(): CookieSetOptions {
+  return {
+    path: "/",
+    httpOnly: true,
+    secure: Object.is(Bun.env.NODE_ENV, "production"),
+    sameSite: "lax",
+  };
+}
+
+// An option passed as undefined means "not said", so it must not erase a default.
+function withDefaults(options: CookieSetOptions | undefined): CookieSetOptions {
+  const merged = defaultOptions();
+  for (const [key, value] of Object.entries(options ?? {})) {
+    if (value !== undefined) Reflect.set(merged, key, value);
+  }
+  return merged;
+}
+
+const SAME_SITE: Record<NonNullable<CookieSetOptions["sameSite"]>, string> = {
+  strict: "Strict",
+  lax: "Lax",
+  none: "None",
+};
+
+function serializeCookie(name: string, entry: CookieEntry): string {
+  const { options } = entry;
+  const parts = [`${name}=${encodeURIComponent(entry.value)}`];
+  if (options.maxAge !== undefined) parts.push(`Max-Age=${options.maxAge}`);
+  if (options.domain !== undefined) parts.push(`Domain=${options.domain}`);
+  if (options.path !== undefined) parts.push(`Path=${options.path}`);
+  if (options.httpOnly === true) parts.push("HttpOnly");
+  if (options.secure === true) parts.push("Secure");
+  if (options.sameSite !== undefined) parts.push(`SameSite=${SAME_SITE[options.sameSite]}`);
+  return parts.join("; ");
+}
+
+// The writes each in-memory CookieAPI has staged, by cookie name.
+const stagedWrites = new WeakMap<CookieAPI, Map<string, CookieEntry>>();
+
+/** The Set-Cookie values for what `set` and `delete` staged on `api`, in write order. */
+export function _setCookieHeaders(api: CookieAPI): string[] {
+  const writes = stagedWrites.get(api);
+  if (writes === undefined) return [];
+  return [...writes].map(([name, entry]) => serializeCookie(name, entry));
+}
 
 // Parse a Cookie request header string into key-value pairs.
 // Only splits on the first "=" per pair so base64/JWT values are preserved.
@@ -45,20 +96,31 @@ export function createCookieAPI(initial?: Record<string, string>): CookieAPI {
     store.set(key, { value, options: {} });
   }
 
-  return {
+  const writes = new Map<string, CookieEntry>();
+  function write(name: string, entry: CookieEntry): void {
+    store.set(name, entry);
+    // Re-inserted so the staged order is the order of the latest writes.
+    writes.delete(name);
+    writes.set(name, entry);
+  }
+
+  const api: CookieAPI = {
     get(name: string): string | undefined {
       return store.get(name)?.value;
     },
 
     set(name: string, value: string, options?: CookieSetOptions): void {
-      store.set(name, { value, options: { ...DEFAULT_OPTIONS, ...options } });
+      write(name, { value, options: withDefaults(options) });
     },
 
     delete(name: string): void {
       // Max-Age=0 signals the browser to expire the cookie immediately.
-      store.set(name, { value: "", options: { maxAge: 0 } });
+      // At the default path, or the browser keeps the cookie set there.
+      write(name, { value: "", options: { maxAge: 0, path: "/" } });
     },
   };
+  stagedWrites.set(api, writes);
+  return api;
 }
 
 // Construct a CookieAPI by parsing a raw Cookie header string.
@@ -79,7 +141,7 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
       const entry = cookieJar[name];
       if (!entry) return;
       entry.value = value;
-      const merged = { ...DEFAULT_OPTIONS, ...options };
+      const merged = withDefaults(options);
       if (merged.maxAge !== undefined) entry.maxAge = merged.maxAge;
       if (merged.httpOnly !== undefined) entry.httpOnly = merged.httpOnly;
       if (merged.secure !== undefined) entry.secure = merged.secure;
@@ -92,4 +154,39 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
       cookieJar[name]?.remove?.();
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// PRD-78 FR3b: one jar per answered request, whose writes reach the response
+// ---------------------------------------------------------------------------
+
+/** The cookie jar of one request the server is answering. */
+export interface ResponseCookies {
+  readonly request: Request;
+  jar: CookieAPI | undefined;
+}
+
+// Every context made while answering one request (middleware, page, handler, rpc) shares
+// its jar, so a write anywhere in the request is one the server can send.
+const responseCookies = new AsyncLocalStorage<ResponseCookies>();
+
+/** Runs `fn` answering `request`; what its contexts write is in the returned box afterwards. */
+export function _runWithResponseCookies<T>(box: ResponseCookies, fn: () => T): T {
+  return responseCookies.run(box, fn);
+}
+
+/**
+ * The CookieAPI for a request context: the answered request's jar when one is open, or a
+ * jar of its own (a render or rpc call outside a server, as in a test).
+ */
+export function _cookiesForRequest(request: Request): CookieAPI {
+  const box = responseCookies.getStore();
+  if (box === undefined) return createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
+  box.jar ??= createCookieAPIFromHeader(box.request.headers.get("cookie") ?? "");
+  return box.jar;
+}
+
+/** The Set-Cookie values the answered request's contexts staged; empty for none. */
+export function _responseSetCookies(box: ResponseCookies): string[] {
+  return box.jar === undefined ? [] : _setCookieHeaders(box.jar);
 }

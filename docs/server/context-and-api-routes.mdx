@@ -14,10 +14,14 @@ interface RouteHandlerContext {
   url: URL;                                  // the request URL: pathname, searchParams
   params: Record<string, string | string[]>; // a catch-all is string[]
   query: Record<string, string>;
-  body?: unknown;                            // parsed for methods that carry one
+  body?: unknown;                            // a JSON body, parsed; otherwise undefined
   [key: string]: unknown;
 }
 ```
+
+`body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. It is parsed from a copy, so a handler can still read the request itself:
+`await request.formData()` for a form post, `await request.text()` for anything else (within
+`security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
 
 `Ctx<"/users/[id]">` is the same context with `params` typed from the route map. A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
 
@@ -34,7 +38,7 @@ interface HttpError extends Error {
 }
 ```
 
-`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500 with the error logged and not exposed.
+`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500. `fast dev` sends its message (a page gets the error overlay); `fast start` sends `{ error: "Internal Server Error", requestId }` (a page gets a plain 500 page with the id) and logs the message, stack and cause under that id. `security.hideErrors: false` sends the message from handlers, `rpc()` and middleware in production; a page then shows a plain "Internal Server Error" page.
 
 Ambient request state, from `@fast/core/server`:
 
@@ -142,7 +146,7 @@ const middleware: Middleware = async (ctx, next) => {
 export default middleware;
 ```
 
-One function per file, composed by directory depth with the root outermost. A `_middleware.ts` inside a `(name)` route group covers the routes filed under that group rather than a URL prefix, and runs after the URL middleware above it; see [route groups](../routing/introduction.mdx#route-groups). `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500 with the error logged and not exposed. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
+One function per file, composed by directory depth with the root outermost. A `_middleware.ts` inside a `(name)` route group covers the routes filed under that group rather than a URL prefix, and runs after the URL middleware above it; see [route groups](../routing/introduction.mdx#route-groups). `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500, its message hidden behind a request id in `fast start` as for a handler. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
 
 Cookies:
 
@@ -151,6 +155,26 @@ const cookies = createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
 const theme = cookies.get("theme") ?? "light";
 cookies.set("theme", "dark", { maxAge: 31_536_000, sameSite: "lax", path: "/" });
 ```
+
+`Fast.server.cookies` is the request's own jar: a cookie set or deleted through it, from a
+page, a loader, a handler, a middleware or an `rpc()` call, reaches the response as one
+`Set-Cookie` header each, after any the response set itself. Such a response is sent with
+`Cache-Control: private, no-store` unless it already says `private` or `no-store`, and a
+static, ISR or PPR page whose fill writes a cookie is not cached (BYPASS, as for a read).
+
+```ts
+import { Fast } from "@fast/core/server";
+
+export function POST() {
+  Fast.server.cookies.set("theme", "dark", { maxAge: 31_536_000, path: "/" });
+  return { ok: true };
+}
+```
+
+`set` defaults to `Path=/`, `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV` is
+`production` (as under `fast start`); an option you pass wins. `delete` expires the cookie
+at `Path=/`. A cookie the browser's JavaScript has to
+read says `httpOnly: false`.
 
 For sessions, use [`@fast/session`](../data/session.mdx) rather than setting cookies by hand. It signs the payload, forces `httpOnly`, and turns `secure` on in production.
 
@@ -162,7 +186,7 @@ For sessions, use [`@fast/session`](../data/session.mdx) rather than setting coo
 | Ambient request | `Fast.server`, AsyncLocalStorage | `headers()`, `cookies()`, request-scoped functions | `Astro.request`, `Astro.locals` | `getWebRequest()` |
 | Cookies | `CookieAPI`, staged writes | `cookies()` read and write | `Astro.cookies` | `getCookie` / `setCookie` |
 | Middleware | `_middleware.ts`, chosen by directory | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
-| Body parsing | Automatic into `ctx.body` | `await request.json()` | Manual | Depends |
+| Body parsing | A JSON body, automatically into `ctx.body` | `await request.json()` | Manual | Depends |
 
 Middleware is where the designs differ most. Next's `middleware.ts` is one file for the application with a `matcher` deciding what it covers. Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
 

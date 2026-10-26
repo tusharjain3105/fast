@@ -67,6 +67,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
 | `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`. |
 | `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
+| `csrf` | `false` | checked, a form or untyped request needs the visitor's token | `false`: this route's handlers take unsafe requests without a CSRF token, for a webhook whose sender has none. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
 
 A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. It runs once per request, under `fast dev` and `fast start` alike, with that request's `url`. See [server and shared state](../reactivity/server-and-shared-state.mdx). Any other export is the file's own helper.

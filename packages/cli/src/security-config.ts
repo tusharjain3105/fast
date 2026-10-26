@@ -7,7 +7,11 @@ import type {
   FastSecurityConfig,
   FastSecurityHeadersConfig,
 } from "../../core/src/config";
-import { CSP_SOURCE_KEYS, PERMISSIONS_FEATURES } from "../../core/src/config/keys";
+import {
+  CSP_SOURCE_KEYS,
+  DEFAULT_BODY_LIMIT,
+  PERMISSIONS_FEATURES,
+} from "../../core/src/config/keys";
 import {
   commonSecurityHeaders,
   type CspAdditions,
@@ -130,6 +134,14 @@ function checkPermissions(value: unknown): void {
   }
 }
 
+function checkBodyLimit(value: unknown): void {
+  if (value === false) return;
+  const bytes = value as number;
+  if (!Number.isInteger(bytes) || bytes < 1) {
+    refuse(`security.bodyLimit must be a positive whole number of bytes or false, not ${bytes}.`);
+  }
+}
+
 /**
  * The checks past each key's type, by key path. The validator runs one after the key's
  * value has the right type.
@@ -145,7 +157,23 @@ export const SECURITY_VALUE_CHECKS: Record<string, (value: unknown) => void> = {
   "security.headers.hsts.maxAge": checkMaxAge,
   "security.headers.hsts": checkPreload,
   "security.headers.permissionsPolicy": checkPermissions,
+  "security.bodyLimit": checkBodyLimit,
 };
+
+/** `security.hideErrors` of a validated config. `fast dev` never hides an error. */
+export function readHideErrors(security: unknown): boolean {
+  return (security as FastSecurityConfig | undefined)?.hideErrors ?? true;
+}
+
+/** `security.csrf` of a validated config. */
+export function readCsrf(security: unknown): boolean {
+  return (security as FastSecurityConfig | undefined)?.csrf ?? true;
+}
+
+/** `security.bodyLimit` of a validated config: bytes, or false for no cap. */
+export function readBodyLimit(security: unknown): number | false {
+  return (security as FastSecurityConfig | undefined)?.bodyLimit ?? DEFAULT_BODY_LIMIT;
+}
 
 function readHeaders(headers: unknown): HeaderSettings | false {
   if (headers === false) return false;

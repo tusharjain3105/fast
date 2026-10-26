@@ -37,6 +37,9 @@ async function startApp(
     "tsconfig.json",
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
   );
+  // These apps exercise routing with bare POST, PUT and DELETE calls; PRD-78's CSRF check
+  // has its own tests (request-boundary.test.ts), so it is off here.
+  write("fast.config.ts", `export default { security: { csrf: false } };\n`);
   for (const [rel, body] of Object.entries(files)) write(rel, body);
 
   if (Object.is(command, "start")) {
@@ -271,7 +274,11 @@ describe("fast start - route handlers through Bun's router", () => {
     expect((await fetch(`${origin}/api/value`, { method: "DELETE" })).status).toBe(418);
     const failed = await fetch(`${origin}/api/value`, { method: "PATCH" });
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toEqual({ error: "patch failed" });
+    // PRD-78: fast start hides the message behind a request id.
+    expect(await failed.json()).toEqual({
+      error: "Internal Server Error",
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
   });
 
   it("an unanswered method is 405 with Allow, OPTIONS is 204", async () => {
@@ -302,14 +309,26 @@ describe("fast start - route handlers through Bun's router", () => {
       body: null,
       locals: {},
     });
-    const post = await fetch(`${origin}/api/plain`, { method: "POST", body: '{"n":1}' });
+    // PRD-78: ctx.body is parsed under a JSON Content-Type only.
+    const post = await fetch(`${origin}/api/plain`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"n":1}',
+    });
     expect(await post.json()).toEqual({ body: { n: 1 } });
     const bad = await fetch(`${origin}/api/plain`, { method: "POST", body: "not json" });
     expect(await bad.json()).toEqual({ body: null });
     const failed = await fetch(`${origin}/api/plain`, { method: "PUT" });
     expect(failed.status).toBe(500);
-    expect(await failed.json()).toEqual({ error: "put failed" });
-    const later = await fetch(`${origin}/api/plain`, { method: "PATCH", body: "[2]" });
+    expect(await failed.json()).toEqual({
+      error: "Internal Server Error",
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    const later = await fetch(`${origin}/api/plain`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: "[2]",
+    });
     expect(await later.json()).toEqual({ later: [2] });
   });
 
@@ -468,7 +487,10 @@ describe("fast start - a server-rendered page through Bun's router", () => {
 
   // Each response carries a nonce of its own (PRD-77); the rest must match.
   async function textOf(res: Response): Promise<string> {
-    return (await res.text()).replace(/ nonce="[^"]*"/g, "");
+    // A hidden error names its own request id (PRD-78).
+    return (await res.text())
+      .replace(/ nonce="[^"]*"/g, "")
+      .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<request id>");
   }
 
   beforeAll(async () => {
@@ -529,7 +551,7 @@ describe("fast start - a server-rendered page through Bun's router", () => {
     const [routed, fallback] = await both("/broken");
     expect(routed.status).toBe(500);
     expect(headersOf(routed)).toEqual(headersOf(fallback));
-    expect(await routed.text()).toBe(await textOf(fallback));
+    expect(await textOf(routed)).toBe(await textOf(fallback));
   });
 
   it("a page with a loader answers as the fetch fallback does", async () => {
@@ -571,7 +593,7 @@ describe("cache fill origin - server.origin and fast dev", () => {
   beforeAll(async () => {
     configured = await startApp("fill-origin-config", {
       ...ORIGIN_PAGES,
-      "fast.config.ts": `export default { server: { origin: "https://shop.example" } };\n`,
+      "fast.config.ts": `export default { server: { origin: "https://shop.example" }, security: { csrf: false } };\n`,
     });
     dev = await startApp("fill-origin-dev", ORIGIN_PAGES, "dev");
   }, 90_000);
@@ -708,7 +730,7 @@ describe("fast start - constant handlers as pre-built static Responses", () => {
     on = await startApp("constant-on", CONSTANT_APP);
     off = await startApp("constant-off", {
       ...CONSTANT_APP,
-      "fast.config.ts": `export default { server: { constantRoutes: false } };\n`,
+      "fast.config.ts": `export default { server: { constantRoutes: false }, security: { csrf: false } };\n`,
     });
   }, 90_000);
 

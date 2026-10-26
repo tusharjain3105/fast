@@ -653,7 +653,19 @@ describe("create-fast: fast dev serves the db and auth overlays", () => {
       expect(anonymous.status).toBe(302);
       expect(anonymous.headers.get("location")).toBe("/login");
 
-      const login = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      // The login form carries the visitor's CSRF token (PRD-78); a post must too.
+      const form = await fetch(`${base}/login`);
+      const csrfCookie = (form.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
+      const token = /name="_csrf" value="([^"]+)"/.exec(await form.text())?.[1] ?? "";
+      expect(token).not.toBe("");
+      const refused = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      expect(refused.status).toBe(403);
+      const login = await fetch(`${base}/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: csrfCookie },
+        body: `_csrf=${token}`,
+      });
       expect(login.status).toBe(303);
       const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
       expect(cookie).toContain("user=");

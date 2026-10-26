@@ -15,6 +15,8 @@ import { resolveModuleChain } from "../middleware/rpc-chain";
 import { runChain } from "../middleware/run";
 import type { MiddlewareEntry } from "../middleware/types";
 import { serverStorage } from "../server/context";
+import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
+import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
@@ -31,8 +33,16 @@ export interface RpcHandlerOptions {
    * mechanism and `Fast.server` means the same thing in both.
    */
   withContext?: <T>(request: Request, fn: () => Promise<T>) => Promise<T>;
-  /** Called when a function throws, so a server can log what a client cannot see. */
-  onError?: (describe: string, error: unknown) => void;
+  /**
+   * Called when a function throws, so a server can log what a client cannot see. A hidden
+   * error comes with the request id its answer names.
+   */
+  onError?: (describe: string, error: unknown, requestId?: string) => void;
+  /**
+   * Answer an unexpected throw with a generic message and a request id. `error(status,
+   * message)` keeps its message. Defaults to true when NODE_ENV is "production".
+   */
+  hideErrors?: boolean;
   /**
    * The middleware to apply, and the routes directory chains are keyed against.
    *
@@ -108,6 +118,14 @@ export async function handleRpcRequest(
       const value = encode(await span(exportName, "rpc", () => entry.fn(...decoded)));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
+      if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
+        const requestId = newRequestId();
+        options.onError?.(entry.describe, error, requestId);
+        return Response.json(
+          { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },
+          { status: 500 },
+        );
+      }
       options.onError?.(entry.describe, error);
       // Only the message, and only when it is an Error. A thrown string, object
       // or rejected value was not written as something a user should read, and
@@ -140,6 +158,9 @@ export async function handleRpcRequest(
   return establish(request, async () => {
     const ctx = serverStorage.getStore();
     if (ctx === undefined) return invoke();
-    return runChain(chain, Object.assign(ctx, { url }), invoke, { onError: options.onError });
+    return runChain(chain, Object.assign(ctx, { url }), invoke, {
+      onError: options.onError,
+      hideErrors: options.hideErrors,
+    });
   });
 }

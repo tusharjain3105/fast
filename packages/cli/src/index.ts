@@ -23,8 +23,19 @@ import {
   resolveTitle,
   type TitleConfig,
 } from "../../core/src/router/title";
-import { withRequestContext } from "../../core/src/rpc/context";
+import { lazyRequestContext, withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
+import {
+  _responseSetCookies,
+  _runWithResponseCookies,
+  type ResponseCookies,
+} from "../../core/src/server/cookie";
+import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
+import {
+  errorDetail,
+  GENERIC_ERROR_MESSAGE,
+  newRequestId,
+} from "../../core/src/server/hidden-error";
 import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
@@ -769,7 +780,9 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readSecurityConfig } = await import("./security-config");
+    const { appScriptSources, readBodyLimit, readCsrf, readHideErrors, readSecurityConfig } =
+      await import("./security-config");
+    const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -1635,6 +1648,15 @@ export default function Page() {
     // the first workaround anyone reaches for is to weaken the middleware. They
     // are answered before any app branch anyway; listing them here keeps that
     // true if the order of the fetch ever changes.
+    // PRD-78: fast start answers an unexpected throw generically; the log keeps the detail.
+    const hideErrors = !isDev && readHideErrors(fastConfig?.security);
+
+    /** Logs a failure under the request id its hidden answer names, when there is one. */
+    function logFailure(label: string, error: unknown, requestId: string | undefined): void {
+      const prefix = requestId === undefined ? label : `${label} request ${requestId}:`;
+      console.error(kleur.red(prefix), errorDetail(error));
+    }
+
     const dispatchMiddleware = createMiddlewareDispatch({
       entries: () => middlewareEntries,
       reservedPrefixes: [
@@ -1645,12 +1667,9 @@ export default function Page() {
         reactivityWsPath,
         ...(isDev ? [CSP_REPORT_PATH] : []),
       ],
-      onError: (describe, error) => {
-        console.error(
-          kleur.red(`[middleware] ${describe}`),
-          error instanceof Error ? (error.stack ?? error.message) : error,
-        );
-      },
+      onError: (describe, error, requestId) =>
+        logFailure(`[middleware] ${describe}`, error, requestId),
+      hideErrors,
     });
 
     let warnedApiHook = false;
@@ -1892,11 +1911,22 @@ export default function Page() {
     // A JSX <script src> on this origin or a listed one renders with Fast's mark.
     _trustAppScripts(appScriptSources(security));
 
-    /** A 500: the dev error page, sealed like a page; a terse body in production. */
+    /**
+     * A 500: the dev error page, sealed like a page; in production a terse page, naming the
+     * request id the log line carries when errors are hidden.
+     */
     function errorResponse(error: unknown): Response {
       const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
-      if (!isDev) return new Response("Internal Server Error", init);
-      return sealedPage(renderErrorPage(error), "ssr", init);
+      if (isDev) return sealedPage(renderErrorPage(error), "ssr", init);
+      if (!hideErrors) return new Response(GENERIC_ERROR_MESSAGE, init);
+      const requestId = newRequestId();
+      logFailure("[page]", error, requestId);
+      const title = `500 ${GENERIC_ERROR_MESSAGE}`;
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
+          `<body><h1>${title}</h1><p>Request id: <code>${requestId}</code></p></body></html>`,
+        init,
+      );
     }
 
     /** A page document, its marked inline blocks sealed for this response. */
@@ -1927,8 +1957,13 @@ export default function Page() {
     // A failure names the path, parsed only then on the paths that never parse it.
     function routeFailed(at: URL | Request, e: unknown): Response {
       const { pathname } = at instanceof URL ? at : new URL(at.url);
-      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
       if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
+      if (hideErrors) {
+        const requestId = newRequestId();
+        logFailure(`[route] Error handling ${pathname},`, e, requestId);
+        return Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
+      }
+      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
       return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
@@ -2001,16 +2036,45 @@ export default function Page() {
 
     type ApiHandler = (ctx: unknown) => unknown;
 
+    /** Runs a route handler with `Fast.server`: the middleware's scope, or one of its own. */
+    function inRequestScope<T>(req: Request, fn: () => T): T {
+      if (serverStorage.getStore() !== undefined) return fn();
+      return serverStorage.run(lazyRequestContext(req), fn);
+    }
+
+    // application/json or a +json type, in any case and with any parameters.
+    function isJsonType(type: string | null): boolean {
+      if (type === null) return false;
+      const essence = type.split(";")[0]?.trim().toLowerCase() ?? "";
+      return Object.is(essence, "application/json") || essence.endsWith("+json");
+    }
+
+    /**
+     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
+     * can still read the request itself (`formData()`, `text()`).
+     */
+    async function parsedBody(req: Request): Promise<unknown> {
+      if (req.body === null || !isJsonType(req.headers.get("content-type"))) return undefined;
+      try {
+        return await req.clone().json();
+      } catch {
+        return undefined;
+      }
+    }
+
     function invokeApi(
       handler: ApiHandler,
       ctx: unknown,
       method: string,
       handlerFile: string,
     ): unknown {
-      if (!tracing) return handler(ctx);
+      const request = (ctx as { request: Request }).request;
+      if (!tracing) return inRequestScope(request, () => handler(ctx));
       annotateTrace({ kind: "api" });
       const routeFile = relative(projectPath, resolve(projectPath, handlerFile));
-      return span(`${method} ${routeFile}`, "handler", () => handler(ctx));
+      return inRequestScope(request, () =>
+        span(`${method} ${routeFile}`, "handler", () => handler(ctx)),
+      );
     }
 
     /**
@@ -2052,12 +2116,7 @@ export default function Page() {
     ): Promise<Response> {
       const at = url ?? req;
       try {
-        let body: unknown;
-        try {
-          body = await req.json();
-        } catch {
-          body = undefined;
-        }
+        const body = await parsedBody(req);
         const ctx =
           url === undefined
             ? lazyContext(req, params, body)
@@ -2084,7 +2143,10 @@ export default function Page() {
         return answerDirectWithBody(req, handler, plain);
       }
       try {
-        return settleApi(req, handler(directContext(req, undefined, plain)));
+        return settleApi(
+          req,
+          inRequestScope(req, () => handler(directContext(req, undefined, plain))),
+        );
       } catch (e) {
         return apiFailure(req, e);
       }
@@ -2101,14 +2163,12 @@ export default function Page() {
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      let body: unknown;
+      const body = await parsedBody(req);
       try {
-        body = await req.json();
-      } catch {
-        body = undefined;
-      }
-      try {
-        return settleApi(req, handler(directContext(req, body, plain)));
+        return settleApi(
+          req,
+          inRequestScope(req, () => handler(directContext(req, body, plain))),
+        );
       } catch (e) {
         return apiFailure(req, e);
       }
@@ -2958,7 +3018,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             headers: { ...rendered.headers, "Content-Type": "text/html" },
           });
         } catch (err) {
-          console.error(err);
+          // Hidden, errorResponse logs it under the request id it answers with.
+          if (!hideErrors) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
@@ -3065,14 +3126,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               entries: middlewareEntries,
               routesDir: relative(projectPath, routesDir),
             },
-            onError: (describe, error) => {
-              // The client is told the message and nothing else, so the server
-              // log is the only place the rest of it exists.
-              console.error(
-                kleur.red(`[rpc] ${describe} threw:`),
-                error instanceof Error ? (error.stack ?? error.message) : error,
-              );
-            },
+            // The client is told the message, or with errors hidden a request id, so the
+            // server log is the only place the rest of it exists.
+            onError: (describe, error, requestId) =>
+              logFailure(`[rpc] ${describe} threw`, error, requestId),
+            hideErrors,
           });
         }
 
@@ -3784,11 +3842,8 @@ export default undefined;
           });
         }
         function renderFailed(err: unknown): Response {
-          console.error(err);
-          return new Response("Internal Server Error", {
-            status: 500,
-            headers: { "Content-Type": "text/html; charset=utf-8" },
-          });
+          if (!hideErrors) console.error(err);
+          return errorResponse(err);
         }
         function render(
           url: URL,
@@ -3949,21 +4004,115 @@ export default undefined;
       ]);
     }
 
+    /**
+     * PRD-78 FR3b: the cookies the request's contexts wrote, one Set-Cookie each after any
+     * the response set itself. Such a response is per visitor, so no shared cache keeps it.
+     */
+    function withSetCookies(response: Response, cookies: ResponseCookies): Response {
+      const values = _responseSetCookies(cookies);
+      if (values.length === 0) return response;
+      let target = response;
+      try {
+        for (const value of values) target.headers.append("Set-Cookie", value);
+      } catch {
+        // An immutable response (a redirect, a fetched one): copied, with what it already had.
+        target = new Response(response.body, response);
+        for (const value of values) target.headers.append("Set-Cookie", value);
+      }
+      const cacheControl = target.headers.get("cache-control") ?? "";
+      if (!/\b(?:private|no-store)\b/i.test(cacheControl)) {
+        target.headers.set("Cache-Control", "private, no-store");
+      }
+      return target;
+    }
+
     function secureAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
-        const result = _collectInlineSources(collected, () => answer(req, ...rest));
+        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const result = _runWithResponseCookies(cookies, () =>
+          _collectInlineSources(collected, () => answer(req, ...rest)),
+        );
         const finish = (response: Response | undefined): Response | undefined =>
-          response === undefined ? undefined : secured(response, collected, req);
+          response === undefined
+            ? undefined
+            : secured(withSetCookies(response, cookies), collected, req);
         return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
+    // ---- PRD-78: request bodies over security.bodyLimit are a 413, inside the headers ----
+    const bodyLimit = readBodyLimit(fastConfig?.security);
+
+    function limited<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (bodyLimit === false) return answer;
+      const limit = bodyLimit;
+      return (req, ...rest) => {
+        // Studio is dev tooling with its own requests; the app it calls is still capped.
+        if (isDev && isStudioPath(new URL(req.url).pathname, studioCfg.mountPath)) {
+          return answer(req, ...rest);
+        }
+        const checked = limitBody(req, limit);
+        if (checked === req) return answer(req, ...rest);
+        if (checked instanceof Response) return checked;
+        if (checked instanceof Request) return answer(checked, ...rest);
+        return checked.then((next) => (next instanceof Response ? next : answer(next, ...rest)));
+      };
+    }
+
+    // ---- PRD-78: a form post without the visitor's CSRF token is a 403 ----
+    const csrf = readCsrf(fastConfig?.security);
+
+    // Fast's own endpoints refuse anything but JSON themselves; Studio is dev tooling, and
+    // its path is exempt only while it is served, never a user route at that path.
+    function csrfExempt(pathname: string): boolean {
+      if (Object.is(pathname, RPC_PATH)) return true;
+      if (isDev && Object.is(pathname, CSP_REPORT_PATH)) return true;
+      return studioCfg.enabled && isStudioPath(pathname, studioCfg.mountPath);
+    }
+
+    /**
+     * Planned before the token is checked (decision 2b): a method no handler takes answers
+     * 405 as it always did, and `export const csrf = false` on the handler that would
+     * answer (a webhook) skips the check.
+     */
+    async function csrfAppliesTo(req: Request, pathname: string): Promise<boolean> {
+      try {
+        const table = await routeTableFor();
+        const plan = planPath(table, routes, pathname);
+        const decision = decideApi(plan, req.method.toUpperCase(), () => getRequestType(req));
+        if (Object.is(decision.kind, "not-allowed")) return false;
+        if (decision.kind !== "handler") return true;
+        const routeModule =
+          prodModules.get(decision.file) ?? (await loadRouteModule(decision.file));
+        return !Object.is(routeModule.csrf, false);
+      } catch {
+        // A route that cannot load is answered (and reported) by the dispatch, still checked.
+        return true;
+      }
+    }
+
+    function csrfChecked<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (!csrf) return answer;
+      return (req, ...rest) => {
+        if (!_needsCsrfCheck(req)) return answer(req, ...rest);
+        const { pathname } = new URL(req.url);
+        if (csrfExempt(pathname)) return answer(req, ...rest);
+        return csrfAppliesTo(req, pathname)
+          .then((applies) => !applies || _hasValidCsrfToken(req))
+          .then((allowed) => (allowed ? answer(req, ...rest) : _csrfRefusal()));
       };
     }
 
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return secureAnswer(route as AppRoute) as R;
+      return secureAnswer(limited(csrfChecked(route as AppRoute))) as R;
     }
 
     // Bun's static routes are headed once here: their headers are the same on every request.
@@ -3992,7 +4141,10 @@ export default undefined;
 
     const securedOptions = {
       ...serveOptions,
-      fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+      fetch: secureAnswer(
+        limited(csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer)),
+      ),
+      maxRequestBodySize: bunMaxRequestBodySize(bodyLimit),
     } as typeof serveOptions;
 
     // PRD-151: under fast dev, devMail.send() lands in .fast/dev-mail.jsonl for Studio's

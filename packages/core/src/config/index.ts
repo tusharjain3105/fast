@@ -387,7 +387,10 @@ export interface FastSecurityHeadersConfig {
   crossOriginResourcePolicy?: CrossOriginResourcePolicyValue | false;
 }
 
-/** Security headers and the Content-Security-Policy, on every response the server sends. */
+/**
+ * Security headers and the Content-Security-Policy on every response the server sends, and
+ * what the server refuses at the request boundary.
+ */
 export interface FastSecurityConfig {
   /**
    * The Content-Security-Policy, on HTML responses. `false` turns it off.
@@ -401,6 +404,36 @@ export interface FastSecurityConfig {
    * Default: each field's default
    */
   headers?: FastSecurityHeadersConfig | false;
+  /**
+   * The most bytes a request body may have. A larger body is refused with 413 before it is
+   * read, by its `Content-Length` or as it arrives. A body under it is held in memory whole,
+   * so this is also each request's memory bound; `false` removes the cap and the bound.
+   *
+   * Default: 1048576
+   */
+  bodyLimit?: number | false;
+  /**
+   * In `fast start`, an unexpected throw in a handler, loader, page, middleware or `rpc()`
+   * answers a generic body with a request id; the server log has the message, stack and
+   * cause under that id. `error(status, message)` still sends its message. `fast dev` always
+   * shows the error. `false` sends the message from handlers, `rpc()` and middleware in
+   * production; a failed page still shows a plain "Internal Server Error" page.
+   *
+   * Default: true, in fast start only
+   */
+  hideErrors?: boolean;
+  /**
+   * A POST, or a PUT, PATCH or DELETE with a body, whose body is form-encoded, multipart,
+   * `text/plain`, untyped or absent must carry the visitor's CSRF token (a `_csrf` field or
+   * the `X-Fast-Csrf` header) matching its cookie, which `csrfToken()` issues, or it is
+   * refused with 403 before any middleware or handler runs. A method no handler takes
+   * still answers 405. JSON is refused cross-site by the browser's preflight and needs no
+   * token. A route opts out with `export const csrf = false`; `false` here turns the check
+   * off for the app.
+   *
+   * Default: true
+   */
+  csrf?: boolean;
 }
 
 /**
@@ -514,7 +547,7 @@ export interface FastConfig {
    */
   icons?: FastIconsConfig;
   /**
-   * Security headers and the Content-Security-Policy.
+   * Security headers, the Content-Security-Policy and the request boundary.
    *
    * Default: each field's default
    */

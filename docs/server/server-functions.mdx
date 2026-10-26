@@ -46,7 +46,7 @@ export default function Page() {
 | Types | Flow through the import, both directions. Rename a field and the caller stops compiling. |
 | Values carried | JSON shapes, plus `undefined`, `Date`, `Map`, `Set` and `BigInt`. |
 | Values refused | Functions, symbols, class instances and cycles, at the point of encoding, naming the path to the offending value. |
-| Errors | An `Error`'s message reaches the client. Nothing else does. |
+| Errors | In `fast dev`, an `Error`'s message reaches the client and nothing else does. In `fast start` an unexpected throw sends a generic message and a request id, the log has the rest; `error(status, message)` still sends its message. |
 | Request context | `Fast.server` is populated exactly as it is during a render. |
 
 ## Why

@@ -28,6 +28,9 @@ export default defineConfig({
       crossOriginResourcePolicy: "same-origin",
       contentTypeOptions: true, // each header also accepts false
     }, // headers: false turns the non-CSP headers off
+    bodyLimit: 1_048_576, // bytes; a larger request body is a 413. false: no cap
+    hideErrors: true, // fast start: unexpected errors answer generically, with a request id
+    csrf: true, // a POST, or a PUT, PATCH or DELETE with a form, text/plain or untyped body, needs the token
   },
 });
 ```
@@ -178,6 +181,102 @@ stops the page: dismiss the overlay and the page still works.
 **Violations in production.** `reportTo` adds `report-uri` and `report-to` to the policy
 and a `Reporting-Endpoints` header, so browsers post reports there. Fast does not
 receive them for you: point it at a route of yours or a reporting service.
+
+**Request body cap.** A request body over `bodyLimit` (1 MiB by default) is answered
+`413 Payload Too Large` before it is read: by its `Content-Length`, or, for a chunked
+body, as soon as more than the cap has arrived. The cap covers route handlers, `rpc()`
+calls, middleware and pages alike. A `Content-Length` that is not one plain number (a
+duplicated header, say) is not trusted: the body is counted as it arrives. Studio's own
+requests in `fast dev` are not capped.
+
+The cap is also the memory bound. A body under it is held in memory whole, once per
+request: Fast parses JSON for a handler before it runs, and a chunked body is collected
+before the request is passed on. Raising it (`bodyLimit: 50 * 1_048_576` for an app that
+takes uploads) raises what each concurrent request can hold; `bodyLimit: false` removes
+the bound, so a body of any size is buffered whole.
+
+**Hidden errors in production.** In `fast start`, a handler, loader, page, middleware or
+`rpc()` that throws unexpectedly answers a 500 with `Internal Server Error` and a request
+id: `{ error, requestId }` as JSON (`{ ok: false, error, requestId }` from `rpc()`), or a
+plain page naming the id. The server log has the message, stack and cause under that id,
+so a user's report can be matched to it. `throw error(status, message)` is not unexpected
+and still sends its message. `fast dev` is unchanged: the message, and the error overlay
+for a page. `hideErrors: false` sends the message from handlers, `rpc()` and middleware in
+production too; a page that fails still shows a plain `Internal Server Error` page, without
+the message or a request id.
+
+```
+[route] Error handling /api/orders, request 6f1c...: Error: password authentication failed
+    at GET (routes/api/orders.ts:4:9)
+Caused by: Error: connect ECONNREFUSED 10.0.0.5:5432
+```
+
+**CSRF tokens for forms.** A page on another site can send your server a form, or a body
+with no `Content-Type` at all (`fetch` with `mode: "no-cors"`), and the browser sends your
+visitor's cookies with it. So a POST, with or without a body, and a PUT, PATCH or DELETE
+that carries a body, must carry the visitor's CSRF token when the body is form-encoded,
+`multipart/form-data`, `text/plain` or untyped, or the request is refused with 403 before
+any middleware or handler runs. A bodyless PUT, PATCH or DELETE needs no token: a
+cross-site page cannot send those methods without the browser's preflight, and with no
+body there is nothing forged. The route is matched first, so a method no handler takes
+still answers 405. The token goes in a `_csrf` form field, or in the `X-Fast-Csrf` header
+from script on your page (a bodyless POST, or an untyped body), and must match the
+visitor's CSRF cookie. Content types are matched in any case and with any parameters.
+`csrfToken()` from `@fast/core/server`
+issues both: call it in the page's loader and render the value in a hidden input.
+
+```tsx
+import { CSRF_FIELD, csrfToken } from "@fast/core/server";
+
+export function loader() {
+  return { csrf: csrfToken() };
+}
+
+export default function Contact({ data }: { data: { csrf: string } }) {
+  return (
+    <form method="post" action="/contact">
+      <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
+      <textarea name="message" />
+      <button type="submit">Send</button>
+    </form>
+  );
+}
+```
+
+The form works with JavaScript off. The token is 256 random bits, and there is no secret
+to configure. The cookie is `HttpOnly`, `SameSite=Lax` and `Path=/`:
+
+| Mode | Cookie | Why |
+|---|---|---|
+| `NODE_ENV=production` (`fast start`), or any https request | `__Host-fast-csrf`, `Secure` | The `__Host-` prefix stops a subdomain or a plain-http page from setting it |
+| Development over plain http (`fast dev`) | `fast-csrf`, no `Secure` | Safari refuses a `Secure` cookie on `http://localhost`, and `__Host-` requires `Secure` |
+
+A request with no CSRF cookie, or one of the wrong shape, is refused before its body is
+read, so a large upload without a token is never buffered for the check.
+
+With `@fast/session`'s database adapter, the token names the session it was issued for and
+fails under any other: after a login or logout, render the form again for a fresh one.
+With the cookie adapter the token is not bound, because that cookie is rewritten whenever
+the session data changes and would break every open form.
+
+A page that calls `csrfToken()` is per visitor, so a static, ISR or PPR page is not cached
+(BYPASS). JSON needs no token: a cross-site page cannot send it without the browser's
+preflight, and `rpc()` takes only JSON. Fast's own endpoints are not checked, and Studio's
+path only while `fast dev` serves Studio.
+
+A route whose sender has no token, such as a webhook, opts out on its own:
+
+```ts
+// routes/webhooks/payments.ts
+export const csrf = false;
+
+export async function POST({ request }) {
+  const event = await request.formData();
+  // verify the sender's signature here
+}
+```
+
+`csrf: false` in `security` turns the check off for the whole app.
 
 **Strict style attributes.** `styleAttributes: false` makes `style="..."` need the policy
 too. Server-rendered `style={{...}}` then stops applying; use classes.
