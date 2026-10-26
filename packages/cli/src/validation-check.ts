@@ -13,6 +13,7 @@ import {
   type ValidationMode,
   type ValidationSetting,
 } from "../../core/src/validation/mode";
+import { findServerModules } from "./rpc-modules";
 
 /** The `validation` block of fast.config.ts, when it is an object. */
 interface FastValidationConfig {
@@ -191,6 +192,47 @@ export function createEndpointCheck(
     for (const file of server) collect(file, "server");
     for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);
     return sorted(all);
+  };
+}
+
+/** How old `fast dev`'s list of server modules may get on the page-load path. */
+export const SERVER_MODULE_LIST_MAX_AGE_MS = 30_000;
+
+export interface DevEndpointCheck {
+  /** The problems now: changed files are read again, the module list kept per its age. */
+  check: () => EndpointProblem[];
+  /** Lists server modules again on the next check: the file watcher calls it. */
+  invalidate: () => void;
+}
+
+/**
+ * `fast dev`'s check. Route files come from the dev route index; server modules from a
+ * recursive listing, which is cached so page traffic does not walk the app every second.
+ * The listing is redone after the watcher's `invalidate()` and, for a `.server.ts`
+ * outside the watched routes folder, when it is older than `maxListAgeMs`.
+ */
+export function createDevEndpointCheck(options: {
+  projectPath: string;
+  routeFiles: () => readonly string[];
+  listServerModules?: (projectPath: string) => string[];
+  now?: () => number;
+  maxListAgeMs?: number;
+}): DevEndpointCheck {
+  const list = options.listServerModules ?? findServerModules;
+  const now = options.now ?? Date.now;
+  const maxAge = options.maxListAgeMs ?? SERVER_MODULE_LIST_MAX_AGE_MS;
+  let serverModules: { files: string[]; listedAt: number } | null = null;
+  const check = createEndpointCheck(options.projectPath, () => {
+    if (serverModules === null || now() - serverModules.listedAt >= maxAge) {
+      serverModules = { files: list(options.projectPath), listedAt: now() };
+    }
+    return { routes: options.routeFiles(), server: serverModules.files };
+  });
+  return {
+    check,
+    invalidate: () => {
+      serverModules = null;
+    },
   };
 }
 

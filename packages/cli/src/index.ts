@@ -795,8 +795,12 @@ export default function Page() {
     const { configureJsonGuard, parseJsonBody } =
       await import("../../core/src/validation/body-guard");
     const { configureValidation } = await import("../../core/src/validation/mode");
-    const { createEndpointCheck, problemSummary, readValidationConfig, validationOverlayScript } =
-      await import("./validation-check");
+    const {
+      createDevEndpointCheck,
+      problemSummary,
+      readValidationConfig,
+      validationOverlayScript,
+    } = await import("./validation-check");
     type EndpointProblem = import("./validation-check").EndpointProblem;
     const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
@@ -1675,15 +1679,12 @@ export default function Page() {
     // fast dev names each endpoint that takes input without a schema, in the terminal and
     // in an overlay on every page, and keeps serving it: only fast build refuses.
     const devRouteIndex = routeIndex;
-    // Listed once and again on each file-watcher change, not per page load: a recursive
-    // walk of the app every second of page traffic is a cost dev should not pay.
-    let serverModuleList: string[] | null = null;
     const endpointCheck =
       isDev && validationConfig.mode === "required" && devRouteIndex !== null
-        ? createEndpointCheck(projectPath, () => ({
-            routes: devRouteIndex.files().map((file) => file.filePath),
-            server: (serverModuleList ??= findServerModules(projectPath)),
-          }))
+        ? createDevEndpointCheck({
+            projectPath,
+            routeFiles: () => devRouteIndex.files().map((file) => file.filePath),
+          })
         : null;
     let endpointIssues: EndpointProblem[] = [];
     let endpointCheckedAt = 0;
@@ -1691,10 +1692,10 @@ export default function Page() {
     function refreshEndpointIssues(now = false): void {
       if (endpointCheck === null) return;
       // `now` is startup and the file watcher: a server module may have been added.
-      if (now) serverModuleList = null;
+      if (now) endpointCheck.invalidate();
       if (!now && Date.now() - endpointCheckedAt < 1000) return;
       endpointCheckedAt = Date.now();
-      const problems = endpointCheck();
+      const problems = endpointCheck.check();
       const report = problems.map((problem) => problem.text).join("\n");
       if (report === endpointIssues.map((problem) => problem.text).join("\n")) return;
       const hadIssues = endpointIssues.length > 0;

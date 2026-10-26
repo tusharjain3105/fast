@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { isInvalidConfig, validateFastConfig } from "../src/config";
+import { findServerModules } from "../src/rpc-modules";
 import {
+  createDevEndpointCheck,
   createEndpointCheck,
   endpointProblems,
   readValidationConfig,
@@ -218,6 +220,68 @@ describe("endpointProblems(): review cases", () => {
         "routes/items/[id].tsx": `export default function Item({ params }) { return <p>{params.id}</p>; }\n`,
       }),
     ).toEqual([]);
+  });
+});
+
+describe("createDevEndpointCheck(): fast dev's file listing", () => {
+  function devApp(name: string): { dir: string; routes: string[]; clock: { at: number } } {
+    const dir = writeApp(name, {
+      "routes/api/a.ts": `export function POST({ body }) { return body; }\n`,
+    });
+    return { dir, routes: [join(dir, "routes/api/a.ts")], clock: { at: 0 } };
+  }
+
+  it("a fixed file clears its error; a new route file appears", async () => {
+    const app = devApp("dev-list-routes");
+    const dev = createDevEndpointCheck({
+      projectPath: app.dir,
+      routeFiles: () => app.routes,
+      now: () => app.clock.at,
+    });
+    expect(dev.check().map((problem) => problem.file)).toEqual(["routes/api/a.ts"]);
+    await Bun.sleep(20);
+    writeFileSync(app.routes[0] ?? "", `export function POST() { return 1; }\n`);
+    expect(dev.check()).toEqual([]);
+    const added = join(app.dir, "routes/api/b.ts");
+    writeFileSync(added, `export function GET({ query }) { return query; }\n`);
+    app.routes.push(added);
+    expect(dev.check().map((problem) => problem.file)).toEqual(["routes/api/b.ts"]);
+  });
+
+  it("a new server module outside routes appears once the list is 30 s old, or on invalidate()", () => {
+    const app = devApp("dev-list-server");
+    let listings = 0;
+    const dev = createDevEndpointCheck({
+      projectPath: app.dir,
+      routeFiles: () => [],
+      listServerModules: (projectPath) => {
+        listings++;
+        return findServerModules(projectPath);
+      },
+      now: () => app.clock.at,
+    });
+    expect(dev.check()).toEqual([]);
+    const file = join(app.dir, "src/lib/x.server.ts");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      `import { rpc } from "@fast/core/server";\nexport const x = rpc(async (a) => a);\n`,
+    );
+
+    app.clock.at = 29_999;
+    expect(dev.check()).toEqual([]);
+    expect(listings).toBe(1);
+
+    app.clock.at = 30_000;
+    expect(dev.check().map((problem) => `${problem.file}#${problem.name}`)).toEqual([
+      "src/lib/x.server.ts#x",
+    ]);
+    expect(listings).toBe(2);
+
+    rmSync(file);
+    dev.invalidate();
+    expect(dev.check()).toEqual([]);
+    expect(listings).toBe(3);
   });
 });
 
