@@ -128,6 +128,8 @@ export async function handleRpcRequest(
   const exportName = entry.describe.slice(entry.describe.lastIndexOf("#") + 1);
 
   const invoke = async (): Promise<Response> => {
+    // This invocation's own response check; a nested call's failure carries another owner.
+    const owner = {};
     try {
       // Inside invoke, so the check runs after the middleware chain, as a route's does,
       // and inside the try, so a validator that throws is hidden like the function.
@@ -149,7 +151,7 @@ export async function handleRpcRequest(
         try {
           return await checkResponse(response, value);
         } catch (error) {
-          throw ownResponseFailure(error);
+          throw ownResponseFailure(error, owner);
         }
       };
       const value = encode(await span(exportName, "rpc", run));
@@ -158,7 +160,7 @@ export async function handleRpcRequest(
       if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
         const requestId = newRequestId();
         // PRD-145: a return value that failed its schema is sent with only its declared fields.
-        if (isOwnResponseFailure(error)) {
+        if (isOwnResponseFailure(error, owner)) {
           const settled = settleHiddenFailure(error);
           options.onError?.(entry.describe, settled.logged, requestId);
           if (settled.sent) {

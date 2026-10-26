@@ -2014,13 +2014,15 @@ export default function Page() {
     }
 
     // A failure names the path, parsed only then on the paths that never parse it.
-    function routeFailed(at: URL | Request, e: unknown): Response {
+    // `handler` is the route handler answering, when one ran: only its own response check
+    // is answered with declared fields.
+    function routeFailed(at: URL | Request, e: unknown, handler?: unknown): Response {
       const { pathname } = at instanceof URL ? at : new URL(at.url);
       if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
       if (hideErrors) {
         const requestId = newRequestId();
         // PRD-145: a response that failed its schema is sent with only its declared fields.
-        if (isOwnResponseFailure(e)) {
+        if (isOwnResponseFailure(e, typeof handler === "function" ? handler : undefined)) {
           const { response, logged } = hiddenResponseFailure(e, requestId);
           logFailure(`[route] Error handling ${pathname},`, logged, requestId);
           return response;
@@ -2035,21 +2037,25 @@ export default function Page() {
       });
     }
 
-    function apiFailure(at: URL | Request, e: unknown): Response {
-      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e);
+    function apiFailure(at: URL | Request, e: unknown, handler?: unknown): Response {
+      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e, handler);
     }
 
-    function settleApi(at: URL | Request, result: unknown): Response | Promise<Response> {
+    function settleApi(
+      at: URL | Request,
+      result: unknown,
+      handler: unknown,
+    ): Response | Promise<Response> {
       if (isThenable(result)) {
         return Promise.resolve(result).then(
-          (value) => settleApi(at, value),
-          (e: unknown) => apiFailure(at, e),
+          (value) => settleApi(at, value, handler),
+          (e: unknown) => apiFailure(at, e, handler),
         );
       }
       try {
         return apiResponse(result);
       } catch (e) {
-        return apiFailure(at, e);
+        return apiFailure(at, e, handler);
       }
     }
 
@@ -2174,9 +2180,9 @@ export default function Page() {
           return callApiWithBody(req, url, params, query, method, handlerFile, fn);
         }
         const ctx = { request: req, url, params, query, body: undefined, locals: {} };
-        return settleApi(url, invokeApi(fn, ctx, method, handlerFile));
+        return settleApi(url, invokeApi(fn, ctx, method, handlerFile), fn);
       } catch (e) {
-        return apiFailure(url, e);
+        return apiFailure(url, e, handler);
       }
     }
 
@@ -2198,9 +2204,9 @@ export default function Page() {
           url === undefined
             ? lazyContext(req, params, body)
             : { request: req, url, params, query, body, locals: {} };
-        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile));
+        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
       } catch (e) {
-        return apiFailure(at, e);
+        return apiFailure(at, e, handler);
       }
     }
 
@@ -2223,9 +2229,10 @@ export default function Page() {
         return settleApi(
           req,
           inRequestScope(req, () => handler(directContext(req, undefined, plain))),
+          handler,
         );
       } catch (e) {
-        return apiFailure(req, e);
+        return apiFailure(req, e, handler);
       }
     }
 
@@ -2246,9 +2253,10 @@ export default function Page() {
         return settleApi(
           req,
           inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
+          handler,
         );
       } catch (e) {
-        return apiFailure(req, e);
+        return apiFailure(req, e, handler);
       }
     }
 

@@ -51,7 +51,7 @@ export async function invokeRouteHandler(
     const onError = options.onError ?? logError;
     if (options.hideErrors ?? hideErrorsByDefault()) {
       const requestId = newRequestId();
-      if (isOwnResponseFailure(error)) {
+      if (isOwnResponseFailure(error, handler)) {
         const { response, logged } = hiddenResponseFailure(error, requestId);
         onError(logged, requestId);
         return response;

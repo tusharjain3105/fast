@@ -82,6 +82,8 @@ const APP: Record<string, string> = {
     `import * as v from "valibot";`,
     `v.object({ id: v.string(), name: v.string() })`,
   ),
+  // A plain handler answering with another route()'s handler, whose check fails on ?bad.
+  "routes/api/me-nested.ts": `import { GET as inner } from "./me";\nexport const GET = (ctx) => inner(ctx);\n`,
   // The same row returned by a server function, rpc(schema, fn, { response }).
   "server/me.server.ts":
     `import { rpc } from "@fast/core/server";\n` +
@@ -637,6 +639,26 @@ describe("rpc(schema, fn, { response }) on the request path", () => {
         .find((entry) => entry.includes(body.requestId));
       expect(line).toContain("Response failed its schema: name");
       expect(line).toContain("Answered 500");
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
+describe("nested route failures on the request path", () => {
+  it("fast start: a nested route()'s failing response is the generic 500, never its fields", async () => {
+    const server = await serve(dir, "start");
+    try {
+      const response = await fetch(`${server.origin}/api/me-nested?bad`);
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(text).not.toContain("u1");
+      const { error, requestId } = JSON.parse(text) as { error: string; requestId: string };
+      expect(error).toBe("Internal Server Error");
+      expect(requestId).toMatch(UUID);
+      const own = await fetch(`${server.origin}/api/me?bad`);
+      expect(own.status).toBe(200);
+      expect(await own.json()).toEqual({ id: "u1", name: 42 });
     } finally {
       await server.stop();
     }

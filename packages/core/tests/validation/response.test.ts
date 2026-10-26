@@ -285,3 +285,34 @@ describe("route handlers: a nested rpc's failing response", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 2 nested route failures: only the answering handler's own check strips
+// ---------------------------------------------------------------------------
+
+describe("route handlers: a nested route()'s failing response", () => {
+  const inner = route({ response: USERS[0]?.[1] as StandardSchemaV1 }, () => BAD_ROW);
+
+  it("route-in-route: the generic 500 when hidden, from a plain handler and from route()", async () => {
+    const plain = (ctx: RouteHandlerContext): Promise<unknown> => inner(ctx);
+    const checked = route(
+      { response: z.object({ id: z.string() }) },
+      (ctx) => inner(ctx as unknown as RouteHandlerContext) as never,
+    );
+    for (const handler of [plain, checked]) {
+      const answer = await invoke(handler, true);
+      expect(answer.status).toBe(500);
+      const body = JSON.parse(answer.text) as { error: string; requestId: string };
+      expect(body.error).toBe(GENERIC_ERROR_MESSAGE);
+      expect(body.requestId).toMatch(UUID);
+      expect(answer.text).not.toContain("u1");
+      expect(answer.logged[0]?.requestId).toBe(body.requestId);
+    }
+  });
+
+  it("the handler's own failure still strips to the declared fields", async () => {
+    const answer = await invoke(inner, true);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ id: "u1", name: 42 });
+  });
+});

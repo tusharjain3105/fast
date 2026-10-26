@@ -14,6 +14,7 @@ import type { StandardSchemaV1 } from "../../src/socket/standard-schema";
 import { isValidationError } from "../../src/validation/error";
 import { configureValidation } from "../../src/validation/mode";
 import { isResponseValidationError } from "../../src/validation/response";
+import { route } from "../../src/validation/route";
 
 // PRD-145 task 2: rpc(argsSchema, fn, { response }) sends the response schema's output,
 // so a column the schema does not declare never reaches the client. A failing return
@@ -306,5 +307,38 @@ describe("rpc(schema, fn, { response }): review cases", () => {
     expect(answer.text).not.toContain("CHECKER SECRET");
     expect(answer.text).not.toContain("argon2");
     expect((answer.logged[0]?.[1] as Error).message).toBe("CHECKER SECRET");
+  });
+});
+
+describe("rpc(schema, fn, { response }): a nested route()'s failing response", () => {
+  const innerRoute = route({ response: z.object({ id: z.string(), name: z.string() }) }, () => ({
+    id: "u1",
+    name: 42 as never,
+    token: "inner-secret",
+  }));
+  const ctx = (): Parameters<typeof innerRoute>[0] => {
+    const url = new URL("http://localhost/api/me");
+    return { request: new Request(url), url, params: {}, query: {}, body: undefined, locals: {} };
+  };
+
+  it("route-in-rpc: the generic 500 when hidden", async () => {
+    registerRpcModule(MODULE, {
+      viaRoute: rpc(z.tuple([]), async () => (await innerRoute(ctx())) as never, {
+        response: z.object({ id: z.string() }),
+      }),
+      viaRoutePlain: rpc(async () => innerRoute(ctx())),
+    });
+    for (const name of ["viaRoute", "viaRoutePlain"]) {
+      const answer = await call(name, [], true);
+      expect(answer.status).toBe(500);
+      expect(answer.body.error).toBe(GENERIC_ERROR_MESSAGE);
+      expect(answer.body.requestId).toMatch(UUID);
+      expect(answer.text).not.toContain("u1");
+    }
+  });
+
+  it("the rpc's own failure still strips to the declared fields", async () => {
+    const answer = await call("zod", [true], true);
+    expect(decode(answer.body.value)).toEqual({ id: "u1", name: 42 });
   });
 });

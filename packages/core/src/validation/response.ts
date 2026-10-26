@@ -20,25 +20,30 @@ export function isResponseValidationError(value: unknown): value is ResponseVali
   return value instanceof Error && Object.is(value.name, "ResponseValidationError");
 }
 
-// Set by route() and the rpc endpoint on a failure of their own check. A failure from a
-// nested call (an rpc awaited on the server) lacks it, so a caller never answers with
-// another function's declared fields.
-const OWN_CHECK = Symbol.for("fast.response.own");
+// Who ran the check that failed: the route() handler, or one rpc endpoint invocation.
+// The invoker answering the request compares it with what it invoked, so a failure from a
+// nested call (a route() handler or an rpc awaited on the server) is a plain error there,
+// and a caller never answers with another function's declared fields.
+const CHECKED_BY = Symbol.for("fast.response.checkedBy");
 
-/** Marks `error` as the failure of the caller's own response check, then returns it. */
-export function ownResponseFailure(error: unknown): unknown {
+/** Records `owner` as the one whose response check `error` failed, then returns it. */
+export function ownResponseFailure(error: unknown, owner: object): unknown {
   if (isResponseValidationError(error)) {
-    Object.defineProperty(error, OWN_CHECK, { value: true, enumerable: false });
+    Object.defineProperty(error, CHECKED_BY, { value: owner, enumerable: false });
   }
   return error;
 }
 
-/** A response failure to answer with declared fields: one from the endpoint's own check. */
-export function isOwnResponseFailure(value: unknown): value is ResponseValidationError {
-  return (
-    isResponseValidationError(value) &&
-    (value as unknown as Record<symbol, unknown>)[OWN_CHECK] === true
-  );
+/**
+ * A response failure to answer with declared fields: one from the check of `owner`, the
+ * handler or invocation answering this request, not from anything it called.
+ */
+export function isOwnResponseFailure(
+  value: unknown,
+  owner: object | undefined,
+): value is ResponseValidationError {
+  if (owner === undefined || !isResponseValidationError(value)) return false;
+  return Object.is((value as unknown as Record<symbol, unknown>)[CHECKED_BY], owner);
 }
 
 function describeIssues(issues: readonly ValidationIssue[]): string {

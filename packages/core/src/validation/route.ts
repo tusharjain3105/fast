@@ -135,7 +135,9 @@ export function route<const S extends RouteSchemas, R>(
     (part) => schemas[part] !== undefined,
   );
 
-  return async (ctx: RouteHandlerContext): Promise<Awaited<RouteResult<S, R>> | Response> => {
+  const validated = async (
+    ctx: RouteHandlerContext,
+  ): Promise<Awaited<RouteResult<S, R>> | Response> => {
     // validation: false ignores the schemas: the handler gets the context as the server made it.
     const checkedParts = inputSchemasEnabled() ? parts : [];
     const inputs: Record<string, unknown> = {};
@@ -173,7 +175,8 @@ export function route<const S extends RouteSchemas, R>(
     try {
       return (await checkResponse(responseSchema, result)) as Awaited<RouteResult<S, R>>;
     } catch (error) {
-      throw ownResponseFailure(error);
+      throw ownResponseFailure(error, validated);
     }
   };
+  return validated;
 }
