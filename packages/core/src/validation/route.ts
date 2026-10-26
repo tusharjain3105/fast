@@ -1,5 +1,5 @@
-// route({ params, query, headers, body }, handler): a route handler whose input is
-// checked before it runs (PRD-145). The check lives in the returned handler, so the
+// route({ params, query, headers, body, response }, handler): a route handler whose input
+// is checked before it runs and whose return value is checked after (PRD-145). The check lives in the returned handler, so the
 // server calls it like any other export: CSRF and middleware have already answered,
 // and an export without route() runs exactly as before, at no extra cost.
 
@@ -7,10 +7,12 @@ import type { RouteContextBase } from "../router/route-types";
 import type { RouteHandlerContext } from "../router/routes";
 import {
   checkStandard,
+  type StandardInput,
   type StandardOutput,
   type StandardSchemaV1,
 } from "../socket/standard-schema";
 import { type ValidationIssue, validationProblem } from "./error";
+import { checkResponse } from "./response";
 
 /** The schemas a route handler's input is checked against. Each part is optional. */
 export interface RouteSchemas {
@@ -18,6 +20,11 @@ export interface RouteSchemas {
   readonly query?: StandardSchemaV1;
   readonly headers?: StandardSchemaV1;
   readonly body?: StandardSchemaV1;
+  /**
+   * What the handler returns is sent as this schema's output: fields it does not
+   * declare are removed. A returned `Response` is sent as it is.
+   */
+  readonly response?: StandardSchemaV1;
 }
 
 type Part<S, K extends keyof RouteSchemas, Otherwise> = S extends {
@@ -37,6 +44,20 @@ export type RouteInput<S extends RouteSchemas> = Omit<RouteContextBase, "query">
 
 /** A route handler made by `route()`: export it as `GET`, `POST` and so on. */
 export type ValidatedRouteHandler<R> = (ctx: RouteHandlerContext) => Promise<Awaited<R> | Response>;
+
+/** What the handler may return: the response schema's input, or any Response. */
+export type RouteReturn<S extends RouteSchemas, R> = S extends {
+  readonly response: infer Schema extends StandardSchemaV1;
+}
+  ? StandardInput<Schema> | Response
+  : R;
+
+/** What the client receives: the response schema's output, else what the handler returns. */
+export type RouteResult<S extends RouteSchemas, R> = S extends {
+  readonly response: infer Schema extends StandardSchemaV1;
+}
+  ? StandardOutput<Schema>
+  : R;
 
 const JSON_TYPE = /^application\/(?:[\w.+-]+\+)?json$/;
 
@@ -98,18 +119,21 @@ async function readBody(ctx: RouteHandlerContext): Promise<BodyRead> {
  * A route handler whose `params`, `query`, `headers` and `body` are checked against
  * Standard Schemas (Zod 4, Valibot, ArkType) before it runs. Input that fails answers
  * 422, a body that cannot be read 400, both `application/problem+json` with `issues`.
+ * With a `response` schema, the return value is sent as the schema's output; one that
+ * fails throws a `ResponseValidationError`, which the server answers per environment.
  *
  * @example export const POST = route({ body: z.object({ title: z.string() }) }, ({ body }) => save(body));
  */
 export function route<const S extends RouteSchemas, R>(
   schemas: S,
-  handler: (ctx: RouteInput<S>) => R | Promise<R>,
-): ValidatedRouteHandler<R> {
+  handler: (ctx: RouteInput<S>) => RouteReturn<S, R> | Promise<RouteReturn<S, R>>,
+): ValidatedRouteHandler<RouteResult<S, R>> {
+  const responseSchema = schemas.response;
   const parts = (["params", "query", "headers", "body"] as const).filter(
     (part) => schemas[part] !== undefined,
   );
 
-  return async (ctx: RouteHandlerContext): Promise<Awaited<R> | Response> => {
+  return async (ctx: RouteHandlerContext): Promise<Awaited<RouteResult<S, R>> | Response> => {
     const inputs: Record<string, unknown> = {};
     for (const part of parts) {
       if (part === "body") {
@@ -136,6 +160,10 @@ export function route<const S extends RouteSchemas, R>(
     });
     if (issues.length > 0) return validationProblem(422, issues);
 
-    return (await handler({ ...ctx, ...outputs } as RouteInput<S>)) as Awaited<R>;
+    const result = await handler({ ...ctx, ...outputs } as RouteInput<S>);
+    if (responseSchema === undefined || result instanceof Response) {
+      return result as Awaited<RouteResult<S, R>>;
+    }
+    return (await checkResponse(responseSchema, result)) as Awaited<RouteResult<S, R>>;
   };
 }

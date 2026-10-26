@@ -6,6 +6,7 @@ import {
   newRequestId,
 } from "../server/hidden-error";
 import { httpErrorJson, isHttpError } from "../server/http-error";
+import { hiddenResponseFailure, isResponseValidationError } from "../validation/response";
 
 export interface InvokeRouteHandlerOptions {
   /**
@@ -30,6 +31,8 @@ function logError(error: unknown, requestId: string | undefined): void {
  *   - a thrown error(status) answers with that status and { error: message }
  *   - any other thrown error becomes a 500 JSON response: { error: message }, or with
  *     errors hidden { error: "Internal Server Error", requestId }
+ *   - a response that failed its schema (PRD-145) is the same 500 while errors show;
+ *     hidden, it is logged and sent reduced to the fields the schema declares
  *
  * Adapter-agnostic so every server adapter (Elysia today; Hono/Express later)
  * shares identical handler semantics.
@@ -48,6 +51,11 @@ export async function invokeRouteHandler(
     const onError = options.onError ?? logError;
     if (options.hideErrors ?? hideErrorsByDefault()) {
       const requestId = newRequestId();
+      if (isResponseValidationError(error)) {
+        const { response, logged } = hiddenResponseFailure(error, requestId);
+        onError(logged, requestId);
+        return response;
+      }
       onError(error, requestId);
       return Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
     }

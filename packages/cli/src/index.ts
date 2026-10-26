@@ -40,6 +40,10 @@ import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
+import {
+  hiddenResponseFailure,
+  isResponseValidationError,
+} from "../../core/src/validation/response";
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
 import {
   auditClientBundle,
@@ -1960,6 +1964,12 @@ export default function Page() {
       if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
       if (hideErrors) {
         const requestId = newRequestId();
+        // PRD-145: a response that failed its schema is sent with only its declared fields.
+        if (isResponseValidationError(e)) {
+          const { response, logged } = hiddenResponseFailure(e, requestId);
+          logFailure(`[route] Error handling ${pathname},`, logged, requestId);
+          return response;
+        }
         logFailure(`[route] Error handling ${pathname},`, e, requestId);
         return Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
       }

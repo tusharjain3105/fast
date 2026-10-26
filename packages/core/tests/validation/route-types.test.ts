@@ -72,6 +72,24 @@ function rpcArguments(): void {
   void plain(1);
 }
 
+// PRD-145 task 2: a response schema types what the handler returns and what is sent.
+function responseTypes(): void {
+  const row = { id: "u1", name: "Ada", passwordHash: "x" };
+  const GET = route({ response: z.object({ id: z.string(), name: z.string() }) }, () => row);
+  void (async () => {
+    const sent = await GET({} as never);
+    if (sent instanceof Response) return;
+    const name: string = sent.name;
+    // @ts-expect-error - the schema's output has no passwordHash
+    void sent.passwordHash;
+    void name;
+  })();
+
+  route({ response: z.object({ id: z.string() }) }, () => new Response(null, { status: 204 }));
+  // @ts-expect-error - the handler must return what the response schema takes
+  route({ response: z.object({ id: z.string() }) }, () => ({ id: 1 }));
+}
+
 function clientErrors(failure: unknown): readonly ValidationIssue[] {
   if (!isValidationError(failure)) return [];
   const first: ReadonlyArray<string | number> | undefined = failure.issues[0]?.path;
@@ -83,6 +101,7 @@ describe("route() and rpc(schema, fn): types", () => {
   it("compiles (checked by tsc)", () => {
     expect(typeof routeInputs).toBe("function");
     expect(typeof rpcArguments).toBe("function");
+    expect(typeof responseTypes).toBe("function");
     expect(clientErrors(new Error("x"))).toEqual([]);
   });
 });

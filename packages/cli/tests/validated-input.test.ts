@@ -13,6 +13,15 @@ const CLI = join(REPO, "packages", "cli", "src", "index.ts");
 // The validators are devDependencies of @fast/core, linked into each scratch app.
 const CORE_MODULES = join(REPO, "packages", "core", "node_modules");
 
+function meRoute(library: string, schema: string): string {
+  return (
+    `import { route } from "@fast/core/server";\n${library}\n` +
+    `const row = { id: "u1", name: "Ada", passwordHash: "argon2$secret" };\n` +
+    `const bad = { id: "u1", name: 42, passwordHash: "argon2$secret" };\n` +
+    `export const GET = route({ response: ${schema} }, ({ url }) => (url.searchParams.has("bad") ? bad : row));\n`
+  );
+}
+
 const APP: Record<string, string> = {
   "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
   "routes/api/_middleware.ts":
@@ -59,6 +68,20 @@ const APP: Record<string, string> = {
     `const broken = { "~standard": { version: 1, vendor: "test", validate() { throw new Error("VALIDATOR SECRET"); } } };\n` +
     `export const POST = route({ body: broken }, () => "never");\n` +
     `export const GET = route({ query: z.object({}) }, () => { throw new Error("HANDLER SECRET"); });\n`,
+  // PRD-145 task 2: a database row with a passwordHash, sent through a response schema.
+  // ?bad returns a row that fails the schema.
+  "routes/api/me.ts": meRoute(
+    `import { z } from "zod";`,
+    `z.object({ id: z.string(), name: z.string() })`,
+  ),
+  "routes/api/me-ark.ts": meRoute(
+    `import { type } from "arktype";`,
+    `type({ id: "string", name: "string" })`,
+  ),
+  "routes/api/me-valibot.ts": meRoute(
+    `import * as v from "valibot";`,
+    `v.object({ id: v.string(), name: v.string() })`,
+  ),
   // A small cap, so a body over it is cheap to send.
   "fast.config.ts": `export default { security: { bodyLimit: 4096 } };\n`,
 };
@@ -421,4 +444,90 @@ describe("rpc: a call sent the moment the port opens", () => {
       }
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: response schemas on the request path
+// ---------------------------------------------------------------------------
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+const ME_ROUTES = ["/api/me", "/api/me-ark", "/api/me-valibot"];
+
+describe("route({ response }) on the request path", () => {
+  for (const command of ["dev", "start"] as const) {
+    it(`fast ${command}: a passwordHash column never reaches the client`, async () => {
+      const server = await serve(dir, command);
+      try {
+        for (const path of ME_ROUTES) {
+          const response = await fetch(server.origin + path);
+          expect(response.status).toBe(200);
+          const text = await response.text();
+          expect(text).not.toContain("passwordHash");
+          expect(JSON.parse(text)).toEqual({ id: "u1", name: "Ada" });
+        }
+      } finally {
+        await server.stop();
+      }
+    });
+  }
+
+  it("fast dev: a response that fails answers 500 naming the field", async () => {
+    const server = await serve(dir, "dev");
+    try {
+      for (const path of ME_ROUTES) {
+        const response = await fetch(`${server.origin}${path}?bad`);
+        expect(response.status).toBe(500);
+        const text = await response.text();
+        expect(text).toContain("Response failed its schema: name");
+        expect(text).not.toContain("argon2");
+      }
+      expect(server.output()).toContain("Response failed its schema: name");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("fast start: logged with the request id, sent reduced to the declared fields", async () => {
+    const server = await serve(dir, "start");
+    try {
+      for (const path of ["/api/me", "/api/me-ark"]) {
+        const response = await fetch(`${server.origin}${path}?bad`);
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        expect(text).not.toContain("argon2");
+        expect(JSON.parse(text)).toEqual({ id: "u1", name: 42 });
+      }
+      const lines = server.output().split("\n");
+      const logged = lines.filter((line) => line.includes("Response failed its schema: name"));
+      expect(logged).toHaveLength(2);
+      for (const line of logged) {
+        expect(line).toMatch(UUID);
+        expect(line).toContain("Sent only the fields the schema declares");
+        expect(line).not.toContain("argon2");
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("fast start: a schema that cannot describe its fields fails closed", async () => {
+    const server = await serve(dir, "start");
+    try {
+      const response = await fetch(`${server.origin}/api/me-valibot?bad`);
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(text).not.toContain("argon2");
+      const { error, requestId } = JSON.parse(text) as { error: string; requestId: string };
+      expect(error).toBe("Internal Server Error");
+      expect(requestId).toMatch(UUID);
+      const line = server
+        .output()
+        .split("\n")
+        .find((entry) => entry.includes(requestId));
+      expect(line).toContain("Response failed its schema: name");
+      expect(line).toContain("Answered 500");
+    } finally {
+      await server.stop();
+    }
+  });
 });
