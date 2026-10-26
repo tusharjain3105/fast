@@ -36,14 +36,53 @@ const APP: Record<string, string> = {
     `import { rpc } from "@fast/core/server";\n` +
     `import { z } from "zod";\n` +
     `export const createRiff = rpc(z.tuple([z.object({ title: z.string().min(1) })]), async (draft) => draft.title);\n`,
+  "routes/api/valibot.ts":
+    `import { route } from "@fast/core/server";\n` +
+    `import * as v from "valibot";\n` +
+    `export const POST = route(\n` +
+    `  { body: v.object({ title: v.pipe(v.string(), v.minLength(1)) }), query: v.object({ tag: v.array(v.string()) }) },\n` +
+    `  ({ body, query }) => ({ title: body.title, tag: query.tag }),\n` +
+    `);\n`,
+  "routes/api/arktype.ts":
+    `import { route } from "@fast/core/server";\n` +
+    `import { type } from "arktype";\n` +
+    `export const POST = route({ body: type({ title: "string > 0" }) }, ({ body }) => ({ title: body.title }));\n`,
+  "server/others.server.ts":
+    `import { rpc } from "@fast/core/server";\n` +
+    `import { type } from "arktype";\n` +
+    `import * as v from "valibot";\n` +
+    `export const valibotCall = rpc(v.tuple([v.object({ title: v.pipe(v.string(), v.minLength(1)) })]), async (d) => d.title);\n` +
+    `export const arkCall = rpc(type([{ title: "string > 0" }]), async (d) => d.title);\n`,
+  "routes/api/throwing.ts":
+    `import { route } from "@fast/core/server";\n` +
+    `import { z } from "zod";\n` +
+    `const broken = { "~standard": { version: 1, vendor: "test", validate() { throw new Error("VALIDATOR SECRET"); } } };\n` +
+    `export const POST = route({ body: broken }, () => "never");\n` +
+    `export const GET = route({ query: z.object({}) }, () => { throw new Error("HANDLER SECRET"); });\n`,
+  // A small cap, so a body over it is cheap to send.
+  "fast.config.ts": `export default { security: { bodyLimit: 4096 } };\n`,
+};
+
+// Server functions whose module takes a while to import: a call sent the moment the
+// port opens must wait for them rather than find nothing registered.
+const SLOW_APP: Record<string, string> = {
+  "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+  "server/slow.server.ts":
+    `import { rpc } from "@fast/core/server";\n` +
+    `import { z } from "zod";\n` +
+    `await Bun.sleep(1000);\n` +
+    `export const slow = rpc(z.tuple([z.string()]), async (s) => s.toUpperCase());\n`,
 };
 
 let root = "";
 let dir = "";
+let slowDir = "";
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "fast-validated-")));
   dir = writeApp("app", APP);
   build(dir);
+  slowDir = writeApp("slow", SLOW_APP);
+  build(slowDir);
 });
 afterAll(() => {
   if (root !== "") rmSync(root, { recursive: true, force: true });
@@ -60,7 +99,9 @@ function writeApp(name: string, files: Record<string, string>): string {
   for (const pkg of ["core", "compiler"]) {
     symlinkSync(join(REPO, "packages", pkg), join(appDir, "node_modules", "@fast", pkg));
   }
-  symlinkSync(realpathSync(join(CORE_MODULES, "zod")), join(appDir, "node_modules", "zod"));
+  for (const library of ["zod", "valibot", "arktype"]) {
+    symlinkSync(realpathSync(join(CORE_MODULES, library)), join(appDir, "node_modules", library));
+  }
   write("package.json", JSON.stringify({ name, type: "module" }));
   write(
     "tsconfig.json",
@@ -83,11 +124,11 @@ interface Server {
   stop: () => Promise<void>;
 }
 
-async function serve(appDir: string, command: "start" | "dev"): Promise<Server> {
+async function serve(appDir: string, command: "start" | "dev", port = 0): Promise<Server> {
   // As a deploy runs it: bun test's NODE_ENV=test would keep fast start out of production.
   const env = { ...process.env };
   delete env.NODE_ENV;
-  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
+  const proc = Bun.spawn(["bun", CLI, command, "--port", String(port)], {
     cwd: appDir,
     env,
     stdout: "pipe",
@@ -252,6 +293,129 @@ describe("route() and rpc(schema, fn) on the request path", () => {
         const malformed = await post(server.origin, "/api/plain", "{ not json");
         expect(malformed.status).toBe(200);
         expect(await malformed.json()).toEqual({ got: null });
+      } finally {
+        await server.stop();
+      }
+    });
+
+    it(`fast ${command}: Valibot and ArkType through a route and an rpc call`, async () => {
+      const server = await serve(dir, command);
+      try {
+        const valibot = await post(
+          server.origin,
+          "/api/valibot?tag=a&tag=b",
+          JSON.stringify({ title: "V" }),
+        );
+        expect(await valibot.json()).toEqual({ title: "V", tag: ["a", "b"] });
+        const valibotBad = await post(server.origin, "/api/valibot?tag=a", "{}");
+        expect(valibotBad.status).toBe(422);
+        expect((await problemOf(valibotBad)).issues.map((issue) => issue.path)).toEqual([
+          ["query", "tag"],
+          ["body", "title"],
+        ]);
+
+        const ark = await post(server.origin, "/api/arktype", JSON.stringify({ title: "A" }));
+        expect(await ark.json()).toEqual({ title: "A" });
+        const arkBad = await post(server.origin, "/api/arktype", JSON.stringify({ title: "" }));
+        expect(arkBad.status).toBe(422);
+        expect((await problemOf(arkBad)).issues[0]?.path).toEqual(["body", "title"]);
+
+        for (const name of ["valibotCall", "arkCall"]) {
+          const id = rpcId("server/others.server.ts", name);
+          const good = await post(
+            server.origin,
+            "/__fast/rpc",
+            JSON.stringify({ id, args: [{ title: "t" }] }),
+          );
+          expect(await good.json()).toEqual({ ok: true, value: "t" });
+          const bad = await post(
+            server.origin,
+            "/__fast/rpc",
+            JSON.stringify({ id, args: [{ title: "" }] }),
+          );
+          expect(bad.status).toBe(422);
+          expect((await problemOf(bad)).issues[0]?.path).toEqual([0, "title"]);
+        }
+      } finally {
+        await server.stop();
+      }
+    });
+
+    it(`fast ${command}: a body over security.bodyLimit is 413 before the schema runs`, async () => {
+      const server = await serve(dir, command);
+      try {
+        const big = JSON.stringify({ title: "", bpm: 1, pad: "x".repeat(8192) });
+        const response = await post(server.origin, "/api/riffs", big);
+        expect(response.status).toBe(413);
+        expect(response.headers.get("content-type")).not.toBe("application/problem+json");
+      } finally {
+        await server.stop();
+      }
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Task 1 review: errors thrown by a validator or a handler stay hidden in production
+// ---------------------------------------------------------------------------
+
+describe("route(): a throwing validator or handler under fast start", () => {
+  it("answers the generic 500 with a request id, the message only in the log", async () => {
+    const server = await serve(dir, "start");
+    try {
+      for (const response of [
+        await post(server.origin, "/api/throwing", JSON.stringify({ title: "a" })),
+        await fetch(`${server.origin}/api/throwing`),
+      ]) {
+        expect(response.status).toBe(500);
+        const text = await response.text();
+        expect(text).not.toContain("SECRET");
+        const { requestId } = JSON.parse(text) as { requestId?: string };
+        expect(typeof requestId).toBe("string");
+        expect(server.output()).toContain(String(requestId));
+      }
+      expect(server.output()).toContain("VALIDATOR SECRET");
+      expect(server.output()).toContain("HANDLER SECRET");
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1 review: an rpc call that arrives before the server modules are registered
+// ---------------------------------------------------------------------------
+
+function freePort(): number {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response(null) });
+  const port = probe.port ?? 0;
+  void probe.stop(true);
+  return port;
+}
+
+describe("rpc: a call sent the moment the port opens", () => {
+  for (const command of ["dev", "start"] as const) {
+    it(`fast ${command}: waits for the server modules, never a 400`, async () => {
+      const port = freePort();
+      const starting = serve(slowDir, command, port);
+      const id = rpcId("server/slow.server.ts", "slow");
+      let first: Response | undefined;
+      // Retried only while nothing listens; the first answer is the one that counts.
+      while (first === undefined) {
+        try {
+          first = await post(
+            `http://localhost:${port}`,
+            "/__fast/rpc",
+            JSON.stringify({ id, args: ["a"] }),
+          );
+        } catch {
+          await Bun.sleep(5);
+        }
+      }
+      const server = await starting;
+      try {
+        expect(first.status).toBe(200);
+        expect(await first.json()).toEqual({ ok: true, value: "A" });
       } finally {
         await server.stop();
       }

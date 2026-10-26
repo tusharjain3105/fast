@@ -125,6 +125,65 @@ describe("rpc(schema, fn): the endpoint", () => {
     expect(response.status).toBe(401);
   });
 
+  for (const hideErrors of [true, false]) {
+    it(`a validator that throws is a 500 like a throwing function (hideErrors: ${hideErrors})`, async () => {
+      const throwing = {
+        "~standard": {
+          version: 1 as const,
+          vendor: "test",
+          validate: (): never => {
+            throw new Error("SECRET");
+          },
+        },
+      };
+      const rejecting = {
+        "~standard": {
+          version: 1 as const,
+          vendor: "test",
+          validate: async (): Promise<never> => {
+            throw new Error("SECRET");
+          },
+        },
+      };
+      registerRpcModule(MODULE, {
+        throws: rpc(throwing, async () => "ran"),
+        rejects: rpc(rejecting, async () => "ran"),
+      });
+      const passthrough: MiddlewareEntry[] = [
+        { prefix: "", filePath: "routes/_middleware.ts", middleware: async (_ctx, next) => next() },
+      ];
+      for (const name of ["throws", "rejects"]) {
+        for (const middleware of [undefined, { entries: passthrough, routesDir: "routes" }]) {
+          const logged: unknown[][] = [];
+          const response = await handleRpcRequest(
+            new Request(`http://localhost${RPC_PATH}`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ id: idFor(name), args: [] }),
+            }),
+            {
+              hideErrors,
+              withContext: withRequestContext,
+              middleware,
+              onError: (...args) => logged.push(args),
+            },
+          );
+          expect(response.status).toBe(500);
+          const body = (await response.json()) as Record<string, unknown>;
+          expect(body.ok).toBe(false);
+          expect(logged).toHaveLength(1);
+          if (hideErrors) {
+            expect(JSON.stringify(body)).not.toContain("SECRET");
+            expect(typeof body.requestId).toBe("string");
+            expect(logged[0]?.[2]).toBe(body.requestId);
+          } else {
+            expect(body.error).toBe("SECRET");
+          }
+        }
+      }
+    });
+  }
+
   it("a server-side call is checked too, and rejects with a ValidationError", async () => {
     const create = rpc(z.tuple([z.string().min(2)]), async (title) => title.toUpperCase());
     expect(await create("ab")).toBe("AB");

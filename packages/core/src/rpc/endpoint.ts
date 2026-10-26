@@ -116,15 +116,16 @@ export async function handleRpcRequest(
   const exportName = entry.describe.slice(entry.describe.lastIndexOf("#") + 1);
 
   const invoke = async (): Promise<Response> => {
-    // Inside invoke, so the check runs after the middleware chain, as a route's does.
-    let run = (): Promise<unknown> => entry.fn(...decoded);
-    if (entry.checked !== undefined) {
-      const { schema, fn } = entry.checked;
-      const checked = await checkStandard(schema, decoded);
-      if (!checked.ok) return validationProblem(422, checked.issues);
-      run = async () => fn(...(checked.value as unknown[]));
-    }
     try {
+      // Inside invoke, so the check runs after the middleware chain, as a route's does,
+      // and inside the try, so a validator that throws is hidden like the function.
+      let run = (): Promise<unknown> => entry.fn(...decoded);
+      if (entry.checked !== undefined) {
+        const { schema, fn } = entry.checked;
+        const checked = await checkStandard(schema, decoded);
+        if (!checked.ok) return validationProblem(422, checked.issues);
+        run = async () => fn(...(checked.value as unknown[]));
+      }
       const value = encode(await span(exportName, "rpc", run));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {

@@ -190,6 +190,36 @@ describe("route(): query, params and headers", () => {
     expect(seen).toEqual({ tag: ["a", "b"], page: "1" });
   });
 
+  it("a __proto__ query key is an own key and never swaps the prototype", async () => {
+    let input: unknown;
+    const capture: StandardSchemaV1 = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate(value) {
+          input = value;
+          return { value };
+        },
+      },
+    };
+    const GET = route({ query: capture }, () => null);
+    await GET(contextFor("http://localhost/api/riffs?__proto__=a&__proto__=b&constructor=c"));
+    const query = input as Record<string, unknown>;
+    expect(Object.getPrototypeOf(query)).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(query, "__proto__")?.value).toEqual(["a", "b"]);
+    expect(Object.getOwnPropertyDescriptor(query, "constructor")?.value).toBe("c");
+    expect(({} as Record<string, unknown>).a).toBeUndefined();
+
+    let seen: unknown;
+    const zodGET = route({ query: z.object({ tag: z.string() }) }, ({ query: parsed }) => {
+      seen = parsed;
+      return null;
+    });
+    await zodGET(contextFor("http://localhost/api/riffs?__proto__=x&tag=t"));
+    expect(seen).toEqual({ tag: "t" });
+    expect(Object.getPrototypeOf(seen)).toBe(Object.prototype);
+  });
+
   it("params are checked and replaced by the schema's output", async () => {
     let seen: unknown;
     const GET = route({ params: z.object({ id: z.uuid() }) }, ({ params }) => {

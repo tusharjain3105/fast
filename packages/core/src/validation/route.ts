@@ -46,8 +46,9 @@ function isJsonType(type: string | null): boolean {
 }
 
 // Repeated keys become arrays, so ?tag=a&tag=b reaches the schema as ["a", "b"].
+// No prototype, so ?__proto__=a is a key like any other and cannot swap one in.
 function queryOf(url: URL): Record<string, string | string[]> {
-  const query: Record<string, string | string[]> = {};
+  const query = Object.create(null) as Record<string, string | string[]>;
   for (const [key, value] of url.searchParams) {
     const seen = query[key];
     if (seen === undefined) query[key] = value;

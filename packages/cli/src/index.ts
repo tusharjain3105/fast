@@ -3030,6 +3030,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       });
     }
 
+    // Settles once every .server module is registered. The server listens before the
+    // modules finish importing, and a call in that gap would find no function: a 400.
+    let rpcModulesReady: Promise<unknown> = Promise.resolve();
+
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
     const serveOptions: Parameters<typeof Bun.serve<WsData>>[0] = {
@@ -3118,20 +3122,22 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (middlewareLoadError !== null) {
             return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
           }
-          return handleRpcRequest(req, {
-            withContext: withRequestContext,
-            // Registered module paths are project-relative, so the pages
-            // directory is too, or every function would map to the root chain.
-            middleware: {
-              entries: middlewareEntries,
-              routesDir: relative(projectPath, routesDir),
-            },
-            // The client is told the message, or with errors hidden a request id, so the
-            // server log is the only place the rest of it exists.
-            onError: (describe, error, requestId) =>
-              logFailure(`[rpc] ${describe} threw`, error, requestId),
-            hideErrors,
-          });
+          return rpcModulesReady.then(() =>
+            handleRpcRequest(req, {
+              withContext: withRequestContext,
+              // Registered module paths are project-relative, so the pages
+              // directory is too, or every function would map to the root chain.
+              middleware: {
+                entries: middlewareEntries,
+                routesDir: relative(projectPath, routesDir),
+              },
+              // The client is told the message, or with errors hidden a request id, so the
+              // server log is the only place the rest of it exists.
+              onError: (describe, error, requestId) =>
+                logFailure(`[rpc] ${describe} threw`, error, requestId),
+              hideErrors,
+            }),
+          );
         }
 
         // WebSocket upgrade for live reload
@@ -4264,17 +4270,6 @@ export default undefined;
       server.publish(topic, frame);
     });
 
-    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
-    if (isDev) {
-      if (studioCfg.enabled) {
-        console.log(
-          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
-        );
-      }
-      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
-    }
-    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
-
     // Import every .server module and register its rpc() exports. The server
     // learns what is callable by looking at what the built module exported,
     // rather than from a compiler pass, so the registry cannot disagree with
@@ -4285,7 +4280,21 @@ export default undefined;
         error instanceof Error ? error.message : error,
       );
     };
-    const rpcCount = await registerServerModules(projectPath, reportRpcFailure);
+    // Before the announcement, so "Server active" means every function answers.
+    const registering = registerServerModules(projectPath, reportRpcFailure);
+    rpcModulesReady = registering;
+    const rpcCount = await registering;
+
+    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
+    if (isDev) {
+      if (studioCfg.enabled) {
+        console.log(
+          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
+        );
+      }
+      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+    }
+    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
     if (rpcCount > 0) {
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
     }
