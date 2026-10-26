@@ -94,12 +94,58 @@ interface Picker {
   readonly root: JsonSchema;
   readonly trusted: boolean;
   readonly expanded: Map<JsonSchema, readonly JsonSchema[]>;
+  // The containers between the root and the node being picked, to refuse a cycle.
+  readonly ancestors: Set<object>;
+}
+
+// Stand-ins for a `$ref` the picker cannot follow ($anchor, $id, another document),
+// mapped to the ref. Neither mode may send what such a node holds: on ArkType a
+// passing output still carries undeclared keys.
+const unresolvedRefs = new WeakMap<object, string>();
+
+function unresolved(ref: string): JsonSchema {
+  const marker = {};
+  unresolvedRefs.set(marker, ref);
+  return marker;
+}
+
+// Each pattern compiled once. JSON Schema patterns are ECMA-262 with the u flag, but
+// libraries copy the author's regex as written, which may be valid only without it.
+const compiledPatterns = new Map<string, RegExp | null>();
+
+function compilePattern(pattern: string): RegExp | null {
+  const cached = compiledPatterns.get(pattern);
+  if (cached !== undefined) return cached;
+  let compiled: RegExp | null = null;
+  for (const flags of ["u", ""]) {
+    try {
+      compiled = new RegExp(pattern, flags);
+      break;
+    } catch {
+      // Try the next flags.
+    }
+  }
+  compiledPatterns.set(pattern, compiled);
+  return compiled;
+}
+
+/** Whether `key` matches `pattern`; a pattern that never compiles allows it only when trusted. */
+function keyMatches(
+  picker: Picker,
+  pattern: string,
+  key: string,
+  path: ReadonlyArray<string | number>,
+): boolean {
+  const compiled = compilePattern(pattern);
+  if (compiled !== null) return compiled.test(key);
+  if (picker.trusted) return true;
+  throw undescribed([...path, key], `is matched by a pattern Fast cannot compile: ${pattern}`);
 }
 
 /**
  * The plain nodes a schema stands for: `$ref`s followed, `anyOf`, `oneOf` and `allOf`
  * spread out. Each node's fields count, so a union keeps every field any branch names.
- * An unresolvable `$ref` stands for anything: it describes no field.
+ * An unresolvable `$ref` becomes a marker that fails closed wherever data reaches it.
  */
 function expand(picker: Picker, schema: JsonSchema, chain: Set<JsonSchema>): JsonSchema[] {
   if (!isSchemaObject(schema)) return [schema];
@@ -113,7 +159,9 @@ function expand(picker: Picker, schema: JsonSchema, chain: Set<JsonSchema>): Jso
   if (hasAny(schema, SHAPE_KEYWORDS)) nodes.push(schema);
   if (typeof schema.$ref === "string") {
     const target = resolveRef(picker.root, schema.$ref);
-    nodes.push(...(target === undefined ? [true] : expand(picker, target, chain)));
+    nodes.push(
+      ...(target === undefined ? [unresolved(schema.$ref)] : expand(picker, target, chain)),
+    );
   }
   for (const keyword of BRANCH_KEYWORDS) {
     const branches = schema[keyword];
@@ -132,18 +180,30 @@ function expand(picker: Picker, schema: JsonSchema, chain: Set<JsonSchema>): Jso
   return nodes;
 }
 
-function keyAllowed(schema: SchemaObject, key: string): boolean {
+function keyAllowed(
+  picker: Picker,
+  schema: SchemaObject,
+  key: string,
+  path: ReadonlyArray<string | number>,
+): boolean {
   const names = schema.propertyNames;
   if (!isSchemaObject(names)) return names !== false;
   if (Object.hasOwn(names, "const") && !Object.is(names.const, key)) return false;
   if (Array.isArray(names.enum) && !names.enum.includes(key)) return false;
-  if (typeof names.pattern === "string" && !new RegExp(names.pattern, "u").test(key)) return false;
+  if (typeof names.pattern === "string" && !keyMatches(picker, names.pattern, key, path)) {
+    return false;
+  }
   return true;
 }
 
 /** The schemas one object node gives `key`: a property, a matching pattern, or the rest. */
-function propertySchemas(schema: SchemaObject, key: string): JsonSchema[] {
-  if (!keyAllowed(schema, key)) return [];
+function propertySchemas(
+  picker: Picker,
+  schema: SchemaObject,
+  key: string,
+  path: ReadonlyArray<string | number>,
+): JsonSchema[] {
+  if (!keyAllowed(picker, schema, key, path)) return [];
   const properties = schema.properties;
   if (isSchemaObject(properties) && Object.hasOwn(properties, key)) {
     return [properties[key] as JsonSchema];
@@ -152,7 +212,7 @@ function propertySchemas(schema: SchemaObject, key: string): JsonSchema[] {
   const patterns = schema.patternProperties;
   if (isSchemaObject(patterns)) {
     for (const [pattern, sub] of Object.entries(patterns)) {
-      if (new RegExp(pattern, "u").test(key)) found.push(sub as JsonSchema);
+      if (keyMatches(picker, pattern, key, path)) found.push(sub as JsonSchema);
     }
   }
   if (found.length > 0) return found;
@@ -208,6 +268,11 @@ function pickNode(
   const nodes = schemas
     .flatMap((schema) => expand(picker, schema, new Set()))
     .filter((node) => node !== false);
+  const lost = nodes.find((node) => isSchemaObject(node) && unresolvedRefs.has(node));
+  if (lost !== undefined) {
+    const ref = unresolvedRefs.get(lost as object);
+    throw undescribed(path, `uses a $ref Fast cannot follow (${ref}), so it is not sent`);
+  }
   if (nodes.some(describesAnything)) {
     if (picker.trusted) return raw;
     // A primitive under a node with no shape is still raw data: a transform's input.
@@ -229,25 +294,49 @@ function pickNode(
     throw undescribed(path, `is an ${kind} whose fields the response schema does not name`);
   }
 
-  if (Array.isArray(value)) {
-    const items: unknown[] = [];
-    value.forEach((item, index) => {
-      const subs = containers.flatMap((node) => itemSchemas(node, index));
-      if (subs.length === 0) return;
-      path.push(index);
-      const picked = pickNode(picker, subs, item, path);
-      path.pop();
-      items.push(picked === OMIT ? null : picked);
-    });
-    return items;
+  if (picker.ancestors.has(value)) {
+    throw undescribed(path, "refers back to itself, so it cannot be sent as JSON");
   }
+  picker.ancestors.add(value);
+  try {
+    return Array.isArray(value)
+      ? pickItems(picker, containers, value, path)
+      : pickProperties(picker, containers, value as Record<string, unknown>, path);
+  } finally {
+    picker.ancestors.delete(value);
+  }
+}
 
+function pickItems(
+  picker: Picker,
+  containers: readonly SchemaObject[],
+  value: readonly unknown[],
+  path: Array<string | number>,
+): unknown[] {
+  const items: unknown[] = [];
+  value.forEach((item, index) => {
+    const subs = containers.flatMap((node) => itemSchemas(node, index));
+    if (subs.length === 0) return;
+    path.push(index);
+    const picked = pickNode(picker, subs, item, path);
+    path.pop();
+    items.push(picked === OMIT ? null : picked);
+  });
+  return items;
+}
+
+function pickProperties(
+  picker: Picker,
+  containers: readonly SchemaObject[],
+  value: Record<string, unknown>,
+  path: Array<string | number>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
-    const subs = containers.flatMap((node) => propertySchemas(node, key));
+    const subs = containers.flatMap((node) => propertySchemas(picker, node, key, path));
     if (subs.length === 0) continue;
     path.push(key);
-    const picked = pickNode(picker, subs, (value as Record<string, unknown>)[key], path);
+    const picked = pickNode(picker, subs, value[key], path);
     path.pop();
     if (picked !== OMIT) assign(out, key, picked);
   }
@@ -260,7 +349,12 @@ function pickNode(
  * describe throws an `UndescribedFieldError` rather than be sent.
  */
 export function pickDeclared(schema: JsonSchema, value: unknown, options: PickOptions): unknown {
-  const picker: Picker = { root: schema, trusted: options.trusted, expanded: new Map() };
+  const picker: Picker = {
+    root: schema,
+    trusted: options.trusted,
+    expanded: new Map(),
+    ancestors: new Set(),
+  };
   const picked = pickNode(picker, [schema], value, []);
   if (picked === OMIT) {
     throw undescribed([], "does not have the shape its schema declares, so it is not sent");

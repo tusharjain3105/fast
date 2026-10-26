@@ -8,7 +8,7 @@ import { invokeRouteHandler } from "../../src/adapters/handler";
 import type { RouteHandlerContext } from "../../src/router/routes";
 import { GENERIC_ERROR_MESSAGE } from "../../src/server/hidden-error";
 import type { StandardSchemaV1 } from "../../src/socket/standard-schema";
-import { isResponseValidationError } from "../../src/validation/response";
+import { checkResponse, isResponseValidationError } from "../../src/validation/response";
 import { route } from "../../src/validation/route";
 
 // PRD-145 task 2: route({ response }, handler) sends the response schema's output, so a
@@ -170,5 +170,94 @@ describe("route(): response schema, failing with errors hidden", () => {
     expect(answer.status).toBe(500);
     expect(answer.text).not.toContain("raw-secret");
     expect((answer.logged[0]?.error as Error).message).toContain("token");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 review: patterns, unresolvable refs, cycles and current pass-through behaviour
+// ---------------------------------------------------------------------------
+
+// A schema that fails or passes at once, described by the given JSON Schema, so the
+// picker is reached without the validator walking the data first.
+function described(jsonSchema: object, passes: boolean): StandardSchemaV1 {
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: (value: unknown) =>
+        passes ? { value } : { issues: [{ message: "Wrong", path: ["name"] }] },
+      jsonSchema: { output: () => jsonSchema },
+    },
+  } as unknown as StandardSchemaV1;
+}
+
+const TREE = { type: "object", properties: { name: { type: "string" }, child: { $ref: "#" } } };
+
+describe("route(): response schema, review cases", () => {
+  it("a Zod record keyed by a regex valid only without the u flag passes", async () => {
+    const schema = z.record(z.string().regex(/^[\w-.]+$/), z.string());
+    expect(await checkResponse(schema, { "a-b": "1" })).toEqual({ "a-b": "1" });
+  });
+
+  it("a $ref Fast cannot follow: a passing response is a 500, never the raw field", async () => {
+    const schema = described(
+      { type: "object", properties: { id: { type: "string" }, user: { $ref: "#user" } } },
+      true,
+    );
+    const GET = route({ response: schema }, () => ({ id: "1", user: ROW }));
+    const shown = await invoke(GET, false);
+    expect(shown.status).toBe(500);
+    expect(shown.text).toContain("user");
+    expect(shown.text).not.toContain("argon2");
+    const hidden = await invoke(GET, true);
+    expect(hidden.status).toBe(500);
+    const body = JSON.parse(hidden.text) as { error: string; requestId: string };
+    expect(body.error).toBe(GENERIC_ERROR_MESSAGE);
+    expect(hidden.logged[0]?.requestId).toBe(body.requestId);
+  });
+
+  it("cyclic data that fails its schema gives the generic 500 when hidden", async () => {
+    const value: Record<string, unknown> = { name: 1, passwordHash: "argon2$secret" };
+    value.child = value;
+    const GET = route({ response: described(TREE, false) }, () => value);
+    const answer = await invoke(GET, true);
+    expect(answer.status).toBe(500);
+    const body = JSON.parse(answer.text) as { error: string; requestId: string };
+    expect(body.error).toBe(GENERIC_ERROR_MESSAGE);
+    expect(body.requestId).toMatch(UUID);
+    expect((answer.logged[0]?.error as Error).message).toContain("refers back to itself");
+  });
+
+  it("a returned Response under a response schema is sent as it is, hidden or not", async () => {
+    const GET = route({ response: USERS[0]?.[1] as StandardSchemaV1 }, () => Response.json(ROW));
+    for (const hideErrors of [false, true]) {
+      const answer = await invoke(GET, hideErrors);
+      expect(answer.status).toBe(200);
+      expect(JSON.parse(answer.text)).toEqual(ROW);
+      expect(answer.logged).toHaveLength(0);
+    }
+  });
+
+  it("Valibot looseObject passes its extras through (current behaviour)", async () => {
+    const GET = route({ response: v.looseObject({ id: v.string() }) }, () => ROW);
+    expect(await GET(context())).toEqual(ROW);
+  });
+
+  it("the adapter's own log line carries the request id when errors are hidden", async () => {
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => lines.push(args.map(String).join(" "));
+    try {
+      const GET = route({ response: USERS[0]?.[1] as StandardSchemaV1 }, () => BAD_ROW);
+      const response = await invokeRouteHandler(GET, context(), { hideErrors: true });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ id: "u1", name: 42 });
+    } finally {
+      console.error = original;
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(new RegExp(`request ${UUID.source.slice(1, -1)}`));
+    expect(lines[0]).toContain("Response failed its schema: name");
+    expect(lines[0]).not.toContain("argon2");
   });
 });

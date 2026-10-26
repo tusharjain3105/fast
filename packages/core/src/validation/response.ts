@@ -32,7 +32,8 @@ function declaredFields(schema: StandardSchemaV1, value: unknown): unknown {
   const described = jsonSchemaOf(schema);
   if (described === undefined) {
     const failure = new Error(
-      `the ${schema["~standard"].vendor} schema has no Standard JSON Schema, so its fields cannot be told`,
+      `the ${schema["~standard"].vendor} schema has no Standard JSON Schema, ` +
+        "so its fields cannot be told",
     );
     failure.name = "UndescribedFieldError";
     throw failure;

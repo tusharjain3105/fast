@@ -266,6 +266,95 @@ describe("pickDeclared(): fields the schema cannot describe", () => {
     );
     expect(trusted(loose, { id: "1", extra: "x" })).toEqual({ id: "1", extra: "x" });
   });
+
+  it("a $ref the picker cannot follow fails closed, trusted or not", () => {
+    for (const ref of ["#thing", "other.json#/$defs/a", "#/$defs/missing"]) {
+      const schema = { type: "object", properties: { id: { type: "string" }, x: { $ref: ref } } };
+      expect(failsClosed(() => trusted(schema, { id: "1", x: SECRET }))).toContain(ref);
+      failsClosed(() => untrusted(schema, { id: "1", x: "raw" }));
+      // Data that never reaches the ref is picked as usual.
+      expect(trusted(schema, { id: "1", y: 2 })).toEqual({ id: "1" });
+    }
+  });
+
+  it("cyclic data fails closed rather than recurse", () => {
+    const tree = {
+      type: "object",
+      properties: { name: { type: "string" }, child: { $ref: "#" } },
+    };
+    const value: Record<string, unknown> = { name: "a" };
+    value.child = value;
+    expect(failsClosed(() => untrusted(tree, value))).toContain("child");
+    failsClosed(() => trusted(tree, value));
+    // The same object twice, side by side, is not a cycle.
+    const shared = { name: "s" };
+    const pair = { type: "array", items: tree };
+    expect(untrusted(pair, [shared, shared])).toEqual([{ name: "s" }, { name: "s" }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 review: author regexes that are invalid under the u flag
+// ---------------------------------------------------------------------------
+
+describe("pickDeclared(): key patterns", () => {
+  // Valid as written, a SyntaxError under the u flag JSON Schema patterns assume.
+  const NON_UNICODE = "^[\\w-.]+$";
+  // Valid under no flags at all.
+  const BROKEN = "^[a-";
+
+  it("a pattern valid only without the u flag still matches", () => {
+    const named = {
+      type: "object",
+      propertyNames: { pattern: NON_UNICODE },
+      additionalProperties: {
+        type: "string",
+      },
+    };
+    expect(untrusted(named, { "a-b": "1", "a b": "2" })).toEqual({ "a-b": "1" });
+    const patterned = { type: "object", patternProperties: { [NON_UNICODE]: { type: "string" } } };
+    expect(trusted(patterned, { "a.b": "1", "a b": "2" })).toEqual({ "a.b": "1" });
+  });
+
+  it("a pattern that never compiles: trusted allows the key, untrusted fails closed", () => {
+    const named = {
+      type: "object",
+      propertyNames: { pattern: BROKEN },
+      additionalProperties: {
+        type: "string",
+      },
+    };
+    expect(trusted(named, { a: "1" })).toEqual({ a: "1" });
+    expect(failsClosed(() => untrusted(named, { a: "1" }))).toContain("field a");
+    const patterned = { type: "object", patternProperties: { [BROKEN]: { type: "string" } } };
+    expect(trusted(patterned, { a: "1" })).toEqual({ a: "1" });
+    failsClosed(() => untrusted(patterned, { a: "1" }));
+  });
+
+  it("Zod: a record keyed by a regex valid only without u passes", () => {
+    const schema = z.record(z.string().regex(/^[\w-.]+$/), z.string());
+    expect(trusted(jsonSchemaOf(schema), { "a-b": "1" })).toEqual({ "a-b": "1" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 review: schemas that declare "anything else" keep it (current behaviour,
+// pending the user's decision; a change here must be deliberate)
+// ---------------------------------------------------------------------------
+
+describe("pickDeclared(): open schemas pass their extras through when trusted", () => {
+  it("Zod looseObject and passthrough, z.any() and a string record", () => {
+    const extra = { id: "1", passwordHash: "x" };
+    expect(trusted(jsonSchemaOf(z.looseObject({ id: z.string() })), extra)).toEqual(extra);
+    expect(trusted(jsonSchemaOf(z.object({ id: z.string() }).passthrough()), extra)).toEqual(extra);
+    expect(trusted(jsonSchemaOf(z.object({ blob: z.any() })), { blob: extra })).toEqual({
+      blob: extra,
+    });
+    expect(trusted(jsonSchemaOf(z.record(z.string(), z.string())), { a: "1", b: "2" })).toEqual({
+      a: "1",
+      b: "2",
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

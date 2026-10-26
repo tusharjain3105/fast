@@ -1,7 +1,8 @@
 // route({ params, query, headers, body, response }, handler): a route handler whose input
-// is checked before it runs and whose return value is checked after (PRD-145). The check lives in the returned handler, so the
-// server calls it like any other export: CSRF and middleware have already answered,
-// and an export without route() runs exactly as before, at no extra cost.
+// is checked before it runs and whose return value is checked after (PRD-145). The check
+// lives in the returned handler, so the server calls it like any other export: CSRF and
+// middleware have already answered, and an export without route() runs exactly as
+// before, at no extra cost.
 
 import type { RouteContextBase } from "../router/route-types";
 import type { RouteHandlerContext } from "../router/routes";

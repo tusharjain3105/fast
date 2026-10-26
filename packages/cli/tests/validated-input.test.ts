@@ -455,7 +455,7 @@ const ME_ROUTES = ["/api/me", "/api/me-ark", "/api/me-valibot"];
 
 describe("route({ response }) on the request path", () => {
   for (const command of ["dev", "start"] as const) {
-    it(`fast ${command}: a passwordHash column never reaches the client`, async () => {
+    it(`fast ${command}: Zod, ArkType and Valibot passing responses drop passwordHash`, async () => {
       const server = await serve(dir, command);
       try {
         for (const path of ME_ROUTES) {
