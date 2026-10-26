@@ -236,6 +236,34 @@ describe("Studio Flows: a run's timeline", () => {
     const handler = createStudioHandler({ enabled: true, flows: provider() });
     expect((await getJson(handler, "/api/flows/runs/run_nope")).status).toBe(404);
   });
+
+  it("a malformed run id: 400 with a JSON error", async () => {
+    signup();
+    const handler = createStudioHandler({ enabled: true, flows: provider() });
+    const res = (await handler(
+      new Request("http://localhost:3000/__studio/api/flows/runs/%E0%A4%A"),
+    )) as Response;
+    expect(res.status).toBe(400);
+    expect(res.headers.get("Content-Type")).toContain("application/json");
+    expect(((await res.json()) as { error: string }).error).toContain("run id");
+  });
+
+  it("a GET whose provider throws: 500 with a JSON error", async () => {
+    signup();
+    const failing: StudioFlowsProvider = {
+      ...provider(),
+      overview: () => Promise.reject(new Error("store gone")),
+      search: () => {
+        throw new Error("store gone");
+      },
+    };
+    const handler = createStudioHandler({ enabled: true, flows: failing });
+    for (const path of ["/api/flows", "/api/flows/runs?q=a"]) {
+      const res = (await handler(new Request(`http://localhost:3000/__studio${path}`))) as Response;
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "store gone" });
+    }
+  });
 });
 
 describe("Studio Flows: actions, each recorded with the actor studio", () => {

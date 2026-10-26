@@ -335,7 +335,8 @@ fast flows send run_7Kc2... paid '{"paymentId":"pi_1"}'
 fast flows --db /backups/prod.db --json     # a stopped app's database, as data
 ```
 
-See [CLI](../tooling/cli-and-compiler.mdx#fast-flows) and [Studio](../studio/overview.mdx#flows).
+With `--db`, `send` and `cancel` run the flow code stored in that database for the
+run's version, as the app that wrote it would. See [CLI](../tooling/cli-and-compiler.mdx#fast-flows) and [Studio](../studio/overview.mdx#flows).
 
 ### Changing a flow after deploy
 

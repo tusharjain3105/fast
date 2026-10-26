@@ -116,25 +116,30 @@ function samePath(a: string, b: string): boolean {
  */
 async function openDbFile(path: string, readonly: boolean): Promise<FlowStore | string> {
   if (!existsSync(path)) return `no database at ${path}`;
-  const db = readonly
-    ? new Database(path, { readonly: true })
-    : new Database(path, { readwrite: true, create: false });
-  const tables = db
-    .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'fast_flow_runs'")
-    .all();
-  if (tables.length === 0) {
-    db.close();
-    return `no flow tables in ${path}; is it the database a Fast app with flows writes to?`;
-  }
-  // A live app may hold the write lock for a moment; wait as the app's own store does.
-  db.exec("PRAGMA busy_timeout = 5000;");
-  const { createSqliteFlowStore } = await import("../../core/src/flow/sqlite-store");
+  let db: Database | null = null;
   try {
+    db = readonly
+      ? new Database(path, { readonly: true })
+      : new Database(path, { readwrite: true, create: false });
+    const tables = db
+      .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'fast_flow_runs'")
+      .all();
+    if (tables.length === 0) {
+      db.close();
+      return `no flow tables in ${path}; is it the database a Fast app with flows writes to?`;
+    }
+    // A live app may hold the write lock for a moment; wait as the app's own store does.
+    db.exec("PRAGMA busy_timeout = 5000;");
+    const { createSqliteFlowStore } = await import("../../core/src/flow/sqlite-store");
     return createSqliteFlowStore(db, { migrate: false });
   } catch (failure) {
-    db.close();
-    return `${path}: ${failure instanceof Error ? failure.message : String(failure)}`;
+    db?.close();
+    return `${path}: ${messageOf(failure)}`;
   }
+}
+
+function messageOf(failure: unknown): string {
+  return failure instanceof Error ? failure.message : String(failure);
 }
 
 // ---------------------------------------------------------------------------
@@ -287,7 +292,12 @@ export async function runOperateCommand(
     }
   }
 
-  const session = await openSession(options, parsed.db, parsed.json, subcommand);
+  let session: Session | string;
+  try {
+    session = await openSession(options, parsed.db, parsed.json, subcommand);
+  } catch (failure) {
+    session = messageOf(failure);
+  }
   if (typeof session === "string") {
     error(`${name}: ${session}`);
     return 1;
@@ -316,7 +326,7 @@ export async function runOperateCommand(
     }
     return reportAction(session, subcommand, args, result, log, error);
   } catch (failure) {
-    error(`${name}: ${failure instanceof Error ? failure.message : String(failure)}`);
+    error(`${name}: ${messageOf(failure)}`);
     return 1;
   } finally {
     session.close();
@@ -363,7 +373,25 @@ async function openSession(
     if (typeof opened === "string") return opened;
     store = opened;
   }
+  try {
+    return await sessionOn(options, store, path, files, db !== null, json, subcommand);
+  } catch (failure) {
+    store.close();
+    throw failure;
+  }
+}
 
+async function sessionOn(
+  options: FlowsCliOptions,
+  store: FlowStore,
+  path: string,
+  files: readonly string[],
+  external: boolean,
+  json: boolean,
+  subcommand: string | undefined,
+): Promise<Session> {
+  const { projectPath } = options;
+  const core = await import("../../core/src/flow");
   // The query gives the CLI its own copy of each module, so definitions register here
   // even when the process imported the files before (tests do).
   for (const file of files) {
@@ -383,7 +411,9 @@ async function openSession(
       const bundles =
         readFlowBundles(projectPath, files) ?? (await bundleFlows(projectPath, files));
       versions = core.installFlowVersions({ store, root: projectPath, bundles });
-      versions.sync();
+      // A --db file's versions are its deploys' to write: runs load the code stored
+      // there, and one on a version it lacks runs this checkout's latest.
+      if (!external) versions.sync();
     }
   }
 

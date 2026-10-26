@@ -29,6 +29,10 @@ export function flowVersionHash(code: string): string {
   return new Bun.CryptoHasher("sha256").update(code).digest("hex").slice(0, 16);
 }
 
+// What flowVersionHash() gives. A stored version names a file to import, so anything
+// else (a hand-edited or hostile database) is never used as a path.
+const VERSION_FORMAT = /^[0-9a-f]{16}$/;
+
 /**
  * Stands for the app's root in stored code. Bun writes absolute paths into a bundle
  * (CommonJS `__filename`, an external app module), so they are stored as this and
@@ -199,6 +203,7 @@ export function installFlowVersions(options: FlowVersionsOptions): FlowVersions 
   }
 
   async function load(name: string, version: string): Promise<AnyFlow | null> {
+    if (!VERSION_FORMAT.test(version)) return null;
     let loading = modules.get(version);
     if (loading === undefined) {
       const row = store.getVersion(name, version);
@@ -243,6 +248,7 @@ export function installFlowVersions(options: FlowVersionsOptions): FlowVersions 
       if (outcome.retired.length > 0) retired.push({ flow: flow.name, versions: outcome.retired });
       for (const version of outcome.purged) {
         modules.delete(version);
+        if (!VERSION_FORMAT.test(version)) continue;
         rmSync(join(root, VERSIONS_DIR, `${version}.js`), { force: true });
       }
     }

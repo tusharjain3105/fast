@@ -154,7 +154,10 @@ flow tables is refused and nothing is created. `fast flows` and `show` open it r
 no command ever creates or upgrades its tables, and a file whose flow schema is older
 than the CLI is refused (start the app with this Fast version to upgrade it). Flows the file has but the app does not
 define are listed without a graph, and `send` is refused for them, since only the flow
-files have the handlers.
+files have the handlers. `send` and `cancel` with `--db` run the flow code stored in that
+database for each run's version (the code its deploy pinned), not this checkout's, and
+never write this checkout's versions into it; a run whose version has no stored code
+there runs this checkout's latest.
 
 **Beside a running app.** Writes go through the engine's revision-checked step, so they
 are safe while the app's runner works on the same file. The CLI never runs effects:

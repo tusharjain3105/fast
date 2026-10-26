@@ -487,9 +487,10 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     const store = await getStore();
     const now = clock();
     let moved = 0;
-    for (const run of store.listIdleRuns(now, expireOptions.limit ?? 100)) {
-      // A run of a flow this process does not define is left for a process that does.
-      if (flows.lookup(run.flow) === null) continue;
+    // Filtered in the query, so idle runs of a flow this process does not define cannot
+    // fill the limit and starve the flows it does; a process that defines them expires them.
+    const names = flows.list().map((flow) => flow.name);
+    for (const run of store.listIdleRuns(now, expireOptions.limit ?? 100, names)) {
       if (store.transaction(() => expireRun(store, run, now)) !== null) moved += 1;
     }
     return moved;

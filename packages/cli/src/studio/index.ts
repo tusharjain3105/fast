@@ -306,10 +306,10 @@ export function createStudioHandler(
     const flows = ctx.flows;
     if (flows?.available() === true && pathname.startsWith(`${mountPath}/api/flows`)) {
       const rest = pathname.slice(`${mountPath}/api/flows`.length);
-      if (req.method === "GET" && rest === "") return jsonResponse(flows.overview());
+      if (req.method === "GET" && rest === "") return guardedJson(() => flows.overview());
       if (req.method === "GET" && rest === "/runs") {
         const params = new URL(req.url).searchParams;
-        return jsonResponse(
+        return guardedJson(() =>
           flows.search({
             q: params.get("q") ?? undefined,
             flow: params.get("flow") ?? undefined,
@@ -319,10 +319,15 @@ export function createStudioHandler(
       }
       const match = /^\/runs\/([^/]+)(?:\/(cancel|retry|send|advance))?$/.exec(rest);
       if (match !== null) {
-        const id = decodeURIComponent(match[1] as string);
+        let id: string;
+        try {
+          id = decodeURIComponent(match[1] as string);
+        } catch {
+          return jsonError(400, `malformed run id ${match[1]}`);
+        }
         const action = match[2];
         if (req.method === "GET" && action === undefined) {
-          return flows.run(id).then((run) => (run === null ? notFound() : jsonResponse(run)));
+          return guardedJson(() => flows.run(id), true);
         }
         if (req.method === "POST" && action === "cancel") {
           return jsonAction(req, () => flows.cancel(id));
@@ -424,6 +429,28 @@ async function jsonAction(
     return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
       headers: { "Content-Type": "application/json" },
     });
+  }
+}
+
+function jsonError(status: number, message: string): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/**
+ * A GET's data as JSON; a throw (the runner stopped, the store went away) is a 500 with
+ * the message rather than a rejection the server never answers. `nullIsMissing` makes
+ * a null result a 404.
+ */
+async function guardedJson(read: () => Promise<unknown>, nullIsMissing = false): Promise<Response> {
+  try {
+    const data = await read();
+    if (nullIsMissing && data === null) return notFound();
+    return await jsonResponse(data);
+  } catch (failure) {
+    return jsonError(500, failure instanceof Error ? failure.message : String(failure));
   }
 }
 

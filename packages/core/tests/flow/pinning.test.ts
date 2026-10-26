@@ -266,6 +266,21 @@ describe("pinned runs: events, effects and timers run the version the run starte
     expect(store.getRun(old.id)?.data).toEqual({ id: "old", by: "v2" });
   });
 
+  it("a stored version that is not a bundle hash: never a path, never imported", async () => {
+    const v1 = await deploy({ tag: "v1" });
+    const old = await runner.engine.start(v1.flow, { id: "old" });
+    const evil = "../../x";
+    store.database
+      .query("INSERT INTO fast_flow_versions (flow, version, code, created_at) VALUES (?, ?, ?, ?)")
+      .run("greet", evil, "globalThis.__pinLog.calls.push('evil');", clock);
+    store.database.query("UPDATE fast_flow_runs SET version = ? WHERE id = ?").run(evil, old.id);
+    const v2 = await deploy({ tag: "v2" });
+    await send(v2.flow, old.id, "go");
+    expect(existsSync(join(root, "x.js"))).toBe(false);
+    expect(log()).not.toContain("evil");
+    expect(store.getRun(old.id)?.data).toEqual({ id: "old", by: "v2" });
+  });
+
   it("pin: false on the flow: every run uses the latest code", async () => {
     const v1 = await deploy({ tag: "v1", extra: "pin: false," });
     const old = await runner.engine.start(v1.flow, { id: "old" });

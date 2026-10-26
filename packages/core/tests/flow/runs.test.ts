@@ -339,6 +339,30 @@ describe("idle: the built-in expired state", () => {
     });
   });
 
+  it("expireIdle(): idle runs of a flow this process lacks do not starve a defined flow's", async () => {
+    const login = loginFlow();
+    for (let index = 0; index < 150; index++) {
+      store.insertRun({
+        id: `run_ghost${String(index).padStart(17, "0")}`,
+        flow: "ghost",
+        version: "v1",
+        key: `ghost-${index}`,
+        state: "waiting",
+        data: {},
+        rev: 1,
+        idleAt: clock - 1,
+        createdAt: clock - 10,
+        updatedAt: clock - 10,
+        endedAt: null,
+        erasedAt: null,
+      });
+    }
+    const run = await login.start({}, { key: { visitor: "v1" } });
+    clock += 30 * MINUTE;
+    expect(await engine.expireIdle()).toBe(1);
+    expect(store.getRun(run.id)).toMatchObject({ state: "expired" });
+  });
+
   it("a flow without idle never expires", async () => {
     const plain = flow("plain", { initial: "a", states: { a: {} } });
     const run = await plain.start({}, { key: { visitor: "v1" } });

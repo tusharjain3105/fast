@@ -98,7 +98,7 @@ describe("createSqliteFlowStore(): runs", () => {
     store.insertRun(
       sampleRun({ id: "run_cccccccccccccccccccccc", key: "k3", idleAt: 1000, endedAt: 1 }),
     );
-    expect(store.listIdleRuns(6000, 10).map((run) => run.id)).toEqual([
+    expect(store.listIdleRuns(6000, 10, ["login"]).map((run) => run.id)).toEqual([
       "run_aaaaaaaaaaaaaaaaaaaaaa",
     ]);
   });

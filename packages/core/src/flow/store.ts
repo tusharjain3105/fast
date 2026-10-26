@@ -181,7 +181,8 @@ export interface FlowStore {
   insertRun(run: RunRecord): boolean;
   /** Writes `run` only while the stored rev is `expectedRev`; false on a conflict. */
   updateRun(run: RunRecord, expectedRev: number): boolean;
-  listIdleRuns(now: number, limit: number): RunRecord[];
+  /** Live runs of these flows whose idle time has passed, oldest first. */
+  listIdleRuns(now: number, limit: number, flows: readonly string[]): RunRecord[];
   /** Runs of a flow by the query's filters; erased runs are left out. */
   listRuns(flow: string, query: ListQuery): RunRecord[];
   /** Runs matching a search, latest change first; erased runs are left out. */

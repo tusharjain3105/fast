@@ -477,14 +477,16 @@ export function createSqliteFlowStore(
     return result.changes === 1;
   }
 
-  function listIdleRuns(now: number, limit: number): RunRecord[] {
+  function listIdleRuns(now: number, limit: number, flows: readonly string[]): RunRecord[] {
+    if (flows.length === 0) return [];
     const rows = db
       .query(
         `SELECT * FROM fast_flow_runs
           WHERE idle_at IS NOT NULL AND ended_at IS NULL AND idle_at <= ?
+            AND flow IN (SELECT value FROM json_each(?))
           ORDER BY idle_at LIMIT ?`,
       )
-      .all(now, limit) as RunRow[];
+      .all(now, flowList(flows), limit) as RunRow[];
     return rows.map(toRun);
   }
 

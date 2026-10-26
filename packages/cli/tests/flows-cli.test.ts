@@ -421,3 +421,60 @@ describe("fast flows advance: the development store only", () => {
     expect((await run(["advance", codeRun, "1m"])).err).toContain("development only");
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR review: a bad --db file or a failing store is a clean error
+// ---------------------------------------------------------------------------
+
+describe("fast flows --db: a file that is not a flow database", () => {
+  function corruptSqlite(path: string): void {
+    const header = Buffer.from("SQLite format 3\0", "binary");
+    writeFileSync(path, Buffer.concat([header, Buffer.alloc(4080, 0x5a)]));
+  }
+
+  for (const kind of ["text", "corrupt"] as const) {
+    it(`a ${kind} file: list and cancel print one line naming the command, exit 1`, async () => {
+      writeApp();
+      const path = join(dir, `${kind}.db`);
+      if (Object.is(kind, "text")) writeFileSync(path, "not a database\n".repeat(200));
+      else corruptSqlite(path);
+      for (const [args, name] of [
+        [["--db", path], "fast flows: "],
+        [["cancel", "run_x", "--db", path], "fast flows cancel: "],
+      ] as const) {
+        const result = await run([...args]);
+        expect(result.code).toBe(1);
+        expect(result.err.startsWith(name)).toBe(true);
+        expect(result.err.trim().split("\n")).toHaveLength(1);
+      }
+    });
+  }
+
+  it("a db/index.ts that throws on import: one line naming the command, exit 1", async () => {
+    writeApp();
+    write("db/index.ts", 'throw new Error("db config broken");\n');
+    const result = await run([]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("fast flows: ");
+    expect(result.err).toContain("db config broken");
+  });
+});
+
+describe("fast flows send --db: the target's stored versions are not written", () => {
+  it("send with --db leaves fast_flow_versions unchanged", async () => {
+    writeApp();
+    const { codeRun } = await seed();
+    const prod = join(dir, "prod.db");
+    copyFileSync(join(dir, ".fast", "flows.db"), prod);
+    const versionsOf = (): unknown[] => {
+      const db = new Database(prod, { readonly: true });
+      const rows = db.query("SELECT * FROM fast_flow_versions ORDER BY flow, version").all();
+      db.close();
+      return rows;
+    };
+    const before = versionsOf();
+    const result = await run(["send", codeRun, "verify", '{"code":"1"}', "--db", prod]);
+    expect(result.code).toBe(0);
+    expect(versionsOf()).toEqual(before);
+  });
+});
