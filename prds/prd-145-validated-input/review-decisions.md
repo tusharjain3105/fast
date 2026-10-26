@@ -13,3 +13,17 @@ Choices the PRD did not cover, taken by the PM on the implementer's recommendati
 | T1 | `rpc()` tells `rpc(schema, fn)` from `rpc(fn)` by argument count | ArkType schemas are functions, so a type check cannot |
 | T1 review | Server functions wait for the app's `.server` modules to finish registering before answering, and "Server active" is logged only then, in `fast dev` and `fast start` | Calls made right at startup got 400 because the server listened before registration finished; a real race, not only a test flake |
 | T1 review | Query objects are built with no prototype, so `?__proto__=` arrives as an ordinary key | A repeated `__proto__` key swapped the object's prototype |
+| T2 | Every passing response is also cut to the fields its JSON Schema declares, for every library that exposes one | ArkType keeps undeclared keys on a pass; without this, `passwordHash` would leave |
+| T2 | Valibot 1.5 exposes no JSON Schema: its passing output is trusted, and a failing Valibot response in `fast start` fails closed (generic 500); `@valibot/to-json-schema` restores stripping | No field list to strip to |
+| T2 | Zod schemas are read with `unrepresentable: "any"` | One transform or Date field would otherwise make the whole schema undescribable |
+| T2 | Fields a schema cannot describe (transform, Date, `z.unknown()`) keep the validator's value on a pass; on a failing response in `fast start` they fail closed only when the data holds them | Fail closed where the PRD requires it, without breaking passing responses |
+| T2 | "Production" for a failing response means `fast start` with hidden errors; with `security.hideErrors: false` it is a 500 naming the field | Follows PRD-78's switch |
+| T2 | A union keeps the fields any branch declares (same for `allOf`) | Matches the docs rule "never name a secret field in any branch" |
+| T2 | Picker: a container where a primitive is declared is dropped (array slot becomes `null`); tuple items past the declared length are dropped; object keys kept only if declared, even without `additionalProperties` | Nothing undeclared, shapes stay valid JSON |
+| T2 | A stripped failing response is sent as 200; issue paths are relative to the response (`user.name`) | The PRD sends the reduced data, not an error |
+| T2 | The dev overlay does not show a route's response failure; the 500 body and the terminal name the field. `rpc()` failures will reach the overlay once its response API is chosen | The overlay catches only client errors |
+| T2 review | An author regex invalid under the `u` flag is retried without it; a pattern that never compiles allows the key on a pass and fails closed on a failure; patterns are compiled once | A valid response became a 500 |
+| T2 review | A `$ref` Fast cannot follow fails closed in both modes when data reaches it (dev: 500 naming field and ref) | Dropping data silently would surprise; passing it raw could leak |
+| T2 review | Cyclic response data gives the generic 500 | Fails closed instead of a stack overflow |
+| T2 pending | Open-ended schemas (`looseObject`, `.passthrough()`, `z.any()`, `z.record`) pass their extras; a returned `Response` skips the response schema. Pinned by tests, awaiting the user's call | User decisions 3 and 4 |
+| T2 pending | `rpc()` return-value schema not built; API awaiting the user's call | User decision 1 |
