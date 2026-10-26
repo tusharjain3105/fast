@@ -21,12 +21,16 @@ Choices the PRD did not cover, taken by the PM on the implementer's recommendati
 | T2 | A union keeps the fields any branch declares (same for `allOf`) | Matches the docs rule "never name a secret field in any branch" |
 | T2 | Picker: a container where a primitive is declared is dropped (array slot becomes `null`); tuple items past the declared length are dropped; object keys kept only if declared, even without `additionalProperties` | Nothing undeclared, shapes stay valid JSON |
 | T2 | A stripped failing response is sent as 200; issue paths are relative to the response (`user.name`) | The PRD sends the reduced data, not an error |
-| T2 | The dev overlay does not show a route's response failure; the 500 body and the terminal name the field. `rpc()` failures will reach the overlay once its response API is chosen | The overlay catches only client errors |
+| T2 | The dev overlay does not show a route's response failure; the 500 body and the terminal name the field. An `rpc()` response failure does reach the overlay as an unhandled rejection (checked in a browser) | The overlay catches only client errors |
 | T2 review | An author regex invalid under the `u` flag is retried without it; a pattern that never compiles allows the key on a pass and fails closed on a failure; patterns are compiled once | A valid response became a 500 |
 | T2 review | A `$ref` Fast cannot follow fails closed in both modes when data reaches it (dev: 500 naming field and ref) | Dropping data silently would surprise; passing it raw could leak |
 | T2 review | Cyclic response data gives the generic 500 | Fails closed instead of a stack overflow |
-| T2 pending | Open-ended schemas (`looseObject`, `.passthrough()`, `z.any()`, `z.record`) pass their extras; a returned `Response` skips the response schema. Pinned by tests, awaiting the user's call | User decisions 3 and 4 |
-| T2 pending | `rpc()` return-value schema not built; API awaiting the user's call | User decision 1 |
+| T2 | Open-ended schemas (`looseObject`, `.passthrough()`, `z.any()`, `z.record`) pass their extras; a returned `Response` skips the response schema; both documented in task 5 | User: 3a, 4a (tracker) |
+| T2 | `rpc(argsSchema, fn, { response })`; `rpc(fn, { response })` also allowed for argument-free functions | User: 1a (tracker); getters such as `getMe()` are where a password hash leaks most |
+| T2 | A server-side call of an rpc runs its response schema too and throws `ResponseValidationError` on failure | Same as task 1's argument check |
+| T2 | rpc with hidden errors: a stripped failing value goes out as `200 { ok: true, value }`, fail-closed as `500 { ok: false, error, requestId }`; with errors shown the client rejects with a plain `Error` naming the field | FR5's `ValidationError` is for arguments |
+| T2 review | The build check flags `rpc(a, b)` when it cannot tell `rpc(schema, fn)` from `rpc(fn, options)` (both imported, or property reads) | An imported pair passed `"required"` unchecked |
+| T2 review | A response failure is sent as declared fields only by the handler or rpc invocation whose own check failed; a failure from a nested `route()` or rpc call is a generic 500 | A nested call's fields were sent as the outer response |
 | T3 | Guard refusals on `rpc()` keep the uniform `{ ok: false, error: "Bad request" }` 400; routes and plain `ctx.body` get 400 problem+json "Unreadable input" with a path from `body` | Task 1's no-oracle rule for rpc |
 | T3 | Depth: `{"a":[1]}` is 2, a primitive 0. `maxKeys` counts object keys only (array length is left to `bodyLimit`); `maxStringLength` counts UTF-16 units and covers keys | One rule per limit, simple to document |
 | T3 | No `security.json: false` shortcut: the prototype-key check (`__proto__`, `constructor`, `prototype`) has no off switch, so a real `constructor` field must be renamed (documented) | The PRD says the guard is always on; only the limits switch off |

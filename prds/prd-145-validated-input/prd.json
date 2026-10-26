@@ -17,7 +17,7 @@
       "Step 2: Implement",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
