@@ -178,8 +178,8 @@ SSR render gets, so cookies and headers are where you expect them.
 | What decides reachability | An explicit allowlist | The directive, per file or per function | The wrapper |
 | Colocation with the page | Not allowed, must sit outside `routes/` | Allowed | Allowed |
 | Typed arguments and return | Yes, through the import | Yes | Yes, with validators |
-| Arguments checked at runtime | Yes, a schema is required where there are arguments | No, parse inside the action | Yes, with a validator |
-| Return value cut to declared fields | Yes, `{ response }` | No | No |
+| Arguments checked at runtime | Yes, a schema is required where there are arguments | Not built in: the docs call `safeParse` inside the action | With `.validator()` (a function or a Zod schema) |
+| Return value cut to declared fields | Yes, `{ response }` | Not described | Not described; return types are checked by TypeScript only |
 | Progressive enhancement | No. A form needs JavaScript | Yes, Server Actions submit without it | No |
 | Transport | One POST endpoint | Framework-managed action ids | One endpoint per function |
 | Values beyond JSON | `undefined`, `Date`, `Map`, `Set`, `BigInt` | A similar set, via the RSC serialiser | A similar set, via its own serialiser |

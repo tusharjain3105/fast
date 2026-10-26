@@ -58,6 +58,7 @@ export {
 export { publish } from "./socket/publish";
 export type { StandardSchemaV1 } from "./socket/standard-schema";
 export { isValidationError, type ValidationError, type ValidationIssue } from "./validation/error";
+export { isResponseValidationError, type ResponseValidationError } from "./validation/response";
 export {
   route,
   type RouteInput,

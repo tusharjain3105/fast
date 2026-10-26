@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import { type } from "arktype";
 import * as v from "valibot";
 import { z } from "zod";
@@ -159,6 +160,18 @@ describe("route(): response schema, failing with errors hidden", () => {
     expect(body.error).toBe(GENERIC_ERROR_MESSAGE);
     expect(body.requestId).toMatch(UUID);
     expect(answer.logged[0]?.requestId).toBe(body.requestId);
+    expect(answer.text).not.toContain("argon2");
+  });
+
+  it("Valibot wrapped in toStandardJsonSchema: sent reduced to the declared fields", async () => {
+    const schema: StandardSchemaV1 = toStandardJsonSchema(
+      v.object({ id: v.string(), name: v.string() }),
+    );
+    const GET = route({ response: schema }, () => BAD_ROW);
+    const answer = await invoke(GET, true);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ id: "u1", name: 42 });
+    expect(answer.logged[0]?.requestId).toMatch(UUID);
     expect(answer.text).not.toContain("argon2");
   });
 

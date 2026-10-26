@@ -159,23 +159,29 @@ export async function requireUser(request: Request): Promise<User> {
 Signing in and setting the cookie in one response:
 
 ```ts
-export async function POST({ body }: RouteHandlerContext) {
+const SignIn = z.object({ email: z.string().trim().toLowerCase(), password: z.string().min(1) });
+
+export const POST = route({ body: SignIn }, async ({ body }) => {
   const user = await signIn(db, body);
-  const response = json({ user });
+  // A Response skips any response schema, so name the user fields sent by hand.
+  const response = json({ user: { id: user.id, name: user.name } });
   await session.set(response, { userId: user.id });
   return response;
-}
+});
 ```
 
 Role-gated handler:
 
 ```ts
-export async function DELETE({ params, request }: RouteHandlerContext) {
-  const user = await requireUser(request);
-  if (user.role !== "admin") throw new RiffError("forbidden", "Admins only.");
-  await removeRiff(db, Number(params.id));
-  return new Response(null, { status: 204 });
-}
+export const DELETE = route(
+  { params: z.object({ id: z.coerce.number().int() }) },
+  async ({ params, request }) => {
+    const user = await requireUser(request);
+    if (user.role !== "admin") throw new RiffError("forbidden", "Admins only.");
+    await removeRiff(db, params.id);
+    return new Response(null, { status: 204 });
+  },
+);
 ```
 
 Prebuilt UI with a custom shell around it:
