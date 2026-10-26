@@ -87,7 +87,11 @@ export function checkJson(
   if (exceeds(1, maxDepth)) return { path: [], message: `Nested deeper than ${maxDepth} levels` };
 
   const stack: Frame[] = [{ value: root, depth: 1, parent: undefined, key: undefined }];
-  const visit = (frame: Frame, key: string | number, child: unknown): ValidationIssue | undefined => {
+  const visit = (
+    frame: Frame,
+    key: string | number,
+    child: unknown,
+  ): ValidationIssue | undefined => {
     if (typeof child === "string") {
       return exceeds(child.length, maxStringLength)
         ? { path: pathOf(frame, key), message: tooLong }
@@ -124,7 +128,10 @@ export function checkJson(
         return { path: pathOf(frame, key), message: `Key "${key}" is not allowed` };
       }
       if (exceeds(key.length, maxStringLength)) {
-        return { path: pathOf(frame, key), message: `Key longer than ${maxStringLength} characters` };
+        return {
+          path: pathOf(frame, key),
+          message: `Key longer than ${maxStringLength} characters`,
+        };
       }
       const issue = visit(frame, key, object[key]);
       if (issue !== undefined) return issue;
@@ -142,23 +149,70 @@ export type JsonRead =
  * body. A value that passes is remembered, so `route()` does not walk it again.
  */
 export function parseJsonBody(text: string, limits: JsonLimits = jsonLimits()): JsonRead {
+  const read = parseAndCheck(text, (value) => checkJson(value, limits));
+  if (read.ok && read.value !== null && typeof read.value === "object") {
+    guardedBodies().add(read.value);
+  }
+  return read;
+}
+
+function parseAndCheck(
+  text: string,
+  check: (value: unknown) => ValidationIssue | undefined,
+): JsonRead {
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
     return { ok: false, malformed: true, issue: { path: [], message: "Malformed JSON" } };
   }
-  const issue = checkJson(value, limits);
-  if (issue !== undefined) return { ok: false, malformed: false, issue };
-  if (value !== null && typeof value === "object") guardedBodies().add(value);
-  return { ok: true, value };
+  const issue = check(value);
+  return issue === undefined ? { ok: true, value } : { ok: false, malformed: false, issue };
 }
 
 /**
  * The guard for a body parsed elsewhere (another host's parser, a test): undefined when
- * it passes or was already checked by `parseJsonBody`.
+ * it passes or was already checked. A body that passes is remembered too.
  */
 export function checkParsedBody(value: unknown): ValidationIssue | undefined {
-  if (value !== null && typeof value === "object" && guardedBodies().has(value)) return undefined;
-  return checkJson(value);
+  if (value === null || typeof value !== "object") return checkJson(value);
+  const guarded = guardedBodies();
+  if (guarded.has(value)) return undefined;
+  const issue = checkJson(value);
+  if (issue === undefined) guarded.add(value);
+  return issue;
+}
+
+function prefixed(issue: ValidationIssue, ...head: Array<string | number>): ValidationIssue {
+  return { path: [...head, ...issue.path], message: issue.message };
+}
+
+// The `{ id, args }` envelope is Fast's, not the app's: the limits apply to each argument
+// on its own, so the function id never meets maxStringLength and an argument gets the
+// full depth. Prototype keys are refused anywhere, the envelope included.
+function checkRpcEnvelope(payload: unknown, limits: JsonLimits): ValidationIssue | undefined {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    return checkJson(payload, limits);
+  }
+  const envelope = payload as Record<string, unknown>;
+  for (const key of Object.keys(envelope)) {
+    if (PROTOTYPE_KEYS.has(key)) return { path: [key], message: `Key "${key}" is not allowed` };
+    const value = envelope[key];
+    if (key === "id" && typeof value === "string") continue;
+    if (key === "args" && Array.isArray(value)) {
+      for (let index = 0; index < value.length; index++) {
+        const issue = checkJson(value[index], limits);
+        if (issue !== undefined) return prefixed(issue, "args", index);
+      }
+      continue;
+    }
+    const issue = checkJson(value, limits);
+    if (issue !== undefined) return prefixed(issue, key);
+  }
+  return undefined;
+}
+
+/** `parseJsonBody` for an `rpc()` call: the limits apply to the arguments, not the envelope. */
+export function parseRpcPayload(text: string, limits: JsonLimits = jsonLimits()): JsonRead {
+  return parseAndCheck(text, (value) => checkRpcEnvelope(value, limits));
 }

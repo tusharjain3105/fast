@@ -137,6 +137,8 @@ Caveats:
 - `lang: false` and `viewport: false` drop the attribute and the tag entirely, for an app that writes its own. There is no per-page `lang`.
 - The config is read when a command starts. Editing it under a running `fast dev` takes a restart.
 - A layout `titleTemplate` and the config's both apply, inner to outer. Set one or the other unless you want titles wrapped twice.
+- The `security.json` limits only loosen or tighten the body guard. Its prototype-key check cannot be turned off: a JSON body, `rpc()` argument or socket message with a `__proto__`, `constructor` or `prototype` key at any depth is refused, so a payload with a real `constructor` field needs the field renamed.
+- The `security.json` limits are process-wide: one setting for every route, `rpc()` and socket in the app, not per endpoint. For `rpc()` they apply to each argument, not the call's envelope.
 
 ## Compared with
 

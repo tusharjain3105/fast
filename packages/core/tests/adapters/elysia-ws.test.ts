@@ -23,6 +23,8 @@ describe("fastElysiaPlugin: WebSocket registration", () => {
           ws.send('pong');
         } else if (data === 'broadcast') {
           ws.broadcast('room1', 'hello');
+        } else {
+          ws.send(JSON.stringify({ echo: data }));
         }
       };
     `,
@@ -93,6 +95,37 @@ describe("fastElysiaPlugin: WebSocket registration", () => {
 
     client1.close();
     client2.close();
+    app.stop();
+  });
+
+  // PRD-145 task 3 review: Elysia parses a JSON frame; the body guard refuses it first.
+  it("a JSON frame with a prototype key or past a limit is refused, the handler not run", async () => {
+    const wsRoutes = [{ path: "/ws/chat", filePath: join(TEST_PAGES_DIR, "chat-ws.ts") }];
+    const app = new Elysia().use(fastElysiaPlugin([], wsRoutes)).listen(0);
+    const client = new WebSocket(`ws://localhost:${app.server?.port}/ws/chat`);
+    await new Promise((r) => (client.onopen = r));
+    const replies: unknown[] = [];
+    client.onmessage = (event) => replies.push(JSON.parse(String(event.data)));
+    const nextReply = async (): Promise<unknown> => {
+      const count = replies.length;
+      while (replies.length === count) await Bun.sleep(5);
+      return replies.at(-1);
+    };
+
+    client.send('{"a":{"__proto__":{"admin":true}}}');
+    expect(await nextReply()).toEqual({
+      error: "invalid message",
+      issues: ['Key "__proto__" is not allowed'],
+    });
+    client.send("[".repeat(100_000) + "]".repeat(100_000));
+    expect(await nextReply()).toEqual({
+      error: "invalid message",
+      issues: ["Nested deeper than 64 levels"],
+    });
+    client.send('{"title":"ok"}');
+    expect(await nextReply()).toEqual({ echo: { title: "ok" } });
+
+    client.close();
     app.stop();
   });
 });

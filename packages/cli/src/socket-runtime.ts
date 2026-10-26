@@ -3,6 +3,7 @@ import type { ServerWebSocket } from "bun";
 import { isHttpError } from "../../core/src/server/http-error";
 import type { ServerSocket, SocketDefinition, UpgradeContext } from "../../core/src/socket/define";
 import { validateStandard } from "../../core/src/socket/standard-schema";
+import { parseJsonBody } from "../../core/src/validation/body-guard";
 import { safeInvoke, type WsPhase } from "./ws-augment";
 
 /** `ws.data` for a connection to a route's socket export. */
@@ -64,16 +65,17 @@ export async function decodeIncoming(
   raw: string | Buffer,
 ): Promise<IncomingOutcome> {
   const text = typeof raw === "string" ? raw : raw.toString("utf8");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
+  const read = parseJsonBody(text);
+  if (!read.ok && read.malformed) {
     // Without a schema a text frame that is not JSON is still a message.
     if (definition.receive === undefined) return { ok: true, value: text };
     return { ok: false, issues: ["message is not JSON"] };
   }
-  if (definition.receive === undefined) return { ok: true, value: parsed };
-  const result = await validateStandard(definition.receive, parsed);
+  // The body guard (PRD-145 FR4) refuses a message as a failed schema would, with or
+  // without one.
+  if (!read.ok) return { ok: false, issues: [read.issue.message] };
+  if (definition.receive === undefined) return { ok: true, value: read.value };
+  const result = await validateStandard(definition.receive, read.value);
   return result.ok ? { ok: true, value: result.value } : { ok: false, issues: result.issues };
 }
 

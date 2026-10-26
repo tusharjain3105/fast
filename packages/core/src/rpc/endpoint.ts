@@ -19,7 +19,7 @@ import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../ser
 import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
 import { checkStandard } from "../socket/standard-schema";
-import { parseJsonBody } from "../validation/body-guard";
+import { parseRpcPayload } from "../validation/body-guard";
 import { validationProblem } from "../validation/error";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
@@ -97,7 +97,7 @@ export async function handleRpcRequest(
     return badRequest();
   }
   // The body guard (PRD-145 FR4) answers like any other unreadable payload: uniform.
-  const read = parseJsonBody(text);
+  const read = parseRpcPayload(text);
   if (!read.ok) return badRequest();
   const payload = read.value;
 

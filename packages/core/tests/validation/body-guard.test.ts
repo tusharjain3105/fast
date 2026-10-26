@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { Elysia } from "elysia";
 import { z } from "zod";
 
-import type { RouteHandlerContext } from "../../src/router/routes";
+import { fastElysiaPlugin } from "../../src/adapters/elysia";
+import type { RouteHandler, RouteHandlerContext } from "../../src/router/routes";
 import { encode } from "../../src/rpc/codec";
 import { handleRpcRequest, RPC_PATH } from "../../src/rpc/endpoint";
 import { rpc, rpcId } from "../../src/rpc/marker";
@@ -123,7 +125,9 @@ describe("parseJsonBody(): nesting depth", () => {
 
   it("100,000 levels with the depth limit off still walk without a stack overflow", () => {
     const deepKey = '{"a":'.repeat(100_000) + '{"__proto__":1}' + "}".repeat(100_000);
-    expect(refusal(deepKey, NO_LIMITS)).toMatchObject({ message: 'Key "__proto__" is not allowed' });
+    expect(refusal(deepKey, NO_LIMITS)).toMatchObject({
+      message: 'Key "__proto__" is not allowed',
+    });
     expect(parseJsonBody(nested(100_000), NO_LIMITS).ok).toBe(true);
   });
 
@@ -243,7 +247,9 @@ describe("route(): the body guard", () => {
   });
 
   it("a body it parses itself: refused 400 with the issue under body, schema and handler not run", async () => {
-    const response = (await handler(routeContext(`{"a":{"__proto__":{"admin":true}}}`))) as Response;
+    const response = (await handler(
+      routeContext(`{"a":{"__proto__":{"admin":true}}}`),
+    )) as Response;
     expect(response.status).toBe(400);
     expect(response.headers.get("content-type")).toBe("application/problem+json");
     expect(await response.json()).toEqual({
@@ -297,6 +303,11 @@ describe("rpc(): the body guard", () => {
     });
   });
 
+  async function expectUniform(response: Response): Promise<void> {
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ ok: false, error: "Bad request" });
+  }
+
   function callRaw(name: string, argsJson: string): Promise<Response> {
     return handleRpcRequest(
       new Request(`http://localhost${RPC_PATH}`, {
@@ -330,15 +341,102 @@ describe("rpc(): the body guard", () => {
     });
   }
 
-  it("the limits count the payload as sent, its envelope included", async () => {
-    // {"id", "args": [ ... ]}: an argument nested 62 deep sits at 64.
-    expect((await callRaw("plain", nested(62))).status).toBe(200);
-    expect((await callRaw("plain", nested(63))).status).toBe(400);
+  it("the limits apply to each argument, not the envelope: an argument gets the full depth", async () => {
+    expect((await callRaw("plain", nested(64))).status).toBe(200);
+    expect((await callRaw("plain", nested(65))).status).toBe(400);
+  });
+
+  it("maxStringLength under the function id's length: a short argument is called, a long one refused", async () => {
+    configureJsonGuard({ maxStringLength: 8 });
+    const short = await callRaw("plain", `"12345678"`);
+    expect(await short.json()).toEqual({ ok: true, value: "saved" });
+    await expectUniform(await callRaw("plain", `"123456789"`));
+    expect(calls).toEqual(["12345678"]);
+  });
+
+  it("maxKeys does not count the envelope's own keys", async () => {
+    configureJsonGuard({ maxKeys: 1 });
+    expect((await callRaw("plain", `{"a":1}`)).status).toBe(200);
+    expect((await callRaw("plain", `{"a":1,"b":2}`)).status).toBe(400);
+  });
+
+  it("a prototype key in the envelope itself is refused", async () => {
+    const id = JSON.stringify(rpcId(MODULE, "plain"));
+    for (const key of PROTOTYPE_KEYS) {
+      const response = await handleRpcRequest(
+        new Request(`http://localhost${RPC_PATH}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: `{"id":${id},"args":[1],"${key}":{}}`,
+        }),
+      );
+      await expectUniform(response);
+    }
+    expect(calls).toEqual([]);
   });
 
   it("an off switch lets the limit through, never a prototype key", async () => {
     configureJsonGuard({ maxDepth: false });
     expect((await callRaw("plain", nested(100))).status).toBe(200);
     expect((await callRaw("plain", `{"constructor":1}`)).status).toBe(400);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3 review: the Elysia adapter guards the body Elysia parsed
+// ---------------------------------------------------------------------------
+
+describe("fastElysiaPlugin(): the body guard", () => {
+  const ran: unknown[] = [];
+  const handlers: RouteHandler[] = [
+    {
+      path: "/items",
+      method: "POST",
+      handler: ({ body }) => {
+        ran.push(body);
+        return { got: body };
+      },
+      filePath: "",
+    },
+  ];
+
+  function send(body: string, type = "application/json"): Promise<Response> {
+    const app = new Elysia().use(fastElysiaPlugin([], [], handlers));
+    return app.handle(
+      new Request("http://localhost/items", {
+        method: "POST",
+        headers: { "content-type": type },
+        body,
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    ran.length = 0;
+  });
+
+  for (const key of PROTOTYPE_KEYS) {
+    it(`a plain handler: ${key} at any depth is a 400 problem+json, the handler not run`, async () => {
+      const response = await send(`{"list":[{"${key}":1}]}`);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).toBe("application/problem+json");
+      expect(await response.json()).toMatchObject({
+        title: "Unreadable input",
+        issues: [{ path: ["body", "list", 0, key], message: `Key "${key}" is not allowed` }],
+      });
+      expect(ran).toEqual([]);
+    });
+  }
+
+  it("a plain handler: over a limit is a 400, 100,000 levels without a crash", async () => {
+    expect((await send(nested(65))).status).toBe(400);
+    expect((await send(nested(100_000))).status).toBe(400);
+    expect((await send(objectWithKeys(1001))).status).toBe(400);
+    expect(ran).toEqual([]);
+  });
+
+  it("a plain handler: a body inside the limits reaches the handler", async () => {
+    const response = await send(`{"title":"constructor"}`);
+    expect(await response.json()).toEqual({ got: { title: "constructor" } });
   });
 });

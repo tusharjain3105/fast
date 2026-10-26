@@ -28,6 +28,9 @@ const APP: Record<string, string> = {
   "routes/api/checked.ts":
     `import { route } from "@fast/core/server";\n${SPY_SCHEMA}` +
     `export const POST = route({ body: spy }, ({ body }) => { console.log("HANDLER RAN"); return { got: body }; });\n`,
+  "routes/echo-ws.ts":
+    `import { defineSocket } from "@fast/core";\n` +
+    `export const socket = defineSocket({ message(ws, message) { console.log("SOCKET RAN"); ws.send({ echo: message }); } });\n`,
   "server/save.server.ts":
     `import { rpc } from "@fast/core/server";\nimport { z } from "zod";\n` +
     `export const save = rpc(async (value: unknown) => { console.log("HANDLER RAN"); return "saved"; });\n` +
@@ -44,7 +47,7 @@ beforeAll(() => {
   apps.defaults = writeApp("defaults", APP);
   apps.configured = writeApp("configured", {
     ...APP,
-    "fast.config.ts": `export default { security: { json: { maxDepth: 3, maxKeys: 2, maxStringLength: 40 } } };\n`,
+    "fast.config.ts": `export default { security: { json: { maxDepth: 3, maxKeys: 2, maxStringLength: 8 } } };\n`,
   });
   apps.off = writeApp("off", {
     ...APP,
@@ -266,6 +269,71 @@ describe("body guard: the defaults on the request path", () => {
   }
 });
 
+describe("body guard: JSON content types and socket messages", () => {
+  for (const command of ["dev", "start"] as const) {
+    it(`fast ${command}: every JSON content type is guarded on the route paths`, async () => {
+      const server = await serve(apps.defaults as string, command);
+      try {
+        for (const type of [
+          "application/vnd.x+json",
+          "application/json; charset=utf-8",
+          "APPLICATION/JSON",
+        ]) {
+          for (const path of PATHS) {
+            const response = await fetch(server.origin + path, {
+              method: "POST",
+              headers: { "content-type": type },
+              body: `{"__proto__":1}`,
+            });
+            await expectRefused(response);
+          }
+        }
+        expect(runs(server, "SCHEMA RAN")).toBe(0);
+        expect(runs(server, "HANDLER RAN")).toBe(0);
+      } finally {
+        await server.stop();
+      }
+    }, 60_000);
+
+    it(`fast ${command}: a socket message with a prototype key or past a limit is refused`, async () => {
+      const server = await serve(apps.defaults as string, command);
+      const client = new WebSocket(server.origin.replace("http", "ws") + "/echo-ws");
+      try {
+        await new Promise((resolveOpen, reject) => {
+          client.onopen = resolveOpen;
+          client.onerror = reject;
+        });
+        const replies: unknown[] = [];
+        client.onmessage = (event) => replies.push(JSON.parse(String(event.data)));
+        const nextReply = async (): Promise<unknown> => {
+          const count = replies.length;
+          const deadline = Date.now() + 5000;
+          while (replies.length === count && Date.now() < deadline) await Bun.sleep(5);
+          return replies.at(-1);
+        };
+        for (const key of ["__proto__", "constructor", "prototype"]) {
+          client.send(`{"a":[{"${key}":1}]}`);
+          expect(await nextReply()).toEqual({
+            error: "invalid message",
+            issues: [`Key "${key}" is not allowed`],
+          });
+        }
+        client.send(nested(100_000));
+        expect(await nextReply()).toEqual({
+          error: "invalid message",
+          issues: ["Nested deeper than 64 levels"],
+        });
+        expect(runs(server, "SOCKET RAN")).toBe(0);
+        client.send(`{"title":"constructor"}`);
+        expect(await nextReply()).toEqual({ echo: { title: "constructor" } });
+      } finally {
+        client.close();
+        await server.stop();
+      }
+    }, 60_000);
+  }
+});
+
 describe("body guard: security.json configured", () => {
   for (const command of ["dev", "start"] as const) {
     it(`fast ${command}: each configured limit, at it and one over`, async () => {
@@ -277,20 +345,20 @@ describe("body guard: security.json configured", () => {
           expect(deep.issues[0]?.message).toBe("Nested deeper than 3 levels");
           expect((await post(server.origin, path, `{"a":1,"b":2}`)).status).toBe(200);
           await expectRefused(await post(server.origin, path, `{"a":1,"b":2,"c":3}`));
-          expect((await post(server.origin, path, `["${"x".repeat(40)}"]`)).status).toBe(200);
-          const long = await expectRefused(
-            await post(server.origin, path, `["${"x".repeat(41)}"]`),
-          );
+          expect((await post(server.origin, path, `["${"x".repeat(8)}"]`)).status).toBe(200);
+          const long = await expectRefused(await post(server.origin, path, `["${"x".repeat(9)}"]`));
           expect(long.issues[0]).toEqual({
             path: ["body", 0],
-            message: "String longer than 40 characters",
+            message: "String longer than 8 characters",
           });
         }
         for (const name of RPCS) {
-          // {"id", "args": [ ... ]} is two levels: an argument one deep sits at 3.
-          expect((await callRpc(server.origin, name, "[]")).status).toBe(200);
-          await expectRpcRefused(await callRpc(server.origin, name, "[[]]"));
-          await expectRpcRefused(await callRpc(server.origin, name, `"${"x".repeat(41)}"`));
+          // The limits apply to each argument: the 32-character function id is not a
+          // string over 8, and the envelope does not use up any depth.
+          expect((await callRpc(server.origin, name, nested(3))).status).toBe(200);
+          await expectRpcRefused(await callRpc(server.origin, name, nested(4)));
+          expect((await callRpc(server.origin, name, `"12345678"`)).status).toBe(200);
+          await expectRpcRefused(await callRpc(server.origin, name, `"123456789"`));
         }
       } finally {
         await server.stop();
