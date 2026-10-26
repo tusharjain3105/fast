@@ -21,6 +21,7 @@ import { annotateTrace, span } from "../server/trace";
 import { checkStandard } from "../socket/standard-schema";
 import { parseRpcPayload } from "../validation/body-guard";
 import { validationProblem } from "../validation/error";
+import { inputSchemasEnabled } from "../validation/mode";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
@@ -125,7 +126,7 @@ export async function handleRpcRequest(
       // Inside invoke, so the check runs after the middleware chain, as a route's does,
       // and inside the try, so a validator that throws is hidden like the function.
       let run = (): Promise<unknown> => entry.fn(...decoded);
-      if (entry.checked !== undefined) {
+      if (entry.checked !== undefined && inputSchemasEnabled()) {
         const { schema, fn } = entry.checked;
         const checked = await checkStandard(schema, decoded);
         if (!checked.ok) return validationProblem(422, checked.issues);

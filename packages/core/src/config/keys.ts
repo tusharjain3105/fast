@@ -532,6 +532,25 @@ export const CONFIG_KEYS = [
     summary:
       "An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403.",
   },
+  {
+    path: "validation",
+    type: "string, false or object",
+    accepts: ["string", "false", "object"],
+    oneOf: ["required", "optional"],
+    defaultValue: "required",
+    defaultText: '"required"',
+    summary:
+      '`"required"`: `fast build` fails for each endpoint that takes input without a schema. ' +
+      '`"optional"` requires none; `false` ignores every schema.',
+  },
+  {
+    path: "validation.responses",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "Run response schemas. `false` sends what a handler returns as it is.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];

@@ -129,6 +129,15 @@ function writeApp(files: Record<string, string>): void {
   );
   write("routes/index.tsx", "export default function Home() { return <p>home</p>; }\n");
   for (const [rel, body] of Object.entries(files)) write(rel, body);
+  // The routes that start and step runs read query through plain handlers; PRD-145's
+  // schema requirement is not what these tests are about.
+  write(
+    "fast.config.ts",
+    (files["fast.config.ts"] ?? "export default {};\n").replace(
+      "export default {",
+      'export default { validation: "optional",',
+    ),
+  );
 }
 
 // An effect-only timer two seconds after start, writing the run's data to fired.txt.

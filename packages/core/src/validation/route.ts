@@ -14,6 +14,7 @@ import {
 } from "../socket/standard-schema";
 import { checkParsedBody, isJsonType, parseJsonBody } from "./body-guard";
 import { type ValidationIssue, validationProblem } from "./error";
+import { inputSchemasEnabled, responseSchemasEnabled } from "./mode";
 import { checkResponse } from "./response";
 
 /** The schemas a route handler's input is checked against. Each part is optional. */
@@ -135,8 +136,10 @@ export function route<const S extends RouteSchemas, R>(
   );
 
   return async (ctx: RouteHandlerContext): Promise<Awaited<RouteResult<S, R>> | Response> => {
+    // validation: false ignores the schemas: the handler gets the context as the server made it.
+    const checkedParts = inputSchemasEnabled() ? parts : [];
     const inputs: Record<string, unknown> = {};
-    for (const part of parts) {
+    for (const part of checkedParts) {
       if (part === "body") {
         const read = await readBody(ctx);
         if (!read.ok) return validationProblem(400, [read.issue]);
@@ -151,18 +154,20 @@ export function route<const S extends RouteSchemas, R>(
     }
 
     const checks = await Promise.all(
-      parts.map((part) => checkStandard(schemas[part] as StandardSchemaV1, inputs[part], [part])),
+      checkedParts.map((part) =>
+        checkStandard(schemas[part] as StandardSchemaV1, inputs[part], [part]),
+      ),
     );
     const issues: ValidationIssue[] = [];
     const outputs: Record<string, unknown> = {};
     checks.forEach((check, index) => {
-      if (check.ok) outputs[parts[index] as string] = check.value;
+      if (check.ok) outputs[checkedParts[index] as string] = check.value;
       else issues.push(...check.issues);
     });
     if (issues.length > 0) return validationProblem(422, issues);
 
     const result = await handler({ ...ctx, ...outputs } as RouteInput<S>);
-    if (responseSchema === undefined || result instanceof Response) {
+    if (responseSchema === undefined || result instanceof Response || !responseSchemasEnabled()) {
       return result as Awaited<RouteResult<S, R>>;
     }
     return (await checkResponse(responseSchema, result)) as Awaited<RouteResult<S, R>>;

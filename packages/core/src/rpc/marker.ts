@@ -18,6 +18,7 @@ import {
   type StandardSchemaV1,
 } from "../socket/standard-schema";
 import { validationError } from "../validation/error";
+import { inputSchemasEnabled } from "../validation/mode";
 
 /** Brands a function as reachable from a client. Checked by the registry. */
 const RPC = Symbol.for("fast.rpc");
@@ -66,6 +67,7 @@ export function rpc(
   const schema = first as StandardSchemaV1;
   const fn = second;
   const callable = async (...args: unknown[]): Promise<unknown> => {
+    if (!inputSchemasEnabled()) return fn(...args);
     const checked = await checkStandard(schema, args);
     if (!checked.ok) throw validationError(checked.issues);
     return fn(...(checked.value as unknown[]));

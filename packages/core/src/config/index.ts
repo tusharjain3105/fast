@@ -466,6 +466,17 @@ export interface FastSecurityConfig {
   csrf?: boolean;
 }
 
+/** `validation` as an object: input stays `"required"`, and these fields are set. */
+export interface FastValidationConfig {
+  /**
+   * Run response schemas: what a handler returns is sent as the schema's output, with
+   * undeclared fields removed. `false` sends what a handler returns as it is.
+   *
+   * Default: true
+   */
+  responses?: boolean;
+}
+
 /**
  * The default export of fast.config.ts. Write it with `defineConfig` for completion and a type
  * check; an unknown key is also refused when Fast loads the file.
@@ -582,6 +593,17 @@ export interface FastConfig {
    * Default: each field's default
    */
   security?: FastSecurityConfig;
+  /**
+   * Schemas on route handlers and server functions. `"required"`: `fast build` fails, and
+   * `fast dev` shows an overlay error, for each route handler that reads `body`, `query`,
+   * `params` or `headers`, and each `rpc()` with parameters, that has no schema.
+   * `"optional"`: schemas run where given, none is required. `false`: every schema is
+   * ignored, input and response; the JSON body guard stays on. An object keeps
+   * `"required"` and sets its fields, as `{ responses: false }`.
+   *
+   * Default: "required"
+   */
+  validation?: "required" | "optional" | false | FastValidationConfig;
 }
 
 /** Returns `config` as it is. It exists for the type: completion and a check of every key. */

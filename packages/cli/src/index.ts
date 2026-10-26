@@ -76,7 +76,7 @@ import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
-import { registerServerModules } from "./rpc-modules";
+import { findServerModules, registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
   admitsUpgrade,
@@ -794,6 +794,10 @@ export default function Page() {
     } = await import("./security-config");
     const { configureJsonGuard, parseJsonBody } =
       await import("../../core/src/validation/body-guard");
+    const { configureValidation } = await import("../../core/src/validation/mode");
+    const { createEndpointCheck, problemSummary, readValidationConfig, validationOverlayScript } =
+      await import("./validation-check");
+    type EndpointProblem = import("./validation-check").EndpointProblem;
     const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
@@ -1665,6 +1669,43 @@ export default function Page() {
     const hideErrors = !isDev && readHideErrors(fastConfig?.security);
     // PRD-145 FR4: the limits every JSON body is checked against, here and in rpc().
     configureJsonGuard(readJsonLimits(fastConfig?.security));
+    // PRD-145 FR3: false ignores every schema, { responses: false } response schemas.
+    const validationConfig = readValidationConfig(fastConfig?.validation);
+    configureValidation(validationConfig);
+    // fast dev names each endpoint that takes input without a schema, in the terminal and
+    // in an overlay on every page, and keeps serving it: only fast build refuses.
+    const devRouteIndex = routeIndex;
+    const endpointCheck =
+      isDev && validationConfig.mode === "required" && devRouteIndex !== null
+        ? createEndpointCheck(projectPath, () => ({
+            routes: devRouteIndex.files().map((file) => file.filePath),
+            server: findServerModules(projectPath),
+          }))
+        : null;
+    let endpointIssues: EndpointProblem[] = [];
+    let endpointCheckedAt = 0;
+    /** Rereads changed endpoint files, at most once a second unless `now`. */
+    function refreshEndpointIssues(now = false): void {
+      if (endpointCheck === null) return;
+      if (!now && Date.now() - endpointCheckedAt < 1000) return;
+      endpointCheckedAt = Date.now();
+      const problems = endpointCheck();
+      const report = problems.map((problem) => problem.text).join("\n");
+      if (report === endpointIssues.map((problem) => problem.text).join("\n")) return;
+      const hadIssues = endpointIssues.length > 0;
+      endpointIssues = problems;
+      // A cached page carries the overlay it was rendered with.
+      pageCaches.pages.clear();
+      pageCaches.shells.clear();
+      if (problems.length === 0) {
+        if (hadIssues)
+          console.log(kleur.green("[validation] every endpoint that takes input has a schema"));
+        return;
+      }
+      for (const problem of problems) console.error(kleur.red(problem.text));
+      console.error(kleur.red(`[validation] ${problemSummary(problems)}`));
+    }
+    refreshEndpointIssues(true);
 
     /** Logs a failure under the request id its hidden answer names, when there is one. */
     function logFailure(label: string, error: unknown, requestId: string | undefined): void {
@@ -2504,6 +2545,13 @@ export default function Page() {
      * `hydrate` marks the root so the built client entry hydrates it instead of mounting.
      * `title` is the page's resolved raw title; undefined is "Fast App".
      */
+    function devValidationScript(): string {
+      if (endpointCheck === null) return "";
+      refreshEndpointIssues();
+      const script = validationOverlayScript(endpointIssues);
+      return script === "" ? "" : `\n    ${script}`;
+    }
+
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
@@ -2516,7 +2564,7 @@ export default function Page() {
 <!DOCTYPE html>
 ${htmlOpen}
 <head>
-    <meta charset="UTF-8">${DEV_HEAD_SCRIPT}
+    <meta charset="UTF-8">${DEV_HEAD_SCRIPT}${devValidationScript()}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -4413,6 +4461,7 @@ export default undefined;
             warnedRequestReads.clear();
             // A middleware may have been added, edited, broken or fixed.
             void reloadMiddleware();
+            refreshEndpointIssues(true);
           }
           scheduleHmr(message);
         }
@@ -4541,6 +4590,28 @@ export default undefined;
     createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
       console.warn(kleur.yellow(line)),
     )(routeIndex);
+    // PRD-145 FR3: under "required", an endpoint that takes input without a schema stops the build.
+    {
+      const { endpointProblems, problemSummary, readValidationConfig } =
+        await import("./validation-check");
+      const { configureValidation } = await import("../../core/src/validation/mode");
+      const validation = readValidationConfig(fastConfig?.validation);
+      // Pre-rendered pages call server functions as fast start would.
+      configureValidation(validation);
+      if (validation.mode === "required") {
+        const problems = endpointProblems(
+          projectPath,
+          routeIndex.files().map((file) => file.filePath),
+          findServerModules(projectPath),
+        );
+        if (problems.length > 0) {
+          console.error("");
+          for (const problem of problems) console.error(kleur.red(problem.text));
+          console.error(kleur.red(`\n✖ ${problemSummary(problems)}\n`));
+          process.exit(1);
+        }
+      }
+    }
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({

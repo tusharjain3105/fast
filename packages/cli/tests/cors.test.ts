@@ -33,6 +33,7 @@ function writeApp(name: string, files: Record<string, string>): string {
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
   );
   for (const [rel, body] of Object.entries(files)) write(rel, body);
+  write("fast.config.ts", withOptionalValidation(files["fast.config.ts"]));
   return dir;
 }
 
@@ -41,6 +42,11 @@ function build(dir: string): void {
   if (built.exitCode !== 0) {
     throw new Error(`fast build failed (${built.exitCode}):\n${built.stderr.toString()}`);
   }
+}
+
+// These fixtures post bodies to plain handlers: PRD-145's schema requirement is not under test, so each runs under validation: "optional".
+function withOptionalValidation(config = "export default {};\n"): string {
+  return config.replace("export default {", 'export default { validation: "optional",');
 }
 
 async function startApp(

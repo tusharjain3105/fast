@@ -82,8 +82,9 @@ const APP: Record<string, string> = {
     `import * as v from "valibot";`,
     `v.object({ id: v.string(), name: v.string() })`,
   ),
-  // A small cap, so a body over it is cheap to send.
-  "fast.config.ts": `export default { security: { bodyLimit: 4096 } };\n`,
+  // A small cap, so a body over it is cheap to send. "optional", so plain.ts shows a
+  // handler without route() is unchanged; "required" has its own tests.
+  "fast.config.ts": `export default { validation: "optional", security: { bodyLimit: 4096 } };\n`,
 };
 
 // Server functions whose module takes a while to import: a call sent the moment the

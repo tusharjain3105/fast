@@ -57,6 +57,11 @@ beforeAll(() => {
   });
   for (const appDir of Object.values(apps)) build(appDir);
 });
+
+// The guard is tested on plain ctx.body and rpc(fn) too, which take input without a schema, so each runs under validation: "optional".
+function withOptionalValidation(config = "export default {};\n"): string {
+  return config.replace("export default {", 'export default { validation: "optional",');
+}
 afterAll(() => {
   if (root !== "") rmSync(root, { recursive: true, force: true });
 });
@@ -79,6 +84,7 @@ function writeApp(name: string, files: Record<string, string>): string {
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
   );
   for (const [rel, body] of Object.entries(files)) write(rel, body);
+  write("fast.config.ts", withOptionalValidation(files["fast.config.ts"]));
   return appDir;
 }
 
