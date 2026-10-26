@@ -26,18 +26,47 @@ export const DEFAULT_JSON_LIMITS: JsonLimits = {
 // On globalThis so the CLI's copy of core and the app's resolve to one setting and one
 // set of guarded bodies, however each was loaded.
 const LIMITS = Symbol.for("fast.json.limits");
-const GUARDED = Symbol.for("fast.json.guarded");
+const CHECKED = Symbol.for("fast.json.checked");
 
-type GuardGlobals = { [LIMITS]?: JsonLimits; [GUARDED]?: WeakSet<object> };
+// Each checked body maps to the limits it passed, so a stricter setting checks it again.
+type GuardGlobals = { [LIMITS]?: JsonLimits; [CHECKED]?: WeakMap<object, JsonLimits> };
 
 function globals(): GuardGlobals {
   return globalThis as GuardGlobals;
 }
 
-function guardedBodies(): WeakSet<object> {
+function checkedBodies(): WeakMap<object, JsonLimits> {
   const store = globals();
-  store[GUARDED] ??= new WeakSet();
-  return store[GUARDED];
+  store[CHECKED] ??= new WeakMap();
+  return store[CHECKED];
+}
+
+function sameLimits(a: JsonLimits | undefined, b: JsonLimits): boolean {
+  return (
+    a !== undefined &&
+    Object.is(a.maxDepth, b.maxDepth) &&
+    Object.is(a.maxKeys, b.maxKeys) &&
+    Object.is(a.maxStringLength, b.maxStringLength)
+  );
+}
+
+/**
+ * True for what JSON.parse makes: an array or a plain object. A typed array, Buffer, Blob,
+ * FormData or class instance is not JSON and is never walked: its indexes are not keys.
+ */
+export function isJsonContainer(value: unknown): value is object {
+  if (value === null || typeof value !== "object") return false;
+  if (Array.isArray(value)) return true;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+const JSON_TYPE = /^application\/(?:[\w.+-]+\+)?json$/;
+
+/** application/json or a +json type, in any case and with any parameters. */
+export function isJsonType(type: string | null): boolean {
+  const essence = type?.split(";")[0]?.trim().toLowerCase() ?? "";
+  return JSON_TYPE.test(essence);
 }
 
 /** Sets the limits every later parse uses: the server calls it once with `security.json`. */
@@ -83,7 +112,7 @@ export function checkJson(
   if (typeof root === "string") {
     return exceeds(root.length, maxStringLength) ? { path: [], message: tooLong } : undefined;
   }
-  if (root === null || typeof root !== "object") return undefined;
+  if (!isJsonContainer(root)) return undefined;
   if (exceeds(1, maxDepth)) return { path: [], message: `Nested deeper than ${maxDepth} levels` };
 
   const stack: Frame[] = [{ value: root, depth: 1, parent: undefined, key: undefined }];
@@ -97,7 +126,7 @@ export function checkJson(
         ? { path: pathOf(frame, key), message: tooLong }
         : undefined;
     }
-    if (child === null || typeof child !== "object") return undefined;
+    if (!isJsonContainer(child)) return undefined;
     const depth = frame.depth + 1;
     if (exceeds(depth, maxDepth)) {
       return { path: pathOf(frame, key), message: `Nested deeper than ${maxDepth} levels` };
@@ -150,8 +179,8 @@ export type JsonRead =
  */
 export function parseJsonBody(text: string, limits: JsonLimits = jsonLimits()): JsonRead {
   const read = parseAndCheck(text, (value) => checkJson(value, limits));
-  if (read.ok && read.value !== null && typeof read.value === "object") {
-    guardedBodies().add(read.value);
+  if (read.ok && isJsonContainer(read.value)) {
+    checkedBodies().set(read.value, limits);
   }
   return read;
 }
@@ -174,12 +203,15 @@ function parseAndCheck(
  * The guard for a body parsed elsewhere (another host's parser, a test): undefined when
  * it passes or was already checked. A body that passes is remembered too.
  */
-export function checkParsedBody(value: unknown): ValidationIssue | undefined {
-  if (value === null || typeof value !== "object") return checkJson(value);
-  const guarded = guardedBodies();
-  if (guarded.has(value)) return undefined;
-  const issue = checkJson(value);
-  if (issue === undefined) guarded.add(value);
+export function checkParsedBody(
+  value: unknown,
+  limits: JsonLimits = jsonLimits(),
+): ValidationIssue | undefined {
+  if (!isJsonContainer(value)) return checkJson(value, limits);
+  const checked = checkedBodies();
+  if (sameLimits(checked.get(value), limits)) return undefined;
+  const issue = checkJson(value, limits);
+  if (issue === undefined) checked.set(value, limits);
   return issue;
 }
 

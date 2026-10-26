@@ -124,6 +124,14 @@ describe("fastElysiaPlugin: WebSocket registration", () => {
     });
     client.send('{"title":"ok"}');
     expect(await nextReply()).toEqual({ echo: { title: "ok" } });
+    // A 2 KB binary frame is not JSON: it reaches the handler, not the guard.
+    client.send(new Uint8Array(2048));
+    const binary = (await nextReply()) as { echo?: unknown; error?: unknown };
+    expect(binary.error).toBeUndefined();
+    expect(binary.echo).toBeDefined();
+    // Plain text past the string limit is not JSON either.
+    client.send("y".repeat(2 * 1_048_576));
+    expect(await nextReply()).toEqual({ echo: "y".repeat(2 * 1_048_576) });
 
     client.close();
     app.stop();

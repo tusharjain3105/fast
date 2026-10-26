@@ -12,7 +12,7 @@ import {
   type StandardOutput,
   type StandardSchemaV1,
 } from "../socket/standard-schema";
-import { checkParsedBody, parseJsonBody } from "./body-guard";
+import { checkParsedBody, isJsonType, parseJsonBody } from "./body-guard";
 import { type ValidationIssue, validationProblem } from "./error";
 import { checkResponse } from "./response";
 
@@ -61,13 +61,6 @@ export type RouteResult<S extends RouteSchemas, R> = S extends {
   ? StandardOutput<Schema>
   : R;
 
-const JSON_TYPE = /^application\/(?:[\w.+-]+\+)?json$/;
-
-function isJsonType(type: string | null): boolean {
-  const essence = type?.split(";")[0]?.trim().toLowerCase() ?? "";
-  return JSON_TYPE.test(essence);
-}
-
 // Repeated keys become arrays, so ?tag=a&tag=b reaches the schema as ["a", "b"].
 // No prototype, so ?__proto__=a is a key like any other and cannot swap one in.
 function queryOf(url: URL): Record<string, string | string[]> {
@@ -90,8 +83,11 @@ type BodyRead = { ok: true; value: unknown } | { ok: false; issue: ValidationIss
  */
 async function readBody(ctx: RouteHandlerContext): Promise<BodyRead> {
   if (ctx.body !== undefined) {
-    // Fast's server has guarded its own parse already; a body another host parsed has not.
-    const refused = checkParsedBody(ctx.body);
+    // Fast's server has guarded its own parse already; a body another host parsed from
+    // JSON has not. A body another host read from a binary, text or form request is not
+    // the guard's.
+    const json = isJsonType(ctx.request.headers.get("content-type"));
+    const refused = json ? checkParsedBody(ctx.body) : undefined;
     if (refused === undefined) return { ok: true, value: ctx.body };
     return { ok: false, issue: { path: ["body", ...refused.path], message: refused.message } };
   }

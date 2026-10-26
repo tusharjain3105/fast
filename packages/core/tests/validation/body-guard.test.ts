@@ -11,8 +11,10 @@ import { rpc, rpcId } from "../../src/rpc/marker";
 import { _clearRpcRegistry, registerRpcModule } from "../../src/rpc/registry";
 import {
   checkJson,
+  checkParsedBody,
   configureJsonGuard,
   DEFAULT_JSON_LIMITS,
+  isJsonContainer,
   type JsonLimits,
   parseJsonBody,
 } from "../../src/validation/body-guard";
@@ -438,5 +440,131 @@ describe("fastElysiaPlugin(): the body guard", () => {
   it("a plain handler: a body inside the limits reaches the handler", async () => {
     const response = await send(`{"title":"constructor"}`);
     expect(await response.json()).toEqual({ got: { title: "constructor" } });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3 review: only values made from JSON are walked
+// ---------------------------------------------------------------------------
+
+describe("checkJson(): values that are not JSON", () => {
+  class Point {
+    constructor(
+      readonly x = 1,
+      readonly y = 2,
+    ) {}
+  }
+  const binary = (): unknown[] => [
+    new Uint8Array(100_000),
+    Buffer.alloc(2000),
+    new ArrayBuffer(5000),
+    new DataView(new ArrayBuffer(5000)),
+    new Blob(["x".repeat(5000)]),
+    new FormData(),
+    new URLSearchParams("a=1"),
+    new Point(),
+  ];
+
+  it("a typed array, Buffer, Blob, FormData or class instance is not walked", () => {
+    for (const value of binary()) {
+      expect(isJsonContainer(value)).toBe(false);
+      expect(checkJson(value, { ...DEFAULT_JSON_LIMITS, maxKeys: 1 })).toBeUndefined();
+      expect(checkParsedBody(value)).toBeUndefined();
+    }
+  });
+
+  it("nested inside an object, they are skipped too", () => {
+    expect(checkJson({ file: Buffer.alloc(2000), at: new Uint8Array(3000) })).toBeUndefined();
+  });
+
+  it("plain objects, null-prototype objects and arrays are walked", () => {
+    expect(isJsonContainer({})).toBe(true);
+    expect(isJsonContainer(Object.create(null))).toBe(true);
+    expect(isJsonContainer([])).toBe(true);
+    expect(checkJson(JSON.parse(objectWithKeys(1001)))).toMatchObject({ path: [] });
+  });
+});
+
+describe("checkParsedBody(): the memo of checked bodies", () => {
+  it("a body that passed looser limits is checked again under stricter ones", () => {
+    configureJsonGuard({ maxKeys: false });
+    const read = parseJsonBody(`{"a":1,"b":2,"c":3}`);
+    expect(read.ok).toBe(true);
+    const body = (read as { value: unknown }).value;
+    expect(checkParsedBody(body)).toBeUndefined();
+    configureJsonGuard({ maxKeys: 2 });
+    expect(checkParsedBody(body)).toMatchObject({ message: "More than 2 keys in one object" });
+    configureJsonGuard({ maxKeys: false });
+    expect(checkParsedBody(body)).toBeUndefined();
+  });
+});
+
+describe("route(): a body another host read from a request that is not JSON", () => {
+  it("a binary body reaches the schema and handler unguarded", async () => {
+    const handler = route({ body: z.instanceof(Uint8Array) }, ({ body }) => body.length);
+    const request = new Request("http://localhost/api/upload", {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: new Uint8Array(100_000),
+    });
+    const ctx: RouteHandlerContext = {
+      request,
+      url: new URL(request.url),
+      params: {},
+      query: {},
+      body: new Uint8Array(100_000),
+      locals: {},
+    };
+    configureJsonGuard({ maxKeys: 1, maxStringLength: 1 });
+    expect(await handler(ctx)).toBe(100_000);
+  });
+});
+
+describe("fastElysiaPlugin(): bodies that are not JSON", () => {
+  const got: unknown[] = [];
+  const handlers: RouteHandler[] = [
+    {
+      path: "/upload",
+      method: "POST",
+      handler: ({ body }) => {
+        got.push(body);
+        return { ok: true };
+      },
+      filePath: "",
+    },
+  ];
+
+  function send(body: BodyInit, type: string): Promise<Response> {
+    const app = new Elysia().use(fastElysiaPlugin([], [], handlers));
+    return app.handle(
+      new Request("http://localhost/upload", {
+        method: "POST",
+        headers: { "content-type": type },
+        body,
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    got.length = 0;
+  });
+
+  it("an application/octet-stream body reaches the handler", async () => {
+    const response = await send(new Uint8Array(100_000), "application/octet-stream");
+    expect(response.status).toBe(200);
+    expect(got).toHaveLength(1);
+  });
+
+  it("a text/plain body over maxStringLength reaches the handler", async () => {
+    configureJsonGuard({ maxStringLength: 10 });
+    const response = await send("x".repeat(5000), "text/plain");
+    expect(response.status).toBe(200);
+    expect(got).toEqual(["x".repeat(5000)]);
+  });
+
+  it("JSON is still refused", async () => {
+    const response = await send(`{"__proto__":1}`, "application/json");
+    expect(response.status).toBe(400);
+    expect(got).toEqual([]);
   });
 });

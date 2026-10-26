@@ -5,7 +5,7 @@ import type { Elysia } from "elysia";
 import { matchPath, type RouteParams } from "../router/match-path";
 import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
 import { getRequestType } from "../server/request-type";
-import { checkParsedBody } from "../validation/body-guard";
+import { checkParsedBody, isJsonContainer, isJsonType } from "../validation/body-guard";
 import { validationProblem } from "../validation/error";
 import { invokeRouteHandler } from "./handler";
 
@@ -149,8 +149,9 @@ export function fastElysiaPlugin(
           }
         },
         async message(ws, data) {
-          // Elysia parsed the frame; the body guard refuses it as the Fast server does.
-          const refused = checkParsedBody(data);
+          // Elysia parsed a JSON text frame into an object or array; the body guard refuses
+          // it as the Fast server does. Binary frames and plain text pass as they are.
+          const refused = isJsonContainer(data) ? checkParsedBody(data) : undefined;
           if (refused !== undefined) {
             ws.send(JSON.stringify({ error: "invalid message", issues: [refused.message] }));
             return;
@@ -217,6 +218,8 @@ function notFound(): Response {
  * answers, or null when it passes.
  */
 function refusedBody(context: ElysiaContext): Response | null {
+  // Only a body Elysia parsed as JSON: a binary, text or form body is not the guard's.
+  if (!isJsonType(context.request.headers.get("content-type"))) return null;
   const issue = checkParsedBody(context.body);
   if (issue === undefined) return null;
   return validationProblem(400, [{ path: ["body", ...issue.path], message: issue.message }]);
