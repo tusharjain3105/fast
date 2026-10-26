@@ -330,6 +330,41 @@ export const e = rpc(impl, { response: User });`,
     ]);
   });
 
+  it("a pair it cannot tell apart takes arguments without a schema", () => {
+    const ambiguous = {
+      takesArguments: true,
+      hasSchema: false,
+      unknown: "cannot tell rpc(schema, fn) from rpc(fn, options) here",
+    };
+    expect(
+      rpcInputs(
+        "s.server.ts",
+        `${RPC}import { handler, opts, Args } from "./x";
+import * as ns from "./ns";
+const Local = z.tuple([z.string()]);
+export const a = rpc(handler, opts);
+export const b = rpc(handler, opts, undefined);
+export const c = rpc(ns.handler, ns.opts);
+export const d = rpc(Args, handler);
+export const e = rpc(z.tuple([z.string()]), handler);
+export const f = rpc(Local, handler, opts);
+export const g = rpc(async () => 1, opts);
+export const h = rpc(handler, undefined);
+export const i = rpc(handler, null);`,
+      ),
+    ).toEqual([
+      { name: "a", ...ambiguous },
+      { name: "b", ...ambiguous },
+      { name: "c", ...ambiguous },
+      { name: "d", ...ambiguous },
+      { name: "e", takesArguments: true, hasSchema: true },
+      { name: "f", takesArguments: true, hasSchema: true },
+      { name: "g", takesArguments: false, hasSchema: false },
+      { name: "h", takesArguments: true, hasSchema: false, unknown: "is imported from ./x" },
+      { name: "i", takesArguments: true, hasSchema: false, unknown: "is imported from ./x" },
+    ]);
+  });
+
   it("finds nothing in a module that does not import Fast's rpc", () => {
     expect(rpcInputs("s.server.ts", `export const a = rpc(async (x) => x);`)).toEqual([]);
   });

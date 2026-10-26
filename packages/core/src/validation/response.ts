@@ -20,6 +20,27 @@ export function isResponseValidationError(value: unknown): value is ResponseVali
   return value instanceof Error && Object.is(value.name, "ResponseValidationError");
 }
 
+// Set by route() and the rpc endpoint on a failure of their own check. A failure from a
+// nested call (an rpc awaited on the server) lacks it, so a caller never answers with
+// another function's declared fields.
+const OWN_CHECK = Symbol.for("fast.response.own");
+
+/** Marks `error` as the failure of the caller's own response check, then returns it. */
+export function ownResponseFailure(error: unknown): unknown {
+  if (isResponseValidationError(error)) {
+    Object.defineProperty(error, OWN_CHECK, { value: true, enumerable: false });
+  }
+  return error;
+}
+
+/** A response failure to answer with declared fields: one from the endpoint's own check. */
+export function isOwnResponseFailure(value: unknown): value is ResponseValidationError {
+  return (
+    isResponseValidationError(value) &&
+    (value as unknown as Record<symbol, unknown>)[OWN_CHECK] === true
+  );
+}
+
 function describeIssues(issues: readonly ValidationIssue[]): string {
   return issues
     .map((issue) =>

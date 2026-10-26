@@ -6,7 +6,12 @@
 import { readFileSync, statSync } from "node:fs";
 import { relative, sep } from "node:path";
 
-import { type InputPart, routeHandlerInputs, rpcInputs } from "../../compiler/src/endpoint-inputs";
+import {
+  AMBIGUOUS_RPC,
+  type InputPart,
+  routeHandlerInputs,
+  rpcInputs,
+} from "../../compiler/src/endpoint-inputs";
 import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
 import {
   DEFAULT_VALIDATION,
@@ -108,7 +113,9 @@ function rpcProblems(file: string, source: string): Omit<EndpointProblem, "file"
     const takes =
       fn.unknown === undefined
         ? "takes arguments"
-        : `may take arguments (its function ${fn.unknown})`;
+        : Object.is(fn.unknown, AMBIGUOUS_RPC)
+          ? `may take arguments (Fast ${fn.unknown})`
+          : `may take arguments (its function ${fn.unknown})`;
     out.push({
       name: fn.name,
       text:

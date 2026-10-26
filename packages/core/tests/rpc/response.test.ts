@@ -243,3 +243,68 @@ describe("rpc(schema, fn, { response }): a call made on the server", () => {
     expect(isValidationError(failure)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 2 rpc review: nested calls and throwing checkers
+// ---------------------------------------------------------------------------
+
+describe("rpc(schema, fn, { response }): review cases", () => {
+  const SECRET_ROW = { id: "u1", name: 42, token: "inner-secret" };
+  const inner = rpc(z.tuple([]), async () => SECRET_ROW as never, {
+    response: z.object({ id: z.string(), name: z.string() }),
+  });
+
+  it("a nested call's failing response is a plain error to its caller: generic 500 when hidden", async () => {
+    registerRpcModule(MODULE, {
+      outerChecked: rpc(z.tuple([]), async () => inner(), {
+        response: z.object({ id: z.string() }),
+      }),
+      outerPlain: rpc(async () => inner()),
+    });
+    for (const name of ["outerChecked", "outerPlain"]) {
+      const answer = await call(name, [], true);
+      expect(answer.status).toBe(500);
+      expect(answer.body).toEqual({
+        ok: false,
+        error: GENERIC_ERROR_MESSAGE,
+        requestId: answer.body.requestId,
+      });
+      expect(answer.body.requestId).toMatch(UUID);
+      expect(answer.text).not.toContain("u1");
+      expect(answer.logged[0]?.[2]).toBe(answer.body.requestId);
+    }
+  });
+
+  it("a nested call's failure still names its field while errors show", async () => {
+    registerRpcModule(MODULE, { outer: rpc(async () => inner()) });
+    const answer = await call("outer", []);
+    expect(answer.status).toBe(500);
+    expect(answer.body.error).toContain("Response failed its schema: name");
+    expect(answer.text).not.toContain("inner-secret");
+  });
+
+  it("a response checker that throws gives the generic 500 with no message when hidden", async () => {
+    const throwing = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "test",
+        validate: (): never => {
+          throw new Error("CHECKER SECRET");
+        },
+      },
+    };
+    registerRpcModule(MODULE, {
+      throws: rpc(z.tuple([]), async () => ROW as never, { response: throwing }),
+    });
+    const answer = await call("throws", [], true);
+    expect(answer.status).toBe(500);
+    expect(answer.body).toEqual({
+      ok: false,
+      error: GENERIC_ERROR_MESSAGE,
+      requestId: answer.body.requestId,
+    });
+    expect(answer.text).not.toContain("CHECKER SECRET");
+    expect(answer.text).not.toContain("argon2");
+    expect((answer.logged[0]?.[1] as Error).message).toBe("CHECKER SECRET");
+  });
+});

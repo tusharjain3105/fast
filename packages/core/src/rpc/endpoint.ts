@@ -18,13 +18,14 @@ import { serverStorage } from "../server/context";
 import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
 import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
-import { checkStandard } from "../socket/standard-schema";
+import { checkStandard, type StandardSchemaV1 } from "../socket/standard-schema";
 import { parseRpcPayload } from "../validation/body-guard";
 import { validationProblem } from "../validation/error";
 import { inputSchemasEnabled, responseSchemasEnabled } from "../validation/mode";
 import {
   checkResponse,
-  isResponseValidationError,
+  isOwnResponseFailure,
+  ownResponseFailure,
   settleHiddenFailure,
 } from "../validation/response";
 import { decode, encode } from "./codec";
@@ -130,28 +131,34 @@ export async function handleRpcRequest(
     try {
       // Inside invoke, so the check runs after the middleware chain, as a route's does,
       // and inside the try, so a validator that throws is hidden like the function.
-      let run = (): Promise<unknown> => entry.fn(...decoded);
+      let target = entry.fn as (...args: unknown[]) => unknown;
+      let input = decoded;
+      let response: StandardSchemaV1 | undefined;
       if (entry.checked !== undefined) {
-        const { args, response, fn } = entry.checked;
-        let input = decoded;
-        if (args !== undefined && inputSchemasEnabled()) {
-          const checked = await checkStandard(args, decoded);
+        target = entry.checked.fn;
+        if (entry.checked.args !== undefined && inputSchemasEnabled()) {
+          const checked = await checkStandard(entry.checked.args, decoded);
           if (!checked.ok) return validationProblem(422, checked.issues);
           input = checked.value as unknown[];
         }
-        run = async () => {
-          const value = await fn(...input);
-          if (response === undefined || !responseSchemasEnabled()) return value;
-          return checkResponse(response, value);
-        };
+        if (responseSchemasEnabled()) response = entry.checked.response;
       }
+      const run = async (): Promise<unknown> => {
+        const value = await target(...input);
+        if (response === undefined) return value;
+        try {
+          return await checkResponse(response, value);
+        } catch (error) {
+          throw ownResponseFailure(error);
+        }
+      };
       const value = encode(await span(exportName, "rpc", run));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
       if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
         const requestId = newRequestId();
         // PRD-145: a return value that failed its schema is sent with only its declared fields.
-        if (isResponseValidationError(error)) {
+        if (isOwnResponseFailure(error)) {
           const settled = settleHiddenFailure(error);
           options.onError?.(entry.describe, settled.logged, requestId);
           if (settled.sent) {

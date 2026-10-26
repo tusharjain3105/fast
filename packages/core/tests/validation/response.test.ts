@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { invokeRouteHandler } from "../../src/adapters/handler";
 import type { RouteHandlerContext } from "../../src/router/routes";
+import { rpc } from "../../src/rpc/marker";
 import { GENERIC_ERROR_MESSAGE } from "../../src/server/hidden-error";
 import type { StandardSchemaV1 } from "../../src/socket/standard-schema";
 import { checkResponse, isResponseValidationError } from "../../src/validation/response";
@@ -259,5 +260,28 @@ describe("route(): response schema, review cases", () => {
     expect(lines[0]).toMatch(new RegExp(`request ${UUID.source.slice(1, -1)}`));
     expect(lines[0]).toContain("Response failed its schema: name");
     expect(lines[0]).not.toContain("argon2");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 rpc review: a server function's failure inside a route handler
+// ---------------------------------------------------------------------------
+
+describe("route handlers: a nested rpc's failing response", () => {
+  const inner = rpc(async () => ({ id: "u1", name: 42, token: "inner-secret" }) as never, {
+    response: z.object({ id: z.string(), name: z.string() }),
+  });
+
+  it("is a plain error, the generic 500 when hidden, in a plain handler and in route()", async () => {
+    const plain = async (): Promise<unknown> => inner();
+    const checked = route({ response: z.object({ id: z.string() }) }, () => inner());
+    for (const handler of [plain, checked]) {
+      const answer = await invoke(handler, true);
+      expect(answer.status).toBe(500);
+      const body = JSON.parse(answer.text) as { error: string; requestId: string };
+      expect(body.error).toBe(GENERIC_ERROR_MESSAGE);
+      expect(body.requestId).toMatch(UUID);
+      expect(answer.text).not.toContain("u1");
+    }
   });
 });

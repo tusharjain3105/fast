@@ -218,6 +218,24 @@ describe("endpointProblems(): review cases", () => {
     ]);
   });
 
+  it("rpc(handler, opts) with both imported cannot be told from rpc(schema, fn), so it is named", () => {
+    const dir = writeApp("rpc-ambiguous", {
+      "server/x.server.ts":
+        `${RPC}import { handler, opts } from "./impl";\n` +
+        `export const a = rpc(handler, opts);\n` +
+        `export const b = rpc(handler, opts, undefined);\n` +
+        `export const c = rpc(z.tuple([z.string()]), handler);\n`,
+    });
+    const problems = endpointProblems(dir, [], [join(dir, "server/x.server.ts")]);
+    expect(problems.map((problem) => problem.text)).toEqual(
+      ["a", "b"].map(
+        (name) =>
+          `✗ server/x.server.ts: ${name} may take arguments (Fast cannot tell rpc(schema, fn) from rpc(fn, options) here) but has no schema (validation: "required").\n` +
+          `  Use rpc(schema, fn), e.g. rpc(z.tuple([Draft]), fn), or set validation: "optional".`,
+      ),
+    );
+  });
+
   it("fast build under required accepts rpc(schema, fn, { response }) and rpc(fn, { response })", () => {
     const dir = writeApp("rpc-response-build", {
       "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,

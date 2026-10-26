@@ -15,7 +15,7 @@ import {
 import { checkParsedBody, isJsonType, parseJsonBody } from "./body-guard";
 import { type ValidationIssue, validationProblem } from "./error";
 import { inputSchemasEnabled, responseSchemasEnabled } from "./mode";
-import { checkResponse } from "./response";
+import { checkResponse, ownResponseFailure } from "./response";
 
 /** The schemas a route handler's input is checked against. Each part is optional. */
 export interface RouteSchemas {
@@ -170,6 +170,10 @@ export function route<const S extends RouteSchemas, R>(
     if (responseSchema === undefined || result instanceof Response || !responseSchemasEnabled()) {
       return result as Awaited<RouteResult<S, R>>;
     }
-    return (await checkResponse(responseSchema, result)) as Awaited<RouteResult<S, R>>;
+    try {
+      return (await checkResponse(responseSchema, result)) as Awaited<RouteResult<S, R>>;
+    } catch (error) {
+      throw ownResponseFailure(error);
+    }
   };
 }

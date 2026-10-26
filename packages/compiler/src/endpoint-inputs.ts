@@ -525,18 +525,32 @@ function readsArguments(node: unknown): boolean {
   return false;
 }
 
+/** The `unknown` of an rpc() whose arguments could be either form. */
+export const AMBIGUOUS_RPC = "cannot tell rpc(schema, fn) from rpc(fn, options) here";
+
+type RpcForm = "schema" | "function" | "ambiguous";
+
 /**
- * True for `rpc(schema, fn)` and `rpc(schema, fn, { response })`; false for `rpc(fn)` and
- * `rpc(fn, { response })`. rpc() itself goes by whether its second argument is a function;
- * here, two arguments are the schema form unless the first is written as a function or
- * the second as an object literal, so an unreadable pair keeps task 1's reading.
+ * Which form an rpc() call is written in. rpc() itself goes by whether its second argument
+ * is a function at run time; here that is proven from the source or the call is ambiguous,
+ * which the check treats as taking arguments without a schema.
  */
-function hasArgumentSchema(args: AstNode[], bindings: Bindings): boolean {
-  if (args.length >= 3) return true;
-  if (args.length < 2) return false;
-  if ("fn" in resolveValue(args[1], bindings)) return true;
-  if ("fn" in resolveValue(args[0], bindings)) return false;
-  return !isObjectLiteral(args[1], bindings);
+function rpcForm(args: AstNode[], bindings: Bindings): RpcForm {
+  if (args.length < 2) return "function";
+  if ("fn" in resolveValue(args[1], bindings)) return "schema";
+  if ("fn" in resolveValue(args[0], bindings)) return "function";
+  if (isOptionsLike(args[1], bindings)) return "function";
+  // A schema is built by a call (z.tuple(...), type([...])), here or in a local binding; an
+  // imported name or a property read could be a schema or a function.
+  return "call" in resolveValue(args[0], bindings) ? "schema" : "ambiguous";
+}
+
+// An object literal, or undefined or null: never the function of rpc(schema, fn).
+function isOptionsLike(node: unknown, bindings: Bindings): boolean {
+  const value = unwrap(node);
+  if (value?.type === "Identifier" && nameOf(value) === "undefined") return true;
+  if (value?.type === "Literal" && value.value === null) return true;
+  return isObjectLiteral(node, bindings);
 }
 
 function isObjectLiteral(node: unknown, bindings: Bindings, seen = new Set<string>()): boolean {
@@ -566,8 +580,18 @@ export function rpcInputs(filename: string, source: string): RpcInputs[] {
     const resolved = resolveValue(entry.value, bindings);
     if (!("call" in resolved) || !isFastCall(resolved.call, rpcRefs)) continue;
     const args = (resolved.call.arguments as AstNode[]) ?? [];
-    if (hasArgumentSchema(args, bindings)) {
+    const form = rpcForm(args, bindings);
+    if (form === "schema") {
       out.push({ name: entry.name, takesArguments: true, hasSchema: true });
+      continue;
+    }
+    if (form === "ambiguous") {
+      out.push({
+        name: entry.name,
+        takesArguments: true,
+        hasSchema: false,
+        unknown: AMBIGUOUS_RPC,
+      });
       continue;
     }
     const fn = resolveValue(args[0], bindings);

@@ -6,7 +6,7 @@ import {
   newRequestId,
 } from "../server/hidden-error";
 import { httpErrorJson, isHttpError } from "../server/http-error";
-import { hiddenResponseFailure, isResponseValidationError } from "../validation/response";
+import { hiddenResponseFailure, isOwnResponseFailure } from "../validation/response";
 
 export interface InvokeRouteHandlerOptions {
   /**
@@ -51,7 +51,7 @@ export async function invokeRouteHandler(
     const onError = options.onError ?? logError;
     if (options.hideErrors ?? hideErrorsByDefault()) {
       const requestId = newRequestId();
-      if (isResponseValidationError(error)) {
+      if (isOwnResponseFailure(error)) {
         const { response, logged } = hiddenResponseFailure(error, requestId);
         onError(logged, requestId);
         return response;
