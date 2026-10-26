@@ -27,3 +27,12 @@ Choices the PRD did not cover, taken by the PM on the implementer's recommendati
 | T2 review | Cyclic response data gives the generic 500 | Fails closed instead of a stack overflow |
 | T2 pending | Open-ended schemas (`looseObject`, `.passthrough()`, `z.any()`, `z.record`) pass their extras; a returned `Response` skips the response schema. Pinned by tests, awaiting the user's call | User decisions 3 and 4 |
 | T2 pending | `rpc()` return-value schema not built; API awaiting the user's call | User decision 1 |
+| T3 | Guard refusals on `rpc()` keep the uniform `{ ok: false, error: "Bad request" }` 400; routes and plain `ctx.body` get 400 problem+json "Unreadable input" with a path from `body` | Task 1's no-oracle rule for rpc |
+| T3 | Depth: `{"a":[1]}` is 2, a primitive 0. `maxKeys` counts object keys only (array length is left to `bodyLimit`); `maxStringLength` counts UTF-16 units and covers keys | One rule per limit, simple to document |
+| T3 | No `security.json: false` shortcut: the prototype-key check (`__proto__`, `constructor`, `prototype`) has no off switch, so a real `constructor` field must be renamed (documented) | The PRD says the guard is always on; only the limits switch off |
+| T3 | Limits are process-wide, set once by the CLI at startup; defaults apply where nothing configures them (tests, `createTestClient`) | Core and the CLI share one setting |
+| T3 review | The guard covers every JSON input Fast parses for app code: route bodies, `route()` schemas, rpc payloads, WebSocket messages (CLI runtime and Elysia), plain Elysia handlers | "Before any schema or handler" should have no side door |
+| T3 review | For `rpc()` the limits apply to each argument, not the `{ id, args }` wrapper; prototype keys are refused anywhere | A low `maxStringLength` broke every call (the function id is 32 characters) |
+| T3 review | Socket refusals reply `{ error: "invalid message", issues: [message] }` with no path | The socket layer's existing bad-message reply |
+| T3 review | Only JSON values are walked (arrays, plain objects); Elysia guards only JSON Content-Types and frames parsed to objects | Binary frames and bodies over about 1 KB were refused |
+| Follow-up | Elysia bodies with no Content-Type are not guarded (unverified whether Elysia parses them); `isJsonType` is duplicated in `packages/cli/src/index.ts` with a slightly different `+json` test | Minor, from the final T3 review |
