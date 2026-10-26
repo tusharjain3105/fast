@@ -3,6 +3,7 @@
 // This is what a wrapped export becomes in a client build. The function body
 // never shipped; what shipped is an id and this caller.
 
+import { problemIssues, validationError } from "../validation/error";
 import { decode, encode } from "./codec";
 import { RPC_PATH } from "./endpoint";
 
@@ -29,6 +30,10 @@ export function rpcClient(id: string): (...args: unknown[]) => Promise<unknown> 
       // the server. Nothing useful to unwrap.
       throw new Error(`Server call failed (${response.status})`);
     }
+
+    // Arguments that failed the function's schema (PRD-145), paths relative to them.
+    const issues = problemIssues(body);
+    if (issues !== undefined) throw validationError(issues);
 
     if (body.ok !== true) {
       throw new Error(typeof body.error === "string" ? body.error : "Server call failed");

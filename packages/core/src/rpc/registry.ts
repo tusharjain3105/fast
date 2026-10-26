@@ -9,7 +9,8 @@
 // place, and the registry cannot disagree with what the build produced because
 // it is reading the built module.
 
-import { isRpc, rpcId } from "./marker";
+import type { StandardSchemaV1 } from "../socket/standard-schema";
+import { isRpc, rpcId, rpcSchemaOf } from "./marker";
 
 export interface RpcEntry {
   /** The wrapped function itself. */
@@ -18,6 +19,11 @@ export interface RpcEntry {
   readonly describe: string;
   /** Where the function was defined. Selects its middleware chain (PRD-48). */
   readonly modulePath: string;
+  /** From `rpc(schema, fn)`: the argument schema and the function it guards (PRD-145). */
+  readonly checked?: {
+    readonly schema: StandardSchemaV1;
+    readonly fn: (...args: unknown[]) => unknown;
+  };
 }
 
 const entries = new Map<string, RpcEntry>();
@@ -49,6 +55,7 @@ export function registerRpcModule(modulePath: string, module: Record<string, unk
       fn: value as RpcEntry["fn"],
       describe: `${modulePath}#${exportName}`,
       modulePath,
+      checked: rpcSchemaOf(value),
     });
     ids.push(id);
   }

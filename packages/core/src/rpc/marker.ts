@@ -11,12 +11,27 @@
 // against is the opposite one, where a helper becomes a public endpoint because
 // it happened to sit in the same file as a server function.
 
+import {
+  checkStandard,
+  type StandardInput,
+  type StandardOutput,
+  type StandardSchemaV1,
+} from "../socket/standard-schema";
+import { validationError } from "../validation/error";
+
 /** Brands a function as reachable from a client. Checked by the registry. */
 const RPC = Symbol.for("fast.rpc");
+// The argument schema and the unchecked function, so the endpoint can answer a failed
+// check itself rather than tell it apart from a check failing deeper in the call.
+const RPC_SCHEMA = Symbol.for("fast.rpc.schema");
+const RPC_TARGET = Symbol.for("fast.rpc.target");
 
 export type RpcFunction<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
   readonly [RPC]: true;
 };
+
+/** A tuple type as a mutable parameter list: schemas often declare readonly tuples. */
+type ArgsOf<T> = T extends readonly unknown[] ? [...T] : never;
 
 /**
  * Marks `fn` as callable from the browser.
@@ -24,13 +39,53 @@ export type RpcFunction<A extends unknown[], R> = ((...args: A) => Promise<R>) &
  * On the server the returned function calls `fn` directly. SSR, route handlers
  * and other server functions reach it as an ordinary call with no HTTP round
  * trip; the client build is the only place the call becomes a request.
+ *
+ * With a schema first (a Standard Schema tuple, such as `z.tuple([z.uuid()])`), the
+ * arguments are checked before `fn` runs, on every call: a failed check answers a
+ * browser 422 and rejects there with a `ValidationError`.
  */
-export function rpc<A extends unknown[], R>(fn: (...args: A) => R | Promise<R>): RpcFunction<A, R> {
-  const callable = async (...args: A): Promise<R> => fn(...args);
-  return Object.defineProperty(callable, RPC, {
-    value: true,
-    enumerable: false,
-  }) as RpcFunction<A, R>;
+export function rpc<A extends unknown[], R>(fn: (...args: A) => R | Promise<R>): RpcFunction<A, R>;
+export function rpc<S extends StandardSchemaV1, R>(
+  schema: S,
+  fn: (...args: ArgsOf<StandardOutput<S>>) => R | Promise<R>,
+): RpcFunction<ArgsOf<StandardInput<S>>, R>;
+export function rpc(
+  first: StandardSchemaV1 | ((...args: unknown[]) => unknown),
+  second?: (...args: unknown[]) => unknown,
+): RpcFunction<unknown[], unknown> {
+  // By arity, not typeof: an ArkType schema is itself a function.
+  if (second === undefined) {
+    const fn = first as (...args: unknown[]) => unknown;
+    const callable = async (...args: unknown[]): Promise<unknown> => fn(...args);
+    return Object.defineProperty(callable, RPC, {
+      value: true,
+      enumerable: false,
+    }) as RpcFunction<unknown[], unknown>;
+  }
+
+  const schema = first as StandardSchemaV1;
+  const fn = second;
+  const callable = async (...args: unknown[]): Promise<unknown> => {
+    const checked = await checkStandard(schema, args);
+    if (!checked.ok) throw validationError(checked.issues);
+    return fn(...(checked.value as unknown[]));
+  };
+  return Object.defineProperties(callable, {
+    [RPC]: { value: true, enumerable: false },
+    [RPC_SCHEMA]: { value: schema, enumerable: false },
+    [RPC_TARGET]: { value: fn, enumerable: false },
+  }) as unknown as RpcFunction<unknown[], unknown>;
+}
+
+/** The argument schema and unchecked function of an `rpc(schema, fn)`, or undefined. */
+export function rpcSchemaOf(
+  value: unknown,
+): { schema: StandardSchemaV1; fn: (...args: unknown[]) => unknown } | undefined {
+  if (typeof value !== "function") return undefined;
+  const record = value as unknown as Record<symbol, unknown>;
+  const schema = record[RPC_SCHEMA] as StandardSchemaV1 | undefined;
+  const fn = record[RPC_TARGET] as ((...args: unknown[]) => unknown) | undefined;
+  return schema === undefined || fn === undefined ? undefined : { schema, fn };
 }
 
 /** True when `value` came from `rpc()`. */

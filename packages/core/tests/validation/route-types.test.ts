@@ -1,0 +1,88 @@
+import { describe, expect, it } from "bun:test";
+
+import { type } from "arktype";
+import * as v from "valibot";
+import { z } from "zod";
+
+import type { _RouteModule } from "../../src/router/route-type";
+import { rpc } from "../../src/rpc/marker";
+import { isValidationError, type ValidationIssue } from "../../src/validation/error";
+import { route } from "../../src/validation/route";
+
+// ---------------------------------------------------------------------------
+// PRD-145 task 1: handler inputs and rpc arguments are typed from the schema
+// These functions are never run; tsc --noEmit (bun run check) is the test.
+// ---------------------------------------------------------------------------
+
+function routeInputs(): void {
+  route(
+    {
+      query: z.object({ limit: z.coerce.number() }),
+      params: v.object({ id: v.string() }),
+      headers: type({ "x-api-key": "string" }),
+      body: z.object({ title: z.string() }),
+    },
+    ({ query, params, headers, body, request, url, locals }) => {
+      const limit: number = query.limit;
+      const id: string = params.id;
+      const key: string = headers["x-api-key"];
+      const title: string = body.title;
+      // @ts-expect-error - limit is a number after the schema
+      const wrong: string = query.limit;
+      // @ts-expect-error - the body schema declares no isAdmin
+      body.isAdmin;
+      return { limit, id, key, title, wrong, request, url, locals };
+    },
+  );
+
+  // No schema for a part: the context keeps its plain type.
+  route({ body: z.object({ n: z.number() }) }, ({ query, params, body }) => {
+    const raw: string | undefined = query.anything;
+    const p: string | string[] | undefined = params.anything;
+    return [raw, p, body.n];
+  });
+
+  // A route() export satisfies the route module check `.fast/routes.check.ts` applies.
+  const module: _RouteModule<undefined> = {
+    POST: route({ body: z.object({ n: z.number() }) }, ({ body }) => body.n),
+  };
+  void module;
+}
+
+function rpcArguments(): void {
+  const create = rpc(
+    z.tuple([z.object({ title: z.string() }), z.number().optional()]),
+    async (draft, limit) => {
+      const title: string = draft.title;
+      const n: number | undefined = limit;
+      return { title, n };
+    },
+  );
+  void create({ title: "a" }, 2);
+  void create({ title: "a" });
+  // @ts-expect-error - the first argument must match the schema's input
+  void create({ title: 1 });
+
+  const ark = rpc(type(["string", "number"]), async (a, b) => a.length + b);
+  void ark("a", 1);
+  // @ts-expect-error - two arguments are required
+  void ark("a");
+
+  const plain = rpc(async (n: number) => n);
+  void plain(1);
+}
+
+function clientErrors(failure: unknown): readonly ValidationIssue[] {
+  if (!isValidationError(failure)) return [];
+  const first: ReadonlyArray<string | number> | undefined = failure.issues[0]?.path;
+  void first;
+  return failure.issues;
+}
+
+describe("route() and rpc(schema, fn): types", () => {
+  it("compiles (checked by tsc)", () => {
+    expect(typeof routeInputs).toBe("function");
+    expect(typeof rpcArguments).toBe("function");
+    expect(clientErrors(new Error("x"))).toEqual([]);
+  });
+});

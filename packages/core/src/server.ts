@@ -57,3 +57,10 @@ export {
 } from "./socket/define";
 export { publish } from "./socket/publish";
 export type { StandardSchemaV1 } from "./socket/standard-schema";
+export { isValidationError, type ValidationError, type ValidationIssue } from "./validation/error";
+export {
+  route,
+  type RouteInput,
+  type RouteSchemas,
+  type ValidatedRouteHandler,
+} from "./validation/route";

@@ -141,6 +141,7 @@ export { registerSSRRoute, renderToString, server, ssrFetch } from "./ssr/render
 export type { StaticBuildOptions, StaticBuildResult } from "./ssr/static";
 export { buildStaticPages, renderStaticPage } from "./ssr/static";
 export { error, type HttpError, isHttpError } from "./server/http-error";
+export { isValidationError, type ValidationError, type ValidationIssue } from "./validation/error";
 export {
   socket,
   type SocketClient,

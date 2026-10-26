@@ -18,6 +18,8 @@ import { serverStorage } from "../server/context";
 import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
 import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
+import { checkStandard } from "../socket/standard-schema";
+import { validationProblem } from "../validation/error";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
@@ -114,8 +116,16 @@ export async function handleRpcRequest(
   const exportName = entry.describe.slice(entry.describe.lastIndexOf("#") + 1);
 
   const invoke = async (): Promise<Response> => {
+    // Inside invoke, so the check runs after the middleware chain, as a route's does.
+    let run = (): Promise<unknown> => entry.fn(...decoded);
+    if (entry.checked !== undefined) {
+      const { schema, fn } = entry.checked;
+      const checked = await checkStandard(schema, decoded);
+      if (!checked.ok) return validationProblem(422, checked.issues);
+      run = async () => fn(...(checked.value as unknown[]));
+    }
     try {
-      const value = encode(await span(exportName, "rpc", () => entry.fn(...decoded)));
+      const value = encode(await span(exportName, "rpc", run));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
       if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
