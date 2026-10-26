@@ -4,7 +4,15 @@ What a handler receives, how to reach request state from anywhere on the server,
 
 ## API
 
-A handler:
+A handler that takes input declares a schema for it with `route()`, from `@fast/core/server`:
+
+```ts
+export const POST = route({ params?, query?, headers?, body?, response? }, (ctx) => Response | value)
+```
+
+Each part is any Standard Schema (Zod 4, Valibot, ArkType). It is checked after CSRF and middleware and before the handler runs; the handler receives the schema's output, typed from it. Input that fails answers 422 `application/problem+json` with `issues`, a body that cannot be read 400. With `response`, what the handler returns is sent as that schema's output, undeclared fields removed. Under the default `validation: "required"`, `fast build` fails for a handler that reads `body`, `query`, `params` or `headers` without one. The rules, the error format and the off switches are in [validation](validation.mdx).
+
+A plain handler, for one that takes no input (or an app on `validation: "optional"`):
 
 ```ts
 export async function GET(ctx: RouteHandlerContext): Promise<Response>
@@ -18,6 +26,8 @@ interface RouteHandlerContext {
   [key: string]: unknown;
 }
 ```
+
+Inside `route()`, `params`, `query` and `body` are the schemas' outputs instead, and `headers` (lowercase names) exists when a headers schema is given. A plain handler's `query` keeps the last value of a repeated key; a query schema receives repeated keys as an array.
 
 `body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. It is parsed from a copy, so a handler can still read the request itself:
 `await request.formData()` for a form post, `await request.text()` for anything else (within
@@ -113,22 +123,30 @@ The ambient path is the one that needs a guard, and it has one. Returning `null`
 
 ```ts
 // routes/api/riffs.ts
+import { route } from "@fast/core/server";
+import { z } from "zod";
+
 import { json, errorResponse } from "../../../lib/http";
 
-export async function GET({ query }: RouteHandlerContext) {
-  const limit = Number(query.limit ?? 20);
-  return json(await listRiffs(db, { limit }));
-}
+export const GET = route(
+  { query: z.object({ limit: z.coerce.number().int().max(100).default(20) }) },
+  async ({ query }) => json(await listRiffs(db, { limit: query.limit })),
+);
 
-export async function POST({ body, request }: RouteHandlerContext) {
-  try {
-    const user = await requireUser(request);
-    return json(await createRiff(db, user, body), 201);
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+export const POST = route(
+  { body: z.object({ title: z.string().trim().min(1).max(80), bpm: z.number().int() }) },
+  async ({ body, request }) => {
+    try {
+      const user = await requireUser(request);
+      return json(await createRiff(db, user, body), 201);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  },
+);
 ```
+
+`params` and `query` reach the schema as raw strings, so a number needs `z.coerce.number()`. Normalise in the schema too (`.trim()`, `.toLowerCase()` on an email), so the handler only sees clean values. A handler that returns a `Response`, as `json()` does here, skips a response schema: return the value itself when you want the schema to cut it to the declared fields, and keep `Response` for streams, files, redirects and cookies set on the response.
 
 A handler can authenticate itself, as above. To cover a whole directory at once, put the check in a `_middleware.ts` beside the routes: it runs on the server for every page, route handler and `rpc()` call beneath it. A client-side [guard](../routing/navigation.mdx) does not count: a guard runs in the browser and an attacker is not using your browser.
 
@@ -187,6 +205,7 @@ For sessions, use [`@fast/session`](../data/session.mdx) rather than setting coo
 | Cookies | `CookieAPI`, staged writes | `cookies()` read and write | `Astro.cookies` | `getCookie` / `setCookie` |
 | Middleware | `_middleware.ts`, chosen by directory | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
 | Body parsing | A JSON body, automatically into `ctx.body` | `await request.json()` | Manual | Depends |
+| Input schemas | `route({ params, query, headers, body })`, required where input is read | Manual | Manual for endpoints | Manual for server routes |
 
 Middleware is where the designs differ most. Next's `middleware.ts` is one file for the application with a `matcher` deciding what it covers. Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
 
@@ -196,16 +215,25 @@ The place Fast's version is nicer is testing. A handler is a plain function of a
 
 ## Examples
 
-Reading params, query and body in one route:
+Reading params and body in one route, with the row cut to what the client may see:
 
 ```ts
 // routes/riff/[id].ts
-export async function PATCH({ params, body, request }: RouteHandlerContext) {
-  const user = await requireUser(request);
-  const riff = await findRiff(db, Number(params.id));
-  if (riff.authorId !== user.id) throw new RiffError("forbidden", "Not your riff.");
-  return json(await updateRiff(db, riff.id, body));
-}
+const Riff = z.object({ id: z.number(), title: z.string(), bpm: z.number() });
+
+export const PATCH = route(
+  {
+    params: z.object({ id: z.coerce.number().int() }),
+    body: z.object({ title: z.string().trim().min(1).max(80) }),
+    response: Riff,
+  },
+  async ({ params, body, request }) => {
+    const user = await requireUser(request);
+    const riff = await findRiff(db, params.id);
+    if (riff.authorId !== user.id) throw error(403, "Not your riff.");
+    return updateRiff(db, riff.id, body); // authorId and any other column stay here
+  },
+);
 ```
 
 A theme cookie read during SSR and used in the rendered output:

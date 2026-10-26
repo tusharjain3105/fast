@@ -434,14 +434,30 @@ routes/
 ### Route handler
 ```ts
 // routes/users.tsx
-export async function GET({ user }) {
-  return { data: await db.select().from(users) }
-}
-export async function POST(req: Request) {
-  const body = await req.json()
-  return { data: await db.insert(users).values(body).returning() }
-}
+const User = z.object({ id: z.number(), name: z.string() })
+
+// No input read: no schema needed. The response schema sends only id and name.
+export const GET = route({ response: z.array(User) }, () => db.select().from(users))
+
+export const POST = route(
+  { body: z.object({ name: z.string().trim().min(1).max(80) }), response: User },
+  ({ body }) => db.insert(users).values(body).returning().get(),
+)
 ```
+
+`route({ params, query, headers, body, response }, handler)` checks each part against any Standard Schema (Zod 4, Valibot, ArkType) before the handler runs, and hands it the typed output. Bad input is a 422 `application/problem+json` with `issues`; an unreadable body a 400. A plain `export function GET` still works for a handler that reads no input.
+
+### Server functions
+```ts
+// server/riffs.server.ts
+export const createRiff = rpc(z.tuple([Draft]), async (draft) => insertRiff(draft))
+export const getMe = rpc(async () => currentUserRow(), { response: PublicUser })
+```
+
+`rpc(argsSchema, fn)` checks the argument tuple on every call, browser or server; a failed call rejects in the browser with a `ValidationError` (`isValidationError(e)`, `e.issues`). `{ response }` sends the return value as the schema's output, so a `passwordHash` in the row never leaves the server.
+
+### Validation by default
+`validation: "required"` (the default) fails `fast build`, and shows an overlay in `fast dev`, for any route handler or `rpc()` that takes input without a schema. `"optional"` requires none; `false` ignores schemas. A JSON body guard runs before every schema: prototype keys are refused, and nesting depth, keys per object and string length are limited under `security.json`.
 
 ### Server adapters
 ```ts
