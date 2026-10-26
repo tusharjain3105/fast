@@ -18,21 +18,34 @@ import {
   type StandardSchemaV1,
 } from "../socket/standard-schema";
 import { validationError } from "../validation/error";
-import { inputSchemasEnabled } from "../validation/mode";
+import { inputSchemasEnabled, responseSchemasEnabled } from "../validation/mode";
+import { checkResponse } from "../validation/response";
 
 /** Brands a function as reachable from a client. Checked by the registry. */
 const RPC = Symbol.for("fast.rpc");
-// The argument schema and the unchecked function, so the endpoint can answer a failed
-// check itself rather than tell it apart from a check failing deeper in the call.
+// The schemas and the unchecked function, so the endpoint can answer a failed check
+// itself rather than tell it apart from a check failing deeper in the call.
 const RPC_SCHEMA = Symbol.for("fast.rpc.schema");
+const RPC_RESPONSE = Symbol.for("fast.rpc.response");
 const RPC_TARGET = Symbol.for("fast.rpc.target");
 
 export type RpcFunction<A extends unknown[], R> = ((...args: A) => Promise<R>) & {
   readonly [RPC]: true;
 };
 
+/** `rpc()`'s last argument. */
+export interface RpcOptions<Response extends StandardSchemaV1 = StandardSchemaV1> {
+  /**
+   * What the function returns is sent as this schema's output: fields it does not
+   * declare are removed, on server calls as well as browser ones.
+   */
+  readonly response: Response;
+}
+
 /** A tuple type as a mutable parameter list: schemas often declare readonly tuples. */
 type ArgsOf<T> = T extends readonly unknown[] ? [...T] : never;
+
+type AnyFunction = (...args: unknown[]) => unknown;
 
 /**
  * Marks `fn` as callable from the browser.
@@ -43,20 +56,38 @@ type ArgsOf<T> = T extends readonly unknown[] ? [...T] : never;
  *
  * With a schema first (a Standard Schema tuple, such as `z.tuple([z.uuid()])`), the
  * arguments are checked before `fn` runs, on every call: a failed check answers a
- * browser 422 and rejects there with a `ValidationError`.
+ * browser 422 and rejects there with a `ValidationError`. With `{ response }` last,
+ * the return value is sent as that schema's output, undeclared fields removed.
  */
 export function rpc<A extends unknown[], R>(fn: (...args: A) => R | Promise<R>): RpcFunction<A, R>;
 export function rpc<S extends StandardSchemaV1, R>(
   schema: S,
   fn: (...args: ArgsOf<StandardOutput<S>>) => R | Promise<R>,
 ): RpcFunction<ArgsOf<StandardInput<S>>, R>;
+export function rpc<A extends unknown[], Response extends StandardSchemaV1>(
+  fn: (...args: A) => StandardInput<Response> | Promise<StandardInput<Response>>,
+  options: RpcOptions<Response>,
+): RpcFunction<A, StandardOutput<Response>>;
+export function rpc<S extends StandardSchemaV1, Response extends StandardSchemaV1>(
+  schema: S,
+  fn: (
+    ...args: ArgsOf<StandardOutput<S>>
+  ) => StandardInput<Response> | Promise<StandardInput<Response>>,
+  options: RpcOptions<Response>,
+): RpcFunction<ArgsOf<StandardInput<S>>, StandardOutput<Response>>;
 export function rpc(
-  first: StandardSchemaV1 | ((...args: unknown[]) => unknown),
-  second?: (...args: unknown[]) => unknown,
+  first: StandardSchemaV1 | AnyFunction,
+  second?: AnyFunction | RpcOptions,
+  third?: RpcOptions,
 ): RpcFunction<unknown[], unknown> {
-  // By arity, not typeof: an ArkType schema is itself a function.
-  if (second === undefined) {
-    const fn = first as (...args: unknown[]) => unknown;
+  // By the arguments' places, not typeof first: an ArkType schema is itself a function.
+  // The function is the last function argument; a schema comes before it.
+  const withSchema = typeof second === "function";
+  const schema = withSchema ? (first as StandardSchemaV1) : undefined;
+  const fn = (withSchema ? second : first) as AnyFunction;
+  const response = (withSchema ? third : (second as RpcOptions | undefined))?.response;
+
+  if (schema === undefined && response === undefined) {
     const callable = async (...args: unknown[]): Promise<unknown> => fn(...args);
     return Object.defineProperty(callable, RPC, {
       value: true,
@@ -64,30 +95,44 @@ export function rpc(
     }) as RpcFunction<unknown[], unknown>;
   }
 
-  const schema = first as StandardSchemaV1;
-  const fn = second;
+  // A call on the server is checked as a browser call is: fn always gets the arguments'
+  // output, and SSR renders only the declared fields.
   const callable = async (...args: unknown[]): Promise<unknown> => {
-    if (!inputSchemasEnabled()) return fn(...args);
-    const checked = await checkStandard(schema, args);
-    if (!checked.ok) throw validationError(checked.issues);
-    return fn(...(checked.value as unknown[]));
+    let input = args;
+    if (schema !== undefined && inputSchemasEnabled()) {
+      const checked = await checkStandard(schema, args);
+      if (!checked.ok) throw validationError(checked.issues);
+      input = checked.value as unknown[];
+    }
+    const value = await fn(...input);
+    if (response === undefined || !responseSchemasEnabled()) return value;
+    return checkResponse(response, value);
   };
   return Object.defineProperties(callable, {
     [RPC]: { value: true, enumerable: false },
     [RPC_SCHEMA]: { value: schema, enumerable: false },
+    [RPC_RESPONSE]: { value: response, enumerable: false },
     [RPC_TARGET]: { value: fn, enumerable: false },
   }) as unknown as RpcFunction<unknown[], unknown>;
 }
 
-/** The argument schema and unchecked function of an `rpc(schema, fn)`, or undefined. */
-export function rpcSchemaOf(
-  value: unknown,
-): { schema: StandardSchemaV1; fn: (...args: unknown[]) => unknown } | undefined {
+/** The schemas and unchecked function of an rpc() with an argument or response schema. */
+export function rpcSchemaOf(value: unknown):
+  | {
+      args?: StandardSchemaV1;
+      response?: StandardSchemaV1;
+      fn: AnyFunction;
+    }
+  | undefined {
   if (typeof value !== "function") return undefined;
   const record = value as unknown as Record<symbol, unknown>;
-  const schema = record[RPC_SCHEMA] as StandardSchemaV1 | undefined;
-  const fn = record[RPC_TARGET] as ((...args: unknown[]) => unknown) | undefined;
-  return schema === undefined || fn === undefined ? undefined : { schema, fn };
+  const fn = record[RPC_TARGET] as AnyFunction | undefined;
+  if (fn === undefined) return undefined;
+  return {
+    args: record[RPC_SCHEMA] as StandardSchemaV1 | undefined,
+    response: record[RPC_RESPONSE] as StandardSchemaV1 | undefined,
+    fn,
+  };
 }
 
 /** True when `value` came from `rpc()`. */

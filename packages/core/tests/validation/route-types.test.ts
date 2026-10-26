@@ -90,6 +90,49 @@ function responseTypes(): void {
   route({ response: z.object({ id: z.string() }) }, () => ({ id: 1 }));
 }
 
+// PRD-145 task 2: rpc(argsSchema, fn, { response }) types fn's return value from the
+// schema's input and what a caller receives from its output.
+function rpcResponseTypes(): void {
+  const row = { id: "u1", name: "Ada", passwordHash: "x" };
+  const User = z.object({ id: z.string(), name: z.string().transform((s) => s.length) });
+
+  const me = rpc(z.tuple([z.string()]), async (id) => ({ ...row, id }), { response: User });
+  void (async () => {
+    const sent = await me("u1");
+    const length: number = sent.name;
+    // @ts-expect-error - the schema's output has no passwordHash
+    void sent.passwordHash;
+    // @ts-expect-error - the argument schema still types the call
+    void me(1);
+    void length;
+  })();
+
+  // @ts-expect-error - fn must return what the response schema takes
+  rpc(z.tuple([z.string()]), async () => ({ id: 1 }), { response: User });
+
+  // ArkType schemas are functions: the third argument still tells the forms apart.
+  const ark = rpc(type(["string"]), (id) => ({ id, name: "Ada" }), {
+    response: type({ id: "string" }),
+  });
+  void (async () => {
+    const id: string = (await ark("u1")).id;
+    // @ts-expect-error - ArkType's output type declares no name
+    void (await ark("u1")).name;
+    void id;
+  })();
+
+  // No arguments: rpc(fn, { response }).
+  const current = rpc(async () => row, { response: v.object({ id: v.string() }) });
+  void (async () => {
+    const id: string = (await current()).id;
+    // @ts-expect-error - the Valibot schema declares no passwordHash
+    void (await current()).passwordHash;
+    void id;
+  })();
+  // @ts-expect-error - fn must return what the response schema takes
+  rpc(async () => ({ id: 1 }), { response: v.object({ id: v.string() }) });
+}
+
 function clientErrors(failure: unknown): readonly ValidationIssue[] {
   if (!isValidationError(failure)) return [];
   const first: ReadonlyArray<string | number> | undefined = failure.issues[0]?.path;
@@ -102,6 +145,7 @@ describe("route() and rpc(schema, fn): types", () => {
     expect(typeof routeInputs).toBe("function");
     expect(typeof rpcArguments).toBe("function");
     expect(typeof responseTypes).toBe("function");
+    expect(typeof rpcResponseTypes).toBe("function");
     expect(clientErrors(new Error("x"))).toEqual([]);
   });
 });

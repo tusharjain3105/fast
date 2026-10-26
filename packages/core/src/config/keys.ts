@@ -550,7 +550,9 @@ export const CONFIG_KEYS = [
     accepts: ["boolean"],
     defaultValue: true,
     defaultText: "true",
-    summary: "Run response schemas. `false` sends what a handler returns as it is.",
+    summary:
+      "Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. " +
+      "`false` sends what a handler or server function returns as it is.",
   },
 ] as const satisfies readonly ConfigKeyInfo[];
 

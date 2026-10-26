@@ -19,9 +19,10 @@ export interface RpcEntry {
   readonly describe: string;
   /** Where the function was defined. Selects its middleware chain (PRD-48). */
   readonly modulePath: string;
-  /** From `rpc(schema, fn)`: the argument schema and the function it guards (PRD-145). */
+  /** From `rpc(schema, fn, { response })`: the schemas and the function they guard (PRD-145). */
   readonly checked?: {
-    readonly schema: StandardSchemaV1;
+    readonly args?: StandardSchemaV1;
+    readonly response?: StandardSchemaV1;
     readonly fn: (...args: unknown[]) => unknown;
   };
 }

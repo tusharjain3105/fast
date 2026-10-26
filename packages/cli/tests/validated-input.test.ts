@@ -82,6 +82,17 @@ const APP: Record<string, string> = {
     `import * as v from "valibot";`,
     `v.object({ id: v.string(), name: v.string() })`,
   ),
+  // The same row returned by a server function, rpc(schema, fn, { response }).
+  "server/me.server.ts":
+    `import { rpc } from "@fast/core/server";\n` +
+    `import { type } from "arktype";\n` +
+    `import * as v from "valibot";\n` +
+    `import { z } from "zod";\n` +
+    `const row = { id: "u1", name: "Ada", passwordHash: "argon2$secret" };\n` +
+    `const bad = { id: "u1", name: 42, passwordHash: "argon2$secret" };\n` +
+    `export const zodMe = rpc(z.tuple([z.boolean()]), async (b) => (b ? bad : row), { response: z.object({ id: z.string(), name: z.string() }) });\n` +
+    `export const arkMe = rpc(type(["boolean"]), async (b) => (b ? bad : row), { response: type({ id: "string", name: "string" }) });\n` +
+    `export const valibotMe = rpc(v.tuple([v.boolean()]), async (b) => (b ? bad : row), { response: v.object({ id: v.string(), name: v.string() }) });\n`,
   // A small cap, so a body over it is cheap to send. "optional", so plain.ts shows a
   // handler without route() is unchanged; "required" has its own tests.
   "fast.config.ts": `export default { validation: "optional", security: { bodyLimit: 4096 } };\n`,
@@ -525,6 +536,105 @@ describe("route({ response }) on the request path", () => {
         .output()
         .split("\n")
         .find((entry) => entry.includes(requestId));
+      expect(line).toContain("Response failed its schema: name");
+      expect(line).toContain("Answered 500");
+    } finally {
+      await server.stop();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: rpc(schema, fn, { response }) on the request path
+// ---------------------------------------------------------------------------
+
+const ME_CALLS = ["zodMe", "arkMe", "valibotMe"];
+
+function callMe(origin: string, name: string, bad: boolean): Promise<Response> {
+  const id = rpcId("server/me.server.ts", name);
+  return post(origin, "/__fast/rpc", JSON.stringify({ id, args: [bad] }));
+}
+
+describe("rpc(schema, fn, { response }) on the request path", () => {
+  for (const command of ["dev", "start"] as const) {
+    it(`fast ${command}: Zod, ArkType and Valibot return values drop passwordHash`, async () => {
+      const server = await serve(dir, command);
+      try {
+        for (const name of ME_CALLS) {
+          const response = await callMe(server.origin, name, false);
+          expect(response.status).toBe(200);
+          const text = await response.text();
+          expect(text).not.toContain("passwordHash");
+          expect(text).not.toContain("argon2");
+          expect(JSON.parse(text)).toEqual({ ok: true, value: { id: "u1", name: "Ada" } });
+        }
+      } finally {
+        await server.stop();
+      }
+    });
+  }
+
+  it("fast dev: a return value that fails answers 500 naming the field", async () => {
+    const server = await serve(dir, "dev");
+    try {
+      for (const name of ME_CALLS) {
+        const response = await callMe(server.origin, name, true);
+        expect(response.status).toBe(500);
+        const text = await response.text();
+        expect(JSON.parse(text)).toEqual({
+          ok: false,
+          error: expect.stringContaining("Response failed its schema: name"),
+        });
+        expect(text).not.toContain("argon2");
+      }
+      expect(server.output()).toContain("[rpc] server/me.server.ts#zodMe threw");
+      expect(server.output()).not.toContain("argon2");
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("fast start: logged with the request id, sent reduced to the declared fields", async () => {
+    const server = await serve(dir, "start");
+    try {
+      for (const name of ["zodMe", "arkMe"]) {
+        const response = await callMe(server.origin, name, true);
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        expect(text).not.toContain("argon2");
+        expect(JSON.parse(text)).toEqual({ ok: true, value: { id: "u1", name: 42 } });
+      }
+      const logged = server
+        .output()
+        .split("\n")
+        .filter((line) => line.includes("Response failed its schema: name"));
+      expect(logged).toHaveLength(2);
+      for (const line of logged) {
+        expect(line).toMatch(UUID);
+        expect(line).toContain("[rpc] server/me.server.ts#");
+        expect(line).toContain("Sent only the fields the schema declares");
+        expect(line).not.toContain("argon2");
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("fast start: Valibot cannot describe its fields, so a failure fails closed", async () => {
+    const server = await serve(dir, "start");
+    try {
+      const response = await callMe(server.origin, "valibotMe", true);
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(text).not.toContain("argon2");
+      const body = JSON.parse(text) as { ok: boolean; error: string; requestId: string };
+      expect(body.ok).toBe(false);
+      expect(body.error).toBe("Internal Server Error");
+      expect(body.requestId).toMatch(UUID);
+      const line = server
+        .output()
+        .split("\n")
+        .find((entry) => entry.includes(body.requestId));
       expect(line).toContain("Response failed its schema: name");
       expect(line).toContain("Answered 500");
     } finally {

@@ -204,6 +204,33 @@ describe("endpointProblems(): review cases", () => {
     ]);
   });
 
+  it("rpc(schema, fn, { response }) has a schema; rpc(fn, { response }) is read by its function", () => {
+    const dir = writeApp("rpc-response", {
+      "server/me.server.ts":
+        `${RPC}const User = z.object({ id: z.string() });\n` +
+        `export const me = rpc(z.tuple([z.string()]), async (id) => ({ id }), { response: User });\n` +
+        `export const current = rpc(async () => ({ id: "u1" }), { response: User });\n` +
+        `export const echo = rpc(async (id) => ({ id }), { response: User });\n`,
+    });
+    const problems = endpointProblems(dir, [], [join(dir, "server/me.server.ts")]);
+    expect(problems.map((problem) => `${problem.file}#${problem.name}`)).toEqual([
+      "server/me.server.ts#echo",
+    ]);
+  });
+
+  it("fast build under required accepts rpc(schema, fn, { response }) and rpc(fn, { response })", () => {
+    const dir = writeApp("rpc-response-build", {
+      "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+      "server/me.server.ts":
+        `${RPC}const User = z.object({ id: z.string() });\n` +
+        `export const me = rpc(z.tuple([z.string()]), async (id) => ({ id }), { response: User });\n` +
+        `export const current = rpc(async () => ({ id: "u1" }), { response: User });\n`,
+    });
+    const result = build(dir);
+    expect(result.output).not.toContain("✗");
+    expect(result.code).toBe(0);
+  });
+
   it("an rpc() whose function reads arguments takes arguments", () => {
     expect(
       problemsOf("rpc-arguments", {

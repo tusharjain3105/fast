@@ -21,7 +21,12 @@ import { annotateTrace, span } from "../server/trace";
 import { checkStandard } from "../socket/standard-schema";
 import { parseRpcPayload } from "../validation/body-guard";
 import { validationProblem } from "../validation/error";
-import { inputSchemasEnabled } from "../validation/mode";
+import { inputSchemasEnabled, responseSchemasEnabled } from "../validation/mode";
+import {
+  checkResponse,
+  isResponseValidationError,
+  settleHiddenFailure,
+} from "../validation/response";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
@@ -126,17 +131,37 @@ export async function handleRpcRequest(
       // Inside invoke, so the check runs after the middleware chain, as a route's does,
       // and inside the try, so a validator that throws is hidden like the function.
       let run = (): Promise<unknown> => entry.fn(...decoded);
-      if (entry.checked !== undefined && inputSchemasEnabled()) {
-        const { schema, fn } = entry.checked;
-        const checked = await checkStandard(schema, decoded);
-        if (!checked.ok) return validationProblem(422, checked.issues);
-        run = async () => fn(...(checked.value as unknown[]));
+      if (entry.checked !== undefined) {
+        const { args, response, fn } = entry.checked;
+        let input = decoded;
+        if (args !== undefined && inputSchemasEnabled()) {
+          const checked = await checkStandard(args, decoded);
+          if (!checked.ok) return validationProblem(422, checked.issues);
+          input = checked.value as unknown[];
+        }
+        run = async () => {
+          const value = await fn(...input);
+          if (response === undefined || !responseSchemasEnabled()) return value;
+          return checkResponse(response, value);
+        };
       }
       const value = encode(await span(exportName, "rpc", run));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
       if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
         const requestId = newRequestId();
+        // PRD-145: a return value that failed its schema is sent with only its declared fields.
+        if (isResponseValidationError(error)) {
+          const settled = settleHiddenFailure(error);
+          options.onError?.(entry.describe, settled.logged, requestId);
+          if (settled.sent) {
+            return Response.json({ ok: true, value: encode(settled.value) }, { status: 200 });
+          }
+          return Response.json(
+            { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },
+            { status: 500 },
+          );
+        }
         options.onError?.(entry.describe, error, requestId);
         return Response.json(
           { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },

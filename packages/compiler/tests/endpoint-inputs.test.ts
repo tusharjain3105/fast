@@ -310,6 +310,26 @@ export const c = serverFn(impl);`,
     ]);
   });
 
+  it("a response option: rpc(schema, fn, opts) has a schema, rpc(fn, opts) is read by fn", () => {
+    expect(
+      rpcInputs(
+        "s.server.ts",
+        `${RPC}import { impl } from "./impl";
+export const a = rpc(z.tuple([z.string()]), async (id) => id, { response: User });
+export const b = rpc(type(["string"]), (id) => id, { response: User });
+export const c = rpc(async () => row, { response: User });
+export const d = rpc(async (x) => x, { response: User });
+export const e = rpc(impl, { response: User });`,
+      ),
+    ).toEqual([
+      { name: "a", takesArguments: true, hasSchema: true },
+      { name: "b", takesArguments: true, hasSchema: true },
+      { name: "c", takesArguments: false, hasSchema: false },
+      { name: "d", takesArguments: true, hasSchema: false },
+      { name: "e", takesArguments: true, hasSchema: false, unknown: "is imported from ./impl" },
+    ]);
+  });
+
   it("finds nothing in a module that does not import Fast's rpc", () => {
     expect(rpcInputs("s.server.ts", `export const a = rpc(async (x) => x);`)).toEqual([]);
   });

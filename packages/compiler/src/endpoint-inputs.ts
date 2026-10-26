@@ -526,6 +526,32 @@ function readsArguments(node: unknown): boolean {
 }
 
 /**
+ * True for `rpc(schema, fn)` and `rpc(schema, fn, { response })`; false for `rpc(fn)` and
+ * `rpc(fn, { response })`. rpc() itself goes by whether its second argument is a function;
+ * here, two arguments are the schema form unless the first is written as a function or
+ * the second as an object literal, so an unreadable pair keeps task 1's reading.
+ */
+function hasArgumentSchema(args: AstNode[], bindings: Bindings): boolean {
+  if (args.length >= 3) return true;
+  if (args.length < 2) return false;
+  if ("fn" in resolveValue(args[1], bindings)) return true;
+  if ("fn" in resolveValue(args[0], bindings)) return false;
+  return !isObjectLiteral(args[1], bindings);
+}
+
+function isObjectLiteral(node: unknown, bindings: Bindings, seen = new Set<string>()): boolean {
+  const value = unwrap(node);
+  if (value === undefined) return false;
+  if (value.type === "ObjectExpression") return true;
+  if (value.type !== "Identifier") return false;
+  const name = nameOf(value) ?? "";
+  const local = bindings.values.get(name);
+  if (local === undefined || seen.has(name)) return false;
+  seen.add(name);
+  return isObjectLiteral(local, bindings, seen);
+}
+
+/**
  * Each `rpc()` export of a server module, whether its function takes arguments as written,
  * and whether it has a schema. Only calls to Fast's own `rpc` count. Unparseable source gives [].
  */
@@ -540,8 +566,7 @@ export function rpcInputs(filename: string, source: string): RpcInputs[] {
     const resolved = resolveValue(entry.value, bindings);
     if (!("call" in resolved) || !isFastCall(resolved.call, rpcRefs)) continue;
     const args = (resolved.call.arguments as AstNode[]) ?? [];
-    // By count, as rpc() itself tells rpc(schema, fn) from rpc(fn).
-    if (args.length >= 2) {
+    if (hasArgumentSchema(args, bindings)) {
       out.push({ name: entry.name, takesArguments: true, hasSchema: true });
       continue;
     }

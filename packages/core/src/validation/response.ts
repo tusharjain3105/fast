@@ -64,27 +64,39 @@ export async function checkResponse(schema: StandardSchemaV1, value: unknown): P
 }
 
 /**
- * The answer to a failed response when errors are hidden (`fast start`): the declared
- * fields with a 200, or the generic 500 naming `requestId` when the schema cannot
- * describe them. `logged` is what the server log gets under the same id.
+ * What to send for a failed response when errors are hidden (`fast start`): the
+ * declared fields, or `sent: false` when the schema cannot describe them and the
+ * answer must be the generic 500. `logged` is what the server log gets.
+ */
+export function settleHiddenFailure(
+  failure: ResponseValidationError,
+): { sent: true; value: unknown; logged: Error } | { sent: false; logged: Error } {
+  try {
+    const value = failure.declared() ?? null;
+    return {
+      sent: true,
+      value,
+      logged: logEntry(`${failure.message}. Sent only the fields the schema declares.`),
+    };
+  } catch (error) {
+    const why = isUndescribedField(error) ? error.message : String(error);
+    return { sent: false, logged: logEntry(`${failure.message}. Answered 500: ${why}.`) };
+  }
+}
+
+/**
+ * The answer to a failed route response when errors are hidden: the declared fields
+ * with a 200, or the generic 500 naming `requestId`.
  */
 export function hiddenResponseFailure(
   failure: ResponseValidationError,
   requestId: string,
 ): { response: Response; logged: Error } {
-  try {
-    const declared = failure.declared();
-    return {
-      response: Response.json(declared ?? null, { status: 200 }),
-      logged: logEntry(`${failure.message}. Sent only the fields the schema declares.`),
-    };
-  } catch (error) {
-    const why = isUndescribedField(error) ? error.message : String(error);
-    return {
-      response: Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 }),
-      logged: logEntry(`${failure.message}. Answered 500: ${why}.`),
-    };
-  }
+  const settled = settleHiddenFailure(failure);
+  const response = settled.sent
+    ? Response.json(settled.value, { status: 200 })
+    : Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
+  return { response, logged: settled.logged };
 }
 
 // The stack would point into Fast, not the handler, so the log gets the message alone.
