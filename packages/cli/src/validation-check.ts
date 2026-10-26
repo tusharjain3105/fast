@@ -77,8 +77,11 @@ function routeProblems(file: string, source: string): Omit<EndpointProblem, "fil
         text:
           `✗ ${file}: ${handler.name} ${handler.unknown}, so Fast cannot tell whether it reads ` +
           `body, query, params or headers ${REQUIRED}.\n` +
-          `  Destructure what it uses, as ${handler.name}({ request, locals }), ` +
-          `or use route({ ... }, handler), ${OPTIONAL_HINT}`,
+          (handler.schemas === null
+            ? `  Destructure what it uses, as ${handler.name}({ request, locals }), ` +
+              `or use route({ ... }, handler), ${OPTIONAL_HINT}`
+            : `  Give route() a schema for each part the handler reads, ` +
+              `e.g. route({ body: ${EXAMPLES.body} }, handler), ${OPTIONAL_HINT}`),
       });
       continue;
     }

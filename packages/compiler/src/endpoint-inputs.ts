@@ -233,8 +233,82 @@ function readPattern(pattern: AstNode, body: AstNode, parts: Set<InputPart>): st
     if (property.computed === true) return "reads its context with a computed key";
     const key = nameOf(property.key);
     if (key !== undefined && PART_SET.has(key)) parts.add(key as InputPart);
+    if (key === "request" && patternReadsBody(property.value as AstNode, body)) parts.add("body");
   }
   return undefined;
+}
+
+// Reading the body off the request is reading the body. Headers and the URL are not
+// counted: auth headers and tracking parameters would make nearly every handler "take input".
+const BODY_READS = new Set(["json", "text", "formData", "arrayBuffer", "blob", "bytes", "body"]);
+
+/** True when the request bound by `pattern` has its body read anywhere in `body`. */
+function patternReadsBody(pattern: AstNode | undefined, body: AstNode): boolean {
+  const target = pattern?.type === "AssignmentPattern" ? (pattern.left as AstNode) : pattern;
+  if (target === undefined) return false;
+  if (target.type === "Identifier") return requestReadsBody(nameOf(target) ?? "", body);
+  if (target.type !== "ObjectPattern") return false;
+  return ((target.properties as AstNode[]) ?? []).some((property) => {
+    if (property.type === "RestElement")
+      return patternReadsBody(property.argument as AstNode, body);
+    const key = nameOf(property.key);
+    return key !== undefined && BODY_READS.has(key);
+  });
+}
+
+/** True when `name`, a request, has its body read: `name.json()`, `name.body`, an alias's. */
+function requestReadsBody(name: string, body: AstNode, seen = new Set<string>()): boolean {
+  if (seen.has(name)) return false;
+  seen.add(name);
+  let reads = false;
+  eachUse(name, body, (child, parent) => {
+    if (reads) return;
+    if (parent?.type === "MemberExpression" && parent.object === child) {
+      reads = memberReadsBody(parent);
+      return;
+    }
+    if (parent?.type === "VariableDeclarator" && parent.init === child && isNode(parent.id)) {
+      const id = parent.id;
+      reads =
+        id.type === "Identifier"
+          ? requestReadsBody(nameOf(id) ?? "", body, seen)
+          : patternReadsBody(id, body);
+    }
+  });
+  return reads;
+}
+
+// `request.json`, `request.body`. A request passed to another function is not followed.
+function memberReadsBody(member: AstNode): boolean {
+  if (member.computed === true) return false;
+  return BODY_READS.has(nameOf(member.property) ?? "");
+}
+
+/** Calls `use` with each reference to `name` in `body` and the node above it. */
+function eachUse(
+  name: string,
+  body: AstNode,
+  use: (child: AstNode, parent: AstNode | undefined) => void,
+): void {
+  const visit = (node: AstNode, ancestors: AstNode[]): void => {
+    if (node.type === "Identifier" && nameOf(node) === name) {
+      let child = node;
+      let index = ancestors.length - 1;
+      while (index >= 0 && TRANSPARENT.has(ancestors[index]?.type ?? "")) {
+        child = ancestors[index] as AstNode;
+        index--;
+      }
+      use(child, ancestors[index]);
+      return;
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key === "typeAnnotation" || key === "returnType" || key === "typeArguments") continue;
+      if (key === "typeParameters") continue;
+      const children = Array.isArray(child) ? child : [child];
+      for (const item of children) if (isNode(item)) visit(item, [...ancestors, node]);
+    }
+  };
+  visit(body, []);
 }
 
 /** What the function body reads off `name`: each `name.x`, or why it cannot be told. */
@@ -288,6 +362,9 @@ function useOf(
     if (parent.computed === true) return "reads its context with a computed key";
     const key = nameOf(parent.property);
     if (key !== undefined && PART_SET.has(key)) parts.add(key as InputPart);
+    if (key === "request" && memberRequestReadsBody(parent, ancestors, index, body)) {
+      parts.add("body");
+    }
     return undefined;
   }
   if (parent.type === "VariableDeclarator" && parent.init === child && isNode(parent.id)) {
@@ -300,6 +377,29 @@ function useOf(
     return `passes its context to ${calleeLabel(parent.callee)}`;
   }
   return "uses its context as a whole";
+}
+
+// `ctx.request.json()`, or `const req = ctx.request` read later.
+function memberRequestReadsBody(
+  member: AstNode,
+  ancestors: AstNode[],
+  index: number,
+  body: AstNode,
+): boolean {
+  let child = member;
+  let at = index - 1;
+  while (at >= 0 && TRANSPARENT.has(ancestors[at]?.type ?? "")) {
+    child = ancestors[at] as AstNode;
+    at--;
+  }
+  const parent = ancestors[at];
+  if (parent?.type === "MemberExpression" && parent.object === child) {
+    return memberReadsBody(parent);
+  }
+  if (parent?.type === "VariableDeclarator" && parent.init === child) {
+    return patternReadsBody(parent.id as AstNode, body);
+  }
+  return false;
 }
 
 function functionReads(fn: AstNode): Reads {
@@ -332,7 +432,8 @@ function routeSchemas(call: AstNode): InputPart[] {
 /**
  * Each method export of a route module (`GET`, `POST`, ...) and the input parts it reads
  * with no schema. A `route()` handler is checked against the parts it declares; one whose
- * handler cannot be read is trusted, since it has schemas. Unparseable source gives [].
+ * handler cannot be read is trusted only when it declares an input schema. Reading the
+ * body off `request` counts as reading `body`. Unparseable source gives [].
  */
 export function routeHandlerInputs(filename: string, source: string): HandlerInputs[] {
   const body = parse(filename, source);
@@ -374,11 +475,31 @@ export function routeHandlerInputs(filename: string, source: string): HandlerInp
       }
       const schemas = routeSchemas(resolved.call);
       const handler = resolveValue(((resolved.call.arguments as AstNode[]) ?? [])[1], bindings);
-      const reads = "fn" in handler ? functionReads(handler.fn) : undefined;
-      const unchecked =
-        reads === undefined || "unknown" in reads
-          ? []
-          : ordered([...reads.parts].filter((part) => !schemas.includes(part)));
+      const reads: Reads =
+        "fn" in handler
+          ? functionReads(handler.fn)
+          : {
+              unknown:
+                "unknown" in handler
+                  ? handler.unknown
+                  : `is built by ${calleeLabel(handler.call.callee)}`,
+            };
+      if ("unknown" in reads) {
+        // Trusted only when it declares an input schema: route({}, helper) would be a way
+        // around the requirement.
+        out.push(
+          schemas.length > 0
+            ? { name: entry.name, unchecked: [], schemas }
+            : {
+                name: entry.name,
+                unchecked: [],
+                schemas,
+                unknown: `has no input schema in route(), and its handler ${reads.unknown}`,
+              },
+        );
+        continue;
+      }
+      const unchecked = ordered([...reads.parts].filter((part) => !schemas.includes(part)));
       out.push({ name: entry.name, unchecked, schemas });
       continue;
     }
@@ -390,6 +511,18 @@ export function routeHandlerInputs(filename: string, source: string): HandlerInp
     }
   }
   return out;
+}
+
+// `arguments` in the function's own body, not in a nested non-arrow function's.
+function readsArguments(node: unknown): boolean {
+  if (!isNode(node)) return false;
+  if (node.type === "Identifier") return nameOf(node) === "arguments";
+  if (node.type === "FunctionExpression" || node.type === "FunctionDeclaration") return false;
+  for (const child of Object.values(node)) {
+    const children = Array.isArray(child) ? child : [child];
+    if (children.some((item) => readsArguments(item))) return true;
+  }
+  return false;
 }
 
 /**
@@ -414,7 +547,8 @@ export function rpcInputs(filename: string, source: string): RpcInputs[] {
     }
     const fn = resolveValue(args[0], bindings);
     if ("fn" in fn) {
-      const takesArguments = ((fn.fn.params as AstNode[]) ?? []).length > 0;
+      const takesArguments =
+        ((fn.fn.params as AstNode[]) ?? []).length > 0 || readsArguments(fn.fn.body);
       out.push({ name: entry.name, takesArguments, hasSchema: false });
       continue;
     }

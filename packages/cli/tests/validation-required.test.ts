@@ -167,6 +167,60 @@ describe("endpointProblems(): each endpoint that takes input without a schema", 
   });
 });
 
+describe("endpointProblems(): review cases", () => {
+  function problemsOf(name: string, files: Record<string, string>): string[] {
+    const dir = writeApp(name, files);
+    const all = Object.keys(files).map((rel) => join(dir, rel));
+    return endpointProblems(
+      dir,
+      all.filter((file) => file.includes("/routes/")),
+      all.filter((file) => file.endsWith(".server.ts")),
+    ).map((problem) => problem.text.split("\n")[0] ?? "");
+  }
+
+  it("route() with no input schema around an unreadable handler is named; with one it is trusted", () => {
+    expect(
+      problemsOf("route-unreadable", {
+        "routes/api/a.ts": `${ZOD_ROUTE}import { h } from "./h";\nexport const POST = route({}, h);\n`,
+        "routes/api/b.ts": `${ZOD_ROUTE}import { h } from "./h";\nexport const POST = route({ body: z.object({}) }, h);\n`,
+      }),
+    ).toEqual([
+      `✗ routes/api/a.ts: POST has no input schema in route(), and its handler is imported from ./h, so Fast cannot tell whether it reads body, query, params or headers (validation: "required").`,
+    ]);
+  });
+
+  it("request.json() and request.formData() read body; request.headers does not", () => {
+    expect(
+      problemsOf("request-reads", {
+        "routes/api/json.ts": `export async function POST({ request }) { return request.json(); }\n`,
+        "routes/api/form.ts": `export async function POST(ctx) { return (await ctx.request.formData()).get("x"); }\n`,
+        "routes/api/auth.ts": `export function GET({ request }) { return { auth: request.headers.get("authorization") }; }\n`,
+      }),
+    ).toEqual([
+      `✗ routes/api/form.ts: POST reads body but has no schema for it (validation: "required").`,
+      `✗ routes/api/json.ts: POST reads body but has no schema for it (validation: "required").`,
+    ]);
+  });
+
+  it("an rpc() whose function reads arguments takes arguments", () => {
+    expect(
+      problemsOf("rpc-arguments", {
+        "server/a.server.ts": `import { rpc } from "@fast/core/server";\nexport const first = rpc(async function () { return arguments[0]; });\n`,
+      }),
+    ).toEqual([
+      `✗ server/a.server.ts: first takes arguments but has no schema (validation: "required").`,
+    ]);
+  });
+
+  it("a route file's default export is a page, not a handler, so it is not checked", () => {
+    expect(
+      problemsOf("default-page", {
+        "routes/items/[id].tsx": `export default function Item({ params }) { return <p>{params.id}</p>; }\n`,
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe("readValidationConfig(): the setting", () => {
   it("defaults to required with response schemas", () => {
     expect(readValidationConfig(undefined)).toEqual({ mode: "required", responses: true });
@@ -264,9 +318,13 @@ interface Server {
   stop: () => Promise<void>;
 }
 
-async function dev(appDir: string): Promise<Server> {
-  const proc = Bun.spawn(["bun", CLI, "dev", "--port", "0"], {
+async function dev(appDir: string, command: "dev" | "start" = "dev"): Promise<Server> {
+  // As a deploy runs it: bun test's NODE_ENV=test would keep fast start out of production.
+  const env = { ...process.env };
+  delete env.NODE_ENV;
+  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
     cwd: appDir,
+    env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -289,7 +347,7 @@ async function dev(appDir: string): Promise<Server> {
   }
   if (found === undefined) {
     await stop();
-    throw new Error(`fast dev did not come up:\n${out}`);
+    throw new Error(`fast ${command} did not come up:\n${out}`);
   }
   return { origin: found, output: () => out, stop };
 }
@@ -321,4 +379,25 @@ describe("fast dev: validation", () => {
       await server.stop();
     }
   }, 30_000);
+});
+
+describe("fast start: validation: false", () => {
+  it("sends a field the response schema does not declare", async () => {
+    const dir = writeApp("false-start", {
+      "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+      "routes/api/me.ts":
+        `${ZOD_ROUTE}export const GET = route({ response: z.object({ id: z.string() }) }, () => ` +
+        `({ id: "u1", passwordHash: "argon2$secret" }));\n`,
+      "fast.config.ts": `export default { validation: false };\n`,
+    });
+    const built = build(dir);
+    expect(built.code, built.output).toBe(0);
+    const server = await dev(dir, "start");
+    try {
+      const response = await fetch(server.origin + "/api/me");
+      expect(await response.json()).toEqual({ id: "u1", passwordHash: "argon2$secret" });
+    } finally {
+      await server.stop();
+    }
+  }, 120_000);
 });

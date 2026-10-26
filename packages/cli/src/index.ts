@@ -1675,11 +1675,14 @@ export default function Page() {
     // fast dev names each endpoint that takes input without a schema, in the terminal and
     // in an overlay on every page, and keeps serving it: only fast build refuses.
     const devRouteIndex = routeIndex;
+    // Listed once and again on each file-watcher change, not per page load: a recursive
+    // walk of the app every second of page traffic is a cost dev should not pay.
+    let serverModuleList: string[] | null = null;
     const endpointCheck =
       isDev && validationConfig.mode === "required" && devRouteIndex !== null
         ? createEndpointCheck(projectPath, () => ({
             routes: devRouteIndex.files().map((file) => file.filePath),
-            server: findServerModules(projectPath),
+            server: (serverModuleList ??= findServerModules(projectPath)),
           }))
         : null;
     let endpointIssues: EndpointProblem[] = [];
@@ -1687,6 +1690,8 @@ export default function Page() {
     /** Rereads changed endpoint files, at most once a second unless `now`. */
     function refreshEndpointIssues(now = false): void {
       if (endpointCheck === null) return;
+      // `now` is startup and the file watcher: a server module may have been added.
+      if (now) serverModuleList = null;
       if (!now && Date.now() - endpointCheckedAt < 1000) return;
       endpointCheckedAt = Date.now();
       const problems = endpointCheck();

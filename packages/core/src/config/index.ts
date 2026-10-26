@@ -598,7 +598,8 @@ export interface FastConfig {
    * `fast dev` shows an overlay error, for each route handler that reads `body`, `query`,
    * `params` or `headers`, and each `rpc()` with parameters, that has no schema.
    * `"optional"`: schemas run where given, none is required. `false`: every schema is
-   * ignored, input and response; the JSON body guard stays on. An object keeps
+   * ignored, input and response, so an undeclared field such as `passwordHash` is sent;
+   * the JSON body guard stays on. An object keeps
    * `"required"` and sets its fields, as `{ responses: false }`.
    *
    * Default: "required"

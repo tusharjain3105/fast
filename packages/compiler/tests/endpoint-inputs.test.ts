@@ -44,7 +44,7 @@ export function DELETE({ body: input, query = {} }) { return [input, query]; }`,
     expect(
       reads(
         `export function GET() { return 1; }
-export const POST = async ({ request, url, locals }) => request.text();
+export const POST = async ({ request, url, locals }) => [request.method, url, locals];
 export const PUT = () => new Response("ok");`,
       ),
     ).toEqual({ GET: [], POST: [], PUT: [] });
@@ -96,6 +96,45 @@ export function PATCH({ ...rest }) { return send(rest); }`,
     expect(reads(`export function POST({ request, ...rest }) { return rest.body; }`)).toEqual({
       POST: ["body"],
     });
+  });
+});
+
+describe("routeHandlerInputs(): the body read through the request", () => {
+  it("counts json(), text(), formData(), arrayBuffer(), blob() and request.body as body", () => {
+    expect(
+      reads(
+        `export async function POST({ request }) { return request.json(); }
+export async function PUT(ctx) { return (await ctx.request.formData()).get("x"); }
+export async function PATCH({ request: req }) { const r = req; return r.text(); }
+export const DELETE = async (ctx) => { const { arrayBuffer } = ctx.request; return 1; };
+export const OPTIONS = async ({ request }) => request.body;
+export async function HEAD(ctx) { const req = ctx.request; return req.blob(); }`,
+      ),
+    ).toEqual({
+      POST: ["body"],
+      PUT: ["body"],
+      PATCH: ["body"],
+      DELETE: ["body"],
+      OPTIONS: ["body"],
+      HEAD: ["body"],
+    });
+  });
+
+  it("does not count request.headers, the URL or the method", () => {
+    expect(
+      reads(
+        `export function GET({ request, url }) { return [request.headers.get("authorization"), url.searchParams.get("q"), request.method]; }
+export function POST(ctx) { return new URL(ctx.request.url).searchParams.get("utm"); }`,
+      ),
+    ).toEqual({ GET: [], POST: [] });
+  });
+
+  it("names a body read through the request in a route() without a body schema", () => {
+    expect(
+      reads(
+        `${ROUTE}export const POST = route({ query: Q }, async ({ request }) => request.json());`,
+      ),
+    ).toEqual({ POST: ["body"] });
   });
 });
 
@@ -177,6 +216,23 @@ export const GET = fast.route({ query: Q }, handler);`,
     ).toEqual({ POST: [], GET: [] });
   });
 
+  it("does not trust an unreadable handler in a route() with no input schema", () => {
+    expect(
+      reads(
+        `${ROUTE}import { imported } from "./h";
+export const POST = route({}, helper);
+export const PUT = route({ response: Out }, (ctx) => save(ctx));
+export const GET = route({}, imported);
+export const PATCH = route({}, wrap(() => 1));`,
+      ),
+    ).toEqual({
+      POST: "unknown: has no input schema in route(), and its handler cannot be read",
+      PUT: "unknown: has no input schema in route(), and its handler passes its context to save()",
+      GET: "unknown: has no input schema in route(), and its handler is imported from ./h",
+      PATCH: "unknown: has no input schema in route(), and its handler is built by wrap()",
+    });
+  });
+
   it("treats a spread in the schemas as covering every part", () => {
     expect(
       reads(`${ROUTE}export const POST = route({ ...schemas }, ({ body, query }) => 1);`),
@@ -219,6 +275,19 @@ export const notRpc = async (x) => x;`,
       { name: "remove", takesArguments: true, hasSchema: true },
       { name: "renamed", takesArguments: true, hasSchema: false },
       { name: "default", takesArguments: true, hasSchema: false },
+    ]);
+  });
+
+  it("a function that reads arguments takes arguments", () => {
+    expect(
+      rpcInputs(
+        "s.server.ts",
+        `${RPC}export const a = rpc(async function () { return arguments[0]; });
+export const b = rpc(async function () { return [1].map(function () { return arguments.length; }); });`,
+      ),
+    ).toEqual([
+      { name: "a", takesArguments: true, hasSchema: false },
+      { name: "b", takesArguments: false, hasSchema: false },
     ]);
   });
 

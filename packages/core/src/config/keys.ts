@@ -541,7 +541,8 @@ export const CONFIG_KEYS = [
     defaultText: '"required"',
     summary:
       '`"required"`: `fast build` fails for each endpoint that takes input without a schema. ' +
-      '`"optional"` requires none; `false` ignores every schema.',
+      '`"optional"` requires none; `false` ignores every schema and stops response ' +
+      "stripping, so an undeclared field such as `passwordHash` is sent.",
   },
   {
     path: "validation.responses",
