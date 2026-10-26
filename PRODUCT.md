@@ -678,7 +678,47 @@ Bidirectional high-freq  →  channel() (WebSocket)
 
 ---
 
-## 16. Fast Studio
+## 16. Flows
+
+A multi-step activity a person thinks of as one thing (sign in, check out, verify a seller) is one `flow()`: states, the events each state accepts, timers and named effects. Runs live in the app's database (or `.fast/flows.db`), so they survive restarts, deploys and retries. Full reference: `docs/server/flows.mdx`.
+
+```ts
+// flows/onboarding.flow.ts
+export const onboarding = flow("onboarding", {
+  data: z.object({ userId: z.string() }),
+  per: "user",
+  userKey: "userId",
+  effects: {
+    welcome: ({ userId }: { userId: string }, { key }) => mail.welcome(userId, { idempotencyKey: key }),
+    nudge: ({ userId }: { userId: string }) => mail.nudge(userId),
+  },
+  initial: "welcome",
+  on: { finished: "done" },
+  states: {
+    welcome: { enter: ({ data, effect }) => effect("welcome", data), after: { "1h": "nudge" } },
+    nudge: { enter: ({ data, effect }) => effect("nudge", data) },
+    done: { final: true },
+  },
+});
+
+await onboarding.start({ userId });                   // idempotent per user
+await onboarding.send({ user: userId }, "finished");  // leaving the state cancels the nudge
+```
+
+| Guarantee | How |
+|---|---|
+| An event applies once | Event ids; a retry gets the first result back, marked `duplicate: true` |
+| A step is atomic | State, data, event, timers, effects and `db.write()` commit in one SQLite transaction |
+| Effects run at least once | Queued with the step, run after commit with a stable `key`, retried 1 s doubling to 1 h for 24 h |
+| Timers fire after downtime | Timer rows; the runner in `fast dev` / `fast start` fires overdue ones on start |
+| Old runs keep their code | Each run is pinned to its bundled version; `fast flows upgrade` moves runs on purpose |
+| Privacy | `password`, `code`, `otp`, `token` and `secret` fields masked in history; `retain` (30 days) after a run ends; `erase()` |
+
+Server API: `start`, `send`, `get`, `list`, `erase`, addressed by the per key or `{ id: "run_..." }`. Tests use `testFlow(flow)` from `@fast/core/testing`: the real engine on an in-memory store with a fake clock and recorded effects. Opt-in: no flow files means no tables, no runner and no engine import; `flows: false` turns them off. SQLite only; no parallel states. The page side (`use()`, cookies, forms, live updates) is PRD-150; Studio and more `fast flows` commands are PRD-151.
+
+---
+
+## 17. Fast Studio
 
 Built into the framework. Starts automatically on port 3001 in dev. Tree-shaken from production builds.
 
@@ -705,7 +745,7 @@ bun fast dev
 
 ---
 
-## 17. Project Structure (recommended)
+## 18. Project Structure (recommended)
 
 ```
 fast-app/
@@ -746,7 +786,7 @@ Every app serves a strict Content-Security-Policy and the recommended security h
 
 ---
 
-## 18. Developer Experience Summary
+## 19. Developer Experience Summary
 
 ### One install
 ```bash
@@ -779,7 +819,7 @@ bun fast dev
 
 ---
 
-## 19. V1 Scope
+## 20. V1 Scope
 
 ### Included in V1
 - Complete reactivity engine (`state`, `store`, `compute`, `query`, `form`)
@@ -804,6 +844,7 @@ bun fast dev
 - Error boundaries
 - Fast Studio (core + advanced + database panels)
 - Security headers and a strict CSP by default (nonces and hashes per render mode)
+- Flows: durable multi-step activities with timers, effects, pinned versions and `testFlow` (server engine; the page side follows)
 
 ### Deferred to V2
 - Transitions + animations (`<Transition>`, `<TransitionGroup>`)
@@ -815,7 +856,7 @@ bun fast dev
 
 ---
 
-## 20. Positioning
+## 21. Positioning
 
 | | React + Next.js | SolidJS | Fast |
 |---|---|---|---|

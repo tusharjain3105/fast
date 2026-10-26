@@ -109,6 +109,17 @@ export interface FastStudioConfig {
   path?: string;
 }
 
+/** Flows (PRD-149): which code a run executes. */
+export interface FastFlowsConfig {
+  /**
+   * Runs finish on the bundled flow code they started with. `false` runs every run on
+   * the latest code; `fast dev` never pins.
+   *
+   * Default: true
+   */
+  pin?: boolean;
+}
+
 /** Icon components: `~icons/<set>/<name>` imports and `.svg?component` files. */
 export interface FastIconsConfig {
   /**
@@ -488,6 +499,14 @@ export interface FastConfig {
    * Default: true, in fast dev only
    */
   studio?: boolean | FastStudioConfig;
+  /**
+   * Flows: `fast dev` and `fast start` import every `.flow.ts` file under `flows/` and run
+   * the flow runner when at least one exists. `false` loads none and starts no runner; an
+   * object configures them.
+   *
+   * Default: true
+   */
+  flows?: boolean | FastFlowsConfig;
   /**
    * Icon components from Iconify sets and SVG files.
    *

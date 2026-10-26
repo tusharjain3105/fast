@@ -149,6 +149,11 @@ if (!command) {
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
   console.log("  db       Database management");
+  // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
+  const { findFlowFiles } = await import("./flows");
+  if (findFlowFiles(process.cwd()).length > 0) {
+    console.log("  flows    Flow runs: list, show, retry, cancel, send, advance, upgrade");
+  }
   console.log("  studio   Open Fast Studio");
   console.log("  upgrade  Move this app to the newest local Fast release\n");
   process.exit(0);
@@ -3990,6 +3995,76 @@ export default undefined;
       fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
     } as typeof serveOptions;
 
+    // PRD-151: under fast dev, devMail.send() lands in .fast/dev-mail.jsonl for Studio's
+    // Mail panel; installed before the runner starts so the first effects are caught.
+    let devMailFile: import("./dev-mail-store").DevMailFile | null = null;
+    if (isDev) {
+      const { createDevMailFile } = await import("./dev-mail-store");
+      const { _setDevMailSink } = await import("../../core/src/flow/dev-mail");
+      const caught = createDevMailFile(projectPath);
+      _setDevMailSink({ save: (record) => caught.save(record) });
+      devMailFile = caught;
+    }
+
+    // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
+    const { isFlowsRefusal, startFlows } = await import("./flows");
+    let flowsRuntime: Awaited<ReturnType<typeof startFlows>> = null;
+    try {
+      flowsRuntime = await startFlows({
+        projectPath,
+        config: fastConfig,
+        mode: isDev ? "dev" : "start",
+        onImportError: (file, error) => {
+          console.error(kleur.red(`[flows] could not load ${file}:`), error);
+        },
+        onNotice: (line) => console.warn(kleur.yellow(`[flows] ${line}`)),
+      });
+    } catch (error) {
+      if (!isFlowsRefusal(error)) throw error;
+      for (const line of error.messages) console.error(kleur.red(`[flows] ${line}`));
+      console.error(kleur.red("✗ fast start refused to start: live runs are in a removed state"));
+      process.exit(1);
+    }
+    if (devMailFile !== null && studioCfg.enabled) {
+      const caught = devMailFile;
+      const hasFlows = flowsRuntime !== null;
+      studioContext.mail = {
+        available: () => hasFlows || caught.hasMail(),
+        list: () => caught.list(),
+        clear: () => caught.clear(),
+      };
+    }
+    if (flowsRuntime !== null && studioCfg.enabled) {
+      const { createStudioFlows } = await import("./studio/flows");
+      const { listFlows } = await import("../../core/src/flow/registry");
+      const runtime = flowsRuntime;
+      studioContext.flows = createStudioFlows({
+        engine: () => runtime.runner.engine,
+        flows: listFlows,
+      });
+    }
+    if (flowsRuntime !== null) {
+      const names = flowsRuntime.flows;
+      const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
+      console.log(
+        kleur.dim(
+          `   Flows: ${names.length} flow${names.length === 1 ? "" : "s"} (${names.join(", ")}), runner started${pinning}`,
+        ),
+      );
+      // Leases are released on the way out, so another process takes the rows at once.
+      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.once(signal, () => {
+          const stopped = flowsRuntime.stop().catch((error: unknown) => {
+            console.error(kleur.red("[flows] stopping the runner failed:"), error);
+          });
+          void Promise.race([stopped, Bun.sleep(5000)]).finally(() =>
+            process.exit(exitCodes[signal]),
+          );
+        });
+      }
+    }
+
     const appRoutes = isDev ? null : prodRoutes();
     const server = Bun.serve<WsData>(
       isDev
@@ -4604,6 +4679,22 @@ export const layouts = {
       ],
     });
 
+    // PRD-149 FR6: each flow file bundled with its imports; fast start saves the versions.
+    {
+      const { flowsEnabled, flowsPinning, writeFlowBundles } = await import("./flows");
+      if (flowsEnabled(fastConfig) && flowsPinning(fastConfig)) {
+        try {
+          const bundles = await writeFlowBundles(projectPath, outDir);
+          if (bundles.length > 0) {
+            console.log(kleur.dim(`   Flows: ${bundles.length} flow file(s) bundled for pinning`));
+          }
+        } catch (e) {
+          console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+          process.exit(1);
+        }
+      }
+    }
+
     const duration = Math.round(performance.now() - buildStartTime);
 
     if (!buildResult.success) {
@@ -4844,6 +4935,27 @@ console.log("[binary] argv spoofed");
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
     break;
+  }
+
+  // PRD-149: `fast flows upgrade <flow>`; PRD-151: list, show, retry, cancel, send, advance.
+  case "flows": {
+    const { loadFastConfig } = await import("./routes-dir");
+    const { runFlowsCommand } = await import("./flows");
+    const projectPath = process.cwd();
+    let fastConfig: Record<string, unknown> | undefined;
+    try {
+      fastConfig = await loadFastConfig(projectPath);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    const code = await runFlowsCommand({
+      projectPath,
+      config: fastConfig,
+      args: process.argv.slice(process.argv.indexOf("flows") + 1),
+      error: (line) => console.error(kleur.red(line)),
+    });
+    process.exit(code);
   }
 
   // PRD-126: the resolved fast.config.ts, each value marked as from the file or a default.
