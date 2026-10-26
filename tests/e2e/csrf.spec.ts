@@ -2,12 +2,15 @@
 // carries its CSRF token; the same form without it is refused, unless the route opts out.
 import { expect, test } from "@playwright/test";
 
+import { e2ePort } from "./e2e-port";
+
 test.use({ javaScriptEnabled: false });
 
-// fast start (the start config, port 3101) is production: __Host- and Secure. fast dev
+// fast start (the start config, base port 3101) is production: __Host- and Secure. fast dev
 // over plain http uses a name without the prefix and without Secure, which Safari keeps.
+// e2ePort, not a literal: ports carry a per-checkout offset (PRD-138).
 function production(baseURL: string | undefined): boolean {
-  return (baseURL ?? "").endsWith(":3101");
+  return (baseURL ?? "").endsWith(`:${e2ePort(3101)}`);
 }
 
 test.describe("CSRF tokens, JavaScript off", () => {
