@@ -372,6 +372,36 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .check { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .check input { width: 18px; height: 18px; accent-color: var(--sig); }
 .toast { font-size: 12px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- flows (PRD-151) */
+.fg-wrap { max-height: none; }
+.fg { display: block; font-family: "Geist Mono", ui-monospace, monospace; }
+.fg-state { cursor: pointer; }
+.fg-state > rect:first-child { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.fg-state:hover > rect:first-child { stroke: var(--muted); }
+.fg-state.final > rect:first-child { stroke: var(--ink); }
+.fg-state.built-in > rect:first-child { fill: var(--sunk); stroke: var(--muted); stroke-dasharray: 5 4; }
+.fg-state.selected > rect:first-child { fill: var(--srv-soft); stroke: var(--srv); stroke-width: 2; }
+.fg-state:focus { outline: none; }
+.fg-state:focus-visible > rect:first-child { stroke: var(--srv); stroke-width: 2.5; }
+.fg-inner { fill: none; stroke: var(--line); stroke-width: 1; }
+.fg-state.final .fg-inner { stroke: var(--ink); opacity: 0.35; }
+.fg-name { fill: var(--ink); font-size: 13px; font-weight: 500; }
+.fg-state.built-in .fg-name { fill: var(--muted); }
+.fg-line { fill: var(--muted); font-size: 11px; }
+.fg-count { fill: var(--sunk); }
+.fg-count.live { fill: var(--srv); }
+.fg-count-text { font-size: 11px; text-anchor: middle; fill: var(--muted); }
+.fg-count.live + .fg-count-text { fill: #FFFFFF; font-weight: 600; }
+.fg-start { fill: var(--ink); }
+.fg-arc { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.fg-arc.timer { stroke: var(--sig); stroke-dasharray: 5 4; }
+.fg-arrowhead { fill: var(--muted); }
+.fg-label { fill: var(--ink); font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: var(--sunk); stroke-width: 5px; stroke-linejoin: round; }
+.fg-label.timer { fill: var(--sig-ink); }
+.fg-swatch-event { background: var(--muted); }
+.fg-swatch-timer { background: var(--sig); }
+.flow-item { grid-template-columns: minmax(0, 1fr) auto; }
 `;
 
 function darkTokens(selector: string): string {

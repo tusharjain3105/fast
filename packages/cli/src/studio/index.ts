@@ -12,6 +12,7 @@ import {
 } from "../../../core/src/ssr/inline-sources";
 import type { RenderModeEdit } from "./apply";
 import type { RequestDetails } from "./details";
+import type { StudioFlowsProvider } from "./flows";
 import {
   type CookieProfile,
   type EndpointCatalog,
@@ -108,6 +109,9 @@ export interface StudioContext {
   // Database panel data + actions (PRD-30). Each call lazily loads the project's
   // db/index.ts; returns an { available: false } shape when no DB is configured.
   dbProvider?: StudioDbProvider;
+  // Flows panel (PRD-151). Set once the flow runner starts; absent or unavailable
+  // hides the panel, so an app without flows sees no trace of it.
+  flows?: StudioFlowsProvider;
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- DB shapes live in cli/studio/db
@@ -142,7 +146,7 @@ export function createStudioHandler(
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
       // Studio's document is made per request, so its inline blocks take a nonce (PRD-77).
       const shell = _sealInline(
-        renderShell(mountPath, ctx.appName ?? "app", ctx.routesDir ?? "routes"),
+        renderShell(mountPath, ctx.appName ?? "app", ctx.routesDir ?? "routes", optionalViews(ctx)),
         "nonce",
       );
       return _attachInlineSources(
@@ -281,6 +285,13 @@ export function createStudioHandler(
       }
     }
 
+    // Flows panel (PRD-151).
+    const flows = ctx.flows;
+    if (flows?.available() === true && pathname.startsWith(`${mountPath}/api/flows`)) {
+      const rest = pathname.slice(`${mountPath}/api/flows`.length);
+      if (req.method === "GET" && rest === "") return jsonResponse(flows.overview());
+    }
+
     // Studio UI client modules, compiled on the fly (PRD-28 task 4).
     if (
       req.method === "GET" &&
@@ -293,6 +304,13 @@ export function createStudioHandler(
 
     return notFound();
   };
+}
+
+// Views shown only when the app has what they show.
+function optionalViews(ctx: StudioContext): string[] {
+  const views: string[] = [];
+  if (ctx.flows?.available() === true) views.push("flows");
+  return views;
 }
 
 function profileFrom(value: unknown): CookieProfile {
@@ -399,7 +417,12 @@ const STUDIO_IMPORT_MAP = {
  * resolves `@fast/core*` to the dev server's source endpoints, and the entry module is
  * compiled on demand at `{mount}/_client/app.tsx`.
  */
-function renderShell(mountPath: string, appName: string, routesDir: string): string {
+function renderShell(
+  mountPath: string,
+  appName: string,
+  routesDir: string,
+  views: readonly string[],
+): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -414,7 +437,7 @@ function renderShell(mountPath: string, appName: string, routesDir: string): str
   <script type="importmap"${_INLINE_MARK}>${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
 <body>
-  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}" data-routes-dir="${escapeAttr(routesDir)}"></div>
+  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}" data-routes-dir="${escapeAttr(routesDir)}" data-views="${escapeAttr(views.join(","))}"></div>
   <script type="module" src="${mountPath}/_client/app.tsx"${_INLINE_MARK}></script>
 </body>
 </html>`;

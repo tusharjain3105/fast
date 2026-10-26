@@ -2,6 +2,14 @@
 // "@fast/core/server" so an app without flows never loads the engine.
 
 export { flow, ignore } from "./define";
+export {
+  describeFlow,
+  type FlowGraph,
+  type FlowGraphEdge,
+  type FlowGraphEvent,
+  type FlowGraphState,
+  type FlowGraphTimer,
+} from "./describe";
 export type { Duration } from "./duration";
 export { parseDuration } from "./duration";
 export {

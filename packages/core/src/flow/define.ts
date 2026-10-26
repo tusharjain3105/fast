@@ -4,7 +4,7 @@
 import { _callerLocation } from "../reactivity/shared-state";
 import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { parseDuration } from "./duration";
-import { defaultFlowEngine, EXPIRED_STATE } from "./engine";
+import { CANCELLED_STATE, defaultFlowEngine, EXPIRED_STATE } from "./engine";
 import { flowError } from "./errors";
 import { secretFields } from "./mask";
 import { lookupFlow, registerFlow } from "./registry";
@@ -126,6 +126,7 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
 
   const stateNames = new Set(Object.keys(rawStates));
   if (idleMs !== null) stateNames.add(EXPIRED_STATE);
+  stateNames.add(CANCELLED_STATE);
 
   if (typeof options.initial !== "string" || !stateNames.has(options.initial)) {
     fail("", `initial ${JSON.stringify(options.initial)} is not a state`);
@@ -285,18 +286,11 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
       title: (raw.title as string | undefined) ?? stateName,
     };
   }
-  if (idleMs !== null) {
-    states[EXPIRED_STATE] = {
-      name: EXPIRED_STATE,
-      final: true,
-      builtIn: true,
-      on: {},
-      enter: undefined,
-      timers: [],
-      redirect: undefined,
-      title: EXPIRED_STATE,
-    };
-  }
+  if (idleMs !== null) states[EXPIRED_STATE] = builtInState(EXPIRED_STATE);
+  // Studio and `fast flows cancel` end runs here. A flow's own `cancelled` wins, so an
+  // order that refunds a late payment from its cancelled state keeps doing so.
+  if (!Object.hasOwn(states, CANCELLED_STATE))
+    states[CANCELLED_STATE] = builtInState(CANCELLED_STATE);
 
   const on = compileEvents("", options.on);
 
@@ -341,6 +335,19 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     migrate: migrate as Record<string, string>,
     states,
     site,
+  };
+}
+
+function builtInState(name: string): CompiledState {
+  return {
+    name,
+    final: true,
+    builtIn: true,
+    on: {},
+    enter: undefined,
+    timers: [],
+    redirect: undefined,
+    title: name,
   };
 }
 

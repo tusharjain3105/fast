@@ -5,6 +5,7 @@
 import { compute, Show } from "@fast/core";
 
 import { DatabaseView } from "./database";
+import { FlowsView } from "./flows";
 import { BoltIcon, MoonIcon, SunIcon } from "./icons";
 import { PlaygroundView } from "./playground";
 import { RequestsActions, RequestsView } from "./requests";
@@ -84,6 +85,7 @@ function StudioApp(): Node {
       {whenView("playground", () => (<PlaygroundView />) as Node)}
       {whenView("signals", () => (<SignalsView />) as Node)}
       {whenView("database", () => (<DatabaseView />) as Node)}
+      {whenView("flows", () => (<FlowsView />) as Node)}
     </div>
   ) as Node;
 }

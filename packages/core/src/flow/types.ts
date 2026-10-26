@@ -403,8 +403,11 @@ export interface StartOptions {
   readonly actor?: string;
 }
 
-/** States every flow has without declaring them: `expired`, reached through `idle`. */
-export type BuiltInState = "expired";
+/**
+ * States a flow has without declaring them: `expired`, reached through `idle`, and
+ * `cancelled`, where an operator's cancel ends a run (unless the flow declares its own).
+ */
+export type BuiltInState = "expired" | "cancelled";
 
 export interface FlowDefinition<S extends string = string, D = FlowData, DI = FlowData> {
   readonly name: string;

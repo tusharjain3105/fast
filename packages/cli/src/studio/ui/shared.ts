@@ -27,7 +27,13 @@ export function view<T>(
   });
 }
 
-export type View = "requests" | "speed" | "playground" | "signals" | "database";
+export type View = "requests" | "speed" | "playground" | "signals" | "database" | "flows";
+
+const root = typeof document !== "undefined" ? document.getElementById("studio-root") : null;
+export const mountPath = root?.getAttribute("data-mount-path") ?? "/__studio";
+export const routesDir = root?.getAttribute("data-routes-dir") ?? "routes";
+// Views the server offers only when the app has what they show (PRD-151: flows).
+const optionalViews = new Set((root?.getAttribute("data-views") ?? "").split(","));
 
 export const VIEWS: { id: View; label: string }[] = [
   { id: "requests", label: "Requests" },
@@ -35,11 +41,8 @@ export const VIEWS: { id: View; label: string }[] = [
   { id: "playground", label: "Playground" },
   { id: "signals", label: "Signals" },
   { id: "database", label: "Database" },
+  ...(optionalViews.has("flows") ? [{ id: "flows" as const, label: "Flows" }] : []),
 ];
-
-const root = typeof document !== "undefined" ? document.getElementById("studio-root") : null;
-export const mountPath = root?.getAttribute("data-mount-path") ?? "/__studio";
-export const routesDir = root?.getAttribute("data-routes-dir") ?? "routes";
 
 // ---------------------------------------------------------------------------
 // View routing: the hash, so a reload and the back button keep the view.

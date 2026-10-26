@@ -42,7 +42,7 @@ describe("flow(): a valid definition", () => {
     expect(login._compiled.from).toBe("server");
     expect(login._compiled.idleMs).toBeNull();
     expect(login._compiled.retainMs).toBe(30 * 24 * 3_600_000);
-    expect(Object.keys(login._compiled.states)).toEqual(["identify", "done"]);
+    expect(Object.keys(login._compiled.states)).toEqual(["identify", "done", "cancelled"]);
   });
 
   it("compiles events: handler, state-name shorthand, handle as a state name, and ignore", () => {
@@ -325,7 +325,7 @@ describe("flow.steps(): linear schedules", () => {
     ]);
     const { states, on, initial } = onboarding._compiled;
     expect(initial).toBe("step1");
-    expect(Object.keys(states)).toEqual(["step1", "step2", "step3", "done"]);
+    expect(Object.keys(states)).toEqual(["step1", "step2", "step3", "done", "cancelled"]);
     expect(states.step1.timers).toEqual([
       { after: "1h", ms: 3_600_000, target: { state: "step2" } },
     ]);

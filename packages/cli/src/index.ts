@@ -4010,6 +4010,15 @@ export default undefined;
       console.error(kleur.red("✗ fast start refused to start: live runs are in a removed state"));
       process.exit(1);
     }
+    if (flowsRuntime !== null && studioCfg.enabled) {
+      const { createStudioFlows } = await import("./studio/flows");
+      const { listFlows } = await import("../../core/src/flow/registry");
+      const runtime = flowsRuntime;
+      studioContext.flows = createStudioFlows({
+        engine: () => runtime.runner.engine,
+        flows: listFlows,
+      });
+    }
     if (flowsRuntime !== null) {
       const names = flowsRuntime.flows;
       const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";

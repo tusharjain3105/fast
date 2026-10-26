@@ -199,8 +199,8 @@ describe("flow(): types", () => {
     const get = async (): Promise<string | undefined> => {
       const run = await onboarding.get({ user: "u1" });
       if (run === null || run.erased) return undefined;
-      // `expired` is built in for every flow; a run can be read in it.
-      const state: "welcome" | "done" | "expired" = run.state;
+      // `expired` and `cancelled` are built in for every flow; a run can be read in them.
+      const state: "welcome" | "done" | "expired" | "cancelled" = run.state;
       const userId: string = run.data.userId;
       return `${state}${userId}${run.history.length}${run.timers.length}${run.effects.length}`;
     };

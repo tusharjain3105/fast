@@ -41,6 +41,8 @@ import { currentVersion } from "./version";
 export type { SendOptions, SendReason, SendResult } from "./types";
 
 export const EXPIRED_STATE = "expired";
+/** Where Studio and `fast flows cancel` end a run, unless the flow declares its own. */
+export const CANCELLED_STATE = "cancelled";
 export const START_EVENT = "$start";
 export const IDLE_EVENT = "$idle";
 export const TIMER_EVENT = "$timer";

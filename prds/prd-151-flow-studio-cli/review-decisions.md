@@ -14,3 +14,8 @@ You said on 2026-10-26: "Get me done this completely with recommended choice (ma
 
 | Task | Decision | Why |
 |---|---|---|
+| T1 | Every flow gets a built-in final `cancelled` state at definition, like `expired`; a flow that declares its own `cancelled` keeps it, final or not | The case studies and docs have a non-final `cancelled` (an order refunds a late payment from it), so refusing or overriding one would break a documented pattern |
+| T1 | The graph puts states left to right in declaration order (built-ins last); forward moves arc above the boxes, backward ones below, timers dashed | Handler targets are unknown statically, so a reachability layout would leave most states unconnected; declaration order is how authors already read a flow |
+| T1 | Events a handler decides and effect-only timers are written inside their state's box; flow-wide events are listed once as "Any state" chips, not drawn from every state | Only `to` targets the definition names are drawn (describeFlow), and n arcs per flow-wide event would bury the graph |
+| T1 | The Flows view is offered through a `data-views` attribute the shell computes per request; `/api/flows` answers 404 when the app has no flows | The off switch: no flows, no panel and no endpoint |
+| T1 | The e2e fixture app gains `flows/signup.flow.ts` and `GET /api/signup` | Studio's e2e needs a real flow under `fast dev`; it lives in the fixture's existing database |
