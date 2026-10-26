@@ -3995,6 +3995,17 @@ export default undefined;
       fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
     } as typeof serveOptions;
 
+    // PRD-151: under fast dev, devMail.send() lands in .fast/dev-mail.jsonl for Studio's
+    // Mail panel; installed before the runner starts so the first effects are caught.
+    let devMailFile: import("./dev-mail-store").DevMailFile | null = null;
+    if (isDev) {
+      const { createDevMailFile } = await import("./dev-mail-store");
+      const { _setDevMailSink } = await import("../../core/src/flow/dev-mail");
+      const caught = createDevMailFile(projectPath);
+      _setDevMailSink({ save: (record) => caught.save(record) });
+      devMailFile = caught;
+    }
+
     // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
     const { isFlowsRefusal, startFlows } = await import("./flows");
     let flowsRuntime: Awaited<ReturnType<typeof startFlows>> = null;
@@ -4013,6 +4024,15 @@ export default undefined;
       for (const line of error.messages) console.error(kleur.red(`[flows] ${line}`));
       console.error(kleur.red("✗ fast start refused to start: live runs are in a removed state"));
       process.exit(1);
+    }
+    if (devMailFile !== null && studioCfg.enabled) {
+      const caught = devMailFile;
+      const hasFlows = flowsRuntime !== null;
+      studioContext.mail = {
+        available: () => hasFlows || caught.hasMail(),
+        list: () => caught.list(),
+        clear: () => caught.clear(),
+      };
     }
     if (flowsRuntime !== null && studioCfg.enabled) {
       const { createStudioFlows } = await import("./studio/flows");

@@ -81,3 +81,25 @@ test.describe("Studio Flows", () => {
     await expect(run.getByRole("button", { name: "Cancel run" })).toBeDisabled();
   });
 });
+
+test.describe("Studio Mail", () => {
+  test("an effect's mail is caught with its run, and links back to the run", async ({ page }) => {
+    const email = `mail-${Date.now()}@example.com`;
+    const runId = await startRun(page, email);
+    await page.goto("/__studio#/mail");
+    const list = page.getByRole("complementary", { name: "Caught mail" });
+    await expect(list.locator(".mail-item", { hasText: email })).toBeVisible({ timeout: 10_000 });
+    await list.locator(".mail-item", { hasText: email }).click();
+    const message = page.getByRole("region", { name: "Message" });
+    await expect(message).toContainText("Your sign-in code");
+    await expect(message).toContainText(email);
+    await expect(message).toContainText(runId);
+    await expect(message.frameLocator("iframe").locator("strong")).toHaveText("123456");
+    await message.getByRole("tab", { name: "Text" }).click();
+    await expect(message).toContainText("Your code is 123456");
+
+    await message.getByRole("button", { name: new RegExp(runId) }).click();
+    await expect(page).toHaveURL(/#\/flows/);
+    await expect(page.getByRole("region", { name: "Run" })).toContainText(runId);
+  });
+});

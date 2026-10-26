@@ -27,7 +27,7 @@ export function view<T>(
   });
 }
 
-export type View = "requests" | "speed" | "playground" | "signals" | "database" | "flows";
+export type View = "requests" | "speed" | "playground" | "signals" | "database" | "flows" | "mail";
 
 const root = typeof document !== "undefined" ? document.getElementById("studio-root") : null;
 export const mountPath = root?.getAttribute("data-mount-path") ?? "/__studio";
@@ -42,6 +42,7 @@ export const VIEWS: { id: View; label: string }[] = [
   { id: "signals", label: "Signals" },
   { id: "database", label: "Database" },
   ...(optionalViews.has("flows") ? [{ id: "flows" as const, label: "Flows" }] : []),
+  ...(optionalViews.has("mail") ? [{ id: "mail" as const, label: "Mail" }] : []),
 ];
 
 // ---------------------------------------------------------------------------

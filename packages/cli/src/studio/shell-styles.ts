@@ -428,6 +428,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .tl-who { font-size: 12px; }
 .tl-input { font-size: 11px; color: var(--muted); background: var(--sunk); padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .tl-error { font-size: 12px; color: var(--err); overflow-wrap: anywhere; }
+.mail-item { grid-template-columns: minmax(0, 1fr); row-gap: 2px; padding: 8px 10px; }
+.mail-subject { font-family: Geist, sans-serif; font-size: 13px; }
+.mail-clear { margin-top: 12px; align-self: flex-start; }
+.mail-text { margin: 0; max-height: 520px; overflow: auto; }
+.mail-html { width: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; }
 .tl-timers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 `;
 

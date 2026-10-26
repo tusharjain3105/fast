@@ -9,7 +9,7 @@ API; the page side (`login.use()`, forms, live updates) comes in a later release
 ## API
 
 ```ts
-import { flow, ignore } from "@fast/core/flow";
+import { devMail, flow, ignore } from "@fast/core/flow";
 import { testFlow } from "@fast/core/testing";
 
 flow(name: string, options: FlowOptions): FlowDefinition;
@@ -33,6 +33,7 @@ Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js
 | `on` | `{}` | Events accepted in every state, such as `{ finished: "done" }` |
 | `external` | `[]` | Events from outside systems (webhooks) that every non-final state must handle or set to `ignore`; checked when the flow is defined |
 | `idle` | none | A run untouched this long moves to the built-in final state `expired`, which the run and `list()` types include |
+| (none) | | Every flow also has a built-in final state `cancelled`, where Studio and `fast flows cancel` end a run. A flow that declares its own `cancelled` state keeps it, final or not |
 | `retain` | `"30d"` | How long an ended run keeps its history before only a stub is left. Also how long a retired version's code is kept |
 | `secret` | `[]` | Extra input field names masked in history, besides `password`, `code`, `otp` and `token` |
 | `migrate` | `{}` | `{ oldState: "newState" }`: where runs in a removed state go on upgrade |
@@ -84,6 +85,28 @@ interface SendResult {
 `send` never throws for a refused event. It throws for developer errors: a handler
 that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
 undeclared effect or non-JSON args (`FLOW_EFFECT`), a bad key (`FLOW_KEY`).
+
+### devMail
+
+```ts
+devMail.send({ to: string | string[], subject: string, text?: string, html?: string }): Promise<{ id: string }>;
+```
+
+Under `fast dev` the message is caught, kept in `.fast/dev-mail.jsonl` and shown in
+Studio's Mail panel with the run and effect that sent it. Anywhere else it throws, so it
+never stands in for a real provider by accident. Give `text`, `html` or both.
+
+### Operating on runs
+
+Studio's Flows panel and the `fast flows` commands share these engine calls, each
+recorded in the run's history with its actor (`studio`, `cli`):
+
+| Action | History entry | What it does |
+|---|---|---|
+| Cancel | `$cancel` | Ends a live run in `cancelled`, cancels its timers, leaves queued effects to finish. A flow's own `cancelled` state is entered as a step instead, its `enter` run |
+| Retry an effect | `$retry` | Queues a failed effect, or one backing off after an error, to run now with its tries reset |
+| Send | the event's name | A server event, as server code would send it |
+| Advance (development only) | `$advance` | Moves the run's pending timers and idle time earlier, so the runner fires what is now due. Refused under `NODE_ENV=production` |
 
 ### testFlow
 
@@ -231,7 +254,21 @@ is saved, with:
 A failed effect is retried 1 s later, doubling up to 1 h between tries, and is marked
 `failed` once its next try would land more than 24 h after its first. These limits are
 fixed in this version. A failed effect never blocks the run; it shows in `get()` with
-its `lastError`.
+its `lastError`, in Studio's Flows panel and under "Failing effects" in `fast flows`,
+and `fast flows retry <run-id> <effect>` (or Retry in Studio) runs it again.
+
+In development, send mail from an effect through `devMail` and read it in Studio rather
+than wiring a provider first:
+
+```ts
+effects: {
+  sendCode: ({ email, code }: { email: string; code: string }) =>
+    devMail.send({ to: email, subject: "Your sign-in code", text: `Your code is ${code}` }),
+},
+```
+
+Swap it for the provider's call before deploying: `devMail.send()` throws outside
+`fast dev`, and the effect then fails with that reason rather than dropping the mail.
 
 ### App writes that commit with the step
 
@@ -277,6 +314,28 @@ It claims due timers and queued effects with a 30 s lease, so several processes 
 share one database, wakes in-process for the next due row and polls every 5 s as a
 safety net. On shutdown it finishes the work it started and releases the rest. A fired
 timer is recorded in history as `$timer`; idle expiry as `$idle`.
+
+To see a timer fire without waiting, advance the run's clock in development: Advance in
+Studio, or `fast flows advance <run-id> 10m`. It moves that run's pending timers (and
+idle time) earlier; nothing else's.
+
+### Seeing and fixing runs
+
+Studio's Flows panel (under `fast dev`) draws each flow from its definition, with the
+live runs in each state, and opens any run's timeline: events with masked inputs, the
+states they moved between, effects with their tries and last error, and pending timers.
+From the terminal, against the app's store or any copy of a production database:
+
+```bash
+fast flows                                  # flows, live runs per state, failing effects
+fast flows show run_7Kc2...                 # one run's timeline
+fast flows retry run_7Kc2... sendCode       # run a failed effect again
+fast flows cancel run_7Kc2...               # end it in cancelled
+fast flows send run_7Kc2... paid '{"paymentId":"pi_1"}'
+fast flows --db /backups/prod.db --json     # a stopped app's database, as data
+```
+
+See [CLI](../tooling/cli-and-compiler.mdx#fast-flows) and [Studio](../studio/overview.mdx#flows).
 
 ### Changing a flow after deploy
 
@@ -333,7 +392,7 @@ never loads the engine from the request path (it lives in `@fast/core/flow`, whi
   `send()` between flows cover login and onboarding.
 - No serverless deploys: timers need a process that stays up (`fast start`).
 - The page part (`use()`, the run cookie, forms, live updates, links) comes in a
-  later release, as do `fast flows` subcommands beyond `upgrade` and the Studio view.
+  later release.
 - `rateLimit`, `view` and `access` are stored but not enforced until then.
 
 ## Compared with

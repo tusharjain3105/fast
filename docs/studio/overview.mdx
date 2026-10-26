@@ -26,6 +26,51 @@ full walkthrough.
 | **Playground** | Endpoints read from your routes and `rpc()` exports, called through the real endpoints, every response linked to its trace. |
 | **Signals** | Live dependency graph of your `state` / `store` / `compute` / `query` signals, with values, edges and cycle detection. |
 | **Database** | Schema, migrations, seed runner and a SQL runner that refuses writes by default. |
+| **Flows** | Each [flow](../server/flows.mdx) drawn from its definition with the live runs in each state, run search, a run's timeline, and actions: retry an effect, cancel, send an event, advance the clock. Only in an app with flows. |
+| **Mail** | What `devMail.send()` caught under `fast dev`, each message linked to the run that sent it. Only in an app with flows or caught mail. |
+
+## Flows
+
+The panel appears when the app has flow files (`flows/**/*.flow.ts`); without them there
+is no panel and no endpoint.
+
+**The graph** is drawn from the definition, not from runs: states left to right in the
+order the flow declares them, then the built-in `expired` (with `idle`) and `cancelled`.
+Each state shows how many live runs sit in it. A move the definition names (an event set
+to a state name, `handle: "state"`, a timer) is an arc: forward moves above the boxes,
+backward ones below, timers dashed. Where a handler decides with `to()`, only the code
+knows the target, so the event is written inside its state as "decided in code", and so
+is an effect-only timer (`after 1h: nudge()`). Events accepted in every state are listed
+once under "Any state". Click a state to list its runs.
+
+**Runs** are searched by run id (or its start), key (the user id for `per: "user"`), or
+any text in the run's data, such as an email. A run's timeline lists, oldest first:
+
+- events, with their input as stored (secrets masked), who sent them (`server`, `page`,
+  `timer`, or the actor), and the state change they made, or the errors from `fail()`;
+- effects, with their status (queued, retrying, done, failed), tries, args and last error;
+- pending timers, with their due time.
+
+**Actions**, each recorded in the run's history with the actor `studio`:
+
+| Action | Effect |
+|---|---|
+| Cancel run | Ends the run in `cancelled`: timers cancelled, queued effects still finish. A flow's own `cancelled` state is entered as a step instead |
+| Retry | On a failed effect, or one backing off after an error: runs it now |
+| Send event | Any event the run's state accepts, server events included, with JSON input |
+| Advance clock | Moves the run's pending timers and idle time earlier by the duration; the runner fires what is due |
+
+The same reads and actions are in the terminal as [`fast flows`](../tooling/cli-and-compiler.mdx#fast-flows),
+which also works against a production database.
+
+## Mail
+
+`devMail.send({ to, subject, text?, html? })` from `@fast/core/flow` is a mail catcher
+for development. Under `fast dev` each message is kept in `.fast/dev-mail.jsonl` (the
+newest few hundred, across restarts) and listed here: subject, recipients, the run and
+effect that sent it (a link to the run in Flows), and the body, with HTML shown in a
+sandboxed frame that runs no scripts. Outside `fast dev` it throws, so a forgotten
+`devMail` fails the effect loudly instead of dropping production mail.
 
 ## Why it's awesome
 

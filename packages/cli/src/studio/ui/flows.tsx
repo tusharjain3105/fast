@@ -10,7 +10,7 @@ import {
   type GraphLayout,
   layoutFlowGraph,
 } from "./flow-graph";
-import { activeView, ago, getJson, postJson, view } from "./shared";
+import { activeView, ago, getJson, postJson, view, viewHref } from "./shared";
 
 interface FlowOverview {
   name: string;
@@ -152,6 +152,13 @@ function refresh(): void {
 setInterval(() => {
   if (activeView.value === "flows") refresh();
 }, POLL_MS);
+
+/** Opens a run in the Flows view: the Mail panel links each message to its run. */
+export function openRun(id: string): void {
+  runQuery.value = id;
+  pickRun(id);
+  location.hash = viewHref("flows");
+}
 
 function pickRun(id: string): void {
   pickedRun.value = id;

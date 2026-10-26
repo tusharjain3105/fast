@@ -23,6 +23,14 @@ fast db:push             # apply schema directly, development only
 fast db:migrate          # generate and apply pending migrations
 fast db:rollback         # revert the most recent migration
 fast db:seed [--reset]   # run db/seed.ts
+
+fast flows [--db <path>] [--json]            # flows, live runs per state, failing effects
+fast flows show <run-id>                     # a run's timeline
+fast flows retry <run-id> <effect>           # run a failed effect again
+fast flows cancel <run-id>                   # end a live run in cancelled
+fast flows send <run-id> <event> [json]      # send a server event
+fast flows advance <run-id> <duration>       # development only: move its timers earlier
+fast flows upgrade <flow> [--from <v>] [--map old:new]
 ```
 
 Compiler, from `@fast/compiler`:
@@ -120,7 +128,40 @@ Studio:
 fast studio    # opens http://localhost:3000/__studio, served by `fast dev`
 ```
 
-Its database panel browses tables, edits rows and runs queries against the development database. It is a development tool and expects to talk to a database you are willing to break.
+Its database panel browses tables, edits rows and runs queries against the development database. It is a development tool and expects to talk to a database you are willing to break. In an app with flows, its Flows and Mail panels show runs and caught mail; see [Studio](../studio/overview.mdx).
+
+### fast flows
+
+The [flows](../server/flows.mdx) commands. They appear in `fast --help` only in an app
+with flow files, and refuse to run without them unless `--db` names a database.
+
+| Command | Does |
+|---|---|
+| `fast flows` | Each flow, its live runs per state (every state of the definition, built-ins included), then the failing effects: failed, or retrying after an error |
+| `fast flows show <run-id>` | The run, its timeline (events with masked inputs, the states they moved between, effects with tries and last error) and pending timers |
+| `fast flows retry <run-id> <effect>` | Queues the run's failed effect, by name or id, to run now with its tries reset. Also takes one still backing off after an error |
+| `fast flows cancel <run-id>` | Ends a live run in `cancelled`: its timers are cancelled, queued effects still finish |
+| `fast flows send <run-id> <event> [json]` | Sends a server event with optional JSON input; the flow's handler runs in the CLI |
+| `fast flows advance <run-id> <duration>` | Moves the run's pending timers and idle time earlier, in development only |
+
+Every action is recorded in the run's history with the actor `cli`. Each command prints
+text, or the same data Studio reads with `--json`. Times are ISO 8601 in UTC.
+
+**Which database.** Without `--db`, the app's flow store: the database `db/index.ts`
+exports, else `.fast/flows.db`. `--db <path>` opens any SQLite file the engine wrote,
+such as a copy of production or the file of a stopped app; a missing file or one without
+flow tables is refused and nothing is created. Flows the file has but the app does not
+define are listed without a graph, and `send` is refused for them, since only the flow
+files have the handlers.
+
+**Beside a running app.** Writes go through the engine's revision-checked step, so they
+are safe while the app's runner works on the same file. The CLI never runs effects:
+those `retry`, `send` or `cancel` queue are run by the app's runner, at once when it is
+running, or on its next start.
+
+**`advance` is for development only.** It is refused when `NODE_ENV` is `production`,
+and with `--db` unless the path is the app's own development store. A production clock is
+never moved, even on a copy.
 
 ## Compared with
 

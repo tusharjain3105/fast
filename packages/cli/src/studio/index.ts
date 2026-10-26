@@ -4,6 +4,7 @@
 // over the live route registry, trace buffer, and ws-client set so every panel reads
 // real in-process state. Nothing here is reachable in a production build.
 
+import type { DevMailRecord } from "../../../core/src/flow/dev-mail";
 import type { TraceBuffer } from "../../../core/src/server/trace";
 import {
   _attachInlineSources,
@@ -112,6 +113,15 @@ export interface StudioContext {
   // Flows panel (PRD-151). Set once the flow runner starts; absent or unavailable
   // hides the panel, so an app without flows sees no trace of it.
   flows?: StudioFlowsProvider;
+  // Mail panel (PRD-151 FR5): what devMail.send() caught under `fast dev`.
+  mail?: StudioMailProvider;
+}
+
+export interface StudioMailProvider {
+  /** False hides the panel: no flows and nothing caught. */
+  available(): boolean;
+  list(): DevMailRecord[];
+  clear(): void;
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- DB shapes live in cli/studio/db
@@ -322,6 +332,20 @@ export function createStudioHandler(
       }
     }
 
+    // Mail panel (PRD-151).
+    const mail = ctx.mail;
+    if (mail?.available() === true) {
+      if (req.method === "GET" && pathname === `${mountPath}/api/mail`) {
+        return jsonResponse(mail.list());
+      }
+      if (req.method === "POST" && pathname === `${mountPath}/api/mail/clear`) {
+        return jsonAction(req, async () => {
+          mail.clear();
+          return { ok: true };
+        });
+      }
+    }
+
     // Studio UI client modules, compiled on the fly (PRD-28 task 4).
     if (
       req.method === "GET" &&
@@ -340,6 +364,7 @@ export function createStudioHandler(
 function optionalViews(ctx: StudioContext): string[] {
   const views: string[] = [];
   if (ctx.flows?.available() === true) views.push("flows");
+  if (ctx.mail?.available() === true) views.push("mail");
   return views;
 }
 

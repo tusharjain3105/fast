@@ -1,12 +1,19 @@
-import { flow } from "@fast/core/flow";
+import { devMail, flow } from "@fast/core/flow";
 
-// PRD-151: the flow Studio's Flows panel e2e draws, searches and operates on.
+// PRD-151: the flow Studio's Flows and Mail panels e2e draw, search and operate on.
 export const signup = flow("signup", {
   per: ({ email }: { email: string }) => email,
   idle: "1d",
   initial: "email",
   effects: {
-    sendCode: (_args: { email: string }) => undefined,
+    sendCode: async ({ email }: { email: string }) => {
+      await devMail.send({
+        to: email,
+        subject: "Your sign-in code",
+        text: "Your code is 123456",
+        html: "<p>Your code is <strong>123456</strong></p>",
+      });
+    },
     nudge: () => undefined,
   },
   on: { restart: "email" },

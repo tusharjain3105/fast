@@ -2,6 +2,7 @@
 // The database is the truth: rows are claimed with a lease so several processes can
 // share one file, and memory only decides when to look next.
 
+import { runInEffectScope } from "./effect-scope";
 import { createFlowEngine } from "./engine";
 import type { FlowEngine } from "./engine";
 import { registryFlows } from "./registry";
@@ -187,11 +188,11 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
       } else if (fn === null) {
         failure = new Error(`flow "${run.flow}" declares no effect "${effect.name}"`);
       } else {
-        await (fn as (args: unknown, context: unknown) => unknown)(effect.args, {
-          key: effect.key,
-          run: { id: run.id, flow: run.flow },
-          attempt,
-        });
+        const call = fn as (args: unknown, context: unknown) => unknown;
+        const scope = { runId: run.id, flow: run.flow, effect: effect.name, key: effect.key };
+        await runInEffectScope(scope, () =>
+          call(effect.args, { key: effect.key, run: { id: run.id, flow: run.flow }, attempt }),
+        );
       }
     } catch (error) {
       failure = error ?? new Error("effect threw");

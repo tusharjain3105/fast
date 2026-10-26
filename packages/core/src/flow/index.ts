@@ -2,6 +2,7 @@
 // "@fast/core/server" so an app without flows never loads the engine.
 
 export { flow, ignore } from "./define";
+export { devMail, type DevMailMessage, type DevMailRecord } from "./dev-mail";
 export {
   describeFlow,
   type FlowGraph,
