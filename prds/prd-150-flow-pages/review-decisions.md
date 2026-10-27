@@ -38,6 +38,12 @@ Choices the PRD and the PRD-149 design docs did not cover, taken by the PM on th
 | T3 review | Access, session and middleware re-run before every push, 5 s limit; a refusal closes the stream with nothing sent (documented) | Revoked access stops pushes |
 | T3 review | A visitor's run is never opened by id, whatever `access()` says (stream, endpoint, `use({ id })`); `use(key)` on a visitor flow renders only the cookie's run, id hidden, else 404 | 9a holds everywhere |
 | T3 review | An answer naming an erased run (rev 0) is adopted | No stale page |
+| T3 forms | `run.event()` forms get POST plus hidden `_event` (per form per render), `_state`, `_csrf`, `_return`, added by an HTML pass only on pages that used a flow; other forms and flow-free pages untouched | Off switch; works with string-compiled pages, PPR holes, nav partials |
+| T3 forms | A plain post is `Sec-Fetch-Dest: document`, or, without that header, Accept naming `text/html`; it gets 303 on every outcome, including 5xx as `refused`. Others keep JSON | curl and server clients unchanged |
+| T3 forms | Return path: same-origin path, normalised, then refused if it starts with `//` or `/\`; else `/` | No open redirect (review blocker) |
+| T3 forms | Message cookie `fast-flow-msg-<flow>`: HttpOnly, Lax, 60 s, `__Host-` on https; holds step, field errors, notice; 2 KB cap; read once; errors for an old step dropped. No cookie on CSRF failure or unknown flow | 11a; no cross-site plant |
+| T3 forms | CSRF runs before any field is read | T2 order kept |
+| Follow-up | Schema messages that quote input put it in the message cookie (documented); a form post into an iframe gets JSON | From the T3 forms review |
 | Follow-up | `started` is the server clock, so a restart across processes with clock skew can be ignored by open tabs until reload; a fix needs a per-key sequence in the schema | From the T3 review |
 | Follow-up | A keyed page subscribed with `?run=` does not follow a new run for the same key until reload | Builder note |
 | Follow-up | A per-user flow answers 401 signed out where an unknown flow answers 404; a malformed body on a page event is a 400 after the lookup; a timer firing before a lost-first-answer resend orphans that run | Minor, from the T2 re-review |
