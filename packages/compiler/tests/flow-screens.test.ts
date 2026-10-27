@@ -67,13 +67,32 @@ describe("readFlowSteps(): the step paths of flows with urls: true", () => {
       export const b = flow("b", { initial: "z", states: { z: {} } });
       export const c = flow("c", { urls: false, initial: "w", states: { w: {} } });
     `;
-    expect(readFlowSteps("f.flow.ts", source)).toEqual(["x", "y", "cancelled"]);
+    expect(readFlowSteps("f.flow.ts", source)).toEqual({
+      steps: ["x", "y", "cancelled"],
+      problem: null,
+    });
     const idle = source.replace("urls: true,", 'urls: true, idle: "1h",');
-    expect(readFlowSteps("f.flow.ts", idle)).toEqual(["x", "y", "expired", "cancelled"]);
-    expect(readFlowSteps("g.flow.ts", source.replace("urls: true", "urls: false"))).toEqual([]);
+    expect(readFlowSteps("f.flow.ts", idle).steps).toEqual(["x", "y", "expired", "cancelled"]);
+    expect(readFlowSteps("g.flow.ts", source.replace("urls: true", "urls: false"))).toEqual({
+      steps: [],
+      problem: null,
+    });
   });
 
-  it("an unparsable file has none", () => {
-    expect(readFlowSteps("bad.flow.ts", "export const = ;")).toEqual([]);
+  it("steps it cannot read are a problem, never a guess", () => {
+    const cases = [
+      "export const = ;",
+      `const more = { b: {} };
+       export const a = flow("a", { urls: true, initial: "x", states: { x: {}, ...more } });`,
+      `const states = { x: {} };
+       export const a = flow("a", { urls: true, initial: "x", states });`,
+      `import { flow as define } from "@fast/core/flow";
+       export const a = define("a", { urls: true, initial: "x", states: { x: {} } });`,
+    ];
+    for (const source of cases) {
+      const read = readFlowSteps("a.flow.ts", source);
+      expect(read.steps).toEqual([]);
+      expect(read.problem).toEqual(expect.any(String));
+    }
   });
 });

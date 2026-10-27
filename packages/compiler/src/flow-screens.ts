@@ -131,32 +131,53 @@ export function readFlowScreens(
   return found;
 }
 
+/** A flow file's step paths, or why they cannot be read without running it. */
+export interface FlowStepsRead {
+  readonly steps: string[];
+  readonly problem: string | null;
+}
+
+const URLS_ON = /\burls\s*:\s*true\b/;
+
 /**
  * The step paths a flow file's `urls: true` flows give the pages that use them: every
- * state name, the built-in `cancelled`, and `expired` with `idle`. Empty when the file
- * cannot be read: a page then has no step paths, never wrong ones.
+ * state name, the built-in `cancelled`, and `expired` with `idle`. `states` must be an
+ * object literal in a `flow(...)` call: anything else (a spread, a variable, a renamed
+ * `flow`) is a problem, and the file gives no steps rather than wrong ones.
  */
-export function readFlowSteps(filename: string, source: string): string[] {
+export function readFlowSteps(filename: string, source: string): FlowStepsRead {
   let program: { body: unknown };
   try {
     const parsed = parseSync(filename, source, { sourceType: "module", lang: langFor(filename) });
-    if (parsed.errors.length > 0) return [];
+    if (parsed.errors.length > 0) return { steps: [], problem: "it does not parse" };
     program = parsed.program as unknown as { body: unknown };
   } catch {
-    return [];
+    return { steps: [], problem: "it does not parse" };
   }
   const steps = new Set<string>();
+  let problem: string | null = null;
+  let urlsFlows = 0;
   function visitFlow(call: Node): void {
     const options = ((call.arguments as Node[] | undefined) ?? [])[1];
     if (!isNode(options) || !Object.is(options.type, "ObjectExpression")) return;
     const urls = propertyOf(options, "urls");
     if (!urls || !Object.is(urls.value, true)) return;
+    urlsFlows += 1;
     const states = propertyOf(options, "states");
-    if (!states || !Object.is(states.type, "ObjectExpression")) return;
-    for (const property of (states.properties as Node[] | undefined) ?? []) {
-      const name = keyName(property);
-      if (name !== null) steps.add(name);
+    if (!states || !Object.is(states.type, "ObjectExpression")) {
+      problem = "a urls flow's states is not an object literal";
+      return;
     }
+    const names: string[] = [];
+    for (const property of (states.properties as Node[] | undefined) ?? []) {
+      const name = Object.is(property.type, "Property") ? keyName(property) : null;
+      if (name === null) {
+        problem = "a urls flow's states has a spread or a computed key";
+        return;
+      }
+      names.push(name);
+    }
+    for (const name of names) steps.add(name);
     if (propertyOf(options, "idle")) steps.add("expired");
     steps.add("cancelled");
   }
@@ -175,5 +196,9 @@ export function readFlowSteps(filename: string, source: string): string[] {
     }
   }
   walk(program.body);
-  return [...steps];
+  // urls: true written somewhere the scan did not find a flow() call (a renamed import).
+  if (problem === null && Object.is(urlsFlows, 0) && URLS_ON.test(source)) {
+    problem = "it sets urls: true outside a flow(...) call the scan can read";
+  }
+  return problem === null ? { steps: [...steps], problem: null } : { steps: [], problem };
 }

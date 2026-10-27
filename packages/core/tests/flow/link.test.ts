@@ -1000,3 +1000,43 @@ describe("link(): the origin in production", () => {
     expect(warnings.filter((line) => String(line).includes("server.origin"))).toHaveLength(1);
   });
 });
+
+describe("a code link whose event throws (task 4 re-review)", () => {
+  it("records that it never applied: the link says it no longer works, not already used", async () => {
+    flow("login", {
+      from: "page",
+      initial: "identify",
+      states: {
+        identify: { on: { submit: "otp" } },
+        otp: {
+          enter: ({ link }) => {
+            links.push(link("viaLink", { otherDevice: "code" }));
+          },
+          on: {
+            verify: { input: codeSchema(), handle: ({ fail }) => fail({ code: "wrong" }) },
+            viaLink: {
+              from: "server",
+              handle: () => {
+                throw new Error("the sign-in service is down");
+              },
+            },
+          },
+        },
+      },
+    });
+    const laptop = await startOnLaptop();
+    const token = pathOf(links[0] as string)
+      .split("/")
+      .pop() as string;
+    const sent = await event(
+      "/_fast/flow/login/verify",
+      { eventId: eventId(), state: "otp", input: { code: linkCode(token) } },
+      { cookie: laptop },
+    );
+    expect(sent.status).toBe(500);
+    const page = await open(links[0] as string, { agent: PHONE });
+    expect(page.status).toBe(410);
+    expect(page.text).toContain("This link no longer works");
+    expect(page.text).not.toContain("already used");
+  });
+});

@@ -360,6 +360,7 @@ without the link. `link()` throws `FLOW_LINK` for a page event, an unknown event
 | Another device, `code` | Nothing is applied; the page shows 6 digits, valid until the link expires. Typed in the starting device's own code field (any page event of the current step with a 6-digit `code` input), they apply the link's event there instead of that event. Five wrong codes use the link up |
 | Another device, `approve` | The page shows the asking device (browser and system from its User-Agent) and time, and "Yes, it was me" / "No, secure my account". Each posts the link's event with input `{ approved: true }` or `{ approved: false }`, so the handler branches. Opened in the starting browser, it applies as Yes |
 | Again | The link is claimed before its event is sent, so of two clicks, even at the same moment, one applies and the other gets "You already used this link" with the first answer, and no cookie |
+| A crash between the claim and the step | The link is used up without applying: a process that dies there, or a step that throws, leaves "This link no longer works", and the person asks for a new link |
 | Expired, used up, unknown | A page that says so (410), offering to start again on this device. Never a bare 404 |
 
 **The starting tab after continue-here.** When another device continues a visitor's
@@ -420,7 +421,7 @@ export default function Login() {
 
 | Opt-in | What it does |
 |---|---|
-| `urls: true` | Each state has a path under the page: `/login/identify`, `/login/otp`. The paths are read from the flow file when routes are scanned, for pages that import it; any other path under the page is the ordinary 404, and a route file at a step's path fails `fast build` (`fast dev` warns). The bare page and any other step's path answer 302 to the current step's (the query kept). A step change in the browser adds a history entry for the new path. Back or Forward onto another step's path shows the current step and fixes the URL: the server decides the step, so Back does not undo one; give the state a `back` event for that |
+| `urls: true` | Each state has a path under the page: `/login/identify`, `/login/otp`. The paths are read from the flow file, without running it, for pages that import it by a relative path; write the flow's `states` as an object literal in `flow(...)` (no spread, no variable), or `fast dev` and `fast build` warn, naming the file, and the page gets no step paths. `fast dev` re-reads them when a flow file changes. Any other path under the page is the ordinary 404, and a route file at a step's path fails `fast build` (`fast dev` warns). The bare page and any other step's path answer 302 to the current step's (the query kept). A step change in the browser adds a history entry for the new path. Back or Forward onto another step's path shows the current step and fixes the URL: the server decides the step, so Back does not undo one; give the state a `back` event for that |
 | `screen` and `run.Screen` | Renders the current state's screen, given `{ run }`, without a `Switch`; a state without one renders nothing. A `Switch` keeps working |
 | `redirect` | See State options |
 | `title` | See State options |

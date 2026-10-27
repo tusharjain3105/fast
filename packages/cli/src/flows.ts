@@ -199,6 +199,8 @@ export interface StartFlowsOptions {
   readonly onImportError?: (file: string, error: unknown) => void;
   /** A run moved because its state is gone, a reload, and the like. */
   readonly onNotice?: (line: string) => void;
+  /** `fast dev`: after the flow files were imported again. */
+  readonly onReload?: () => void;
 }
 
 /** `fast start` stops: a state live page-facing runs occupy is gone and nothing maps it. */
@@ -332,6 +334,7 @@ function watchFlows(
     await importFlowFiles(files, `flow=${Date.now()}-${generation}`, options.onImportError);
     const names = core.listFlows().map((flow) => flow.name);
     options.onNotice?.(`flows reloaded: ${names.join(", ")}`);
+    options.onReload?.();
     const orphans = await core.applyOrphanRules(runner.engine, { mode: "dev" });
     for (const line of orphans.warnings) options.onNotice?.(line);
     // New timers or flows may be due sooner than the runner's next look.

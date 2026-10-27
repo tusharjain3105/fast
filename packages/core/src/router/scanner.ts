@@ -106,6 +106,8 @@ export interface ScannedRouteEntry {
    * `<page>/<step>`. Absent for a page with no such flow.
    */
   flowSteps?: string[];
+  /** `.flow` imports whose step paths could not be read statically, each naming the file. */
+  flowStepProblems?: string[];
 }
 
 export interface RouteIndex {
@@ -170,30 +172,54 @@ function pageNavigation(exports: RouteExports): string | undefined {
   return exports.importsFlow ? "server" : exports.literals.navigation;
 }
 
-function stepsOf(info: RouteFileInfo): { flowSteps?: string[] } {
-  const steps = info.exports.importsFlow ? pageFlowSteps(info.filePath, info.exports) : undefined;
-  return steps === undefined ? {} : { flowSteps: steps };
+function stepsOf(info: RouteFileInfo): { flowSteps?: string[]; flowStepProblems?: string[] } {
+  if (!info.exports.importsFlow) return {};
+  const read = pageFlowSteps(info.filePath, info.exports);
+  return {
+    ...(read.steps.length === 0 ? {} : { flowSteps: read.steps }),
+    ...(read.problems.length === 0 ? {} : { flowStepProblems: read.problems }),
+  };
 }
 
 const FLOW_EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx"];
 
-// The step paths a page gets from the `.flow` files it imports, read without running them.
-function pageFlowSteps(filePath: string, exports: RouteExports): string[] | undefined {
+// The step paths a page gets from the `.flow` files it imports, read without running them,
+// and the imports that could not be read, so a missing step path is never silent.
+function pageFlowSteps(
+  filePath: string,
+  exports: RouteExports,
+): { steps: string[]; problems: string[] } {
   const steps = new Set<string>();
+  const problems: string[] = [];
   for (const specifier of exports.flowImports ?? []) {
-    if (!specifier.startsWith(".")) continue;
-    const base = resolve(dirname(filePath), specifier);
-    const file = FLOW_EXTENSIONS.map((ext) => base + ext).find((candidate) => {
-      try {
-        return fs.statSync(candidate).isFile();
-      } catch {
-        return false;
-      }
-    });
-    if (file === undefined) continue;
-    for (const step of readFlowSteps(file, fs.readFileSync(file, "utf8"))) steps.add(step);
+    const base = specifier.startsWith(".") ? resolve(dirname(filePath), specifier) : null;
+    const file =
+      base === null
+        ? undefined
+        : FLOW_EXTENSIONS.map((ext) => base + ext).find((candidate) => {
+            try {
+              return fs.statSync(candidate).isFile();
+            } catch {
+              return false;
+            }
+          });
+    if (file === undefined) {
+      problems.push(
+        `${filePath} imports ${specifier}, which the route scan cannot resolve: if a flow ` +
+          "there sets urls: true, its step paths are off. Import it by a relative path.",
+      );
+      continue;
+    }
+    const read = readFlowSteps(file, fs.readFileSync(file, "utf8"));
+    if (read.problem !== null) {
+      problems.push(
+        `${file}: the route scan cannot read its step paths (${read.problem}), so ${filePath} ` +
+          "has none. Write a urls flow's states as an object literal in flow(...).",
+      );
+    }
+    for (const step of read.steps) steps.add(step);
   }
-  return steps.size === 0 ? undefined : [...steps];
+  return { steps: [...steps], problems };
 }
 
 /**

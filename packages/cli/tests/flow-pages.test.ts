@@ -870,3 +870,28 @@ describe("a route at a urls flow's step path (task 4 review)", () => {
     }
   }, 60_000);
 });
+
+describe("fast dev: editing a urls flow refreshes its pages' step paths (task 4 re-review)", () => {
+  it("a state added to the flow file is a step path without a restart", async () => {
+    const dir = writeApp("fast-flow-steps-reload-", TASK4);
+    const server = await serve(dir, "dev");
+    try {
+      expect((await fetch(`${server.origin}/stepper/third`)).status).toBe(404);
+      write(
+        dir,
+        "flows/stepper.flow.ts",
+        TASK4["flows/stepper.flow.ts"].replace("second: {}", "second: {}, third: {}"),
+      );
+      let status = 404;
+      for (let i = 0; i < 60 && status === 404; i++) {
+        await Bun.sleep(100);
+        status = (await fetch(`${server.origin}/stepper/third`, { redirect: "manual" })).status;
+      }
+      // The run is on its first step: the new step's path is a page that redirects there.
+      expect(status).toBe(302);
+    } finally {
+      await server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});

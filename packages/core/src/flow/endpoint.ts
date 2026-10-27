@@ -266,14 +266,21 @@ async function sendLinkCode(
     return null;
   }
   if (!store.useLink(match.hash, now, "code", null)) return null;
-  const result = await engine.send(definition, { id: run.id }, match.event, undefined, {
-    eventId: body.eventId,
-    sender: "server",
-    actor: "link",
-    request: context.request,
-    session: context.session,
-    page,
-  });
+  let result: SendResult;
+  try {
+    result = await engine.send(definition, { id: run.id }, match.event, undefined, {
+      eventId: body.eventId,
+      sender: "server",
+      actor: "link",
+      request: context.request,
+      session: context.session,
+      page,
+    });
+  } catch (error) {
+    // Claimed but never applied: the link says it no longer works, not that it was used.
+    store.setLinkResult(match.hash, { state: run.state, applied: false });
+    throw error;
+  }
   store.setLinkResult(match.hash, { state: result.state, applied: result.applied });
   return result;
 }

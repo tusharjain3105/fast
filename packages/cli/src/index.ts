@@ -111,7 +111,6 @@ const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
 
-/** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
 /** A client route registration's `flowSteps` field, empty for a page without step paths. */
 function flowStepsField(steps: readonly string[] | undefined): string {
   return steps === undefined ? "" : `, flowSteps: ${JSON.stringify(steps)}`;
@@ -120,6 +119,7 @@ function flowStepsField(steps: readonly string[] | undefined): string {
 /** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
 const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
 
+/** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
 function isClientHttpError(error: unknown): error is HttpError {
   return isHttpError(error) && error.status < 500;
 }
@@ -1060,7 +1060,8 @@ export default function Page() {
     function pageRoutesFrom(
       entries: import("../../core/src/router/scanner").ScannedRouteEntry[],
     ): LoadableRoute[] {
-      for (const line of flowStepCollisions(entries)) {
+      const stepProblems = entries.flatMap((entry) => entry.flowStepProblems ?? []);
+      for (const line of [...flowStepCollisions(entries), ...stepProblems]) {
         if (stepCollisionsShown.has(line)) continue;
         stepCollisionsShown.add(line);
         console.warn(kleur.yellow(`[flows] ${line}`));
@@ -4437,6 +4438,14 @@ export default undefined;
           console.error(kleur.red(`[flows] could not load ${file}:`), error);
         },
         onNotice: (line) => console.warn(kleur.yellow(`[flows] ${line}`)),
+        // A page's step paths are read from the flow files it imports: re-read them.
+        onReload: () => {
+          try {
+            routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+          } catch (e) {
+            console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+          }
+        },
       });
     } catch (error) {
       if (!isFlowsRefusal(error)) throw error;
@@ -4830,6 +4839,10 @@ export default undefined;
         flowSteps: entry.flowSteps,
       }));
     // PRD-150: a route at a urls flow's step path would shadow that step.
+    for (const entry of scannedRoutes) {
+      for (const line of entry.flowStepProblems ?? [])
+        console.warn(kleur.yellow(`[flows] ${line}`));
+    }
     const stepCollisions = flowStepCollisions(scannedRoutes);
     if (stepCollisions.length > 0) {
       for (const line of stepCollisions) console.error(kleur.red(`✖ ${line}`));

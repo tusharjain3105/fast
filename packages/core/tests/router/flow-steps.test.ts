@@ -64,6 +64,34 @@ describe("scanRoutes(): flow step paths", () => {
   });
 });
 
+describe("scanRoutes(): flow steps it cannot read", () => {
+  it("a spread in states, or a .flow import it cannot resolve, is named on the entry", async () => {
+    write(
+      "flows/spread.flow.ts",
+      `const more = { b: {} };\nexport const s = flow("s", { urls: true, initial: "a", states: { a: {}, ...more } });\n`,
+    );
+    write(
+      "routes/spread.tsx",
+      `import { s } from "../flows/spread.flow";\nexport default function P() { return null; }\n`,
+    );
+    write(
+      "routes/aliased.tsx",
+      `import { t } from "~/flows/other.flow";\nexport default function P() { return null; }\n`,
+    );
+    try {
+      const entries = await scanRoutes(ROUTES);
+      const byPath = Object.fromEntries(entries.map((entry) => [entry.path, entry]));
+      expect(byPath["/spread"]?.flowSteps).toBeUndefined();
+      expect(byPath["/spread"]?.flowStepProblems?.[0]).toContain("spread.flow.ts");
+      expect(byPath["/aliased"]?.flowStepProblems?.[0]).toContain("~/flows/other.flow");
+      expect(byPath["/login"]?.flowStepProblems).toBeUndefined();
+    } finally {
+      rmSync(join(ROUTES, "spread.tsx"));
+      rmSync(join(ROUTES, "aliased.tsx"));
+    }
+  });
+});
+
 describe("matchRoute(): <page>/<step>", () => {
   const page = (): null => null;
 
