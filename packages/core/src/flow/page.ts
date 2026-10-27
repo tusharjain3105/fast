@@ -4,6 +4,7 @@
 
 import { _scopedRenderIds } from "../reactivity/env";
 import { serverStorage, type FastServerContext } from "../server/context";
+import { _csrfCookieName, CSRF_COOKIE } from "../server/csrf";
 import { error } from "../server/http-error";
 import { _isPrebuild } from "../ssr/prebuild";
 import { defaultFlowEngine, expireRun, isIdle } from "./engine";
@@ -25,6 +26,19 @@ export function isThenable(value: unknown): boolean {
 
 function pageError(flow: CompiledFlow, message: string): Error {
   return flowError("FLOW_PAGE", flow.name, `flow "${flow.name}": ${message}`);
+}
+
+/**
+ * The visitor-run cookie for `request`: `__Host-fast-flow-<name>`, Secure, in production
+ * or over https, so a sibling subdomain cannot plant one; the plain name over http in
+ * development. The same rule as the CSRF cookie's.
+ */
+export function flowCookieFor(
+  flow: string,
+  request: Request,
+): { readonly name: string; readonly secure: boolean } {
+  const secure = Object.is(_csrfCookieName(request), CSRF_COOKIE);
+  return { name: secure ? `__Host-${flowCookieName(flow)}` : flowCookieName(flow), secure };
 }
 
 /**
@@ -143,15 +157,17 @@ export function pageEvents(flow: CompiledFlow, state: string): string[] {
 }
 
 /**
- * What a page sees of `run` (null: none yet), for a render or an event's answer. A
- * visitor's run id stays in its HttpOnly cookie: `showId` is false for one (9a).
+ * What a page sees of `run` (null: none yet), for a render or an event's answer.
+ * `showId` is false for a visitor's run, whose id stays in its HttpOnly cookie (9a).
+ * `restartable` is a visitor's or a user's own run: once it ended, the page may send the
+ * initial state's events to start a new one. A keyed run's first event is server-only.
  */
 export function runPayload(
   flow: CompiledFlow,
   store: FlowStore,
   run: RunRecord | null,
   now: number,
-  showId: boolean,
+  options: { readonly showId: boolean; readonly restartable: boolean },
 ): FlowPage {
   const state = run?.state ?? flow.initial;
   const ended = !Object.is(run?.endedAt ?? null, null);
@@ -160,11 +176,13 @@ export function runPayload(
     view: viewOf(flow, run?.data ?? initialData(flow), state),
     errors: Object.freeze({}),
     rev: run?.rev ?? 0,
-    id: showId ? (run?.id ?? null) : null,
+    id: options.showId ? (run?.id ?? null) : null,
     cooldowns: Object.freeze(run ? cooldownsOf(flow, store, run, now) : {}),
     timers: Object.freeze(run ? timersOf(store, run) : []),
     now,
-    events: Object.freeze(ended ? [] : pageEvents(flow, state)),
+    events: Object.freeze(
+      ended ? (options.restartable ? pageEvents(flow, flow.initial) : []) : pageEvents(flow, state),
+    ),
   });
 }
 
@@ -230,7 +248,7 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
   // Every use() is a request read, whatever the per mode or access() reads: a cached
   // static or ISR fill must never hand one visitor's run to the next. Reading the run
   // cookie through the request's own jar is what records it (and BYPASSes the fill).
-  const visitorRun = context.cookies.get(flowCookieName(flow.name));
+  const visitorRun = context.cookies.get(flowCookieFor(flow.name, context.request).name);
   const engine = defaultFlowEngine();
   const store = engine.openedStore();
   if (!store) {
@@ -245,8 +263,11 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
     : keyedRun(flow, store, key, context);
   const run = found ? currentRun(store, found, now) : null;
   // The cookie is a visitor run's only credential, so its id stays out of the page.
-  const showId = !Object.is(key, undefined) || !Object.is(flow.per, "visitor");
-  const page = runPayload(flow, store, run, now, showId);
+  const implicit = Object.is(key, undefined);
+  const page = runPayload(flow, store, run, now, {
+    showId: !implicit || !Object.is(flow.per, "visitor"),
+    restartable: implicit,
+  });
   // Only a render ships state to the browser; a call from a handler just reads.
   const ids = _scopedRenderIds();
   if (ids) ids.registry[flowPayloadKey(flow.name, key)] = page;

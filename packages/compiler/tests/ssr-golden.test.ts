@@ -41,6 +41,8 @@ const APPS: GoldenApp[] = [
         "its loader calls csrfToken(), which sets a cookie and so needs a request; the harness has none",
       "routes/flow-page/index.tsx":
         "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-page/user.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
       "routes/flow-page/indirect.tsx":
         "its component calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
     },

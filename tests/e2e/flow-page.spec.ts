@@ -44,7 +44,7 @@ test.describe("flow.use(): the first paint is the run's real step", () => {
     await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
 
     // 9a: the run id is in the HttpOnly cookie and nowhere in the page.
-    const cookie = (await page.context().cookies()).find((c) => c.name === "fast-flow-wizard");
+    const cookie = (await page.context().cookies()).find((c) => c.name.endsWith("fast-flow-wizard"));
     expect(cookie?.httpOnly).toBe(true);
     expect(html).not.toContain(cookie?.value as string);
     expect(await page.evaluate(() => document.cookie)).not.toContain("fast-flow-wizard");
@@ -150,6 +150,47 @@ test.describe("run.send() and run.event(): events through the endpoint", () => {
     expect(new Set(sent).size).toBe(1);
     await page.reload();
     await expect(page.getByTestId("flow-bumps")).toHaveText("bumps 1");
+  });
+
+  test("10a: a per-user flow signed out renders its first step; the first event answers 401", async ({
+    page,
+  }) => {
+    await page.goto("/flow-page/user");
+    await expect(page.getByTestId("flow-step")).toHaveText("intro");
+    await page.waitForLoadState("networkidle");
+    const answer = page.waitForResponse((r) => r.url().includes("/_fast/flow/user-profile/start"));
+    await page.getByTestId("flow-start").click();
+    expect((await answer).status()).toBe(401);
+    await expect(page.getByTestId("flow-error-state")).toHaveText("unauthorized");
+    await expect(page.getByTestId("flow-step")).toHaveText("intro");
+  });
+
+  test("the first answer lost: the resend finds the same run and its cookie comes back", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/flow-page");
+    await page.waitForLoadState("networkidle");
+    const sent: string[] = [];
+    let lost = false;
+    await page.route("**/_fast/flow/wizard/begin", async (route) => {
+      sent.push(JSON.parse(route.request().postData() ?? "{}").eventId as string);
+      if (lost) return route.continue();
+      lost = true;
+      // The server applies it and sets the cookie; the browser never sees the answer.
+      await route.fetch();
+      await route.abort("connectionreset");
+    });
+    await page.getByTestId("flow-name").fill("Lost");
+    await page.getByTestId("flow-begin").click();
+    await expect(page.getByTestId("flow-step")).toHaveText("Details for Lost");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    const cookie = (await context.cookies()).find((c) => c.name.endsWith("fast-flow-wizard"));
+    expect(cookie?.httpOnly).toBe(true);
+    const res = await page.reload();
+    expect(await res?.text()).toContain("Lost");
+    await expect(page.getByTestId("flow-step")).toHaveText("Details for Lost");
   });
 
   test("U18: a stale tab acting after another moved on shows the current step and a notice", async ({

@@ -120,6 +120,9 @@ interface FlowHandle {
 `send` and `event` accept only events marked `from: "page"` (on the event or the
 flow), with the input typed from the event's schema.
 
+Read fields through the handle: `run.state` in JSX updates when the run moves, but
+`const { state } = run` copies the value once and never updates.
+
 `use()` runs while the page renders on the server and reads the run there, so the
 first paint is the real step: no loading state, no first step flashing on refresh.
 
@@ -127,7 +130,7 @@ first paint is the real step: no loading state, no first step flashing on refres
 |---|---|---|
 | No run yet | `initial`, its view from the data's defaults | No: the first event creates the run |
 | A run in progress | Its current state | |
-| The run ended | Its final state, until retention removes it; then `initial` | |
+| The run ended | Its final state, until retention removes it; then `initial`. The final state offers the initial state's events, so the person can start again: sending one begins a new run (a visitor's cookie is replaced) | |
 | Idle too long | `expired` (saved as the next event would) | |
 | `per: "user"` with nobody signed in | `initial`; the first event answers 401 until they sign in | No |
 | A key or `{ id }` the page passed, with no run or refused by `access()` | The page answers 404 | No |
@@ -169,20 +172,37 @@ applies it once. Only nodes that read a changed field re-render.
 
 | What the network does | What the handle does |
 |---|---|
-| Slow answer | `pending` at once; `slow` after 8 s; the state waits for the server |
-| Fails (offline, timeout, 5xx) | Resends the same event id after 1 s, 2 s and 4 s, then `error: "offline"`; `retry()` or the browser's `online` event sends it again |
+| Slow answer | `pending` at once; `slow` once one request has waited 8 s; the state waits for the server |
+| Fails (offline, a 5xx, or no whole answer within 15 s) | Resends the same event id after 1 s, 2 s and 4 s, then `error: "offline"` with `pending` and `slow` false; `retry()` or the browser's `online` event sends it again |
 | Two sends in a row | Queued per run, in order; the same event and input while one is on its way is one send |
 | The run moved on elsewhere | 409: the current state and view, and `notice` |
 | Countdowns | From the server's due times and its clock, so a slow answer does not skew them |
 
-The endpoint checks, in order: CSRF for a form body (JSON needs no token), that the
-event is `from: "page"` (403, the same for an unknown event), `access()` for a run the
-page opened by key (404), then the input against the event's schema (422
-problem+json with each issue's path). It answers `{ applied, state, view, errors, rev,
-... }`, 409 when the state the page showed is not the run's, or 429 during a cooldown.
-The first event of a visitor's run sets the `fast-flow-<name>` cookie (HttpOnly,
-SameSite=Lax, kept for the flow's `retain`); a resend of that event whose answer was
-lost finds the same run. The endpoint exists only in an app with flows.
+The endpoint checks, in order: CSRF for a form body (JSON needs no token), then the
+middleware chain of the flow's file (the root chain for `flows/`), then that the event
+is `from: "page"`, then `access()` for a run the page opened by key, then the input
+against the event's schema (422 problem+json with each issue's path). An unknown flow,
+an unknown or server-only event, and a run the page may not open all get the same 404,
+so no name can be probed. It answers `{ applied, state, view, errors, rev, ... }`, 409
+when the state the page showed is not the run's, or 429 during a cooldown. Event ids
+are 22 to 64 letters, digits, `-` or `_`; the handle makes random ones.
+
+The first event of a visitor's run sets its cookie: HttpOnly, SameSite=Lax, kept for
+the flow's `retain`. In production, or over https, it is `__Host-fast-flow-<name>` and
+Secure, so a sibling subdomain cannot plant one; in development over http it is
+`fast-flow-<name>`, as the CSRF cookie is. A resend of that first event whose answer
+was lost finds the same run and gets the cookie again, but only while the run is still
+at the step that event made.
+
+A run keyed by a per function cannot be started from a page: its first event is
+server-only (`start()` or `send()` by key), and the page reaches it by `use({ key })`
+or `use({ id })` through `access()`. An event for one without its run answers the
+same 404.
+
+A form posted natively, without JavaScript, carries no state shown, so the stale
+check does not apply to it. JSON events need no CSRF token, so each request without a
+cookie can start a visitor's run; `rateLimit` (PRD-146) will cap that, and retention
+removes the runs left behind. The endpoint exists only in an app with flows.
 
 `send` never throws for a refused event. It throws for developer errors: a handler
 that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
@@ -497,7 +517,8 @@ never loads the engine from the request path (it lives in `@fast/core/flow`, whi
   `send()` between flows cover login and onboarding.
 - No serverless deploys: timers need a process that stays up (`fast start`).
 - Forms without JavaScript, live updates between tabs and links come in a later
-  release; a form's files are not sent by the handle yet.
+  release. A form with a file input or `enctype="multipart/form-data"` is not sent by
+  the handle: it posts natively.
 - `rateLimit` is stored but not enforced until then.
 - A page renders a flow per request. Every `use()` counts as a read of the request,
   whatever the `per` mode and whatever `access()` reads, so a static or ISR page that

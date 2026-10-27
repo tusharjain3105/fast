@@ -250,6 +250,37 @@ describe("use(): per visitor", () => {
     );
   });
 
+  it("a final state offers the start events, so a returning visitor can begin again", async () => {
+    const login = loginFlow();
+    const started = await login.start({}, { key: { visitor: "v1" } });
+    await login.send({ id: started.id }, "submit", { email: "a@example.com" });
+    await login.send({ id: started.id }, "finish");
+    const page = await render(() => h("p", null, login.use().state), {
+      cookies: { [flowCookieName("login")]: started.id },
+    });
+    expect(page.state[flowPayloadKey("login")]).toMatchObject({
+      state: "done",
+      events: ["submit"],
+    });
+  });
+
+  it("over https the run is read from the __Host- cookie only", async () => {
+    const login = loginFlow();
+    const started = await login.start({}, { key: { visitor: "v1" } });
+    await login.send({ id: started.id }, "submit", { email: "a@example.com" });
+    const request = new Request("https://example.com/login");
+    const secure = await render(() => h("p", null, login.use().state), {
+      request,
+      cookies: { [`__Host-${flowCookieName("login")}`]: started.id },
+    });
+    expect(secure.html).toContain(">otp</p>");
+    const planted = await render(() => h("p", null, login.use().state), {
+      request,
+      cookies: { [flowCookieName("login")]: started.id },
+    });
+    expect(planted.html).toContain(">identify</p>");
+  });
+
   it("idle too long: expired, saved as the engine would", async () => {
     const login = loginFlow();
     const started = await login.start({}, { key: { visitor: "v1" } });

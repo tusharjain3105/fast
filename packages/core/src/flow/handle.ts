@@ -212,7 +212,6 @@ function formInput(form: HTMLFormElement, submitter: Element | null): Record<str
   if (name) fields.append(name, submitter?.getAttribute("value") ?? "");
   const input: Record<string, unknown> = {};
   for (const [key, value] of fields) {
-    // A file cannot travel in the JSON body; forms with files post natively (task 3).
     if (RESERVED_FIELDS.has(key) || typeof value !== "string") continue;
     const seen = input[key];
     if (Object.is(seen, undefined)) input[key] = value;
@@ -225,8 +224,13 @@ function formInput(form: HTMLFormElement, submitter: Element | null): Record<str
 // One listener for every handle: a form whose action is run.event(name) sends through
 // its handle. Without JavaScript the same form posts natively.
 function onSubmit(event: Event): void {
+  // Another handler took this submit already.
+  if (event.defaultPrevented) return;
   const form = event.target as HTMLFormElement | null;
   if (!form || !Object.is(form.tagName, "FORM")) return;
+  // Files cannot travel in the JSON body: such a form posts natively.
+  const multipart = Object.is(form.getAttribute("enctype")?.toLowerCase(), "multipart/form-data");
+  if (multipart || form.querySelector('input[type="file"]')) return;
   const action = form.getAttribute("action");
   if (!action) return;
   const base = "http://fast.invalid";
@@ -333,10 +337,14 @@ export function createFlowHandle<
   function setBusy(busy: boolean): void {
     if (Object.is(pending.peek(), busy)) return;
     pending.set(busy);
-    if (busy) {
-      slowTimer = setTimeout(() => slow.set(true), SLOW_AFTER_MS);
-      return;
-    }
+  }
+
+  // `slow` times one request, from when it starts: a resend starts the clock again.
+  function startSlowClock(): void {
+    slowTimer = setTimeout(() => slow.set(true), SLOW_AFTER_MS);
+  }
+
+  function stopSlowClock(): void {
     if (!Object.is(slowTimer, null)) clearTimeout(slowTimer as ReturnType<typeof setTimeout>);
     slowTimer = null;
     slow.set(false);
@@ -370,9 +378,8 @@ export function createFlowHandle<
     return result(false);
   }
 
-  async function deliver(job: Job): Promise<FlowSendResult | null> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  // One request and its whole answer: null when it failed and should be sent again.
+  async function request(job: Job, signal: AbortSignal): Promise<FlowSendResult | null> {
     let response: Response;
     try {
       response = await fetch(flowEventUrl(flow, job.name, urlRun()), {
@@ -380,12 +387,10 @@ export function createFlowHandle<
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({ eventId: job.eventId, state: job.shown, input: job.input ?? null }),
-        signal: controller.signal,
+        signal,
       });
     } catch {
       return null;
-    } finally {
-      clearTimeout(timeout);
     }
     if (response.status >= 500) return null;
     let body: unknown = null;
@@ -398,6 +403,27 @@ export function createFlowHandle<
     return settle(response.status, body);
   }
 
+  // The timeout covers the answer's body too: a body that stalls is a failed attempt.
+  async function deliver(job: Job): Promise<FlowSendResult | null> {
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const expired = new Promise<"timeout">((resolve) => {
+      timeout = setTimeout(() => {
+        controller.abort();
+        resolve("timeout");
+      }, REQUEST_TIMEOUT_MS);
+    });
+    startSlowClock();
+    try {
+      const outcome = await Promise.race([request(job, controller.signal), expired]);
+      return Object.is(outcome, "timeout") ? null : (outcome as FlowSendResult | null);
+    } finally {
+      if (!Object.is(timeout, null))
+        clearTimeout(timeout as unknown as ReturnType<typeof setTimeout>);
+      stopSlowClock();
+    }
+  }
+
   function pump(): void {
     if (inFlight || !Object.is(waiting, null) || offline) return;
     const job = queue[0];
@@ -408,8 +434,12 @@ export function createFlowHandle<
       if (Object.is(answer, null)) {
         job.attempts += 1;
         if (job.attempts > RESEND_DELAYS_MS.length) {
+          // Nothing is on its way now: the page shows offline, not a spinner.
           offline = true;
-          error.set("offline");
+          batch(() => {
+            error.set("offline");
+            setBusy(false);
+          });
           return;
         }
         waiting = setTimeout(
@@ -431,7 +461,10 @@ export function createFlowHandle<
   function retry(): void {
     if (!offline) return;
     offline = false;
-    error.set(null);
+    batch(() => {
+      error.set(null);
+      if (queue[0]) setBusy(true);
+    });
     if (queue[0]) queue[0].attempts = 0;
     pump();
   }
@@ -462,7 +495,8 @@ export function createFlowHandle<
       promise,
       resolve,
     });
-    setBusy(true);
+    // While offline the send waits for retry() with the rest of the queue.
+    if (!offline) setBusy(true);
     pump();
     return promise;
   }

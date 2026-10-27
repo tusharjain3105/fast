@@ -1,8 +1,9 @@
 // PRD-150 FR3: POST /_fast/flow/<name>/<event>, the one way a page sends an event.
 //
 // Checks run in a fixed order, each before anything the next could reveal: CSRF (PRD-78),
-// then whether the page may send the event at all (`from: "page"`), then `access()` for a
-// keyed run, then the input against the event's schema (PRD-145). The answer is the run
+// then the app's middleware, then whether the page may send the event at all
+// (`from: "page"`), then `access()` for a keyed run, then the input against the event's
+// schema (PRD-145). The answer is the run
 // as the page should now show it, a 409 with the current state for a stale tab, or
 // problem+json.
 
@@ -19,11 +20,19 @@ import { checkJson, parseJsonBody } from "../validation/body-guard";
 import { type ValidationIssue, validationProblem } from "../validation/error";
 import { defaultFlowEngine, type FlowEngine } from "./engine";
 import { randomBase62, isRunId } from "./ids";
-import { currentRun, eventSpec, isThenable, pageUserKey, runById, runPayload } from "./page";
+import {
+  currentRun,
+  eventSpec,
+  flowCookieFor,
+  isThenable,
+  latestRun,
+  pageUserKey,
+  runById,
+  runPayload,
+} from "./page";
 import {
   FLOW_EVENT_ID_FIELD,
   FLOW_STATE_FIELD,
-  flowCookieName,
   type FlowPage,
   parseFlowEventPath,
 } from "./payload-key";
@@ -33,7 +42,8 @@ import type { AnyFlow, CompiledFlow, RunRef, SendResult } from "./types";
 import { currentVersion } from "./version";
 
 // Engine rows use `$...` and `timer:...`; a page's ids are plain tokens.
-const EVENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+// At least 22 characters: about 128 bits when random, as the handle's `ev_` ids are.
+const EVENT_ID = /^[A-Za-z0-9_-]{22,64}$/;
 const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
 
 export interface FlowEndpointOptions {
@@ -72,6 +82,14 @@ function answer(status: number, page: FlowPage, applied: boolean, extra: object 
     { status, headers: { "Cache-Control": "no-store" } },
   );
 }
+
+// One answer for every name or run a page may not reach, so none of them can be probed.
+function notFound(): Response {
+  return problem(404, "Not Found");
+}
+
+// A visitor's run with nothing to show yet: no id, and the initial state's events.
+const VISITOR = { showId: false, restartable: true } as const;
 
 function unreadable(path: string, message: string): Response {
   return validationProblem(400, [{ path: [path], message }]);
@@ -144,7 +162,7 @@ async function readBody(request: Request): Promise<EventBody | Response> {
     return unreadable("body", `Expected application/json or a form body, got ${essence}`);
   }
   if (!Object.is(eventId, undefined) && (typeof eventId !== "string" || !EVENT_ID.test(eventId))) {
-    return unreadable("eventId", "An event id is 8 to 64 letters, digits, - or _");
+    return unreadable("eventId", "An event id is 22 to 64 letters, digits, - or _");
   }
   if (!Object.is(state, undefined) && typeof state !== "string") {
     return unreadable("state", "The state shown is a state name");
@@ -172,16 +190,6 @@ function visitorKey(flow: string, eventId: string): string {
   return `ev.${Buffer.from(hasher.digest()).toString("base64url").slice(0, 22)}`;
 }
 
-function liveOrNull(
-  store: ReturnType<FlowEngine["openedStore"]>,
-  run: RunRecord | null,
-  now: number,
-): RunRecord | null {
-  if (!run || Object.is(store, null)) return null;
-  const current = currentRun(store as NonNullable<typeof store>, run, now);
-  return Object.is(current.endedAt, null) ? current : null;
-}
-
 /** What `POST /_fast/flow/<name>/<event>` answers. */
 export async function handleFlowEvent(
   request: Request,
@@ -189,7 +197,7 @@ export async function handleFlowEvent(
 ): Promise<Response> {
   const url = new URL(request.url);
   const target = parseFlowEventPath(url.pathname);
-  if (Object.is(target, null)) return problem(404, "Not Found");
+  if (Object.is(target, null)) return notFound();
   if (!Object.is(request.method, "POST")) {
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   }
@@ -203,18 +211,17 @@ export async function handleFlowEvent(
   }
   const { flow: name, event } = target as { flow: string; event: string };
   const definition = (options.lookup ?? lookupFlow)(name);
-  if (Object.is(definition, null)) return problem(404, "Not Found");
-  const flow = (definition as AnyFlow)._compiled;
-  // Unknown and server-only answer alike: a page learns nothing about server events.
-  if (!isPageEvent(flow, event)) {
-    return problem(403, "Forbidden", "This event is not sent from a page.");
-  }
-  const body = await readBody(request);
-  if (body instanceof Response) return body;
 
   const hideErrors = options.hideErrors ?? hideErrorsByDefault();
   const describe = `flow ${name}.${event}`;
   const invoke = async (): Promise<Response> => {
+    // After the middleware: a request it refuses learns nothing about flow or event names.
+    // Unknown flow, unknown event and server-only event answer alike.
+    if (Object.is(definition, null) || !isPageEvent((definition as AnyFlow)._compiled, event)) {
+      return notFound();
+    }
+    const body = await readBody(request);
+    if (body instanceof Response) return body;
     try {
       const context = serverStorage.getStore() as FastServerContext;
       return await apply(definition as AnyFlow, event, body, context, url, options);
@@ -234,14 +241,17 @@ export async function handleFlowEvent(
     }
   };
 
-  const establish = options.withContext ?? withRequestContext;
-  const chain = Object.is(options.middleware, undefined)
+  // The chain of the flow's file, as rpc() picks one; an unknown name gets the root
+  // chain, which is what a file in flows/ runs anyway.
+  const middleware = options.middleware;
+  const chain = Object.is(middleware, undefined)
     ? []
     : resolveModuleChain(
-        (options.middleware as NonNullable<FlowEndpointOptions["middleware"]>).entries,
-        flow.site ?? "",
-        (options.middleware as NonNullable<FlowEndpointOptions["middleware"]>).routesDir,
+        (middleware as NonNullable<typeof middleware>).entries,
+        definition?._compiled.site ?? "",
+        (middleware as NonNullable<typeof middleware>).routesDir,
       );
+  const establish = options.withContext ?? withRequestContext;
   return establish(request, async () => {
     const context = serverStorage.getStore();
     if (Object.is(chain.length, 0) || Object.is(context, undefined)) return invoke();
@@ -251,6 +261,9 @@ export async function handleFlowEvent(
     });
   });
 }
+
+// A run created by a page's first event: `$start` is rev 1 and that event's step rev 2.
+const FIRST_EVENT_REV = 2;
 
 async function apply(
   definition: AnyFlow,
@@ -264,65 +277,78 @@ async function apply(
   const engine = options.engine?.() ?? defaultFlowEngine();
   const store = await engine.store();
   const now = engine.now();
-  const cookieName = flowCookieName(flow.name);
+  const cookie = flowCookieFor(flow.name, context.request);
   const runParam = url.searchParams.get("run");
 
-  let shown: RunRecord | null;
+  // `live`: the run this event acts on, or null for a new one. `showing`: what the page
+  // shows, which may be a run that ended (its final state offers the start events).
+  let live: RunRecord | null;
+  let showing: RunRecord | null;
   let ref: RunRef;
   let showId = true;
+  let restartable = true;
   // A visitor's cookie to set once the step names its run.
   let setsCookie = false;
 
   if (!Object.is(runParam, null)) {
-    // A keyed run (or use({ id })): access() decides, and anything else is a 404.
+    // A keyed run (or use({ id })): access() decides, and anything else is the same 404.
     const run = isRunId(runParam) ? runById(store, flow.name, runParam as string) : null;
-    if (!run || !flow.access) return problem(404, "Not Found");
+    if (!run || !flow.access) return notFound();
     let allowed = (flow.access as (args: { data: unknown; session: unknown }) => unknown)({
       data: run.data,
       session: context.session,
     });
     if (isThenable(allowed)) allowed = await allowed;
-    if (!Object.is(allowed, true)) return problem(404, "Not Found");
-    shown = currentRun(store, run, now);
+    if (!Object.is(allowed, true)) return notFound();
+    live = currentRun(store, run, now);
+    showing = live;
     ref = { id: run.id };
+    restartable = false;
   } else if (Object.is(flow.per, "visitor")) {
     showId = false;
-    const cookie = context.cookies.get(cookieName);
-    // An ended run behind the cookie: the next event starts over, with a new cookie.
-    shown = liveOrNull(store, isRunId(cookie) ? runById(store, flow.name, cookie) : null, now);
-    if (!shown) {
+    const value = context.cookies.get(cookie.name);
+    const found = isRunId(value) ? runById(store, flow.name, value) : null;
+    showing = found ? currentRun(store, found, now) : null;
+    live = showing && Object.is(showing.endedAt, null) ? showing : null;
+    if (!live) {
       const created = store.findLiveRun(flow.name, visitorKey(flow.name, body.eventId));
       if (created) {
-        // Only the step that event made re-issues the cookie: once the run moved on, an
-        // event id seen in transit is no key to it.
+        // Only while the run is still at the step that event made does a resend
+        // re-issue the cookie: once it moved, an event id seen in transit is no key to it.
         const recorded = store.getEvent(created.id, body.eventId);
-        if (!recorded || !Object.is(recorded.at, created.updatedAt)) {
-          return answer(409, runPayload(flow, store, null, now, false), false);
+        if (!recorded || !Object.is(created.rev, FIRST_EVENT_REV)) {
+          return answer(409, runPayload(flow, store, null, now, VISITOR), false);
         }
-        shown = created;
+        live = created;
+        showing = created;
       }
       setsCookie = true;
     }
-    ref = shown ? { id: shown.id } : { visitor: visitorKey(flow.name, body.eventId) };
+    ref = live ? { id: live.id } : { visitor: visitorKey(flow.name, body.eventId) };
   } else if (Object.is(flow.per, "user")) {
     const user = pageUserKey(context);
     if (!user) return problem(401, "Unauthorized", "Sign in to continue.");
-    shown = liveOrNull(store, store.findLiveRun(flow.name, user), now);
+    const found = store.findLiveRun(flow.name, user);
+    const current = found ? currentRun(store, found, now) : null;
+    live = current && Object.is(current.endedAt, null) ? current : null;
+    showing = live ?? current ?? latestRun(store, flow.name, user);
     ref = { user };
   } else {
-    // A per function's runs are reached by their key's run id, checked by access().
-    return problem(404, "Not Found");
+    // A per function's runs start on the server; a page reaches one by its id.
+    return notFound();
   }
+  const shape = { showId, restartable };
 
-  const replay = shown ? store.getEvent(shown.id, body.eventId) : null;
+  const replay = live ? store.getEvent(live.id, body.eventId) : null;
   if (Object.is(replay, null)) {
-    const state = shown?.state ?? flow.initial;
-    if (!Object.is(body.state, undefined) && !Object.is(body.state, state)) {
-      return answer(409, runPayload(flow, store, shown, now, showId), false);
+    const shown = showing?.state ?? flow.initial;
+    if (!Object.is(body.state, undefined) && !Object.is(body.state, shown)) {
+      return answer(409, runPayload(flow, store, showing, now, shape), false);
     }
     // A run pinned to older code is checked by that code's schema, in the engine.
-    const spec = eventSpec(flow, state, event);
-    const latest = !shown || Object.is(shown.version, currentVersion(definition)) || !flow.pin;
+    const acting = live?.state ?? flow.initial;
+    const spec = eventSpec(flow, acting, event);
+    const latest = !live || Object.is(live.version, currentVersion(definition)) || !flow.pin;
     if (latest && spec?.input && Object.is(spec.from, "page")) {
       const checked = await checkStandard(spec.input, body.input);
       if (!checked.ok) return validationProblem(422, checked.issues);
@@ -337,12 +363,13 @@ async function apply(
   });
   // The engine also replays an event id from an ended run of the same key; without the
   // cookie that run was never this request's to see.
-  if (setsCookie && Object.is(shown, null) && result.duplicate) {
-    return answer(409, runPayload(flow, store, null, now, false), false);
+  if (setsCookie && Object.is(live, null) && result.duplicate) {
+    return answer(409, runPayload(flow, store, null, now, VISITOR), false);
   }
   if (setsCookie && !Object.is(result.runId, null)) {
-    context.cookies.set(cookieName, result.runId as string, {
+    context.cookies.set(cookie.name, result.runId as string, {
       httpOnly: true,
+      secure: cookie.secure,
       sameSite: "lax",
       path: "/",
       // As long as the run can still be shown: until retention removes it.
@@ -350,9 +377,9 @@ async function apply(
     });
   }
 
-  const after = Object.is(result.runId, null) ? shown : store.getRun(result.runId as string);
+  const after = Object.is(result.runId, null) ? showing : store.getRun(result.runId as string);
   const visible = after && Object.is(after.erasedAt, null) ? after : null;
-  const page = runPayload(flow, store, visible, engine.now(), showId);
+  const page = runPayload(flow, store, visible, engine.now(), shape);
   const extra = result.duplicate ? { duplicate: true } : {};
   if (result.applied) {
     return answer(200, { ...page, errors: result.errors ?? {} }, true, extra);
@@ -366,7 +393,7 @@ async function apply(
       return validationProblem(422, issues);
     }
     case "server-only":
-      return problem(403, "Forbidden", "This event is not sent from a page.");
+      return notFound();
     case "cooldown":
       return answer(429, page, false);
     case "ignored":

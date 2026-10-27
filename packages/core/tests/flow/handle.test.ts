@@ -8,6 +8,7 @@ import type { FlowPage } from "../../src/flow";
 import {
   _resetFlowHandles,
   createFlowHandle,
+  REQUEST_TIMEOUT_MS,
   RESEND_DELAYS_MS,
   SLOW_AFTER_MS,
   STALE_NOTICE,
@@ -172,7 +173,8 @@ describe("send(): answers", () => {
     expect(calls[0].url).toBe("/_fast/flow/login/submit");
     expect(calls[0].contentType).toBe("application/json");
     expect(calls[0].body).toMatchObject({ state: "identify", input: { identifier: "ada" } });
-    expect(String(calls[0].body.eventId)).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    // 22+ characters, as the endpoint requires: ev_ and 22 random base62, about 130 bits.
+    expect(String(calls[0].body.eventId)).toMatch(/^ev_[A-Za-z0-9]{22}$/);
     expect(result).toEqual({ applied: true, state: "otp", errors: {} });
     expect([run.state, run.view, run.rev, run.pending]).toEqual(["otp", { hint: "a@b" }, 2, false]);
   });
@@ -290,8 +292,8 @@ describe("send(): slow and flaky networks", () => {
       await settle();
       expect(calls).toHaveLength(index + 2);
     }
-    expect(run.error).toBe("offline");
-    expect(run.pending).toBe(true);
+    // Nothing is on its way: offline, not a spinner.
+    expect([run.error, run.pending, run.slow]).toEqual(["offline", false, false]);
     jest.advanceTimersByTime(60_000);
     await settle();
     expect(calls).toHaveLength(4);
@@ -302,6 +304,81 @@ describe("send(): slow and flaky networks", () => {
     expect(calls).toHaveLength(5);
     expect(new Set(calls.map((call) => call.body.eventId)).size).toBe(1);
     expect([run.error, run.pending, run.state]).toEqual([null, false, "otp"]);
+  });
+
+  it("a send while offline waits for retry(), with pending still false", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    answer = () => "network-error";
+    const first = run.send("submit");
+    for (const delay of RESEND_DELAYS_MS) {
+      await settle();
+      jest.advanceTimersByTime(delay);
+    }
+    await settle();
+    const second = run.send("back");
+    await settle();
+    expect([run.error, run.pending, calls.length]).toEqual(["offline", false, 4]);
+    answer = () => ok({ state: "identify" });
+    run.retry();
+    expect(run.pending).toBe(true);
+    await first;
+    await second;
+    expect(calls.map((call) => call.url).slice(4)).toEqual([
+      "/_fast/flow/login/submit",
+      "/_fast/flow/login/back",
+    ]);
+    expect(run.pending).toBe(false);
+  });
+
+  it("slow is timed per request: a resend starts its clock again", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    let count = 0;
+    answer = () =>
+      count++ === 0
+        ? new Promise<"network-error">((resolve) =>
+            setTimeout(() => resolve("network-error"), 7_000),
+          )
+        : new Promise<Response>(() => undefined);
+    void run.send("submit");
+    await settle();
+    jest.advanceTimersByTime(7_000);
+    await settle();
+    expect(run.slow).toBe(false);
+    jest.advanceTimersByTime(RESEND_DELAYS_MS[0]);
+    await settle();
+    expect(calls).toHaveLength(2);
+    // 15 s since the queue went busy, but the resend is only 7.999 s old.
+    jest.advanceTimersByTime(SLOW_AFTER_MS - 1);
+    expect(run.slow).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(run.slow).toBe(true);
+  });
+
+  it("an answer whose body stalls is a failed attempt: resent after the timeout, same id", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    let count = 0;
+    answer = () =>
+      count++ === 0
+        ? new Response(new ReadableStream({ start: () => undefined }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        : ok({ state: "otp" });
+    const sent = run.send("submit");
+    await settle();
+    jest.advanceTimersByTime(REQUEST_TIMEOUT_MS - 1);
+    await settle();
+    expect(calls).toHaveLength(1);
+    jest.advanceTimersByTime(1);
+    await settle();
+    jest.advanceTimersByTime(RESEND_DELAYS_MS[0]);
+    await settle();
+    expect((await sent).state).toBe("otp");
+    expect(calls).toHaveLength(2);
+    expect(calls[1].body.eventId).toBe(calls[0].body.eventId);
   });
 
   it("a 5xx answer is resent like a network failure", async () => {
@@ -478,6 +555,31 @@ describe("forms: action={run.event(name)}", () => {
     expect(calls[0].body.input).toEqual({ identifier: "ada", tags: ["a", "b"] });
     await settle();
     expect(run.state).toBe("otp");
+  });
+
+  for (const [label, markup] of [
+    ["a file input", `<input type="file" name="avatar">`],
+    ["enctype multipart", ""],
+  ] as const) {
+    it(`a form with ${label} posts natively, not through the handle`, () => {
+      const run = login();
+      const enctype = label.startsWith("enctype") ? ` enctype="multipart/form-data"` : "";
+      document.body.innerHTML = `<form action="${run.event("submit")}" method="post"${enctype}>${markup}<button>Go</button></form>`;
+      const event = new Event("submit", { bubbles: true, cancelable: true });
+      (document.querySelector("form") as HTMLFormElement).dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(calls).toHaveLength(0);
+    });
+  }
+
+  it("a submit another handler already prevented is left alone", async () => {
+    const run = login();
+    document.body.innerHTML = `<form action="${run.event("submit")}"><button>Go</button></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    form.addEventListener("submit", (event) => event.preventDefault());
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(calls).toHaveLength(0);
   });
 
   it("a form posting somewhere else is left alone", () => {

@@ -173,6 +173,20 @@ describe("transform(): const run = flow.use() from a .flow module", () => {
     expect(code).not.toContain("run.state.value");
   });
 
+  it("an event handler calling run.send() is left as a function, not wrapped", () => {
+    const src = `
+      import { login } from "../flows/login.flow";
+      function Login() {
+        const run = login.use();
+        return <button onClick={() => run.send("resend")}>Resend</button>;
+      }
+    `;
+    const { code } = transform("login.tsx", src);
+    expect(code).toContain('() => run.send("resend")');
+    expect(code).not.toContain("compute(() => () =>");
+    expect(code).not.toContain('compute(() => run.send("resend"))');
+  });
+
   it("a .use() on an import from anywhere else is not a flow handle", () => {
     const src = `
       import { router } from "./router";

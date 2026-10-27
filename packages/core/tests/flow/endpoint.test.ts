@@ -1,5 +1,7 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 import {
   _setFlowEngine,
@@ -11,6 +13,7 @@ import {
 import type { FlowEngine, FlowStore } from "../../src/flow";
 import { handleFlowEvent } from "../../src/flow/endpoint";
 import { _resetFlowRegistry } from "../../src/flow/registry";
+import type { MiddlewareEntry } from "../../src/middleware/types";
 import { createRequestContext } from "../../src/rpc/context";
 import { serverStorage } from "../../src/server/context";
 import { _responseSetCookies, _runWithResponseCookies } from "../../src/server/cookie";
@@ -37,6 +40,17 @@ function emailSchema(): StandardSchemaV1<unknown, { email: string }> {
 // the new state, view and errors, a 409 for a stale tab, or problem+json.
 
 const CSRF = "a".repeat(43);
+
+// Another file's happy-dom globals replace Request with one that drops the Cookie header,
+// as a browser's does. This file is the server: it runs on Bun's own while it lasts.
+let restoreDom = false;
+beforeAll(() => {
+  restoreDom = GlobalRegistrator.isRegistered;
+  if (restoreDom) void GlobalRegistrator.unregister();
+});
+afterAll(() => {
+  if (restoreDom) GlobalRegistrator.register();
+});
 
 let store: FlowStore;
 let clock: number;
@@ -138,6 +152,8 @@ interface PostOptions {
   readonly user?: unknown;
   readonly session?: unknown;
   readonly method?: string;
+  readonly origin?: string;
+  readonly middleware?: readonly MiddlewareEntry[];
 }
 
 async function post(path: string, options: PostOptions = {}): Promise<Sent> {
@@ -153,7 +169,7 @@ async function post(path: string, options: PostOptions = {}): Promise<Sent> {
     body = options.raw;
   }
   if (options.cookie) headers.set("Cookie", options.cookie);
-  const request = new Request(`http://localhost${path}`, {
+  const request = new Request(`${options.origin ?? "http://localhost"}${path}`, {
     method: options.method ?? "POST",
     headers,
     body,
@@ -161,6 +177,9 @@ async function post(path: string, options: PostOptions = {}): Promise<Sent> {
   const box = { request, jar: undefined };
   const response = await _runWithResponseCookies(box, () =>
     handleFlowEvent(request, {
+      middleware: options.middleware
+        ? { entries: options.middleware, routesDir: "/app/routes" }
+        : undefined,
       withContext: (req, fn) =>
         serverStorage.run(
           {
@@ -200,7 +219,7 @@ function cookieValue(cookies: string[], name: string): string | undefined {
 let nextId = 0;
 function eventId(): string {
   nextId += 1;
-  return `ev_test${String(nextId).padStart(8, "0")}`;
+  return `ev_test${String(nextId).padStart(19, "0")}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +251,52 @@ describe("handleFlowEvent(): per visitor", () => {
     expect(store.getRun(runId as string)?.state).toBe("otp");
   });
 
+  it("over https, and in production: the __Host- cookie, Secure, read back the same way", async () => {
+    loginFlow();
+    const json = { eventId: eventId(), state: "identify", input: { email: "ada@example.com" } };
+    const sent = await post("/_fast/flow/login/submit", { json, origin: "https://example.com" });
+    const line = sent.cookies.find((cookie) => cookie.startsWith("__Host-fast-flow-login="));
+    expect(line).toContain("Secure");
+    expect(line).toContain("Path=/");
+    expect(line).not.toContain("Domain");
+    const runId = cookieValue(sent.cookies, "__Host-fast-flow-login") as string;
+    const next = await post("/_fast/flow/login/back", {
+      json: { eventId: eventId(), state: "otp" },
+      origin: "https://example.com",
+      cookie: `__Host-fast-flow-login=${runId}`,
+    });
+    expect(next.body).toMatchObject({ applied: true, state: "identify" });
+    // A plain-named cookie a sibling subdomain could plant is not read over https.
+    const planted = await post("/_fast/flow/login/back", {
+      json: { eventId: eventId(), state: "identify" },
+      origin: "https://example.com",
+      cookie: `fast-flow-login=${runId}`,
+    });
+    expect(planted.status).toBe(409);
+
+    const before = Bun.env.NODE_ENV;
+    Bun.env.NODE_ENV = "production";
+    try {
+      const prod = await post("/_fast/flow/login/submit", {
+        json: { eventId: eventId(), state: "identify", input: { email: "x@example.com" } },
+      });
+      expect(prod.cookies.some((cookie) => cookie.startsWith("__Host-fast-flow-login="))).toBe(
+        true,
+      );
+    } finally {
+      Bun.env.NODE_ENV = before;
+    }
+  });
+
+  it("in development over http: the plain name, not Secure", async () => {
+    loginFlow();
+    const sent = await post("/_fast/flow/login/submit", {
+      json: { eventId: eventId(), state: "identify", input: { email: "ada@example.com" } },
+    });
+    const line = sent.cookies.find((cookie) => cookie.startsWith("fast-flow-login=")) ?? "";
+    expect(line).not.toContain("Secure");
+  });
+
   it("9a: the visitor's run id never appears in an answer", async () => {
     loginFlow();
     const first = await post("/_fast/flow/login/submit", {
@@ -259,7 +324,8 @@ describe("handleFlowEvent(): per visitor", () => {
       cookie: `${flowCookieName("login")}=${run.id}`,
     });
     expect(sent.status).toBe(200);
-    expect(sent.body).toMatchObject({ applied: true, state: "done", events: [] });
+    // The final state offers the flow's start events, to begin again.
+    expect(sent.body).toMatchObject({ applied: true, state: "done", events: ["submit"] });
     expect(sent.cookies).toEqual([]);
     expect(store.getRun(run.id)?.state).toBe("done");
   });
@@ -292,6 +358,21 @@ describe("handleFlowEvent(): per visitor", () => {
     expect(store.listRuns("login", {}).length).toBe(1);
   });
 
+  it("a replay in the same millisecond as the next step still grants nothing", async () => {
+    loginFlow();
+    const json = { eventId: eventId(), state: "identify", input: { email: "ada@example.com" } };
+    const first = await post("/_fast/flow/login/submit", { json });
+    const runId = cookieValue(first.cookies, flowCookieName("login")) as string;
+    // The clock does not move: updatedAt is the same, only rev tells the steps apart.
+    await post("/_fast/flow/login/resend", {
+      json: { eventId: eventId(), state: "otp" },
+      cookie: `${flowCookieName("login")}=${runId}`,
+    });
+    const replay = await post("/_fast/flow/login/submit", { json });
+    expect(replay.status).toBe(409);
+    expect(replay.cookies).toEqual([]);
+  });
+
   for (const [label, next] of [
     ["moved on", "back"],
     ["ended", "verify"],
@@ -315,13 +396,33 @@ describe("handleFlowEvent(): per visitor", () => {
     });
   }
 
+  it("a final state offers the start events; sending one from it starts a new run", async () => {
+    const login = loginFlow();
+    const run = await login.start({}, { key: { visitor: "v1" } });
+    await login.send({ id: run.id }, "submit", { email: "a@example.com" });
+    const cookie = `${flowCookieName("login")}=${run.id}`;
+    const done = await post("/_fast/flow/login/verify", {
+      json: { eventId: eventId(), state: "otp" },
+      cookie,
+    });
+    expect(done.body).toMatchObject({ state: "done", events: ["submit"] });
+    const again = await post("/_fast/flow/login/submit", {
+      json: { eventId: eventId(), state: "done", input: { email: "b@example.com" } },
+      cookie,
+    });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ state: "otp", view: { email: "b@example.com" } });
+    expect(cookieValue(again.cookies, flowCookieName("login"))).not.toBe(run.id);
+  });
+
   it("an ended run behind the cookie: an event of the initial state starts a new run", async () => {
     const login = loginFlow();
     const run = await login.start({}, { key: { visitor: "v1" } });
     await login.send({ id: run.id }, "submit", { email: "a@example.com" });
     await login.send({ id: run.id }, "verify");
     const sent = await post("/_fast/flow/login/submit", {
-      json: { eventId: eventId(), state: "identify", input: { email: "b@example.com" } },
+      // A native form carries no state shown, so there is no stale check to pass.
+      json: { eventId: eventId(), input: { email: "b@example.com" } },
       cookie: `${flowCookieName("login")}=${run.id}`,
     });
     expect(sent.status).toBe(200);
@@ -443,20 +544,36 @@ describe("handleFlowEvent(): refusals", () => {
     expect(sent.status).toBe(200);
   });
 
-  it("an event not marked from: page, or unknown: the same 403", async () => {
+  it("a server-only event, an unknown event and an unknown flow: the same 404", async () => {
     loginFlow();
-    const serverOnly = await post("/_fast/flow/login/webhook", { json: { eventId: eventId() } });
-    const unknown = await post("/_fast/flow/login/nonsense", { json: { eventId: eventId() } });
-    expect(serverOnly.status).toBe(403);
-    expect(serverOnly.type).toContain("application/problem+json");
-    expect(unknown.status).toBe(403);
-    expect(unknown.body).toEqual(serverOnly.body);
+    const answers = await Promise.all(
+      ["login/webhook", "login/nonsense", "nope/submit"].map((path) =>
+        post(`/_fast/flow/${path}`, { json: { eventId: eventId() } }),
+      ),
+    );
+    for (const sent of answers) {
+      expect(sent.status).toBe(404);
+      expect(sent.type).toContain("application/problem+json");
+      expect(sent.text).toBe(answers[0].text);
+    }
     expect(store.listRuns("login", {}).length).toBe(0);
   });
 
-  it("an unknown flow is 404; a GET is 405", async () => {
+  it("the flow's middleware runs before any name is looked up: its 401 wins over a bad name", async () => {
     loginFlow();
-    expect((await post("/_fast/flow/nope/submit", { json: {} })).status).toBe(404);
+    const guard: MiddlewareEntry = {
+      prefix: "",
+      filePath: "/app/routes/_middleware.ts",
+      middleware: async () => new Response("Sign in", { status: 401 }),
+    };
+    for (const path of ["nope/submit", "login/webhook", "login/submit"]) {
+      const sent = await post(`/_fast/flow/${path}`, { raw: "{broken", middleware: [guard] });
+      expect(sent.status).toBe(401);
+    }
+  });
+
+  it("a GET is 405", async () => {
+    loginFlow();
     expect((await post("/_fast/flow/login/submit", { method: "GET" })).status).toBe(405);
   });
 
@@ -482,6 +599,12 @@ describe("handleFlowEvent(): refusals", () => {
     expect(broken.type).toContain("application/problem+json");
     const badId = await post("/_fast/flow/login/submit", { json: { eventId: "$start" } });
     expect(badId.status).toBe(400);
+    // 22 characters at least: about 128 bits when random.
+    const short = await post("/_fast/flow/login/submit", {
+      json: { eventId: "ev_" + "a".repeat(18), input: { email: "ada@example.com" } },
+    });
+    expect(short.status).toBe(400);
+    expect(short.body).toMatchObject({ issues: [{ path: ["eventId"] }] });
     const notObject = await post("/_fast/flow/login/submit", { json: [1, 2] });
     expect(notObject.status).toBe(400);
   });
@@ -567,13 +690,47 @@ describe("handleFlowEvent(): per user and keyed runs", () => {
     expect(store.getRun(run.id)?.state).toBe("checkout");
   });
 
-  it("from before access(): a server-only event on a run the session cannot open is 403", async () => {
+  it("a server-only event on a run the session cannot open: the same 404", async () => {
     const order = orderFlow();
     const run = await order.start({ orderId: "o1", owner: "u1" });
     const sent = await post(`/_fast/flow/order/refund?run=${run.id}`, {
       json: { eventId: eventId() },
       session: { userId: "u2" },
     });
-    expect(sent.status).toBe(403);
+    expect(sent.status).toBe(404);
+  });
+
+  it("access() that throws: a hidden 500, nothing applied", async () => {
+    const order = flow("risky", {
+      per: ({ orderId }: { orderId: string }) => orderId,
+      access: () => {
+        throw new Error("session store down: token abc123");
+      },
+      initial: "checkout",
+      states: {
+        checkout: { on: { pay: { from: "page", handle: "paid" } } },
+        paid: { final: true },
+      },
+    });
+    const run = await order.start({ orderId: "o1" });
+    const request = new Request(`http://localhost/_fast/flow/risky/pay?run=${run.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ eventId: eventId(), state: "checkout" }),
+    });
+    const response = await handleFlowEvent(request, { hideErrors: true });
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("abc123");
+    expect(store.getRun(run.id)?.state).toBe("checkout");
+  });
+
+  it("a keyed run's first event is server-only: the page cannot create one", async () => {
+    orderFlow();
+    const sent = await post("/_fast/flow/order/pay", {
+      json: { eventId: eventId(), state: "checkout", input: { card: "4242" } },
+      session: { userId: "u1" },
+    });
+    expect(sent.status).toBe(404);
+    expect(store.listRuns("order", {}).length).toBe(0);
   });
 });

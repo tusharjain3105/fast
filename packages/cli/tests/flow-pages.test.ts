@@ -360,7 +360,7 @@ describe("fast dev: flow.use() on the server", () => {
     const event = await fetch(`${server.origin}/_fast/flow/onboarding/next`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ eventId: "ev_signedout1", state: "welcome" }),
+      body: JSON.stringify({ eventId: "ev_signedout000000000001", state: "welcome" }),
     });
     expect(event.status).toBe(401);
     expect(event.headers.get("content-type")).toContain("application/problem+json");
@@ -397,7 +397,7 @@ describe("fast dev: the event endpoint", () => {
 
   it("the first event sets the HttpOnly visitor cookie; the page then renders the new step", async () => {
     const res = await postEvent("login/submit", {
-      eventId: "ev_firstevent1",
+      eventId: "ev_firstevent00000000001",
       state: "identify",
       input: { email: "ada@example.com" },
     });
@@ -422,7 +422,7 @@ describe("fast dev: the event endpoint", () => {
 
     const again = await postEvent(
       "login/back",
-      { eventId: "ev_secondevent", state: "otp" },
+      { eventId: "ev_secondevent0000000001", state: "otp" },
       cookieFor(runId),
     );
     expect(await again.json()).toMatchObject({ applied: true, state: "identify" });
@@ -436,22 +436,30 @@ describe("fast dev: the event endpoint", () => {
     });
     expect(form.status).toBe(403);
     expect(await form.text()).toContain("CSRF");
-    const hook = await postEvent("login/hook", { eventId: "ev_serveronly1" });
-    expect(hook.status).toBe(403);
+    const hook = await postEvent("login/hook", { eventId: "ev_serveronly00000000001" });
+    expect(hook.status).toBe(404);
     const id = await beginRun(server);
     const stale = await postEvent(
       "login/submit",
-      { eventId: "ev_staletab001", state: "identify", input: { email: "x@example.com" } },
+      { eventId: "ev_staletab0000000000001", state: "identify", input: { email: "x@example.com" } },
       cookieFor(id),
     );
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ state: "otp", view: { email: "ada@example.com" } });
   });
 
+  it("a body over security.bodyLimit is a 413 before the endpoint reads it", async () => {
+    const res = await postEvent("login/submit", {
+      eventId: "ev_toolargebody0000000001",
+      input: { email: "x".repeat(1_100_000) },
+    });
+    expect(res.status).toBe(413);
+  });
+
   it("per user: the root middleware's user keys the run, and its id may be sent", async () => {
     const res = await postEvent(
       "onboarding/next",
-      { eventId: "ev_usernext001", state: "welcome" },
+      { eventId: "ev_usernext0000000000001", state: "welcome" },
       { "x-user": "u7" },
     );
     expect(res.status).toBe(200);
@@ -487,7 +495,7 @@ describe("fast dev: an app with no flows has no event endpoint", () => {
     const res = await fetch(`${server.origin}/_fast/flow/login/submit`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ eventId: "ev_noflowsapp1" }),
+      body: JSON.stringify({ eventId: "ev_noflowsapp00000000001" }),
     });
     expect(res.status).toBe(404);
     expect(res.headers.getSetCookie()).toEqual([]);
@@ -526,6 +534,7 @@ describe("fast build and fast start: a static page that uses a flow", () => {
     const server = await serve(dir, "start");
     try {
       const id = await beginRun(server);
+      // The server inherits bun test's NODE_ENV=test, so over http the plain name.
       const res = await fetch(`${server.origin}/static-login`, { headers: cookieFor(id) });
       expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
       expect(plain(await res.text())).toContain("step-otp");

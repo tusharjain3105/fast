@@ -25,7 +25,11 @@ test("two steps by clicking, then a reload: the built app serves the run's real 
   expect(html).toContain("Grace");
   expect(html).not.toContain("Start</h1>");
   await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
-  const cookie = (await page.context().cookies()).find((c) => c.name === "fast-flow-wizard");
+  // fast start runs in production: the __Host- cookie, Secure (localhost counts as secure).
+  const cookie = (await page.context().cookies()).find(
+    (c) => c.name === "__Host-fast-flow-wizard",
+  );
+  expect(cookie?.secure).toBe(true);
   expect(cookie?.httpOnly).toBe(true);
   expect(html).not.toContain(cookie?.value as string);
   await page.getByTestId("flow-click").click();
