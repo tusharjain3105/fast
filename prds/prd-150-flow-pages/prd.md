@@ -69,3 +69,6 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 | 2026-10-27 | For a `per: "visitor"` run the run id is the only credential, held in an HttpOnly cookie; FR1 also put it in the page payload where any script can read it | `run.id` is `null` for visitor runs; events find the run through the cookie (user: 9a) | FR1, FR3, "The handle" |
 | 2026-10-27 | A `per: "user"` page opened while signed out threw a 500 | It renders `initial` with no run; the first event answers 401 until the visitor signs in (user: 10a) | FR1, FR3 |
 | 2026-10-27 | The design shows `run.pending("verify")` for a per-button spinner, but `pending` is a boolean | Keep `pending` as a boolean and add `run.isPending(event)` (user) | "The handle" |
+| 2026-10-27 | FR4: errors are not stored on the run, so after the 303 a JavaScript-off page lost its field errors | Errors ride in a one-time HttpOnly cookie the next render reads and clears; typed values are not refilled (PRD-49) (user: 11a) | FR4 |
+| 2026-10-27 | FR6 did not say whose page the link confirm, used and expired pages are | Fast's plain default, replaceable by one app route file (user: 12a) | FR6 |
+| 2026-10-27 | The approve email's place ("Pune") needs an IP lookup Fast lacks | Fast gives device and time; the flow's `view()` may add a place from the app's own lookup (user: 13a) | FR6 |
