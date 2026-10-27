@@ -61,3 +61,10 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 
 - Studio and `fast flows` (PRD-151).
 - A general forms layer (PRD-49 stays its own PRD).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-27 | For a `per: "visitor"` run the run id is the only credential, held in an HttpOnly cookie; FR1 also put it in the page payload where any script can read it | `run.id` is `null` for visitor runs; events find the run through the cookie (user: 9a) | FR1, FR3, "The handle" |
+| 2026-10-27 | A `per: "user"` page opened while signed out threw a 500 | It renders `initial` with no run; the first event answers 401 until the visitor signs in (user: 10a) | FR1, FR3 |

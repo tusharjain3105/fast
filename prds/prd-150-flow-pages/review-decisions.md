@@ -14,4 +14,3 @@ Choices the PRD and the PRD-149 design docs did not cover, taken by the PM on th
 | T1 | PPR holes carry their flow payload in a `<script id="fast-flow-state" type="application/json">` block | Holes did not receive the page state |
 | T1 review | Every page that calls `use()` is rendered per request (BYPASS), whatever the `per` mode | A keyed run on an ISR or static page was cached for every visitor |
 | T1 review | `error()` with status below 500 during a page render answers its own status and page; a 5xx keeps the generic hidden-error handling with a request id | Task 1 had made `error(500, detail)` show its detail |
-| T1 pending | The run `id` in the payload for `per: "visitor"` runs, and a signed-out visitor on a `per: "user"` page (500 today) | User questions 9 and 10 |
