@@ -8,6 +8,7 @@ import { parseDuration } from "./duration";
 import { flowError } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
+import { flowRunChanged } from "./live-bus";
 import { maskSecrets } from "./mask";
 import { registryFlows } from "./registry";
 import type { FlowResolver } from "./registry";
@@ -254,6 +255,7 @@ export function expireRun(store: FlowStore, run: RunRecord, now: number): RunRec
     endedAt: now,
   };
   if (!store.updateRun(next, run.rev)) return null;
+  flowRunChanged(next);
   store.deleteTimers(run.id);
   store.insertEvent({
     runId: run.id,
@@ -305,6 +307,11 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   const flows = options.flows ?? registryFlows;
   let storePromise: Promise<FlowStore> | null = null;
   let opened: FlowStore | null = typeof options.store === "function" ? null : options.store;
+
+  function committed(commit: StepCommit): void {
+    options.onCommit?.(commit);
+    flowRunChanged(commit.run);
+  }
 
   function getStore(): Promise<FlowStore> {
     const source = options.store;
@@ -431,7 +438,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   }
 
   function notify(commits: readonly StepCommit[]): void {
-    for (const commit of commits) options.onCommit?.(commit);
+    for (const commit of commits) committed(commit);
   }
 
   async function start(
@@ -966,7 +973,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       return committed;
     });
     if (saved === null) return unfitRun("it changed while upgrading; run the upgrade again");
-    options.onCommit?.({ run: saved, effects: [] });
+    committed({ run: saved, effects: [] });
     return {
       id: run.id,
       key: run.key,
@@ -1079,7 +1086,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       );
       const saved = recordOperation(store, run, next, event, () => store.deleteTimers(run.id));
       if (saved === null) return null;
-      options.onCommit?.({ run: saved, effects: [] });
+      committed({ run: saved, effects: [] });
       return { applied: true, runId: run.id, state: CANCELLED_STATE };
     });
   }
@@ -1185,7 +1192,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       if (saved === null) return null;
       const queued = ids.map((id) => store.getEffect(id)).filter((row) => row !== null);
       // Effects in the commit wake the runner at once.
-      options.onCommit?.({ run: saved, effects: queued });
+      committed({ run: saved, effects: queued });
       return { applied: true, runId: run.id, state: run.state, effects: ids };
     });
   }
@@ -1244,7 +1251,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       });
       if (saved === null) return null;
       // No effects: the runner looks again for what is due now.
-      options.onCommit?.({ run: saved, effects: [] });
+      committed({ run: saved, effects: [] });
       return { applied: true, runId: run.id, state: run.state, timers: moved };
     });
   }

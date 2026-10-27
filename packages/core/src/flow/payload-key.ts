@@ -9,6 +9,11 @@ export interface FlowPage<S extends string = string, V = unknown> {
   /** Field errors from `fail()`; empty on a render, filled by the event that failed. */
   readonly errors: Readonly<Record<string, string>>;
   readonly rev: number;
+  /**
+   * When the run began (epoch ms), 0 with no run: a run that replaced another orders after
+   * it, so pushes compare `[started, rev]`, not `rev` alone.
+   */
+  readonly started: number;
   /** Null when there is no run yet: the first event creates it. */
   readonly id: string | null;
   /** Events of the current state still cooling down, with when each is allowed again (epoch ms). */
@@ -34,6 +39,16 @@ export interface FlowPageTimer {
   readonly dueAt: number;
 }
 
+/** What a live update pushes: the run as a page shows it, without errors, which are the sender's. */
+export type FlowPush = Omit<FlowPage, "errors">;
+
+/** The SSE event names of a live stream (`GET /_fast/flow/<flow>`). */
+export const FLOW_PUSH_EVENT = "flow";
+/** No run to follow yet (a visitor before the first event, a signed-out user): the stream ends. */
+export const FLOW_IDLE_EVENT = "idle";
+/** Another tab started a new run in place of the one followed: reconnect to follow it. */
+export const FLOW_MOVED_EVENT = "moved";
+
 /** Where a page posts its events: `/_fast/flow/<flow>/<event>`. */
 export const FLOW_EVENT_PATH = "/_fast/flow";
 
@@ -48,6 +63,24 @@ export const FLOW_STATE_FIELD = "_state";
 export function flowEventUrl(flow: string, event: string, runId: string | null = null): string {
   const path = `${FLOW_EVENT_PATH}/${encodeURIComponent(flow)}/${encodeURIComponent(event)}`;
   return Object.is(runId, null) ? path : `${path}?run=${encodeURIComponent(runId as string)}`;
+}
+
+/** The live stream of a page's run: a keyed run's carries its id, which `access()` checks. */
+export function flowLiveUrl(flow: string, runId: string | null = null): string {
+  const path = `${FLOW_EVENT_PATH}/${encodeURIComponent(flow)}`;
+  return Object.is(runId, null) ? path : `${path}?run=${encodeURIComponent(runId as string)}`;
+}
+
+/** The flow a live stream's pathname names, or null for any other path. */
+export function parseFlowLivePath(pathname: string): string | null {
+  if (!pathname.startsWith(`${FLOW_EVENT_PATH}/`)) return null;
+  const rest = pathname.slice(FLOW_EVENT_PATH.length + 1);
+  if (Object.is(rest, "") || rest.includes("/")) return null;
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return null;
+  }
 }
 
 /** The flow and event a pathname names, or null for any other path. */

@@ -204,3 +204,48 @@ describe("flowClient(): hydration reads the server's payload", () => {
     }).toThrow();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 3: live updates only where a page calls use()
+// ---------------------------------------------------------------------------
+
+describe("flowClient(): the live stream's off switch", () => {
+  it("a flow module the page imports but never calls use() on opens no stream", () => {
+    _setSSR(false);
+    const opened: string[] = [];
+    function FakeEventSource(url: string): object {
+      opened.push(url);
+      return { addEventListener: () => undefined, close: () => undefined, onerror: null };
+    }
+    (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
+    try {
+      const client = flowClient("quiet");
+      expect(client.name).toBe("quiet");
+      expect(opened).toEqual([]);
+      const container = document.createElement("div");
+      _hydrateInto(
+        container,
+        () => {
+          flowClient("loud").use();
+        },
+        {
+          [flowPayloadKey("loud")]: {
+            state: "a",
+            view: null,
+            errors: {},
+            rev: 1,
+            started: 5,
+            id: null,
+            cooldowns: {},
+            timers: [],
+            now: 1,
+            events: [],
+          },
+        },
+      );
+      expect(opened).toEqual(["/_fast/flow/loud"]);
+    } finally {
+      delete (globalThis as unknown as { EventSource?: unknown }).EventSource;
+    }
+  });
+});

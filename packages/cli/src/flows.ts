@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
+import type { FastFlowsConfig } from "../../core/src/config";
 import type { FlowBundle, FlowRunner, FlowVersions } from "../../core/src/flow";
 import { OPERATE_USAGE, runOperateCommand } from "./flows-cli";
 
@@ -45,6 +46,23 @@ export function flowsPinning(config: Record<string, unknown> | undefined): boole
   const flows = config?.flows;
   if (typeof flows !== "object" || flows === null) return true;
   return !Object.is((flows as { pin?: unknown }).pin, false);
+}
+
+type FlowsPubsub = NonNullable<FastFlowsConfig["pubsub"]>;
+
+/** `flows.pubsub`, which shares live updates between processes; null when unset. */
+export function flowsPubsub(config: Record<string, unknown> | undefined): FlowsPubsub | null {
+  const flows = config?.flows;
+  if (typeof flows !== "object" || flows === null) return null;
+  const pubsub = (flows as { pubsub?: unknown }).pubsub;
+  if (pubsub === undefined || pubsub === null) return null;
+  const candidate = pubsub as Partial<Record<"publish" | "subscribe", unknown>>;
+  if (typeof candidate.publish !== "function" || typeof candidate.subscribe !== "function") {
+    throw new Error(
+      "fast.config.ts: flows.pubsub needs publish() and subscribe(), as an @fast/cache instance has",
+    );
+  }
+  return pubsub as FlowsPubsub;
 }
 
 /** Every `*.flow.ts` under the app's `flows/` folder, at any depth, sorted. */
@@ -223,6 +241,7 @@ export async function startFlows(options: StartFlowsOptions): Promise<FlowsRunti
   const files = findFlowFiles(projectPath);
   if (files.length === 0) return null;
   const isDev = Object.is(options.mode, "dev");
+  const pubsub = flowsPubsub(options.config);
 
   const core = await import("../../core/src/flow");
   await importFlowFiles(files, "", options.onImportError);
@@ -258,6 +277,8 @@ export async function startFlows(options: StartFlowsOptions): Promise<FlowsRunti
 
   // flow.start() and send() in routes now commit through the engine that wakes the runner.
   core._setFlowEngine(runner.engine);
+  const { _setFlowLiveBridge } = await import("../../core/src/flow/live-bus");
+  if (pubsub !== null) await _setFlowLiveBridge(pubsub);
   await runner.start();
 
   const cleanups: (() => void)[] = [];
@@ -282,6 +303,7 @@ export async function startFlows(options: StartFlowsOptions): Promise<FlowsRunti
     async stop() {
       for (const cleanup of cleanups) cleanup();
       await runner.stop();
+      if (pubsub !== null) await _setFlowLiveBridge(null);
       versions?.uninstall();
       core._setFlowEngine(null);
       store.close();

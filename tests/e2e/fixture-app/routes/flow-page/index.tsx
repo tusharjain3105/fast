@@ -3,7 +3,7 @@ import { Match, state, Switch } from "@fast/core";
 import { wizard } from "../../flows/wizard.flow";
 
 // PRD-150: the step comes from the visitor's run on the server's first paint (task 1),
-// and the page moves it on through the handle (task 2).
+// and the page moves it on through the handle (task 2). Task 3: other tabs follow live.
 export default function FlowPage() {
   const run = wizard.use();
   const clicks = state(0);
@@ -29,7 +29,7 @@ export default function FlowPage() {
           <button
             type="button"
             data-testid="flow-next"
-            disabled={run.pending}
+            disabled={run.isPending("next")}
             onClick={() => run.send("next")}
           >
             Next
@@ -45,6 +45,10 @@ export default function FlowPage() {
       <p data-testid="flow-status">
         {run.pending ? "pending" : "idle"}
         {run.slow ? " still working" : ""}
+      </p>
+      <p data-testid="flow-pending-events">
+        {run.isPending("next") ? "next" : ""}
+        {run.isPending("bump") ? "bump" : ""}
       </p>
       <p data-testid="flow-error-state">{run.error ?? ""}</p>
       <p data-testid="flow-notice">{run.notice ?? ""}</p>

@@ -4,8 +4,8 @@ A flow is one activity a person thinks of as one thing (signing in, checking out
 verifying a seller) written as states and the events each state accepts. Its runs
 are saved in the database, every event applies once, and the timers and outside
 calls it schedules survive a restart. This page covers the engine, the server API
-and `login.use()`, which renders a run's real step on a page's first paint; the
-rest of the page side (sending events, forms, live updates) comes in a later release.
+and `login.use()`, which renders a run's real step on a page's first paint, sends its
+events and follows it live; forms without JavaScript and email links come in a later release.
 
 ## API
 
@@ -97,7 +97,7 @@ interface FlowHandle {
   state: State | "expired" | "cancelled";
   view: ReturnType<typeof view> | null;
   errors: { [field]?: string };           // keys from the page events' input schemas
-  rev: number;
+  rev: number;                            // counts the run's steps; live updates are ordered by it
   id: string | null;                      // always null for a visitor's run; null before the first event
   cooldowns: Record<string, number>;      // event -> when it is allowed again, epoch ms
   timers: { to: string; dueAt: number }[]; // the state's pending timers, soonest first
@@ -108,6 +108,7 @@ interface FlowHandle {
   send(name, input?): Promise<{ applied: boolean; state; errors }>;
   can(name): boolean;                     // offered now, and not cooling down
   pending: boolean;                       // from a send until its answer
+  isPending(name): boolean;               // a send of that event is on its way, resends included
   slow: boolean;                          // the answer has taken 8 s
   error: "offline" | "unauthorized" | "refused" | null;
   retry(): void;                          // sends what went offline again, same event id
@@ -117,7 +118,7 @@ interface FlowHandle {
 }
 ```
 
-`send` and `event` accept only events marked `from: "page"` (on the event or the
+`send`, `event` and `isPending` accept only events marked `from: "page"` (on the event or the
 flow), with the input typed from the event's schema.
 
 Read fields through the handle: `run.state` in JSX updates when the run moves, but
@@ -140,7 +141,8 @@ the run id; `per: "user"` reads `Fast.server.user.id`, set by your root middlewa
 the session; a per function needs the key passed, as does any run outside those two.
 A run id alone grants nothing: `use({ id })` is `access()`'s call too.
 
-The page's hydration state carries `{ state, view, errors, rev, id, cooldowns, timers, now, events }`,
+The page's hydration state carries `{ state, view, errors, rev, started, id, cooldowns, timers, now, events }`
+(`started`: when the run began, epoch ms, 0 with none),
 and the browser's copy of the flow module is a handle that reads it, never the flow's
 handlers or data. A visitor's run id is only ever in its HttpOnly cookie: `id` is null
 in the page and in every event answer. A page that imports a `.flow` file navigates by server partial
@@ -159,7 +161,7 @@ cannot wait. `use()` writes no cookie and creates no run.
 <form action={run.event("submit")}>           {/* with JavaScript, the handle sends it */}
   <input name="identifier" />
   <p>{run.errors.identifier}</p>
-  <button disabled={run.pending}>Continue</button>
+  <button disabled={run.isPending("submit")}>Continue</button>
 </form>
 <button onClick={() => run.send("resend")} disabled={!run.can("resend")}>
   Resend {run.cooldown("resend") > 0 ? `in ${run.cooldown("resend")}s` : ""}
@@ -172,8 +174,8 @@ applies it once. Only nodes that read a changed field re-render.
 
 | What the network does | What the handle does |
 |---|---|
-| Slow answer | `pending` at once; `slow` once one request has waited 8 s; the state waits for the server |
-| Fails (offline, a 5xx, or no whole answer within 15 s) | Resends the same event id after 1 s, 2 s and 4 s, then `error: "offline"` with `pending` and `slow` false; `retry()` or the browser's `online` event sends it again |
+| Slow answer | `pending` and `isPending(name)` at once; `slow` once one request has waited 8 s; the state waits for the server |
+| Fails (offline, a 5xx, or no whole answer within 15 s) | Resends the same event id after 1 s, 2 s and 4 s, then `error: "offline"` with `pending`, `isPending(name)` and `slow` false; `retry()` or the browser's `online` event sends it again |
 | Two sends in a row | Queued per run, in order; the same event and input while one is on its way is one send |
 | The run moved on elsewhere | 409: the current state and view, and `notice` |
 | Countdowns | From the server's due times and its clock, so a slow answer does not skew them |
@@ -203,6 +205,43 @@ A form posted natively, without JavaScript, carries no state shown, so the stale
 check does not apply to it. JSON events need no CSRF token, so each request without a
 cookie can start a visitor's run; `rateLimit` (PRD-146) will cap that, and retention
 removes the runs left behind. The endpoint exists only in an app with flows.
+
+### Live updates
+
+Every open page of a run follows it: an event from another tab or device, a timer, a
+`send()` from server code, an operator action. The handle opens one stream,
+`GET /_fast/flow/<name>` over Server-Sent Events, and each change pushes
+`{ state, view, rev, started, id, cooldowns, timers, now, events }`. Pushes carry no
+`errors`: field errors belong to the answer of the tab that sent the event, and stay
+until the step changes. Only nodes reading a changed field update.
+
+| What happens | What the handle does |
+|---|---|
+| A push newer than what the page shows | Adopts it. Newer means a later run, or the same run with a higher `rev` |
+| An older or equal push, or an answer older than a push already shown | Ignored |
+| The stream drops | The browser reconnects, or the handle dials again after 1 s, 2 s, 5 s, 10 s, then every 30 s; the first message of every connection is the run now, so it catches up |
+| A visitor with no run yet, or a signed-out user | The stream ends at once; it opens when an answer names a run, or when the tab is shown again |
+| A new run replaces the visitor's ended one (another tab started over) | The old run's streams reconnect and follow the new run |
+
+Subscribing is checked as an event is: a visitor's run through its cookie, a user's
+through the session, a keyed run through `?run=<id>` and `access()`. An unknown flow
+or a refused run gets the endpoint's 404; a visitor's run id grants nothing, and never
+appears in a URL. A page that does not call `use()` opens no stream and loads no code
+for it.
+
+One process fans changes out in memory. Behind a load balancer, give every process the
+same pub/sub in `fast.config.ts`, an `@fast/cache` instance on Redis:
+
+```ts
+import { createCache, RedisAdapter } from "@fast/cache";
+
+export default defineConfig({
+  flows: { pubsub: createCache({ adapter: new RedisAdapter({ url: process.env.REDIS_URL }) }) },
+});
+```
+
+Each change is published as the run's id on the channel `fast:flow-live`, never its
+data; each process reads the run from the shared store and pushes to its own pages.
 
 `send` never throws for a refused event. It throws for developer errors: a handler
 that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
@@ -251,6 +290,7 @@ t.database                        // the in-memory database, for db.write() asse
 export default defineConfig({
   flows: false,            // no flow files loaded, no runner
   // flows: { pin: false } // runs always step on the latest code
+  // flows: { pubsub }      // live updates shared between processes (Live updates above)
 });
 ```
 

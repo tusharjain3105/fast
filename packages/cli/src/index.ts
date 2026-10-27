@@ -3298,7 +3298,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           );
         }
 
-        // PRD-150: a page's flow events. The endpoint checks CSRF, from, access() and input.
+        // PRD-150: a page's flow events, checked for CSRF, from, access() and input, and
+        // GET /_fast/flow/<name>, the live stream of its run.
         if (isFlowEventPath(url.pathname)) {
           if (middlewareLoadError !== null) {
             return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
@@ -4372,6 +4373,8 @@ export default undefined;
     }
     if (flowsRuntime !== null) {
       const { handleFlowEvent } = await import("../../core/src/flow/endpoint");
+      const { handleFlowLive } = await import("../../core/src/flow/live");
+      const { parseFlowLivePath } = await import("../../core/src/flow/payload-key");
       const flowEventOptions = {
         withContext: withRequestContext,
         // A flow's file selects its chain as an rpc() module's does: the root chain for flows/.
@@ -4386,7 +4389,10 @@ export default undefined;
         onError: (describe: string, error: unknown, requestId?: string) =>
           logFailure(`[flows] ${describe} threw`, error, requestId),
       };
-      flowEvents = (req) => handleFlowEvent(req, flowEventOptions);
+      flowEvents = (req) =>
+        parseFlowLivePath(new URL(req.url).pathname) === null
+          ? handleFlowEvent(req, flowEventOptions)
+          : handleFlowLive(req, flowEventOptions);
       const names = flowsRuntime.flows;
       const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
       console.log(

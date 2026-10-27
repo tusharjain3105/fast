@@ -36,3 +36,23 @@ test("two steps by clicking, then a reload: the built app serves the run's real 
   await expect(page.getByTestId("flow-click")).toHaveText("clicked 1");
   expect(problems).toEqual([]);
 });
+
+test("live updates on a built app: a step taken in one tab shows in the other within a second", async ({
+  context,
+}) => {
+  const first = await context.newPage();
+  await first.goto("/flow-page");
+  await first.waitForLoadState("networkidle");
+  await first.getByTestId("flow-name").fill("Prod");
+  await first.getByTestId("flow-begin").click();
+  await expect(first.getByTestId("flow-step")).toHaveText("Details for Prod");
+
+  const second = await context.newPage();
+  const open = second.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/_fast/flow/wizard" && r.status() === 200,
+  );
+  await second.goto("/flow-page");
+  await open;
+  await first.getByTestId("flow-next").click();
+  await expect(second.getByTestId("flow-step")).toHaveText("Review Prod", { timeout: 1_000 });
+});

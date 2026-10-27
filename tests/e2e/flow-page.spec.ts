@@ -1,6 +1,7 @@
 // PRD-150 (U1): a refresh lands on the run's real step, already rendered by the server,
 // and hydration adopts it. Task 2: the page sends its events through the handle and the
 // endpoint (U2, U16, U17, U18), and the visitor's run id never reaches the page (9a).
+// Task 3: every open tab of the run follows it live over SSE (U4), and isPending(event).
 import { expect, type Page, test } from "@playwright/test";
 
 function watchProblems(page: Page): string[] {
@@ -10,6 +11,14 @@ function watchProblems(page: Page): string[] {
     if (msg.type() === "warning" || msg.type() === "error") problems.push(msg.text());
   });
   return problems;
+}
+
+// The page's live stream is open: its response headers arrived. An open stream never
+// lets the network go idle, so pages with a run wait for this instead.
+function streamOpen(page: Page): Promise<unknown> {
+  return page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/_fast/flow/wizard" && r.status() === 200,
+  );
 }
 
 async function begin(page: Page, name: string): Promise<void> {
@@ -116,12 +125,15 @@ test.describe("run.send() and run.event(): events through the endpoint", () => {
     await page.getByTestId("flow-next").click();
     await expect(page.getByTestId("flow-status")).toHaveText("pending");
     await expect(page.getByTestId("flow-next")).toBeDisabled();
+    // isPending("next"), not "bump": only that event is on its way.
+    await expect(page.getByTestId("flow-pending-events")).toHaveText("next");
     await page.clock.fastForward(8_000);
     await expect(page.getByTestId("flow-status")).toHaveText("pending still working");
     await expect(page.getByTestId("flow-step")).toHaveText("Details for Slow");
     release();
     await expect(page.getByTestId("flow-step")).toHaveText("Review Slow");
     await expect(page.getByTestId("flow-status")).toHaveText("idle");
+    await expect(page.getByTestId("flow-pending-events")).toHaveText("");
   });
 
   test("U17: offline after the resends; back online it resends once and moves on", async ({
@@ -199,6 +211,8 @@ test.describe("run.send() and run.event(): events through the endpoint", () => {
     const first = await context.newPage();
     await begin(first, "Tabs");
     const second = await context.newPage();
+    // Its live stream cut, as on a flaky network, so it stays on the old step.
+    await second.route("**/_fast/flow/wizard", (route) => route.abort());
     await second.goto("/flow-page");
     await expect(second.getByTestId("flow-step")).toHaveText("Details for Tabs");
     await second.waitForLoadState("networkidle");
@@ -211,5 +225,59 @@ test.describe("run.send() and run.event(): events through the endpoint", () => {
     expect((await answer).status()).toBe(409);
     await expect(second.getByTestId("flow-step")).toHaveText("Review Tabs");
     await expect(second.getByTestId("flow-notice")).toHaveText("This step was already completed");
+  });
+});
+
+test.describe("live updates: every open tab of the run follows it (FR5)", () => {
+  test("U4: acting in one tab updates the other within a second, both ways", async ({
+    context,
+  }) => {
+    const first = await context.newPage();
+    await begin(first, "Live");
+    const second = await context.newPage();
+    const open = streamOpen(second);
+    await second.goto("/flow-page");
+    await open;
+    await expect(second.getByTestId("flow-step")).toHaveText("Details for Live");
+
+    await first.getByTestId("flow-bump").click();
+    await expect(second.getByTestId("flow-bumps")).toHaveText("bumps 1", { timeout: 1_000 });
+    await first.getByTestId("flow-next").click();
+    await expect(second.getByTestId("flow-step")).toHaveText("Review Live", { timeout: 1_000 });
+
+    await second.getByTestId("flow-back").click();
+    await expect(first.getByTestId("flow-step")).toHaveText("Details for Live", {
+      timeout: 1_000,
+    });
+    // The pushed tab shows no stale-tab notice: it never acted on an old step.
+    await expect(second.getByTestId("flow-notice")).toHaveText("");
+  });
+
+  test("a dropped stream reconnects and catches up on what it missed", async ({ context }) => {
+    const first = await context.newPage();
+    await begin(first, "Drop");
+    const second = await context.newPage();
+    let cut = true;
+    await second.route("**/_fast/flow/wizard", (route) =>
+      cut ? route.abort() : route.continue(),
+    );
+    await second.goto("/flow-page");
+    await expect(second.getByTestId("flow-step")).toHaveText("Details for Drop");
+    await first.getByTestId("flow-next").click();
+    await expect(first.getByTestId("flow-step")).toHaveText("Review Drop");
+    await expect(second.getByTestId("flow-step")).toHaveText("Details for Drop");
+    cut = false;
+    // The next dial's first message is the run now.
+    await expect(second.getByTestId("flow-step")).toHaveText("Review Drop", { timeout: 12_000 });
+  });
+
+  test("a page that never calls use() opens no stream", async ({ page }) => {
+    const streams: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/_fast/flow")) streams.push(request.url());
+    });
+    await page.goto("/flow-page/from");
+    await page.waitForLoadState("networkidle");
+    expect(streams).toEqual([]);
   });
 });

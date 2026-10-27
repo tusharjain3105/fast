@@ -176,6 +176,7 @@ export function runPayload(
     view: viewOf(flow, run?.data ?? initialData(flow), state),
     errors: Object.freeze({}),
     rev: run?.rev ?? 0,
+    started: run?.createdAt ?? 0,
     id: options.showId ? (run?.id ?? null) : null,
     cooldowns: Object.freeze(run ? cooldownsOf(flow, store, run, now) : {}),
     timers: Object.freeze(run ? timersOf(store, run) : []),

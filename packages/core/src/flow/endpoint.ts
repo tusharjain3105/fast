@@ -20,6 +20,7 @@ import { checkJson, parseJsonBody } from "../validation/body-guard";
 import { type ValidationIssue, validationProblem } from "../validation/error";
 import { defaultFlowEngine, type FlowEngine } from "./engine";
 import { randomBase62, isRunId } from "./ids";
+import { flowRunMoved } from "./live-bus";
 import {
   currentRun,
   eventSpec,
@@ -69,7 +70,12 @@ interface EventBody {
   readonly input: unknown;
 }
 
-function problem(status: number, title: string, detail?: string, extra: object = {}): Response {
+export function problem(
+  status: number,
+  title: string,
+  detail?: string,
+  extra: object = {},
+): Response {
   return new Response(JSON.stringify({ type: "about:blank", title, status, detail, ...extra }), {
     status,
     headers: { "Content-Type": "application/problem+json", "Cache-Control": "no-store" },
@@ -84,7 +90,7 @@ function answer(status: number, page: FlowPage, applied: boolean, extra: object 
 }
 
 // One answer for every name or run a page may not reach, so none of them can be probed.
-function notFound(): Response {
+export function notFound(): Response {
   return problem(404, "Not Found");
 }
 
@@ -241,8 +247,21 @@ export async function handleFlowEvent(
     }
   };
 
-  // The chain of the flow's file, as rpc() picks one; an unknown name gets the root
-  // chain, which is what a file in flows/ runs anyway.
+  return inFlowContext(request, url, definition, options, invoke);
+}
+
+/**
+ * Runs `invoke` in the request context a page render gets, behind the chain of the flow's
+ * file, as rpc() picks one; an unknown name gets the root chain, which is what a file in
+ * flows/ runs anyway.
+ */
+export function inFlowContext(
+  request: Request,
+  url: URL,
+  definition: AnyFlow | null,
+  options: FlowEndpointOptions,
+  invoke: () => Promise<Response>,
+): Promise<Response> {
   const middleware = options.middleware;
   const chain = Object.is(middleware, undefined)
     ? []
@@ -367,6 +386,8 @@ async function apply(
     return answer(409, runPayload(flow, store, null, now, VISITOR), false);
   }
   if (setsCookie && !Object.is(result.runId, null)) {
+    // The cookie's ended run gives way to this one: its other tabs reconnect to follow it.
+    if (showing && !Object.is(showing.id, result.runId)) flowRunMoved(showing);
     context.cookies.set(cookie.name, result.runId as string, {
       httpOnly: true,
       secure: cookie.secure,

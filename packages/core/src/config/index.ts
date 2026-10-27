@@ -118,6 +118,17 @@ export interface FastFlowsConfig {
    * Default: true
    */
   pin?: boolean;
+  /**
+   * Shares live updates between processes: each change to a run is published here, and
+   * every process pushes it to the pages it serves. An `@fast/cache` instance on Redis
+   * fits as it is. Without it, live updates reach the pages one process serves.
+   *
+   * Default: none
+   */
+  pubsub?: {
+    publish(channel: string, payload: unknown): Promise<void>;
+    subscribe(channel: string, handler: (payload: unknown) => void): Promise<() => Promise<void>>;
+  };
 }
 
 /** Icon components: `~icons/<set>/<name>` imports and `.svg?component` files. */

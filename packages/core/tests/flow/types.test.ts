@@ -337,9 +337,14 @@ describe("flow.use(): the handle's types", () => {
       const left: number = run.cooldown("resend");
       const timeLeft: number | null = run.timeLeft;
       const can: boolean = run.can("verify");
+      const verifying: boolean = run.isPending("verify");
+      // @ts-expect-error: hook is server-only, so no page send of it is ever pending
+      run.isPending("hook");
+      // @ts-expect-error: no such event
+      run.isPending("nonsense");
       const id: string | null = run.id;
       run.retry();
-      return `${identifier}${code}${String(password)}${email}${pending}${slow}${error}${notice}${left}${timeLeft}${can}${id}`;
+      return `${identifier}${code}${String(password)}${email}${pending}${slow}${error}${notice}${left}${timeLeft}${can}${verifying}${id}`;
     };
     expect(typeof read).toBe("function");
   });

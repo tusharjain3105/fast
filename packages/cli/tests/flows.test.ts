@@ -16,7 +16,9 @@ import {
   findFlowFiles,
   flowsEnabled,
   flowsPinning,
+  flowsPubsub,
   readFlowBundles,
+  startFlows,
   runFlowsCommand,
   writeFlowBundles,
 } from "../src/flows";
@@ -248,6 +250,62 @@ describe("flowsPinning(): the config off switch", () => {
     expect(flowsPinning({ flows: { pin: false } })).toBe(false);
     expect(flowsEnabled({ flows: { pin: false } })).toBe(true);
     expect(flowsEnabled({ flows: false })).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-150 task 3: flows.pubsub shares live updates between processes
+// ---------------------------------------------------------------------------
+
+// Imported by path: startFlows() runs in this process, beside this file's registry.
+const PING_FLOW =
+  `import { flow } from ${JSON.stringify(join(REPO, "packages", "core", "src", "flow"))};\n` +
+  `export const ping = flow("ping", { initial: "a", states: { a: {} } });\n`;
+
+describe("flowsPubsub(): live updates across processes", () => {
+  const bridge = {
+    publish: async () => undefined,
+    subscribe: async () => async () => undefined,
+  };
+
+  it("unset: null, so live updates stay in this process", () => {
+    expect(flowsPubsub(undefined)).toBeNull();
+    expect(flowsPubsub({ flows: true })).toBeNull();
+    expect(flowsPubsub({ flows: { pin: false } })).toBeNull();
+  });
+
+  it("an object with publish() and subscribe() is the bridge; anything else is refused", () => {
+    expect(flowsPubsub({ flows: { pubsub: bridge } })).toBe(bridge);
+    expect(() => flowsPubsub({ flows: { pubsub: { publish: () => undefined } } })).toThrow(
+      /publish\(\) and subscribe\(\)/,
+    );
+  });
+
+  it("startFlows() joins the bridge's channel and leaves it on stop", async () => {
+    write("flows/ping.flow.ts", PING_FLOW);
+    const channels: string[] = [];
+    let left = 0;
+    const runtime = await startFlows({
+      projectPath: dir,
+      config: {
+        flows: {
+          pin: false,
+          pubsub: {
+            publish: async () => undefined,
+            subscribe: async (channel: string) => {
+              channels.push(channel);
+              return async () => {
+                left += 1;
+              };
+            },
+          },
+        },
+      },
+      mode: "dev",
+    });
+    expect(channels).toEqual(["fast:flow-live"]);
+    await runtime?.stop();
+    expect(left).toBe(1);
   });
 });
 

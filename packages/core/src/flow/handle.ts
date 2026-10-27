@@ -11,10 +11,15 @@ import { problemIssues } from "../validation/error";
 import { randomBase62 } from "./ids";
 import {
   FLOW_EVENT_ID_FIELD,
+  FLOW_IDLE_EVENT,
+  FLOW_MOVED_EVENT,
+  FLOW_PUSH_EVENT,
   FLOW_STATE_FIELD,
   type FlowPage,
   type FlowPageTimer,
+  type FlowPush,
   flowEventUrl,
+  flowLiveUrl,
   parseFlowEventPath,
   stableJson,
 } from "./payload-key";
@@ -25,6 +30,8 @@ export const SLOW_AFTER_MS = 8_000;
 export const RESEND_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
 /** A request with no answer by then is abandoned and resent with the same event id. */
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** The waits before redialling a live stream the browser gave up on, longest last. */
+export const STREAM_RETRY_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 30_000];
 /** `notice` after a 409: the run moved on in another tab or device. */
 export const STALE_NOTICE = "This step was already completed";
 
@@ -99,6 +106,8 @@ export interface FlowHandle<
   can(name: keyof E & string): boolean;
   /** True from a send until its answer, queued sends included. */
   readonly pending: boolean;
+  /** True while a send of `name` is on its way or queued, resends included; false once offline. */
+  isPending(name: keyof E & string): boolean;
   /** True once a send has waited `SLOW_AFTER_MS` for its answer. */
   readonly slow: boolean;
   readonly error: FlowHandleError | null;
@@ -154,6 +163,22 @@ function setIfChanged<T>(target: Cell<T>, next: T): void {
   target.set(next);
 }
 
+/** Runs order by when they began, then by rev: a run that replaced another is newer. */
+function compareRuns(
+  a: { readonly started?: number; readonly rev: number },
+  b: { readonly started?: number; readonly rev: number },
+): number {
+  const byStart = (a.started ?? 0) - (b.started ?? 0);
+  return Object.is(byStart, 0) ? a.rev - b.rev : byStart;
+}
+
+type StreamLike = Pick<EventSource, "addEventListener" | "close" | "readyState"> & {
+  onerror: ((event: Event) => void) | null;
+};
+
+// EventSource.CLOSED: the browser stopped retrying (an HTTP error, or the server gone).
+const STREAM_CLOSED = 2;
+
 function secondsUntil(due: number, now: number): number {
   return due > now ? Math.ceil((due - now) / 1000) : 0;
 }
@@ -200,6 +225,8 @@ interface Controls {
 const controls = new WeakMap<object, Controls>();
 const byRun = new Map<string, FlowHandle>();
 const cached = new Map<string, FlowHandle>();
+// Every browser handle, so the test seam can dispose them all.
+const everyHandle = new Set<object>();
 let submitListening = false;
 
 function runKey(flow: string, runId: string | null): string {
@@ -290,6 +317,16 @@ export function createFlowHandle<
   let inFlight = false;
   let offline = false;
   const queue: Job[] = [];
+  // When the shown run began: with rev, orders answers and pushes (compareRuns).
+  let started = initial.started ?? 0;
+  // isPending(name)'s signals, made on first read so only events a page asks about cost one.
+  const pendingByEvent = new Map<string, Cell<boolean>>();
+  let stream: StreamLike | null = null;
+  // The run the open stream follows, by when it began.
+  let followed: number | null = null;
+  let streamFailures = 0;
+  let redial: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
 
   function serverNow(): number {
     if (!live) return fields.now.get();
@@ -317,12 +354,20 @@ export function createFlowHandle<
     }, 1000);
   }
 
-  function adopt(payload: FlowPage): void {
+  // A push carries no errors: they stay with the step they were for, and go when it changes.
+  function adopt(payload: FlowPage | FlowPush): void {
     offset = payload.now - Date.now();
+    started = payload.started ?? 0;
+    const errors =
+      "errors" in payload
+        ? (payload.errors ?? {})
+        : Object.is(payload.state, fields.state.peek())
+          ? fields.errors.peek()
+          : {};
     batch(() => {
       setIfChanged(fields.state, payload.state);
       setIfChanged(fields.view, payload.view);
-      setIfChanged(fields.errors, payload.errors ?? {});
+      setIfChanged(fields.errors, errors);
       setIfChanged(fields.rev, payload.rev);
       setIfChanged(fields.id, payload.id);
       setIfChanged(fields.cooldowns, payload.cooldowns ?? {});
@@ -332,6 +377,92 @@ export function createFlowHandle<
       tick.set(Date.now());
     });
     scheduleTicks();
+    followRun();
+  }
+
+  function isBehind(payload: { readonly started?: number; readonly rev: number }): boolean {
+    return compareRuns(payload, { started, rev: fields.rev.peek() }) < 0;
+  }
+
+  function syncPending(): void {
+    for (const [name, signal] of pendingByEvent) {
+      const busy = !offline && queue.some((job) => Object.is(job.name, name));
+      if (!Object.is(signal.peek(), busy)) signal.set(busy);
+    }
+  }
+
+  function isPending(name: string): boolean {
+    let signal = pendingByEvent.get(name);
+    if (!signal) {
+      signal = cell(!offline && queue.some((job) => Object.is(job.name, name)), live);
+      pendingByEvent.set(name, signal);
+    }
+    return signal.get();
+  }
+
+  // Live updates (FR5): a push applies only when it is newer than what the page shows.
+  function receive(push: FlowPush): void {
+    if (compareRuns(push, { started, rev: fields.rev.peek() }) <= 0) return;
+    adopt(push);
+  }
+
+  function closeStream(): void {
+    if (!Object.is(redial, null)) clearTimeout(redial as ReturnType<typeof setTimeout>);
+    redial = null;
+    const current = stream;
+    stream = null;
+    followed = null;
+    current?.close();
+  }
+
+  function openStream(): void {
+    const Source = (globalThis as { EventSource?: new (url: string) => StreamLike }).EventSource;
+    if (disposed || !Source) return;
+    closeStream();
+    const source = new Source(flowLiveUrl(flow, urlRun()));
+    stream = source;
+    followed = started;
+    source.addEventListener(FLOW_PUSH_EVENT, (event) => {
+      if (!Object.is(stream, source)) return;
+      streamFailures = 0;
+      let body: unknown = null;
+      try {
+        body = JSON.parse(String((event as MessageEvent).data));
+      } catch {
+        return;
+      }
+      if (isPayload(body)) receive(body);
+    });
+    source.addEventListener(FLOW_IDLE_EVENT, () => {
+      if (Object.is(stream, source)) closeStream();
+    });
+    source.addEventListener(FLOW_MOVED_EVENT, () => {
+      if (Object.is(stream, source)) openStream();
+    });
+    source.onerror = () => {
+      // While CONNECTING the browser retries by itself, and the reconnect's first message catches up.
+      if (!Object.is(stream, source) || !Object.is(source.readyState, STREAM_CLOSED)) return;
+      stream = null;
+      followed = null;
+      source.close();
+      if (streamFailures >= STREAM_RETRY_MS.length * 2) return;
+      const wait = STREAM_RETRY_MS[Math.min(streamFailures, STREAM_RETRY_MS.length - 1)];
+      streamFailures += 1;
+      redial = setTimeout(() => {
+        redial = null;
+        openStream();
+      }, wait);
+    };
+  }
+
+  // The stream follows the run the page shows: a new run (a restart, a first event) dials again.
+  function followRun(): void {
+    if (!live || disposed) return;
+    if (Object.is(stream, null)) {
+      if (Object.is(redial, null) && fields.rev.peek() > 0) openStream();
+      return;
+    }
+    if (!Object.is(followed, started)) openStream();
   }
 
   function setBusy(busy: boolean): void {
@@ -366,7 +497,8 @@ export function createFlowHandle<
     }
     if ([200, 409, 429].includes(status) && isPayload(body)) {
       batch(() => {
-        adopt(body);
+        // A push may have shown a later step already; this answer must not undo it.
+        if (!isBehind(body)) adopt(body);
         error.set(null);
         notice.set(Object.is(status, 409) ? STALE_NOTICE : null);
       });
@@ -439,6 +571,7 @@ export function createFlowHandle<
           batch(() => {
             error.set("offline");
             setBusy(false);
+            syncPending();
           });
           return;
         }
@@ -452,8 +585,11 @@ export function createFlowHandle<
         return;
       }
       queue.shift();
+      batch(() => {
+        if (Object.is(queue.length, 0)) setBusy(false);
+        syncPending();
+      });
       job.resolve(answer as FlowSendResult);
-      if (Object.is(queue.length, 0)) setBusy(false);
       pump();
     });
   }
@@ -464,6 +600,7 @@ export function createFlowHandle<
     batch(() => {
       error.set(null);
       if (queue[0]) setBusy(true);
+      syncPending();
     });
     if (queue[0]) queue[0].attempts = 0;
     pump();
@@ -496,7 +633,10 @@ export function createFlowHandle<
       resolve,
     });
     // While offline the send waits for retry() with the rest of the queue.
-    if (!offline) setBusy(true);
+    batch(() => {
+      if (!offline) setBusy(true);
+      syncPending();
+    });
     pump();
     return promise;
   }
@@ -537,6 +677,7 @@ export function createFlowHandle<
     get pending() {
       return pending.get();
     },
+    isPending,
     get slow() {
       return slow.get();
     },
@@ -561,12 +702,20 @@ export function createFlowHandle<
 
   const onOnline = (): void => retry();
   globalThis.addEventListener?.("online", onOnline);
+  // A tab shown again re-dials a stream that had nothing to follow or gave up.
+  const onVisible = (): void => {
+    if (Object.is(document.visibilityState, "hidden")) return;
+    if (Object.is(stream, null) && Object.is(redial, null)) openStream();
+  };
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
+  everyHandle.add(handle);
   byRun.set(runKey(flow, keyed ? initial.id : null), handle as FlowHandle);
   if (!submitListening && typeof document !== "undefined") {
     document.addEventListener("submit", onSubmit);
     submitListening = true;
   }
   scheduleTicks();
+  openStream();
   controls.set(handle, {
     adopt(payload) {
       // A send on its way brings a fresher answer than a page's payload.
@@ -574,7 +723,12 @@ export function createFlowHandle<
       adopt(payload);
     },
     dispose() {
+      disposed = true;
+      closeStream();
       globalThis.removeEventListener?.("online", onOnline);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisible);
+      }
       for (const timer of [slowTimer, waiting]) {
         if (!Object.is(timer, null)) clearTimeout(timer as ReturnType<typeof setTimeout>);
       }
@@ -607,7 +761,8 @@ export function _browserFlowHandle(
 
 /** Test seam: forgets every browser handle, its listeners and timers. */
 export function _resetFlowHandles(): void {
-  for (const handle of [...cached.values(), ...byRun.values()]) controls.get(handle)?.dispose();
+  for (const handle of everyHandle) controls.get(handle)?.dispose();
+  everyHandle.clear();
   cached.clear();
   byRun.clear();
   if (submitListening && typeof document !== "undefined") {

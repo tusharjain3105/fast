@@ -37,6 +37,7 @@ function payload(over: Partial<FlowPage> = {}): FlowPage {
     view: { hint: null },
     errors: {},
     rev: 1,
+    started: 1,
     id: null,
     cooldowns: {},
     timers: [],
@@ -614,5 +615,298 @@ describe("createFlowHandle(): the server's handle", () => {
     await expect(run.send("resend")).rejects.toThrow(/browser/);
     expect(calls).toHaveLength(0);
     _setSSR(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: isPending(event), per event and reactive
+// ---------------------------------------------------------------------------
+
+describe("isPending(): one event's sends", () => {
+  it("true while that event is in flight, false for another, false after its answer", async () => {
+    const run = login();
+    let release: (response: Response) => void = () => undefined;
+    answer = () => new Promise<Response>((resolve) => (release = resolve));
+    const sent = run.send("submit");
+    expect(run.isPending("submit")).toBe(true);
+    expect(run.isPending("back")).toBe(false);
+    expect(run.pending).toBe(true);
+    release(ok({ state: "otp" }));
+    await sent;
+    expect(run.isPending("submit")).toBe(false);
+    expect(run.pending).toBe(false);
+  });
+
+  it("a queued send counts: true until its own answer", async () => {
+    const run = login();
+    const releases: ((response: Response) => void)[] = [];
+    answer = () => new Promise<Response>((resolve) => releases.push(resolve));
+    const first = run.send("submit");
+    const second = run.send("back");
+    expect([run.isPending("submit"), run.isPending("back")]).toEqual([true, true]);
+    releases[0](ok({ state: "identify" }));
+    await first;
+    expect([run.isPending("submit"), run.isPending("back")]).toEqual([false, true]);
+    await settle();
+    releases[1](ok({ state: "identify" }));
+    await second;
+    expect(run.isPending("back")).toBe(false);
+  });
+
+  it("true through the resends, false once offline, true again on retry()", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    answer = () => "network-error";
+    const sent = run.send("submit");
+    await settle();
+    jest.advanceTimersByTime(RESEND_DELAYS_MS[0]);
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(run.isPending("submit")).toBe(true);
+    for (const delay of RESEND_DELAYS_MS.slice(1)) {
+      jest.advanceTimersByTime(delay);
+      await settle();
+    }
+    expect(run.error).toBe("offline");
+    expect(run.isPending("submit")).toBe(false);
+    answer = () => ok({ state: "otp" });
+    run.retry();
+    expect(run.isPending("submit")).toBe(true);
+    await sent;
+    expect(run.isPending("submit")).toBe(false);
+  });
+
+  for (const [label, status, body] of [
+    ["a 409", 409, { applied: false, ...payload({ state: "otp", rev: 3 }) }],
+    ["a refusal", 403, { title: "Forbidden" }],
+    ["input errors", 422, { title: "Invalid", issues: [{ path: ["email"], message: "Bad" }] }],
+  ] as const) {
+    it(`false after ${label}`, async () => {
+      const run = login();
+      answer = () => json(status, body);
+      await run.send("submit");
+      expect(run.isPending("submit")).toBe(false);
+    });
+  }
+
+  it('a reader of isPending("verify") does not re-run when only resend changes', async () => {
+    const run = login({ events: ["verify", "resend"] });
+    const runs = { verify: 0, resend: 0 };
+    withTracking(
+      () => runs.verify++,
+      () => run.isPending("verify"),
+    );
+    withTracking(
+      () => runs.resend++,
+      () => run.isPending("resend"),
+    );
+    answer = () => ok({ state: "identify" });
+    await run.send("resend");
+    expect(runs).toEqual({ verify: 0, resend: 2 });
+  });
+
+  it("the server's handle is never pending", () => {
+    _setSSR(true);
+    const run = createFlowHandle("login", payload(), { live: false });
+    expect(run.isPending("submit")).toBe(false);
+    _setSSR(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: live updates over SSE, ordered by rev
+// ---------------------------------------------------------------------------
+
+interface FakeSource {
+  readonly url: string;
+  readyState: number;
+  closed: boolean;
+  onerror: ((event: Event) => void) | null;
+  readonly listeners: Map<string, ((event: MessageEvent) => void)[]>;
+  addEventListener(type: string, listener: (event: MessageEvent) => void): void;
+  removeEventListener(type: string, listener: (event: MessageEvent) => void): void;
+  close(): void;
+}
+
+let sources: FakeSource[];
+
+function installEventSource(): void {
+  sources = [];
+  function FakeEventSource(url: string): FakeSource {
+    const source: FakeSource = {
+      url,
+      readyState: 0,
+      closed: false,
+      onerror: null,
+      listeners: new Map(),
+      addEventListener(type, listener) {
+        source.listeners.set(type, [...(source.listeners.get(type) ?? []), listener]);
+      },
+      removeEventListener(type, listener) {
+        source.listeners.set(
+          type,
+          (source.listeners.get(type) ?? []).filter((entry) => !Object.is(entry, listener)),
+        );
+      },
+      close() {
+        source.closed = true;
+        source.readyState = 2;
+      },
+    };
+    sources.push(source);
+    return source;
+  }
+  (globalThis as unknown as { EventSource: unknown }).EventSource = FakeEventSource;
+}
+
+function emit(source: FakeSource, type: string, data: unknown): void {
+  source.readyState = 1;
+  for (const listener of source.listeners.get(type) ?? []) {
+    listener(new MessageEvent(type, { data: JSON.stringify(data) }));
+  }
+}
+
+function push(over: Partial<FlowPage> = {}): Omit<FlowPage, "errors"> {
+  const { errors: _errors, ...rest } = payload(over);
+  return rest;
+}
+
+function openSources(): FakeSource[] {
+  return sources.filter((source) => !source.closed);
+}
+
+describe("live updates: pushes over SSE", () => {
+  beforeEach(() => installEventSource());
+  afterEach(() => {
+    delete (globalThis as unknown as { EventSource?: unknown }).EventSource;
+  });
+
+  it("the browser's handle opens one stream for its flow; a keyed one names its run", () => {
+    login({ started: 100 });
+    expect(sources.map((source) => source.url)).toEqual(["/_fast/flow/login"]);
+    createFlowHandle("order", payload({ id: "run_0123456789012345678901" }), {
+      live: true,
+      keyed: true,
+    });
+    expect(sources[1].url).toBe("/_fast/flow/order?run=run_0123456789012345678901");
+  });
+
+  it("the server's handle opens none", () => {
+    createFlowHandle("login", payload(), { live: false });
+    expect(sources).toHaveLength(0);
+  });
+
+  it("a newer push moves the step; an older or equal one is ignored", () => {
+    const run = login({ rev: 3, started: 100 });
+    const [source] = sources;
+    emit(source, "flow", push({ state: "otp", view: { hint: "a@b" }, rev: 4, started: 100 }));
+    expect([run.state, run.view, run.rev]).toEqual(["otp", { hint: "a@b" }, 4]);
+    emit(source, "flow", push({ state: "identify", rev: 3, started: 100 }));
+    emit(source, "flow", push({ state: "identify", rev: 4, started: 100 }));
+    expect([run.state, run.rev]).toEqual(["otp", 4]);
+  });
+
+  it("a push of a newer run applies whatever its rev", () => {
+    const run = login({ state: "done", rev: 7, started: 100 });
+    emit(sources[0], "flow", push({ state: "otp", rev: 2, started: 200 }));
+    expect([run.state, run.rev]).toEqual(["otp", 2]);
+  });
+
+  it("a push carries no errors: same step keeps the sender's errors, a new step clears them", async () => {
+    const run = login({ rev: 2, started: 100 });
+    answer = () => ok({ rev: 3, started: 100, errors: { email: "Not an email" } });
+    await run.send("submit");
+    emit(sources[0], "flow", push({ rev: 4, started: 100, cooldowns: { submit: Date.now() } }));
+    expect(run.errors).toEqual({ email: "Not an email" });
+    emit(sources[0], "flow", push({ state: "otp", rev: 5, started: 100 }));
+    expect(run.errors).toEqual({});
+  });
+
+  it("an answer older than a push already applied does not move the step back", async () => {
+    const run = login({ rev: 2, started: 100 });
+    let release: (response: Response) => void = () => undefined;
+    answer = () => new Promise<Response>((resolve) => (release = resolve));
+    const sent = run.send("submit");
+    emit(sources[0], "flow", push({ state: "done", rev: 4, started: 100 }));
+    release(ok({ state: "otp", rev: 3, started: 100 }));
+    expect(await sent).toMatchObject({ state: "done" });
+    expect([run.state, run.rev, run.isPending("submit")]).toEqual(["done", 4, false]);
+  });
+
+  it("only readers of a pushed field re-run", () => {
+    const run = login({ rev: 1, started: 100, view: { hint: "a" } });
+    const runs = { state: 0, view: 0 };
+    withTracking(
+      () => runs.state++,
+      () => run.state,
+    );
+    withTracking(
+      () => runs.view++,
+      () => run.view,
+    );
+    emit(sources[0], "flow", push({ rev: 2, started: 100, view: { hint: "b" } }));
+    expect(runs).toEqual({ state: 0, view: 1 });
+  });
+
+  it("reconnect: the stream's first message is the current run, and a newer one catches up", () => {
+    jest.useFakeTimers();
+    const run = login({ rev: 2, started: 100 });
+    const [first] = sources;
+    // The connection dropped for good (a server restart): the handle dials again.
+    first.readyState = 2;
+    first.onerror?.(new Event("error"));
+    expect(openSources()).toHaveLength(0);
+    jest.advanceTimersByTime(30_000);
+    expect(openSources()).toHaveLength(1);
+    emit(openSources()[0], "flow", push({ state: "otp", rev: 5, started: 100 }));
+    expect([run.state, run.rev]).toEqual(["otp", 5]);
+  });
+
+  it("a drop the browser retries itself is left to the browser", () => {
+    login({ rev: 2, started: 100 });
+    const [first] = sources;
+    first.readyState = 0;
+    first.onerror?.(new Event("error"));
+    expect(sources).toHaveLength(1);
+    expect(first.closed).toBe(false);
+  });
+
+  it("idle (no run to follow yet): the stream closes, and opens once an answer names a run", async () => {
+    const run = login({ rev: 0, started: 0 });
+    emit(sources[0], "idle", {});
+    expect(openSources()).toHaveLength(0);
+    answer = () => ok({ state: "otp", rev: 2, started: 300 });
+    await run.send("submit");
+    expect(openSources()).toHaveLength(1);
+    expect(openSources()[0].url).toBe("/_fast/flow/login");
+  });
+
+  it("an answer from a new run reopens the stream, which now follows that run", async () => {
+    const run = login({ state: "done", rev: 6, started: 100, events: ["submit"] });
+    answer = () => ok({ state: "otp", rev: 2, started: 400 });
+    await run.send("submit");
+    expect(sources).toHaveLength(2);
+    expect(sources[0].closed).toBe(true);
+    expect(openSources()).toHaveLength(1);
+  });
+
+  it("moved (another tab started a new run): the stream reconnects", () => {
+    login({ rev: 6, started: 100 });
+    emit(sources[0], "moved", {});
+    expect(sources[0].closed).toBe(true);
+    expect(openSources()).toHaveLength(1);
+  });
+
+  it("an idle stream opens again when the tab is shown", () => {
+    login({ rev: 0, started: 0 });
+    emit(sources[0], "idle", {});
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(openSources()).toHaveLength(1);
+  });
+
+  it("disposing the handles closes the stream", () => {
+    login({ rev: 1, started: 100 });
+    _resetFlowHandles();
+    expect(openSources()).toHaveLength(0);
   });
 });
