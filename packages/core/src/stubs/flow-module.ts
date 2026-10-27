@@ -34,11 +34,11 @@ export function flowExportNames(source: string): Record<string, string> {
     for (const part of list[1].split(",")) {
       const [local, alias] = part.trim().split(/\s+as\s+/);
       const flowName = byVariable[local?.trim() ?? ""];
-      if (flowName !== undefined) exported[(alias ?? local).trim()] = flowName;
+      if (!Object.is(flowName, undefined)) exported[(alias ?? local).trim()] = flowName;
     }
   }
   const defaultFlow = DEFAULT_FLOW.exec(source);
-  if (defaultFlow !== null) exported.default = defaultFlow[2];
+  if (defaultFlow) exported.default = defaultFlow[2];
   return exported;
 }
 
@@ -53,12 +53,11 @@ export function generateFlowModuleStub(
   const lines = [`import { flowClient, flowServerOnly } from ${JSON.stringify(helperSpecifier)};`];
   for (const name of exportNames) {
     const flowName = Object.hasOwn(flows, name) ? flows[name] : undefined;
-    const value =
-      flowName === undefined
-        ? `flowServerOnly(${JSON.stringify(moduleName)}, ${JSON.stringify(name)})`
-        : `flowClient(${JSON.stringify(flowName)})`;
+    const value = Object.is(flowName, undefined)
+      ? `flowServerOnly(${JSON.stringify(moduleName)}, ${JSON.stringify(name)})`
+      : `flowClient(${JSON.stringify(flowName)})`;
     lines.push(
-      name === "default" ? `export default ${value};` : `export const ${name} = ${value};`,
+      Object.is(name, "default") ? `export default ${value};` : `export const ${name} = ${value};`,
     );
   }
   return `${lines.join("\n")}\n`;

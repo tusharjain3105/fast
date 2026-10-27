@@ -17,7 +17,7 @@ import type { AnyFlow, CompiledEvent, CompiledFlow, FlowData } from "./types";
 function isThenable(value: unknown): boolean {
   return (
     (typeof value === "object" || typeof value === "function") &&
-    value !== null &&
+    !Object.is(value, null) &&
     typeof (value as { then?: unknown }).then === "function"
   );
 }
@@ -32,7 +32,7 @@ function pageError(flow: CompiledFlow, message: string): Error {
  */
 export function pageUserKey(context: FastServerContext): string | null {
   const user = context.user;
-  if (typeof user !== "object" || user === null) return null;
+  if (typeof user !== "object" || Object.is(user, null)) return null;
   const id: unknown = (user as { id?: unknown }).id;
   if (typeof id === "string" && id.length > 0) return id;
   if (typeof id === "number" && Number.isFinite(id)) return String(id);
@@ -43,31 +43,34 @@ export function pageUserKey(context: FastServerContext): string | null {
 // so a finished run shows its final state until retention removes it.
 function latestRun(store: FlowStore, flow: string, key: string): RunRecord | null {
   const live = store.findLiveRun(flow, key);
-  if (live !== null) return live;
+  if (!Object.is(live, null)) return live;
   let latest: RunRecord | null = null;
   for (const run of store.listRunsByKey(flow, key)) {
-    if (run.erasedAt !== null) continue;
-    if (latest === null || run.createdAt > latest.createdAt) latest = run;
+    if (!Object.is(run.erasedAt, null)) continue;
+    if (Object.is(latest, null) || run.createdAt > (latest as RunRecord).createdAt) latest = run;
   }
   return latest;
 }
 
 function runById(store: FlowStore, flow: string, id: string): RunRecord | null {
   const run = store.getRun(id);
-  if (run === null || !Object.is(run.flow, flow) || run.erasedAt !== null) return null;
+  if (Object.is(run, null) || !Object.is(run?.flow, flow) || !Object.is(run?.erasedAt, null)) {
+    return null;
+  }
   return run;
 }
 
 // A visit past the idle time ends the run as `expired`, as the next event would.
 function current(store: FlowStore, run: RunRecord, now: number): RunRecord {
-  if (run.endedAt !== null || !isIdle(run, now)) return run;
+  if (!Object.is(run.endedAt, null) || !isIdle(run, now)) return run;
   return store.transaction(() => expireRun(store, run, now)) ?? store.getRun(run.id) ?? run;
 }
 
 // The data a run would start with: the schema's defaults over `{}`.
 function initialData(flow: CompiledFlow): FlowData {
-  if (flow.data === undefined) return {};
-  const result = flow.data["~standard"].validate({});
+  const schema = flow.data;
+  if (!schema) return {};
+  const result = schema["~standard"].validate({});
   if (isThenable(result)) {
     throw pageError(
       flow,
@@ -75,12 +78,12 @@ function initialData(flow: CompiledFlow): FlowData {
     );
   }
   const checked = result as { value?: unknown; issues?: unknown };
-  if (checked.issues !== undefined) return {};
+  if (!Object.is(checked.issues, undefined)) return {};
   return (checked.value ?? {}) as FlowData;
 }
 
 function viewOf(flow: CompiledFlow, data: FlowData, state: string): unknown {
-  if (flow.view === undefined) return null;
+  if (Object.is(flow.view, undefined)) return null;
   const view = (flow.view as (args: { data: FlowData; state: string }) => unknown)({ data, state });
   if (isThenable(view))
     throw pageError(flow, "view() must return synchronously: a render cannot wait");
@@ -98,26 +101,28 @@ function cooldownsOf(
   now: number,
 ): Record<string, number> {
   const cooldowns: Record<string, number> = {};
-  if (run.endedAt !== null) return cooldowns;
+  if (!Object.is(run.endedAt, null)) return cooldowns;
   const names = new Set([
     ...Object.keys(flow.states[run.state]?.on ?? {}),
     ...Object.keys(flow.on),
   ]);
   for (const name of names) {
     const ms = eventSpec(flow, run.state, name)?.cooldownMs;
-    if (ms === undefined) continue;
+    if (Object.is(ms, undefined)) continue;
     const last = store.lastEventAt(run.id, name);
-    if (last !== null && last + ms > now) cooldowns[name] = last + ms;
+    if (!Object.is(last, null) && (last as number) + (ms as number) > now) {
+      cooldowns[name] = (last as number) + (ms as number);
+    }
   }
   return cooldowns;
 }
 
 function timersOf(store: FlowStore, run: RunRecord): FlowPageTimer[] {
-  if (run.endedAt !== null) return [];
+  if (!Object.is(run.endedAt, null)) return [];
   const timers: FlowPageTimer[] = [];
   for (const timer of store.listTimers(run.id)) {
     // Effect-only timers are server work; their names are not the page's business.
-    if (timer.firedAt !== null || !("state" in timer.target)) continue;
+    if (!Object.is(timer.firedAt, null) || !("state" in timer.target)) continue;
     timers.push({ to: timer.target.state, dueAt: timer.dueAt });
   }
   return timers.sort((a, b) => a.dueAt - b.dueAt);
@@ -136,7 +141,7 @@ function keyedRun(
     resolved.kind === "id"
       ? runById(store, flow.name, resolved.id)
       : latestRun(store, flow.name, resolved.key);
-  if (run === null || flow.access === undefined) throw error(404);
+  if (!run || !flow.access) throw error(404);
   const allowed = (flow.access as (args: { data: unknown; session: unknown }) => unknown)({
     data: run.data,
     session: context.session,
@@ -147,7 +152,7 @@ function keyedRun(
       "access() must answer synchronously when a page calls use(): a render cannot wait",
     );
   }
-  if (allowed !== true) throw error(404);
+  if (!Object.is(allowed, true)) throw error(404);
   return run;
 }
 
@@ -155,14 +160,14 @@ function implicitRun(
   flow: CompiledFlow,
   store: FlowStore,
   context: FastServerContext,
+  visitorRun: string | undefined,
 ): RunRecord | null {
   if (Object.is(flow.per, "visitor")) {
-    const id = context.cookies.get(flowCookieName(flow.name));
-    return isRunId(id) ? runById(store, flow.name, id) : null;
+    return isRunId(visitorRun) ? runById(store, flow.name, visitorRun) : null;
   }
   if (Object.is(flow.per, "user")) {
     const user = pageUserKey(context);
-    if (user === null) {
+    if (!user) {
       throw pageError(
         flow,
         'per: "user" needs a signed-in user (Fast.server.user.id); guard the route so nobody signed out reaches use()',
@@ -187,18 +192,23 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowPage {
   const context = serverStorage.getStore();
   if (context === undefined)
     throw pageError(flow, "use() reads the request, so call it while a page renders");
+  // Every use() is a request read, whatever the per mode or access() reads: a cached
+  // static or ISR fill must never hand one visitor's run to the next. Reading the run
+  // cookie through the request's own jar is what records it (and BYPASSes the fill).
+  const visitorRun = context.cookies.get(flowCookieName(flow.name));
   const engine = defaultFlowEngine();
   const store = engine.openedStore();
-  if (store === null) {
+  if (!store) {
     throw pageError(
       flow,
       "the flow store is not open; fast dev and fast start open it when flows/ has a flow",
     );
   }
   const now = engine.now();
-  const found =
-    key === undefined ? implicitRun(flow, store, context) : keyedRun(flow, store, key, context);
-  const run = found === null ? null : current(store, found, now);
+  const found = Object.is(key, undefined)
+    ? implicitRun(flow, store, context, visitorRun)
+    : keyedRun(flow, store, key, context);
+  const run = found ? current(store, found, now) : null;
 
   const state = run?.state ?? flow.initial;
   const page: FlowPage = Object.freeze({
@@ -207,11 +217,12 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowPage {
     errors: Object.freeze({}),
     rev: run?.rev ?? 0,
     id: run?.id ?? null,
-    cooldowns: Object.freeze(run === null ? {} : cooldownsOf(flow, store, run, now)),
-    timers: Object.freeze(run === null ? [] : timersOf(store, run)),
+    cooldowns: Object.freeze(run ? cooldownsOf(flow, store, run, now) : {}),
+    timers: Object.freeze(run ? timersOf(store, run) : []),
+    now,
   });
   // Only a render ships state to the browser; a call from a handler just reads.
   const ids = _scopedRenderIds();
-  if (ids !== undefined) ids.registry[flowPayloadKey(flow.name, key)] = page;
+  if (ids) ids.registry[flowPayloadKey(flow.name, key)] = page;
   return page;
 }

@@ -50,4 +50,19 @@ test.describe("flow.use(): the first paint is the run's real step", () => {
     await expect(page.getByTestId("flow-step")).toHaveText("Details for Linus");
     expect(problems).toEqual([]);
   });
+
+  test("a client navigation to a page reaching the flow only through a component: a clear error", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto("/flow-page/from");
+    await expect(page.getByTestId("to-indirect")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await page.getByTestId("to-indirect").click();
+    await expect
+      .poll(() => errors.join("\n"))
+      .toContain('flow "wizard": this page rendered without the server\'s state for use()');
+    expect(errors.join("\n")).toContain('export const navigation = "server"');
+  });
 });

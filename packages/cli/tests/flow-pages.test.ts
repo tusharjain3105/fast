@@ -53,11 +53,11 @@ async function serve(dir: string, command: "dev" | "start"): Promise<Server> {
   };
   const deadline = Date.now() + 20_000;
   let found: string | undefined;
-  while (found === undefined && Date.now() < deadline) {
+  while (!found && Date.now() < deadline) {
     found = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
-    if (found === undefined) await Bun.sleep(25);
+    if (!found) await Bun.sleep(25);
   }
-  if (found === undefined) {
+  if (!found) {
     await stop();
     throw new Error(`fast ${command} did not come up:\n${out}`);
   }
@@ -110,6 +110,52 @@ function Steps() {
 }
 export default function Page() {
   return <main><h1>Sign in</h1><Dynamic fallback={<p>...</p>}><Steps /></Dynamic></main>;
+}
+`,
+  // Keyed runs whose access() reads no session: still never cached.
+  "routes/isr-order/[id].tsx": `import { order } from "../../flows/order.flow";
+export const renderMode = "isr";
+export default function Order({ id }: { id: string }) {
+  return <p id="order">order-{order.use({ orderId: id }).state}</p>;
+}
+`,
+  "routes/static-order/[id].tsx": `import { order } from "../../flows/order.flow";
+export const renderMode = "static";
+export default function Order({ id }: { id: string }) {
+  return <p id="order">order-{order.use({ orderId: id }).state}</p>;
+}
+`,
+  // The flow reached through an imported component: not server-nav by itself.
+  "components/steps.tsx": `import { login } from "../flows/login.flow";
+export function Steps() {
+  return <p id="step">step-{login.use().state}</p>;
+}
+`,
+  "routes/indirect.tsx": `import { Steps } from "../components/steps";
+export default function Indirect() {
+  return <Steps />;
+}
+`,
+  "flows/onboarding.flow.ts": `import { flow } from "@fast/core/flow";
+export const onboarding = flow("onboarding", {
+  per: "user",
+  initial: "welcome",
+  states: { welcome: {} },
+});
+`,
+  "routes/welcome.tsx": `import { onboarding } from "../flows/onboarding.flow";
+export default function Welcome() {
+  return <p>welcome-{onboarding.use().state}</p>;
+}
+`,
+  "routes/err403.tsx": `import { error } from "@fast/core/server";
+export default function Forbidden(): never {
+  throw error(403);
+}
+`,
+  "routes/err500.tsx": `import { error } from "@fast/core/server";
+export default function Broken(): never {
+  throw error(500, "secret detail of the failure");
 }
 `,
   "routes/orders/[id].tsx": `import { order } from "../../flows/order.flow";
@@ -219,6 +265,16 @@ describe("fast dev: flow.use() on the server", () => {
   });
 
   for (const mode of ["static", "isr"]) {
+    it(`a ${mode} page with a keyed run whose access() reads no session: BYPASS`, async () => {
+      await fetch(`${server.origin}/api/order?id=k-${mode}&shared=1`);
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch(`${server.origin}/${mode}-order/k-${mode}`);
+        expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(await res.text()).toContain("order-checkout");
+      }
+    });
+
     it(`a ${mode} page: rendered per request (BYPASS) with the dev warning`, async () => {
       const id = await beginRun(server);
       const res = await fetch(`${server.origin}/${mode}-login`, { headers: cookieFor(id) });
@@ -257,6 +313,26 @@ describe("fast dev: flow.use() on the server", () => {
     expect(code).not.toContain("states");
   });
 
+  it("a flow reached through a component on a client-nav route: a dev warning names the fix", async () => {
+    const res = await fetch(`${server.origin}/indirect`);
+    expect(await res.text()).toContain("step-identify");
+    expect(server.output()).toContain(
+      '[flows] routes/indirect.tsx renders flow "login" through a layout or an imported component',
+    );
+    expect(server.output()).toContain(
+      'Add export const navigation = "server" to routes/indirect.tsx',
+    );
+    // A page that imports the flow itself is server-nav, so it gets no warning.
+    await fetch(`${server.origin}/login`);
+    expect(server.output()).not.toContain("[flows] routes/login.tsx");
+  });
+
+  it("per user with nobody signed in: use() throws, the page fails (behaviour under review)", async () => {
+    const res = await fetch(`${server.origin}/welcome`);
+    expect(res.status).toBe(500);
+    expect(server.output()).toContain('per: "user" needs a signed-in user');
+  });
+
   it("a page without use() pays nothing: no cookie, no flow state", async () => {
     const res = await fetch(`${server.origin}/plain`);
     const html = await res.text();
@@ -287,6 +363,10 @@ describe("fast build and fast start: a static page that uses a flow", () => {
       .join("\n");
     expect(bundled).toContain("fast-flow-state");
     expect(bundled).not.toContain("fast_flow_runs");
+    // Engine and store code: an engine message and the store's table and error names.
+    for (const marker of ["are kept for the engine", "fast_flow_effects", "FLOW_HANDLER"]) {
+      expect(bundled).not.toContain(marker);
+    }
     expect(bundled).not.toContain("ada@example.com");
 
     const server = await serve(dir, "start");
@@ -297,6 +377,20 @@ describe("fast build and fast start: a static page that uses a flow", () => {
       expect(await res.text()).toContain("step-otp");
       const fresh = await fetch(`${server.origin}/login`);
       expect(await fresh.text()).toContain("step-identify");
+
+      // hideErrors is on under fast start: a 4xx from a render answers with its status,
+      // a 5xx keeps the generic page and logs its request id.
+      const forbidden = await fetch(`${server.origin}/err403`);
+      expect(forbidden.status).toBe(403);
+      expect(await forbidden.text()).toContain("403 Forbidden");
+      const broken = await fetch(`${server.origin}/err500`);
+      expect(broken.status).toBe(500);
+      const body = await broken.text();
+      expect(body).not.toContain("secret detail");
+      const requestId = /Request id: <code>([^<]+)<\/code>/.exec(body)?.[1];
+      expect(requestId).toBeDefined();
+      expect(server.output()).toContain(requestId as string);
+      expect(server.output()).not.toContain("403 Forbidden");
     } finally {
       await server.stop();
     }

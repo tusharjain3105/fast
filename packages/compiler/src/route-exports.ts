@@ -17,6 +17,11 @@ export interface RouteExports {
 // `./login.flow`, `../flows/login.flow.ts`: the marker is the last segment before the extension.
 const FLOW_MODULE = /(^|[/\\])[^/\\]+\.flow(\.(tsx|ts|jsx|js))?$/;
 
+/** A `.flow` module specifier: the client build swaps it for a handle; a page importing one is server-nav. */
+export function isFlowModuleSpecifier(specifier: string): boolean {
+  return FLOW_MODULE.test(specifier);
+}
+
 type ParseLang = "ts" | "tsx" | "js" | "jsx";
 
 interface Named {
@@ -122,7 +127,7 @@ export function readRouteExports(filename: string, source: string): RouteExports
   for (const node of program.body as unknown as ExportNode[]) {
     if (node.type === "ImportDeclaration") {
       const from = node.source?.value;
-      if (node.importKind !== "type" && typeof from === "string" && FLOW_MODULE.test(from)) {
+      if (node.importKind !== "type" && typeof from === "string" && isFlowModuleSpecifier(from)) {
         importsFlow = true;
       }
       continue;

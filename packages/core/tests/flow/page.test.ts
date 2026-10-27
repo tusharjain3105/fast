@@ -90,7 +90,7 @@ function orderFlow(access?: (args: { data: { owner: string }; session: unknown }
     data: objectSchema<{ orderId: string; owner: string }>({ required: ["orderId", "owner"] }),
     per: ({ orderId }: { orderId: string }) => orderId,
     initial: "checkout",
-    ...(access === undefined ? {} : { access }),
+    ...(Object.is(access, undefined) ? {} : { access }),
     states: {
       checkout: { on: { pay: "paid" } },
       paid: { final: true },
@@ -154,6 +154,7 @@ describe("use(): per visitor", () => {
       id: null,
       cooldowns: {},
       timers: [],
+      now: clock,
     });
     expect(rowCount()).toBe(0);
   });
@@ -178,6 +179,7 @@ describe("use(): per visitor", () => {
       id: started.id,
       cooldowns: { resend: clock + 30_000 },
       timers: [{ to: "identify", dueAt: clock + 10 * MINUTE }],
+      now: clock,
     });
   });
 

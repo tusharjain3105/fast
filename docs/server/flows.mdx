@@ -101,6 +101,7 @@ interface FlowPage {
   id: string | null;                      // null before the first event
   cooldowns: Record<string, number>;      // event -> when it is allowed again, epoch ms
   timers: { to: string; dueAt: number }[]; // the state's pending timers, soonest first
+  now: number;                            // the server's clock when read, for countdown offset
 }
 ```
 
@@ -121,12 +122,14 @@ the run id; `per: "user"` reads `Fast.server.user.id`, set by your root middlewa
 the session; a per function needs the key passed, as does any run outside those two.
 A run id alone grants nothing: `use({ id })` is `access()`'s call too.
 
-The page's hydration state carries `{ state, view, errors, rev, id, cooldowns, timers }`,
+The page's hydration state carries `{ state, view, errors, rev, id, cooldowns, timers, now }`,
 and the browser's copy of the flow module is a handle that reads it, never the flow's
 handlers or data. A page that imports a `.flow` file navigates by server partial
 (as `navigation = "server"` does), so a client navigation brings the run with the
-HTML. A page reaching a flow only through a component it imports needs
-`export const navigation = "server"` itself.
+HTML. A page reaching a flow only through a layout or a component it imports needs
+`export const navigation = "server"` itself: `fast dev` warns once for such a page,
+naming it and that line, and a client navigation to it without the line fails with
+the same advice.
 
 `view()` and `access()` answer synchronously when a page calls `use()`: a render
 cannot wait. `use()` writes no cookie and creates no run.
@@ -446,8 +449,9 @@ never loads the engine from the request path (it lives in `@fast/core/flow`, whi
 - Sending events from a page, forms, live updates and links come in a later release;
   until then `use()` reads, and the run cookie is set by your own code.
 - `rateLimit` is stored but not enforced until then.
-- A page renders a flow per request. A static or ISR page that calls `use()` is
-  rendered per request and never cached (`X-Fast-Cache: BYPASS`, with a warning in
+- A page renders a flow per request. Every `use()` counts as a read of the request,
+  whatever the `per` mode and whatever `access()` reads, so a static or ISR page that
+  calls it is rendered per request and never cached (`X-Fast-Cache: BYPASS`, with a warning in
   `fast dev`); on a mostly static page, put the flow in a `<Dynamic>` hole of a `ppr`
   page. `fast build` does not pre-render a static page that uses a flow, and
   `buildStaticPages()` fails for one, since no server would be behind the file.

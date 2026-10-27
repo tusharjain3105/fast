@@ -15,6 +15,8 @@ export interface FlowPage<S extends string = string, V = unknown> {
   readonly cooldowns: Readonly<Record<string, number>>;
   /** The current state's pending transition timers, soonest first. */
   readonly timers: readonly FlowPageTimer[];
+  /** The server's clock (epoch ms) when this was read, so countdowns can correct for offset. */
+  readonly now: number;
 }
 
 export interface FlowPageTimer {
@@ -31,11 +33,11 @@ export function flowCookieName(flow: string): string {
 // Object keys sorted at every depth, so `{ a, b }` and `{ b, a }` name the same entry.
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
+  if (typeof value === "object" && !Object.is(value, null)) {
     const record = value as Record<string, unknown>;
     const fields = Object.keys(record)
       .sort()
-      .filter((key) => record[key] !== undefined)
+      .filter((key) => !Object.is(record[key], undefined))
       .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`);
     return `{${fields.join(",")}}`;
   }
@@ -47,5 +49,5 @@ function stableJson(value: unknown): string {
  * server and the browser both have; never from the visitor cookie, which the page cannot read.
  */
 export function flowPayloadKey(flow: string, key?: unknown): string {
-  return key === undefined ? `flow:${flow}` : `flow:${flow}:${stableJson(key)}`;
+  return Object.is(key, undefined) ? `flow:${flow}` : `flow:${flow}:${stableJson(key)}`;
 }

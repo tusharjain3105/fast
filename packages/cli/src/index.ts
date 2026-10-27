@@ -36,7 +36,12 @@ import {
   GENERIC_ERROR_MESSAGE,
   newRequestId,
 } from "../../core/src/server/hidden-error";
-import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
+import {
+  type HttpError,
+  httpErrorJson,
+  httpErrorPage,
+  isHttpError,
+} from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
@@ -100,6 +105,11 @@ const pkgCliDir = resolve(import.meta.dir, "..");
 const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
+
+/** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
+function isClientHttpError(error: unknown): error is HttpError {
+  return isHttpError(error) && error.status < 500;
+}
 
 const { positionals, values: globalValues } = parseArgs({
   args: process.argv.slice(2),
@@ -1559,6 +1569,32 @@ export default function Page() {
       return entry === undefined ? { found: false } : { found: true, data: entry.data };
     }
 
+    const warnedFlowRoutes = new Set<string>();
+    /**
+     * Once per page, `fast dev`: the render used a flow on a route the client navigates
+     * to without a server partial (the flow came through a layout or an imported
+     * component), so a client navigation could not bring the visitor's run (PRD-150).
+     */
+    function warnFlowWithoutServerNav(file: string, html: string): void {
+      if (warnedFlowRoutes.has(file)) return;
+      const names = new Set<string>();
+      for (const script of html.matchAll(
+        /<script[^>]*id="fast-(?:flow-)?state"[^>]*>([\s\S]*?)<\/script>/g,
+      )) {
+        for (const key of script[1].matchAll(/"flow:([A-Za-z][\w-]*)/g)) names.add(key[1]);
+      }
+      if (Object.is(names.size, 0)) return;
+      warnedFlowRoutes.add(file);
+      const flows = [...names].map((name) => `"${name}"`).join(", ");
+      console.warn(
+        kleur.yellow(
+          `[flows] ${file} renders flow ${flows} through a layout or an imported component, ` +
+            `so a client navigation to it cannot bring the visitor's run. ` +
+            `Add export const navigation = "server" to ${file}.`,
+        ),
+      );
+    }
+
     const warnedRequestReads = new Set<string>();
     /** Once per page: a cache fill read the request, so it was not cached. */
     function warnRequestRead(
@@ -1976,8 +2012,9 @@ export default function Page() {
      * request id the log line carries when errors are hidden.
      */
     function errorResponse(error: unknown): Response {
-      // error(404) thrown while a page renders, such as a flow's use() refusing a run.
-      if (isHttpError(error)) return httpErrorPage(error);
+      // error(404) thrown while a page renders, such as a flow's use() refusing a run. A 5xx
+      // keeps the generic answer below: its message may hold internals.
+      if (isClientHttpError(error)) return httpErrorPage(error);
       const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
       if (isDev) return sealedPage(renderErrorPage(error), "ssr", init);
       if (!hideErrors) return new Response(GENERIC_ERROR_MESSAGE, init);
@@ -2722,7 +2759,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             req.headers.get("x-fast-nav") === "1" &&
             // A page that renders a flow is server-nav whatever it exports: the route
             // table marks it, and only the partial carries the visitor's run (PRD-150).
-            (metaModule.navigation === "server" || route.serverNav === true || coveredByMiddleware)
+            (metaModule.navigation === "server" ||
+              Object.is(route.serverNav, true) ||
+              coveredByMiddleware)
           ) {
             const Page = metaModule.default;
             if (Page) {
@@ -2924,6 +2963,14 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             : await render();
           if (rendered.answer !== undefined) return rendered.answer;
           const ssrContent = rendered.content;
+          if (
+            isDev &&
+            !Object.is(route.serverNav, true) &&
+            !Object.is(metaModule.navigation, "server") &&
+            !coveredByMiddleware
+          ) {
+            warnFlowWithoutServerNav(pageFile, ssrContent);
+          }
           const tSsr = performance.now() - tSsrStart - tCompile;
 
           // Generate client-side route registration code.
@@ -3123,7 +3170,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           });
         } catch (err) {
           // Hidden, errorResponse logs it under the request id it answers with.
-          if (!hideErrors && !isHttpError(err)) console.error(err);
+          if (!hideErrors && !isClientHttpError(err)) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
@@ -3952,7 +3999,7 @@ export default undefined;
           });
         }
         function renderFailed(err: unknown): Response {
-          if (!hideErrors && !isHttpError(err)) console.error(err);
+          if (!hideErrors && !isClientHttpError(err)) console.error(err);
           return errorResponse(err);
         }
         function render(

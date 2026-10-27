@@ -12,18 +12,22 @@ export const FLOW_STATE_SCRIPT_ID = "fast-flow-state";
 
 let holeState: Record<string, unknown> | null = null;
 
+function parseHoleState(): Record<string, unknown> | null {
+  const text = document.getElementById(FLOW_STATE_SCRIPT_ID)?.textContent;
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 function readHoleState(key: string): unknown {
   if (typeof document === "undefined") return undefined;
-  if (holeState === null) {
-    const text = document.getElementById(FLOW_STATE_SCRIPT_ID)?.textContent;
-    if (!text) return undefined;
-    try {
-      holeState = JSON.parse(text) as Record<string, unknown>;
-    } catch {
-      return undefined;
-    }
-  }
-  return Object.hasOwn(holeState, key) ? holeState[key] : undefined;
+  const parsed = holeState ?? parseHoleState();
+  if (!parsed) return undefined;
+  holeState = parsed;
+  return Object.hasOwn(parsed, key) ? parsed[key] : undefined;
 }
 
 export interface ClientFlow {
@@ -38,7 +42,7 @@ export function flowClient(name: string): ClientFlow {
     use(key) {
       const entry = flowPayloadKey(name, key);
       const payload = _readHydrationValue(entry) ?? _readBootState(entry) ?? readHoleState(entry);
-      if (typeof payload !== "object" || payload === null) {
+      if (typeof payload !== "object" || Object.is(payload, null)) {
         throw new Error(
           `flow "${name}": this page rendered without the server's state for use(). A page that ` +
             `uses a flow is rendered by the server; Fast does that for a page that imports the ` +
@@ -61,8 +65,8 @@ export function flowServerOnly(moduleName: string, exportName: string): unknown 
   };
   return new Proxy(refuse, {
     get(_target, property) {
-      if (property === "then") return undefined;
-      if (property === Symbol.toPrimitive || property === "toString") {
+      if (Object.is(property, "then")) return undefined;
+      if (Object.is(property, Symbol.toPrimitive) || Object.is(property, "toString")) {
         return () => `[server-only ${exportName} from ${moduleName}]`;
       }
       return refuse();

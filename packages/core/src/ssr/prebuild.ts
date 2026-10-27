@@ -14,5 +14,5 @@ export function _runPrebuild<T>(fn: () => T): T {
 
 /** True inside `_runPrebuild()`. Internal. */
 export function _isPrebuild(): boolean {
-  return prebuild.getStore() === true;
+  return Object.is(prebuild.getStore(), true);
 }

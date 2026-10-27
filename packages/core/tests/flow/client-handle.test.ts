@@ -53,7 +53,7 @@ async function serverPage(
   cookie: string | undefined,
 ): Promise<string> {
   return renderToString(() => h("p", { id: "step" }, login.use().state), {
-    cookies: cookie === undefined ? {} : { [flowCookieName("login")]: cookie },
+    cookies: cookie ? { [flowCookieName("login")]: cookie } : {},
   });
 }
 
@@ -87,6 +87,7 @@ describe("flowClient(): hydration reads the server's payload", () => {
       id: "run_1",
       cooldowns: {},
       timers: [],
+      now: 1,
     };
     const container = document.createElement("div");
     let seen: unknown = null;
@@ -110,6 +111,7 @@ describe("flowClient(): hydration reads the server's payload", () => {
       id: "run_2",
       cooldowns: {},
       timers: [],
+      now: 1,
     };
     document.body.innerHTML =
       `<script type="application/json" id="${FLOW_STATE_SCRIPT_ID}">` +
@@ -132,6 +134,7 @@ describe("flowClient(): hydration reads the server's payload", () => {
       id: "run_3",
       cooldowns: {},
       timers: [],
+      now: 1,
     };
     const container = document.createElement("div");
     let seen: { state: string } | null = null;

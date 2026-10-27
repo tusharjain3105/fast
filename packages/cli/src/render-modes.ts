@@ -287,7 +287,7 @@ function flowStateScript(state: Record<string, unknown>): string {
   for (const key of Object.keys(state).sort()) {
     if (key.startsWith("flow:")) flows[key] = state[key];
   }
-  if (Object.keys(flows).length === 0) return "";
+  if (Object.is(Object.keys(flows).length, 0)) return "";
   const json = JSON.stringify(flows).replace(/</g, "\\u003c");
   return `<script type="application/json" id="fast-flow-state">${json}</script>`;
 }

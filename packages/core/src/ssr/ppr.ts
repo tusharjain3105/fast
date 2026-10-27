@@ -82,7 +82,7 @@ export async function _renderPPRHolesAndState(
   const stateJson = /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/.exec(
     fullHtml,
   )?.[1];
-  const state = stateJson === undefined ? {} : (JSON.parse(stateJson) as Record<string, unknown>);
+  const state = !stateJson ? {} : (JSON.parse(stateJson) as Record<string, unknown>);
   return { holes, state };
 }
 
