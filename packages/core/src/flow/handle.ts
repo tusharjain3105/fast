@@ -497,8 +497,9 @@ export function createFlowHandle<
     }
     if ([200, 409, 429].includes(status) && isPayload(body)) {
       batch(() => {
-        // A push may have shown a later step already; this answer must not undo it.
-        if (!isBehind(body)) adopt(body);
+        // A push may have shown a later step already; this answer must not undo it. An
+        // answer naming no run (rev 0: the run was erased) is the page's state now.
+        if (!isBehind(body) || Object.is(body.rev, 0)) adopt(body);
         error.set(null);
         notice.set(Object.is(status, 409) ? STALE_NOTICE : null);
       });

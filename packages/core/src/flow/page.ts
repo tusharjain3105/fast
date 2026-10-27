@@ -187,6 +187,11 @@ export function runPayload(
   });
 }
 
+/** Whether a page may name a run of `flow` by its id: never a visitor's, whose cookie is its only key (9a). */
+export function openableById(flow: CompiledFlow): boolean {
+  return !Object.is(flow.per, "visitor");
+}
+
 // A key or { id } from a page: only what access() allows, and a 404 for everything
 // else, so a page cannot learn whether a run exists.
 function keyedRun(
@@ -198,7 +203,9 @@ function keyedRun(
   const resolved = resolveRunRef(flow, key);
   const run =
     resolved.kind === "id"
-      ? runById(store, flow.name, resolved.id)
+      ? openableById(flow)
+        ? runById(store, flow.name, resolved.id)
+        : null
       : latestRun(store, flow.name, resolved.key);
   if (!run || !flow.access) throw error(404);
   const allowed = (flow.access as (args: { data: unknown; session: unknown }) => unknown)({

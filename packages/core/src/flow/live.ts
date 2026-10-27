@@ -13,7 +13,15 @@ import { type FlowEndpointOptions, inFlowContext, notFound, problem } from "./en
 import { defaultFlowEngine } from "./engine";
 import { isRunId } from "./ids";
 import { keyTopic, runTopic, watchFlowTopic } from "./live-bus";
-import { flowCookieFor, isThenable, latestRun, pageUserKey, runById, runPayload } from "./page";
+import {
+  flowCookieFor,
+  isThenable,
+  latestRun,
+  openableById,
+  pageUserKey,
+  runById,
+  runPayload,
+} from "./page";
 import {
   FLOW_IDLE_EVENT,
   FLOW_MOVED_EVENT,
@@ -48,7 +56,10 @@ async function resolveFollow(
   const flow = definition._compiled;
   const runParam = url.searchParams.get("run");
   if (!Object.is(runParam, null)) {
-    const run = isRunId(runParam) ? runById(store, flow.name, runParam as string) : null;
+    const run =
+      isRunId(runParam) && openableById(flow)
+        ? runById(store, flow.name, runParam as string)
+        : null;
     if (!run || !flow.access) return null;
     let allowed = (flow.access as (args: { data: unknown; session: unknown }) => unknown)({
       data: run.data,
@@ -109,7 +120,7 @@ export async function handleFlowLive(
       const context = serverStorage.getStore() as FastServerContext;
       const follow = await resolveFollow(definition as AnyFlow, store, url, context);
       if (Object.is(follow, null)) return notFound();
-      return stream(definition as AnyFlow, follow as Follow | "idle", store, request, options);
+      return stream(definition as AnyFlow, follow as Follow | "idle", store, request, url, options);
     } catch (error) {
       const describe = `flow ${name} live`;
       if (options.hideErrors ?? hideErrorsByDefault()) {
@@ -128,11 +139,39 @@ export async function handleFlowLive(
   return inFlowContext(request, url, definition, options, invoke);
 }
 
+// Status codes inside the re-check only: the answer never leaves the server.
+const STILL_ALLOWED = 204;
+
+/**
+ * Asks again, as a new subscription would, whether this request may follow `topic`: the
+ * app's middleware runs on its cookies, so a session that ended or an access() that now
+ * refuses stops the stream.
+ */
+function stillAllowed(
+  definition: AnyFlow,
+  store: FlowStore,
+  request: Request,
+  url: URL,
+  topic: string,
+  options: FlowEndpointOptions,
+): Promise<boolean> {
+  return inFlowContext(request, url, definition, options, async () => {
+    const context = serverStorage.getStore() as FastServerContext;
+    const follow = await resolveFollow(definition, store, url, context);
+    const same = typeof follow === "object" && Object.is(follow?.topic, topic);
+    return new Response(null, { status: same ? STILL_ALLOWED : 404 });
+  }).then(
+    (response) => Object.is(response.status, STILL_ALLOWED),
+    () => false,
+  );
+}
+
 function stream(
   definition: AnyFlow,
   follow: Follow | "idle",
   store: FlowStore,
   request: Request,
+  url: URL,
   options: FlowEndpointOptions,
 ): Promise<Response> {
   const engine = options.engine?.() ?? defaultFlowEngine();
@@ -165,11 +204,38 @@ function stream(
           options.onError?.(`flow ${name} live`, error);
         }
       };
+      let checking = false;
+      let changedAgain = false;
+      let stopped = false;
+      // One check at a time; changes during it are one more push, of the latest run.
+      async function checkedPush(): Promise<void> {
+        if (checking) {
+          changedAgain = true;
+          return;
+        }
+        checking = true;
+        do {
+          changedAgain = false;
+          if (!(await stillAllowed(definition, store, request, url, target.topic, options))) {
+            // Ended with nothing sent: the browser reconnects and gets the 404.
+            stop();
+            close();
+            return;
+          }
+          if (!stopped) push();
+        } while (changedAgain && !stopped);
+        checking = false;
+      }
       push();
-      return watchFlowTopic(target.topic, (change) => {
+      const unwatch = watchFlowTopic(target.topic, (change) => {
         if (change.moved) emit(FLOW_MOVED_EVENT, {});
-        else push();
+        else void checkedPush();
       });
+      function stop(): void {
+        stopped = true;
+        unwatch();
+      }
+      return stop;
     },
     { heartbeatMs: HEARTBEAT_MS },
   );

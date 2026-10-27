@@ -27,6 +27,7 @@ import {
   flowCookieFor,
   isThenable,
   latestRun,
+  openableById,
   pageUserKey,
   runById,
   runPayload,
@@ -311,7 +312,10 @@ async function apply(
 
   if (!Object.is(runParam, null)) {
     // A keyed run (or use({ id })): access() decides, and anything else is the same 404.
-    const run = isRunId(runParam) ? runById(store, flow.name, runParam as string) : null;
+    const run =
+      isRunId(runParam) && openableById(flow)
+        ? runById(store, flow.name, runParam as string)
+        : null;
     if (!run || !flow.access) return notFound();
     let allowed = (flow.access as (args: { data: unknown; session: unknown }) => unknown)({
       data: run.data,

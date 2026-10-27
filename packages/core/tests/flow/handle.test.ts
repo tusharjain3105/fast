@@ -12,6 +12,7 @@ import {
   RESEND_DELAYS_MS,
   SLOW_AFTER_MS,
   STALE_NOTICE,
+  STREAM_RETRY_MS,
 } from "../../src/flow/handle";
 import { withTracking } from "../../src/reactivity/context";
 import { _setSSR } from "../../src/reactivity/env";
@@ -232,6 +233,17 @@ describe("send(): answers", () => {
     answer = () => ok({ state: "done" });
     await run.send("verify", { code: "123456" });
     expect(run.notice).toBeNull();
+  });
+
+  it("409 naming no run (an erased run): the initial state is adopted, with the notice", async () => {
+    const run = login({ state: "otp", rev: 5, started: 100, id: "run_0123456789012345678901" });
+    answer = () =>
+      json(409, {
+        applied: false,
+        ...payload({ state: "identify", rev: 0, started: 0, id: null }),
+      });
+    await run.send("verify");
+    expect([run.state, run.rev, run.id, run.notice]).toEqual(["identify", 0, null, STALE_NOTICE]);
   });
 
   it("401: error is unauthorized; 403 and 404: refused; the queue moves on", async () => {
@@ -901,6 +913,49 @@ describe("live updates: pushes over SSE", () => {
     login({ rev: 0, started: 0 });
     emit(sources[0], "idle", {});
     document.dispatchEvent(new Event("visibilitychange"));
+    expect(openSources()).toHaveLength(1);
+  });
+
+  it("redials after 1, 2, 5, 10, then 30 s, and gives up after 10 failures", () => {
+    jest.useFakeTimers();
+    login({ rev: 2, started: 100 });
+    const waits = [...STREAM_RETRY_MS, ...STREAM_RETRY_MS.map(() => 30_000)];
+    expect(waits.slice(0, 6)).toEqual([1_000, 2_000, 5_000, 10_000, 30_000, 30_000]);
+    for (const wait of waits) {
+      const current = openSources()[0];
+      current.readyState = 2;
+      current.onerror?.(new Event("error"));
+      expect(openSources()).toHaveLength(0);
+      jest.advanceTimersByTime(wait - 1);
+      expect(openSources()).toHaveLength(0);
+      jest.advanceTimersByTime(1);
+      expect(openSources()).toHaveLength(1);
+    }
+    expect(sources).toHaveLength(11);
+    const last = openSources()[0];
+    last.readyState = 2;
+    last.onerror?.(new Event("error"));
+    jest.advanceTimersByTime(600_000);
+    expect(sources).toHaveLength(11);
+    expect(openSources()).toHaveLength(0);
+  });
+
+  it("a push resets the backoff: the next drop redials after 1 s again", () => {
+    jest.useFakeTimers();
+    login({ rev: 2, started: 100 });
+    for (const wait of [1_000, 2_000, 5_000]) {
+      const current = openSources()[0];
+      current.readyState = 2;
+      current.onerror?.(new Event("error"));
+      jest.advanceTimersByTime(wait);
+    }
+    emit(openSources()[0], "flow", push({ rev: 3, started: 100 }));
+    const current = openSources()[0];
+    current.readyState = 2;
+    current.onerror?.(new Event("error"));
+    jest.advanceTimersByTime(999);
+    expect(openSources()).toHaveLength(0);
+    jest.advanceTimersByTime(1);
     expect(openSources()).toHaveLength(1);
   });
 

@@ -76,7 +76,10 @@ function flush(): void {
   queued = new Map();
   for (const change of changes) {
     dispatch(change);
-    void bridge?.publish(FLOW_LIVE_CHANNEL, { origin, change }).catch(() => undefined);
+    // This process's pages already have it; the other processes miss this one change.
+    void bridge?.publish(FLOW_LIVE_CHANNEL, { origin, change }).catch((error: unknown) => {
+      console.error("[flows] live update not shared with other processes:", error);
+    });
   }
 }
 
@@ -133,4 +136,11 @@ export async function _setFlowLiveBridge(next: FlowLiveBridge | null): Promise<v
   if (Object.is(next, null)) return;
   leaveBridge = await (next as FlowLiveBridge).subscribe(FLOW_LIVE_CHANNEL, receive);
   bridge = next;
+}
+
+/** Test seam: how many streams are subscribed, over every topic. */
+export function _flowLiveListenerCount(): number {
+  let count = 0;
+  for (const listeners of topics.values()) count += listeners.size;
+  return count;
 }

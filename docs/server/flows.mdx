@@ -224,10 +224,15 @@ until the step changes. Only nodes reading a changed field update.
 | A new run replaces the visitor's ended one (another tab started over) | The old run's streams reconnect and follow the new run |
 
 Subscribing is checked as an event is: a visitor's run through its cookie, a user's
-through the session, a keyed run through `?run=<id>` and `access()`. An unknown flow
-or a refused run gets the endpoint's 404; a visitor's run id grants nothing, and never
-appears in a URL. A page that does not call `use()` opens no stream and loads no code
-for it.
+through the session, a keyed run through `?run=<id>` and `access()`. The check runs
+again, through the app's middleware, before every push: once `access()` refuses or the
+session has ended, the stream ends with nothing sent and the reconnect gets the 404. An
+unknown flow or a refused run gets the endpoint's 404. A visitor's run is never opened
+by id, whatever `access()` says: its id grants nothing and never appears in a URL. A
+page that does not call `use()` opens no stream and loads no code for it.
+
+A known flow answers `idle` where an unknown one answers 404, so the stream tells which
+flow names exist. They are no secret: the client bundle of every page using a flow names it.
 
 One process fans changes out in memory. Behind a load balancer, give every process the
 same pub/sub in `fast.config.ts`, an `@fast/cache` instance on Redis:

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
@@ -17,6 +17,7 @@ import type { FlowEngine, FlowStore } from "../../src/flow";
 import { handleFlowEvent } from "../../src/flow/endpoint";
 import { handleFlowLive } from "../../src/flow/live";
 import {
+  _flowLiveListenerCount,
   _setFlowLiveBridge,
   FLOW_LIVE_CHANNEL,
   type FlowLiveBridge,
@@ -118,13 +119,16 @@ interface Stream {
   readonly text: string;
   /** The next message, or null when none arrives within `ms`. */
   next(ms?: number): Promise<Message | null>;
+  /** True once the server ended the stream. */
+  ended(): boolean;
   close(): void;
 }
 
+// Read on every request, so a test can sign the user out mid-stream.
 interface Who {
   readonly cookie?: string;
-  readonly user?: unknown;
-  readonly session?: unknown;
+  user?: unknown;
+  session?: unknown;
 }
 
 function withContext(who: Who) {
@@ -148,6 +152,7 @@ async function subscribe(path: string, who: Who = {}): Promise<Stream> {
       type,
       text: await response.text(),
       next: async () => null,
+      ended: () => true,
       close: () => undefined,
     };
   }
@@ -155,6 +160,7 @@ async function subscribe(path: string, who: Who = {}): Promise<Stream> {
   const decoder = new TextDecoder();
   let buffer = "";
   let closed = false;
+  let done = false;
   let reading: ReturnType<typeof reader.read> | null = null;
   const close = (): void => {
     if (closed) return;
@@ -180,11 +186,14 @@ async function subscribe(path: string, who: Who = {}): Promise<Stream> {
       const chunk = await Promise.race([reading, Bun.sleep(ms).then(() => "timeout" as const)]);
       if (chunk === "timeout") return null;
       reading = null;
-      if (chunk.done) return null;
+      if (chunk.done) {
+        done = true;
+        return null;
+      }
       buffer += decoder.decode(chunk.value);
     }
   }
-  return { status: response.status, type, text: "", next, close };
+  return { status: response.status, type, text: "", next, ended: () => done, close };
 }
 
 let nextId = 0;
@@ -418,7 +427,11 @@ describe("handleFlowLive(): pushes", () => {
     const cookie = await visitorRun();
     const stream = await subscribe("/_fast/flow/wizard", { cookie });
     await stream.next();
+    expect(_flowLiveListenerCount()).toBe(1);
     stream.close();
+    await Bun.sleep(10);
+    // Unsubscribed, not just unread.
+    expect(_flowLiveListenerCount()).toBe(0);
     await post("/_fast/flow/wizard/next", { eventId: eventId(), state: "details" }, { cookie });
     expect(await stream.next()).toBeNull();
   });
@@ -581,3 +594,126 @@ for (const backend of [
     });
   });
 }
+
+// ---------------------------------------------------------------------------
+// Task 3 review: every push is authorized again, as a new subscription would be
+// ---------------------------------------------------------------------------
+
+describe("handleFlowLive(): re-authorized before each push", () => {
+  it("keyed: access() refusing mid-stream pushes nothing and ends the stream", async () => {
+    let allowed = true;
+    const gated = flow("gated", {
+      per: ({ id }: { id: string }) => id,
+      access: () => allowed,
+      initial: "a",
+      states: { a: { on: { go: "b" } }, b: {} },
+    });
+    const run = await gated.start({ id: "g1" });
+    const stream = await subscribe(`/_fast/flow/gated?run=${run.id}`);
+    expect((await stream.next())?.data).toMatchObject({ state: "a" });
+    allowed = false;
+    await gated.send({ id: run.id }, "go");
+    expect(await stream.next()).toBeNull();
+    expect(stream.ended()).toBe(true);
+    expect(_flowLiveListenerCount()).toBe(0);
+  });
+
+  it("keyed: access() still allowing it: the push goes out", async () => {
+    const gated = flow("gated", {
+      per: ({ id }: { id: string }) => id,
+      access: () => true,
+      initial: "a",
+      states: { a: { on: { go: "b" } }, b: {} },
+    });
+    const run = await gated.start({ id: "g1" });
+    const stream = await subscribe(`/_fast/flow/gated?run=${run.id}`);
+    await stream.next();
+    await gated.send({ id: run.id }, "go");
+    expect((await stream.next())?.data).toMatchObject({ state: "b" });
+  });
+
+  it("per user: the session ending mid-stream pushes nothing and ends the stream", async () => {
+    onboardingFlow();
+    const who: Who = { user: { id: "u1" } };
+    const stream = await subscribe("/_fast/flow/onboarding", who);
+    await stream.next();
+    who.user = null;
+    await post(
+      "/_fast/flow/onboarding/next",
+      { eventId: eventId(), state: "welcome" },
+      { user: { id: "u1" } },
+    );
+    expect(await stream.next()).toBeNull();
+    expect(stream.ended()).toBe(true);
+  });
+
+  it("per user: another user signed in on the same stream's request ends it too", async () => {
+    onboardingFlow();
+    const who: Who = { user: { id: "u1" } };
+    const stream = await subscribe("/_fast/flow/onboarding", who);
+    await stream.next();
+    who.user = { id: "u2" };
+    await post(
+      "/_fast/flow/onboarding/next",
+      { eventId: eventId(), state: "welcome" },
+      { user: { id: "u1" } },
+    );
+    expect(await stream.next()).toBeNull();
+    expect(stream.ended()).toBe(true);
+  });
+});
+
+describe("handleFlowLive(): a visitor's run is never reached by id", () => {
+  function visitorWithAccess() {
+    return flow("wizard", {
+      from: "page",
+      access: () => true,
+      initial: "start",
+      states: {
+        start: { on: { begin: "details" } },
+        details: { on: { next: "review" } },
+        review: {},
+      },
+    });
+  }
+
+  it("?run= naming a visitor run is 404 even when access() allows everything", async () => {
+    visitorWithAccess();
+    const cookie = await visitorRun();
+    const stream = await subscribe(`/_fast/flow/wizard?run=${runIdOf(cookie)}`);
+    expect(stream.status).toBe(404);
+  });
+
+  it("the event endpoint answers the same 404 for it", async () => {
+    visitorWithAccess();
+    const cookie = await visitorRun();
+    const sent = await post(`/_fast/flow/wizard/next?run=${runIdOf(cookie)}`, {
+      eventId: eventId(),
+      state: "details",
+    });
+    expect(sent.status).toBe(404);
+    expect(store.getRun(runIdOf(cookie))?.state).toBe("details");
+  });
+});
+
+describe("live-bus: a bridge that fails to publish", () => {
+  it("is logged, and local streams still get the push", async () => {
+    wizardFlow();
+    const errors = spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await _setFlowLiveBridge({
+        publish: () => Promise.reject(new Error("redis down")),
+        subscribe: async () => async () => undefined,
+      });
+      const cookie = await visitorRun();
+      const stream = await subscribe("/_fast/flow/wizard", { cookie });
+      await stream.next();
+      await post("/_fast/flow/wizard/next", { eventId: eventId(), state: "details" }, { cookie });
+      expect((await stream.next())?.data).toMatchObject({ state: "review" });
+      expect(errors.mock.calls.some((call) => String(call[0]).includes("[flows]"))).toBe(true);
+      expect(errors.mock.calls.some((call) => String(call[1]).includes("redis down"))).toBe(true);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});

@@ -417,6 +417,17 @@ describe("use(key): access()", () => {
     expect((error as { status: number }).status).toBe(404);
   });
 
+  it("use({ id }) on a visitor's run: 404 even when access() allows everything (9a)", async () => {
+    const open = flow("open", {
+      access: () => true,
+      initial: "a",
+      states: { a: {} },
+    });
+    const started = await open.start({}, { key: { visitor: "v1" } });
+    const error = await failure(render(() => h("p", null, open.use({ id: started.id }).state)));
+    expect((error as { status: number }).status).toBe(404);
+  });
+
   it("use({ id }) with access() allowing it: the run", async () => {
     const order = orderFlow(owns);
     const run = await order.start({ orderId: "o1", owner: "u1" });
