@@ -1,5 +1,6 @@
-// PRD-150 task 1 (U1): a refresh lands on the run's real step, already rendered by
-// the server, and hydration adopts it.
+// PRD-150 (U1): a refresh lands on the run's real step, already rendered by the server,
+// and hydration adopts it. Task 2: the page sends its events through the handle and the
+// endpoint (U2, U16, U17, U18), and the visitor's run id never reaches the page (9a).
 import { expect, type Page, test } from "@playwright/test";
 
 function watchProblems(page: Page): string[] {
@@ -11,6 +12,14 @@ function watchProblems(page: Page): string[] {
   return problems;
 }
 
+async function begin(page: Page, name: string): Promise<void> {
+  await page.goto("/flow-page");
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("flow-name").fill(name);
+  await page.getByTestId("flow-begin").click();
+  await expect(page.getByTestId("flow-step")).toHaveText(`Details for ${name}`);
+}
+
 test.describe("flow.use(): the first paint is the run's real step", () => {
   test("no run yet: the initial step", async ({ page }) => {
     const res = await page.goto("/flow-page");
@@ -18,21 +27,27 @@ test.describe("flow.use(): the first paint is the run's real step", () => {
     await expect(page.getByTestId("flow-step")).toHaveText("Start");
   });
 
-  test("after a reload: the server's HTML already shows the current step", async ({ page }) => {
+  test("two steps by clicking, then a reload: the server's HTML already shows the step", async ({
+    page,
+  }) => {
     const problems = watchProblems(page);
-    await page.goto("/flow-page");
-    await expect(page.getByTestId("flow-step")).toHaveText("Start");
-
-    const moved = await page.request.get("/api/flow-page?name=Grace");
-    expect(moved.status()).toBe(200);
+    await begin(page, "Grace");
+    await page.getByTestId("flow-next").click();
+    await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
 
     const res = await page.reload();
     const html = (await res?.text()) ?? "";
     // In the served HTML itself: no first step, no flash, no loading state.
-    expect(html).toContain("Details for");
+    expect(html).toContain("Review");
     expect(html).toContain("Grace");
     expect(html).not.toContain("Start</h1>");
-    await expect(page.getByTestId("flow-step")).toHaveText("Details for Grace");
+    await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
+
+    // 9a: the run id is in the HttpOnly cookie and nowhere in the page.
+    const cookie = (await page.context().cookies()).find((c) => c.name === "fast-flow-wizard");
+    expect(cookie?.httpOnly).toBe(true);
+    expect(html).not.toContain(cookie?.value as string);
+    expect(await page.evaluate(() => document.cookie)).not.toContain("fast-flow-wizard");
 
     // Hydration adopted the page: its handlers work and nothing complained.
     await page.getByTestId("flow-click").click();
@@ -42,7 +57,7 @@ test.describe("flow.use(): the first paint is the run's real step", () => {
 
   test("a client navigation renders the step from the server partial", async ({ page }) => {
     const problems = watchProblems(page);
-    await page.request.get("/api/flow-page?name=Linus");
+    await begin(page, "Linus");
     await page.goto("/flow-page/from");
     const partial = page.waitForResponse((r) => r.url().includes("/__fast/nav/flow-page"));
     await page.getByTestId("to-flow").click();
@@ -64,5 +79,96 @@ test.describe("flow.use(): the first paint is the run's real step", () => {
       .poll(() => errors.join("\n"))
       .toContain('flow "wizard": this page rendered without the server\'s state for use()');
     expect(errors.join("\n")).toContain('export const navigation = "server"');
+  });
+});
+
+test.describe("run.send() and run.event(): events through the endpoint", () => {
+  test("input errors from the schema show next to the field, and the step stays", async ({
+    page,
+  }) => {
+    await page.goto("/flow-page");
+    await page.waitForLoadState("networkidle");
+    await page.getByTestId("flow-begin").click();
+    await expect(page.getByTestId("flow-error")).toHaveText("Enter a name");
+    await expect(page.getByTestId("flow-step")).toHaveText("Start");
+  });
+
+  test("U2: a double click applies once", async ({ page }) => {
+    await begin(page, "Ada");
+    await page.getByTestId("flow-bump").dblclick();
+    await expect(page.getByTestId("flow-status")).toHaveText("idle");
+    await expect(page.getByTestId("flow-bumps")).toHaveText("bumps 1");
+    await page.reload();
+    await expect(page.getByTestId("flow-bumps")).toHaveText("bumps 1");
+  });
+
+  test("U16: pending at once, and after 8 s a still-working note; the step waits for the server", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await begin(page, "Slow");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/_fast/flow/wizard/next", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByTestId("flow-next").click();
+    await expect(page.getByTestId("flow-status")).toHaveText("pending");
+    await expect(page.getByTestId("flow-next")).toBeDisabled();
+    await page.clock.fastForward(8_000);
+    await expect(page.getByTestId("flow-status")).toHaveText("pending still working");
+    await expect(page.getByTestId("flow-step")).toHaveText("Details for Slow");
+    release();
+    await expect(page.getByTestId("flow-step")).toHaveText("Review Slow");
+    await expect(page.getByTestId("flow-status")).toHaveText("idle");
+  });
+
+  test("U17: offline after the resends; back online it resends once and moves on", async ({
+    page,
+    context,
+  }) => {
+    await page.clock.install();
+    await begin(page, "Offline");
+    const sent: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/_fast/flow/wizard/bump")) {
+        sent.push(JSON.parse(request.postData() ?? "{}").eventId as string);
+      }
+    });
+    await context.setOffline(true);
+    await page.getByTestId("flow-bump").click();
+    for (const wait of [1_000, 2_000, 4_000]) {
+      await expect.poll(() => sent.length).toBeGreaterThan(0);
+      await page.clock.fastForward(wait);
+    }
+    await expect(page.getByTestId("flow-error-state")).toHaveText("offline");
+    await context.setOffline(false);
+    await expect(page.getByTestId("flow-bumps")).toHaveText("bumps 1");
+    await expect(page.getByTestId("flow-error-state")).toHaveText("");
+    // Every attempt carried the one event id the click made.
+    expect(new Set(sent).size).toBe(1);
+    await page.reload();
+    await expect(page.getByTestId("flow-bumps")).toHaveText("bumps 1");
+  });
+
+  test("U18: a stale tab acting after another moved on shows the current step and a notice", async ({
+    context,
+  }) => {
+    const first = await context.newPage();
+    await begin(first, "Tabs");
+    const second = await context.newPage();
+    await second.goto("/flow-page");
+    await expect(second.getByTestId("flow-step")).toHaveText("Details for Tabs");
+    await second.waitForLoadState("networkidle");
+
+    await first.getByTestId("flow-next").click();
+    await expect(first.getByTestId("flow-step")).toHaveText("Review Tabs");
+
+    const answer = second.waitForResponse((r) => r.url().includes("/_fast/flow/wizard/next"));
+    await second.getByTestId("flow-next").click();
+    expect((await answer).status()).toBe(409);
+    await expect(second.getByTestId("flow-step")).toHaveText("Review Tabs");
+    await expect(second.getByTestId("flow-notice")).toHaveText("This step was already completed");
   });
 });

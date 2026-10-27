@@ -93,17 +93,32 @@ import { login } from "../flows/login.flow";
 const run = login.use();                  // per: "visitor" or "user": this visitor's run
 const order = checkout.use({ orderId });  // a key, or { id: "run_..." }: access() must allow it
 
-interface FlowPage {
+interface FlowHandle {
   state: State | "expired" | "cancelled";
   view: ReturnType<typeof view> | null;
-  errors: Record<string, string>;         // empty on a render
+  errors: { [field]?: string };           // keys from the page events' input schemas
   rev: number;
-  id: string | null;                      // null before the first event
+  id: string | null;                      // always null for a visitor's run; null before the first event
   cooldowns: Record<string, number>;      // event -> when it is allowed again, epoch ms
   timers: { to: string; dueAt: number }[]; // the state's pending timers, soonest first
-  now: number;                            // the server's clock when read, for countdown offset
+  now: number;                            // the server's clock at the last read
+  events: string[];                       // the events the current state offers the page
+
+  event(name): string;                    // the URL to post it to: <form action={run.event("submit")}>
+  send(name, input?): Promise<{ applied: boolean; state; errors }>;
+  can(name): boolean;                     // offered now, and not cooling down
+  pending: boolean;                       // from a send until its answer
+  slow: boolean;                          // the answer has taken 8 s
+  error: "offline" | "unauthorized" | "refused" | null;
+  retry(): void;                          // sends what went offline again, same event id
+  notice: string | null;                  // "This step was already completed" after a stale tab's event
+  cooldown(name): number;                 // whole seconds until name may be sent again
+  timeLeft: number | null;                // whole seconds until the state's next timer
 }
 ```
+
+`send` and `event` accept only events marked `from: "page"` (on the event or the
+flow), with the input typed from the event's schema.
 
 `use()` runs while the page renders on the server and reads the run there, so the
 first paint is the real step: no loading state, no first step flashing on refresh.
@@ -114,7 +129,7 @@ first paint is the real step: no loading state, no first step flashing on refres
 | A run in progress | Its current state | |
 | The run ended | Its final state, until retention removes it; then `initial` | |
 | Idle too long | `expired` (saved as the next event would) | |
-| `per: "user"` with nobody signed in | `use()` throws: guard the route | No |
+| `per: "user"` with nobody signed in | `initial`; the first event answers 401 until they sign in | No |
 | A key or `{ id }` the page passed, with no run or refused by `access()` | The page answers 404 | No |
 
 Which run: `per: "visitor"` reads the HttpOnly cookie `fast-flow-<name>`, which holds
@@ -122,9 +137,10 @@ the run id; `per: "user"` reads `Fast.server.user.id`, set by your root middlewa
 the session; a per function needs the key passed, as does any run outside those two.
 A run id alone grants nothing: `use({ id })` is `access()`'s call too.
 
-The page's hydration state carries `{ state, view, errors, rev, id, cooldowns, timers, now }`,
+The page's hydration state carries `{ state, view, errors, rev, id, cooldowns, timers, now, events }`,
 and the browser's copy of the flow module is a handle that reads it, never the flow's
-handlers or data. A page that imports a `.flow` file navigates by server partial
+handlers or data. A visitor's run id is only ever in its HttpOnly cookie: `id` is null
+in the page and in every event answer. A page that imports a `.flow` file navigates by server partial
 (as `navigation = "server"` does), so a client navigation brings the run with the
 HTML. A page reaching a flow only through a layout or a component it imports needs
 `export const navigation = "server"` itself: `fast dev` warns once for such a page,
@@ -133,6 +149,40 @@ the same advice.
 
 `view()` and `access()` answer synchronously when a page calls `use()`: a render
 cannot wait. `use()` writes no cookie and creates no run.
+
+### Sending events from a page
+
+```tsx
+<form action={run.event("submit")}>           {/* with JavaScript, the handle sends it */}
+  <input name="identifier" />
+  <p>{run.errors.identifier}</p>
+  <button disabled={run.pending}>Continue</button>
+</form>
+<button onClick={() => run.send("resend")} disabled={!run.can("resend")}>
+  Resend {run.cooldown("resend") > 0 ? `in ${run.cooldown("resend")}s` : ""}
+</button>
+```
+
+Each send posts `{ eventId, state, input }` as JSON to `POST /_fast/flow/<name>/<event>`.
+The handle makes one event id per action and reuses it on every resend, so the server
+applies it once. Only nodes that read a changed field re-render.
+
+| What the network does | What the handle does |
+|---|---|
+| Slow answer | `pending` at once; `slow` after 8 s; the state waits for the server |
+| Fails (offline, timeout, 5xx) | Resends the same event id after 1 s, 2 s and 4 s, then `error: "offline"`; `retry()` or the browser's `online` event sends it again |
+| Two sends in a row | Queued per run, in order; the same event and input while one is on its way is one send |
+| The run moved on elsewhere | 409: the current state and view, and `notice` |
+| Countdowns | From the server's due times and its clock, so a slow answer does not skew them |
+
+The endpoint checks, in order: CSRF for a form body (JSON needs no token), that the
+event is `from: "page"` (403, the same for an unknown event), `access()` for a run the
+page opened by key (404), then the input against the event's schema (422
+problem+json with each issue's path). It answers `{ applied, state, view, errors, rev,
+... }`, 409 when the state the page showed is not the run's, or 429 during a cooldown.
+The first event of a visitor's run sets the `fast-flow-<name>` cookie (HttpOnly,
+SameSite=Lax, kept for the flow's `retain`); a resend of that event whose answer was
+lost finds the same run. The endpoint exists only in an app with flows.
 
 `send` never throws for a refused event. It throws for developer errors: a handler
 that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
@@ -446,8 +496,8 @@ never loads the engine from the request path (it lives in `@fast/core/flow`, whi
 - No parallel states and no sub-flows that wait for a child's result. `start()` and
   `send()` between flows cover login and onboarding.
 - No serverless deploys: timers need a process that stays up (`fast start`).
-- Sending events from a page, forms, live updates and links come in a later release;
-  until then `use()` reads, and the run cookie is set by your own code.
+- Forms without JavaScript, live updates between tabs and links come in a later
+  release; a form's files are not sent by the handle yet.
 - `rateLimit` is stored but not enforced until then.
 - A page renders a flow per request. Every `use()` counts as a read of the request,
   whatever the `per` mode and whatever `access()` reads, so a static or ISR page that

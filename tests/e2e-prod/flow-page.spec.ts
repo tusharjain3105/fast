@@ -1,8 +1,10 @@
-// PRD-150 task 1 (U1) on a built app: fast build replaces the flow module with a
-// handle, fast start renders the visitor's run on first paint.
+// PRD-150 (U1) on a built app: fast build replaces the flow module with a handle, the
+// handle sends events to the endpoint, and fast start renders the visitor's run on first paint.
 import { expect, test } from "@playwright/test";
 
-test("after a reload, the built app serves the run's real step", async ({ page }) => {
+test("two steps by clicking, then a reload: the built app serves the run's real step", async ({
+  page,
+}) => {
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   page.on("console", (msg) => {
@@ -10,13 +12,22 @@ test("after a reload, the built app serves the run's real step", async ({ page }
   });
   await page.goto("/flow-page");
   await expect(page.getByTestId("flow-step")).toHaveText("Start");
+  await page.waitForLoadState("networkidle");
 
-  await page.request.get("/api/flow-page?name=Grace");
+  await page.getByTestId("flow-name").fill("Grace");
+  await page.getByTestId("flow-begin").click();
+  await expect(page.getByTestId("flow-step")).toHaveText("Details for Grace");
+  await page.getByTestId("flow-next").click();
+  await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
+
   const res = await page.reload();
   const html = (await res?.text()) ?? "";
   expect(html).toContain("Grace");
   expect(html).not.toContain("Start</h1>");
-  await expect(page.getByTestId("flow-step")).toHaveText("Details for Grace");
+  await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
+  const cookie = (await page.context().cookies()).find((c) => c.name === "fast-flow-wizard");
+  expect(cookie?.httpOnly).toBe(true);
+  expect(html).not.toContain(cookie?.value as string);
   await page.getByTestId("flow-click").click();
   await expect(page.getByTestId("flow-click")).toHaveText("clicked 1");
   expect(problems).toEqual([]);

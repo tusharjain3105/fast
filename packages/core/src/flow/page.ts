@@ -8,13 +8,14 @@ import { error } from "../server/http-error";
 import { _isPrebuild } from "../ssr/prebuild";
 import { defaultFlowEngine, expireRun, isIdle } from "./engine";
 import { flowError } from "./errors";
+import { createFlowHandle, type FlowHandle } from "./handle";
 import { isRunId } from "./ids";
 import { resolveRunRef } from "./keys";
 import { flowCookieName, type FlowPage, type FlowPageTimer, flowPayloadKey } from "./payload-key";
 import type { FlowStore, RunRecord } from "./store";
 import type { AnyFlow, CompiledEvent, CompiledFlow, FlowData } from "./types";
 
-function isThenable(value: unknown): boolean {
+export function isThenable(value: unknown): boolean {
   return (
     (typeof value === "object" || typeof value === "function") &&
     !Object.is(value, null) &&
@@ -41,7 +42,7 @@ export function pageUserKey(context: FastServerContext): string | null {
 
 // The run a key names: the live one, else the most recent that ended and is not erased,
 // so a finished run shows its final state until retention removes it.
-function latestRun(store: FlowStore, flow: string, key: string): RunRecord | null {
+export function latestRun(store: FlowStore, flow: string, key: string): RunRecord | null {
   const live = store.findLiveRun(flow, key);
   if (!Object.is(live, null)) return live;
   let latest: RunRecord | null = null;
@@ -52,7 +53,7 @@ function latestRun(store: FlowStore, flow: string, key: string): RunRecord | nul
   return latest;
 }
 
-function runById(store: FlowStore, flow: string, id: string): RunRecord | null {
+export function runById(store: FlowStore, flow: string, id: string): RunRecord | null {
   const run = store.getRun(id);
   if (Object.is(run, null) || !Object.is(run?.flow, flow) || !Object.is(run?.erasedAt, null)) {
     return null;
@@ -61,13 +62,13 @@ function runById(store: FlowStore, flow: string, id: string): RunRecord | null {
 }
 
 // A visit past the idle time ends the run as `expired`, as the next event would.
-function current(store: FlowStore, run: RunRecord, now: number): RunRecord {
+export function currentRun(store: FlowStore, run: RunRecord, now: number): RunRecord {
   if (!Object.is(run.endedAt, null) || !isIdle(run, now)) return run;
   return store.transaction(() => expireRun(store, run, now)) ?? store.getRun(run.id) ?? run;
 }
 
 // The data a run would start with: the schema's defaults over `{}`.
-function initialData(flow: CompiledFlow): FlowData {
+export function initialData(flow: CompiledFlow): FlowData {
   const schema = flow.data;
   if (!schema) return {};
   const result = schema["~standard"].validate({});
@@ -82,7 +83,7 @@ function initialData(flow: CompiledFlow): FlowData {
   return (checked.value ?? {}) as FlowData;
 }
 
-function viewOf(flow: CompiledFlow, data: FlowData, state: string): unknown {
+export function viewOf(flow: CompiledFlow, data: FlowData, state: string): unknown {
   if (Object.is(flow.view, undefined)) return null;
   const view = (flow.view as (args: { data: FlowData; state: string }) => unknown)({ data, state });
   if (isThenable(view))
@@ -90,7 +91,11 @@ function viewOf(flow: CompiledFlow, data: FlowData, state: string): unknown {
   return view ?? null;
 }
 
-function eventSpec(flow: CompiledFlow, state: string, event: string): CompiledEvent | undefined {
+export function eventSpec(
+  flow: CompiledFlow,
+  state: string,
+  event: string,
+): CompiledEvent | undefined {
   return flow.states[state]?.on[event] ?? flow.on[event];
 }
 
@@ -126,6 +131,41 @@ function timersOf(store: FlowStore, run: RunRecord): FlowPageTimer[] {
     timers.push({ to: timer.target.state, dueAt: timer.dueAt });
   }
   return timers.sort((a, b) => a.dueAt - b.dueAt);
+}
+
+/** The events `state` accepts from a page, in the order the flow lists them. */
+export function pageEvents(flow: CompiledFlow, state: string): string[] {
+  const names = new Set([...Object.keys(flow.states[state]?.on ?? {}), ...Object.keys(flow.on)]);
+  return [...names].filter((name) => {
+    const spec = eventSpec(flow, state, name);
+    return Object.is(spec?.from, "page") && !Object.is(spec?.kind, "ignore");
+  });
+}
+
+/**
+ * What a page sees of `run` (null: none yet), for a render or an event's answer. A
+ * visitor's run id stays in its HttpOnly cookie: `showId` is false for one (9a).
+ */
+export function runPayload(
+  flow: CompiledFlow,
+  store: FlowStore,
+  run: RunRecord | null,
+  now: number,
+  showId: boolean,
+): FlowPage {
+  const state = run?.state ?? flow.initial;
+  const ended = !Object.is(run?.endedAt ?? null, null);
+  return Object.freeze({
+    state,
+    view: viewOf(flow, run?.data ?? initialData(flow), state),
+    errors: Object.freeze({}),
+    rev: run?.rev ?? 0,
+    id: showId ? (run?.id ?? null) : null,
+    cooldowns: Object.freeze(run ? cooldownsOf(flow, store, run, now) : {}),
+    timers: Object.freeze(run ? timersOf(store, run) : []),
+    now,
+    events: Object.freeze(ended ? [] : pageEvents(flow, state)),
+  });
 }
 
 // A key or { id } from a page: only what access() allows, and a 404 for everything
@@ -166,20 +206,15 @@ function implicitRun(
     return isRunId(visitorRun) ? runById(store, flow.name, visitorRun) : null;
   }
   if (Object.is(flow.per, "user")) {
+    // Nobody signed in: the flow's initial step, and the first event answers 401 (10a).
     const user = pageUserKey(context);
-    if (!user) {
-      throw pageError(
-        flow,
-        'per: "user" needs a signed-in user (Fast.server.user.id); guard the route so nobody signed out reaches use()',
-      );
-    }
-    return latestRun(store, flow.name, user);
+    return user ? latestRun(store, flow.name, user) : null;
   }
   throw pageError(flow, "its per function keys each run, so a page passes the key: use({ ... })");
 }
 
-/** What `flow.use(key?)` returns in a server render, recorded in the page's hydration state. */
-export function useFlowPage(definition: AnyFlow, key: unknown): FlowPage {
+/** What `flow.use(key?)` returns in a server render; its payload goes in the hydration state. */
+export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
   const flow = definition._compiled;
   if (_isPrebuild()) {
     throw flowError(
@@ -208,21 +243,12 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowPage {
   const found = Object.is(key, undefined)
     ? implicitRun(flow, store, context, visitorRun)
     : keyedRun(flow, store, key, context);
-  const run = found ? current(store, found, now) : null;
-
-  const state = run?.state ?? flow.initial;
-  const page: FlowPage = Object.freeze({
-    state,
-    view: viewOf(flow, run?.data ?? initialData(flow), state),
-    errors: Object.freeze({}),
-    rev: run?.rev ?? 0,
-    id: run?.id ?? null,
-    cooldowns: Object.freeze(run ? cooldownsOf(flow, store, run, now) : {}),
-    timers: Object.freeze(run ? timersOf(store, run) : []),
-    now,
-  });
+  const run = found ? currentRun(store, found, now) : null;
+  // The cookie is a visitor run's only credential, so its id stays out of the page.
+  const showId = !Object.is(key, undefined) || !Object.is(flow.per, "visitor");
+  const page = runPayload(flow, store, run, now, showId);
   // Only a render ships state to the browser; a call from a handler just reads.
   const ids = _scopedRenderIds();
   if (ids) ids.registry[flowPayloadKey(flow.name, key)] = page;
-  return page;
+  return createFlowHandle(flow.name, page, { live: false, keyed: !Object.is(key, undefined) });
 }

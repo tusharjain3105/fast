@@ -51,6 +51,11 @@ describe("@fast/core/flow: public exports", () => {
       .filter((file) => file.includes("/flow/"))
       .map((file) => file.slice(SRC.length + 1))
       .sort();
-    expect(reached).toEqual(["flow/client-handle.ts", "flow/payload-key.ts"]);
+    expect(reached).toEqual([
+      "flow/client-handle.ts",
+      "flow/handle.ts",
+      "flow/ids.ts",
+      "flow/payload-key.ts",
+    ]);
   });
 });

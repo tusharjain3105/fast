@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
 import { _setMiddlewarePrefixes, middlewarePrefixes } from "../../core/src/middleware/prefixes";
 import { coveredPrefixes, isCoveredPath, resolveChain } from "../../core/src/middleware/resolve";
@@ -3185,6 +3186,12 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     // modules finish importing, and a call in that gap would find no function: a 400.
     let rpcModulesReady: Promise<unknown> = Promise.resolve();
 
+    // PRD-150: the flow event endpoint, set once flows have started; an app with no flow
+    // has no such route, so the path falls through to the app like any other.
+    let flowEvents: ((req: Request) => Promise<Response>) | null = null;
+    const isFlowEventPath = (pathname: string): boolean =>
+      flowEvents !== null && pathname.startsWith(`${FLOW_EVENT_PATH}/`);
+
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
     const serveOptions: Parameters<typeof Bun.serve<WsData>>[0] = {
@@ -3289,6 +3296,14 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               hideErrors,
             }),
           );
+        }
+
+        // PRD-150: a page's flow events. The endpoint checks CSRF, from, access() and input.
+        if (isFlowEventPath(url.pathname)) {
+          if (middlewareLoadError !== null) {
+            return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
+          }
+          return (flowEvents as (req: Request) => Promise<Response>)(req);
         }
 
         // WebSocket upgrade for live reload
@@ -3827,6 +3842,7 @@ export default undefined;
       return (
         isStudioPath(pathname, studioCfg.mountPath) ||
         pathname === RPC_PATH ||
+        isFlowEventPath(pathname) ||
         isNavigationPath(pathname) ||
         pathname === HMR_PATH
       );
@@ -4228,6 +4244,8 @@ export default undefined;
     // its path is exempt only while it is served, never a user route at that path.
     function csrfExempt(pathname: string): boolean {
       if (Object.is(pathname, RPC_PATH)) return true;
+      // The flow endpoint checks the token itself, first, before any other refusal.
+      if (isFlowEventPath(pathname)) return true;
       if (isDev && Object.is(pathname, CSP_REPORT_PATH)) return true;
       return studioCfg.enabled && isStudioPath(pathname, studioCfg.mountPath);
     }
@@ -4353,6 +4371,22 @@ export default undefined;
       });
     }
     if (flowsRuntime !== null) {
+      const { handleFlowEvent } = await import("../../core/src/flow/endpoint");
+      const flowEventOptions = {
+        withContext: withRequestContext,
+        // A flow's file selects its chain as an rpc() module's does: the root chain for flows/.
+        middleware: {
+          get entries() {
+            return middlewareEntries;
+          },
+          routesDir,
+        },
+        csrf,
+        hideErrors,
+        onError: (describe: string, error: unknown, requestId?: string) =>
+          logFailure(`[flows] ${describe} threw`, error, requestId),
+      };
+      flowEvents = (req) => handleFlowEvent(req, flowEventOptions);
       const names = flowsRuntime.flows;
       const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
       console.log(

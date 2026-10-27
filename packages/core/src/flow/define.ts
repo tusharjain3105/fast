@@ -6,9 +6,9 @@ import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { parseDuration } from "./duration";
 import { CANCELLED_STATE, defaultFlowEngine, EXPIRED_STATE } from "./engine";
 import { flowError } from "./errors";
+import type { FlowHandle } from "./handle";
 import { secretFields } from "./mask";
 import { useFlowPage } from "./page";
-import type { FlowPage } from "./payload-key";
 import { lookupFlow, registerFlow } from "./registry";
 import type {
   AnyFlow,
@@ -26,10 +26,13 @@ import type {
   FlowDefinition,
   FlowIgnore,
   FlowOptions,
+  FlowPageEvents,
   FlowSender,
   NoEffects,
+  PageEventMap,
   PerOption,
   RunSnapshot,
+  StatePageEvents,
   StepItem,
   StepsOptions,
 } from "./types";
@@ -354,11 +357,11 @@ function builtInState(name: string): CompiledState {
   };
 }
 
-function defineFlow<S extends string, D, DI, V>(
+function defineFlow<S extends string, D, DI, V, PE>(
   name: string,
   options: RawFlowOptions,
   site: string | null,
-): FlowDefinition<S, D, DI, V> {
+): FlowDefinition<S, D, DI, V, PE> {
   const compiled = compileFlow(name, options, site);
   // The definition registered under this name now: `fast dev` re-imports an edited flow
   // file, so a route holding the first copy must reach the new one, and a pinned
@@ -366,7 +369,7 @@ function defineFlow<S extends string, D, DI, V>(
   function latest(): AnyFlow {
     return lookupFlow(compiled.name) ?? definition;
   }
-  const definition: FlowDefinition<S, D, DI, V> = {
+  const definition: FlowDefinition<S, D, DI, V, PE> = {
     name: compiled.name,
     initial: compiled.initial as S,
     _compiled: compiled,
@@ -393,7 +396,7 @@ function defineFlow<S extends string, D, DI, V>(
       return defaultFlowEngine().erase(latest(), ref);
     },
     use(key) {
-      return useFlowPage(latest(), key) as FlowPage<S | BuiltInState, V>;
+      return useFlowPage(latest(), key) as unknown as FlowHandle<S | BuiltInState, V, PE>;
     },
   };
   registerFlow(definition);
@@ -409,7 +412,13 @@ export function flow<
   FE = Record<string, never>,
   EF = NoEffects,
   V = null,
->(name: string, options: FlowOptions<S, T, D, DI, FE, EF, V>): FlowDefinition<S, D, DI, V> {
+  P = unknown,
+  PO = unknown,
+  F extends FlowSender = "server",
+>(
+  name: string,
+  options: FlowOptions<S, T, D, DI, FE, EF, V, P, PO, F>,
+): FlowDefinition<S, D, DI, V, PageEventMap<StatePageEvents<P, F> | FlowPageEvents<PO, F>>> {
   return defineFlow(name, options as RawFlowOptions, definingSite());
 }
 
@@ -419,11 +428,19 @@ export function flow<
  * duration moves to the next state. The last step is final, or a trailing duration
  * leads to a final `done`, which `until` also reaches from any step.
  */
-function steps<D = FlowData, DI = FlowData, FE = Record<string, never>, EF = NoEffects, V = null>(
+function steps<
+  D = FlowData,
+  DI = FlowData,
+  FE = Record<string, never>,
+  EF = NoEffects,
+  V = null,
+  PO = unknown,
+  F extends FlowSender = "server",
+>(
   name: string,
-  options: StepsOptions<D, DI, FE, EF, V>,
+  options: StepsOptions<D, DI, FE, EF, V, PO, F>,
   list: readonly StepItem<D, EF>[],
-): FlowDefinition<string, D, DI, V> {
+): FlowDefinition<string, D, DI, V, PageEventMap<FlowPageEvents<PO, F>>> {
   const raw = options as RawFlowOptions & { readonly until?: unknown };
   function fail(message: string): never {
     throw flowError("FLOW_DEFINITION", String(name), `flow "${String(name)}": ${message}`);

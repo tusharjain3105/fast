@@ -1,0 +1,516 @@
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+
+if (typeof document === "undefined") GlobalRegistrator.register();
+
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
+
+import type { FlowPage } from "../../src/flow";
+import {
+  _resetFlowHandles,
+  createFlowHandle,
+  RESEND_DELAYS_MS,
+  SLOW_AFTER_MS,
+  STALE_NOTICE,
+} from "../../src/flow/handle";
+import { withTracking } from "../../src/reactivity/context";
+import { _setSSR } from "../../src/reactivity/env";
+
+// PRD-150 task 2 (FR2): the browser's handle to a run. Reactive per field, one event id
+// per user action reused on every resend, the slow-network table, a queue per run.
+
+interface Call {
+  url: string;
+  body: Record<string, unknown>;
+  contentType: string | null;
+}
+
+type Answer = Response | "network-error" | Promise<Response | "network-error">;
+
+let calls: Call[];
+let answer: (call: Call) => Answer;
+const realFetch = globalThis.fetch;
+
+function payload(over: Partial<FlowPage> = {}): FlowPage {
+  return {
+    state: "identify",
+    view: { hint: null },
+    errors: {},
+    rev: 1,
+    id: null,
+    cooldowns: {},
+    timers: [],
+    now: Date.now(),
+    events: ["submit", "back"],
+    ...over,
+  };
+}
+
+function json(status: number, body: unknown, type = "application/json"): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": type } });
+}
+
+function ok(over: Partial<FlowPage> & { applied?: boolean } = {}): Response {
+  return json(200, { applied: true, ...payload(over) });
+}
+
+// Lets the fetch mock's promise chain and the handle's queue run.
+async function settle(): Promise<void> {
+  for (let i = 0; i < 30; i++) await Promise.resolve();
+}
+
+function login(over: Partial<FlowPage> = {}) {
+  return createFlowHandle<string, { hint: string | null }, Record<string, unknown>>(
+    "login",
+    payload(over),
+    { live: true },
+  );
+}
+
+beforeEach(() => {
+  _setSSR(false);
+  _resetFlowHandles();
+  calls = [];
+  answer = () => ok({ state: "otp" });
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const call: Call = {
+      url: String(url),
+      body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+      contentType: new Headers(init?.headers).get("content-type"),
+    };
+    calls.push(call);
+    const result = await answer(call);
+    if (result === "network-error") throw new TypeError("Failed to fetch");
+    return result;
+  }) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  jest.useRealTimers();
+  _resetFlowHandles();
+  _setSSR(true);
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: every field of the handle
+// ---------------------------------------------------------------------------
+
+describe("createFlowHandle(): fields", () => {
+  it("reads the payload: state, view, errors, rev, id, cooldowns, timers", () => {
+    const run = login({ rev: 4, view: { hint: "a@b" } });
+    expect(run.state).toBe("identify");
+    expect(run.view).toEqual({ hint: "a@b" });
+    expect(run.errors).toEqual({});
+    expect(run.rev).toBe(4);
+    expect(run.id).toBeNull();
+    expect(run.cooldowns).toEqual({});
+    expect(run.timers).toEqual([]);
+  });
+
+  it("starts idle: pending and slow false, no error, no notice, no timer", () => {
+    const run = login();
+    expect([run.pending, run.slow, run.error, run.notice, run.timeLeft]).toEqual([
+      false,
+      false,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("event(): the action URL of the endpoint; only a keyed use()'s carries the run id", () => {
+    expect(login().event("submit")).toBe("/_fast/flow/login/submit");
+    const keyed = createFlowHandle("order", payload({ id: "run_0123456789012345678901" }), {
+      live: true,
+      keyed: true,
+    });
+    expect(keyed.event("pay")).toBe("/_fast/flow/order/pay?run=run_0123456789012345678901");
+    // A user's run shows its id, but the session finds it: no run in the URL.
+    expect(login({ id: "run_0123456789012345678901" }).event("next")).toBe(
+      "/_fast/flow/login/next",
+    );
+  });
+
+  it("a user's run keeps its plain URL once the first event gives it an id", async () => {
+    const run = login();
+    answer = () => ok({ state: "otp", id: "run_0123456789012345678901" });
+    await run.send("submit");
+    expect(run.id).toBe("run_0123456789012345678901");
+    expect(run.event("verify")).toBe("/_fast/flow/login/verify");
+    await run.send("verify");
+    expect(calls[1].url).toBe("/_fast/flow/login/verify");
+  });
+
+  it("can(): only events the current state offers the page, and not while cooling down", () => {
+    const now = Date.now();
+    const run = login({ events: ["submit", "resend"], cooldowns: { resend: now + 5_000 }, now });
+    expect(run.can("submit")).toBe(true);
+    expect(run.can("verify")).toBe(false);
+    expect(run.can("resend")).toBe(false);
+  });
+
+  it("payload fields cannot be written", () => {
+    const run = login();
+    expect(() => {
+      (run as unknown as { state: string }).state = "otp";
+    }).toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: send() and the answers it can get
+// ---------------------------------------------------------------------------
+
+describe("send(): answers", () => {
+  it("posts JSON with a fresh event id, the state shown and the input; adopts the answer", async () => {
+    const run = login();
+    answer = () => ok({ state: "otp", view: { hint: "a@b" }, rev: 2 });
+    const sent = run.send("submit", { identifier: "ada" });
+    expect(run.pending).toBe(true);
+    const result = await sent;
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("/_fast/flow/login/submit");
+    expect(calls[0].contentType).toBe("application/json");
+    expect(calls[0].body).toMatchObject({ state: "identify", input: { identifier: "ada" } });
+    expect(String(calls[0].body.eventId)).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(result).toEqual({ applied: true, state: "otp", errors: {} });
+    expect([run.state, run.view, run.rev, run.pending]).toEqual(["otp", { hint: "a@b" }, 2, false]);
+  });
+
+  it("every user action gets its own event id", async () => {
+    const run = login();
+    answer = () => ok({ state: "identify" });
+    await run.send("submit", { identifier: "a" });
+    await run.send("submit", { identifier: "b" });
+    expect(calls[0].body.eventId).not.toBe(calls[1].body.eventId);
+  });
+
+  it("fail() errors arrive with a 200 and are cleared by the next answer", async () => {
+    const run = login();
+    answer = () => ok({ state: "identify", errors: { identifier: "No account" } });
+    const result = await run.send("submit", { identifier: "x" });
+    expect(result.errors).toEqual({ identifier: "No account" });
+    expect(run.errors).toEqual({ identifier: "No account" });
+    answer = () => ok({ state: "otp" });
+    await run.send("submit", { identifier: "ada" });
+    expect(run.errors).toEqual({});
+  });
+
+  it("422 problem+json: field errors by the issue's first path segment, state kept", async () => {
+    const run = login();
+    answer = () =>
+      json(
+        422,
+        {
+          type: "https://fast.dev/errors/validation",
+          title: "Invalid input",
+          status: 422,
+          issues: [
+            { path: ["identifier"], message: "Too short" },
+            { path: ["identifier"], message: "Second message ignored" },
+            { path: [], message: "Whole input" },
+          ],
+        },
+        "application/problem+json",
+      );
+    const result = await run.send("submit", { identifier: "a" });
+    expect(result.applied).toBe(false);
+    expect(run.errors).toEqual({ identifier: "Too short", "": "Whole input" });
+    expect(run.state).toBe("identify");
+    expect(run.error).toBeNull();
+  });
+
+  it("409 stale: adopts the current state and view, says so in notice", async () => {
+    const run = login();
+    answer = () => json(409, { applied: false, ...payload({ state: "otp", rev: 5 }) });
+    const result = await run.send("submit", { identifier: "ada" });
+    expect(result).toEqual({ applied: false, state: "otp", errors: {} });
+    expect([run.state, run.rev, run.notice]).toEqual(["otp", 5, STALE_NOTICE]);
+    answer = () => ok({ state: "done" });
+    await run.send("verify", { code: "123456" });
+    expect(run.notice).toBeNull();
+  });
+
+  it("401: error is unauthorized; 403 and 404: refused; the queue moves on", async () => {
+    const run = login();
+    answer = () => json(401, { status: 401 }, "application/problem+json");
+    expect((await run.send("submit")).applied).toBe(false);
+    expect(run.error).toBe("unauthorized");
+    answer = () => json(403, { status: 403 }, "application/problem+json");
+    await run.send("submit");
+    expect(run.error).toBe("refused");
+    answer = () => ok({ state: "otp" });
+    await run.send("submit");
+    expect([run.error, run.state, run.pending]).toEqual([null, "otp", false]);
+  });
+
+  it("429 cooldown: adopts the answer's cooldowns, nothing applied", async () => {
+    const now = Date.now();
+    const run = login({ events: ["resend"], now });
+    answer = () =>
+      json(429, {
+        applied: false,
+        ...payload({ events: ["resend"], cooldowns: { resend: now + 9_000 }, now }),
+      });
+    expect((await run.send("resend")).applied).toBe(false);
+    expect(run.cooldown("resend")).toBe(9);
+    expect(run.error).toBeNull();
+  });
+
+  it("a double submit of the same event and input while it is pending is one send (U2)", async () => {
+    const run = login();
+    let release: (value: Response) => void = () => undefined;
+    answer = () => new Promise<Response>((resolve) => (release = resolve));
+    const first = run.send("submit", { identifier: "ada" });
+    const second = run.send("submit", { identifier: "ada" });
+    await settle();
+    release(ok({ state: "otp" }));
+    expect(await second).toEqual(await first);
+    expect(calls).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: the slow-network table
+// ---------------------------------------------------------------------------
+
+describe("send(): slow and flaky networks", () => {
+  it("resends the same event id 3 times with backoff, then offline; retry() resends it (U17)", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    answer = () => "network-error";
+    const sent = run.send("submit", { identifier: "ada" });
+    await settle();
+    expect(calls).toHaveLength(1);
+    for (const [index, delay] of RESEND_DELAYS_MS.entries()) {
+      jest.advanceTimersByTime(delay - 1);
+      await settle();
+      expect(calls).toHaveLength(index + 1);
+      jest.advanceTimersByTime(1);
+      await settle();
+      expect(calls).toHaveLength(index + 2);
+    }
+    expect(run.error).toBe("offline");
+    expect(run.pending).toBe(true);
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    expect(calls).toHaveLength(4);
+
+    answer = () => ok({ state: "otp" });
+    run.retry();
+    expect(await sent).toMatchObject({ applied: true, state: "otp" });
+    expect(calls).toHaveLength(5);
+    expect(new Set(calls.map((call) => call.body.eventId)).size).toBe(1);
+    expect([run.error, run.pending, run.state]).toEqual([null, false, "otp"]);
+  });
+
+  it("a 5xx answer is resent like a network failure", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    let count = 0;
+    answer = () => (count++ === 0 ? json(503, {}) : ok({ state: "otp" }));
+    const sent = run.send("submit");
+    await settle();
+    jest.advanceTimersByTime(RESEND_DELAYS_MS[0]);
+    await settle();
+    expect((await sent).state).toBe("otp");
+    expect(calls[0].body.eventId).toBe(calls[1].body.eventId);
+  });
+
+  it("the browser's online event resends an offline send", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    answer = () => "network-error";
+    const sent = run.send("submit");
+    for (const delay of RESEND_DELAYS_MS) {
+      await settle();
+      jest.advanceTimersByTime(delay);
+    }
+    await settle();
+    expect(run.error).toBe("offline");
+    answer = () => ok({ state: "otp" });
+    window.dispatchEvent(new Event("online"));
+    expect((await sent).state).toBe("otp");
+    expect(run.error).toBeNull();
+  });
+
+  it("slow turns true after 8 s pending and false once answered (U16)", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    let release: (value: Response) => void = () => undefined;
+    answer = () => new Promise<Response>((resolve) => (release = resolve));
+    const sent = run.send("submit");
+    await settle();
+    jest.advanceTimersByTime(SLOW_AFTER_MS - 1);
+    expect(run.slow).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(run.slow).toBe(true);
+    expect(run.pending).toBe(true);
+    release(ok({ state: "otp" }));
+    await sent;
+    expect([run.slow, run.pending]).toEqual([false, false]);
+  });
+
+  it("sends are queued per run, in order: the second waits for the first's answer", async () => {
+    const run = login({ state: "password", events: ["back", "submit"] });
+    const releases: ((value: Response) => void)[] = [];
+    answer = () => new Promise<Response>((resolve) => releases.push(resolve));
+    const back = run.send("back");
+    const submit = run.send("submit", { password: "pw" });
+    await settle();
+    expect(calls.map((call) => call.url)).toEqual(["/_fast/flow/login/back"]);
+    releases[0](ok({ state: "identify", events: ["submit"] }));
+    await back;
+    await settle();
+    expect(calls.map((call) => call.url)).toEqual([
+      "/_fast/flow/login/back",
+      "/_fast/flow/login/submit",
+    ]);
+    // The submit was clicked on the password step: the server judges it against that.
+    expect(calls[1].body.state).toBe("password");
+    releases[1](json(409, { applied: false, ...payload({ state: "identify" }) }));
+    expect((await submit).applied).toBe(false);
+    expect(run.notice).toBe(STALE_NOTICE);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: countdowns from the server's clock
+// ---------------------------------------------------------------------------
+
+describe("cooldown() and timeLeft: the server's due times, corrected by its clock", () => {
+  it("counts down from the due time even when the browser's clock is off", () => {
+    jest.useFakeTimers();
+    // The server's clock runs a minute ahead of this browser's.
+    const serverNow = Date.now() + 60_000;
+    const run = login({
+      now: serverNow,
+      events: ["resend"],
+      cooldowns: { resend: serverNow + 30_000 },
+      timers: [{ to: "identify", dueAt: serverNow + 600_000 }],
+    });
+    expect(run.cooldown("resend")).toBe(30);
+    expect(run.timeLeft).toBe(600);
+    expect(run.can("resend")).toBe(false);
+    jest.advanceTimersByTime(10_000);
+    expect(run.cooldown("resend")).toBe(20);
+    expect(run.timeLeft).toBe(590);
+    jest.advanceTimersByTime(20_000);
+    expect(run.cooldown("resend")).toBe(0);
+    expect(run.can("resend")).toBe(true);
+    expect(run.cooldown("submit")).toBe(0);
+  });
+
+  it("a reader of cooldown() re-runs as it ticks", () => {
+    jest.useFakeTimers();
+    const now = Date.now();
+    const run = login({ now, events: ["resend"], cooldowns: { resend: now + 3_000 } });
+    const seen: number[] = [];
+    const effect = (): void => {
+      seen.push(run.cooldown("resend"));
+    };
+    withTracking(effect, () => run.cooldown("resend"));
+    jest.advanceTimersByTime(3_000);
+    expect(seen).toEqual([2, 1, 0]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: fine-grained: only readers of a changed field re-run
+// ---------------------------------------------------------------------------
+
+describe("reactivity: only nodes that read a changed field update", () => {
+  it("an answer that changes view alone re-runs view's readers, not state's or errors'", async () => {
+    const run = login();
+    const runs = { state: 0, view: 0, errors: 0, pending: 0 };
+    withTracking(
+      () => runs.state++,
+      () => run.state,
+    );
+    withTracking(
+      () => runs.view++,
+      () => run.view,
+    );
+    withTracking(
+      () => runs.errors++,
+      () => run.errors,
+    );
+    withTracking(
+      () => runs.pending++,
+      () => run.pending,
+    );
+    answer = () => ok({ state: "identify", view: { hint: "new" } });
+    await run.send("submit");
+    expect(runs).toEqual({ state: 0, view: 1, errors: 0, pending: 2 });
+  });
+
+  it("an equal view in a new object is no change", async () => {
+    const run = login({ view: { hint: "same" } });
+    let viewRuns = 0;
+    withTracking(
+      () => viewRuns++,
+      () => run.view,
+    );
+    answer = () => ok({ state: "otp", view: { hint: "same" } });
+    await run.send("submit");
+    expect(viewRuns).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: a form whose action is run.event() sends through the handle
+// ---------------------------------------------------------------------------
+
+describe("forms: action={run.event(name)}", () => {
+  it("a submit sends the form's fields through the handle, not a page load", async () => {
+    const run = login();
+    document.body.innerHTML =
+      `<form action="${run.event("submit")}" method="post">` +
+      `<input name="identifier" value="ada"><input type="hidden" name="_csrf" value="t">` +
+      `<input type="checkbox" name="tags" value="a" checked><input type="checkbox" name="tags" value="b" checked>` +
+      `<button>Go</button></form>`;
+    const form = document.querySelector("form") as HTMLFormElement;
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    form.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].body.input).toEqual({ identifier: "ada", tags: ["a", "b"] });
+    await settle();
+    expect(run.state).toBe("otp");
+  });
+
+  it("a form posting somewhere else is left alone", () => {
+    login();
+    document.body.innerHTML = `<form action="/elsewhere"><button>Go</button></form>`;
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    (document.querySelector("form") as HTMLFormElement).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: on the server the handle renders, never sends
+// ---------------------------------------------------------------------------
+
+describe("createFlowHandle(): the server's handle", () => {
+  it("reads the payload and counts down from the server's clock; send() refuses", async () => {
+    _setSSR(true);
+    const now = 5_000_000;
+    const run = createFlowHandle(
+      "login",
+      payload({ now, cooldowns: { resend: now + 12_500 }, events: ["resend"] }),
+      {
+        live: false,
+      },
+    );
+    expect(run.cooldown("resend")).toBe(13);
+    expect(run.can("resend")).toBe(false);
+    expect(run.event("resend")).toBe("/_fast/flow/login/resend");
+    expect(run.pending).toBe(false);
+    await expect(run.send("resend")).rejects.toThrow(/browser/);
+    expect(calls).toHaveLength(0);
+    _setSSR(false);
+  });
+});

@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 // visitor cookie renders on first paint and in a navigation partial; static and ISR
 // pages go BYPASS; a PPR hole renders per request; fast build leaves a static flow page
 // to the server; the browser gets a handle, never the engine; a page without use() pays
-// nothing.
+// nothing. Task 2 (FR3): the event endpoint, its cookie and its refusals.
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
 const CLI = join(REPO, "packages", "cli", "src", "index.ts");
@@ -71,7 +71,7 @@ export const login = flow("login", {
   initial: "identify",
   view: ({ data }) => ({ email: (data.email as string | undefined) ?? null }),
   states: {
-    identify: { on: { submit: { handle: ({ input, to }) => to("otp", { email: (input as { email: string }).email }) } } },
+    identify: { on: { submit: { handle: ({ input, to }) => to("otp", { email: (input as { email: string }).email }) }, hook: { from: "server", handle: "otp" } } },
     otp: { after: { "10m": "identify" }, on: { back: "identify" } },
   },
 });
@@ -139,8 +139,9 @@ export default function Indirect() {
   "flows/onboarding.flow.ts": `import { flow } from "@fast/core/flow";
 export const onboarding = flow("onboarding", {
   per: "user",
+  from: "page",
   initial: "welcome",
-  states: { welcome: {} },
+  states: { welcome: { on: { next: "profile" } }, profile: {} },
 });
 `,
   "routes/welcome.tsx": `import { onboarding } from "../flows/onboarding.flow";
@@ -179,7 +180,20 @@ export async function GET({ query }: { query: Record<string, string> }) {
 `,
 };
 
-function writeApp(prefix: string): string {
+// Signs in whoever the x-user header names: per: "user" reads Fast.server.user.id. Only
+// in the endpoint's app: a middleware-covered route is server-nav, which hides a warning.
+const SIGN_IN_MIDDLEWARE = {
+  "routes/_middleware.ts": `import type { Middleware } from "@fast/core/server";
+const middleware: Middleware = async (ctx, next) => {
+  const user = ctx.request.headers.get("x-user");
+  if (user) ctx.user = { id: user };
+  return next();
+};
+export default middleware;
+`,
+};
+
+function writeApp(prefix: string, extra: Record<string, string> = {}): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
   for (const pkg of ["core", "compiler"]) {
@@ -192,8 +206,13 @@ function writeApp(prefix: string): string {
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
   );
   write(dir, "fast.config.ts", `export default { validation: "optional" };\n`);
-  for (const [rel, body] of Object.entries(APP)) write(dir, rel, body);
+  for (const [rel, body] of Object.entries({ ...APP, ...extra })) write(dir, rel, body);
   return dir;
+}
+
+// A reactive read renders between hydration markers: `step-<!--fast:c0-->otp<!--/fast-->`.
+function plain(html: string): string {
+  return html.replace(/(?:<|\\u003c)!--[\s\S]*?-->/g, "");
 }
 
 function stateOf(html: string): Record<string, unknown> {
@@ -225,7 +244,7 @@ describe("fast dev: flow.use() on the server", () => {
   it("no cookie: the first paint is initial, and no cookie is set", async () => {
     const res = await fetch(`${server.origin}/login`);
     const html = await res.text();
-    expect(html).toContain("step-identify");
+    expect(plain(html)).toContain("step-identify");
     expect(res.headers.getSetCookie()).toEqual([]);
     expect(stateOf(html)["flow:login"]).toMatchObject({ state: "identify", id: null, rev: 0 });
   });
@@ -233,15 +252,18 @@ describe("fast dev: flow.use() on the server", () => {
   it("the visitor cookie: the run's real state, view and timers in the payload", async () => {
     const id = await beginRun(server);
     const html = await (await fetch(`${server.origin}/login`, { headers: cookieFor(id) })).text();
-    expect(html).toContain("step-otp");
+    expect(plain(html)).toContain("step-otp");
     const payload = stateOf(html)["flow:login"] as Record<string, unknown>;
     expect(payload).toMatchObject({
       state: "otp",
       view: { email: "ada@example.com" },
       errors: {},
-      id,
+      // 9a: the cookie is the visitor run's only credential; its id stays out of the page.
+      id: null,
       cooldowns: {},
+      events: ["back"],
     });
+    expect(html).not.toContain(id);
     expect((payload.timers as { to: string }[]).map((timer) => timer.to)).toEqual(["identify"]);
   });
 
@@ -250,8 +272,8 @@ describe("fast dev: flow.use() on the server", () => {
     const res = await fetch(`${server.origin}/__fast/nav/login`, { headers: cookieFor(id) });
     expect(res.status).toBe(200);
     const partial = (await res.json()) as { html: string; state: Record<string, unknown> };
-    expect(partial.html).toContain("step-otp");
-    expect(partial.state["flow:login"]).toMatchObject({ state: "otp", id });
+    expect(plain(partial.html)).toContain("step-otp");
+    expect(partial.state["flow:login"]).toMatchObject({ state: "otp", id: null });
   });
 
   it("a keyed run: access() allows it, refuses with 404, and a missing key is 404", async () => {
@@ -259,7 +281,7 @@ describe("fast dev: flow.use() on the server", () => {
     await fetch(`${server.origin}/api/order?id=private1`);
     const shared = await fetch(`${server.origin}/orders/shared1`);
     expect(shared.status).toBe(200);
-    expect(await shared.text()).toContain("order-checkout");
+    expect(plain(await shared.text())).toContain("order-checkout");
     expect((await fetch(`${server.origin}/orders/private1`)).status).toBe(404);
     expect((await fetch(`${server.origin}/orders/nope`)).status).toBe(404);
   });
@@ -271,7 +293,7 @@ describe("fast dev: flow.use() on the server", () => {
         const res = await fetch(`${server.origin}/${mode}-order/k-${mode}`);
         expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
         expect(res.headers.get("cache-control")).toBe("private, no-store");
-        expect(await res.text()).toContain("order-checkout");
+        expect(plain(await res.text())).toContain("order-checkout");
       }
     });
 
@@ -279,10 +301,10 @@ describe("fast dev: flow.use() on the server", () => {
       const id = await beginRun(server);
       const res = await fetch(`${server.origin}/${mode}-login`, { headers: cookieFor(id) });
       expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
-      expect(await res.text()).toContain("step-otp");
+      expect(plain(await res.text())).toContain("step-otp");
       const other = await fetch(`${server.origin}/${mode}-login`);
       expect(other.headers.get("x-fast-cache")).toBe("BYPASS");
-      expect(await other.text()).toContain("step-identify");
+      expect(plain(await other.text())).toContain("step-identify");
       expect(server.output()).toContain(
         `has renderMode "${mode}" and read cookie "fast-flow-login"`,
       );
@@ -292,15 +314,19 @@ describe("fast dev: flow.use() on the server", () => {
   it("a ppr page with the flow in <Dynamic>: the shell is cached, the hole is per visitor", async () => {
     const first = await fetch(`${server.origin}/ppr-login`);
     expect(first.headers.get("x-fast-cache")).toBe("MISS");
-    expect(await first.text()).toContain("step-identify");
+    expect(plain(await first.text())).toContain("step-identify");
     const id = await beginRun(server);
     const second = await fetch(`${server.origin}/ppr-login`, { headers: cookieFor(id) });
     expect(second.headers.get("x-fast-cache")).toBe("HIT");
     const html = await second.text();
-    expect(html).toContain("step-otp");
+    expect(plain(html)).toContain("step-otp");
     const holeState =
       /<script type="application\/json" id="fast-flow-state"[^>]*>([\s\S]*?)<\/script>/.exec(html);
-    expect(JSON.parse(holeState?.[1] ?? "{}")["flow:login"]).toMatchObject({ state: "otp", id });
+    expect(JSON.parse(holeState?.[1] ?? "{}")["flow:login"]).toMatchObject({
+      state: "otp",
+      id: null,
+    });
+    expect(html).not.toContain(id);
   });
 
   it("the browser gets a handle for each flow export, never the engine", async () => {
@@ -315,7 +341,7 @@ describe("fast dev: flow.use() on the server", () => {
 
   it("a flow reached through a component on a client-nav route: a dev warning names the fix", async () => {
     const res = await fetch(`${server.origin}/indirect`);
-    expect(await res.text()).toContain("step-identify");
+    expect(plain(await res.text())).toContain("step-identify");
     expect(server.output()).toContain(
       '[flows] routes/indirect.tsx renders flow "login" through a layout or an imported component',
     );
@@ -327,10 +353,17 @@ describe("fast dev: flow.use() on the server", () => {
     expect(server.output()).not.toContain("[flows] routes/login.tsx");
   });
 
-  it("per user with nobody signed in: use() throws, the page fails (behaviour under review)", async () => {
+  it("10a: per user with nobody signed in renders initial; the first event answers 401", async () => {
     const res = await fetch(`${server.origin}/welcome`);
-    expect(res.status).toBe(500);
-    expect(server.output()).toContain('per: "user" needs a signed-in user');
+    expect(res.status).toBe(200);
+    expect(plain(await res.text())).toContain("welcome-welcome");
+    const event = await fetch(`${server.origin}/_fast/flow/onboarding/next`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ eventId: "ev_signedout1", state: "welcome" }),
+    });
+    expect(event.status).toBe(401);
+    expect(event.headers.get("content-type")).toContain("application/problem+json");
   });
 
   it("a page without use() pays nothing: no cookie, no flow state", async () => {
@@ -338,6 +371,127 @@ describe("fast dev: flow.use() on the server", () => {
     const html = await res.text();
     expect(res.headers.getSetCookie()).toEqual([]);
     expect(Object.keys(stateOf(html)).filter((key) => key.startsWith("flow:"))).toEqual([]);
+  });
+});
+
+describe("fast dev: the event endpoint", () => {
+  let dir: string;
+  let server: Server;
+
+  beforeAll(async () => {
+    dir = writeApp("fast-flow-events-dev-", SIGN_IN_MIDDLEWARE);
+    server = await serve(dir, "dev");
+  }, 30_000);
+
+  afterAll(async () => {
+    await server.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const postEvent = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${server.origin}/_fast/flow/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+
+  it("the first event sets the HttpOnly visitor cookie; the page then renders the new step", async () => {
+    const res = await postEvent("login/submit", {
+      eventId: "ev_firstevent1",
+      state: "identify",
+      input: { email: "ada@example.com" },
+    });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(JSON.parse(text)).toMatchObject({
+      applied: true,
+      state: "otp",
+      id: null,
+      events: ["back"],
+    });
+    const cookie = res.headers.getSetCookie().find((line) => line.startsWith("fast-flow-login="));
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Lax");
+    const runId = /^fast-flow-login=([^;]+)/.exec(cookie ?? "")?.[1] as string;
+    // 9a: the run id is in the cookie and nowhere in the answer or the page.
+    expect(text).not.toContain(runId);
+    const page = await fetch(`${server.origin}/login`, { headers: cookieFor(runId) });
+    const html = await page.text();
+    expect(plain(html)).toContain("step-otp");
+    expect(html).not.toContain(runId);
+
+    const again = await postEvent(
+      "login/back",
+      { eventId: "ev_secondevent", state: "otp" },
+      cookieFor(runId),
+    );
+    expect(await again.json()).toMatchObject({ applied: true, state: "identify" });
+    expect(again.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("refusals: a form body without the CSRF token, a server-only event, a stale tab", async () => {
+    const form = await fetch(`${server.origin}/_fast/flow/login/submit`, {
+      method: "POST",
+      body: new URLSearchParams({ email: "ada@example.com" }),
+    });
+    expect(form.status).toBe(403);
+    expect(await form.text()).toContain("CSRF");
+    const hook = await postEvent("login/hook", { eventId: "ev_serveronly1" });
+    expect(hook.status).toBe(403);
+    const id = await beginRun(server);
+    const stale = await postEvent(
+      "login/submit",
+      { eventId: "ev_staletab001", state: "identify", input: { email: "x@example.com" } },
+      cookieFor(id),
+    );
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ state: "otp", view: { email: "ada@example.com" } });
+  });
+
+  it("per user: the root middleware's user keys the run, and its id may be sent", async () => {
+    const res = await postEvent(
+      "onboarding/next",
+      { eventId: "ev_usernext001", state: "welcome" },
+      { "x-user": "u7" },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { state: string; id: string };
+    expect(body.state).toBe("profile");
+    expect(body.id).toMatch(/^run_/);
+    const page = await fetch(`${server.origin}/welcome`, { headers: { "x-user": "u7" } });
+    expect(plain(await page.text())).toContain("welcome-profile");
+  });
+});
+
+describe("fast dev: an app with no flows has no event endpoint", () => {
+  let dir: string;
+  let server: Server;
+
+  beforeAll(async () => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-flow-none-")));
+    mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+    for (const pkg of ["core", "compiler"]) {
+      symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+    }
+    write(dir, "package.json", JSON.stringify({ name: "no-flows", type: "module" }));
+    write(dir, "routes/index.tsx", `export default function Home() { return <p>home</p>; }\n`);
+    server = await serve(dir, "dev");
+  }, 30_000);
+
+  afterAll(async () => {
+    await server.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("the path is an ordinary unknown route: 404, no cookie", async () => {
+    const res = await fetch(`${server.origin}/_fast/flow/login/submit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ eventId: "ev_noflowsapp1" }),
+    });
+    expect(res.status).toBe(404);
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(res.headers.get("content-type") ?? "").not.toContain("problem+json");
   });
 });
 
@@ -374,9 +528,9 @@ describe("fast build and fast start: a static page that uses a flow", () => {
       const id = await beginRun(server);
       const res = await fetch(`${server.origin}/static-login`, { headers: cookieFor(id) });
       expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
-      expect(await res.text()).toContain("step-otp");
+      expect(plain(await res.text())).toContain("step-otp");
       const fresh = await fetch(`${server.origin}/login`);
-      expect(await fresh.text()).toContain("step-identify");
+      expect(plain(await fresh.text())).toContain("step-identify");
 
       // hideErrors is on under fast start: a 4xx from a render answers with its status,
       // a 5xx keeps the generic page and logs its request id.

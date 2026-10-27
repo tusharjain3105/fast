@@ -19,13 +19,14 @@ import {
   FLOW_STATE_SCRIPT_ID,
   flowClient,
 } from "../../src/flow/client-handle";
+import { _resetFlowHandles } from "../../src/flow/handle";
 import { _resetFlowRegistry } from "../../src/flow/registry";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
 import { _hydrateInto, hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
-// PRD-150 task 1: the browser's stand-in for a .flow.ts module reads what the server
-// rendered, so hydration adopts the real step. Read-only here; task 2 makes it live.
+// PRD-150: the browser's stand-in for a .flow.ts module reads what the server rendered,
+// so hydration adopts the real step (task 1), as a live handle (task 2).
 
 function loginFlow() {
   return flow("login", {
@@ -41,6 +42,7 @@ beforeEach(() => {
   document.body.innerHTML = "";
   _resetBootState();
   _resetFlowHoleState();
+  _resetFlowHandles();
 });
 
 afterEach(() => {
@@ -73,7 +75,9 @@ describe("flowClient(): hydration reads the server's payload", () => {
       seen = page;
       return h("p", { id: "step" }, page.state);
     });
-    expect(seen).toMatchObject({ state: "otp", view: { hint: "sent" }, id: run.id });
+    // 9a: a visitor's run id stays in its HttpOnly cookie, out of the page.
+    expect(seen).toMatchObject({ state: "otp", view: { hint: "sent" }, id: null });
+    expect(html).not.toContain(run.id);
     expect(document.getElementById("step")?.textContent).toBe("otp");
   });
 
@@ -88,6 +92,7 @@ describe("flowClient(): hydration reads the server's payload", () => {
       cooldowns: {},
       timers: [],
       now: 1,
+      events: [],
     };
     const container = document.createElement("div");
     let seen: unknown = null;
@@ -98,7 +103,7 @@ describe("flowClient(): hydration reads the server's payload", () => {
       },
       { [flowPayloadKey("order", { orderId: "o1" })]: payload },
     );
-    expect(seen).toEqual(payload);
+    expect(seen).toMatchObject(payload);
   });
 
   it("a PPR hole's payload is read from its own script", () => {
@@ -112,16 +117,64 @@ describe("flowClient(): hydration reads the server's payload", () => {
       cooldowns: {},
       timers: [],
       now: 1,
+      events: [],
     };
     document.body.innerHTML =
       `<script type="application/json" id="${FLOW_STATE_SCRIPT_ID}">` +
       `${JSON.stringify({ [flowPayloadKey("hole")]: payload })}</script>`;
-    expect(flowClient("hole").use()).toEqual(payload);
+    expect(flowClient("hole").use()).toMatchObject(payload);
   });
 
   it("no payload for the render: a clear error, never a guessed state", () => {
     _setSSR(false);
     expect(() => flowClient("missing").use()).toThrow(/navigation = "server"/);
+  });
+
+  it("every use() of one key shares one handle, so sends queue per run", () => {
+    _setSSR(false);
+    const payload = {
+      state: "a",
+      view: null,
+      errors: {},
+      rev: 1,
+      id: null,
+      cooldowns: {},
+      timers: [],
+      now: 1,
+      events: [],
+    };
+    const container = document.createElement("div");
+    const seen: unknown[] = [];
+    _hydrateInto(
+      container,
+      () => {
+        seen.push(flowClient("shared").use(), flowClient("shared").use());
+      },
+      { [flowPayloadKey("shared")]: payload },
+    );
+    expect(seen[0]).toBe(seen[1]);
+  });
+
+  it("a newer payload for the key (a client navigation's partial) is adopted", () => {
+    _setSSR(false);
+    const base = { view: null, errors: {}, id: null, cooldowns: {}, timers: [], events: [] };
+    const container = document.createElement("div");
+    let handle: { state: string } | null = null;
+    _hydrateInto(
+      container,
+      () => {
+        handle = flowClient("nav").use();
+      },
+      { [flowPayloadKey("nav")]: { ...base, state: "a", rev: 1, now: 10 } },
+    );
+    _hydrateInto(
+      container,
+      () => {
+        flowClient("nav").use();
+      },
+      { [flowPayloadKey("nav")]: { ...base, state: "b", rev: 2, now: 20 } },
+    );
+    expect((handle as unknown as { state: string }).state).toBe("b");
   });
 
   it("the payload is read-only", () => {
@@ -135,6 +188,7 @@ describe("flowClient(): hydration reads the server's payload", () => {
       cooldowns: {},
       timers: [],
       now: 1,
+      events: [],
     };
     const container = document.createElement("div");
     let seen: { state: string } | null = null;

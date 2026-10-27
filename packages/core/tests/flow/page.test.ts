@@ -77,6 +77,7 @@ function loginFlow() {
 function onboardingFlow() {
   return flow("onboarding", {
     per: "user",
+    from: "page",
     initial: "welcome",
     states: {
       welcome: { on: { next: "profile" } },
@@ -155,11 +156,12 @@ describe("use(): per visitor", () => {
       cooldowns: {},
       timers: [],
       now: clock,
+      events: ["submit"],
     });
     expect(rowCount()).toBe(0);
   });
 
-  it("the cookie names a run: its current state, view, rev, id, timers and cooldowns", async () => {
+  it("the cookie names a run: its current state, view, rev, timers and cooldowns", async () => {
     const login = loginFlow();
     const started = await login.start({}, { key: { visitor: "v1" } });
     await login.send({ id: started.id }, "submit", { email: "ada@example.com" });
@@ -176,11 +178,37 @@ describe("use(): per visitor", () => {
       view: { email: "ada@example.com" },
       errors: {},
       rev: run?.rev,
-      id: started.id,
+      id: null,
       cooldowns: { resend: clock + 30_000 },
       timers: [{ to: "identify", dueAt: clock + 10 * MINUTE }],
       now: clock,
+      events: ["verify", "resend", "finish"],
     });
+  });
+
+  it("9a: a visitor's run id is nowhere in the page, only in its HttpOnly cookie", async () => {
+    const login = loginFlow();
+    const started = await login.start({}, { key: { visitor: "v1" } });
+    const page = await render(() => h("p", null, login.use().id ?? "none"), {
+      cookies: { [flowCookieName("login")]: started.id },
+    });
+    expect(page.html).toContain(">none</p>");
+    expect(page.html).not.toContain(started.id);
+  });
+
+  it("the server's handle renders event() as the endpoint URL and can() from the state", async () => {
+    const login = loginFlow();
+    const page = await render(() => {
+      const run = login.use();
+      return h(
+        "form",
+        { action: run.event("submit") },
+        String(run.can("submit")),
+        String(run.can("verify")),
+      );
+    });
+    expect(page.html).toContain('action="/_fast/flow/login/submit"');
+    expect(page.html).toContain("truefalse");
   });
 
   it("the payload holds the view only: data never reaches the page", async () => {
@@ -275,11 +303,27 @@ describe("use(): per user", () => {
     expect(store.listRuns("onboarding", {}).length).toBe(1);
   });
 
-  it("nobody signed in: use() throws, naming the route's auth rule", async () => {
+  it("10a: nobody signed in renders initial with no run; the first event answers 401", async () => {
     const onboarding = onboardingFlow();
-    const error = await failure(render(() => h("p", null, onboarding.use().state)));
-    expect(isFlowError(error)).toBe(true);
-    expect((error as Error).message).toContain('per: "user"');
+    const page = await render(() => h("p", null, onboarding.use().state));
+    expect(page.html).toContain(">welcome</p>");
+    expect(page.state[flowPayloadKey("onboarding")]).toMatchObject({
+      state: "welcome",
+      id: null,
+      rev: 0,
+    });
+    expect(store.listRuns("onboarding", {}).length).toBe(0);
+  });
+
+  it("a user's run id may be on the page: the session, not the id, opens it", async () => {
+    const onboarding = onboardingFlow();
+    const started = await onboarding.start({}, { key: { user: "u1" } });
+    const page = await render(() => h("a", { href: onboarding.use().event("next") }), {
+      user: { id: "u1" },
+    });
+    expect(page.state[flowPayloadKey("onboarding")]).toMatchObject({ id: started.id });
+    // The session finds the run; only a keyed use() names it in the event URL.
+    expect(page.html).toContain('href="/_fast/flow/onboarding/next"');
   });
 });
 

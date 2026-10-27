@@ -1,0 +1,583 @@
+// PRD-150 FR2: what `flow.use()` returns, on the server and in the browser. The server's
+// handle renders the payload; the browser's is reactive, one signal per field, and sends
+// events to the endpoint following the slow-network table in prd-149-flows/02.
+//
+// Client code: it imports the reactivity primitives and the payload helpers, never the
+// engine or the store.
+
+import { batch } from "../reactivity/batch";
+import { state } from "../reactivity/state";
+import { problemIssues } from "../validation/error";
+import { randomBase62 } from "./ids";
+import {
+  FLOW_EVENT_ID_FIELD,
+  FLOW_STATE_FIELD,
+  type FlowPage,
+  type FlowPageTimer,
+  flowEventUrl,
+  parseFlowEventPath,
+  stableJson,
+} from "./payload-key";
+
+/** After this long without an answer, `slow` turns true. */
+export const SLOW_AFTER_MS = 8_000;
+/** The waits before each automatic resend; after the last, `error` is `"offline"`. */
+export const RESEND_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
+/** A request with no answer by then is abandoned and resent with the same event id. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+/** `notice` after a 409: the run moved on in another tab or device. */
+export const STALE_NOTICE = "This step was already completed";
+
+// The CSRF token is Fast's, and the event id and state are the endpoint's: not input.
+const RESERVED_FIELDS: ReadonlySet<string> = new Set([
+  "_csrf",
+  FLOW_EVENT_ID_FIELD,
+  FLOW_STATE_FIELD,
+]);
+
+/**
+ * Why the last send did not go through: the network failed past the resends
+ * (`retry()` sends it again), nobody is signed in, or the server refused it.
+ */
+export type FlowHandleError = "offline" | "unauthorized" | "refused";
+
+export interface FlowSendResult<S extends string = string> {
+  /** False when nothing changed: a stale tab, a refusal, input errors or a cooldown. */
+  readonly applied: boolean;
+  /** The run's state after the answer. */
+  readonly state: S;
+  readonly errors: Readonly<Record<string, string>>;
+}
+
+type ErrorKeys<E> = {
+  [N in keyof E]: E[N] extends object ? keyof E[N] & string : never;
+}[keyof E];
+
+/** Field errors, keyed by the fields of the events' input schemas. */
+export type FlowErrors<E> = string extends keyof E
+  ? Readonly<Record<string, string | undefined>>
+  : { readonly [K in ErrorKeys<E>]?: string };
+
+/** An event's input argument: required when its schema needs one, else optional. */
+export type FlowInputArgs<I> = unknown extends I
+  ? [input?: unknown]
+  : undefined extends I
+    ? [input?: I]
+    : [input: I];
+
+/**
+ * A page's handle to a run. `E` maps each event the page may send to its input.
+ * Every field is reactive in the browser: a node re-renders only when what it reads changes.
+ */
+export interface FlowHandle<
+  S extends string = string,
+  V = unknown,
+  E = Readonly<Record<string, unknown>>,
+> {
+  readonly state: S;
+  /** What the flow's `view()` returns; null for a flow without one. */
+  readonly view: V;
+  /** Field errors from `fail()` or the input schema, for the last event sent. */
+  readonly errors: FlowErrors<E>;
+  readonly rev: number;
+  /** The run's id; null for a visitor's run (its cookie holds it) and before the first event. */
+  readonly id: string | null;
+  readonly cooldowns: Readonly<Record<string, number>>;
+  readonly timers: readonly FlowPageTimer[];
+  /** The server's clock (epoch ms) at the last answer. */
+  readonly now: number;
+  /** The events the current state accepts from this page. */
+  readonly events: readonly string[];
+  /** The URL to post `name` to: a form's `action`. With JavaScript the handle sends it. */
+  event<K extends keyof E & string>(name: K): string;
+  /** Sends `name`; resolves once the server answered, after any resends. */
+  send<K extends keyof E & string>(
+    name: K,
+    ...input: FlowInputArgs<E[K]>
+  ): Promise<FlowSendResult<S>>;
+  /** Whether the current state offers `name` to the page now: listed, and not cooling down. */
+  can(name: keyof E & string): boolean;
+  /** True from a send until its answer, queued sends included. */
+  readonly pending: boolean;
+  /** True once a send has waited `SLOW_AFTER_MS` for its answer. */
+  readonly slow: boolean;
+  readonly error: FlowHandleError | null;
+  /** Sends again what went `"offline"`, with the same event id. */
+  retry(): void;
+  /** A message for the person: set after a stale tab's event, cleared by the next answer. */
+  readonly notice: string | null;
+  /** Whole seconds until `name` may be sent again; 0 when it may. */
+  cooldown(name: keyof E & string): number;
+  /** Whole seconds until the current state's next timer moves the run on; null with none. */
+  readonly timeLeft: number | null;
+}
+
+interface Cell<T> {
+  get(): T;
+  peek(): T;
+  set(next: T): void;
+}
+
+// The browser's fields are signals; the server's are the payload, which never changes.
+function cell<T>(initial: T, live: boolean): Cell<T> {
+  if (!live) {
+    let value = initial;
+    return {
+      get: () => value,
+      peek: () => value,
+      set: (next) => {
+        value = next;
+      },
+    };
+  }
+  const signal = state(initial, { readonly: false });
+  return {
+    get: () => signal.value,
+    peek: () => signal.peek(),
+    set: (next) => {
+      signal.value = next;
+    },
+  };
+}
+
+// Payload parts are JSON, so an equal one in a new object is no change for its readers.
+function setIfChanged<T>(target: Cell<T>, next: T): void {
+  const current = target.peek();
+  if (Object.is(current, next)) return;
+  if (
+    typeof next === "object" &&
+    !Object.is(next, null) &&
+    Object.is(stableJson(current), stableJson(next))
+  ) {
+    return;
+  }
+  target.set(next);
+}
+
+function secondsUntil(due: number, now: number): number {
+  return due > now ? Math.ceil((due - now) / 1000) : 0;
+}
+
+function isPayload(value: unknown): value is FlowPage {
+  if (typeof value !== "object" || Object.is(value, null)) return false;
+  const body = value as Partial<FlowPage>;
+  return (
+    typeof body.state === "string" && typeof body.rev === "number" && typeof body.now === "number"
+  );
+}
+
+// The first message per field, keyed by the issue's first path segment.
+function errorsFromIssues(body: unknown): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const issue of problemIssues(body) ?? []) {
+    const field = Object.is(issue.path.length, 0) ? "" : String(issue.path[0]);
+    if (!Object.hasOwn(errors, field)) errors[field] = issue.message;
+  }
+  return errors;
+}
+
+function newEventId(): string {
+  return `ev_${randomBase62(22)}`;
+}
+
+interface Job {
+  readonly name: string;
+  readonly input: unknown;
+  readonly key: string;
+  readonly eventId: string;
+  /** The state shown when the person acted: the server judges the event against it. */
+  readonly shown: string;
+  attempts: number;
+  readonly promise: Promise<FlowSendResult>;
+  resolve(result: FlowSendResult): void;
+}
+
+interface Controls {
+  adopt(payload: FlowPage): void;
+  dispose(): void;
+}
+
+const controls = new WeakMap<object, Controls>();
+const byRun = new Map<string, FlowHandle>();
+const cached = new Map<string, FlowHandle>();
+let submitListening = false;
+
+function runKey(flow: string, runId: string | null): string {
+  return `${flow}\u0000${runId ?? ""}`;
+}
+
+function formInput(form: HTMLFormElement, submitter: Element | null): Record<string, unknown> {
+  const fields = new FormData(form);
+  const name = submitter?.getAttribute("name");
+  if (name) fields.append(name, submitter?.getAttribute("value") ?? "");
+  const input: Record<string, unknown> = {};
+  for (const [key, value] of fields) {
+    // A file cannot travel in the JSON body; forms with files post natively (task 3).
+    if (RESERVED_FIELDS.has(key) || typeof value !== "string") continue;
+    const seen = input[key];
+    if (Object.is(seen, undefined)) input[key] = value;
+    else if (Array.isArray(seen)) seen.push(value);
+    else input[key] = [seen, value];
+  }
+  return input;
+}
+
+// One listener for every handle: a form whose action is run.event(name) sends through
+// its handle. Without JavaScript the same form posts natively.
+function onSubmit(event: Event): void {
+  const form = event.target as HTMLFormElement | null;
+  if (!form || !Object.is(form.tagName, "FORM")) return;
+  const action = form.getAttribute("action");
+  if (!action) return;
+  const base = "http://fast.invalid";
+  let url: URL;
+  try {
+    url = new URL(action, base);
+  } catch {
+    return;
+  }
+  if (!Object.is(url.origin, base) && !Object.is(url.origin, globalThis.location?.origin)) return;
+  const target = parseFlowEventPath(url.pathname);
+  if (!target) return;
+  const handle = byRun.get(runKey(target.flow, url.searchParams.get("run")));
+  if (!handle) return;
+  event.preventDefault();
+  const submitter = (event as Event & { submitter?: Element | null }).submitter ?? null;
+  void handle.send(target.event, formInput(form, submitter));
+}
+
+/** Creates a run's handle. `live` is the browser's: reactive, and able to send. */
+export function createFlowHandle<
+  S extends string = string,
+  V = unknown,
+  E = Readonly<Record<string, unknown>>,
+>(
+  flow: string,
+  initial: FlowPage,
+  options: { readonly live: boolean; readonly keyed?: boolean },
+): FlowHandle<S, V, E> {
+  const live = options.live;
+  // Only a page that passed a key or { id } names its run in the URL; access() checks it.
+  // A visitor's run is found by its cookie and a user's by the session.
+  const keyed = options.keyed ?? false;
+  const urlRun = (): string | null => (keyed ? fields.id.peek() : null);
+  const fields = {
+    state: cell(initial.state, live),
+    view: cell(initial.view, live),
+    errors: cell(initial.errors, live),
+    rev: cell(initial.rev, live),
+    id: cell(initial.id, live),
+    cooldowns: cell(initial.cooldowns, live),
+    timers: cell(initial.timers, live),
+    now: cell(initial.now, live),
+    events: cell(initial.events ?? [], live),
+  };
+  const pending = cell(false, live);
+  const slow = cell(false, live);
+  const error = cell<FlowHandleError | null>(null, live);
+  const notice = cell<string | null>(null, live);
+  // Re-read on every countdown tick, so cooldown() and timeLeft readers re-run.
+  const tick = cell(Date.now(), live);
+  // The server's clock minus this browser's, so countdowns follow the server's due times.
+  let offset = initial.now - Date.now();
+  let ticking: ReturnType<typeof setInterval> | null = null;
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
+  let waiting: ReturnType<typeof setTimeout> | null = null;
+  let inFlight = false;
+  let offline = false;
+  const queue: Job[] = [];
+
+  function serverNow(): number {
+    if (!live) return fields.now.get();
+    tick.get();
+    return Date.now() + offset;
+  }
+
+  function nextDue(): number | null {
+    const now = Date.now() + offset;
+    const dues = [
+      ...Object.values(fields.cooldowns.peek()),
+      ...fields.timers.peek().map((timer) => timer.dueAt),
+    ].filter((due) => due > now);
+    return Object.is(dues.length, 0) ? null : Math.min(...dues);
+  }
+
+  function scheduleTicks(): void {
+    if (!live || !Object.is(ticking, null) || Object.is(nextDue(), null)) return;
+    ticking = setInterval(() => {
+      tick.set(Date.now());
+      if (Object.is(nextDue(), null) && ticking) {
+        clearInterval(ticking);
+        ticking = null;
+      }
+    }, 1000);
+  }
+
+  function adopt(payload: FlowPage): void {
+    offset = payload.now - Date.now();
+    batch(() => {
+      setIfChanged(fields.state, payload.state);
+      setIfChanged(fields.view, payload.view);
+      setIfChanged(fields.errors, payload.errors ?? {});
+      setIfChanged(fields.rev, payload.rev);
+      setIfChanged(fields.id, payload.id);
+      setIfChanged(fields.cooldowns, payload.cooldowns ?? {});
+      setIfChanged(fields.timers, payload.timers ?? []);
+      setIfChanged(fields.now, payload.now);
+      setIfChanged(fields.events, payload.events ?? []);
+      tick.set(Date.now());
+    });
+    scheduleTicks();
+  }
+
+  function setBusy(busy: boolean): void {
+    if (Object.is(pending.peek(), busy)) return;
+    pending.set(busy);
+    if (busy) {
+      slowTimer = setTimeout(() => slow.set(true), SLOW_AFTER_MS);
+      return;
+    }
+    if (!Object.is(slowTimer, null)) clearTimeout(slowTimer as ReturnType<typeof setTimeout>);
+    slowTimer = null;
+    slow.set(false);
+  }
+
+  function result(applied: boolean): FlowSendResult {
+    return { applied, state: fields.state.peek(), errors: fields.errors.peek() };
+  }
+
+  // What the answer means for the page; null when it should be sent again.
+  function settle(status: number, body: unknown): FlowSendResult {
+    if (Object.is(status, 422)) {
+      batch(() => {
+        setIfChanged(fields.errors, errorsFromIssues(body));
+        error.set(null);
+        notice.set(null);
+      });
+      return result(false);
+    }
+    if ([200, 409, 429].includes(status) && isPayload(body)) {
+      batch(() => {
+        adopt(body);
+        error.set(null);
+        notice.set(Object.is(status, 409) ? STALE_NOTICE : null);
+      });
+      return result(
+        Object.is(status, 200) && Object.is((body as { applied?: unknown }).applied, true),
+      );
+    }
+    error.set(Object.is(status, 401) ? "unauthorized" : "refused");
+    return result(false);
+  }
+
+  async function deliver(job: Job): Promise<FlowSendResult | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await fetch(flowEventUrl(flow, job.name, urlRun()), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ eventId: job.eventId, state: job.shown, input: job.input ?? null }),
+        signal: controller.signal,
+      });
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+    if (response.status >= 500) return null;
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // A cut-off answer to an applied event: the resend gets the stored result.
+      if (Object.is(response.status, 200)) return null;
+    }
+    return settle(response.status, body);
+  }
+
+  function pump(): void {
+    if (inFlight || !Object.is(waiting, null) || offline) return;
+    const job = queue[0];
+    if (!job) return;
+    inFlight = true;
+    void deliver(job).then((answer) => {
+      inFlight = false;
+      if (Object.is(answer, null)) {
+        job.attempts += 1;
+        if (job.attempts > RESEND_DELAYS_MS.length) {
+          offline = true;
+          error.set("offline");
+          return;
+        }
+        waiting = setTimeout(
+          () => {
+            waiting = null;
+            pump();
+          },
+          RESEND_DELAYS_MS[job.attempts - 1],
+        );
+        return;
+      }
+      queue.shift();
+      job.resolve(answer as FlowSendResult);
+      if (Object.is(queue.length, 0)) setBusy(false);
+      pump();
+    });
+  }
+
+  function retry(): void {
+    if (!offline) return;
+    offline = false;
+    error.set(null);
+    if (queue[0]) queue[0].attempts = 0;
+    pump();
+  }
+
+  function send(name: string, input?: unknown): Promise<FlowSendResult> {
+    if (!live) {
+      return Promise.reject(
+        new Error(
+          `flow "${flow}": send() runs in the browser, from an event handler, not in a render`,
+        ),
+      );
+    }
+    const key = `${name}\u0000${stableJson(input ?? null)}`;
+    // A double click is one action: the same event and input already on its way.
+    const same = queue.find((job) => Object.is(job.key, key));
+    if (same) return same.promise;
+    let resolve: (value: FlowSendResult) => void = () => undefined;
+    const promise = new Promise<FlowSendResult>((done) => {
+      resolve = done;
+    });
+    queue.push({
+      name,
+      input,
+      key,
+      eventId: newEventId(),
+      shown: fields.state.peek(),
+      attempts: 0,
+      promise,
+      resolve,
+    });
+    setBusy(true);
+    pump();
+    return promise;
+  }
+
+  function cooldown(name: string): number {
+    const due = fields.cooldowns.get()[name];
+    return Object.is(due, undefined) ? 0 : secondsUntil(due as number, serverNow());
+  }
+
+  const handle = {
+    get state() {
+      return fields.state.get();
+    },
+    get view() {
+      return fields.view.get();
+    },
+    get errors() {
+      return fields.errors.get();
+    },
+    get rev() {
+      return fields.rev.get();
+    },
+    get id() {
+      return fields.id.get();
+    },
+    get cooldowns() {
+      return fields.cooldowns.get();
+    },
+    get timers() {
+      return fields.timers.get();
+    },
+    get now() {
+      return fields.now.get();
+    },
+    get events() {
+      return fields.events.get();
+    },
+    get pending() {
+      return pending.get();
+    },
+    get slow() {
+      return slow.get();
+    },
+    get error() {
+      return error.get();
+    },
+    get notice() {
+      return notice.get();
+    },
+    get timeLeft() {
+      const next = fields.timers.get()[0];
+      return next ? secondsUntil(next.dueAt, serverNow()) : null;
+    },
+    event: (name: string) => flowEventUrl(flow, name, keyed ? fields.id.get() : null),
+    send,
+    can: (name: string) => fields.events.get().includes(name) && Object.is(cooldown(name), 0),
+    retry,
+    cooldown,
+  } as unknown as FlowHandle<S, V, E>;
+
+  if (!live) return handle;
+
+  const onOnline = (): void => retry();
+  globalThis.addEventListener?.("online", onOnline);
+  byRun.set(runKey(flow, keyed ? initial.id : null), handle as FlowHandle);
+  if (!submitListening && typeof document !== "undefined") {
+    document.addEventListener("submit", onSubmit);
+    submitListening = true;
+  }
+  scheduleTicks();
+  controls.set(handle, {
+    adopt(payload) {
+      // A send on its way brings a fresher answer than a page's payload.
+      if (queue.length > 0 || payload.now <= fields.now.peek()) return;
+      adopt(payload);
+    },
+    dispose() {
+      globalThis.removeEventListener?.("online", onOnline);
+      for (const timer of [slowTimer, waiting]) {
+        if (!Object.is(timer, null)) clearTimeout(timer as ReturnType<typeof setTimeout>);
+      }
+      if (!Object.is(ticking, null)) clearInterval(ticking as ReturnType<typeof setInterval>);
+    },
+  });
+  return handle;
+}
+
+/**
+ * The browser's handle for one use() key, made once per page lifetime so every component
+ * shares one queue. A later payload for it (a client navigation's partial) is adopted
+ * when it is newer than what the handle shows.
+ */
+export function _browserFlowHandle(
+  flow: string,
+  entry: string,
+  payload: FlowPage,
+  keyed: boolean,
+): FlowHandle {
+  const existing = cached.get(entry);
+  if (existing) {
+    controls.get(existing)?.adopt(payload);
+    return existing;
+  }
+  const handle = createFlowHandle(flow, payload, { live: true, keyed });
+  cached.set(entry, handle);
+  return handle;
+}
+
+/** Test seam: forgets every browser handle, its listeners and timers. */
+export function _resetFlowHandles(): void {
+  for (const handle of [...cached.values(), ...byRun.values()]) controls.get(handle)?.dispose();
+  cached.clear();
+  byRun.clear();
+  if (submitListening && typeof document !== "undefined") {
+    document.removeEventListener("submit", onSubmit);
+  }
+  submitListening = false;
+}

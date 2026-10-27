@@ -1,10 +1,10 @@
 // The browser's stand-in for a `.flow.ts` module (PRD-150). The client build replaces
 // each flow export with flowClient(name), so a page links without the engine, and its
-// use() returns what the server rendered: hydration adopts the real step.
-//
-// Task 1 is read-only. Events, sends and live updates (FR2 to FR5) build on this.
+// use() returns a reactive handle over what the server rendered: hydration adopts the
+// real step, and events go to the endpoint (handle.ts).
 
 import { _readBootState, _readHydrationValue } from "../reactivity/env";
+import { _browserFlowHandle, type FlowHandle } from "./handle";
 import { type FlowPage, flowPayloadKey } from "./payload-key";
 
 /** The script a PPR response carries its holes' flow payloads in; holes ship no other state. */
@@ -32,7 +32,7 @@ function readHoleState(key: string): unknown {
 
 export interface ClientFlow {
   readonly name: string;
-  use(key?: object): FlowPage;
+  use(key?: object): FlowHandle;
 }
 
 /** The client handle for the flow named `name`. */
@@ -50,7 +50,7 @@ export function flowClient(name: string): ClientFlow {
             `export const navigation = "server" to the page.`,
         );
       }
-      return Object.freeze({ ...(payload as FlowPage) });
+      return _browserFlowHandle(name, entry, payload as FlowPage, !Object.is(key, undefined));
     },
   };
 }
