@@ -1,7 +1,7 @@
 # starter-blog
 
 A blog built with [Fast](https://github.com/tusharjain3105/fast): articles,
-drafts, comments and likes, with sign-up and sign-in.
+drafts, comments and likes, with sign-up and sign-in as a flow.
 
 ## Run it
 
@@ -11,7 +11,10 @@ bun run db:seed      # an author and a few articles
 bun run dev          # http://localhost:3000, Studio at /__studio
 ```
 
-The seed creates a demo author: sign in with `demo@fast.dev` / `password123`.
+The seed creates a demo author: sign in with `demo@fast.dev` / `password123`. The first
+sign-in from a browser asks for a code emailed to that address; in development every email is
+printed in the terminal and saved in `.fast/outbox/`. `codes@fast.dev` always signs in with a
+code.
 
 ## Run it in production
 
@@ -30,6 +33,40 @@ existing `SESSION_SECRET=` line: when a name appears twice, the last line wins, 
 an empty `SESSION_SECRET=` is ignored. On a host, set `SESSION_SECRET` in its environment
 settings instead of shipping a `.env`.
 
+## Mail
+
+`lib/mail.ts` sends every email the sign-in flows write. `MAIL_TRANSPORT` picks how:
+
+| `MAIL_TRANSPORT` | What happens | Default |
+|---|---|---|
+| `outbox` | Printed in the terminal and saved as `.fast/outbox/<id>.json` | Outside production |
+| `none` | Nothing is sent: password sign-in works, sign-in codes and emails are switched off, and `fast start` says so in one line | In production |
+
+To send real mail, add a transport to `lib/mail.ts` and set `MAIL_TRANSPORT` to its name. For
+example, for an HTTP mail API that takes an idempotency key (most do):
+
+```ts
+const transports: Record<string, Transport> = {
+  outbox: writeToOutbox,
+  api: async (mail, key) => {
+    const res = await fetch("https://mail.example.com/send", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.MAIL_API_KEY}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": key,
+      },
+      body: JSON.stringify({ from: "blog@your.site", ...mail }),
+    });
+    if (!res.ok) throw new Error(`mail: ${res.status}`);
+  },
+};
+```
+
+`key` stays the same when the flow retries a failed email, so the provider sends it once. A
+thrown error is retried with backoff. Emails carry links, so set `server.origin` in
+`fast.config.ts` (your site's https address) before turning mail on in production.
+
 ## What each part shows
 
 | Where | Fast feature |
@@ -38,10 +75,14 @@ settings instead of shipping a `.env`.
 | `routes/articles/[slug]/index.tsx` | Dynamic routes, a loader per request |
 | `routes/new/index.tsx` | `bind:value` two-way binding, posting to an API route |
 | `routes/drafts/index.tsx` | Per-user data, the loader reads the session |
-| `routes/login/index.tsx` | Sign up and sign in against the auth API routes |
+| `routes/login/index.tsx` | Sign up and sign in through `login.use()`: the server renders the current step, forms work without JavaScript |
+| `flows/login.flow.ts` | Sign-in as a flow: password or emailed code, lockout after 5 tries, a code on a new device, sign-up for an unknown email |
+| `flows/new-device.flow.ts` | "Was this you?" email after a new device signs in; No locks the account and signs out every session |
+| `flows/onboarding.flow.ts` | Welcome, nudge and follow-up emails on a schedule, cancelled by publishing a first article |
+| `lib/mail.ts` | One `send()`, with a transport chosen by `MAIL_TRANSPORT` |
 | `routes/api/**/index.ts` | File-based API routes (GET, POST), input checked by `route()` schemas |
 | `lib/schemas.ts` | Zod schemas: normalised emails, and the only user fields `/api/auth/me` sends |
-| `session.ts` | Cookie sessions with `@fast/session` |
+| `session.ts` | Cookie sessions with `@fast/session`, signed in from a flow with `signIn()` |
 | `db/` | SQLite schema, migrations and seed through `@fast/core/server` |
 | `routes/_ui/` | Tailwind v4 UI kit: Button, Card, Input |
 

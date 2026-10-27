@@ -349,6 +349,41 @@ describe("flow.use(): the handle's types", () => {
     expect(typeof read).toBe("function");
   });
 
+  it("one event name in several states: errors has every state's fields", () => {
+    const steps = flow("two-submits", {
+      from: "page",
+      initial: "identify",
+      states: {
+        identify: {
+          on: {
+            submit: {
+              input: objectSchema<{ email: string }>({ required: ["email"] }),
+              handle: ({ to }) => to("password"),
+            },
+          },
+        },
+        password: {
+          on: {
+            submit: {
+              input: objectSchema<{ password: string }>({ required: ["password"] }),
+              handle: ({ to }) => to("done"),
+            },
+          },
+        },
+        done: { final: true },
+      },
+    });
+    const read = (): string => {
+      const run = steps.use();
+      const email: string | undefined = run.errors.email;
+      const password: string | undefined = run.errors.password;
+      // @ts-expect-error: no schema has a code field
+      const code: unknown = run.errors.code;
+      return `${email}${password}${String(code)}`;
+    };
+    expect(typeof read).toBe("function");
+  });
+
   it("a flow that does not say from: page offers only the events marked so", () => {
     const order = flow("order-page", {
       initial: "checkout",

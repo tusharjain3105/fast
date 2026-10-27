@@ -781,6 +781,268 @@ the database.
 
 ## Examples
 
+### Sign-in, end to end (the blog starter)
+
+The blog starter (`bun create fast --template blog`) signs people in with three flows: the
+sign-in itself, a "was this you?" email after a new device signs in, and onboarding
+emails for a new account. The files below are the starter's, shortened only where noted.
+
+```text
+flows/login.flow.ts        identify -> password | otp | create -> done; locked; expired
+flows/new-device.flow.ts   the approve link in the new-device email
+flows/onboarding.flow.ts   welcome, nudge after 1 h, follow-up after 3 days
+lib/mail.ts                one send(), a transport chosen by MAIL_TRANSPORT
+routes/login/index.tsx     login.use() and a Switch over run.state
+```
+
+**The flow.** An unknown email goes to `create` (sign-up lives in the flow), a known one
+to `password`, or to `otp` when the account prefers codes. A right password on a device
+the account has not used goes to `otp` too. Five wrong tries go to `locked` for 15
+minutes. The code is never stored: it is derived from a nonce saved with the step, and
+`resend` makes a new nonce, so re-entering `otp` sends a new code.
+
+```ts
+// flows/login.flow.ts. findAccount, signIn, maskEmail and the other helpers are the
+// starter's own, in lib/accounts.server.ts, lib/mail.ts and session.ts; the email texts are cut.
+export const login = flow("login", {
+  data: z.object({
+    email: z.string().default(""),
+    userId: z.number().optional(),
+    attempts: z.number().default(0),
+    newDevice: z.boolean().default(false),
+    created: z.boolean().default(false),
+    codeNonce: z.string().optional(),
+  }),
+  from: "page",
+  per: "visitor",
+  idle: "30m",
+  initial: "identify",
+  urls: false,
+  effects: {
+    sendCode: ({ to, nonce, link }: { to: string; nonce: string; link: string }, { key }) =>
+      send({ to, subject: `Your sign-in code: ${signInCode(nonce)}`, text: `...${link}` }, { key }),
+    lockNotice: ({ to }: { to: string }, { key }) =>
+      send({ to, subject: "Sign-in paused for 15 minutes", text: "..." }, { key }),
+  },
+  // The page sees this and nothing else of `data`.
+  view: ({ data }) => ({ identifier: data.email === "" ? null : maskEmail(data.email) }),
+  states: {
+    identify: {
+      title: "Sign in",
+      on: {
+        submit: {
+          input: z.object({ email: Email }),
+          handle({ input, to, request }) {
+            const account = findAccount(input.email);
+            const fresh = { email: input.email, attempts: 0, created: false };
+            if (account === null) return to("create", fresh);
+            const patch = { ...fresh, userId: account.id, newDevice: !knownDevice(account.id, deviceIdFrom(request)) };
+            if (mailReady() && account.prefersCode) return to("otp", { ...patch, codeNonce: newCodeNonce() });
+            return to("password", patch);
+          },
+        },
+      },
+    },
+    create: {
+      title: "Create your account",
+      on: {
+        submit: {
+          input: z.object({ password: z.string().min(6, "A password needs 6 or more characters.") }),
+          async handle({ input, data, to, fail }) {
+            const account = await createAccount(data.email, input.password);
+            if (account === null) return fail({ password: "That email was just registered." });
+            return to("done", { userId: account.id, created: true });
+          },
+        },
+        back: "identify",
+      },
+    },
+    password: {
+      title: "Enter your password",
+      on: {
+        submit: {
+          input: z.object({ password: z.string().min(1, "Enter your password.") }),
+          async handle({ input, data, to, fail }) {
+            if (await checkPassword(data.userId!, input.password)) {
+              if (data.newDevice && mailReady()) return to("otp", { attempts: 0, codeNonce: newCodeNonce() });
+              return to("done");
+            }
+            const attempts = data.attempts + 1;
+            if (attempts >= 5) return to("locked", { attempts });
+            return fail({ password: `Wrong password, ${5 - attempts} tries left` }, { attempts });
+          },
+        },
+        useOtp: { handle: ({ to }) => to("otp", { attempts: 0, codeNonce: newCodeNonce() }) },
+        back: "identify",
+      },
+    },
+    otp: {
+      title: "Check your email",
+      enter: ({ data, effect, link }) =>
+        effect("sendCode", {
+          to: data.email,
+          nonce: data.codeNonce!,
+          link: link("viaLink", { otherDevice: "code" }),   // another device shows a code to type here
+        }),
+      after: { "10m": "identify" },
+      on: {
+        verify: {
+          input: z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }),
+          handle({ input, data, to, fail }) {
+            if (codeMatches(data.codeNonce, input.code)) return to("done");
+            const attempts = data.attempts + 1;
+            if (attempts >= 5) return to("locked", { attempts });
+            return fail({ code: `That code is not right, ${5 - attempts} tries left` }, { attempts });
+          },
+        },
+        resend: { cooldown: "30s", handle: ({ to }) => to("otp", { codeNonce: newCodeNonce() }) },
+        back: "identify",
+        viaLink: { from: "server", handle: "done" },   // link() needs a server-only event
+      },
+    },
+    locked: {
+      title: "Too many tries",
+      enter: ({ data, effect }) => effect("lockNotice", { to: data.email }),
+      after: { "15m": "identify" },
+    },
+    done: {
+      final: true,
+      title: "Signed in",
+      redirect: "/",
+      async enter({ data, request, start }) {
+        const account = accountById(data.userId!)!;
+        await signIn(account);                      // the session cookie rides on the event's answer
+        rememberDevice(account.id, deviceIdFrom(request) ?? newDeviceCookie(), deviceLabel(request));
+        if (data.newDevice) {
+          await start(newDeviceCheck, { checkId: crypto.randomUUID(), userId: account.id, email: account.email, device: deviceLabel(request) });
+        }
+        if (data.created) await start(onboarding, { userId: String(account.id), email: account.email });
+      },
+    },
+  },
+});
+```
+
+`done.enter` runs inside the request that applied the event, so `Fast.server.cookies`
+reaches that browser: the starter's `signIn()` signs a session and sets its cookie there,
+on the JSON answer or on a plain form's 303. A link applied on another device signs in
+that device, for the same reason. Without a mail transport (`mailReady()` false) the
+starter skips the code steps and the emails, so password sign-in still works.
+
+**After the sign-in.** The new-device email is its own flow, one run per sign-in, keyed by
+a random id. Its approve link answers with `{ approved }`; No locks the account and moves
+every earlier session's cut-off, which the starter's `session.get()` checks:
+
+```ts
+// flows/new-device.flow.ts
+export const newDeviceCheck = flow("new-device", {
+  data: z.object({ checkId: z.string(), userId: z.number(), email: z.string(), device: z.string() }),
+  per: ({ checkId }: { checkId: string }) => checkId,
+  page: "/",
+  initial: "asking",
+  effects: { ask: ({ to, device, link }: Ask, { key }) => send({ to, subject: "New sign-in", text: `...${link}` }, { key }) },
+  states: {
+    asking: {
+      enter: ({ data, effect, link }) =>
+        effect("ask", { to: data.email, device: data.device, link: link("answer", { otherDevice: "approve", expires: "7d" }) }),
+      after: { "7d": "unanswered" },
+      on: {
+        answer: {
+          input: z.object({ approved: z.boolean() }),
+          handle: ({ input, data, to }) => {
+            if (input.approved) return to("kept");
+            secureAccount(data.userId);   // lockedAt, and sessionsValidAfter = now
+            return to("secured");
+          },
+        },
+      },
+    },
+    kept: { final: true },
+    secured: { final: true },
+    unanswered: { final: true },
+  },
+});
+```
+
+Onboarding is the schedule from the example below. Publishing a first article ends it,
+and only a live run is told: `send()` to a key with no run would start one.
+
+```ts
+// routes/api/articles/index.ts, after a published insert
+const ref = { user: String(userId) };
+if ((await onboarding.get(ref)) !== null) await onboarding.send(ref, "finished");
+```
+
+**The page.** A `Switch` over `run.state`, one form per event. Every form posts without
+JavaScript; with it, the handle sends the same form as JSON. A loader tells the page
+whether codes can be sent at all:
+
+```tsx
+// routes/login/index.tsx (two of the six steps shown)
+export async function loader(): Promise<{ codes: boolean }> {
+  return { codes: mailReady() };
+}
+
+export default function Login({ data }: PageProps<typeof loader>) {
+  const run = login.use();
+  return (
+    <div>
+      <Switch on={run.state}>
+        <Match is={["identify", "done", "expired"]}>
+          <section>
+            <h1>Sign in</h1>
+            <p>{run.state === "expired" ? `This sign-in expired, start again (${run.view.identifier}).` : ""}</p>
+            <form action={run.event("submit")}>
+              <input name="email" type="email" autocomplete="username" />
+              <p>{run.errors.email ?? ""}</p>
+              <Button type="submit" disabled={run.isPending("submit")}>Continue</Button>
+            </form>
+          </section>
+        </Match>
+        <Match is="otp">
+          <section>
+            <h1>Check your email</h1>
+            <p>We sent a 6-digit code to {run.view.identifier}.</p>
+            <form action={run.event("verify")}>
+              <input name="code" inputmode="numeric" autocomplete="one-time-code" />
+              <p>{run.errors.code ?? ""}</p>
+              <Button type="submit" disabled={run.isPending("verify")}>Verify</Button>
+            </form>
+            <form action={run.event("resend")}>
+              <Button type="submit" disabled={!run.can("resend")}>
+                {run.cooldown("resend") > 0 ? `Resend in ${run.cooldown("resend")}s` : "Send a new code"}
+              </Button>
+            </form>
+          </section>
+        </Match>
+        <Match is="locked">
+          <section>
+            <h1>Too many tries</h1>
+            <p>Try again in {Math.max(1, Math.ceil((run.timeLeft ?? 0) / 60))} minutes.</p>
+          </section>
+        </Match>
+      </Switch>
+      <p aria-live="polite">{run.slow ? "Still working..." : ""}{run.notice ?? ""}</p>
+      <Show when={run.error === "offline"}>
+        <p>You are offline. <button type="button" onClick={() => run.retry()}>Try again</button></p>
+      </Show>
+    </div>
+  );
+}
+```
+
+Each step's `h1` is what takes focus when the step changes, and its state's `title` is
+announced and becomes the page title ("Check your email | Blog").
+
+**Mail.** The starter has no provider. `lib/mail.ts` has one `send({ to, subject, text },
+{ key })` and a transport chosen by `MAIL_TRANSPORT`: `outbox` (the default outside
+production) prints each message and writes it to `.fast/outbox/<id>.json`, named by the
+effect's key so a retry rewrites it; `none` (the default in production) sends nothing, and
+`fast start` says so in one line. Add a transport for a real provider and pass `key` on as
+its idempotency key; the starter's README shows one. Emails carry links, so set
+`server.origin` before sending mail in production. The starter's e2e reads the outbox as
+its mailbox to type codes and open links.
+
 ### The order that was paid after it was cancelled
 
 ```ts

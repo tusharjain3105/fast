@@ -96,7 +96,36 @@ interface ElementPlan {
   shape: string;
 }
 
+// The runtime's HTML boolean attributes (ssrAttribute in core's h.ts): true is written bare.
+const BOOLEAN_ATTRIBUTES = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "default",
+  "defer",
+  "disabled",
+  "formnovalidate",
+  "hidden",
+  "inert",
+  "ismap",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
 function staticAttribute(name: string, value: string | true): string {
+  if (value === true && BOOLEAN_ATTRIBUTES.has(name.toLowerCase())) return ` ${name}`;
   // className is the class attribute.
   return ` ${name === "className" ? "class" : name}="${escapeAttr(String(value))}"`;
 }

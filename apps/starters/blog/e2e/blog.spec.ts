@@ -1,12 +1,10 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { signIn } from "./mailbox";
+
 // Sign in as the seeded demo user (re-created fresh by the global setup each run).
 async function signInDemo(page: Page): Promise<void> {
-  await page.goto("/login");
-  await page.getByPlaceholder("you@example.com").fill("demo@fast.dev");
-  await page.getByPlaceholder("Password (6+ chars)").fill("password123");
-  await page.getByTestId("login-btn").click();
-  await expect(page.getByTestId("nav-user")).toHaveText("demo@fast.dev");
+  await signIn(page, "demo@fast.dev", "password123");
 }
 
 test.describe("Fast Blog - reading", () => {
@@ -87,28 +85,6 @@ test.describe("Fast Blog - input value binding", () => {
 });
 
 test.describe("Fast Blog - auth", () => {
-  test("sign up logs you in and reveals the authoring nav", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByPlaceholder("you@example.com").fill("newbie@fast.dev");
-    await page.getByPlaceholder("Password (6+ chars)").fill("hunter2x");
-    await page.getByTestId("signup-btn").click();
-
-    await expect(page.getByTestId("nav-user")).toHaveText("newbie@fast.dev");
-    await expect(page.getByTestId("nav-new")).toBeVisible();
-  });
-
-  test("sign up with bad input shows the schema's messages (PRD-145)", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByPlaceholder("you@example.com").fill("not-an-email");
-    await page.getByPlaceholder("Password (6+ chars)").fill("abc");
-    await page.getByTestId("signup-btn").click();
-
-    await expect(page.getByTestId("auth-error")).toHaveText(
-      "Enter a valid email address. A password needs 6 or more characters.",
-    );
-    await expect(page.getByTestId("nav-login")).toBeVisible();
-  });
-
   test("logout returns to the signed-out nav", async ({ page }) => {
     await signInDemo(page);
     await page.getByTestId("logout-btn").click();

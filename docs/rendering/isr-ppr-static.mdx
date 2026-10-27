@@ -191,7 +191,7 @@ The caveats:
 - A cached page whose loader or render reads the request is not cached at all (the BYPASS rule above). A component that reads `Fast.server` belongs inside a `<Dynamic>` on a PPR page, where the holes are rendered per request.
 - Module-level state cannot poison a cache: on the server a `state()` or `store()` holds its initial value (writes are ignored), so a fill renders the same value for everyone. Under `server: { constantState: false }` that no longer holds, and module state is not a request read, so the BYPASS rule does not see it. See [server and shared state](../reactivity/server-and-shared-state.mdx).
 - A static page is one per path: its loader and its components see the URL without its query, even when the request that filled the cache carried one.
-- A flow's `use()` reads the visitor's run, so it is a request read too: a static or ISR page that calls it goes BYPASS. On a PPR page, render the flow inside a `<Dynamic>` hole; the shell stays cached and the hole renders the visitor's current step on every request:
+- **Flows.** A flow's `use()` reads the visitor's run (its cookie, or the signed-in user), so it is a request read too: a static or ISR page that calls it goes BYPASS (`X-Fast-Cache: BYPASS`, `Cache-Control: private, no-store`), whatever the flow's `per`, and `fast dev` warns once with the `<Dynamic>` fix. The page stays correct, it is just not cached. There is no "render the first step at build time" mode: a visitor on a later step would see the first one flash on every refresh. On a PPR page, render the flow inside a `<Dynamic>` hole; the shell stays cached and the hole renders the visitor's current step on every request:
 
   ```tsx
   export const renderMode = "ppr";
@@ -207,7 +207,7 @@ The caveats:
   }
   ```
 
-  `fast build` leaves a static page that uses a flow to the server, and `buildStaticPages()` refuses one. See [flows](../server/flows.mdx).
+  `fast build` leaves a static page that uses a flow to the server, rendered per request. A prebuilt export with no Fast server behind it (`buildStaticPages()`) cannot run a flow's events, timers or effects, so a page that calls `use()` fails it with `FLOW_PREBUILT`, naming the flow: render the page with `renderMode = "ssr"`, or put the flow in a `<Dynamic>` hole of a `"ppr"` page. See [flows](../server/flows.mdx).
 - Keep anything user-specific inside a `<Dynamic>`. A signed-in username in a PPR shell, or anywhere on a static or ISR page, is a cache poisoning bug, and it will be served to the next visitor.
 - Hydration keeps the cached text. Anything that should differ per visitor or per moment belongs in a `<Dynamic>` hole, or in reactive state that changes after load.
 - The file `fast build` pre-renders for a static page holds the page inside its `_layout`, as the server renders it, so the client can hydrate it.

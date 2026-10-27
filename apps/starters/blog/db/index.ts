@@ -12,6 +12,18 @@ export default createDb({
       email: column.text().notNull().unique(),
       passwordHash: column.text().notNull(),
       createdAt: column.text().notNull(),
+      prefersCode: column.integer().notNull(), // 1: sign in with an emailed code
+      lockedAt: column.text(), // set by "No, secure my account"
+      sessionsValidAfter: column.integer().notNull(), // epoch ms; older sessions are signed out
+    }),
+    // The devices each account signed in from (flows/login.flow.ts). deviceHash is the
+    // SHA-256 of the id in the browser's blog-device cookie.
+    devices: table("devices", {
+      userId: column.integer().notNull(),
+      deviceHash: column.text().notNull(),
+      label: column.text(),
+      createdAt: column.text().notNull(),
+      lastSeenAt: column.text().notNull(),
     }),
     articles: table("articles", {
       id: column.integer().primaryKey().autoIncrement(),

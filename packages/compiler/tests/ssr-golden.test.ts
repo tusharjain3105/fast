@@ -51,6 +51,10 @@ const APPS: GoldenApp[] = [
         "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
       "routes/flow-steps/index.tsx":
         "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-ux/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-ux/expiry.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
     },
   },
   {
@@ -58,7 +62,10 @@ const APPS: GoldenApp[] = [
     // article with comments, and a signed-in author's drafts all render.
     dir: "apps/starters/blog",
     fixture: { memoryDb: true, sessionEmail: "Ada", params: { slug: "hello-fast" } },
-    expectedThrows: {},
+    expectedThrows: {
+      "routes/login/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+    },
   },
   {
     dir: "apps/website",

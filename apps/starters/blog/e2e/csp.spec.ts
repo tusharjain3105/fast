@@ -1,5 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { signIn } from "./mailbox";
+
 // PRD-77: the blog runs under Fast's default CSP with no violation, reading and writing.
 
 async function watch(page: Page): Promise<string[]> {
@@ -35,11 +37,7 @@ test.describe("Fast Blog - default CSP", () => {
     await page.getByTestId("comment-submit").click();
     await expect(page.getByText("Strict and still working.")).toBeVisible();
 
-    await page.goto("/login");
-    await page.getByPlaceholder("you@example.com").fill("demo@fast.dev");
-    await page.getByPlaceholder("Password (6+ chars)").fill("password123");
-    await page.getByTestId("login-btn").click();
-    await expect(page.getByTestId("nav-user")).toHaveText("demo@fast.dev");
+    await signIn(page, "demo@fast.dev", "password123");
 
     await page.getByTestId("nav-new").click();
     await page.getByPlaceholder("Title").fill("A CSP Draft");

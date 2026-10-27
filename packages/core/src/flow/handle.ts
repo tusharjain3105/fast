@@ -66,9 +66,11 @@ export interface FlowSendResult<S extends string = string> {
   readonly errors: Readonly<Record<string, string>>;
 }
 
-type ErrorKeys<E> = {
-  [N in keyof E]: E[N] extends object ? keyof E[N] & string : never;
-}[keyof E];
+// Distributes over a union input (one event name in several states), so every state's
+// fields are keys, not only the ones all of them share.
+type FieldsOf<I> = I extends object ? keyof I & string : never;
+
+type ErrorKeys<E> = { [N in keyof E]: FieldsOf<E[N]> }[keyof E];
 
 /** Field errors, keyed by the fields of the events' input schemas. */
 export type FlowErrors<E> = string extends keyof E
