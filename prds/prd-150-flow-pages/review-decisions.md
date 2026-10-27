@@ -27,5 +27,5 @@ Choices the PRD and the PRD-149 design docs did not cover, taken by the PM on th
 | T2 | Keyed runs (`per` is a function) are started by the server only; a page cannot create one | Their key comes from server data |
 | T2 | The endpoint exists only when the app has flows; `?run=<id>` only for keyed or `{ id }` pages | Off switch; visitor ids stay in the cookie (9a) |
 | T2 | The compiler treats `const run = x.use()` on a `.flow` import as a store, so `{run.state}` updates in place; destructuring loses that (documented) | Fine-grained updates |
-| T2 pending | `pending` is boolean only; the design's `run.pending("verify")` needs a separate name | User question |
+| T2, user | `pending` stays a boolean (any send in flight); `run.isPending("verify")` is true while that event is in flight. Built in T3 | User, 2026-10-27 |
 | Follow-up | A per-user flow answers 401 signed out where an unknown flow answers 404; a malformed body on a page event is a 400 after the lookup; a timer firing before a lost-first-answer resend orphans that run | Minor, from the T2 re-review |

@@ -13,7 +13,7 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| The handle | `const run = login.use(key?)`: `state`, `view`, `errors`, `event()`, `send()`, `can()`, `pending`, `slow`, `error`, `retry()`, `notice`, `cooldown()`, `timeLeft`, `id`, `Screen` (property reference on the API options page) | Hooks per field |
+| The handle | `const run = login.use(key?)`: `state`, `view`, `errors`, `event()`, `send()`, `can()`, `pending`, `isPending(event)`, `slow`, `error`, `retry()`, `notice`, `cooldown()`, `timeLeft`, `id`, `Screen` (property reference on the API options page) | Hooks per field |
 | First render | `state` is real on the first render, with no loading value; no run yet means `initial` and no row (02 table) | Client fetch after load |
 | Run key on a page | `per: "visitor"`: HttpOnly, SameSite=Lax cookie `fast-flow-<name>` holding the run id, set when the first event creates the run. `per: "user"`: the session's user id. A function: the page passes the key and `access({ data, session })` must allow it, else 404. `use({ id })` is accepted only when the id passes the same check (run ids grant nothing alone) | Run id in the URL |
 | Event path | `POST /_fast/flow/<name>/<event>` with the event id; CSRF (PRD-78) and input errors as problem+json (PRD-145); refuses events not marked `from: "page"`; 409 with the current state and view when the tab is stale | rpc() per event |
@@ -68,3 +68,4 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 |---|---|---|---|
 | 2026-10-27 | For a `per: "visitor"` run the run id is the only credential, held in an HttpOnly cookie; FR1 also put it in the page payload where any script can read it | `run.id` is `null` for visitor runs; events find the run through the cookie (user: 9a) | FR1, FR3, "The handle" |
 | 2026-10-27 | A `per: "user"` page opened while signed out threw a 500 | It renders `initial` with no run; the first event answers 401 until the visitor signs in (user: 10a) | FR1, FR3 |
+| 2026-10-27 | The design shows `run.pending("verify")` for a per-button spinner, but `pending` is a boolean | Keep `pending` as a boolean and add `run.isPending(event)` (user) | "The handle" |
