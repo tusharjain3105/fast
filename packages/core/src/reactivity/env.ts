@@ -108,6 +108,11 @@ export function _getHydrationRegistry(): Record<string, unknown> {
   return { ..._hydrationRegistry };
 }
 
+/** One value of the hydration state: the page's, or the last navigation partial's. */
+export function _readHydrationValue(key: string): unknown {
+  return Object.hasOwn(_hydrationRegistry, key) ? _hydrationRegistry[key] : undefined;
+}
+
 export function _getHydrationScopes(): Record<string, CleanupScope | null> {
   return _hydrationScopes;
 }

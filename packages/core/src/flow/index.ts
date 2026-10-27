@@ -34,6 +34,8 @@ export {
 } from "./engine";
 export { type FlowError, type FlowErrorCode, isFlowError } from "./errors";
 export { isRunId } from "./ids";
+export { pageUserKey, useFlowPage } from "./page";
+export { flowCookieName, type FlowPage, type FlowPageTimer, flowPayloadKey } from "./payload-key";
 export { DEFAULT_SECRET_FIELDS, MASKED, maskSecrets } from "./mask";
 export { type FlowResolver, listFlows, lookupFlow, registryFlows } from "./registry";
 export {

@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import type { StandardSchemaV1 } from "../socket/standard-schema";
 import type { Duration } from "./duration";
+import type { FlowPage } from "./payload-key";
 
 export type FlowData = Record<string, unknown>;
 
@@ -143,6 +144,8 @@ export interface StateOptions<S extends string, D, E, EF = NoEffects> {
 
 export interface ViewArgs<D> {
   readonly data: Readonly<D>;
+  /** The run's current state; the flow's `initial` before the run exists. */
+  readonly state: string;
   readonly [extra: string]: unknown;
 }
 
@@ -152,7 +155,7 @@ export interface AccessArgs<D> {
 }
 
 /** Options shared by `flow()` and `flow.steps()`. */
-export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
+export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects, V = null> {
   readonly data?: StandardSchemaV1<DI, D>;
   /** Outside calls, named once; queued with `effect(name, args)` and run after the step commits. */
   readonly effects?: EffectsOption<EF>;
@@ -166,7 +169,8 @@ export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
   readonly pin?: boolean;
   readonly from?: FlowSender;
   readonly idle?: Duration;
-  readonly view?: (args: ViewArgs<D>) => unknown;
+  /** What a page may see of the run. Nothing else of `data` reaches the browser. */
+  readonly view?: (args: ViewArgs<D>) => V;
   readonly access?: (args: AccessArgs<D>) => boolean | Promise<boolean>;
   readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K], EF> };
   readonly external?: readonly string[];
@@ -187,7 +191,8 @@ export interface FlowOptions<
   DI,
   FE,
   EF = NoEffects,
-> extends FlowBaseOptions<S, D, DI, FE, EF> {
+  V = null,
+> extends FlowBaseOptions<S, D, DI, FE, EF, V> {
   readonly initial: NoInfer<S>;
   // State names (S) come from the keys alone and event inputs (T) from each state's
   // events. Split so a flow whose every state has inline handlers still infers S:
@@ -199,12 +204,13 @@ export interface FlowOptions<
 
 export type StepItem<D, EF = NoEffects> = EnterFunction<string, D, EF> | Duration;
 
-export interface StepsOptions<D, DI, FE, EF = NoEffects> extends FlowBaseOptions<
+export interface StepsOptions<D, DI, FE, EF = NoEffects, V = null> extends FlowBaseOptions<
   string,
   D,
   DI,
   FE,
-  EF
+  EF,
+  V
 > {
   /** An event that ends the run from any step. */
   readonly until?: string;
@@ -411,7 +417,12 @@ export interface StartOptions {
  */
 export type BuiltInState = "expired" | "cancelled";
 
-export interface FlowDefinition<S extends string = string, D = FlowData, DI = FlowData> {
+export interface FlowDefinition<
+  S extends string = string,
+  D = FlowData,
+  DI = FlowData,
+  V = unknown,
+> {
   readonly name: string;
   readonly initial: S;
   readonly _compiled: CompiledFlow;
@@ -427,6 +438,13 @@ export interface FlowDefinition<S extends string = string, D = FlowData, DI = Fl
    * every run (live or ended) of a key, keeping a stub `{ id, flow, erasedAt }` for each.
    */
   erase(ref: RunRef): Promise<ErasedRun[]>;
+  /**
+   * In a page's server render: the run this visitor sees, read synchronously. No key reads
+   * the visitor cookie (`per: "visitor"`) or the signed-in user (`per: "user"`); with no
+   * run yet it is `initial` and nothing is created. A key or `{ id }` opens that run only
+   * when `access()` allows it, else the page answers 404.
+   */
+  use(key?: RunRef): FlowPage<S | BuiltInState, V>;
 }
 
 // Accepts any definition regardless of its state and data types.

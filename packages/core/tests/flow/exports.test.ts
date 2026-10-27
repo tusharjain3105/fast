@@ -45,4 +45,12 @@ describe("@fast/core/flow: public exports", () => {
       expect(reached).toEqual([]);
     });
   }
+
+  it("the browser's flow handle reaches no engine module (PRD-150)", () => {
+    const reached = [...moduleGraph(join(SRC, "flow/client-handle.ts"))]
+      .filter((file) => file.includes("/flow/"))
+      .map((file) => file.slice(SRC.length + 1))
+      .sort();
+    expect(reached).toEqual(["flow/client-handle.ts", "flow/payload-key.ts"]);
+  });
 });

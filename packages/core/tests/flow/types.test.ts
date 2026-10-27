@@ -215,3 +215,46 @@ describe("flow(): types", () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-150 task 1: what use() returns to a page
+// ---------------------------------------------------------------------------
+
+describe("flow.use(): types", () => {
+  it("state is the declared states plus expired and cancelled; view is what view() returns", () => {
+    const login = flow("login", {
+      data: objectSchema<{ email?: string; attempts: number }>({ defaults: { attempts: 0 } }),
+      initial: "identify",
+      view: ({ data }) => ({ email: data.email ?? null, tries: data.attempts }),
+      states: {
+        identify: { on: { submit: "otp" } },
+        otp: { on: { back: "identify" } },
+        done: { final: true },
+      },
+    });
+    const read = (): string => {
+      const run = login.use();
+      const state: "identify" | "otp" | "done" | "expired" | "cancelled" = run.state;
+      // @ts-expect-error: a run can be expired or cancelled, so state is wider than the declared states
+      const declared: "identify" | "otp" | "done" = run.state;
+      const email: string | null = run.view.email;
+      const tries: number = run.view.tries;
+      // @ts-expect-error: data is never on the page, only what view() returns
+      const leaked: unknown = run.view.attempts;
+      const errors: Readonly<Record<string, string>> = run.errors;
+      const id: string | null = run.id;
+      const rev: number = run.rev;
+      const resend: number | undefined = run.cooldowns.resend;
+      const due: number | undefined = run.timers[0]?.dueAt;
+      return `${state}${declared}${email}${tries}${String(leaked)}${errors.x}${id}${rev}${resend}${due}`;
+    };
+    const keyed = (): string => login.use({ id: "run_x" }).state;
+    expect([typeof read, typeof keyed]).toEqual(["function", "function"]);
+  });
+
+  it("a flow without view(): view is null", () => {
+    const plain = flow("plain", { initial: "a", states: { a: {} } });
+    const read = (): null => plain.use().view;
+    expect(typeof read).toBe("function");
+  });
+});

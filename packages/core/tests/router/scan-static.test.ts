@@ -62,6 +62,14 @@ describe("scanRoutes() - static export analysis", () => {
     expect(routes.find((r) => r.path === "/nav-server")?.navigation).toBe("server");
   });
 
+  it("a page that imports a .flow file navigates by server partial (PRD-150)", async () => {
+    write(DIR, "flow-page.tsx", `import { login } from "../flows/login.flow";\n${PAGE}`);
+    write(DIR, "flow-type.tsx", `import type { login } from "../flows/login.flow";\n${PAGE}`);
+    const routes = await scanRoutes(DIR);
+    expect(routes.find((r) => r.path === "/flow-page")?.navigation).toBe("server");
+    expect(routes.find((r) => r.path === "/flow-type")?.navigation).toBeUndefined();
+  });
+
   it("rejects a navigation export that is not a string literal, naming the file", async () => {
     const NAV = join(DIR, "nav-case");
     write(

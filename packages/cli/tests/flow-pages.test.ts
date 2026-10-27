@@ -1,0 +1,304 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+// PRD-150 task 1 (FR1): flow.use() through fast dev and fast start. The run behind the
+// visitor cookie renders on first paint and in a navigation partial; static and ISR
+// pages go BYPASS; a PPR hole renders per request; fast build leaves a static flow page
+// to the server; the browser gets a handle, never the engine; a page without use() pays
+// nothing.
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const CLI = join(REPO, "packages", "cli", "src", "index.ts");
+
+interface Server {
+  origin: string;
+  output: () => string;
+  stop: () => Promise<number>;
+}
+
+function write(dir: string, rel: string, body: string): void {
+  const full = join(dir, rel);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, body);
+}
+
+async function serve(dir: string, command: "dev" | "start"): Promise<Server> {
+  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let out = "";
+  const decoder = new TextDecoder();
+  const reading = Promise.all(
+    [proc.stdout, proc.stderr].map(async (stream) => {
+      for await (const chunk of stream) out += decoder.decode(chunk);
+    }),
+  );
+  const stop = async (): Promise<number> => {
+    proc.kill("SIGTERM");
+    const code = await proc.exited;
+    await reading;
+    return code;
+  };
+  const deadline = Date.now() + 20_000;
+  let found: string | undefined;
+  while (found === undefined && Date.now() < deadline) {
+    found = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+    if (found === undefined) await Bun.sleep(25);
+  }
+  if (found === undefined) {
+    await stop();
+    throw new Error(`fast ${command} did not come up:\n${out}`);
+  }
+  return { origin: found, output: () => out, stop };
+}
+
+const LOGIN_FLOW = `import { flow } from "@fast/core/flow";
+export const HELPER = "server only";
+export const login = flow("login", {
+  from: "page",
+  initial: "identify",
+  view: ({ data }) => ({ email: (data.email as string | undefined) ?? null }),
+  states: {
+    identify: { on: { submit: { handle: ({ input, to }) => to("otp", { email: (input as { email: string }).email }) } } },
+    otp: { after: { "10m": "identify" }, on: { back: "identify" } },
+  },
+});
+`;
+
+const ORDER_FLOW = `import { flow } from "@fast/core/flow";
+export const order = flow("order", {
+  per: ({ orderId }: { orderId: string }) => orderId,
+  initial: "checkout",
+  access: ({ data }) => data.shared === true,
+  states: { checkout: { on: { pay: "paid" } }, paid: { final: true } },
+});
+`;
+
+const loginPage = (mode: string): string => `import { login } from "../flows/login.flow";
+${mode === "ssr" ? "" : `export const renderMode = "${mode}";\n`}export default function Page() {
+  const run = login.use();
+  return <p id="step">step-{run.state}</p>;
+}
+`;
+
+const APP: Record<string, string> = {
+  "flows/login.flow.ts": LOGIN_FLOW,
+  "flows/order.flow.ts": ORDER_FLOW,
+  "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+  "routes/plain.tsx": `export default function Plain() { return <p>plain</p>; }\n`,
+  "routes/login.tsx": loginPage("ssr"),
+  "routes/static-login.tsx": loginPage("static"),
+  "routes/isr-login.tsx": loginPage("isr"),
+  "routes/ppr-login.tsx": `import { Dynamic } from "@fast/core";
+import { login } from "../flows/login.flow";
+export const renderMode = "ppr";
+function Steps() {
+  const run = login.use();
+  return <p id="step">step-{run.state}</p>;
+}
+export default function Page() {
+  return <main><h1>Sign in</h1><Dynamic fallback={<p>...</p>}><Steps /></Dynamic></main>;
+}
+`,
+  "routes/orders/[id].tsx": `import { order } from "../../flows/order.flow";
+export default function Order({ id }: { id: string }) {
+  return <p id="order">order-{order.use({ orderId: id }).state}</p>;
+}
+`,
+  // Test-only: a run and its cookie, as task 2's event endpoint will create them.
+  "routes/api/begin.ts": `import { login } from "../../flows/login.flow";
+export async function GET(): Promise<Response> {
+  const run = await login.start({}, { key: { visitor: crypto.randomUUID() } });
+  await login.send({ id: run.id }, "submit", { email: "ada@example.com" });
+  return Response.json({ id: run.id });
+}
+`,
+  "routes/api/order.ts": `import { order } from "../../flows/order.flow";
+export async function GET({ query }: { query: Record<string, string> }) {
+  const run = await order.start({ shared: query.shared === "1" }, { key: { orderId: query.id } });
+  return { id: run.id };
+}
+`,
+};
+
+function writeApp(prefix: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+  }
+  write(dir, "package.json", JSON.stringify({ name: "flow-pages", type: "module" }));
+  write(
+    dir,
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
+  );
+  write(dir, "fast.config.ts", `export default { validation: "optional" };\n`);
+  for (const [rel, body] of Object.entries(APP)) write(dir, rel, body);
+  return dir;
+}
+
+function stateOf(html: string): Record<string, unknown> {
+  const json = /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+  return JSON.parse(json?.[1] ?? "{}") as Record<string, unknown>;
+}
+
+async function beginRun(server: Server): Promise<string> {
+  const res = await fetch(`${server.origin}/api/begin`);
+  return ((await res.json()) as { id: string }).id;
+}
+
+const cookieFor = (id: string): Record<string, string> => ({ Cookie: `fast-flow-login=${id}` });
+
+describe("fast dev: flow.use() on the server", () => {
+  let dir: string;
+  let server: Server;
+
+  beforeAll(async () => {
+    dir = writeApp("fast-flow-pages-dev-");
+    server = await serve(dir, "dev");
+  }, 30_000);
+
+  afterAll(async () => {
+    await server.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("no cookie: the first paint is initial, and no cookie is set", async () => {
+    const res = await fetch(`${server.origin}/login`);
+    const html = await res.text();
+    expect(html).toContain("step-identify");
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(stateOf(html)["flow:login"]).toMatchObject({ state: "identify", id: null, rev: 0 });
+  });
+
+  it("the visitor cookie: the run's real state, view and timers in the payload", async () => {
+    const id = await beginRun(server);
+    const html = await (await fetch(`${server.origin}/login`, { headers: cookieFor(id) })).text();
+    expect(html).toContain("step-otp");
+    const payload = stateOf(html)["flow:login"] as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      state: "otp",
+      view: { email: "ada@example.com" },
+      errors: {},
+      id,
+      cooldowns: {},
+    });
+    expect((payload.timers as { to: string }[]).map((timer) => timer.to)).toEqual(["identify"]);
+  });
+
+  it("a client navigation's partial carries the same payload, without navigation = server", async () => {
+    const id = await beginRun(server);
+    const res = await fetch(`${server.origin}/__fast/nav/login`, { headers: cookieFor(id) });
+    expect(res.status).toBe(200);
+    const partial = (await res.json()) as { html: string; state: Record<string, unknown> };
+    expect(partial.html).toContain("step-otp");
+    expect(partial.state["flow:login"]).toMatchObject({ state: "otp", id });
+  });
+
+  it("a keyed run: access() allows it, refuses with 404, and a missing key is 404", async () => {
+    await fetch(`${server.origin}/api/order?id=shared1&shared=1`);
+    await fetch(`${server.origin}/api/order?id=private1`);
+    const shared = await fetch(`${server.origin}/orders/shared1`);
+    expect(shared.status).toBe(200);
+    expect(await shared.text()).toContain("order-checkout");
+    expect((await fetch(`${server.origin}/orders/private1`)).status).toBe(404);
+    expect((await fetch(`${server.origin}/orders/nope`)).status).toBe(404);
+  });
+
+  for (const mode of ["static", "isr"]) {
+    it(`a ${mode} page: rendered per request (BYPASS) with the dev warning`, async () => {
+      const id = await beginRun(server);
+      const res = await fetch(`${server.origin}/${mode}-login`, { headers: cookieFor(id) });
+      expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
+      expect(await res.text()).toContain("step-otp");
+      const other = await fetch(`${server.origin}/${mode}-login`);
+      expect(other.headers.get("x-fast-cache")).toBe("BYPASS");
+      expect(await other.text()).toContain("step-identify");
+      expect(server.output()).toContain(
+        `has renderMode "${mode}" and read cookie "fast-flow-login"`,
+      );
+    });
+  }
+
+  it("a ppr page with the flow in <Dynamic>: the shell is cached, the hole is per visitor", async () => {
+    const first = await fetch(`${server.origin}/ppr-login`);
+    expect(first.headers.get("x-fast-cache")).toBe("MISS");
+    expect(await first.text()).toContain("step-identify");
+    const id = await beginRun(server);
+    const second = await fetch(`${server.origin}/ppr-login`, { headers: cookieFor(id) });
+    expect(second.headers.get("x-fast-cache")).toBe("HIT");
+    const html = await second.text();
+    expect(html).toContain("step-otp");
+    const holeState =
+      /<script type="application\/json" id="fast-flow-state"[^>]*>([\s\S]*?)<\/script>/.exec(html);
+    expect(JSON.parse(holeState?.[1] ?? "{}")["flow:login"]).toMatchObject({ state: "otp", id });
+  });
+
+  it("the browser gets a handle for each flow export, never the engine", async () => {
+    const res = await fetch(`${server.origin}/flows/login.flow.ts`);
+    expect(res.status).toBe(200);
+    const code = await res.text();
+    expect(code).toContain('flowClient("login")');
+    expect(code).toContain("flowServerOnly");
+    expect(code).not.toContain('@fast/core/flow"');
+    expect(code).not.toContain("states");
+  });
+
+  it("a page without use() pays nothing: no cookie, no flow state", async () => {
+    const res = await fetch(`${server.origin}/plain`);
+    const html = await res.text();
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(Object.keys(stateOf(html)).filter((key) => key.startsWith("flow:"))).toEqual([]);
+  });
+});
+
+describe("fast build and fast start: a static page that uses a flow", () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = writeApp("fast-flow-pages-build-");
+  });
+
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("is not pre-rendered: fast start renders it per request", async () => {
+    const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
+    const log = built.stdout.toString() + built.stderr.toString();
+    expect(built.exitCode).toBe(0);
+    expect(log).toContain("Not pre-rendered: /static-login");
+    expect(log).toContain('flow "login"');
+    // The client bundle carries handles, never the engine or a flow's handlers.
+    const client = join(dir, ".fast", "dist", "client");
+    const bundled = [...new Bun.Glob("**/*.js").scanSync(client)]
+      .map((file) => readFileSync(join(client, file), "utf8"))
+      .join("\n");
+    expect(bundled).toContain("fast-flow-state");
+    expect(bundled).not.toContain("fast_flow_runs");
+    expect(bundled).not.toContain("ada@example.com");
+
+    const server = await serve(dir, "start");
+    try {
+      const id = await beginRun(server);
+      const res = await fetch(`${server.origin}/static-login`, { headers: cookieFor(id) });
+      expect(res.headers.get("x-fast-cache")).toBe("BYPASS");
+      expect(await res.text()).toContain("step-otp");
+      const fresh = await fetch(`${server.origin}/login`);
+      expect(await fresh.text()).toContain("step-identify");
+    } finally {
+      await server.stop();
+    }
+  }, 90_000);
+});

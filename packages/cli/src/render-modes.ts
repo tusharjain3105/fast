@@ -31,7 +31,7 @@ import {
   _PER_REQUEST_MARK,
 } from "../../core/src/ssr/inline-sources";
 import { _handleISRPage } from "../../core/src/ssr/isr";
-import { renderPPRHoles, renderPPRShell } from "../../core/src/ssr/ppr";
+import { _renderPPRHolesAndState, renderPPRShell } from "../../core/src/ssr/ppr";
 import { renderToString } from "../../core/src/ssr/render";
 
 export type DevRenderMode = "static" | "ppr" | "isr" | "ssr";
@@ -230,7 +230,7 @@ export async function renderForMode(
     // renderPPRHoles resets dynamic IDs, guaranteeing the same d0/d1/…
     // assignments as the shell pass.
     const shellData = entry.data;
-    const holes = await renderPPRHoles(() => factory(shellData));
+    const { holes, state: holesState } = await _renderPPRHolesAndState(() => factory(shellData));
     const holesObj: Record<string, string> = {};
     for (const [id, html] of holes) {
       holesObj[id] = html;
@@ -243,6 +243,7 @@ export async function renderForMode(
     return {
       content:
         entry.html +
+        flowStateScript(holesState) +
         buildPatchScript(
           holesObj,
           options.patchDelay ?? 0,
@@ -277,6 +278,18 @@ export async function renderForMode(
   if (loaded.kind === "answer") return answered(loaded.response);
   const content = await renderPage(loaded.data);
   return { content, fromCache: false, headers: {}, title: await titleFor(loaded.data) };
+}
+
+// The holes' flow payloads (PRD-150): a hole hydrates without the shell's state, and the
+// shell is cached, so a visitor's run ships beside the holes, as data the client reads.
+function flowStateScript(state: Record<string, unknown>): string {
+  const flows: Record<string, unknown> = {};
+  for (const key of Object.keys(state).sort()) {
+    if (key.startsWith("flow:")) flows[key] = state[key];
+  }
+  if (Object.keys(flows).length === 0) return "";
+  const json = JSON.stringify(flows).replace(/</g, "\\u003c");
+  return `<script type="application/json" id="fast-flow-state">${json}</script>`;
 }
 
 function staticHeaders(status: "HIT" | "MISS"): Record<string, string> {

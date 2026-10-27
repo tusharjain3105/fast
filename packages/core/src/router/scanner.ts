@@ -157,6 +157,12 @@ function groupOf(dir: string, filePath: string): string {
   return parts.slice(0, last + 1).join("/");
 }
 
+// A page that renders a flow navigates by server partial, which carries the run's
+// state (PRD-150): the browser cannot read the visitor's run itself.
+function pageNavigation(exports: RouteExports): string | undefined {
+  return exports.importsFlow ? "server" : exports.literals.navigation;
+}
+
 function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry[] {
   const byPath = new Map<string, ScannedRouteEntry>();
   const groupByPath = new Map<string, string>();
@@ -184,7 +190,7 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
         hasLoader,
         socketFile: hasSocket ? info.filePath : undefined,
         methods,
-        navigation: hasPage ? info.exports.literals.navigation : undefined,
+        navigation: hasPage ? pageNavigation(info.exports) : undefined,
       });
       continue;
     }
@@ -231,7 +237,7 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
       existing.id = info.id;
       // The page module is the one the client bundle needs.
       existing.filePath = info.filePath;
-      existing.navigation = info.exports.literals.navigation;
+      existing.navigation = pageNavigation(info.exports);
     }
   }
 

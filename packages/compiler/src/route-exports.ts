@@ -10,7 +10,12 @@ export interface RouteExports {
   hasStarExport: boolean;
   /** `export const NAME = fn(...)`: the called function's name, so a `query()` export is known. */
   calls: Record<string, string>;
+  /** The module imports a `.flow` file for its values, so the page renders a flow (PRD-150). */
+  importsFlow: boolean;
 }
+
+// `./login.flow`, `../flows/login.flow.ts`: the marker is the last segment before the extension.
+const FLOW_MODULE = /(^|[/\\])[^/\\]+\.flow(\.(tsx|ts|jsx|js))?$/;
 
 type ParseLang = "ts" | "tsx" | "js" | "jsx";
 
@@ -44,6 +49,8 @@ interface Declaration {
 interface ExportNode {
   type: string;
   exportKind?: string;
+  importKind?: string;
+  source?: { value?: unknown } | null;
   declaration?: Declaration | null;
   specifiers?: { exported?: Named; exportKind?: string }[];
   exported?: Named | null;
@@ -110,8 +117,16 @@ export function readRouteExports(filename: string, source: string): RouteExports
   const literals: Record<string, string> = {};
   const calls: Record<string, string> = {};
   let hasStarExport = false;
+  let importsFlow = false;
 
   for (const node of program.body as unknown as ExportNode[]) {
+    if (node.type === "ImportDeclaration") {
+      const from = node.source?.value;
+      if (node.importKind !== "type" && typeof from === "string" && FLOW_MODULE.test(from)) {
+        importsFlow = true;
+      }
+      continue;
+    }
     if (node.type === "ExportDefaultDeclaration") {
       names.push("default");
       continue;
@@ -152,5 +167,5 @@ export function readRouteExports(filename: string, source: string): RouteExports
     }
   }
 
-  return { names, literals, hasStarExport, calls };
+  return { names, literals, hasStarExport, calls, importsFlow };
 }

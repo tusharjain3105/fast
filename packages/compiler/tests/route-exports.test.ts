@@ -116,4 +116,24 @@ export let later = query(() => 2);`,
       later: "query",
     });
   });
+
+  it("flags a value import of a .flow module, not a type import or a lookalike (PRD-150)", () => {
+    const flows = [
+      `import { login } from "../flows/login.flow";`,
+      `import { login } from "../flows/login.flow.ts";`,
+      `import * as flows from "./checkout.flow.tsx";`,
+    ];
+    for (const source of flows) {
+      expect(readRouteExports("page.tsx", source).importsFlow).toBe(true);
+    }
+    const others = [
+      `import type { login } from "../flows/login.flow";`,
+      `import { overflow } from "./overflow";`,
+      `import { flow } from "@fast/core/flow";`,
+      `import { x } from "./flow.helpers";`,
+    ];
+    for (const source of others) {
+      expect(readRouteExports("page.tsx", source).importsFlow).toBe(false);
+    }
+  });
 });

@@ -39,6 +39,8 @@ const APPS: GoldenApp[] = [
         "binds a multiple <select> to a string signal, which the binding e2e expects to throw",
       "routes/csrf/index.tsx":
         "its loader calls csrfToken(), which sets a cookie and so needs a request; the harness has none",
+      "routes/flow-page/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
     },
   },
   {

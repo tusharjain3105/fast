@@ -3,8 +3,9 @@
 A flow is one activity a person thinks of as one thing (signing in, checking out,
 verifying a seller) written as states and the events each state accepts. Its runs
 are saved in the database, every event applies once, and the timers and outside
-calls it schedules survive a restart. This page covers the engine and the server
-API; the page side (`login.use()`, forms, live updates) comes in a later release.
+calls it schedules survive a restart. This page covers the engine, the server API
+and `login.use()`, which renders a run's real step on a page's first paint; the
+rest of the page side (sending events, forms, live updates) comes in a later release.
 
 ## API
 
@@ -38,7 +39,8 @@ Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js
 | `secret` | `[]` | Extra input field names masked in history, besides `password`, `code`, `otp` and `token` |
 | `migrate` | `{}` | `{ oldState: "newState" }`: where runs in a removed state go on upgrade |
 | `pin` | `true` | `false` runs every run on the latest code instead of the version it started on |
-| `view`, `access` | none | Stored now; the page part reads them |
+| `view` | none | `({ data, state }) => value`: what a page sees of the run, as `run.view`. Nothing else of `data` reaches the browser. Without it `view` is `null` |
+| `access` | none | `({ data, session }) => boolean`: whether a page may open a run by a key it passes, or by `{ id }`. Without it a page can open only the visitor's or the user's own run |
 
 ### State options
 
@@ -81,6 +83,53 @@ interface SendResult {
   issues?: string[];                 // from the input schema
 }
 ```
+
+### On a page: use()
+
+```ts
+// routes/login.tsx
+import { login } from "../flows/login.flow";
+
+const run = login.use();                  // per: "visitor" or "user": this visitor's run
+const order = checkout.use({ orderId });  // a key, or { id: "run_..." }: access() must allow it
+
+interface FlowPage {
+  state: State | "expired" | "cancelled";
+  view: ReturnType<typeof view> | null;
+  errors: Record<string, string>;         // empty on a render
+  rev: number;
+  id: string | null;                      // null before the first event
+  cooldowns: Record<string, number>;      // event -> when it is allowed again, epoch ms
+  timers: { to: string; dueAt: number }[]; // the state's pending timers, soonest first
+}
+```
+
+`use()` runs while the page renders on the server and reads the run there, so the
+first paint is the real step: no loading state, no first step flashing on refresh.
+
+| Situation | `run.state` | Row created? |
+|---|---|---|
+| No run yet | `initial`, its view from the data's defaults | No: the first event creates the run |
+| A run in progress | Its current state | |
+| The run ended | Its final state, until retention removes it; then `initial` | |
+| Idle too long | `expired` (saved as the next event would) | |
+| `per: "user"` with nobody signed in | `use()` throws: guard the route | No |
+| A key or `{ id }` the page passed, with no run or refused by `access()` | The page answers 404 | No |
+
+Which run: `per: "visitor"` reads the HttpOnly cookie `fast-flow-<name>`, which holds
+the run id; `per: "user"` reads `Fast.server.user.id`, set by your root middleware with
+the session; a per function needs the key passed, as does any run outside those two.
+A run id alone grants nothing: `use({ id })` is `access()`'s call too.
+
+The page's hydration state carries `{ state, view, errors, rev, id, cooldowns, timers }`,
+and the browser's copy of the flow module is a handle that reads it, never the flow's
+handlers or data. A page that imports a `.flow` file navigates by server partial
+(as `navigation = "server"` does), so a client navigation brings the run with the
+HTML. A page reaching a flow only through a component it imports needs
+`export const navigation = "server"` itself.
+
+`view()` and `access()` answer synchronously when a page calls `use()`: a render
+cannot wait. `use()` writes no cookie and creates no run.
 
 `send` never throws for a refused event. It throws for developer errors: a handler
 that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
@@ -394,9 +443,14 @@ never loads the engine from the request path (it lives in `@fast/core/flow`, whi
 - No parallel states and no sub-flows that wait for a child's result. `start()` and
   `send()` between flows cover login and onboarding.
 - No serverless deploys: timers need a process that stays up (`fast start`).
-- The page part (`use()`, the run cookie, forms, live updates, links) comes in a
-  later release.
-- `rateLimit`, `view` and `access` are stored but not enforced until then.
+- Sending events from a page, forms, live updates and links come in a later release;
+  until then `use()` reads, and the run cookie is set by your own code.
+- `rateLimit` is stored but not enforced until then.
+- A page renders a flow per request. A static or ISR page that calls `use()` is
+  rendered per request and never cached (`X-Fast-Cache: BYPASS`, with a warning in
+  `fast dev`); on a mostly static page, put the flow in a `<Dynamic>` hole of a `ppr`
+  page. `fast build` does not pre-render a static page that uses a flow, and
+  `buildStaticPages()` fails for one, since no server would be behind the file.
 
 ## Compared with
 

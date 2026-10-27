@@ -57,6 +57,7 @@ import {
   fastUpdateNoticeScript,
   watchFastUpdates,
 } from "./fast-update-notice";
+import { buildFlowModuleStub, isFlowModuleSpecifier } from "./flow-modules";
 import {
   clientScript as hmrClientScript,
   encode as encodeHmr,
@@ -1975,6 +1976,8 @@ export default function Page() {
      * request id the log line carries when errors are hidden.
      */
     function errorResponse(error: unknown): Response {
+      // error(404) thrown while a page renders, such as a flow's use() refusing a run.
+      if (isHttpError(error)) return httpErrorPage(error);
       const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
       if (isDev) return sealedPage(renderErrorPage(error), "ssr", init);
       if (!hideErrors) return new Response(GENERIC_ERROR_MESSAGE, init);
@@ -2406,6 +2409,12 @@ export default function Page() {
           : filePath;
         return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
       }
+      if (isFlowModuleSpecifier(filePath)) {
+        const shown = filePath.startsWith(projectPath)
+          ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
+          : filePath;
+        return buildFlowModuleStub(shown, raw, "/@fast/core/flow/client-handle.ts");
+      }
       if (!filePath.startsWith(routesDir)) return raw;
       if (process.env.FAST_NO_STRIP === "1") return raw;
       // No fallback to the raw source: it would ship the handlers' server code to
@@ -2711,7 +2720,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
           if (
             req.headers.get("x-fast-nav") === "1" &&
-            (metaModule.navigation === "server" || coveredByMiddleware)
+            // A page that renders a flow is server-nav whatever it exports: the route
+            // table marks it, and only the partial carries the visitor's run (PRD-150).
+            (metaModule.navigation === "server" || route.serverNav === true || coveredByMiddleware)
           ) {
             const Page = metaModule.default;
             if (Page) {
@@ -3112,7 +3123,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           });
         } catch (err) {
           // Hidden, errorResponse logs it under the request id it answers with.
-          if (!hideErrors) console.error(err);
+          if (!hideErrors && !isHttpError(err)) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
@@ -3941,7 +3952,7 @@ export default undefined;
           });
         }
         function renderFailed(err: unknown): Response {
-          if (!hideErrors) console.error(err);
+          if (!hideErrors && !isHttpError(err)) console.error(err);
           return errorResponse(err);
         }
         function render(
@@ -4875,6 +4886,15 @@ export const layouts = {
             contents: buildServerModuleStub(shown, source),
             loader: "ts" as const,
           };
+        });
+
+        // A flow file is server code too (PRD-150): the browser gets a handle per flow.
+        build.onLoad({ filter: /\.flow\.(tsx|ts|jsx|js)$/ }, async (args) => {
+          const source = await Bun.file(args.path).text();
+          const shown = args.path.startsWith(projectPath)
+            ? args.path.slice(projectPath.length).replace(/^[/\\]/, "")
+            : args.path;
+          return { contents: buildFlowModuleStub(shown, source), loader: "ts" as const };
         });
 
         // The HMR registry is imported unconditionally by h.ts and state.ts and
