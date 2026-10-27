@@ -15,7 +15,11 @@ import {
 } from "../../src/flow";
 import type { FlowEngine, FlowStore } from "../../src/flow";
 import { handleFlowEvent } from "../../src/flow/endpoint";
-import { handleFlowLive } from "../../src/flow/live";
+import {
+  _setFlowLiveRecheckTimeout,
+  FLOW_LIVE_RECHECK_MS,
+  handleFlowLive,
+} from "../../src/flow/live";
 import {
   _flowLiveListenerCount,
   _setFlowLiveBridge,
@@ -660,6 +664,37 @@ describe("handleFlowLive(): re-authorized before each push", () => {
     );
     expect(await stream.next()).toBeNull();
     expect(stream.ended()).toBe(true);
+  });
+});
+
+describe("handleFlowLive(): a re-check that hangs", () => {
+  afterEach(() => _setFlowLiveRecheckTimeout(null));
+
+  it("closes the stream after the timeout, with nothing sent", async () => {
+    _setFlowLiveRecheckTimeout(50);
+    expect(FLOW_LIVE_RECHECK_MS).toBe(5_000);
+    const order = orderFlow();
+    const run = await order.start({ orderId: "o1", owner: "u1" });
+    let calls = 0;
+    const hanging = <T>(req: Request, fn: () => Promise<T>): Promise<T> => {
+      calls += 1;
+      // The subscription's own check passes; the app's middleware then hangs.
+      if (calls > 1) return new Promise<T>(() => undefined);
+      return withContext({ session: { userId: "u1" } })(req, fn);
+    };
+    const request = new Request(`http://localhost/_fast/flow/order?run=${run.id}`);
+    const response = await handleFlowLive(request, { withContext: hanging });
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    const first = decoder.decode((await reader.read()).value);
+    expect(first).toContain("event: flow");
+    await order.send({ id: run.id }, "pay");
+    const rest = await Promise.race([
+      reader.read(),
+      Bun.sleep(1_000).then(() => "still open" as const),
+    ]);
+    expect(rest).toEqual({ done: true, value: undefined });
+    expect(_flowLiveListenerCount()).toBe(0);
   });
 });
 

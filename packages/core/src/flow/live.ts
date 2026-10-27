@@ -141,6 +141,14 @@ export async function handleFlowLive(
 
 // Status codes inside the re-check only: the answer never leaves the server.
 const STILL_ALLOWED = 204;
+/** How long the re-check before a push may take; past it, the stream closes. */
+export const FLOW_LIVE_RECHECK_MS = 5_000;
+let recheckMs = FLOW_LIVE_RECHECK_MS;
+
+/** Test seam: a shorter re-check timeout; null restores the default. */
+export function _setFlowLiveRecheckTimeout(ms: number | null): void {
+  recheckMs = ms ?? FLOW_LIVE_RECHECK_MS;
+}
 
 /**
  * Asks again, as a new subscription would, whether this request may follow `topic`: the
@@ -155,7 +163,7 @@ function stillAllowed(
   topic: string,
   options: FlowEndpointOptions,
 ): Promise<boolean> {
-  return inFlowContext(request, url, definition, options, async () => {
+  const check = inFlowContext(request, url, definition, options, async () => {
     const context = serverStorage.getStore() as FastServerContext;
     const follow = await resolveFollow(definition, store, url, context);
     const same = typeof follow === "object" && Object.is(follow?.topic, topic);
@@ -164,6 +172,14 @@ function stillAllowed(
     (response) => Object.is(response.status, STILL_ALLOWED),
     () => false,
   );
+  // Hung middleware or access() closes the stream rather than holding it forever.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const expired = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), recheckMs);
+  });
+  return Promise.race([check, expired]).finally(() => {
+    if (!Object.is(timer, null)) clearTimeout(timer as unknown as ReturnType<typeof setTimeout>);
+  });
 }
 
 function stream(

@@ -269,12 +269,15 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
   const found = Object.is(key, undefined)
     ? implicitRun(flow, store, context, visitorRun)
     : keyedRun(flow, store, key, context);
+  // A visitor's run is reached by its cookie alone (9a): a key naming any other run is 404,
+  // and the page's events and stream take the cookie's way, with no id in the page.
+  const visitor = Object.is(flow.per, "visitor");
+  if (visitor && found && !Object.is(found.id, visitorRun)) throw error(404);
   const run = found ? currentRun(store, found, now) : null;
-  // The cookie is a visitor run's only credential, so its id stays out of the page.
   const implicit = Object.is(key, undefined);
   const page = runPayload(flow, store, run, now, {
-    showId: !implicit || !Object.is(flow.per, "visitor"),
-    restartable: implicit,
+    showId: !visitor,
+    restartable: implicit || visitor,
   });
   // Only a render ships state to the browser; a call from a handler just reads.
   const ids = _scopedRenderIds();

@@ -226,9 +226,15 @@ until the step changes. Only nodes reading a changed field update.
 Subscribing is checked as an event is: a visitor's run through its cookie, a user's
 through the session, a keyed run through `?run=<id>` and `access()`. The check runs
 again, through the app's middleware, before every push: once `access()` refuses or the
-session has ended, the stream ends with nothing sent and the reconnect gets the 404. An
+session has ended, the stream ends with nothing sent and the reconnect gets the 404.
+Your middleware therefore runs before every push, not once per stream: keep side effects
+(counters, logs, writes) out of it, or skip them for `GET /_fast/flow/<name>`. A change
+that makes `access()` refuse closes the stream without sending that change. A re-check
+taking over 5 s closes the stream too. An
 unknown flow or a refused run gets the endpoint's 404. A visitor's run is never opened
-by id, whatever `access()` says: its id grants nothing and never appears in a URL. A
+by id, whatever `access()` says: its id grants nothing and never appears in a URL.
+`use(key)` on a visitor flow renders only the run the visitor's cookie names, without
+its id, and its events and stream go through that cookie; any other run is 404. A
 page that does not call `use()` opens no stream and loads no code for it.
 
 A known flow answers `idle` where an unknown one answers 404, so the stream tells which

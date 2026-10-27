@@ -428,6 +428,41 @@ describe("use(key): access()", () => {
     expect((error as { status: number }).status).toBe(404);
   });
 
+  it("use(key) on a visitor flow, the key naming the cookie's run: rendered with no id, sent by cookie", async () => {
+    const open = flow("open", {
+      from: "page",
+      access: () => true,
+      initial: "a",
+      states: { a: { on: { go: "a" } } },
+    });
+    const started = await open.start({}, { key: { visitor: "v1" } });
+    const page = await render(() => h("p", null, open.use({ visitor: "v1" }).event("go")), {
+      cookies: { [flowCookieName("open")]: started.id },
+    });
+    const payload = page.state[flowPayloadKey("open", { visitor: "v1" })] as { id: unknown };
+    expect(payload.id).toBeNull();
+    expect(page.html).not.toContain(started.id);
+    // No ?run=: the event goes the cookie's way.
+    expect(page.html).toContain(">/_fast/flow/open/go</p>");
+  });
+
+  it("use(key) on a visitor flow, the key naming a run the cookie does not: 404", async () => {
+    const open = flow("open", {
+      access: () => true,
+      initial: "a",
+      states: { a: {} },
+    });
+    const theirs = await open.start({}, { key: { visitor: "v1" } });
+    const mine = await open.start({}, { key: { visitor: "v2" } });
+    for (const cookies of [{}, { [flowCookieName("open")]: mine.id }]) {
+      const error = await failure(
+        render(() => h("p", null, open.use({ visitor: "v1" }).state), { cookies }),
+      );
+      expect((error as { status: number }).status).toBe(404);
+    }
+    expect(theirs.id).not.toBe(mine.id);
+  });
+
   it("use({ id }) with access() allowing it: the run", async () => {
     const order = orderFlow(owns);
     const run = await order.start({ orderId: "o1", owner: "u1" });
