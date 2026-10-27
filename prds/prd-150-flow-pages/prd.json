@@ -47,6 +47,6 @@
       "Step 2: Rebuild the login, write the docs",
       "Step 3: Every suite, verify:scaffold"
     ],
-    "passes": false
+    "passes": true
   }
 ]

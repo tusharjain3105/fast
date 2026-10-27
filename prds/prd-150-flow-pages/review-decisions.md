@@ -54,6 +54,13 @@ Choices the PRD and the PRD-149 design docs did not cover, taken by the PM on th
 | T4 a11y | Only explicit `title`s set the page title (21a); first heading of the new step focused and announced on step change, never on first render | U15 |
 | T4 | Screens must be imported components, not inline in the `.flow.ts`; `redirect` applies on transitions only | Flow files never reach the browser |
 | Follow-up | Default link pages unstyled; a barrel re-exporting flows from a non-`.flow` file hides `urls` steps from the scan; a crash between claim and apply burns the link (documented) | From T4 reviews |
+| T5 starter | Sign-up lives in the login flow (unknown email goes to `create`); identify reveals account existence (documented, how to change it) | PM, not asked |
+| T5 starter | Mail via `lib/mail.ts`: `outbox` outside production, `none` in production (no code path, one start log line; warning if `outbox` is forced) | No paid provider added |
+| T5 starter | Per-address limit: 5 wrong passwords or codes in 15 min, each try claimed before the check, stale pending tries ignored after 30 s, a throwing check counts as wrong; code emails capped at 5 per 15 min | Reviews: lockout bypass and races |
+| T5 starter | "Not me" locks the account, ends sessions via `sessionsValidAfter`, deletes its devices; approve is its own flow since `done` is final | Reviews |
+| T5 starter | Onboarding starts for new accounts only; publishing a first article sends `finished` | PM, not asked |
+| T5 framework | Boolean attributes no longer render `="false"`; `run.errors` types every state's fields; `column().default()` added; step-focus code ships only with a flow handle | Found while building |
+| T5 e2e | U11 and U13 covered by CLI tests, not e2e (two builds; a real outage) | Not stageable in e2e |
 | Follow-up | `started` is the server clock, so a restart across processes with clock skew can be ignored by open tabs until reload; a fix needs a per-key sequence in the schema | From the T3 review |
 | Follow-up | A keyed page subscribed with `?run=` does not follow a new run for the same key until reload | Builder note |
 | Follow-up | A per-user flow answers 401 signed out where an unknown flow answers 404; a malformed body on a page event is a 400 after the lookup; a timer firing before a lost-first-answer resend orphans that run | Minor, from the T2 re-review |
