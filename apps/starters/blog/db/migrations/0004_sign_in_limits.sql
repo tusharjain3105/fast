@@ -3,6 +3,10 @@
 CREATE TABLE IF NOT EXISTS sign_in_events (
   email TEXT NOT NULL,
   kind TEXT NOT NULL,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  -- 1 while the password or code it claims is being checked
+  pending INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sign_in_events_lookup ON sign_in_events (email, kind, at);
+-- Expired rows of every address are pruned by time.
+CREATE INDEX IF NOT EXISTS sign_in_events_at ON sign_in_events (at);

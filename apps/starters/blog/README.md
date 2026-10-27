@@ -15,7 +15,8 @@ The seed creates a demo author: sign in with `demo@fast.dev` / `password123`. Th
 sign-in from a browser asks for a code emailed to that address; in development every email is
 printed in the terminal and saved in `.fast/outbox/`. `codes@fast.dev` and `otp@fast.dev` always sign in with a
 code. Five wrong passwords or codes for an address in 15 minutes pause its sign-in for 15
-minutes, and an address gets at most 5 codes in 15 minutes.
+minutes, and an address gets at most 5 codes in 15 minutes. The limits are per address, not per browser, so
+anyone who knows an address can pause its sign-in for 15 minutes; that is the trade-off.
 
 The email step tells whether an account exists (an unknown address goes to "Create your
 account"), a choice this starter makes so sign-up needs no page of its own. To hide it, send

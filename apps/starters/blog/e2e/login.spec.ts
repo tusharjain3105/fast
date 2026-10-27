@@ -1,8 +1,43 @@
-import { expect, test } from "@playwright/test";
+import { type APIRequestContext, expect, request as newRequest, test } from "@playwright/test";
 
 import { codeIn, linkIn, messagesTo, signIn, signUp, waitForMail } from "./mailbox";
 
 // PRD-150: the blog's sign-in is a flow (flows/login.flow.ts). Mail goes to .fast/outbox.
+
+interface Answer {
+  state: string;
+  errors: Record<string, string>;
+}
+
+let eventCount = 0;
+
+// A page event as the handle sends it: JSON, with a fresh event id and the shown state.
+async function send(
+  api: APIRequestContext,
+  event: string,
+  state: string,
+  input: Record<string, unknown>,
+): Promise<Answer> {
+  eventCount++;
+  const eventId = `e2e${Date.now()}x${eventCount}`.padEnd(24, "0");
+  const res = await api.post(`/_fast/flow/login/${event}`, { data: { eventId, state, input } });
+  return (await res.json()) as Answer;
+}
+
+// N browsers (cookie jars), each on the password step for `email`.
+async function onPasswordStep(
+  baseURL: string,
+  email: string,
+  n: number,
+): Promise<APIRequestContext[]> {
+  const browsers: APIRequestContext[] = [];
+  for (let index = 0; index < n; index++) {
+    const api = await newRequest.newContext({ baseURL });
+    expect((await send(api, "submit", "identify", { email })).state).toBe("password");
+    browsers.push(api);
+  }
+  return browsers;
+}
 
 function fresh(name: string): string {
   return `${name}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@fast.dev`;
@@ -170,6 +205,56 @@ test.describe("Fast Blog - sign in as a flow", () => {
 
     await waitForMail(email, /paused/, since);
     expect(messagesTo(email).filter((m) => /paused/.test(m.subject))).toHaveLength(1);
+  });
+
+  test("parallel wrong passwords from 8 browsers: at most 5 are tried, the rest find it locked", async ({
+    page,
+    baseURL,
+  }) => {
+    const email = await signUp(page, "race-guess");
+    const since = Date.now();
+    const browsers = await onPasswordStep(baseURL as string, email, 8);
+    const answers = await Promise.all(
+      browsers.map((api) => send(api, "submit", "password", { password: "wrong" })),
+    );
+    // Each guess is claimed before its check: at most 5 are checked; the rest are told the
+    // address is busy, or locked once the 5 have failed.
+    const wrong = answers.filter((answer) => /^Wrong password/.test(answer.errors.password ?? ""));
+    const lockedNow = answers.filter((answer) => answer.state === "locked");
+    const refused = answers.filter((answer) =>
+      /^Too many sign-in tries/.test(answer.errors.password ?? ""),
+    );
+    expect(wrong.length).toBeLessThanOrEqual(4);
+    expect(wrong.length + lockedNow.length + refused.length).toBe(8);
+    expect(lockedNow.length).toBeGreaterThanOrEqual(1);
+    await waitForMail(email, /paused/, since);
+    expect(messagesTo(email).filter((m) => /paused/.test(m.subject))).toHaveLength(1);
+    await Promise.all(browsers.map((api) => api.dispose()));
+  });
+
+  test("parallel code requests from 8 browsers: at most 5 codes are emailed", async ({
+    page,
+    baseURL,
+  }) => {
+    const email = await signUp(page, "race-codes");
+    const since = Date.now();
+    const browsers = await onPasswordStep(baseURL as string, email, 8);
+    const answers = await Promise.all(browsers.map((api) => send(api, "useOtp", "password", {})));
+    expect(answers.filter((answer) => answer.state === "otp")).toHaveLength(5);
+    expect(
+      answers.filter((answer) => /^Too many codes/.test(answer.errors.password ?? "")),
+    ).toHaveLength(3);
+    await expect
+      .poll(
+        () =>
+          messagesTo(email).filter((m) => m.at >= since && /sign-in code/.test(m.subject)).length,
+      )
+      .toBe(5);
+    await page.waitForTimeout(500);
+    expect(
+      messagesTo(email).filter((m) => m.at >= since && /sign-in code/.test(m.subject)),
+    ).toHaveLength(5);
+    await Promise.all(browsers.map((api) => api.dispose()));
   });
 
   test("at most 5 sign-in codes per address in 15 minutes; then a message and no email", async ({

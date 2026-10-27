@@ -31,6 +31,7 @@ export default createDb({
       email: column.text().notNull(),
       kind: column.text().notNull(),
       at: column.integer().notNull(),
+      pending: column.integer().notNull(),
     }),
     articles: table("articles", {
       id: column.integer().primaryKey().autoIncrement(),

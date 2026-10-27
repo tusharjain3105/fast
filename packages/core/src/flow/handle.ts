@@ -44,10 +44,10 @@ export const STREAM_RETRY_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 
 /** `notice` after a 409: the run moved on in another tab or device. */
 export const STALE_NOTICE = "This step was already completed";
 
-// The CSRF token is Fast's, and the event id, state and return path are the endpoint's: not input.
 // A Switch moves focus to a new step's heading only on pages that use a flow (U15).
 _setStepFocusClaim(_claimStepFocus);
 
+// The CSRF token is Fast's, and the event id, state and return path are the endpoint's: not input.
 const RESERVED_FIELDS: ReadonlySet<string> = new Set([
   "_csrf",
   FLOW_EVENT_ID_FIELD,

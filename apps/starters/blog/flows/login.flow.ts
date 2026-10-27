@@ -13,23 +13,24 @@ import { z } from "zod";
 
 import {
   accountById,
-  canSendCode,
   checkPassword,
+  claimCode,
+  claimTry,
   clearFailures,
+  failTry,
   codeMatches,
   createAccount,
   DEVICE_COOKIE,
   DEVICE_COOKIE_MAX_AGE,
   deviceIdFrom,
   findAccount,
+  isLocked,
   knownDevice,
   MAX_FAILURES,
   maskEmail,
   newCodeNonce,
   newDeviceId,
-  recentFailures,
-  recordCode,
-  recordFailure,
+  releaseTry,
   rememberDevice,
   signInCode,
   unlockAccount,
@@ -41,6 +42,7 @@ import { newDeviceCheck } from "./new-device.flow";
 import { onboarding } from "./onboarding.flow";
 
 const TOO_MANY_CODES = "Too many codes were sent to this address. Try again in 15 minutes.";
+const BUSY = "Too many sign-in tries at once for this address. Wait a moment and try again.";
 
 type CodeMail = { to: string; nonce: string; link: string };
 type To = { to: string };
@@ -133,13 +135,13 @@ export const login = flow("login", {
             if (account === null) return to("create", fresh);
             const known = knownDevice(account.id, deviceIdFrom(request));
             const patch = { ...fresh, userId: account.id, newDevice: !known };
-            if (recentFailures(input.email) >= MAX_FAILURES) return to("locked", patch);
+            if (isLocked(input.email)) return to("locked", patch);
             const codes = mailReady();
             if (account.locked && !codes) {
               return fail({ email: "This account is locked. Contact the site's owner." });
             }
             if (codes && (account.prefersCode || account.locked)) {
-              if (!canSendCode(input.email)) return fail({ email: TOO_MANY_CODES });
+              if (!claimCode(input.email)) return fail({ email: TOO_MANY_CODES });
               return to("otp", { ...patch, codeNonce: newCodeNonce() });
             }
             return to("password", patch);
@@ -170,18 +172,21 @@ export const login = flow("login", {
       on: {
         submit: {
           input: z.object({ password: z.string().min(1, "Enter your password.").max(200) }),
-          async handle({ input, data, to, fail, db }) {
-            if (recentFailures(data.email) >= MAX_FAILURES) return to("locked");
+          async handle({ input, data, to, fail }) {
+            // Claimed before the slow check, so parallel guesses cannot all pass the limit.
+            const tried = claimTry(data.email);
+            if (tried.kind === "locked") return to("locked");
+            if (tried.kind === "busy") return fail({ password: BUSY });
             if (await checkPassword(data.userId ?? 0, input.password)) {
+              releaseTry(tried);
               // A new device confirms with a code, when the site can send one.
               if (data.newDevice && mailReady()) {
-                if (!canSendCode(data.email)) return fail({ password: TOO_MANY_CODES });
+                if (!claimCode(data.email)) return fail({ password: TOO_MANY_CODES });
                 return to("otp", { codeNonce: newCodeNonce() });
               }
               return to("done");
             }
-            const failures = recentFailures(data.email) + 1;
-            db.write((tx) => recordFailure(tx, data.email));
+            const failures = failTry(tried);
             if (failures >= MAX_FAILURES) return to("locked", { lockNotice: true });
             return fail({ password: `Wrong password, ${triesLeft(failures)}` });
           },
@@ -190,7 +195,7 @@ export const login = flow("login", {
           handle({ data, to, fail }) {
             if (!mailReady())
               return fail({ password: "Sign-in codes are not available on this site." });
-            if (!canSendCode(data.email)) return fail({ password: TOO_MANY_CODES });
+            if (!claimCode(data.email)) return fail({ password: TOO_MANY_CODES });
             return to("otp", { codeNonce: newCodeNonce() });
           },
         },
@@ -201,8 +206,8 @@ export const login = flow("login", {
     otp: {
       title: "Check your email",
       // Every entry sends one code, however often the click that caused it was retried.
-      enter({ data, effect, link, db }) {
-        db.write((tx) => recordCode(tx, data.email));
+      // The handler that moved here claimed the code against the address's limit.
+      enter({ data, effect, link }) {
         effect("sendCode", {
           to: data.email,
           nonce: data.codeNonce ?? "",
@@ -218,11 +223,15 @@ export const login = flow("login", {
               .trim()
               .regex(/^\d{6}$/, "Enter the 6-digit code."),
           }),
-          handle({ input, data, to, fail, db }) {
-            if (recentFailures(data.email) >= MAX_FAILURES) return to("locked");
-            if (codeMatches(data.codeNonce, input.code)) return to("done");
-            const failures = recentFailures(data.email) + 1;
-            db.write((tx) => recordFailure(tx, data.email));
+          handle({ input, data, to, fail }) {
+            const tried = claimTry(data.email);
+            if (tried.kind === "locked") return to("locked");
+            if (tried.kind === "busy") return fail({ code: BUSY });
+            if (codeMatches(data.codeNonce, input.code)) {
+              releaseTry(tried);
+              return to("done");
+            }
+            const failures = failTry(tried);
             if (failures >= MAX_FAILURES) return to("locked", { lockNotice: true });
             return fail({ code: `That code is not right, ${triesLeft(failures)}` });
           },
@@ -230,7 +239,7 @@ export const login = flow("login", {
         resend: {
           cooldown: "30s",
           handle({ data, to, fail }) {
-            if (!canSendCode(data.email)) return fail({ code: TOO_MANY_CODES });
+            if (!claimCode(data.email)) return fail({ code: TOO_MANY_CODES });
             return to("otp", { codeNonce: newCodeNonce() });
           },
         },

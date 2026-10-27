@@ -533,7 +533,8 @@ move on, `fail(errors, patch)` to stay with field errors, or `ignore()` to drop 
 event:
 
 ```ts
-// flows/login.flow.ts
+// flows/login.flow.ts, simplified: tries are counted in the run, so going back or a new
+// cookie resets them. The sign-in example below counts them per address instead.
 export const login = flow("login", {
   data: z.object({ accountId: z.string().optional(), attempts: z.number().default(0) }),
   from: "page",
@@ -801,7 +802,10 @@ the account has not used goes to `otp` too. Five wrong tries go to `locked` for 
 minutes. The code is never stored: it is derived from a nonce saved with the step, and
 `resend` makes a new nonce, so re-entering `otp` sends a new code. Wrong passwords and codes
 are counted per address in the app's database, not in the run, so going back or clearing the
-cookie does not reset them; codes sent are capped per address the same way.
+cookie does not reset them; codes sent are capped per address the same way. Each try is claimed
+in the database before the password is checked, so parallel guesses get at most 5 checks. The
+trade-off of per-address limits: anyone who knows an address can pause its sign-in for 15
+minutes.
 `identify` tells whether an account exists, a choice the starter makes so sign-up needs no page
 of its own; to hide it, send every address to `password` (an unknown one fails like a wrong
 password) and sign up elsewhere.
@@ -842,7 +846,7 @@ export const login = flow("login", {
             const account = findAccount(input.email);
             const fresh = { email: input.email, created: false, lockNotice: false };
             if (account === null) return to("create", fresh);
-            if (recentFailures(input.email) >= 5) return to("locked", fresh);
+            if (isLocked(input.email)) return to("locked", fresh);
             const patch = { ...fresh, userId: account.id, newDevice: !knownDevice(account.id, deviceIdFrom(request)) };
             if (mailReady() && account.prefersCode) return to("otp", { ...patch, codeNonce: newCodeNonce() });
             return to("password", patch);
@@ -869,15 +873,18 @@ export const login = flow("login", {
       on: {
         submit: {
           input: z.object({ password: z.string().min(1, "Enter your password.") }),
-          async handle({ input, data, to, fail, db }) {
-            if (recentFailures(data.email) >= 5) return to("locked");
+          async handle({ input, data, to, fail }) {
+            // Counted per address in the app's database, so back or a new cookie resets nothing,
+            // and claimed before the slow check, so parallel guesses cannot all slip under 5.
+            const tried = claimTry(data.email);
+            if (tried.kind === "locked") return to("locked");
+            if (tried.kind === "busy") return fail({ password: "Too many tries at once, try again" });
             if (await checkPassword(data.userId!, input.password)) {
+              releaseTry(tried);
               if (data.newDevice && mailReady()) return to("otp", { codeNonce: newCodeNonce() });
               return to("done");
             }
-            // Counted per address in the app's database: back or a new cookie does not reset it.
-            const failures = recentFailures(data.email) + 1;
-            db.write((tx) => recordFailure(tx, data.email));
+            const failures = failTry(tried);
             if (failures >= 5) return to("locked", { lockNotice: true });
             return fail({ password: `Wrong password, ${5 - failures} tries left` });
           },
@@ -898,10 +905,14 @@ export const login = flow("login", {
       on: {
         verify: {
           input: z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }),
-          handle({ input, data, to, fail, db }) {
-            if (codeMatches(data.codeNonce, input.code)) return to("done");
-            const failures = recentFailures(data.email) + 1;
-            db.write((tx) => recordFailure(tx, data.email));
+          handle({ input, data, to, fail }) {
+            const tried = claimTry(data.email);
+            if (tried.kind !== "claimed") return tried.kind === "locked" ? to("locked") : fail({ code: "Try again" });
+            if (codeMatches(data.codeNonce, input.code)) {
+              releaseTry(tried);
+              return to("done");
+            }
+            const failures = failTry(tried);
             if (failures >= 5) return to("locked", { lockNotice: true });
             return fail({ code: `That code is not right, ${5 - failures} tries left` });
           },
