@@ -28,4 +28,16 @@ Choices the PRD and the PRD-149 design docs did not cover, taken by the PM on th
 | T2 | The endpoint exists only when the app has flows; `?run=<id>` only for keyed or `{ id }` pages | Off switch; visitor ids stay in the cookie (9a) |
 | T2 | The compiler treats `const run = x.use()` on a `.flow` import as a store, so `{run.state}` updates in place; destructuring loses that (documented) | Fine-grained updates |
 | T2, user | `pending` stays a boolean (any send in flight); `run.isPending("verify")` is true while that event is in flight. Built in T3 | User, 2026-10-27 |
+| T3 live | Stream `GET /_fast/flow/<name>` on the existing `sse()`; first message is the current run, so reconnect catches up; pushes never carry `errors` or `data` | FR5 |
+| T3 live | Order by `[started, rev]`, not `rev` alone | A restarted visitor run starts at rev 1 again |
+| T3 live | Same step keeps the page's errors, a new step clears them; an answer older than a shown push does not roll the step back | Errors belong to the sender |
+| T3 live | No run to follow answers an `idle` stream, not 404; flow names are probeable this way (already in the client bundle, documented) | Avoid browser retry loops |
+| T3 live | `moved` tells other tabs to reconnect after a visitor restart; a per-user stream follows the user's key | Next run reaches open tabs |
+| T3 live | Redial 1, 2, 5, 10, then 30 s, stop after 10 failures; heartbeat 8 s (Bun idle timeout 10 s) | Bounded |
+| T3 live | `flows.pubsub` in `fast.config.ts` takes an `@fast/cache` instance; only `{flow, runId, key}` crosses it; publish errors logged | Several processes |
+| T3 review | Access, session and middleware re-run before every push, 5 s limit; a refusal closes the stream with nothing sent (documented) | Revoked access stops pushes |
+| T3 review | A visitor's run is never opened by id, whatever `access()` says (stream, endpoint, `use({ id })`); `use(key)` on a visitor flow renders only the cookie's run, id hidden, else 404 | 9a holds everywhere |
+| T3 review | An answer naming an erased run (rev 0) is adopted | No stale page |
+| Follow-up | `started` is the server clock, so a restart across processes with clock skew can be ignored by open tabs until reload; a fix needs a per-key sequence in the schema | From the T3 review |
+| Follow-up | A keyed page subscribed with `?run=` does not follow a new run for the same key until reload | Builder note |
 | Follow-up | A per-user flow answers 401 signed out where an unknown flow answers 404; a malformed body on a page event is a 400 after the lookup; a timer firing before a lost-first-answer resend orphans that run | Minor, from the T2 re-review |
