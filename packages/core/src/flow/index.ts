@@ -52,6 +52,7 @@ export {
   flowCookieName,
   type FlowEventAnswer,
   flowEventUrl,
+  flowMessageCookieName,
   type FlowPage,
   type FlowPageTimer,
   flowPayloadKey,

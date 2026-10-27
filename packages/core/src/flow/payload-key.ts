@@ -24,6 +24,10 @@ export interface FlowPage<S extends string = string, V = unknown> {
   readonly now: number;
   /** The events the current state accepts from a page; empty once the run has ended. */
   readonly events: readonly string[];
+  /** Only on the render after a native form post (11a): its stale-tab notice. */
+  readonly notice?: string | null;
+  /** Only on the render after a native form post (11a): why it was not applied. */
+  readonly error?: "unauthorized" | "refused" | null;
 }
 
 /** What the event endpoint answers with a 200, 409 or 429: the run as the page should show it. */
@@ -40,7 +44,7 @@ export interface FlowPageTimer {
 }
 
 /** What a live update pushes: the run as a page shows it, without errors, which are the sender's. */
-export type FlowPush = Omit<FlowPage, "errors">;
+export type FlowPush = Omit<FlowPage, "errors" | "notice" | "error">;
 
 /** The SSE event names of a live stream (`GET /_fast/flow/<flow>`). */
 export const FLOW_PUSH_EVENT = "flow";
@@ -55,6 +59,8 @@ export const FLOW_EVENT_PATH = "/_fast/flow";
 /** Form fields the endpoint reads besides the input: the event id and the state shown. */
 export const FLOW_EVENT_ID_FIELD = "_event";
 export const FLOW_STATE_FIELD = "_state";
+/** The page a native form post answers 303 to (FR4). */
+export const FLOW_RETURN_FIELD = "_return";
 
 /**
  * The URL an event is posted to. A keyed run's carries its id, which `access()` still
@@ -100,6 +106,11 @@ export function parseFlowEventPath(
 /** The HttpOnly cookie holding a `per: "visitor"` run's id. */
 export function flowCookieName(flow: string): string {
   return `fast-flow-${flow}`;
+}
+
+/** The one-time HttpOnly cookie a native form post leaves its errors in for the next render (11a). */
+export function flowMessageCookieName(flow: string): string {
+  return `fast-flow-msg-${flow}`;
 }
 
 // Object keys sorted at every depth, so `{ a, b }` and `{ b, a }` name the same entry.

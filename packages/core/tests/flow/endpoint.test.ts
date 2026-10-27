@@ -9,6 +9,7 @@ import {
   createSqliteFlowStore,
   flow,
   flowCookieName,
+  flowMessageCookieName,
 } from "../../src/flow";
 import type { FlowEngine, FlowStore } from "../../src/flow";
 import { handleFlowEvent } from "../../src/flow/endpoint";
@@ -141,6 +142,7 @@ interface Sent {
   body: Record<string, unknown>;
   text: string;
   cookies: string[];
+  location: string | null;
 }
 
 interface PostOptions {
@@ -154,6 +156,7 @@ interface PostOptions {
   readonly method?: string;
   readonly origin?: string;
   readonly middleware?: readonly MiddlewareEntry[];
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 async function post(path: string, options: PostOptions = {}): Promise<Sent> {
@@ -169,6 +172,7 @@ async function post(path: string, options: PostOptions = {}): Promise<Sent> {
     body = options.raw;
   }
   if (options.cookie) headers.set("Cookie", options.cookie);
+  for (const [name, value] of Object.entries(options.headers ?? {})) headers.set(name, value);
   const request = new Request(`${options.origin ?? "http://localhost"}${path}`, {
     method: options.method ?? "POST",
     headers,
@@ -204,6 +208,7 @@ async function post(path: string, options: PostOptions = {}): Promise<Sent> {
     body: parsed,
     text,
     cookies: _responseSetCookies(box),
+    location: response.headers.get("location"),
   };
 }
 
@@ -519,7 +524,11 @@ describe("handleFlowEvent(): refusals", () => {
       "/_fast/flow/login/webhook",
       "/_fast/flow/nope/x",
     ]) {
-      const sent = await post(path, { form: { email: "ada@example.com" } });
+      // Asking for JSON: a script's form post, answered as the handle's are.
+      const sent = await post(path, {
+        form: { email: "ada@example.com" },
+        headers: { Accept: "application/json" },
+      });
       expect(sent.status).toBe(403);
       expect(sent.text).toContain("CSRF");
     }
@@ -531,6 +540,7 @@ describe("handleFlowEvent(): refusals", () => {
     const sent = await post("/_fast/flow/login/submit", {
       form: { email: "ada@example.com", _csrf: CSRF, _event: eventId(), _state: "identify" },
       cookie: `fast-csrf=${CSRF}`,
+      headers: { Accept: "application/json" },
     });
     expect(sent.status).toBe(200);
     expect(sent.body).toMatchObject({ state: "otp", view: { email: "ada@example.com" } });
@@ -732,5 +742,261 @@ describe("handleFlowEvent(): per user and keyed runs", () => {
     });
     expect(sent.status).toBe(404);
     expect(store.listRuns("order", {}).length).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: forms without JavaScript (FR4): a native post answers 303 to its page
+// ---------------------------------------------------------------------------
+
+const NATIVE = { "Sec-Fetch-Dest": "document", Accept: "text/html" };
+
+function nativePost(
+  path: string,
+  fields: Record<string, string>,
+  options: { cookie?: string; origin?: string; user?: unknown; csrf?: boolean } = {},
+): Promise<Sent> {
+  const withCsrf = options.csrf ?? true;
+  const cookies = [withCsrf ? `fast-csrf=${CSRF}` : "", options.cookie ?? ""].filter(Boolean);
+  return post(path, {
+    form: { ...(withCsrf ? { _csrf: CSRF } : {}), ...fields },
+    cookie: cookies.join("; ") || undefined,
+    headers: NATIVE,
+    origin: options.origin,
+    user: options.user,
+  });
+}
+
+interface Message {
+  state?: string;
+  errors?: Record<string, string>;
+  notice?: string;
+  error?: string;
+}
+
+function messageOf(sent: Sent, name = flowMessageCookieName("login")): Message | undefined {
+  const value = cookieValue(sent.cookies, name);
+  if (Object.is(value, undefined) || Object.is(value, "")) return undefined;
+  return JSON.parse(decodeURIComponent(value as string)) as Message;
+}
+
+describe("handleFlowEvent(): a native form post (no JavaScript)", () => {
+  it("applied: 303 to the return path, the visitor cookie set, no message", async () => {
+    loginFlow();
+    const sent = await nativePost("/_fast/flow/login/submit", {
+      email: "ada@example.com",
+      _event: eventId(),
+      _state: "identify",
+      _return: "/login?from=home",
+    });
+    expect(sent.status).toBe(303);
+    expect(sent.location).toBe("/login?from=home");
+    expect(sent.text).toBe("");
+    const runId = cookieValue(sent.cookies, flowCookieName("login"));
+    expect(runId).toMatch(/^run_/);
+    expect(store.getRun(runId as string)?.state).toBe("otp");
+    expect(messageOf(sent)).toBeUndefined();
+  });
+
+  it("the return path is a same-origin path only; anything else is /", async () => {
+    loginFlow();
+    const cases: [string, string][] = [
+      ["//evil.example/x", "/"],
+      ["https://evil.example/", "/"],
+      ["/\\evil.example", "/"],
+      ["javascript:alert(1)", "/"],
+      ["login", "/"],
+      ["/a\nb", "/"],
+      ["", "/"],
+      ["/ok/path?q=1#frag", "/ok/path?q=1"],
+    ];
+    for (const [given, expected] of cases) {
+      const sent = await nativePost("/_fast/flow/login/submit", {
+        email: "nope",
+        _event: eventId(),
+        _state: "identify",
+        _return: given,
+      });
+      expect(sent.status).toBe(303);
+      expect(sent.location).toBe(expected);
+    }
+    const missing = await nativePost("/_fast/flow/login/submit", {
+      email: "nope",
+      _event: eventId(),
+      _state: "identify",
+    });
+    expect(missing.location).toBe("/");
+  });
+
+  it("input errors: 303, and the field errors in a one-time HttpOnly cookie for that flow", async () => {
+    loginFlow();
+    const sent = await nativePost("/_fast/flow/login/submit", {
+      wrong: "hunter2-typed-value",
+      _event: eventId(),
+      _state: "identify",
+      _return: "/login",
+    });
+    expect(sent.status).toBe(303);
+    expect(sent.location).toBe("/login");
+    expect(messageOf(sent)).toEqual({ state: "identify", errors: { email: "Expected a string" } });
+    const line = sent.cookies.find((cookie) =>
+      cookie.startsWith(`${flowMessageCookieName("login")}=`),
+    );
+    expect(line).toContain("HttpOnly");
+    expect(line).toContain("SameSite=Lax");
+    expect(line).toContain("Path=/");
+    expect(line).toContain("Max-Age=60");
+    expect(line).not.toContain("Secure");
+    // Never the input typed, and no run was created to name.
+    expect(line).not.toContain("hunter2");
+    expect(store.listRuns("login", {}).length).toBe(0);
+    expect(cookieValue(sent.cookies, flowCookieName("login"))).toBeUndefined();
+  });
+
+  it("fail() errors: applied, 303, the errors in the message; the run id is never in it", async () => {
+    loginFlow();
+    const sent = await nativePost("/_fast/flow/login/submit", {
+      email: "nope",
+      _event: eventId(),
+      _state: "identify",
+      _return: "/login",
+    });
+    expect(sent.status).toBe(303);
+    const runId = cookieValue(sent.cookies, flowCookieName("login")) as string;
+    expect(messageOf(sent)).toEqual({ state: "identify", errors: { email: "Not an email" } });
+    const line = sent.cookies.find((cookie) =>
+      cookie.startsWith(`${flowMessageCookieName("login")}=`),
+    );
+    expect(line).not.toContain(runId);
+    expect(line).not.toContain("nope");
+  });
+
+  it("over https: the message cookie is __Host- and Secure", async () => {
+    loginFlow();
+    const sent = await nativePost(
+      "/_fast/flow/login/submit",
+      { _event: eventId(), _state: "identify", _return: "/login" },
+      { origin: "https://example.com", cookie: `__Host-fast-csrf=${CSRF}` },
+    );
+    const name = `__Host-${flowMessageCookieName("login")}`;
+    const line = sent.cookies.find((cookie) => cookie.startsWith(`${name}=`));
+    expect(line).toContain("Secure");
+    expect(messageOf(sent, name)?.errors).toEqual({ email: "Expected a string" });
+  });
+
+  it("a stale tab: 303 with the notice", async () => {
+    const login = loginFlow();
+    const run = await login.start({}, { key: { visitor: "v1" } });
+    await login.send({ id: run.id }, "submit", { email: "ada@example.com" });
+    const sent = await nativePost(
+      "/_fast/flow/login/submit",
+      { email: "x@example.com", _event: eventId(), _state: "identify", _return: "/login" },
+      { cookie: `${flowCookieName("login")}=${run.id}` },
+    );
+    expect(sent.status).toBe(303);
+    expect(messageOf(sent)).toEqual({ state: "otp", notice: "This step was already completed" });
+  });
+
+  it("refusals are 303 too: no CSRF token, an unknown event, nobody signed in", async () => {
+    loginFlow();
+    onboardingFlow();
+    const noToken = await nativePost(
+      "/_fast/flow/login/submit",
+      { email: "ada@example.com", _event: eventId(), _return: "/login" },
+      { csrf: false },
+    );
+    expect(noToken.status).toBe(303);
+    expect(noToken.location).toBe("/login");
+    expect(messageOf(noToken)).toEqual({ error: "refused" });
+
+    const unknown = await nativePost("/_fast/flow/login/nope", {
+      _event: eventId(),
+      _return: "/login",
+    });
+    expect(unknown.status).toBe(303);
+    expect(messageOf(unknown)).toEqual({ error: "refused" });
+
+    const signedOut = await nativePost("/_fast/flow/onboarding/next", {
+      _event: eventId(),
+      _state: "welcome",
+      _return: "/welcome",
+    });
+    expect(signedOut.status).toBe(303);
+    expect(messageOf(signedOut, flowMessageCookieName("onboarding"))).toEqual({
+      error: "unauthorized",
+    });
+    expect(store.listRuns("onboarding", {}).length).toBe(0);
+  });
+
+  it("the same rendered form submitted twice: applied once, both 303", async () => {
+    loginFlow();
+    const id = eventId();
+    const fields = { email: "ada@example.com", _event: id, _state: "identify", _return: "/login" };
+    const first = await nativePost("/_fast/flow/login/submit", fields);
+    const runId = cookieValue(first.cookies, flowCookieName("login")) as string;
+    const again = await nativePost("/_fast/flow/login/submit", fields, {
+      cookie: `${flowCookieName("login")}=${runId}`,
+    });
+    expect(again.status).toBe(303);
+    expect(again.location).toBe("/login");
+    expect(messageOf(again)).toBeUndefined();
+    expect(sentCodes).toBe(1);
+    expect(store.getRun(runId)?.rev).toBe(2);
+    // Resubmitted without the cookie (the first answer was lost): still the one run.
+    const lost = await nativePost("/_fast/flow/login/submit", fields);
+    expect(lost.status).toBe(303);
+    expect(store.listRuns("login", {}).length).toBe(1);
+    expect(sentCodes).toBe(1);
+  });
+
+  it("errors too large for a cookie are cut to fit, never sent whole", async () => {
+    flow("big", {
+      from: "page",
+      initial: "form",
+      states: {
+        form: {
+          on: {
+            send: {
+              handle: ({ fail }) =>
+                fail(
+                  Object.fromEntries(
+                    Array.from({ length: 50 }, (_, i) => [`field${i}`, "x".repeat(200)]),
+                  ),
+                ),
+            },
+          },
+        },
+      },
+    });
+    const sent = await nativePost("/_fast/flow/big/send", {
+      _event: eventId(),
+      _state: "form",
+      _return: "/big",
+    });
+    expect(sent.status).toBe(303);
+    const line = sent.cookies.find((cookie) =>
+      cookie.startsWith(`${flowMessageCookieName("big")}=`),
+    );
+    const value = (line as string).split(";")[0].split("=")[1];
+    expect(value.length).toBeLessThanOrEqual(2048);
+    const message = messageOf(sent, flowMessageCookieName("big")) as Message;
+    expect(Object.keys(message.errors ?? {}).length).toBeGreaterThan(0);
+    expect(Object.keys(message.errors ?? {}).length).toBeLessThan(50);
+  });
+
+  it("a form body asking for JSON, or a JSON body, keeps the JSON answers", async () => {
+    loginFlow();
+    const json = await post("/_fast/flow/login/submit", {
+      json: { eventId: eventId(), state: "identify", input: { email: "ada@example.com" } },
+      headers: NATIVE,
+    });
+    expect(json.status).toBe(200);
+    expect(json.body).toMatchObject({ applied: true, state: "otp" });
+    const fetched = await post("/_fast/flow/login/submit", {
+      form: { _csrf: CSRF, _event: eventId(), _state: "identify", _return: "/x" },
+      cookie: `fast-csrf=${CSRF}`,
+      headers: { "Sec-Fetch-Dest": "empty", Accept: "*/*" },
+    });
+    expect(fetched.status).toBe(422);
   });
 });

@@ -350,12 +350,22 @@ function renderMaybeSync(
   return renderIds.run(_newRenderIds(_pprModeNow()), () => renderInOwnIds(factory, ctx, allowSync));
 }
 
+// The page's markup after the passes its render asked for; the state script is added after.
+function finished(node: unknown, ids: RenderIds | undefined): string {
+  const html = String(node);
+  if (ids?.htmlPasses === undefined) return html;
+  let rewritten = html;
+  for (const pass of ids.htmlPasses.values()) rewritten = pass(rewritten);
+  return rewritten;
+}
+
 function renderInOwnIds(
   factory: () => Node | Promise<Node>,
   ctx: RenderOptions | undefined,
   allowSync: boolean,
 ): string | Promise<string> {
   beginRender();
+  const ids = renderIds.getStore();
 
   // A render inside a request scope (a middleware chain) inherits what that
   // scope holds, so a session a middleware assigned is the session the page
@@ -375,7 +385,7 @@ function renderInOwnIds(
         const result = await Promise.resolve(factory());
         // In string mode, h() returns SafeHtml objects cast as Node.
         // SafeHtml.toString() returns the serialized HTML, so String() unwraps it.
-        return String(result) + stateScriptFor(ctx);
+        return finished(result, ids) + stateScriptFor(ctx);
       })
       .finally(endRender);
   }
@@ -391,7 +401,7 @@ function renderInOwnIds(
     return Promise.resolve(result).then(
       (node) => {
         try {
-          return String(node) + stateScriptFor(ctx);
+          return finished(node, ids) + stateScriptFor(ctx);
         } finally {
           endRender();
         }
@@ -403,7 +413,7 @@ function renderInOwnIds(
     );
   }
   try {
-    return String(result) + stateScriptFor(ctx);
+    return finished(result, ids) + stateScriptFor(ctx);
   } finally {
     endRender();
   }

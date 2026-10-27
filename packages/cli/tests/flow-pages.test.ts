@@ -430,8 +430,10 @@ describe("fast dev: the event endpoint", () => {
   });
 
   it("refusals: a form body without the CSRF token, a server-only event, a stale tab", async () => {
+    // A script's form post that asks for JSON; a browser's own is task 3's 303.
     const form = await fetch(`${server.origin}/_fast/flow/login/submit`, {
       method: "POST",
+      headers: { Accept: "application/json" },
       body: new URLSearchParams({ email: "ada@example.com" }),
     });
     expect(form.status).toBe(403);
@@ -468,6 +470,158 @@ describe("fast dev: the event endpoint", () => {
     expect(body.id).toMatch(/^run_/);
     const page = await fetch(`${server.origin}/welcome`, { headers: { "x-user": "u7" } });
     expect(plain(await page.text())).toContain("welcome-profile");
+  });
+});
+
+const ASK_FLOW = `import { flow } from "@fast/core/flow";
+export const ask = flow("ask", {
+  from: "page",
+  initial: "name",
+  view: ({ data }) => ({ name: (data.name as string | undefined) ?? "" }),
+  states: {
+    name: {
+      on: {
+        submit: {
+          handle: ({ input, to, fail }) => {
+            const name = String((input as { name?: unknown }).name ?? "").trim();
+            return name ? to("done", { name }) : fail({ name: "Enter a name" });
+          },
+        },
+      },
+    },
+    done: { on: { back: "name" } },
+  },
+});
+`;
+
+const ASK_PAGE = `import { ask } from "../flows/ask.flow";
+export default function Ask() {
+  const run = ask.use();
+  return (
+    <main>
+      <p id="step">step-{run.state}</p>
+      <p id="err">err-{run.errors.name ?? ""}</p>
+      <p id="notice">notice-{run.notice ?? ""}</p>
+      <form action={run.event("submit")}><input name="name" /><button>Go</button></form>
+      <form action={run.event("back")}><button>Back</button></form>
+    </main>
+  );
+}
+`;
+
+// What a browser keeps: each Set-Cookie applied in turn, Max-Age=0 removing it.
+function applyCookies(jar: Map<string, string>, response: Response): void {
+  for (const line of response.headers.getSetCookie()) {
+    const [pair] = line.split(";");
+    const at = pair.indexOf("=");
+    const name = pair.slice(0, at).trim();
+    if (/Max-Age=0\b/.test(line)) jar.delete(name);
+    else jar.set(name, pair.slice(at + 1));
+  }
+}
+
+function cookieHeader(jar: Map<string, string>): string {
+  return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+}
+
+function hiddenFields(html: string, formIndex: number): Record<string, string> {
+  const form = html.split("<form").slice(1)[formIndex] ?? "";
+  const fields: Record<string, string> = {};
+  for (const match of form.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)) {
+    fields[match[1] as string] = (match[2] as string).replaceAll("&amp;", "&");
+  }
+  return fields;
+}
+
+describe("fast dev: forms without JavaScript (task 3)", () => {
+  let dir: string;
+  let server: Server;
+
+  beforeAll(async () => {
+    dir = writeApp("fast-flow-forms-dev-", {
+      "flows/ask.flow.ts": ASK_FLOW,
+      "routes/ask.tsx": ASK_PAGE,
+    });
+    server = await serve(dir, "dev");
+  }, 30_000);
+
+  afterAll(async () => {
+    await server.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function page(jar: Map<string, string>): Promise<string> {
+    const res = await fetch(`${server.origin}/ask?from=test`, {
+      headers: { Cookie: cookieHeader(jar) },
+    });
+    applyCookies(jar, res);
+    return res.text();
+  }
+
+  async function submit(
+    jar: Map<string, string>,
+    event: string,
+    fields: Record<string, string>,
+  ): Promise<Response> {
+    const res = await fetch(`${server.origin}/_fast/flow/ask/${event}`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { Cookie: cookieHeader(jar), "Sec-Fetch-Dest": "document", Accept: "text/html" },
+      body: new URLSearchParams(fields),
+    });
+    applyCookies(jar, res);
+    return res;
+  }
+
+  it("walks the steps by plain forms: errors after the redirect once, the new step, a resubmit applied once", async () => {
+    const jar = new Map<string, string>();
+    const first = await page(jar);
+    expect(first).toContain('method="post"');
+    const blank = hiddenFields(first, 0);
+    expect(blank._event).toMatch(/^ev_/);
+    expect(blank._state).toBe("name");
+    expect(blank._return).toBe("/ask?from=test");
+    expect(blank._csrf).toBe(jar.get("fast-csrf") as string);
+
+    // The first event fails validation: the run is created, the error comes back once.
+    const wrong = await submit(jar, "submit", { ...blank, name: " " });
+    expect(wrong.status).toBe(303);
+    expect(wrong.headers.get("location")).toBe("/ask?from=test");
+    expect(jar.has("fast-flow-ask")).toBe(true);
+    expect(jar.has("fast-flow-msg-ask")).toBe(true);
+    const withError = await page(jar);
+    expect(plain(withError)).toContain("err-Enter a name");
+    expect(jar.has("fast-flow-msg-ask")).toBe(false);
+    const reloaded = await page(jar);
+    expect(plain(reloaded)).toContain("err-</p>");
+
+    const named = hiddenFields(reloaded, 0);
+    const done = await submit(jar, "submit", { ...named, name: "Ada" });
+    expect(done.status).toBe(303);
+    expect(plain(await page(jar))).toContain("step-done");
+
+    const back = await submit(jar, "back", hiddenFields(await page(jar), 1));
+    expect(back.status).toBe(303);
+    expect(plain(await page(jar))).toContain("step-name");
+    // The old form sent again (refresh, back button): the same event id, not applied twice.
+    const again = await submit(jar, "submit", { ...named, name: "Ada" });
+    expect(again.status).toBe(303);
+    expect(plain(await page(jar))).toContain("step-name");
+  });
+
+  it("a stale form shows the notice; no CSRF token is a 303 too, never a JSON page", async () => {
+    const jar = new Map<string, string>();
+    // Two tabs on the first step: the second one's form is stale once the first moved on.
+    const firstTab = await page(jar);
+    const secondTab = await page(jar);
+    await submit(jar, "submit", { ...hiddenFields(firstTab, 0), name: "Grace" });
+    const stale = await submit(jar, "submit", { ...hiddenFields(secondTab, 0), name: "Again" });
+    expect(stale.status).toBe(303);
+    expect(plain(await page(jar))).toContain("notice-This step was already completed");
+
+    const forged = await submit(new Map(), "submit", { name: "x", _return: "//evil.example" });
+    expect(forged.status).toBe(303);
+    expect(forged.headers.get("location")).toBe("/");
   });
 });
 

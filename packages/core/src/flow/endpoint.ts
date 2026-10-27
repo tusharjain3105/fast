@@ -5,7 +5,7 @@
 // (`from: "page"`), then `access()` for a keyed run, then the input against the event's
 // schema (PRD-145). The answer is the run
 // as the page should now show it, a 409 with the current state for a stale tab, or
-// problem+json.
+// problem+json. A browser's own form post gets a 303 back to its page instead (forms.ts).
 
 import { resolveModuleChain } from "../middleware/rpc-chain";
 import { runChain } from "../middleware/run";
@@ -19,6 +19,7 @@ import { checkStandard } from "../socket/standard-schema";
 import { checkJson, parseJsonBody } from "../validation/body-guard";
 import { type ValidationIssue, validationProblem } from "../validation/error";
 import { defaultFlowEngine, type FlowEngine } from "./engine";
+import { isNativeFormPost, nativeAnswer, readNativeFields } from "./forms";
 import { randomBase62, isRunId } from "./ids";
 import { flowRunMoved } from "./live-bus";
 import {
@@ -34,6 +35,7 @@ import {
 } from "./page";
 import {
   FLOW_EVENT_ID_FIELD,
+  FLOW_RETURN_FIELD,
   FLOW_STATE_FIELD,
   type FlowPage,
   parseFlowEventPath,
@@ -132,7 +134,9 @@ async function readBody(request: Request): Promise<EventBody | Response> {
     // No prototype, so a __proto__ field is an own key the guard then refuses.
     const form = Object.create(null) as Record<string, unknown>;
     for (const [key, value] of fields) {
-      if (Object.is(key, CSRF_FIELD) || isEmptyFile(value)) continue;
+      if (Object.is(key, CSRF_FIELD) || Object.is(key, FLOW_RETURN_FIELD) || isEmptyFile(value)) {
+        continue;
+      }
       if (Object.is(key, FLOW_EVENT_ID_FIELD)) eventId = value;
       else if (Object.is(key, FLOW_STATE_FIELD)) state = value;
       else {
@@ -208,6 +212,28 @@ export async function handleFlowEvent(
   if (!Object.is(request.method, "POST")) {
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
   }
+  const named = target as FlowTarget;
+  // A browser's own form post (no JavaScript) answers 303 to its page in every case (FR4);
+  // the handle's fetch keeps the answers below.
+  if (isNativeFormPost(request)) {
+    const fields = await readNativeFields(request);
+    const answered = await answerEvent(request, url, named, options);
+    return nativeAnswer(answered, request, named.flow, fields);
+  }
+  return answerEvent(request, url, named, options);
+}
+
+interface FlowTarget {
+  readonly flow: string;
+  readonly event: string;
+}
+
+async function answerEvent(
+  request: Request,
+  url: URL,
+  target: FlowTarget,
+  options: FlowEndpointOptions,
+): Promise<Response> {
   // A form or untyped body can come from another site with the visitor's cookies.
   if ((options.csrf ?? true) && _needsCsrfCheck(request) && !(await _hasValidCsrfToken(request))) {
     return problem(
@@ -216,7 +242,7 @@ export async function handleFlowEvent(
       `This request has no valid CSRF token: send JSON, or render csrfToken() into a field named "${CSRF_FIELD}".`,
     );
   }
-  const { flow: name, event } = target as { flow: string; event: string };
+  const { flow: name, event } = target;
   const definition = (options.lookup ?? lookupFlow)(name);
 
   const hideErrors = options.hideErrors ?? hideErrorsByDefault();

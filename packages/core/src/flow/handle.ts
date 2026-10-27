@@ -14,6 +14,7 @@ import {
   FLOW_IDLE_EVENT,
   FLOW_MOVED_EVENT,
   FLOW_PUSH_EVENT,
+  FLOW_RETURN_FIELD,
   FLOW_STATE_FIELD,
   type FlowPage,
   type FlowPageTimer,
@@ -35,11 +36,12 @@ export const STREAM_RETRY_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 
 /** `notice` after a 409: the run moved on in another tab or device. */
 export const STALE_NOTICE = "This step was already completed";
 
-// The CSRF token is Fast's, and the event id and state are the endpoint's: not input.
+// The CSRF token is Fast's, and the event id, state and return path are the endpoint's: not input.
 const RESERVED_FIELDS: ReadonlySet<string> = new Set([
   "_csrf",
   FLOW_EVENT_ID_FIELD,
   FLOW_STATE_FIELD,
+  FLOW_RETURN_FIELD,
 ]);
 
 /**
@@ -305,8 +307,9 @@ export function createFlowHandle<
   };
   const pending = cell(false, live);
   const slow = cell(false, live);
-  const error = cell<FlowHandleError | null>(null, live);
-  const notice = cell<string | null>(null, live);
+  // A render after a native form post carries its notice or refusal (11a).
+  const error = cell<FlowHandleError | null>(initial.error ?? null, live);
+  const notice = cell<string | null>(initial.notice ?? null, live);
   // Re-read on every countdown tick, so cooldown() and timeLeft readers re-run.
   const tick = cell(Date.now(), live);
   // The server's clock minus this browser's, so countdowns follow the server's due times.
@@ -721,7 +724,11 @@ export function createFlowHandle<
     adopt(payload) {
       // A send on its way brings a fresher answer than a page's payload.
       if (queue.length > 0 || payload.now <= fields.now.peek()) return;
-      adopt(payload);
+      batch(() => {
+        adopt(payload);
+        if (!Object.is(payload.notice, undefined)) notice.set(payload.notice ?? null);
+        if (!Object.is(payload.error, undefined)) error.set(payload.error ?? null);
+      });
     },
     dispose() {
       disposed = true;

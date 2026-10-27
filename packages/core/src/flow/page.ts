@@ -9,6 +9,7 @@ import { error } from "../server/http-error";
 import { _isPrebuild } from "../ssr/prebuild";
 import { defaultFlowEngine, expireRun, isIdle } from "./engine";
 import { flowError } from "./errors";
+import { noteFlowForms, takeFlowMessage } from "./forms";
 import { createFlowHandle, type FlowHandle } from "./handle";
 import { isRunId } from "./ids";
 import { resolveRunRef } from "./keys";
@@ -275,12 +276,18 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
   if (visitor && found && !Object.is(found.id, visitorRun)) throw error(404);
   const run = found ? currentRun(store, found, now) : null;
   const implicit = Object.is(key, undefined);
-  const page = runPayload(flow, store, run, now, {
+  const shown = runPayload(flow, store, run, now, {
     showId: !visitor,
     restartable: implicit || visitor,
   });
+  // What a native form post left for this render (11a), read once and cleared.
+  const message = takeFlowMessage(context, flow.name, shown.state);
+  const page: FlowPage = Object.is(message, null) ? shown : Object.freeze({ ...shown, ...message });
   // Only a render ships state to the browser; a call from a handler just reads.
   const ids = _scopedRenderIds();
-  if (ids) ids.registry[flowPayloadKey(flow.name, key)] = page;
-  return createFlowHandle(flow.name, page, { live: false, keyed: !Object.is(key, undefined) });
+  if (ids) {
+    ids.registry[flowPayloadKey(flow.name, key)] = page;
+    noteFlowForms(flow.name, implicit ? null : page.id, page.state);
+  }
+  return createFlowHandle(flow.name, page, { live: false, keyed: !implicit });
 }

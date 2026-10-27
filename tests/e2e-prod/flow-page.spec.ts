@@ -26,9 +26,7 @@ test("two steps by clicking, then a reload: the built app serves the run's real 
   expect(html).not.toContain("Start</h1>");
   await expect(page.getByTestId("flow-step")).toHaveText("Review Grace");
   // fast start runs in production: the __Host- cookie, Secure (localhost counts as secure).
-  const cookie = (await page.context().cookies()).find(
-    (c) => c.name === "__Host-fast-flow-wizard",
-  );
+  const cookie = (await page.context().cookies()).find((c) => c.name === "__Host-fast-flow-wizard");
   expect(cookie?.secure).toBe(true);
   expect(cookie?.httpOnly).toBe(true);
   expect(html).not.toContain(cookie?.value as string);
@@ -55,4 +53,27 @@ test("live updates on a built app: a step taken in one tab shows in the other wi
   await open;
   await first.getByTestId("flow-next").click();
   await expect(second.getByTestId("flow-step")).toHaveText("Review Prod", { timeout: 1_000 });
+});
+
+// PRD-150 task 3 (FR4): with JavaScript off, plain forms walk the run on a built app; a
+// wrong input's error shows after the 303 once.
+test.describe("forms without JavaScript on a built app", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("a wrong input, then the steps by plain forms", async ({ page }) => {
+    await page.goto("/flow-page/forms");
+    await page.getByTestId("flow-begin").click();
+    await expect(page.getByTestId("flow-error")).toHaveText("Enter a name");
+    await page.reload();
+    await expect(page.getByTestId("flow-error")).toHaveText("");
+
+    await page.getByTestId("flow-name").fill("Prod");
+    await page.getByTestId("flow-begin").click();
+    await expect(page.getByTestId("flow-step")).toHaveText("Details for Prod");
+    await page.getByTestId("flow-next").click();
+    await expect(page.getByTestId("flow-step")).toHaveText("Review Prod");
+    const cookies = await page.context().cookies();
+    expect(cookies.find((c) => c.name === "__Host-fast-flow-wizard")?.secure).toBe(true);
+    expect(cookies.some((c) => c.name.includes("fast-flow-msg-"))).toBe(false);
+  });
 });

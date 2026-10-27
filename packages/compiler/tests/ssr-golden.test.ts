@@ -43,6 +43,8 @@ const APPS: GoldenApp[] = [
         "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
       "routes/flow-page/user.tsx":
         "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-page/forms.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
       "routes/flow-page/indirect.tsx":
         "its component calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
     },

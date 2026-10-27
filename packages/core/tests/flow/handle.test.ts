@@ -121,6 +121,15 @@ describe("createFlowHandle(): fields", () => {
     ]);
   });
 
+  it("task 3: a render after a native post carries its notice and refusal (11a); the next answer clears them", async () => {
+    const run = login({ notice: "This step was already completed", error: "refused" });
+    expect(run.notice).toBe("This step was already completed");
+    expect(run.error).toBe("refused");
+    answer = () => ok({ state: "otp" });
+    await run.send("submit");
+    expect([run.notice, run.error]).toEqual([null, null]);
+  });
+
   it("event(): the action URL of the endpoint; only a keyed use()'s carries the run id", () => {
     expect(login().event("submit")).toBe("/_fast/flow/login/submit");
     const keyed = createFlowHandle("order", payload({ id: "run_0123456789012345678901" }), {
@@ -568,6 +577,23 @@ describe("forms: action={run.event(name)}", () => {
     expect(calls[0].body.input).toEqual({ identifier: "ada", tags: ["a", "b"] });
     await settle();
     expect(run.state).toBe("otp");
+  });
+
+  it("task 3: the fields a no-JavaScript form carries are not input; the handle's own id is sent", async () => {
+    const run = login();
+    document.body.innerHTML =
+      `<form action="${run.event("submit")}" method="post">` +
+      `<input type="hidden" name="_event" value="ev_renderedrenderedrender">` +
+      `<input type="hidden" name="_state" value="identify">` +
+      `<input type="hidden" name="_csrf" value="t">` +
+      `<input type="hidden" name="_return" value="/login">` +
+      `<input name="identifier" value="ada"><button>Go</button></form>`;
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    (document.querySelector("form") as HTMLFormElement).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await settle();
+    expect(calls[0].body.input).toEqual({ identifier: "ada" });
+    expect(calls[0].body.eventId).not.toBe("ev_renderedrenderedrender");
   });
 
   for (const [label, markup] of [

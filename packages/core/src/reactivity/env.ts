@@ -48,6 +48,11 @@ export interface RenderIds {
   registry: Record<string, unknown>;
   /** Set when the render is a PPR shell or holes pass. */
   ppr: PPRMode;
+  /**
+   * Rewrites of the finished markup, by name, which something rendered asked for (a
+   * flow's forms). Absent until one is added, so a render without one pays nothing.
+   */
+  htmlPasses?: Map<string, (html: string) => string>;
 }
 
 export function _newRenderIds(ppr: PPRMode = null): RenderIds {
