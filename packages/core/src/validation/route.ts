@@ -6,13 +6,14 @@
 
 import type { RouteContextBase } from "../router/route-types";
 import type { RouteHandlerContext } from "../router/routes";
+import { CSRF_FIELD } from "../server/csrf";
 import {
   checkStandard,
   type StandardInput,
   type StandardOutput,
   type StandardSchemaV1,
 } from "../socket/standard-schema";
-import { checkParsedBody, isJsonType, parseJsonBody } from "./body-guard";
+import { checkJson, checkParsedBody, isJsonType, parseJsonBody } from "./body-guard";
 import { type ValidationIssue, validationProblem } from "./error";
 import { inputSchemasEnabled, responseSchemasEnabled } from "./mode";
 import { checkResponse, ownResponseFailure } from "./response";
@@ -22,6 +23,10 @@ export interface RouteSchemas {
   readonly params?: StandardSchemaV1;
   readonly query?: StandardSchemaV1;
   readonly headers?: StandardSchemaV1;
+  /**
+   * A JSON body as parsed; a urlencoded or multipart form as an object (a repeated name is
+   * an array, a file a `File`, the CSRF field removed); `text/plain` as a string.
+   */
   readonly body?: StandardSchemaV1;
   /**
    * What the handler returns is sent as this schema's output: fields it does not
@@ -77,24 +82,94 @@ function queryOf(url: URL): Record<string, string | string[]> {
 
 type BodyRead = { ok: true; value: unknown } | { ok: false; issue: ValidationIssue };
 
+const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
+
+function typeEssence(type: string | null): string | null {
+  return type === null ? null : (type.split(";")[0]?.trim().toLowerCase() ?? "");
+}
+
+function unreadable(message: string): BodyRead {
+  return { ok: false, issue: { path: ["body"], message } };
+}
+
+// The guard's issue, under body.
+function guarded(value: unknown): BodyRead {
+  const refused = checkJson(value);
+  if (refused === undefined) return { ok: true, value };
+  return { ok: false, issue: { path: ["body", ...refused.path], message: refused.message } };
+}
+
 /**
- * The body as the schema sees it. The server parses a JSON body before the handler;
+ * A form as the schema sees it: no prototype, so a `__proto__` field is an own key the
+ * guard then refuses; a repeated name is an array of its values, a file stays a File. The
+ * CSRF token is Fast's, checked before the handler, so no schema has to declare it.
+ */
+async function readForm(ctx: RouteHandlerContext): Promise<BodyRead> {
+  const request = ctx.request;
+  const form = Object.create(null) as Record<string, unknown>;
+  if (request.bodyUsed) {
+    // Another host's parser read it first: take the object it made.
+    if (ctx.body === null || typeof ctx.body !== "object") return { ok: true, value: form };
+    for (const [key, value] of Object.entries(ctx.body)) {
+      if (!Object.is(key, CSRF_FIELD)) form[key] = value;
+    }
+    return guarded(form);
+  }
+  if (request.body === null) return { ok: true, value: form };
+  let fields: FormData;
+  try {
+    fields = await request.clone().formData();
+  } catch {
+    return unreadable("Malformed form body");
+  }
+  for (const [key, value] of fields) {
+    if (Object.is(key, CSRF_FIELD)) continue;
+    const seen = form[key];
+    if (seen === undefined) form[key] = value;
+    else if (Array.isArray(seen)) seen.push(value);
+    else form[key] = [seen, value];
+  }
+  return guarded(form);
+}
+
+// text/plain is passed as the string it is, never parsed; an empty one is no body.
+async function readText(ctx: RouteHandlerContext): Promise<BodyRead> {
+  const request = ctx.request;
+  if (request.bodyUsed) {
+    return typeof ctx.body === "string" && ctx.body !== ""
+      ? guarded(ctx.body)
+      : { ok: true, value: undefined };
+  }
+  if (request.body === null) return { ok: true, value: undefined };
+  let text: string;
+  try {
+    text = await request.clone().text();
+  } catch {
+    return unreadable("Unreadable text body");
+  }
+  return text === "" ? { ok: true, value: undefined } : guarded(text);
+}
+
+/**
+ * The body as the schema sees it: a form or text body read from a copy of the request,
+ * and JSON as the server parsed it. The server parses a JSON body before the handler;
  * undefined there means no body, or one it could not parse, and only a read of the
  * request tells the two apart.
  */
 async function readBody(ctx: RouteHandlerContext): Promise<BodyRead> {
+  const type = ctx.request.headers.get("content-type");
+  const essence = typeEssence(type);
+  if (essence !== null && FORM_TYPES.has(essence)) return readForm(ctx);
+  if (Object.is(essence, "text/plain")) return readText(ctx);
   if (ctx.body !== undefined) {
     // Fast's server has guarded its own parse already; a body another host parsed from
-    // JSON has not. A body another host read from a binary, text or form request is not
-    // the guard's.
-    const json = isJsonType(ctx.request.headers.get("content-type"));
-    const refused = json ? checkParsedBody(ctx.body) : undefined;
+    // JSON has not. A body another host read from a binary request is not the guard's.
+    const refused = isJsonType(type) ? checkParsedBody(ctx.body) : undefined;
     if (refused === undefined) return { ok: true, value: ctx.body };
     return { ok: false, issue: { path: ["body", ...refused.path], message: refused.message } };
   }
   const request = ctx.request;
   if (request.body === null) return { ok: true, value: undefined };
-  const type = request.headers.get("content-type");
   let text: string;
   try {
     text = await request.clone().text();
@@ -104,13 +179,10 @@ async function readBody(ctx: RouteHandlerContext): Promise<BodyRead> {
   }
   if (text === "") return { ok: true, value: undefined };
   if (!isJsonType(type)) {
-    return {
-      ok: false,
-      issue: {
-        path: ["body"],
-        message: `Expected an application/json body, got ${type ?? "none"}`,
-      },
-    };
+    return unreadable(
+      `Expected an application/json, application/x-www-form-urlencoded, multipart/form-data ` +
+        `or text/plain body, got ${type ?? "none"}`,
+    );
   }
   const read = parseJsonBody(text);
   if (read.ok) return read;

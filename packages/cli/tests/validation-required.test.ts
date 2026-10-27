@@ -204,6 +204,21 @@ describe("endpointProblems(): review cases", () => {
     ]);
   });
 
+  // Form bodies follow-up: the body schema covers every way of reading the body, so a
+  // no-JavaScript handler may keep reading request.formData() or .text() inside route().
+  it("route({ body }) covers request.formData() and .text(); another schema does not", () => {
+    expect(
+      problemsOf("form-reads", {
+        "routes/api/form.ts": `${ZOD_ROUTE}export const POST = route({ body: z.object({ name: z.string() }) }, async ({ request }) => (await request.formData()).get("name"));\n`,
+        "routes/api/text.ts": `${ZOD_ROUTE}export const POST = route({ body: z.string() }, async (ctx) => ctx.request.text());\n`,
+        "routes/api/both.ts": `${ZOD_ROUTE}export const POST = route({ body: z.object({ name: z.string() }) }, async ({ body, request }) => [body.name, (await request.formData()).get("name")]);\n`,
+        "routes/api/query-only.ts": `${ZOD_ROUTE}export const POST = route({ query: z.object({}) }, async ({ request }) => (await request.formData()).get("name"));\n`,
+      }),
+    ).toEqual([
+      `✗ routes/api/query-only.ts: POST reads body but has no schema for it (validation: "required").`,
+    ]);
+  });
+
   it("rpc(schema, fn, { response }) has a schema; rpc(fn, { response }) is read by its function", () => {
     const dir = writeApp("rpc-response", {
       "server/me.server.ts":

@@ -268,13 +268,20 @@ A route whose sender has no token, such as a webhook, opts out on its own:
 
 ```ts
 // routes/webhooks/payments.ts
+import { route } from "@fast/core/server";
+import { z } from "zod";
+
 export const csrf = false;
 
-export async function POST({ request }) {
-  const event = await request.formData();
-  // verify the sender's signature here
-}
+export const POST = route(
+  { body: z.object({ event: z.string(), amount: z.coerce.number() }) },
+  async ({ body, request }) => {
+    // verify the sender's signature (request.headers) here, then use body
+  },
+);
 ```
+
+The form arrives in `body` as an object, checked against the schema (see [validation](validation.mdx#forms)).
 
 `csrf: false` in `security` turns the check off for the whole app.
 

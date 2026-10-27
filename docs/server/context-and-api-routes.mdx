@@ -29,9 +29,7 @@ interface RouteHandlerContext {
 
 Inside `route()`, `params`, `query` and `body` are the schemas' outputs instead, and `headers` (lowercase names) exists when a headers schema is given. A plain handler's `query` keeps the last value of a repeated key; a query schema receives repeated keys as an array.
 
-`body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. It is parsed from a copy, so a handler can still read the request itself:
-`await request.formData()` for a form post, `await request.text()` for anything else (within
-`security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
+In a plain handler, `body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. Inside `route()` with a `body` schema, a form (`application/x-www-form-urlencoded` or `multipart/form-data`) arrives as an object, with repeated names as arrays and files as `File`, and `text/plain` as a string; see [validation](validation.mdx#forms). Either way the body is read from a copy, so a handler can still read the request itself: `await request.formData()`, `await request.text()` (within `security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
 
 `Ctx<"/users/[id]">` is the same context with `params` typed from the route map. A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
 

@@ -1,5 +1,6 @@
 // PRD-78 FR4: a hand-written form posting to a route handler, with JavaScript off,
 // carries its CSRF token; the same form without it is refused, unless the route opts out.
+// PRD-145: the handler takes the form through a body schema, so a bad one is a 422.
 import { expect, test } from "@playwright/test";
 
 import { e2ePort } from "./e2e-port";
@@ -26,9 +27,22 @@ test.describe("CSRF tokens, JavaScript off", () => {
     expect(cookie?.secure).toBe(production(baseURL));
     expect(cookie?.httpOnly).toBe(true);
     expect(cookie?.path).toBe("/");
-    await page.fill('input[name="name"]', "ada");
+    await page.fill('input[name="name"]', " ada ");
     await page.click('button[type="submit"]');
     await expect(page.locator("#saved")).toHaveText("Saved ada");
+  });
+
+  test("a form that fails its body schema gets a 422 problem+json", async ({ page }) => {
+    await page.goto("/csrf");
+    await page.fill('input[name="name"]', "   ");
+    const [response] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith("/csrf/submit")),
+      page.click('button[type="submit"]'),
+    ]);
+    expect(response.status()).toBe(422);
+    expect(response.headers()["content-type"]).toBe("application/problem+json");
+    const problem = (await response.json()) as { issues: { path: string[]; message: string }[] };
+    expect(problem.issues).toEqual([{ path: ["body", "name"], message: "A name is required." }]);
   });
 
   test("the same form without its token is refused with 403", async ({ page }) => {
