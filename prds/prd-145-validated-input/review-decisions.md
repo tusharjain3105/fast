@@ -49,3 +49,12 @@ Choices the PRD did not cover, taken by the PM on the implementer's recommendati
 | T4 | `"optional"` equals `"required"` at run time; `false` ignores input and response schemas (no stripping, documented) but the JSON body guard stays on; `{ responses: false }` keeps input `"required"` | The guard has its own switches under `security.json` |
 | T4 | `fast dev` prints each issue in the terminal and shows an overlay on every page; endpoints are still served. The server-module list is refreshed by the watcher and at most every 30 s of page traffic | No restart needed; bounded cost |
 | Follow-up | A request passed to another function (`getSession(request)`) and `request.clone().json()` are not followed by the check | Accepted gaps from the T4 review |
+| T5 | Every app, starter and template input endpoint has a schema; Zod 4 is a base-template dependency; bench apps and test fixtures stay on `"optional"` | PRD Migration; benchmark fixtures stay comparable |
+| T5 | Blog login and signup return a hand-built `Response` (to set the session cookie) naming only `{ user: { email } }`; `/api/auth/me` has a response schema | A returned `Response` skips the response schema (4a) |
+| T5 | Behaviour changes callers see: `?status=foo` on `/api/articles` is a 422 (was a fallback to published); an empty comment is a 422 problem+json (was 400 `{ error }`) | Schemas decide input |
+| T5 review | "Compared with" tables keep only claims confirmed in each framework's official docs as of 2026-10-27, with sources; unconfirmed cells say "Not described" | No claims from memory |
+| T5 review | `isResponseValidationError` and the `ResponseValidationError` type are exported from `@fast/core/server` | The docs named them |
+| Forms (7a) | urlencoded and multipart become a null-prototype object (repeated name to array, file stays `File`), `text/plain` a string; the body guard applies; `_csrf` is removed first, whenever present | User 7a |
+| Forms | Inside `route({ body })` a handler may still read `request.formData()` or `.text()` directly; the build check counts it as covered | Existing no-JS handlers only need wrapping; webhooks need the raw text |
+| Forms | An empty form is `{}`, an empty text body `undefined`; a `text/plain` body keeps any `_csrf=` line; an unparseable multipart body is 400 "Malformed form body" | Edge cases the decision did not name |
+| Forms review | A file input with no file chosen (no filename, 0 bytes) is absent, like an unchecked checkbox; a chosen empty file is kept | Otherwise `.optional()` never applies to uploads |
