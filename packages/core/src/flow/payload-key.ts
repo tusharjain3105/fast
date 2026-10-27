@@ -28,6 +28,12 @@ export interface FlowPage<S extends string = string, V = unknown> {
   readonly notice?: string | null;
   /** Only on the render after a native form post (11a): why it was not applied. */
   readonly error?: "unauthorized" | "refused" | null;
+  /** The state's own title, null when the flow set none: the page title and the announcement. */
+  readonly title?: string | null;
+  /** A final state's `redirect`: where the page goes when the run reaches it. */
+  readonly redirect?: string | null;
+  /** With `urls: true`, in a render only: the page's path, under which each step has its own. */
+  readonly urlBase?: string | null;
 }
 
 /** What the event endpoint answers with a 200, 409 or 429: the run as the page should show it. */
@@ -43,8 +49,17 @@ export interface FlowPageTimer {
   readonly dueAt: number;
 }
 
-/** What a live update pushes: the run as a page shows it, without errors, which are the sender's. */
-export type FlowPush = Omit<FlowPage, "errors" | "notice" | "error">;
+/**
+ * What a live update pushes: the run as a page shows it, without errors, which are the
+ * sender's. `notice` only when a link finished the run on another device.
+ */
+export type FlowPush = Omit<FlowPage, "errors" | "error">;
+
+/** What the starting tab shows once a link finished its run on another device. */
+export const FINISHED_ELSEWHERE_NOTICE = "Finished on another device";
+
+/** The header the handle names its page in, so a link made by the event lands there. */
+export const FLOW_PAGE_HEADER = "x-fast-page";
 
 /** The SSE event names of a live stream (`GET /_fast/flow/<flow>`). */
 export const FLOW_PUSH_EVENT = "flow";
@@ -133,4 +148,9 @@ export function stableJson(value: unknown): string {
  */
 export function flowPayloadKey(flow: string, key?: unknown): string {
   return Object.is(key, undefined) ? `flow:${flow}` : `flow:${flow}:${stableJson(key)}`;
+}
+
+/** `urls: true`: `/login` and `otp` give `/login/otp`; a page at `/` gives `/otp`. */
+export function flowStepPath(base: string, state: string): string {
+  return `${base.replace(/\/+$/, "")}/${encodeURIComponent(state)}`;
 }

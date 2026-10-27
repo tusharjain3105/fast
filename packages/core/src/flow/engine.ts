@@ -380,6 +380,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: run.state,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
     };
     return { kind: "new", flow, run, plan, nested };
   }
@@ -574,6 +575,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       actor: sendOptions.actor,
       request: sendOptions.request,
       session: sendOptions.session,
+      page: sendOptions.page,
     };
     const collector = createStepCollector(compiled);
     const created: RunRecord | null = isNew ? { ...run, rev: 1 } : null;
@@ -642,6 +644,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: decision.kind === "to" ? state : created === null ? null : created.state,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
     };
     const commits: StepCommit[] = [];
     const saved = store.transaction((): RunRecord | null => {
@@ -762,6 +765,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: "state" in target ? state : null,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
       firedTimer: "state" in target ? undefined : timer.id,
     };
     const commits: StepCommit[] = [];
@@ -1134,6 +1138,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: CANCELLED_STATE,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
     };
     const commits: StepCommit[] = [];
     const saved = store.transaction((): RunRecord | null => {

@@ -1,3 +1,4 @@
+import { readFlowScreens } from "../../compiler/src/flow-screens";
 import { isFlowModuleSpecifier } from "../../compiler/src/route-exports";
 import { generateFlowModuleStub } from "../../core/src/stubs/flow-module";
 import { serverModuleExportNames } from "./server-modules";
@@ -21,5 +22,6 @@ export function buildFlowModuleStub(
     serverModuleExportNames(source),
     source,
     helperSpecifier,
+    readFlowScreens(moduleName, source),
   );
 }

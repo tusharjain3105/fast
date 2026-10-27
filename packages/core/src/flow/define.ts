@@ -62,6 +62,8 @@ interface RawFlowOptions {
   readonly secret?: unknown;
   readonly initial?: unknown;
   readonly states?: unknown;
+  readonly urls?: unknown;
+  readonly page?: unknown;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -280,6 +282,9 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
       fail(where, "redirect must be a path");
     }
     if (raw.title !== undefined && typeof raw.title !== "string") fail(where, "title must be text");
+    if (raw.screen !== undefined && typeof raw.screen !== "function") {
+      fail(where, "screen must be a component");
+    }
     states[stateName] = {
       name: stateName,
       final: Object.is(raw.final, true),
@@ -289,6 +294,8 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
       timers: compileTimers(where, raw.after),
       redirect: raw.redirect as string | undefined,
       title: (raw.title as string | undefined) ?? stateName,
+      pageTitle: (raw.title as string | undefined) ?? null,
+      screen: raw.screen as CompiledState["screen"],
     };
   }
   if (idleMs !== null) states[EXPIRED_STATE] = builtInState(EXPIRED_STATE);
@@ -313,6 +320,18 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
         );
       }
     }
+  }
+
+  if (options.urls !== undefined && typeof options.urls !== "boolean") {
+    fail("", "urls must be true or false");
+  }
+  if (
+    options.page !== undefined &&
+    (typeof options.page !== "string" ||
+      !options.page.startsWith("/") ||
+      options.page.startsWith("//"))
+  ) {
+    fail("", 'page must be a path on this site, such as "/login"');
   }
 
   const migrate = options.migrate ?? {};
@@ -341,6 +360,8 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     states,
     secret: flowSecretFields,
     site,
+    urls: options.urls === true,
+    page: (options.page as string | undefined) ?? null,
   };
 }
 
@@ -354,6 +375,8 @@ function builtInState(name: string): CompiledState {
     timers: [],
     redirect: undefined,
     title: name,
+    pageTitle: null,
+    screen: undefined,
   };
 }
 

@@ -77,3 +77,36 @@ test.describe("forms without JavaScript on a built app", () => {
     expect(cookies.some((c) => c.name.includes("fast-flow-msg-"))).toBe(false);
   });
 });
+
+// PRD-150 task 4 (U12) on a built app: an email link opened on another device signs that
+// device in, and the starting tab is told live, still signed out.
+test("an email link opened on another device continues there; the starting tab is told", async ({
+  page,
+  browser,
+}) => {
+  const email = `prod-${Date.now()}@example.com`;
+  await page.goto("/flow-signin");
+  await page.waitForLoadState("networkidle");
+  await page.getByTestId("signin-email").fill(email);
+  const open = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/_fast/flow/web-signin" && r.status() === 200,
+  );
+  await page.getByTestId("signin-submit").click();
+  await expect(page.getByTestId("signin-step")).toHaveText("Check your email");
+  await open;
+  const mailbox = await page.request.get(`/api/flow-link?email=${encodeURIComponent(email)}`);
+  const { link } = (await mailbox.json()) as { link: string };
+
+  const phone = await (await browser.newContext()).newPage();
+  const scanned = await phone.request.get(link);
+  expect(scanned.status()).toBe(200);
+  await phone.goto(link);
+  await phone.getByRole("button", { name: "Continue" }).click();
+  await expect(phone).toHaveURL(/\/flow-signin\/home$/);
+
+  await expect(page.getByTestId("signin-notice")).toHaveText("Finished on another device");
+  await expect(page.getByTestId("signin-step")).toHaveText("Sign in");
+  const me = await page.request.get("/api/flow-link");
+  expect(((await me.json()) as { signedIn: boolean }).signedIn).toBe(false);
+  await phone.context().close();
+});

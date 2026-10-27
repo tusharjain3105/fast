@@ -19,22 +19,32 @@ import { checkStandard } from "../socket/standard-schema";
 import { checkJson, parseJsonBody } from "../validation/body-guard";
 import { type ValidationIssue, validationProblem } from "../validation/error";
 import { defaultFlowEngine, type FlowEngine } from "./engine";
-import { isNativeFormPost, nativeAnswer, readNativeFields, seeOther } from "./forms";
+import {
+  isNativeFormPost,
+  nativeAnswer,
+  readNativeFields,
+  safeReturnPath,
+  seeOther,
+} from "./forms";
 import { randomBase62, isRunId } from "./ids";
+import { hashLinkCode, isLinkCode, LINK_CODE_TRIES, sameHash } from "./link";
 import { flowRunMoved } from "./live-bus";
 import {
   currentRun,
   eventSpec,
   flowCookieFor,
+  handedOffPayload,
   isThenable,
   latestRun,
   openableById,
   pageUserKey,
   runById,
   runPayload,
+  visitorRunOf,
 } from "./page";
 import {
   FLOW_EVENT_ID_FIELD,
+  FLOW_PAGE_HEADER,
   FLOW_RETURN_FIELD,
   FLOW_STATE_FIELD,
   type FlowPage,
@@ -71,6 +81,8 @@ interface EventBody {
   /** The state the page showed when the person acted. */
   readonly state: string | undefined;
   readonly input: unknown;
+  /** A native form's `_return`: the page it was sent from. */
+  readonly returnTo: string | undefined;
 }
 
 export function problem(
@@ -124,6 +136,7 @@ async function readBody(request: Request): Promise<EventBody | Response> {
   let eventId: unknown;
   let state: unknown;
   let input: unknown;
+  let returnTo: string | undefined;
   if (!Object.is(essence, null) && FORM_TYPES.has(essence as string)) {
     let fields: FormData;
     try {
@@ -134,6 +147,7 @@ async function readBody(request: Request): Promise<EventBody | Response> {
     // No prototype, so a __proto__ field is an own key the guard then refuses.
     const form = Object.create(null) as Record<string, unknown>;
     for (const [key, value] of fields) {
+      if (Object.is(key, FLOW_RETURN_FIELD) && typeof value === "string") returnTo = value;
       if (Object.is(key, CSRF_FIELD) || Object.is(key, FLOW_RETURN_FIELD) || isEmptyFile(value)) {
         continue;
       }
@@ -182,7 +196,29 @@ async function readBody(request: Request): Promise<EventBody | Response> {
     eventId: (eventId as string | undefined) ?? newEventId(),
     state: state as string | undefined,
     input: input ?? undefined,
+    returnTo,
   };
+}
+
+/**
+ * The page the event was sent from, where a link its step makes lands: a native form's
+ * `_return`, the handle's header, else a same-origin Referer. Only a path on this site.
+ */
+function sendingPage(request: Request, body: EventBody): string | undefined {
+  const named = body.returnTo ?? request.headers.get(FLOW_PAGE_HEADER) ?? undefined;
+  if (!Object.is(named, undefined)) {
+    const path = safeReturnPath(named);
+    return Object.is(path, "/") && !Object.is(named, "/") ? undefined : path;
+  }
+  const referer = request.headers.get("referer");
+  if (!referer) return undefined;
+  try {
+    const from = new URL(referer);
+    if (!Object.is(from.origin, new URL(request.url).origin)) return undefined;
+    return safeReturnPath(`${from.pathname}${from.search}`);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether any state, or the flow itself, lets a page send `event`. */
@@ -199,6 +235,47 @@ function visitorKey(flow: string, eventId: string): string {
   const hasher = new Bun.CryptoHasher("sha256");
   hasher.update(`${flow}\u0000${eventId}`);
   return `ev.${Buffer.from(hasher.digest()).toString("base64url").slice(0, 22)}`;
+}
+
+/**
+ * A page event whose input has a 6-digit `code` while the run has a live `code` link:
+ * the code that link showed applies the link's own event, in this (the starting) device's
+ * context. Any other code counts against each such link; five wrong ones use it up. Null
+ * lets the event go to its own handler.
+ */
+async function sendLinkCode(
+  definition: AnyFlow,
+  engine: FlowEngine,
+  run: RunRecord,
+  body: EventBody,
+  context: FastServerContext,
+  page: string | undefined,
+): Promise<SendResult | null> {
+  const code = (body.input as { code?: unknown } | null | undefined)?.code;
+  if (typeof body.input !== "object" || !isLinkCode(code)) return null;
+  const store = await engine.store();
+  const now = engine.now();
+  const links = store.liveCodeLinks(run.id, now);
+  if (Object.is(links.length, 0)) return null;
+  const typed = hashLinkCode(run.id, code);
+  const match = links.find(
+    (link) => !Object.is(link.codeHash, null) && sameHash(link.codeHash as string, typed),
+  );
+  if (!match) {
+    for (const link of links) store.missLinkCode(link.hash, LINK_CODE_TRIES, now);
+    return null;
+  }
+  if (!store.useLink(match.hash, now, "code", null)) return null;
+  const result = await engine.send(definition, { id: run.id }, match.event, undefined, {
+    eventId: body.eventId,
+    sender: "server",
+    actor: "link",
+    request: context.request,
+    session: context.session,
+    page,
+  });
+  store.setLinkResult(match.hash, { state: result.state, applied: result.applied });
+  return result;
 }
 
 /** What `POST /_fast/flow/<name>/<event>` answers. */
@@ -229,7 +306,7 @@ export async function handleFlowEvent(
 }
 
 // A form or untyped body can come from another site with the visitor's cookies.
-async function passesCsrf(request: Request, options: FlowEndpointOptions): Promise<boolean> {
+export async function passesCsrf(request: Request, options: FlowEndpointOptions): Promise<boolean> {
   return !(
     (options.csrf ?? true) &&
     _needsCsrfCheck(request) &&
@@ -348,6 +425,7 @@ async function apply(
   let restartable = true;
   // A visitor's cookie to set once the step names its run.
   let setsCookie = false;
+  let handedOff: RunRecord | null = null;
 
   if (!Object.is(runParam, null)) {
     // A keyed run (or use({ id })): access() decides, and anything else is the same 404.
@@ -368,8 +446,11 @@ async function apply(
     restartable = false;
   } else if (Object.is(flow.per, "visitor")) {
     showId = false;
-    const value = context.cookies.get(cookie.name);
-    const found = isRunId(value) ? runById(store, flow.name, value) : null;
+    const reached = visitorRunOf(store, flow.name, context.cookies.get(cookie.name));
+    // A link finished this run on another device: this device shows the first step and
+    // its notice, and its next event starts a run of its own.
+    handedOff = reached.handedOff ? reached.run : null;
+    const found = reached.handedOff ? null : reached.run;
     showing = found ? currentRun(store, found, now) : null;
     live = showing && Object.is(showing.endedAt, null) ? showing : null;
     if (!live) {
@@ -400,12 +481,16 @@ async function apply(
     return notFound();
   }
   const shape = { showId, restartable };
+  const shownPage = (at: number): FlowPage =>
+    handedOff && !showing
+      ? handedOffPayload(flow, store, handedOff, at)
+      : runPayload(flow, store, showing, at, shape);
 
   const replay = live ? store.getEvent(live.id, body.eventId) : null;
   if (Object.is(replay, null)) {
     const shown = showing?.state ?? flow.initial;
     if (!Object.is(body.state, undefined) && !Object.is(body.state, shown)) {
-      return answer(409, runPayload(flow, store, showing, now, shape), false);
+      return answer(409, shownPage(now), false);
     }
     // A run pinned to older code is checked by that code's schema, in the engine.
     const acting = live?.state ?? flow.initial;
@@ -417,12 +502,21 @@ async function apply(
     }
   }
 
-  const result: SendResult = await engine.send(definition, ref, event, body.input, {
-    eventId: body.eventId,
-    sender: "page",
-    request: context.request,
-    session: context.session,
-  });
+  const page = sendingPage(context.request, body);
+  // 16a: a code a link showed on another device, typed in this step's code field.
+  const linked =
+    live && Object.is(replay, null)
+      ? await sendLinkCode(definition, engine, live, body, context, page)
+      : null;
+  const result: SendResult =
+    linked ??
+    (await engine.send(definition, ref, event, body.input, {
+      eventId: body.eventId,
+      sender: "page",
+      request: context.request,
+      session: context.session,
+      page,
+    }));
   // The engine also replays an event id from an ended run of the same key; without the
   // cookie that run was never this request's to see.
   if (setsCookie && Object.is(live, null) && result.duplicate) {
@@ -443,10 +537,13 @@ async function apply(
 
   const after = Object.is(result.runId, null) ? showing : store.getRun(result.runId as string);
   const visible = after && Object.is(after.erasedAt, null) ? after : null;
-  const page = runPayload(flow, store, visible, engine.now(), shape);
+  const shown =
+    Object.is(visible, null) && handedOff
+      ? shownPage(engine.now())
+      : runPayload(flow, store, visible, engine.now(), shape);
   const extra = result.duplicate ? { duplicate: true } : {};
   if (result.applied) {
-    return answer(200, { ...page, errors: result.errors ?? {} }, true, extra);
+    return answer(200, { ...shown, errors: result.errors ?? {} }, true, extra);
   }
   switch (result.reason) {
     case "invalid": {
@@ -459,10 +556,10 @@ async function apply(
     case "server-only":
       return notFound();
     case "cooldown":
-      return answer(429, page, false);
+      return answer(429, shown, false);
     case "ignored":
-      return answer(200, page, false, extra);
+      return answer(200, shown, false, extra);
     default:
-      return answer(409, page, false, extra);
+      return answer(409, shown, false, extra);
   }
 }

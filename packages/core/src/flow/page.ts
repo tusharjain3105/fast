@@ -5,15 +5,24 @@
 import { _scopedRenderIds } from "../reactivity/env";
 import { serverStorage, type FastServerContext } from "../server/context";
 import { _csrfCookieName, CSRF_COOKIE } from "../server/csrf";
-import { error } from "../server/http-error";
+import { error, redirectError } from "../server/http-error";
 import { _isPrebuild } from "../ssr/prebuild";
 import { defaultFlowEngine, expireRun, isIdle } from "./engine";
 import { flowError } from "./errors";
 import { noteFlowForms, takeFlowMessage } from "./forms";
-import { createFlowHandle, type FlowHandle } from "./handle";
+import { createFlowHandle, type FlowHandle, type FlowScreen } from "./handle";
 import { isRunId } from "./ids";
 import { resolveRunRef } from "./keys";
-import { flowCookieName, type FlowPage, type FlowPageTimer, flowPayloadKey } from "./payload-key";
+import { hashHandoffSecret, sameHash } from "./link";
+import {
+  FINISHED_ELSEWHERE_NOTICE,
+  flowCookieName,
+  type FlowPage,
+  type FlowPageTimer,
+  flowPayloadKey,
+  flowStepPath,
+} from "./payload-key";
+import { claimFlowStep, noteFlowTitle } from "./steps";
 import type { FlowStore, RunRecord } from "./store";
 import type { AnyFlow, CompiledEvent, CompiledFlow, FlowData } from "./types";
 
@@ -40,6 +49,51 @@ export function flowCookieFor(
 ): { readonly name: string; readonly secure: boolean } {
   const secure = Object.is(_csrfCookieName(request), CSRF_COOKIE);
   return { name: secure ? `__Host-${flowCookieName(flow)}` : flowCookieName(flow), secure };
+}
+
+/**
+ * What a visitor's cookie reaches. The value is the run id; a device a link moved the run
+ * to holds `<run id>.<secret>`. Once a link moved the run, a plain cookie (the device that
+ * started it) is `handedOff`: it sees the first step with a notice, never the run's own.
+ */
+export interface VisitorRun {
+  readonly run: RunRecord | null;
+  readonly handedOff: boolean;
+}
+
+export function visitorRunOf(
+  store: FlowStore,
+  flow: string,
+  value: string | undefined,
+): VisitorRun {
+  if (typeof value !== "string") return { run: null, handedOff: false };
+  const dot = value.indexOf(".");
+  const id = dot < 0 ? value : value.slice(0, dot);
+  if (!isRunId(id)) return { run: null, handedOff: false };
+  const run = runById(store, flow, id);
+  if (!run) return { run: null, handedOff: false };
+  const handoffs = store.listHandoffs(run.id);
+  if (dot < 0) return { run, handedOff: handoffs.length > 0 };
+  const secret = hashHandoffSecret(run.id, value.slice(dot + 1));
+  return handoffs.some((hash) => sameHash(hash, secret))
+    ? { run, handedOff: false }
+    : { run: null, handedOff: false };
+}
+
+/** The starting device's view of a run a link finished elsewhere: the first step, a notice. */
+export function handedOffPayload(
+  flow: CompiledFlow,
+  store: FlowStore,
+  run: RunRecord,
+  now: number,
+): FlowPage {
+  const fresh = runPayload(flow, store, null, now, { showId: false, restartable: true });
+  return Object.freeze({
+    ...fresh,
+    rev: run.rev,
+    started: run.createdAt,
+    notice: FINISHED_ELSEWHERE_NOTICE,
+  });
 }
 
 /**
@@ -172,6 +226,7 @@ export function runPayload(
 ): FlowPage {
   const state = run?.state ?? flow.initial;
   const ended = !Object.is(run?.endedAt ?? null, null);
+  const shown = flow.states[state];
   return Object.freeze({
     state,
     view: viewOf(flow, run?.data ?? initialData(flow), state),
@@ -185,6 +240,8 @@ export function runPayload(
     events: Object.freeze(
       ended ? (options.restartable ? pageEvents(flow, flow.initial) : []) : pageEvents(flow, state),
     ),
+    title: shown?.pageTitle ?? null,
+    redirect: shown?.final ? (shown.redirect ?? null) : null,
   });
 }
 
@@ -227,17 +284,35 @@ function implicitRun(
   flow: CompiledFlow,
   store: FlowStore,
   context: FastServerContext,
-  visitorRun: string | undefined,
+  visitorRun: VisitorRun,
 ): RunRecord | null {
-  if (Object.is(flow.per, "visitor")) {
-    return isRunId(visitorRun) ? runById(store, flow.name, visitorRun) : null;
-  }
+  if (Object.is(flow.per, "visitor")) return visitorRun.run;
   if (Object.is(flow.per, "user")) {
     // Nobody signed in: the flow's initial step, and the first event answers 401 (10a).
     const user = pageUserKey(context);
     return user ? latestRun(store, flow.name, user) : null;
   }
   throw pageError(flow, "its per function keys each run, so a page passes the key: use({ ... })");
+}
+
+// `urls: true`: the page answers only at its current step's path; any other redirects there.
+function withStepUrl(context: FastServerContext, page: FlowPage): FlowPage {
+  const url = new URL(context.request.url);
+  const step = claimFlowStep(context.request);
+  const base = step?.base ?? (url.pathname.replace(/\/+$/, "") || "/");
+  if (!step || !Object.is(step.step, page.state)) {
+    throw redirectError(`${flowStepPath(base, page.state)}${url.search}`);
+  }
+  return Object.freeze({ ...page, urlBase: base });
+}
+
+/** Each state's `screen`, in the flow's order: what run.Screen switches between. */
+export function screensOf(flow: CompiledFlow): Record<string, FlowScreen> {
+  const screens: Record<string, FlowScreen> = {};
+  for (const state of Object.values(flow.states)) {
+    if (state.screen) screens[state.name] = state.screen as unknown as FlowScreen;
+  }
+  return screens;
 }
 
 /** What `flow.use(key?)` returns in a server render; its payload goes in the hydration state. */
@@ -257,7 +332,7 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
   // Every use() is a request read, whatever the per mode or access() reads: a cached
   // static or ISR fill must never hand one visitor's run to the next. Reading the run
   // cookie through the request's own jar is what records it (and BYPASSes the fill).
-  const visitorRun = context.cookies.get(flowCookieFor(flow.name, context.request).name);
+  const visitorCookie = context.cookies.get(flowCookieFor(flow.name, context.request).name);
   const engine = defaultFlowEngine();
   const store = engine.openedStore();
   if (!store) {
@@ -267,27 +342,39 @@ export function useFlowPage(definition: AnyFlow, key: unknown): FlowHandle {
     );
   }
   const now = engine.now();
+  const visitor = Object.is(flow.per, "visitor");
+  const visitorRun: VisitorRun = visitor
+    ? visitorRunOf(store, flow.name, visitorCookie)
+    : { run: null, handedOff: false };
   const found = Object.is(key, undefined)
     ? implicitRun(flow, store, context, visitorRun)
     : keyedRun(flow, store, key, context);
   // A visitor's run is reached by its cookie alone (9a): a key naming any other run is 404,
   // and the page's events and stream take the cookie's way, with no id in the page.
-  const visitor = Object.is(flow.per, "visitor");
-  if (visitor && found && !Object.is(found.id, visitorRun)) throw error(404);
+  if (visitor && found && !Object.is(found.id, visitorRun.run?.id)) throw error(404);
   const run = found ? currentRun(store, found, now) : null;
   const implicit = Object.is(key, undefined);
-  const shown = runPayload(flow, store, run, now, {
-    showId: !visitor,
-    restartable: implicit || visitor,
-  });
+  const rendered =
+    run && visitorRun.handedOff
+      ? handedOffPayload(flow, store, run, now)
+      : runPayload(flow, store, run, now, {
+          showId: !visitor,
+          restartable: implicit || visitor,
+        });
+  const ids = _scopedRenderIds();
+  const shown = flow.urls && ids ? withStepUrl(context, rendered) : rendered;
   // What a native form post left for this render (11a), read once and cleared.
   const message = takeFlowMessage(context, flow.name, shown.state);
   const page: FlowPage = Object.is(message, null) ? shown : Object.freeze({ ...shown, ...message });
   // Only a render ships state to the browser; a call from a handler just reads.
-  const ids = _scopedRenderIds();
   if (ids) {
+    if (!Object.is(page.title ?? null, null)) noteFlowTitle(context.request, page.title as string);
     ids.registry[flowPayloadKey(flow.name, key)] = page;
     noteFlowForms(flow.name, implicit ? null : page.id, page.state);
   }
-  return createFlowHandle(flow.name, page, { live: false, keyed: !implicit });
+  return createFlowHandle(flow.name, page, {
+    live: false,
+    keyed: !implicit,
+    screens: screensOf(flow),
+  });
 }

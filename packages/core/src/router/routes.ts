@@ -159,6 +159,11 @@ export function registerRoutes<const T extends readonly RouteConfig<any>[]>(rout
 export interface RouteMatchResult<P extends string = string> {
   route: RouteConfig<P>;
   params: ExtractParams<P>;
+  /**
+   * Matched through a flow step (PRD-150 `urls: true`): `<page>/<step>` renders the page,
+   * and the flow on it decides whether `step` is its current one.
+   */
+  step?: { readonly base: string; readonly name: string };
 }
 
 /**
@@ -171,6 +176,31 @@ export function matchRoute(pathname: string): RouteMatchResult | null {
     if (params === null) continue;
     // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
     return { route: route as any, params: params as any };
+  }
+  return matchFlowStep(pathname);
+}
+
+// A flow page navigates by server partial (it imports a .flow file), so only such a page
+// can stand for `<page>/<step>`; the server renders it and 404s when no flow claims the step.
+function matchFlowStep(pathname: string): RouteMatchResult | null {
+  const trimmed = pathname.replace(/\/+$/, "");
+  const cut = trimmed.lastIndexOf("/");
+  if (cut < 0) return null;
+  const segment = trimmed.slice(cut + 1);
+  if (Object.is(segment, "")) return null;
+  let name: string;
+  try {
+    name = decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+  const base = trimmed.slice(0, cut) || "/";
+  for (const route of _routes) {
+    if (!Object.is(route.serverNav, true)) continue;
+    const params = matchPath(route.path, base);
+    if (params === null) continue;
+    // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
+    return { route: route as any, params: params as any, step: { base, name } };
   }
   return null;
 }

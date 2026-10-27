@@ -5,6 +5,7 @@
 import { runInEffectScope } from "./effect-scope";
 import { createFlowEngine } from "./engine";
 import type { FlowEngine } from "./engine";
+import { LINK_GRACE_MS } from "./link";
 import { registryFlows } from "./registry";
 import type { FlowResolver } from "./registry";
 import type { StepCommit } from "./step";
@@ -116,6 +117,8 @@ export function createFlowRunner(options: FlowRunnerOptions): FlowRunner {
     for (const flow of flows.list()) {
       purged += store.purgeEndedRuns(flow.name, now - flow._compiled.retainMs, now, PURGE_LIMIT);
     }
+    // Used and expired links, kept a day so a late click still explains itself.
+    store.purgeLinks(now - LINK_GRACE_MS);
     return purged;
   }
 

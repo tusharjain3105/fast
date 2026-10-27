@@ -6,6 +6,8 @@
 // Subscribing is authorized as an event is: the visitor's cookie, the session's user, or
 // `?run=` plus `access()`. Anything else is the endpoint's 404; a run id alone grants nothing.
 
+import { AsyncResource } from "node:async_hooks";
+
 import { type FastServerContext, serverStorage } from "../server/context";
 import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
 import { sse } from "../sse";
@@ -15,12 +17,14 @@ import { isRunId } from "./ids";
 import { keyTopic, runTopic, watchFlowTopic } from "./live-bus";
 import {
   flowCookieFor,
+  handedOffPayload,
   isThenable,
   latestRun,
   openableById,
   pageUserKey,
   runById,
   runPayload,
+  visitorRunOf,
 } from "./page";
 import {
   FLOW_IDLE_EVENT,
@@ -45,6 +49,8 @@ interface Follow {
   readonly restartable: boolean;
   /** The run the page shows now, read fresh for every push. */
   read(store: FlowStore): RunRecord | null;
+  /** For the device that started a visitor's run: whether a link has moved it elsewhere since. */
+  handedOff?(store: FlowStore): boolean;
 }
 
 async function resolveFollow(
@@ -76,13 +82,15 @@ async function resolveFollow(
   }
   if (Object.is(flow.per, "visitor")) {
     const value = context.cookies.get(flowCookieFor(flow.name, context.request).name);
-    const run = isRunId(value) ? runById(store, flow.name, value) : null;
+    const run = visitorRunOf(store, flow.name, value).run;
     if (!run) return "idle";
+    const starting = !(value as string).includes(".");
     return {
       topic: runTopic(run.id),
       showId: false,
       restartable: true,
       read: (current) => runById(current, flow.name, run.id),
+      handedOff: starting ? (current) => current.listHandoffs(run.id).length > 0 : undefined,
     };
   }
   if (Object.is(flow.per, "user")) {
@@ -197,10 +205,15 @@ function stream(
   // The definition is looked up again for each push: `fast dev` reloads flow files.
   function current(target: Follow): FlowPush {
     const flow = (lookup(name) ?? definition)._compiled;
-    const { errors: _errors, ...push } = runPayload(flow, store, target.read(store), engine.now(), {
-      showId: target.showId,
-      restartable: target.restartable,
-    });
+    const run = target.read(store);
+    const page =
+      run && target.handedOff?.(store)
+        ? handedOffPayload(flow, store, run, engine.now())
+        : runPayload(flow, store, run, engine.now(), {
+            showId: target.showId,
+            restartable: target.restartable,
+          });
+    const { errors: _errors, ...push } = page;
     return push;
   }
 
@@ -243,9 +256,12 @@ function stream(
         checking = false;
       }
       push();
+      // A change arrives in the context of whatever caused it (another device's request):
+      // the re-check must read this stream's own cookies, so it runs in this context.
+      const here = AsyncResource.bind((fn: () => void): void => fn());
       const unwatch = watchFlowTopic(target.topic, (change) => {
         if (change.moved) emit(FLOW_MOVED_EVENT, {});
-        else void checkedPush();
+        else here(() => void checkedPush());
       });
       function stop(): void {
         stopped = true;

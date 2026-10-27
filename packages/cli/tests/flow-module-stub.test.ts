@@ -58,3 +58,30 @@ export default flow("checkout", { initial: "a", states: { a: {} } });
     expect(stub).toContain('export const x = flowServerOnly("flows/x.flow.ts", "x");');
   });
 });
+
+describe("buildFlowModuleStub(): screens (PRD-150 task 4)", () => {
+  it("imports each state's screen where the flow file did and hands them to flowClient", () => {
+    const source = `import { flow } from "@fast/core/flow";
+import EmailStep from "../components/email-step";
+import { CodeStep } from "../components/steps";
+import { sendCode } from "../lib/mail.server";
+export const login = flow("login", {
+  initial: "identify",
+  effects: { sendCode },
+  states: { identify: { screen: EmailStep }, otp: { screen: CodeStep }, done: { final: true } },
+});
+`;
+    const stub = buildFlowModuleStub("flows/login.flow.ts", source);
+    expect(stub).toContain('import __fastScreen0 from "../components/email-step";');
+    expect(stub).toContain('import { CodeStep as __fastScreen1 } from "../components/steps";');
+    expect(stub).toContain(
+      'export const login = flowClient("login", { "identify": __fastScreen0, "otp": __fastScreen1 });',
+    );
+    expect(stub).not.toContain("mail.server");
+  });
+
+  it("an inline screen fails the build with the fix", () => {
+    const source = `export const f = flow("f", { initial: "a", states: { a: { screen: () => null } } });`;
+    expect(() => buildFlowModuleStub("flows/f.flow.ts", source)).toThrow(/another file/);
+  });
+});

@@ -158,6 +158,8 @@ describe("use(): per visitor", () => {
       timers: [],
       now: clock,
       events: ["submit"],
+      title: null,
+      redirect: null,
     });
     expect(rowCount()).toBe(0);
   });
@@ -185,6 +187,8 @@ describe("use(): per visitor", () => {
       timers: [{ to: "identify", dueAt: clock + 10 * MINUTE }],
       now: clock,
       events: ["verify", "resend", "finish"],
+      title: null,
+      redirect: null,
     });
   });
 

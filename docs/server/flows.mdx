@@ -5,8 +5,8 @@ verifying a seller) written as states and the events each state accepts. Its run
 are saved in the database, every event applies once, and the timers and outside
 calls it schedules survive a restart. This page covers the engine, the server API
 and `login.use()`, which renders a run's real step on a page's first paint, sends its
-events (also by plain forms, without JavaScript) and follows it live; email links come
-in a later release.
+events (also by plain forms, without JavaScript) and follows it live, plus email links
+that are safe to open anywhere, step URLs, screens and focus on step change.
 
 ## API
 
@@ -42,6 +42,8 @@ Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js
 | `pin` | `true` | `false` runs every run on the latest code instead of the version it started on |
 | `view` | none | `({ data, state }) => value`: what a page sees of the run, as `run.view`. Nothing else of `data` reaches the browser. Without it `view` is `null` |
 | `access` | none | `({ data, session }) => boolean`: whether a page may open a run by a key it passes, or by `{ id }`. Without it a page can open only the visitor's or the user's own run |
+| `urls` | `false` | `true` gives each state a path under the page (`/login/otp`); see Step URLs below |
+| `page` | the sending page | Where a link lands, such as `"/login"`. Without it, the page the event that made the link came from |
 
 ### State options
 
@@ -51,13 +53,15 @@ Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js
 | `enter` | Runs on every entry into the state, after the handler, before the step is saved. Queue effects here |
 | `after` | `{ "10m": "target" }` moves on by itself; `{ "48h": { effect: "escalate" } }` calls an effect with the run's data and stays. Leaving the state cancels both |
 | `final` | The run ends here; its timers are cancelled |
-| `redirect`, `title` | Stored for the page part |
+| `redirect` | On a final state: where the page goes when the run reaches it, with JavaScript and through a plain form's 303. Not when a page opens on that state |
+| `title` | The page's document title (through the layouts' `titleTemplate`) while the run is in this state, and what is announced when the page moves to it. A state without one keeps the page's title |
+| `screen` | The component `run.Screen` renders for this state, given `{ run }`. Import it from another file: the flow file never reaches the browser, and the client build imports the screen where the flow file did. A screen defined in the flow file fails the build |
 
 ### Event options
 
 | Option | Meaning |
 |---|---|
-| `handle` | `async ({ input, data, to, fail, ignore, effect, db, start, key, run, actor, request, session }) => to(state, patch) \| fail(errors, patch) \| ignore()`, or a state name, or `ignore` |
+| `handle` | `async ({ input, data, to, fail, ignore, effect, db, start, link, key, run, actor, request, session }) => to(state, patch) \| fail(errors, patch) \| ignore()`, or a state name, or `ignore` |
 | `input` | A Standard Schema; invalid input returns `reason: "invalid"` with `issues` and saves nothing |
 | `from` | `"page"` or `"server"`, overriding the flow's |
 | `cooldown` | `"30s"`: the same event is refused for this long after it last applied |
@@ -116,6 +120,7 @@ interface FlowHandle {
   notice: string | null;                  // "This step was already completed" after a stale tab's event, with or without JavaScript
   cooldown(name): number;                 // whole seconds until name may be sent again
   timeLeft: number | null;                // whole seconds until the state's next timer
+  Screen: Component;                      // <run.Screen />: the current state's screen
 }
 ```
 
@@ -312,6 +317,113 @@ export default defineConfig({
 
 Each change is published as the run's id on the channel `fast:flow-live`, never its
 data; each process reads the run from the shared store and pushes to its own pages.
+
+### Email links: link()
+
+```ts
+otp: {
+  enter: ({ data, effect, link }) =>
+    effect("sendCode", {
+      accountId: data.accountId!,
+      link: link("linkVerified", { expires: "15m", otherDevice: "continue-here" }),
+    }),
+  on: {
+    verify: { input: z.object({ code: z.string() }), handle: checkCode },
+    linkVerified: { from: "server", handle: "done" },   // what the link applies
+  },
+},
+```
+
+`link(event, { expires?, otherDevice })`, in `enter` or a handler, returns an absolute
+URL, `https://your.site/_fast/link/<token>`. The token is 32 random characters (about
+190 bits); only its SHA-256 is stored, in the flow store's database, with the run, the
+event, the expiry (15 minutes by default), the page and the asking device. The URL holds
+no run id, user id or event id. The row is saved with the step that made it, so a step
+that rolls back leaves no link. The origin is `server.origin` from `fast.config.ts`, else
+the request's; `link()` in a step no request caused (a timer, a server `start()`) needs
+`server.origin`.
+
+The event must be server-only (not `from: "page"`): a page could otherwise send it
+without the link. `link()` throws `FLOW_LINK` for a page event, an unknown event, or no
+`otherDevice`.
+
+| Opened | What happens |
+|---|---|
+| Any GET | A page with one button that posts; nothing is applied. Mail scanners (Outlook Safe Links, Gmail's preview) open links before people do and use nothing up |
+| Same browser (its run cookie, its signed-in user, or `access()` for a keyed run) | The button applies the event and lands where typing the code would: a final state's `redirect`, else the flow's page |
+| Another device, `continue-here` | The button applies the event in this browser's request and session, so a sign-in the step does signs in this device. A visitor flow gives this device the run in its cookie. The device that started is never signed in by the click |
+| Another device, `code` | Nothing is applied; the page shows 6 digits, valid until the link expires. Typed in the starting device's own code field (any page event of the current step with a 6-digit `code` input), they apply the link's event there instead of that event. Five wrong codes use the link up |
+| Another device, `approve` | The page shows the asking device (browser and system from its User-Agent) and time, and "Yes, it was me" / "No, secure my account". Each posts the link's event with input `{ approved: true }` or `{ approved: false }`, so the handler branches. Opened in the starting browser, it applies as Yes |
+| Again | The event id comes from the token, so nothing applies twice; the page says "You already used this link" with the first answer |
+| Expired, used up, unknown | A page that says so (410), offering to start again on this device. Never a bare 404 |
+
+**The starting tab after continue-here.** When another device continues a visitor's
+run, that device's cookie names the run with a secret of its own. The starting device's
+cookie (the run id alone) then shows the flow's first step with `run.notice` "Finished
+on another device", and the initial step's events, so the person can start again
+there. Its open tabs get this as a live push; a reload shows the same. It is never
+shown the run's final step or redirect, so a sign-in that finished on a phone never
+looks signed in on the laptop.
+
+**What the flow's view can add.** `view()` returning `identifier` (such as the email)
+shows it on the expired page; returning `place` shows it on the approve page. Fast looks
+up no location: give a place only from your own lookup.
+
+**Your own page.** Fast's pages are plain and accessible. Replace them all with
+`routes/_flow-link.tsx`, rendered on the server alone (no hydration), given:
+
+```ts
+interface FlowLinkPageProps {
+  kind: "confirm" | "used" | "expired" | "code" | "approve";
+  title: string;                 // the heading
+  message: string;               // one sentence
+  action: string;                // confirm, approve: where the form posts; used, expired: the flow's page
+  csrf: { name: string; value: string } | null;   // a hidden field for the posting form
+  device: string | null;         // approve: "Chrome on macOS"
+  time: number | null;           // approve: when the run asked, epoch ms
+  place: string | null;          // approve: view().place
+  code: string | null;           // code: the 6 digits
+  identifier: string | null;     // view().identifier
+}
+```
+
+The form posts with `method="post"` to `action` and carries the `csrf` field; an approve
+form sends `approved=yes` or `approved=no` from its buttons. Links answer with
+`Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`.
+Used and expired links are deleted a day after, and with the run's retention or erasure.
+
+### Step URLs, screens and focus
+
+```ts
+export const login = flow("login", {
+  urls: true,
+  states: {
+    identify: { title: "Sign in", screen: IdentifyStep, on: { ... } },
+    otp: { title: "Enter your code", screen: CodeStep, on: { ... } },
+    done: { final: true, redirect: "/app" },
+  },
+});
+
+// routes/login.tsx
+export default function Login() {
+  const run = login.use();
+  return <main><run.Screen /></main>;   // or a <Switch on={run.state}> as before
+}
+```
+
+| Opt-in | What it does |
+|---|---|
+| `urls: true` | Each state has a path under the page: `/login/identify`, `/login/otp`. The bare page and any other step's path answer 302 to the current step's (the query kept). A step change in the browser adds a history entry for the new path. Back or Forward onto another step's path shows the current step and fixes the URL: the server decides the step, so Back does not undo one; give the state a `back` event for that. A path under a flow page that no `urls` flow claims is a 404 |
+| `screen` and `run.Screen` | Renders the current state's screen, given `{ run }`, without a `Switch`; a state without one renders nothing. A `Switch` keeps working |
+| `redirect` | See State options |
+| `title` | See State options |
+
+**Focus and announcement (U15).** When the page moves to a new step, the new step's
+first heading takes focus (with `tabindex="-1"` if it had none) and the step is
+announced through a polite live region: the state's `title`, else the heading's text.
+Not on first render. A scroll to the heading is smooth unless the visitor prefers
+reduced motion. This happens in the `<Switch>` (or `run.Screen`) that swaps the step
+in; a branch without a heading leaves it to the one that has.
 
 `send` never throws for a refused event. It throws for developer errors: a handler
 that returns nothing (`FLOW_HANDLER`), data that breaks the schema (`FLOW_DATA`), an
@@ -626,13 +738,15 @@ never loads the engine from the request path (it lives in `@fast/core/flow`, whi
 - No parallel states and no sub-flows that wait for a child's result. `start()` and
   `send()` between flows cover login and onboarding.
 - No serverless deploys: timers need a process that stays up (`fast start`).
-- Links come in a later release. A form with a file input or
+- A form with a file input or
   `enctype="multipart/form-data"` is not sent by the handle: it posts natively, and
   gets the 303 answer.
 - A form's hidden fields are added by the server render only: a form the browser
   builds after a step change (a `<Switch>` branch the handle swaps in) has none, and
   is sent by the handle.
-- `rateLimit` is stored but not enforced until then.
+- `rateLimit` is stored but not enforced until rate limits land.
+- `urls: true` needs the page rendered per request (`ssr`, or a `ppr` hole), as every
+  flow page is.
 - A page renders a flow per request. Every `use()` counts as a read of the request,
   whatever the `per` mode and whatever `access()` reads, so a static or ISR page that
   calls it is rendered per request and never cached (`X-Fast-Cache: BYPASS`, with a warning in

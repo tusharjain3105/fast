@@ -4,7 +4,7 @@
 
 import type { Database } from "bun:sqlite";
 
-import type { EventSenderKind, FlowData, ListQuery } from "./types";
+import type { EventSenderKind, FlowData, LinkOtherDevice, ListQuery } from "./types";
 
 export type { EventSenderKind } from "./types";
 
@@ -109,6 +109,38 @@ export interface TimerFailure {
   readonly retryAt: number | null;
   readonly now: number;
   readonly lastError: string;
+}
+
+/** How a link was used: in the run's browser, on another device, by its code, or used up. */
+export type LinkUse = "same" | "other" | "code" | "burned";
+
+/** What a link's first use answered, shown again on every later click. */
+export interface LinkResult {
+  readonly state: string;
+  readonly applied: boolean;
+  /** An approve link's answer. */
+  readonly approved?: boolean;
+}
+
+/** A `link()` token (PRD-150 FR6). Only its SHA-256 is stored; the URL holds the token. */
+export interface LinkRecord {
+  readonly hash: string;
+  readonly flow: string;
+  readonly runId: string;
+  readonly event: string;
+  readonly mode: LinkOtherDevice;
+  /** The page the run lives on, where the link lands. */
+  readonly page: string;
+  /** The browser and system that asked, read from the step's User-Agent. */
+  readonly device: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  /** For `otherDevice: "code"`: the hash of its 6-digit code. */
+  readonly codeHash: string | null;
+  readonly codeTries: number;
+  readonly usedAt: number | null;
+  readonly usedBy: LinkUse | null;
+  readonly result: LinkResult | null;
 }
 
 /** One bundled version of a flow's code (PRD-149 FR6). `code` is null once deleted after retirement. */
@@ -273,6 +305,24 @@ export interface FlowStore {
   renewLease(kind: "timer" | "effect", id: string, leaseUntil: number, next: number): boolean;
   /** The earliest due time of an unfired timer, a queued effect or an idle run, among these flows. */
   nextDueAt(flows: readonly string[]): number | null;
+
+  insertLink(link: LinkRecord): void;
+  getLink(hash: string): LinkRecord | null;
+  /** Marks the link used, only if it was not; false when another use came first. */
+  useLink(hash: string, at: number, by: LinkUse, result: LinkResult | null): boolean;
+  /** Records what a use answered, for a use marked before its event was sent. */
+  setLinkResult(hash: string, result: LinkResult): void;
+  /** The run's code links that still work at `now`. */
+  liveCodeLinks(runId: string, now: number): LinkRecord[];
+  /** Counts a wrong code against the link; at `max` the link is used up. Returns the tries. */
+  missLinkCode(hash: string, max: number, now: number): number;
+  /** Deletes links used or expired before `before`; returns how many. */
+  purgeLinks(before: number): number;
+  /** Records a device a link moved the run to (its cookie secret, hashed). */
+  addHandoff(runId: string, secretHash: string, at: number): void;
+  /** Whether the run moved to another device, and if so the secrets that reach it there. */
+  listHandoffs(runId: string): string[];
+  removeHandoff(runId: string, secretHash: string): void;
 
   close(): void;
 }

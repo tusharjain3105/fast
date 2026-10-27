@@ -4,7 +4,7 @@
 // real step, and events go to the endpoint (handle.ts).
 
 import { _readBootState, _readHydrationValue } from "../reactivity/env";
-import { _browserFlowHandle, type FlowHandle } from "./handle";
+import { _browserFlowHandle, type FlowHandle, type FlowScreen } from "./handle";
 import { type FlowPage, flowPayloadKey } from "./payload-key";
 
 /** The script a PPR response carries its holes' flow payloads in; holes ship no other state. */
@@ -35,8 +35,14 @@ export interface ClientFlow {
   use(key?: object): FlowHandle;
 }
 
-/** The client handle for the flow named `name`. */
-export function flowClient(name: string): ClientFlow {
+/**
+ * The client handle for the flow named `name`. `screens` are the states' `screen`
+ * components, which the client build imports where the flow file imported them.
+ */
+export function flowClient(
+  name: string,
+  screens: Readonly<Record<string, FlowScreen>> = {},
+): ClientFlow {
   return {
     name,
     use(key) {
@@ -50,7 +56,13 @@ export function flowClient(name: string): ClientFlow {
             `export const navigation = "server" to the page.`,
         );
       }
-      return _browserFlowHandle(name, entry, payload as FlowPage, !Object.is(key, undefined));
+      return _browserFlowHandle(
+        name,
+        entry,
+        payload as FlowPage,
+        !Object.is(key, undefined),
+        screens,
+      );
     },
   };
 }

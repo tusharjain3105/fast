@@ -273,7 +273,23 @@ export async function nativeAnswer(
     if (!Object.is(value, null)) writeMessage(jar, cookie, value as string, FLOW_MESSAGE_MAX_AGE);
     else if (!Object.is(jar.get(cookie.name), undefined)) writeMessage(jar, cookie, "", 0);
   }
-  return seeOther(fields.returnTo);
+  return seeOther((await reachedRedirect(answer)) ?? fields.returnTo);
+}
+
+// A step that reached a final state with `redirect` sends the page there, as the handle does.
+async function reachedRedirect(answer: Response): Promise<string | null> {
+  if (!Object.is(answer.status, 200)) return null;
+  let body: unknown = null;
+  try {
+    body = await answer.clone().json();
+  } catch {
+    return null;
+  }
+  if (!isPlainRecord(body) || !Object.is(body.applied, true)) return null;
+  const target = body.redirect;
+  if (typeof target !== "string") return null;
+  const path = safeReturnPath(target);
+  return Object.is(path, "/") && !Object.is(target, "/") ? null : path;
 }
 
 // Per render: the messages already taken (two use() calls of one flow see the same one),

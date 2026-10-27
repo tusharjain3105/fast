@@ -82,6 +82,20 @@ export interface EnterArgs<S extends string, D, EF = NoEffects> {
    * a refused or rolled-back step, and a no-op when that key already has a live run.
    */
   start(other: AnyFlow, input?: FlowData, options?: StartOptions): Promise<void>;
+  /**
+   * A single-use link that applies `event` (a server-only event) to this run, for an
+   * email. Absolute; the token is saved with this step, hashed, and holds no run id.
+   */
+  link(event: string, options: LinkOptions): string;
+}
+
+/** What a link does when it is opened in a browser other than the run's (PRD-150 FR6). */
+export type LinkOtherDevice = "continue-here" | "code" | "approve";
+
+export interface LinkOptions {
+  /** How long the link works. Default `"15m"`. */
+  readonly expires?: Duration;
+  readonly otherDevice: LinkOtherDevice;
 }
 
 export interface HandleArgs<S extends string, D, I, EF = NoEffects> extends EnterArgs<S, D, EF> {
@@ -138,8 +152,15 @@ export interface StateOptions<S extends string, D, E, EF = NoEffects> {
   readonly enter?: EnterFunction<S, D, EF>;
   readonly after?: { readonly [key: Duration]: S | TimerEffect };
   readonly final?: boolean;
+  /** On a final state: where the page goes when the run reaches it. */
   readonly redirect?: string;
+  /** The page title and the announcement when the page moves to this step. */
   readonly title?: string;
+  /**
+   * The component `run.Screen` renders for this step, given `{ run }`. Imported from
+   * another file: the flow file stays on the server, and the browser imports the screen.
+   */
+  readonly screen?: (props: { readonly run: never }) => unknown;
 }
 
 export interface ViewArgs<D> {
@@ -180,6 +201,10 @@ export interface FlowBaseOptions<
   readonly idle?: Duration;
   /** What a page may see of the run. Nothing else of `data` reaches the browser. */
   readonly view?: (args: ViewArgs<D>) => V;
+  /** Each state gets a path under the page (`/login/otp`); a request for another step redirects. */
+  readonly urls?: boolean;
+  /** The page the flow lives on, where a link lands; default: the page that sent the event. */
+  readonly page?: string;
   readonly access?: (args: AccessArgs<D>) => boolean | Promise<boolean>;
   readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K], EF> } & PO;
   readonly external?: readonly string[];
@@ -299,6 +324,9 @@ export interface CompiledState {
   readonly timers: readonly CompiledTimer[];
   readonly redirect: string | undefined;
   readonly title: string;
+  /** The title the flow set, null when it is the state's name. */
+  readonly pageTitle: string | null;
+  readonly screen: ((props: never) => unknown) | undefined;
 }
 
 export interface CompiledFlow {
@@ -324,6 +352,8 @@ export interface CompiledFlow {
   readonly secret: ReadonlySet<string>;
   /** Where the flow was defined, so a second file reusing the name is caught. */
   readonly site: string | null;
+  readonly urls: boolean;
+  readonly page: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +418,8 @@ export interface SendOptions {
   readonly sender?: EventSenderKind;
   readonly request?: Request;
   readonly session?: unknown;
+  /** The page the event was sent from, where a link made in this step lands. */
+  readonly page?: string;
 }
 
 /** One entry of a run's history. Inputs are as the step saved them. */

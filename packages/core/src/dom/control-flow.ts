@@ -29,6 +29,7 @@ import {
 import { IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _freshNode, _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
+import { _claimStepFocus } from "./step-focus";
 
 // ---------------------------------------------------------------------------
 // Reactive duck-type — matches both State<T> and Computed<T>.
@@ -1025,6 +1026,8 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
     insertBefore(end, built);
     // The first case is built into a detached fragment; whoever inserts it mounts it.
     if (start.isConnected) for (const node of inserted) fireMount(node);
+    // U15: a flow's step change swapped this branch in; its heading takes focus.
+    if (start.isConnected) _claimStepFocus(inserted);
   }
 
   const hydrateMatch = isHydrating ? firstMatch(matches, readValue(on)) : null;

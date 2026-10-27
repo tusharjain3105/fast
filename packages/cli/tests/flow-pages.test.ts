@@ -711,3 +711,103 @@ describe("fast build and fast start: a static page that uses a flow", () => {
     }
   }, 90_000);
 });
+
+// ---------------------------------------------------------------------------
+// Task 4: email links, the app's link page, and step URLs through dev and start
+// ---------------------------------------------------------------------------
+
+const TASK4: Record<string, string> = {
+  "fast.config.ts": `export default { validation: "optional", server: { origin: "https://mail.example.test" } };\n`,
+  "flows/magic.flow.ts": `import { flow } from "@fast/core/flow";
+const box = globalThis as { __magicLink?: string };
+export const magic = flow("magic", {
+  initial: "wait",
+  view: ({ data }) => ({ identifier: (data.email as string | undefined) ?? null }),
+  states: {
+    wait: {
+      title: "Check your email",
+      enter: ({ link }) => { box.__magicLink = link("go", { otherDevice: "approve" }); },
+      on: { go: { handle: ({ to }) => to("done") } },
+    },
+    done: { final: true },
+  },
+});
+export function lastMagicLink(): string | undefined { return box.__magicLink; }
+`,
+  "routes/api/magic.ts": `import { magic, lastMagicLink } from "../../flows/magic.flow";
+export async function GET() {
+  await magic.start({ email: "ada@example.com" }, { key: { visitor: crypto.randomUUID() } });
+  return { link: lastMagicLink() };
+}
+`,
+  "routes/_flow-link.tsx": `export default function LinkPage(props: { kind: string; title: string; device: string | null; identifier: string | null }) {
+  return <main id="app-link"><h1>{props.title}</h1><p>kind-{props.kind}</p><p>for-{props.identifier}</p></main>;
+}
+`,
+  "flows/stepper.flow.ts": `import { flow } from "@fast/core/flow";
+export const stepper = flow("stepper", {
+  from: "page",
+  urls: true,
+  initial: "first",
+  states: { first: { title: "First step", on: { next: "second" } }, second: {} },
+});
+`,
+  "routes/stepper.tsx": `import { stepper } from "../flows/stepper.flow";
+export default function Stepper() {
+  return <p id="step">step-{stepper.use().state}</p>;
+}
+`,
+};
+
+for (const mode of ["dev", "start"] as const) {
+  describe(`fast ${mode}: email links and step URLs (task 4)`, () => {
+    let dir: string;
+    let server: Server;
+
+    beforeAll(async () => {
+      dir = writeApp(`fast-flow-links-${mode}-`, TASK4);
+      if (mode === "start") {
+        const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
+        if (built.exitCode !== 0) {
+          throw new Error(built.stdout.toString() + built.stderr.toString());
+        }
+      }
+      server = await serve(dir, mode);
+    }, 90_000);
+
+    afterAll(async () => {
+      await server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("link() builds on server.origin; the app's _flow-link page renders the props", async () => {
+      const made = await fetch(`${server.origin}/api/magic`);
+      const { link } = (await made.json()) as { link: string };
+      expect(link).toMatch(/^https:\/\/mail\.example\.test\/_fast\/link\/[0-9A-Za-z]{32}$/);
+      const res = await fetch(`${server.origin}${new URL(link).pathname}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Firefox/130.0" },
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      const html = plain(await res.text());
+      expect(html).toContain('id="app-link"');
+      expect(html).toContain("kind-approve");
+      expect(html).toContain("for-ada@example.com");
+    });
+
+    it("urls: the bare page redirects to the step; the step path renders with its title", async () => {
+      const bare = await fetch(`${server.origin}/stepper`, { redirect: "manual" });
+      expect(bare.status).toBe(302);
+      expect(bare.headers.get("location")).toBe("/stepper/first");
+      const step = await fetch(`${server.origin}/stepper/first`);
+      expect(step.status).toBe(200);
+      const html = await step.text();
+      expect(plain(html)).toContain("step-first");
+      expect(html).toContain("<title>First step</title>");
+      const other = await fetch(`${server.origin}/stepper/second`, { redirect: "manual" });
+      expect(other.headers.get("location")).toBe("/stepper/first");
+      // A flow page without urls takes no step paths.
+      expect((await fetch(`${server.origin}/login/otp`)).status).toBe(404);
+    });
+  });
+}

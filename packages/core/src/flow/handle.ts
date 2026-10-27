@@ -5,14 +5,21 @@
 // Client code: it imports the reactivity primitives and the payload helpers, never the
 // engine or the store.
 
+import { Match, Switch } from "../dom/control-flow";
+import { h } from "../dom/h";
+import { _requestStepFocus } from "../dom/step-focus";
 import { batch } from "../reactivity/batch";
+import { compute } from "../reactivity/compute";
 import { state } from "../reactivity/state";
+import { applyStepTitle } from "../router/client-title";
+import { _writeShallowHref } from "../router/url";
 import { problemIssues } from "../validation/error";
 import { randomBase62 } from "./ids";
 import {
   FLOW_EVENT_ID_FIELD,
   FLOW_IDLE_EVENT,
   FLOW_MOVED_EVENT,
+  FLOW_PAGE_HEADER,
   FLOW_PUSH_EVENT,
   FLOW_RETURN_FIELD,
   FLOW_STATE_FIELD,
@@ -21,6 +28,7 @@ import {
   type FlowPush,
   flowEventUrl,
   flowLiveUrl,
+  flowStepPath,
   parseFlowEventPath,
   stableJson,
 } from "./payload-key";
@@ -121,7 +129,13 @@ export interface FlowHandle<
   cooldown(name: keyof E & string): number;
   /** Whole seconds until the current state's next timer moves the run on; null with none. */
   readonly timeLeft: number | null;
+  /** The current state's `screen`, given `{ run }`; nothing for a state without one. */
+  readonly Screen: () => Node;
 }
+
+/** A state's `screen`: a component given the run's handle. */
+// oxlint-disable-next-line typescript/no-explicit-any -- screens type their own props
+export type FlowScreen = (props: { readonly run: any }) => unknown;
 
 interface Cell<T> {
   get(): T;
@@ -287,9 +301,17 @@ export function createFlowHandle<
 >(
   flow: string,
   initial: FlowPage,
-  options: { readonly live: boolean; readonly keyed?: boolean },
+  options: {
+    readonly live: boolean;
+    readonly keyed?: boolean;
+    /** State name to its screen, in the flow's order. */
+    readonly screens?: Readonly<Record<string, FlowScreen>>;
+  },
 ): FlowHandle<S, V, E> {
   const live = options.live;
+  const screens = options.screens ?? {};
+  // `urls: true`: the page's path, under which each step has its own.
+  const urlBase = initial.urlBase ?? null;
   // Only a page that passed a key or { id } names its run in the URL; access() checks it.
   // A visitor's run is found by its cookie and a user's by the session.
   const keyed = options.keyed ?? false;
@@ -361,6 +383,7 @@ export function createFlowHandle<
   function adopt(payload: FlowPage | FlowPush): void {
     offset = payload.now - Date.now();
     started = payload.started ?? 0;
+    if (live && !Object.is(payload.state, fields.state.peek()) && stepChanged(payload)) return;
     const errors =
       "errors" in payload
         ? (payload.errors ?? {})
@@ -381,6 +404,28 @@ export function createFlowHandle<
     });
     scheduleTicks();
     followRun();
+  }
+
+  // A new step (FR7, U15): a final state's redirect leaves the page; otherwise the URL
+  // follows the step, the title changes, and the new heading takes focus. True when the
+  // page is leaving.
+  function stepChanged(payload: FlowPage | FlowPush): boolean {
+    const target = payload.redirect;
+    if (typeof target === "string" && target.startsWith("/") && !target.startsWith("//")) {
+      globalThis.location?.assign(target);
+      return true;
+    }
+    const title = payload.title ?? null;
+    _requestStepFocus(title);
+    if (!Object.is(urlBase, null) && typeof location !== "undefined") {
+      const path = flowStepPath(urlBase as string, payload.state);
+      if (!Object.is(location.pathname, path)) {
+        const href = new URL(`${path}${location.search}`, location.href).href;
+        _writeShallowHref(href, { push: true, reload: false, throttle: 0 });
+      }
+    }
+    if (title) applyStepTitle(title);
+    return false;
   }
 
   function isBehind(payload: { readonly started?: number; readonly rev: number }): boolean {
@@ -406,7 +451,11 @@ export function createFlowHandle<
   // Live updates (FR5): a push applies only when it is newer than what the page shows.
   function receive(push: FlowPush): void {
     if (compareRuns(push, { started, rev: fields.rev.peek() }) <= 0) return;
-    adopt(push);
+    batch(() => {
+      adopt(push);
+      // A link finished the run on another device: this tab says so.
+      if (typeof push.notice === "string") notice.set(push.notice);
+    });
   }
 
   function closeStream(): void {
@@ -520,7 +569,12 @@ export function createFlowHandle<
     try {
       response = await fetch(flowEventUrl(flow, job.name, urlRun()), {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          // Where a link this event's step makes should land.
+          [FLOW_PAGE_HEADER]: `${location.pathname}${location.search}`,
+        },
         credentials: "same-origin",
         body: JSON.stringify({ eventId: job.eventId, state: job.shown, input: job.input ?? null }),
         signal,
@@ -650,7 +704,23 @@ export function createFlowHandle<
     return Object.is(due, undefined) ? 0 : secondsUntil(due as number, serverNow());
   }
 
+  // run.Screen: the current state's screen through a Switch, so hydration, focus and
+  // announcement work as they do for a hand-written one.
+  function Screen(): Node {
+    const names = Object.keys(screens);
+    return Switch({
+      on: live ? compute(() => fields.state.get()) : fields.state.get(),
+      children: names.map((name) =>
+        Match({
+          is: name,
+          children: () => h(screens[name] as never, { run: handle }) as Node,
+        }),
+      ),
+    } as never);
+  }
+
   const handle = {
+    Screen,
     get state() {
       return fields.state.get();
     },
@@ -706,6 +776,20 @@ export function createFlowHandle<
 
   const onOnline = (): void => retry();
   globalThis.addEventListener?.("online", onOnline);
+  // urls: Back or Forward onto another step's path shows the current step and fixes the URL.
+  const onPopState = (): void => {
+    if (Object.is(urlBase, null) || typeof location === "undefined") return;
+    const here = location.pathname.replace(/\/+$/, "") || "/";
+    const parent = here.slice(0, here.lastIndexOf("/")) || "/";
+    if (!Object.is(here, urlBase) && !Object.is(parent, urlBase)) return;
+    const path = flowStepPath(urlBase as string, fields.state.peek());
+    if (Object.is(here, path)) return;
+    const href = new URL(`${path}${location.search}`, location.href).href;
+    // The url store follows (so url readers see the step), and the entry is fixed now.
+    _writeShallowHref(href, { push: false, reload: false, throttle: 0 });
+    if (!Object.is(location.href, href)) history.replaceState(history.state, "", href);
+  };
+  globalThis.addEventListener?.("popstate", onPopState);
   // A tab shown again re-dials a stream that had nothing to follow or gave up.
   const onVisible = (): void => {
     if (Object.is(document.visibilityState, "hidden")) return;
@@ -734,6 +818,7 @@ export function createFlowHandle<
       disposed = true;
       closeStream();
       globalThis.removeEventListener?.("online", onOnline);
+      globalThis.removeEventListener?.("popstate", onPopState);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisible);
       }
@@ -756,13 +841,14 @@ export function _browserFlowHandle(
   entry: string,
   payload: FlowPage,
   keyed: boolean,
+  screens: Readonly<Record<string, FlowScreen>> = {},
 ): FlowHandle {
   const existing = cached.get(entry);
   if (existing) {
     controls.get(existing)?.adopt(payload);
     return existing;
   }
-  const handle = createFlowHandle(flow, payload, { live: true, keyed });
+  const handle = createFlowHandle(flow, payload, { live: true, keyed, screens });
   cached.set(entry, handle);
   return handle;
 }

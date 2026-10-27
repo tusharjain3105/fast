@@ -7,7 +7,8 @@ export type FlowErrorCode =
   | "FLOW_QUERY"
   | "FLOW_OPERATION"
   | "FLOW_PAGE"
-  | "FLOW_PREBUILT";
+  | "FLOW_PREBUILT"
+  | "FLOW_LINK";
 
 export interface FlowError extends Error {
   readonly code: FlowErrorCode;

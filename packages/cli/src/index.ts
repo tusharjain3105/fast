@@ -5,9 +5,12 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import { FLOW_LINK_PATH } from "../../core/src/flow/link";
 import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
+import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
 import { _setMiddlewarePrefixes, middlewarePrefixes } from "../../core/src/middleware/prefixes";
+import { redirectResponse, toNavRedirect } from "../../core/src/middleware/redirect";
 import { coveredPrefixes, isCoveredPath, resolveChain } from "../../core/src/middleware/resolve";
 import {
   loadMiddlewareEntries,
@@ -42,6 +45,7 @@ import {
   httpErrorJson,
   httpErrorPage,
   isHttpError,
+  isRedirectError,
 } from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
@@ -108,6 +112,9 @@ const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
 
 /** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
+/** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
+const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
+
 function isClientHttpError(error: unknown): error is HttpError {
   return isHttpError(error) && error.status < 500;
 }
@@ -977,6 +984,8 @@ export default function Page() {
       routes: LoadableRoute[];
       /** Each layout file, project-relative, to its module (PRD-110). */
       layouts?: Record<string, { filePath: string; load: () => PageModule | Promise<PageModule> }>;
+      /** `routes/_flow-link.tsx`, the app's own email link page (PRD-150), when it has one. */
+      flowLinkPage?: { filePath: string; load: () => PageModule | Promise<PageModule> } | null;
     }
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
@@ -1907,8 +1916,11 @@ export default function Page() {
       params: RouteParams,
       data: unknown,
     ): string | undefined {
+      // A flow step's own title (PRD-150) stands in for the page's, under the same templates.
+      const request = serverStorage.getStore()?.request;
+      const stepTitle = request === undefined ? undefined : _flowPageTitle(request);
       return resolveTitle({
-        page: { title: pageModule.title },
+        page: { title: stepTitle ?? pageModule.title },
         layouts: layoutModules.map((layoutModule, i) => ({
           title: layoutModule.title,
           titleTemplate: layoutModule.titleTemplate,
@@ -2012,7 +2024,13 @@ export default function Page() {
      * A 500: the dev error page, sealed like a page; in production a terse page, naming the
      * request id the log line carries when errors are hidden.
      */
-    function errorResponse(error: unknown): Response {
+    function errorResponse(error: unknown, req?: Request): Response {
+      // A flow page with urls sending the visitor to the current step (PRD-150). A client
+      // navigation cannot act on a 302 (fetch follows it), so it gets the redirect as JSON.
+      if (isRedirectError(error)) {
+        const redirect = redirectResponse(error.location, error.status);
+        return req !== undefined && isNavigationFetch(req) ? toNavRedirect(redirect) : redirect;
+      }
       // error(404) thrown while a page renders, such as a flow's use() refusing a run. A 5xx
       // keeps the generic answer below: its message may hold internals.
       if (isClientHttpError(error)) return httpErrorPage(error);
@@ -2361,7 +2379,11 @@ export default function Page() {
       clientFile: string | null;
       /** The pre-rendered page this pathname names, when there is one. */
       staticHtml: string | null;
-      page: { route: LoadableRoute; params: RouteParams } | null;
+      page: {
+        route: LoadableRoute;
+        params: RouteParams;
+        step?: { readonly base: string; readonly name: string };
+      } | null;
     };
 
     function prodPlanFor(pathname: string): ProdPlan {
@@ -2377,7 +2399,11 @@ export default function Page() {
         page:
           match === null
             ? null
-            : { route: match.route as LoadableRoute, params: match.params as RouteParams },
+            : {
+                route: match.route as LoadableRoute,
+                params: match.params as RouteParams,
+                step: match.step,
+              },
       };
     }
 
@@ -2413,10 +2439,10 @@ export default function Page() {
         );
       }
       if (plan.page !== null) {
-        const { route } = plan.page;
+        const { route, step } = plan.page;
         const params = freshParams(plan.page.params);
         // After the chain: a middleware may have set a cookie on a cacheable page.
-        return afterChain(withMiddleware(req, () => renderPage(req, url, route, params)));
+        return afterChain(withMiddleware(req, () => renderMatched(req, url, route, params, step)));
       }
       // Paths no route claims still run their chain: a middleware adding
       // security headers or refusing a caller has to cover the 404 too.
@@ -3171,15 +3197,63 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           });
         } catch (err) {
           // Hidden, errorResponse logs it under the request id it answers with.
-          if (!hideErrors && !isClientHttpError(err)) console.error(err);
+          if (!hideErrors && !isClientHttpError(err) && !isRedirectError(err)) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
           // Dev: return a styled error page with message + source-mapped stack.
           // Production: a terse 500 (no internals leaked).
-          return errorResponse(err);
+          return errorResponse(err, req);
         }
       });
+    }
+
+    /**
+     * The app's own link page, `routes/_flow-link.tsx` (PRD-150, 12a): its default export,
+     * given the page's props, rendered on the server alone. Null when the app has none.
+     */
+    function flowLinkPage():
+      | ((props: import("../../core/src/flow/link-endpoint").FlowLinkPageProps) => Promise<string>)
+      | undefined {
+      // A built server reads it from the manifest, which a binary without sources carries.
+      const built = isDev ? undefined : (manifest?.flowLinkPage ?? undefined);
+      const file =
+        built?.filePath ??
+        FLOW_LINK_PAGE_EXTENSIONS.map((ext) => join(routesDir, `_flow-link.${ext}`)).find(
+          (candidate) => existsSync(candidate),
+        );
+      if (file === undefined) return undefined;
+      return async (props) => {
+        if (isDev) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+        const module = (await (built
+          ? built.load()
+          : import(isDev ? `${file}?update=${Date.now()}` : file))) as { default?: unknown };
+        if (typeof module.default !== "function") {
+          throw new Error(`${file} has no default export to render.`);
+        }
+        const { h } = await import("../../core/src/dom/h");
+        const Component = module.default as (props: unknown) => Node;
+        const html = await renderToString(() => h(Component as never, props as never) as Node);
+        return html.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+      };
+    }
+
+    /**
+     * renderPage for a match, which may have come through a flow step (PRD-150 urls):
+     * `<page>/<step>` renders the page, and is a 404 unless a flow on it took the step.
+     */
+    async function renderMatched(
+      req: Request,
+      url: URL,
+      route: LoadableRoute,
+      params: RouteParams,
+      step: { readonly base: string; readonly name: string } | undefined,
+    ): Promise<Response> {
+      if (step === undefined) return renderPage(req, url, route, params);
+      _markFlowStep(req, step.base, step.name);
+      const response = await renderPage(req, url, route, params);
+      if (_flowStepClaimed(req)) return response;
+      return new Response("Not Found", { status: 404 });
     }
 
     // Settles once every .server module is registered. The server listens before the
@@ -3189,8 +3263,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     // PRD-150: the flow event endpoint, set once flows have started; an app with no flow
     // has no such route, so the path falls through to the app like any other.
     let flowEvents: ((req: Request) => Promise<Response>) | null = null;
+    // The email links a flow's link() makes land under /_fast/link/ (PRD-150 FR6).
     const isFlowEventPath = (pathname: string): boolean =>
-      flowEvents !== null && pathname.startsWith(`${FLOW_EVENT_PATH}/`);
+      flowEvents !== null &&
+      (pathname.startsWith(`${FLOW_EVENT_PATH}/`) || pathname.startsWith(`${FLOW_LINK_PATH}/`));
 
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
@@ -3727,7 +3803,7 @@ export default undefined;
         if (route) {
           const routeParams = (match?.params ?? {}) as RouteParams;
           const pageResponse = await withMiddleware(req, () =>
-            renderPage(req, url, route, routeParams),
+            renderMatched(req, url, route, routeParams, match?.step),
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
           return privateIfCookie(pageResponse);
@@ -3982,6 +4058,8 @@ export default undefined;
           return null;
         }
         const { route, params } = plan.page;
+        // A flow page's title and redirects depend on its run (PRD-150): the general path.
+        if (Object.is(route.serverNav, true)) return null;
         const pageModule = loadedNow(route.load?.());
         if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
         const layouts: LayoutComponent[] = [];
@@ -4389,10 +4467,18 @@ export default undefined;
         onError: (describe: string, error: unknown, requestId?: string) =>
           logFailure(`[flows] ${describe} threw`, error, requestId),
       };
-      flowEvents = (req) =>
-        parseFlowLivePath(new URL(req.url).pathname) === null
+      const { handleFlowLink } = await import("../../core/src/flow/link-endpoint");
+      const { _setFlowLinkOrigin } = await import("../../core/src/flow/link");
+      // link() builds absolute URLs on server.origin when it is set.
+      _setFlowLinkOrigin(fillOrigin);
+      const flowLinkOptions = { ...flowEventOptions, renderPage: flowLinkPage() };
+      flowEvents = (req) => {
+        const pathname = new URL(req.url).pathname;
+        if (pathname.startsWith(`${FLOW_LINK_PATH}/`)) return handleFlowLink(req, flowLinkOptions);
+        return parseFlowLivePath(pathname) === null
           ? handleFlowEvent(req, flowEventOptions)
           : handleFlowLive(req, flowEventOptions);
+      };
       const names = flowsRuntime.flows;
       const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
       console.log(
@@ -4735,6 +4821,7 @@ export default undefined;
     // Every layout is an entrypoint, so its CSS is a chunk of its own (build.ts layoutIdentities).
     const layoutFiles = routeIndex.layoutFiles().sort();
     entrypoints.push(...layoutFiles);
+
     const knownLayouts = new Set(layoutFiles);
     const layoutChains = routes.map((r) =>
       layoutChain(routesDir, r.filePath, (file) => knownLayouts.has(file)),
@@ -4898,6 +4985,15 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
       return `${JSON.stringify(rel)}: { filePath: ${JSON.stringify(rel)}, load: () => ${idFor(rel)} }`;
     });
 
+    // The app's own email link page (PRD-150): fast start renders it on the server only.
+    const flowLinkFile = FLOW_LINK_PAGE_EXTENSIONS.map((ext) =>
+      join(routesDir, `_flow-link.${ext}`),
+    ).find((candidate) => existsSync(candidate));
+    const flowLinkEntry =
+      flowLinkFile === undefined
+        ? "null"
+        : `{ filePath: ${JSON.stringify(relative(projectPath, flowLinkFile))}, load: () => ${idFor(relative(projectPath, flowLinkFile))} }`;
+
     const manifestSource = `
 // Auto-generated route manifest. Do not edit.
 //
@@ -4919,6 +5015,8 @@ export const middleware = [
 export const layouts = {
   ${manifestLayoutEntries.join(",\n  ")}
 };
+
+export const flowLinkPage = ${flowLinkEntry};
 `;
     await Bun.write(manifestPath, manifestSource);
 
