@@ -728,3 +728,275 @@ describe("redirect on a final state, without JavaScript", () => {
     expect(sent.location).toBe("/app");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 4 review: single use under concurrent clicks, the origin, forged cookies
+// ---------------------------------------------------------------------------
+
+function runCookies(answer: Answer): string[] {
+  return answer.cookies.filter((line) => line.startsWith(`${flowCookieName("login")}=`));
+}
+
+describe("handleFlowLink(): concurrent clicks claim the link once", () => {
+  it("continue-here: two POSTs at once, exactly one applies and sets a cookie", async () => {
+    loginFlow();
+    const laptop = await startOnLaptop();
+    const [a, b] = await Promise.all([
+      click(links[0] as string, { agent: PHONE, session: {} }),
+      click(links[0] as string, { agent: PHONE, session: {} }),
+    ]);
+    expect(runCookies(a).length + runCookies(b).length).toBe(1);
+    expect(store.listHandoffs(runOf(laptop))).toHaveLength(1);
+    const applied = store.listEvents(runOf(laptop)).filter((entry) => entry.name === "viaLink");
+    expect(applied).toHaveLength(1);
+  });
+
+  it("approve: two answers at once, the first claim wins and the other applies nothing", async () => {
+    loginFlow("approve");
+    const laptop = await startOnLaptop();
+    await Promise.all([
+      click(links[0] as string, { agent: PHONE }, { approved: "no" }),
+      click(links[0] as string, { agent: PHONE }, { approved: "yes" }),
+    ]);
+    const answers = store.listEvents(runOf(laptop)).filter((entry) => entry.name === "viaLink");
+    expect(answers).toHaveLength(1);
+    expect(["locked", "done"]).toContain(store.getRun(runOf(laptop))?.state as string);
+  });
+
+  it("code: the right code sent twice at once applies the link's event once", async () => {
+    loginFlow("code");
+    const laptop = await startOnLaptop();
+    const token = pathOf(links[0] as string)
+      .split("/")
+      .pop() as string;
+    const session: Session = {};
+    await Promise.all(
+      [eventId(), eventId()].map((id) =>
+        event(
+          "/_fast/flow/login/verify",
+          { eventId: id, state: "otp", input: { code: linkCode(token) } },
+          { cookie: laptop, session },
+        ),
+      ),
+    );
+    const applied = store.listEvents(runOf(laptop)).filter((entry) => entry.name === "viaLink");
+    expect(applied).toHaveLength(1);
+  });
+
+  it("code: parallel wrong guesses still use the link up after five", async () => {
+    loginFlow("code");
+    const laptop = await startOnLaptop();
+    const token = pathOf(links[0] as string)
+      .split("/")
+      .pop() as string;
+    const right = linkCode(token);
+    const wrong = ["000000", "000001", "000002", "000003", "000004", "000005"].filter(
+      (code) => code !== right,
+    );
+    await Promise.all(
+      wrong
+        .slice(0, 5)
+        .map((code) =>
+          event(
+            "/_fast/flow/login/verify",
+            { eventId: eventId(), state: "otp", input: { code } },
+            { cookie: laptop },
+          ),
+        ),
+    );
+    const late = await event(
+      "/_fast/flow/login/verify",
+      { eventId: eventId(), state: "otp", input: { code: right } },
+      { cookie: laptop },
+    );
+    expect(late.body).toMatchObject({ state: "otp" });
+  });
+});
+
+describe("visitor cookies after a link moved the run", () => {
+  async function handedOff(): Promise<{ laptop: string; phoneValue: string }> {
+    loginFlow();
+    const laptop = await startOnLaptop();
+    const sent = await click(links[0] as string, { agent: PHONE, session: {} });
+    const value = (runCookies(sent)[0] as string).split(";")[0].split("=")[1] as string;
+    return { laptop, phoneValue: value };
+  }
+
+  it("a forged or wrong secret reaches nothing", async () => {
+    const { laptop } = await handedOff();
+    for (const forged of [
+      `${runOf(laptop)}.wrongsecret`,
+      `${runOf(laptop)}.`,
+      `${runOf(laptop)}..x`,
+    ]) {
+      const sent = await event(
+        "/_fast/flow/login/submit",
+        { eventId: eventId(), state: "done" },
+        { cookie: `${flowCookieName("login")}=${forged}` },
+      );
+      // No run behind the cookie: the page shows the first step and a new run starts.
+      expect(sent.body.state).not.toBe("done");
+    }
+  });
+
+  it("the run id alone, after the handoff, shows the first step with the notice", async () => {
+    const { laptop } = await handedOff();
+    const sent = await event(
+      "/_fast/flow/login/verify",
+      { eventId: eventId(), state: "otp", input: { code: "111111" } },
+      { cookie: laptop },
+    );
+    expect(sent.body).toMatchObject({ state: "identify", notice: FINISHED_ELSEWHERE_NOTICE });
+  });
+});
+
+describe("the page a link lands on", () => {
+  for (const named of ["//evil.example", "/\\evil.example", "https://evil.example/x"]) {
+    it(`X-Fast-Page ${JSON.stringify(named)} lands on /`, async () => {
+      flow("login", {
+        from: "page",
+        initial: "identify",
+        states: {
+          identify: { on: { submit: "otp" } },
+          otp: {
+            enter: ({ link }) => {
+              links.push(link("viaLink", { otherDevice: "continue-here" }));
+            },
+            on: { viaLink: { from: "server", handle: "profile" } },
+          },
+          profile: {},
+        },
+      });
+      const request = new Request("http://localhost/_fast/flow/login/submit", {
+        method: "POST",
+        headers: headersFor({}, { "Content-Type": "application/json", "X-Fast-Page": named }),
+        body: JSON.stringify({ eventId: eventId(), state: "identify" }),
+      });
+      const sent = await call(request, (req) =>
+        handleFlowEvent(req, { withContext: withContext({}) }),
+      );
+      const cookie = runCookies(sent)[0]?.split(";")[0] as string;
+      const landed = await click(links[0] as string, { cookie });
+      expect(landed.location).toBe("/");
+    });
+  }
+
+  it("a cross-site Referer lands on /", async () => {
+    flow("login", {
+      from: "page",
+      initial: "identify",
+      states: {
+        identify: { on: { submit: "otp" } },
+        otp: {
+          enter: ({ link }) => {
+            links.push(link("viaLink", { otherDevice: "continue-here" }));
+          },
+          on: { viaLink: { from: "server", handle: "profile" } },
+        },
+        profile: {},
+      },
+    });
+    const request = new Request("http://localhost/_fast/flow/login/submit", {
+      method: "POST",
+      headers: headersFor(
+        {},
+        { "Content-Type": "application/json", Referer: "https://evil.example/login" },
+      ),
+      body: JSON.stringify({ eventId: eventId(), state: "identify" }),
+    });
+    const sent = await call(request, (req) =>
+      handleFlowEvent(req, { withContext: withContext({}) }),
+    );
+    const cookie = runCookies(sent)[0]?.split(";")[0] as string;
+    expect((await click(links[0] as string, { cookie })).location).toBe("/");
+  });
+
+  it("a link whose run was erased shows the expired page", async () => {
+    const login = loginFlow();
+    const laptop = await startOnLaptop();
+    await login.erase({ id: runOf(laptop) });
+    const page = await open(links[0] as string);
+    expect(page.status).toBe(410);
+    expect(page.text).toContain("This link has expired");
+  });
+});
+
+describe("link(): the origin in production", () => {
+  it("in production, without server.origin, link() throws rather than trust the Host header", async () => {
+    let thrown: unknown = null;
+    const login = flow("login", {
+      from: "page",
+      initial: "identify",
+      states: {
+        identify: { on: { submit: "otp" } },
+        otp: {
+          enter: ({ link }) => {
+            try {
+              link("viaLink", { otherDevice: "continue-here" });
+            } catch (error) {
+              thrown = error;
+            }
+          },
+          on: { viaLink: { from: "server", handle: "otp" } },
+        },
+      },
+    });
+    const before = Bun.env.NODE_ENV;
+    Bun.env.NODE_ENV = "production";
+    try {
+      await login.send({ visitor: "v" }, "submit", undefined, {
+        request: new Request("http://attacker.example/_fast/flow/login/submit"),
+      });
+    } finally {
+      Bun.env.NODE_ENV = before;
+    }
+    expect(isFlowError(thrown) && thrown.code).toBe("FLOW_LINK");
+    expect(String(thrown)).toContain("server.origin");
+  });
+
+  it("fast start requires it whatever NODE_ENV says; server.origin satisfies it", async () => {
+    let thrown: unknown = null;
+    const login = flow("login", {
+      initial: "a",
+      states: {
+        a: {
+          enter: ({ link }) => {
+            try {
+              links.push(link("go", { otherDevice: "code" }));
+            } catch (error) {
+              thrown = error;
+            }
+          },
+          on: { go: "a" },
+        },
+      },
+    });
+    _setFlowLinkOrigin(null, { required: true });
+    await login.send({ visitor: "v1" }, "go", undefined, {
+      request: new Request("http://attacker.example/x"),
+    });
+    expect(String(thrown)).toContain("server.origin");
+    _setFlowLinkOrigin("https://site.example", { required: true });
+    thrown = null;
+    await login.send({ visitor: "v2" }, "go", undefined, {
+      request: new Request("http://attacker.example/x"),
+    });
+    expect(thrown).toBeNull();
+    expect(links.at(-1)).toMatch(/^https:\/\/site\.example\/_fast\/link\//);
+  });
+
+  it("in development it falls back to the request's origin, with one warning", async () => {
+    const warnings: unknown[] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => void warnings.push(args.join(" "));
+    try {
+      loginFlow();
+      await startOnLaptop();
+      await startOnLaptop();
+    } finally {
+      console.warn = warn;
+    }
+    expect(links[0]).toMatch(/^http:\/\/localhost\//);
+    expect(warnings.filter((line) => String(line).includes("server.origin"))).toHaveLength(1);
+  });
+});

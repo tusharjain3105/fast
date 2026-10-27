@@ -419,6 +419,10 @@ async function apply(
     approved = answer as boolean;
     input = { approved };
   }
+  // Claimed before anything else: of two clicks at once only one goes on; the other is
+  // shown the used page, with no cookie and no handoff of its own.
+  if (!store.useLink(link.hash, now, same ? "same" : "other", null)) return seeOther(url.pathname);
+  const answered = Object.is(approved, undefined) ? {} : { approved };
   // Another device continuing a visitor's run gets the run under a secret of its own, so the
   // device that started it (its plain cookie) can be told the run finished elsewhere.
   const moves = !same && Object.is(link.mode, "continue-here") && Object.is(flow.per, "visitor");
@@ -437,14 +441,11 @@ async function apply(
     });
   } catch (error) {
     if (secretHash) store.removeHandoff(run.id, secretHash);
+    store.setLinkResult(link.hash, { state: run.state, applied: false, ...answered });
     throw error;
   }
   if (!result.applied && secretHash) store.removeHandoff(run.id, secretHash);
-  store.useLink(link.hash, now, same ? "same" : "other", {
-    state: result.state,
-    applied: result.applied,
-    ...(Object.is(approved, undefined) ? {} : { approved }),
-  });
+  store.setLinkResult(link.hash, { state: result.state, applied: result.applied, ...answered });
   if (!result.applied || (Object.is(link.mode, "approve") && !same)) return seeOther(url.pathname);
   if (secret) {
     const cookie = flowCookieFor(flow.name, context.request);

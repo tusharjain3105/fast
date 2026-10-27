@@ -112,6 +112,11 @@ const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
 
 /** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
+/** A client route registration's `flowSteps` field, empty for a page without step paths. */
+function flowStepsField(steps: readonly string[] | undefined): string {
+  return steps === undefined ? "" : `, flowSteps: ${JSON.stringify(steps)}`;
+}
+
 /** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
 const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
 
@@ -753,7 +758,7 @@ export default function Page() {
     }
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const {
       privateIfCookie,
       readCacheConfig,
@@ -1050,9 +1055,16 @@ export default function Page() {
       return null;
     }
 
+    // `fast dev` names each route shadowing a urls flow's step once; `fast build` fails on it.
+    const stepCollisionsShown = new Set<string>();
     function pageRoutesFrom(
       entries: import("../../core/src/router/scanner").ScannedRouteEntry[],
     ): LoadableRoute[] {
+      for (const line of flowStepCollisions(entries)) {
+        if (stepCollisionsShown.has(line)) continue;
+        stepCollisionsShown.add(line);
+        console.warn(kleur.yellow(`[flows] ${line}`));
+      }
       return entries
         .filter((entry) => entry.hasPage)
         .map((entry) => ({
@@ -1061,6 +1073,7 @@ export default function Page() {
           page: placeholderPage as unknown as LoadableRoute["page"],
           serverNav: entry.navigation === "server",
           loader: entry.hasLoader,
+          ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
         }));
     }
 
@@ -3017,7 +3030,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
+              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
             );
           }
 
@@ -4469,8 +4482,8 @@ export default undefined;
       };
       const { handleFlowLink } = await import("../../core/src/flow/link-endpoint");
       const { _setFlowLinkOrigin } = await import("../../core/src/flow/link");
-      // link() builds absolute URLs on server.origin when it is set.
-      _setFlowLinkOrigin(fillOrigin);
+      // link() builds absolute URLs on server.origin; fast start will not use the Host header.
+      _setFlowLinkOrigin(fillOrigin, { required: !isDev });
       const flowLinkOptions = { ...flowEventOptions, renderPage: flowLinkPage() };
       flowEvents = (req) => {
         const pathname = new URL(req.url).pathname;
@@ -4775,7 +4788,7 @@ export default undefined;
 
     // Discover routes
     const scannedRoutes = await scanRoutes(routesDir, routesName);
-    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
     const routeIndex = createRouteIndex(routesDir, routesName);
     writeRouteMap(projectPath, routeIndex.files());
@@ -4814,7 +4827,14 @@ export default undefined;
         filePath: entry.filePath,
         loader: entry.hasLoader,
         serverNav: entry.navigation === "server",
+        flowSteps: entry.flowSteps,
       }));
+    // PRD-150: a route at a urls flow's step path would shadow that step.
+    const stepCollisions = flowStepCollisions(scannedRoutes);
+    if (stepCollisions.length > 0) {
+      for (const line of stepCollisions) console.error(kleur.red(`✖ ${line}`));
+      process.exit(1);
+    }
 
     const entrypoints = routes.map((r) => r.filePath);
 
@@ -4848,7 +4868,7 @@ export default undefined;
           : `import Route${i} from ${JSON.stringify(r.filePath)};`,
       );
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader} }`,
+        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
       );
     }
 
@@ -4953,7 +4973,10 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
         (route.socketFile === undefined
           ? ""
           : `, socketFile: ${JSON.stringify(route.socketFile)}`) +
-        (route.navigation === undefined ? "" : `, navigation: ${JSON.stringify(route.navigation)}`);
+        (route.navigation === undefined
+          ? ""
+          : `, navigation: ${JSON.stringify(route.navigation)}`) +
+        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`);
       return (
         `{ path: ${JSON.stringify(route.path)}, file: ${JSON.stringify(route.file)}, ` +
         `hasPage: ${route.hasPage}, hasLoader: ${route.hasLoader}${optional}, ` +

@@ -12,6 +12,8 @@ export interface RouteExports {
   calls: Record<string, string>;
   /** The module imports a `.flow` file for its values, so the page renders a flow (PRD-150). */
   importsFlow: boolean;
+  /** Those `.flow` modules' specifiers, as written: their `urls` flows give the page step paths. */
+  flowImports: string[];
 }
 
 // `./login.flow`, `../flows/login.flow.ts`: the marker is the last segment before the extension.
@@ -123,12 +125,14 @@ export function readRouteExports(filename: string, source: string): RouteExports
   const calls: Record<string, string> = {};
   let hasStarExport = false;
   let importsFlow = false;
+  const flowImports: string[] = [];
 
   for (const node of program.body as unknown as ExportNode[]) {
     if (node.type === "ImportDeclaration") {
       const from = node.source?.value;
       if (node.importKind !== "type" && typeof from === "string" && isFlowModuleSpecifier(from)) {
         importsFlow = true;
+        flowImports.push(from);
       }
       continue;
     }
@@ -172,5 +176,5 @@ export function readRouteExports(filename: string, source: string): RouteExports
     }
   }
 
-  return { names, literals, hasStarExport, calls, importsFlow };
+  return { names, literals, hasStarExport, calls, importsFlow, flowImports };
 }

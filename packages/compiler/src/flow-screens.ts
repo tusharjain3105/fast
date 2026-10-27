@@ -130,3 +130,50 @@ export function readFlowScreens(
   walk(program.body);
   return found;
 }
+
+/**
+ * The step paths a flow file's `urls: true` flows give the pages that use them: every
+ * state name, the built-in `cancelled`, and `expired` with `idle`. Empty when the file
+ * cannot be read: a page then has no step paths, never wrong ones.
+ */
+export function readFlowSteps(filename: string, source: string): string[] {
+  let program: { body: unknown };
+  try {
+    const parsed = parseSync(filename, source, { sourceType: "module", lang: langFor(filename) });
+    if (parsed.errors.length > 0) return [];
+    program = parsed.program as unknown as { body: unknown };
+  } catch {
+    return [];
+  }
+  const steps = new Set<string>();
+  function visitFlow(call: Node): void {
+    const options = ((call.arguments as Node[] | undefined) ?? [])[1];
+    if (!isNode(options) || !Object.is(options.type, "ObjectExpression")) return;
+    const urls = propertyOf(options, "urls");
+    if (!urls || !Object.is(urls.value, true)) return;
+    const states = propertyOf(options, "states");
+    if (!states || !Object.is(states.type, "ObjectExpression")) return;
+    for (const property of (states.properties as Node[] | undefined) ?? []) {
+      const name = keyName(property);
+      if (name !== null) steps.add(name);
+    }
+    if (propertyOf(options, "idle")) steps.add("expired");
+    steps.add("cancelled");
+  }
+  function walk(value: unknown): void {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (!isNode(value)) return;
+    if (Object.is(value.type, "CallExpression")) {
+      const callee = value.callee as Node;
+      if (Object.is(callee.type, "Identifier") && Object.is(callee.name, "flow")) visitFlow(value);
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (!Object.is(key, "type") && typeof child === "object" && child !== null) walk(child);
+    }
+  }
+  walk(program.body);
+  return [...steps];
+}

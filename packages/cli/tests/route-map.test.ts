@@ -32,6 +32,7 @@ describe("renderRouteMap() - generated declarations", () => {
             hasStarExport: false,
             calls: {},
             importsFlow: false,
+            flowImports: [],
           },
         },
         {
@@ -44,6 +45,7 @@ describe("renderRouteMap() - generated declarations", () => {
             hasStarExport: false,
             calls: {},
             importsFlow: false,
+            flowImports: [],
           },
         },
       ],

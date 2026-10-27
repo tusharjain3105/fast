@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { readFlowScreens } from "../src/flow-screens";
+import { readFlowScreens, readFlowSteps } from "../src/flow-screens";
 
 // PRD-150 task 4 (FR7): a flow file stays on the server, but its states' screens are UI.
 // The client stub imports each screen from where the flow file imported it.
@@ -57,5 +57,23 @@ describe("readFlowScreens(): screens by flow and state", () => {
         `export const f = flow("f", { initial: "a", states: { a: {} } });`,
       ),
     ).toEqual({});
+  });
+});
+
+describe("readFlowSteps(): the step paths of flows with urls: true", () => {
+  it("the states of each flow that sets urls: true, built-in ones too, and nothing for others", () => {
+    const source = `
+      export const a = flow("a", { urls: true, initial: "x", states: { x: {}, "y": {} } });
+      export const b = flow("b", { initial: "z", states: { z: {} } });
+      export const c = flow("c", { urls: false, initial: "w", states: { w: {} } });
+    `;
+    expect(readFlowSteps("f.flow.ts", source)).toEqual(["x", "y", "cancelled"]);
+    const idle = source.replace("urls: true,", 'urls: true, idle: "1h",');
+    expect(readFlowSteps("f.flow.ts", idle)).toEqual(["x", "y", "expired", "cancelled"]);
+    expect(readFlowSteps("g.flow.ts", source.replace("urls: true", "urls: false"))).toEqual([]);
+  });
+
+  it("an unparsable file has none", () => {
+    expect(readFlowSteps("bad.flow.ts", "export const = ;")).toEqual([]);
   });
 });

@@ -136,4 +136,11 @@ export let later = query(() => 2);`,
       expect(readRouteExports("page.tsx", source).importsFlow).toBe(false);
     }
   });
+
+  it("lists the .flow modules it imports, so a page's step paths can be read (PRD-150 task 4)", () => {
+    const source = `import { login } from "../flows/login.flow";
+import type { Shape } from "../flows/other.flow";
+import { x } from "./helpers";`;
+    expect(readRouteExports("page.tsx", source).flowImports).toEqual(["../flows/login.flow"]);
+  });
 });

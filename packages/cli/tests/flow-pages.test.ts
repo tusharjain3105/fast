@@ -753,8 +753,22 @@ export const stepper = flow("stepper", {
 });
 `,
   "routes/stepper.tsx": `import { stepper } from "../flows/stepper.flow";
+const seen = globalThis as { __renders?: number };
 export default function Stepper() {
+  seen.__renders = (seen.__renders ?? 0) + 1;
   return <p id="step">step-{stepper.use().state}</p>;
+}
+`,
+  // A flow page without urls: its paths below are the plain 404, with no render.
+  "routes/counted.tsx": `import { login } from "../flows/login.flow";
+const seen = globalThis as { __renders?: number };
+export default function Counted() {
+  seen.__renders = (seen.__renders ?? 0) + 1;
+  return <p id="step">step-{login.use().state}</p>;
+}
+`,
+  "routes/api/renders.ts": `export function GET() {
+  return { renders: (globalThis as { __renders?: number }).__renders ?? 0 };
 }
 `,
 };
@@ -809,5 +823,50 @@ for (const mode of ["dev", "start"] as const) {
       // A flow page without urls takes no step paths.
       expect((await fetch(`${server.origin}/login/otp`)).status).toBe(404);
     });
+
+    it("a path under a flow page that is not a urls step: the plain 404, nothing rendered", async () => {
+      const renders = async (): Promise<number> =>
+        ((await (await fetch(`${server.origin}/api/renders`)).json()) as { renders: number })
+          .renders;
+      expect((await fetch(`${server.origin}/counted`)).status).toBe(200);
+      const before = await renders();
+      for (const path of ["/counted/identify", "/counted/x", "/stepper/junk"]) {
+        const res = await fetch(`${server.origin}${path}`, { redirect: "manual" });
+        expect(res.status).toBe(404);
+      }
+      expect(await renders()).toBe(before);
+    });
   });
 }
+
+describe("a route at a urls flow's step path (task 4 review)", () => {
+  it("fails fast build, naming both files", () => {
+    const dir = writeApp("fast-flow-collide-", {
+      ...TASK4,
+      "routes/stepper/second.tsx": `export default function Second() { return <p>second</p>; }\n`,
+    });
+    try {
+      const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
+      const log = built.stdout.toString() + built.stderr.toString();
+      expect(built.exitCode).not.toBe(0);
+      expect(log).toContain("/stepper/second");
+      expect(log).toContain('the step "second"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it("fast dev warns once", async () => {
+    const dir = writeApp("fast-flow-collide-dev-", {
+      ...TASK4,
+      "routes/stepper/second.tsx": `export default function Second() { return <p>second</p>; }\n`,
+    });
+    const server = await serve(dir, "dev");
+    try {
+      expect(server.output()).toContain('the step "second"');
+    } finally {
+      await server.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});

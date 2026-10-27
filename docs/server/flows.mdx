@@ -339,9 +339,14 @@ URL, `https://your.site/_fast/link/<token>`. The token is 32 random characters (
 190 bits); only its SHA-256 is stored, in the flow store's database, with the run, the
 event, the expiry (15 minutes by default), the page and the asking device. The URL holds
 no run id, user id or event id. The row is saved with the step that made it, so a step
-that rolls back leaves no link. The origin is `server.origin` from `fast.config.ts`, else
-the request's; `link()` in a step no request caused (a timer, a server `start()`) needs
-`server.origin`.
+that rolls back leaves no link.
+
+**Set `server.origin` in production.** The link is built on `server.origin` from
+`fast.config.ts`. A request's Host header is whatever the sender wrote, so a link built
+on it could point an email at another site with a live token in it. Under `fast start`
+(or `NODE_ENV=production`) `link()` throws `FLOW_LINK` without `server.origin`; `fast dev`
+falls back to the request's origin and warns once. `link()` in a step no request caused (a
+timer, a server `start()`) needs `server.origin` everywhere.
 
 The event must be server-only (not `from: "page"`): a page could otherwise send it
 without the link. `link()` throws `FLOW_LINK` for a page event, an unknown event, or no
@@ -354,7 +359,7 @@ without the link. `link()` throws `FLOW_LINK` for a page event, an unknown event
 | Another device, `continue-here` | The button applies the event in this browser's request and session, so a sign-in the step does signs in this device. A visitor flow gives this device the run in its cookie. The device that started is never signed in by the click |
 | Another device, `code` | Nothing is applied; the page shows 6 digits, valid until the link expires. Typed in the starting device's own code field (any page event of the current step with a 6-digit `code` input), they apply the link's event there instead of that event. Five wrong codes use the link up |
 | Another device, `approve` | The page shows the asking device (browser and system from its User-Agent) and time, and "Yes, it was me" / "No, secure my account". Each posts the link's event with input `{ approved: true }` or `{ approved: false }`, so the handler branches. Opened in the starting browser, it applies as Yes |
-| Again | The event id comes from the token, so nothing applies twice; the page says "You already used this link" with the first answer |
+| Again | The link is claimed before its event is sent, so of two clicks, even at the same moment, one applies and the other gets "You already used this link" with the first answer, and no cookie |
 | Expired, used up, unknown | A page that says so (410), offering to start again on this device. Never a bare 404 |
 
 **The starting tab after continue-here.** When another device continues a visitor's
@@ -363,7 +368,9 @@ cookie (the run id alone) then shows the flow's first step with `run.notice` "Fi
 on another device", and the initial step's events, so the person can start again
 there. Its open tabs get this as a live push; a reload shows the same. It is never
 shown the run's final step or redirect, so a sign-in that finished on a phone never
-looks signed in on the laptop.
+looks signed in on the laptop. This is for `per: "visitor"` flows only: a per-user or keyed
+run belongs to an account, not a device, so another device continuing it applies the
+event and every open page simply follows the run.
 
 **What the flow's view can add.** `view()` returning `identifier` (such as the email)
 shows it on the expired page; returning `place` shows it on the approve page. Fast looks
@@ -413,7 +420,7 @@ export default function Login() {
 
 | Opt-in | What it does |
 |---|---|
-| `urls: true` | Each state has a path under the page: `/login/identify`, `/login/otp`. The bare page and any other step's path answer 302 to the current step's (the query kept). A step change in the browser adds a history entry for the new path. Back or Forward onto another step's path shows the current step and fixes the URL: the server decides the step, so Back does not undo one; give the state a `back` event for that. A path under a flow page that no `urls` flow claims is a 404 |
+| `urls: true` | Each state has a path under the page: `/login/identify`, `/login/otp`. The paths are read from the flow file when routes are scanned, for pages that import it; any other path under the page is the ordinary 404, and a route file at a step's path fails `fast build` (`fast dev` warns). The bare page and any other step's path answer 302 to the current step's (the query kept). A step change in the browser adds a history entry for the new path. Back or Forward onto another step's path shows the current step and fixes the URL: the server decides the step, so Back does not undo one; give the state a `back` event for that |
 | `screen` and `run.Screen` | Renders the current state's screen, given `{ run }`, without a `Switch`; a state without one renders nothing. A `Switch` keeps working |
 | `redirect` | See State options |
 | `title` | See State options |

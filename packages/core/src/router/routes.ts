@@ -43,6 +43,8 @@ export interface RouteConfig<P extends string = string> {
   serverNav?: boolean;
   // The page exports a loader (PRD-74): client navigation fetches its data before rendering.
   loader?: boolean;
+  // PRD-150 `urls: true`: the steps of its flow, each served at `<path>/<step>`.
+  flowSteps?: readonly string[];
   // The page's `title` export (PRD-125), resolved on client navigation.
   title?: unknown;
   // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`.
@@ -90,6 +92,7 @@ export interface CompiledRoute {
   revalidate?: number;
   serverNav?: boolean;
   loader?: boolean;
+  flowSteps?: readonly string[];
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
   _regex: RegExp;
   _paramNames: string[];
@@ -180,8 +183,8 @@ export function matchRoute(pathname: string): RouteMatchResult | null {
   return matchFlowStep(pathname);
 }
 
-// A flow page navigates by server partial (it imports a .flow file), so only such a page
-// can stand for `<page>/<step>`; the server renders it and 404s when no flow claims the step.
+// A page whose flow has `urls: true` stands for `<page>/<step>`, for that flow's states
+// only (read from its files at scan time); its use() redirects to the current step.
 function matchFlowStep(pathname: string): RouteMatchResult | null {
   const trimmed = pathname.replace(/\/+$/, "");
   const cut = trimmed.lastIndexOf("/");
@@ -196,7 +199,7 @@ function matchFlowStep(pathname: string): RouteMatchResult | null {
   }
   const base = trimmed.slice(0, cut) || "/";
   for (const route of _routes) {
-    if (!Object.is(route.serverNav, true)) continue;
+    if (!route.flowSteps?.includes(name)) continue;
     const params = matchPath(route.path, base);
     if (params === null) continue;
     // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result

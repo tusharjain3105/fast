@@ -23,10 +23,20 @@ const TOKEN = /^[0-9A-Za-z]{32}$/;
 const CODE = /^\d{6}$/;
 
 let configuredOrigin: string | null = null;
+let originRequired = false;
+let warnedHost = false;
 
-/** `server.origin` from fast.config.ts: links are built on it instead of the request's host. */
-export function _setFlowLinkOrigin(origin: string | null): void {
+/**
+ * `server.origin` from fast.config.ts: links are built on it. `required` (fast start)
+ * refuses to fall back to the request's Host header, which the visitor chooses.
+ */
+export function _setFlowLinkOrigin(
+  origin: string | null,
+  options: { readonly required?: boolean } = {},
+): void {
   configuredOrigin = Object.is(origin, null) ? null : (origin as string).replace(/\/+$/, "");
+  originRequired = options.required ?? false;
+  warnedHost = false;
 }
 
 function sha256(text: string): string {
@@ -142,9 +152,27 @@ function checkEvent(flow: CompiledFlow, event: unknown): string {
 
 function originOf(flow: CompiledFlow, request: Request | undefined): string {
   if (!Object.is(configuredOrigin, null)) return configuredOrigin as string;
+  // A request's Host header is whatever the sender wrote: an emailed link built on it
+  // could point at another site, and carry a live token there.
+  if (originRequired || Object.is(process.env.NODE_ENV, "production")) {
+    throw linkError(
+      flow,
+      "needs server.origin in fast.config.ts in production, such as " +
+        '{ server: { origin: "https://example.com" } }: the Host header is the visitor\'s ' +
+        "to choose, so an emailed link is never built on it",
+    );
+  }
   if (request) {
     try {
-      return new URL(request.url).origin;
+      const origin = new URL(request.url).origin;
+      if (!warnedHost) {
+        warnedHost = true;
+        console.warn(
+          `[flows] link() built a URL on this request's host (${origin}); set server.origin ` +
+            "in fast.config.ts, which production requires",
+        );
+      }
+      return origin;
     } catch {
       // Fall through to the error below.
     }
