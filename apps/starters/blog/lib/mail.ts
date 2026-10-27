@@ -64,9 +64,15 @@ export async function send(mail: Mail, options: { key?: string } = {}): Promise<
 
 // Said once per process, since the flow bundle and the routes can each load this file.
 const said = globalThis as { __blogMailNotice?: boolean };
-if (!mailReady() && said.__blogMailNotice !== true) {
+if (said.__blogMailNotice !== true) {
   said.__blogMailNotice = true;
-  console.log(
-    "Mail: no transport (MAIL_TRANSPORT), so sign-in codes and emails are off; password sign-in works. See lib/mail.ts.",
-  );
+  if (!mailReady()) {
+    console.log(
+      "Mail: no transport (MAIL_TRANSPORT), so sign-in codes and emails are off; password sign-in works. See lib/mail.ts.",
+    );
+  } else if (transportName() === "outbox" && process.env.NODE_ENV === "production") {
+    console.warn(
+      "Mail: MAIL_TRANSPORT=outbox in production writes every email, sign-in codes included, to .fast/outbox and the log, and sends none. Add a real transport (lib/mail.ts).",
+    );
+  }
 }

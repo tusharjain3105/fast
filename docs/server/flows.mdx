@@ -799,16 +799,22 @@ routes/login/index.tsx     login.use() and a Switch over run.state
 to `password`, or to `otp` when the account prefers codes. A right password on a device
 the account has not used goes to `otp` too. Five wrong tries go to `locked` for 15
 minutes. The code is never stored: it is derived from a nonce saved with the step, and
-`resend` makes a new nonce, so re-entering `otp` sends a new code.
+`resend` makes a new nonce, so re-entering `otp` sends a new code. Wrong passwords and codes
+are counted per address in the app's database, not in the run, so going back or clearing the
+cookie does not reset them; codes sent are capped per address the same way.
+`identify` tells whether an account exists, a choice the starter makes so sign-up needs no page
+of its own; to hide it, send every address to `password` (an unknown one fails like a wrong
+password) and sign up elsewhere.
 
 ```ts
 // flows/login.flow.ts. findAccount, signIn, maskEmail and the other helpers are the
-// starter's own, in lib/accounts.server.ts, lib/mail.ts and session.ts; the email texts are cut.
+// starter's own, in lib/accounts.server.ts, lib/mail.ts and session.ts; the email texts and
+// the cap on codes sent per address are cut.
 export const login = flow("login", {
   data: z.object({
     email: z.string().default(""),
     userId: z.number().optional(),
-    attempts: z.number().default(0),
+    lockNotice: z.boolean().default(false),
     newDevice: z.boolean().default(false),
     created: z.boolean().default(false),
     codeNonce: z.string().optional(),
@@ -834,8 +840,9 @@ export const login = flow("login", {
           input: z.object({ email: Email }),
           handle({ input, to, request }) {
             const account = findAccount(input.email);
-            const fresh = { email: input.email, attempts: 0, created: false };
+            const fresh = { email: input.email, created: false, lockNotice: false };
             if (account === null) return to("create", fresh);
+            if (recentFailures(input.email) >= 5) return to("locked", fresh);
             const patch = { ...fresh, userId: account.id, newDevice: !knownDevice(account.id, deviceIdFrom(request)) };
             if (mailReady() && account.prefersCode) return to("otp", { ...patch, codeNonce: newCodeNonce() });
             return to("password", patch);
@@ -862,17 +869,20 @@ export const login = flow("login", {
       on: {
         submit: {
           input: z.object({ password: z.string().min(1, "Enter your password.") }),
-          async handle({ input, data, to, fail }) {
+          async handle({ input, data, to, fail, db }) {
+            if (recentFailures(data.email) >= 5) return to("locked");
             if (await checkPassword(data.userId!, input.password)) {
-              if (data.newDevice && mailReady()) return to("otp", { attempts: 0, codeNonce: newCodeNonce() });
+              if (data.newDevice && mailReady()) return to("otp", { codeNonce: newCodeNonce() });
               return to("done");
             }
-            const attempts = data.attempts + 1;
-            if (attempts >= 5) return to("locked", { attempts });
-            return fail({ password: `Wrong password, ${5 - attempts} tries left` }, { attempts });
+            // Counted per address in the app's database: back or a new cookie does not reset it.
+            const failures = recentFailures(data.email) + 1;
+            db.write((tx) => recordFailure(tx, data.email));
+            if (failures >= 5) return to("locked", { lockNotice: true });
+            return fail({ password: `Wrong password, ${5 - failures} tries left` });
           },
         },
-        useOtp: { handle: ({ to }) => to("otp", { attempts: 0, codeNonce: newCodeNonce() }) },
+        useOtp: { handle: ({ to }) => to("otp", { codeNonce: newCodeNonce() }) },
         back: "identify",
       },
     },
@@ -888,11 +898,12 @@ export const login = flow("login", {
       on: {
         verify: {
           input: z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }),
-          handle({ input, data, to, fail }) {
+          handle({ input, data, to, fail, db }) {
             if (codeMatches(data.codeNonce, input.code)) return to("done");
-            const attempts = data.attempts + 1;
-            if (attempts >= 5) return to("locked", { attempts });
-            return fail({ code: `That code is not right, ${5 - attempts} tries left` }, { attempts });
+            const failures = recentFailures(data.email) + 1;
+            db.write((tx) => recordFailure(tx, data.email));
+            if (failures >= 5) return to("locked", { lockNotice: true });
+            return fail({ code: `That code is not right, ${5 - failures} tries left` });
           },
         },
         resend: { cooldown: "30s", handle: ({ to }) => to("otp", { codeNonce: newCodeNonce() }) },
@@ -902,7 +913,9 @@ export const login = flow("login", {
     },
     locked: {
       title: "Too many tries",
-      enter: ({ data, effect }) => effect("lockNotice", { to: data.email }),
+      enter: ({ data, effect }) => {
+        if (data.lockNotice) effect("lockNotice", { to: data.email });   // once, when this run locked it
+      },
       after: { "15m": "identify" },
     },
     done: {

@@ -294,7 +294,7 @@ function refusedName(key: string): boolean {
 }
 
 // HTML boolean attributes: their presence is the value, so `disabled="false"` disables.
-const BOOLEAN_ATTRIBUTES = new Set([
+export const _BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
   "allowfullscreen",
   "async",
   "autofocus",
@@ -343,7 +343,7 @@ function ssrAttribute(key: string, value: unknown): string {
   _ssrFlag = reactive;
   if ((val === null || val === undefined) && omitsNullish(key)) return "";
   if (isAbsentHandler(key, val)) return "";
-  if (BOOLEAN_ATTRIBUTES.has(key.toLowerCase())) {
+  if (_BOOLEAN_ATTRIBUTES.has(key.toLowerCase())) {
     // A forwarded optional prop (disabled={props.disabled}) with none given is off, as the
     // client's `el.disabled = undefined` is.
     if (val === null || val === undefined || val === false) return "";

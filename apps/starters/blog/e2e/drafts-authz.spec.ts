@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { signIn } from "./mailbox";
+import { signUp } from "./mailbox";
 
 // GET /api/articles?status=draft had no session check at all, while POST on the
 // same route correctly 401s. An unauthenticated request got back every author's
@@ -24,13 +24,18 @@ test.describe("draft visibility", () => {
   });
 
   test("a signed-in author sees only their own drafts", async ({ page }) => {
-    await signIn(page, "demo@fast.dev", "password123");
+    const author = await signUp(page);
+    const drafted = await page.request.post("/api/articles", {
+      data: { title: "Mine", body: "A draft of my own.", status: "draft" },
+    });
+    expect(drafted.ok()).toBe(true);
 
     const res = await page.request.get("/api/articles?status=draft");
     expect(res.status()).toBe(200);
     const body = (await res.json()) as { articles: { status: string; author: string }[] };
     expect(body.articles.every((a) => a.status === "draft")).toBe(true);
-    expect(body.articles.every((a) => a.author === "demo@fast.dev")).toBe(true);
+    expect(body.articles.length).toBe(1);
+    expect(body.articles.every((a) => a.author === author)).toBe(true);
   });
 
   // The page renders on the server without the session, so it must not read drafts there.

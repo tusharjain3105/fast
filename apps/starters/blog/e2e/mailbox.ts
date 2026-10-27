@@ -77,3 +77,19 @@ export async function signIn(page: Page, email: string, password: string): Promi
   }
   await expect(user).toHaveText(email);
 }
+
+/**
+ * Signs up a new account and returns its email: its first device needs no code, so
+ * specs that only need someone signed in send no mail and stay clear of the code limit.
+ */
+export async function signUp(page: Page, name = "author"): Promise<string> {
+  const email = `${name}-${Date.now()}-${Math.floor(Math.random() * 1e6)}@fast.dev`;
+  await page.goto("/login");
+  await page.getByTestId("login-email").fill(email);
+  await page.getByTestId("login-continue").click();
+  await expect(page.getByTestId("login-step")).toHaveText("Create your account");
+  await page.getByTestId("login-password").fill("password123");
+  await page.getByTestId("login-create").click();
+  await expect(page.getByTestId("nav-user")).toHaveText(email);
+  return email;
+}

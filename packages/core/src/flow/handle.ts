@@ -5,9 +5,9 @@
 // Client code: it imports the reactivity primitives and the payload helpers, never the
 // engine or the store.
 
-import { Match, Switch } from "../dom/control-flow";
+import { _setStepFocusClaim, Match, Switch } from "../dom/control-flow";
 import { h } from "../dom/h";
-import { _requestStepFocus } from "../dom/step-focus";
+import { _claimStepFocus, _requestStepFocus } from "../dom/step-focus";
 import { batch } from "../reactivity/batch";
 import { compute } from "../reactivity/compute";
 import { state } from "../reactivity/state";
@@ -45,6 +45,9 @@ export const STREAM_RETRY_MS: readonly number[] = [1_000, 2_000, 5_000, 10_000, 
 export const STALE_NOTICE = "This step was already completed";
 
 // The CSRF token is Fast's, and the event id, state and return path are the endpoint's: not input.
+// A Switch moves focus to a new step's heading only on pages that use a flow (U15).
+_setStepFocusClaim(_claimStepFocus);
+
 const RESERVED_FIELDS: ReadonlySet<string> = new Set([
   "_csrf",
   FLOW_EVENT_ID_FIELD,

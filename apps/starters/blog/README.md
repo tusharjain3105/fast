@@ -13,8 +13,14 @@ bun run dev          # http://localhost:3000, Studio at /__studio
 
 The seed creates a demo author: sign in with `demo@fast.dev` / `password123`. The first
 sign-in from a browser asks for a code emailed to that address; in development every email is
-printed in the terminal and saved in `.fast/outbox/`. `codes@fast.dev` always signs in with a
-code.
+printed in the terminal and saved in `.fast/outbox/`. `codes@fast.dev` and `otp@fast.dev` always sign in with a
+code. Five wrong passwords or codes for an address in 15 minutes pause its sign-in for 15
+minutes, and an address gets at most 5 codes in 15 minutes.
+
+The email step tells whether an account exists (an unknown address goes to "Create your
+account"), a choice this starter makes so sign-up needs no page of its own. To hide it, send
+every address to the password step in `flows/login.flow.ts` (an unknown one fails like a wrong
+password) and move sign-up to its own page.
 
 ## Run it in production
 

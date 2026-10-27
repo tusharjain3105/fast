@@ -119,9 +119,16 @@ test.describe("flows: what the person sees (prd-149-flows/03)", () => {
     await page.getByTestId("ux-submit").click();
     await expect(page.getByTestId("ux-step")).toHaveText(`Waiting for ${email}`);
 
-    await page.waitForTimeout(2_500);
-    await page.reload();
-    await expect(page.getByTestId("ux-step")).toHaveText("This sign-in expired, start again");
+    // Reload until idle (2 s) has passed: the server renders the expired step then.
+    await expect
+      .poll(
+        async () => {
+          await page.reload();
+          return page.getByTestId("ux-step").textContent();
+        },
+        { timeout: 10_000, intervals: [500] },
+      )
+      .toBe("This sign-in expired, start again");
     await expect(page.getByTestId("ux-identifier")).toHaveText(email);
 
     // Starting again works from the expired step.

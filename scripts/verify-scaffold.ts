@@ -190,6 +190,27 @@ async function browserFlow(app: string, label: string, base: string, combo: Comb
         page.url().includes("/articles/") && title.trim() !== "",
         page.url(),
       );
+      // Under fast start no mail transport is set, so the seeded password alone signs in
+      // (the login flow offers no code path without mail).
+      if (label === "start") {
+        await page.goto(`${base}/login`);
+        await page.getByTestId("login-email").fill("demo@fast.dev");
+        await page.getByTestId("login-continue").click();
+        await page.getByTestId("login-password").fill("password123");
+        await page.getByTestId("login-signin").click();
+        const user = page.getByTestId("nav-user");
+        await user
+          .filter({ hasText: "demo@fast.dev" })
+          .waitFor({ timeout: 10_000 })
+          .catch(() => {});
+        record(
+          app,
+          step("login signs in with the seeded password"),
+          ((await user.textContent()) ?? "") === "demo@fast.dev" &&
+            new URL(page.url()).pathname === "/",
+          `${page.url()} ${(await user.textContent()) ?? ""}`,
+        );
+      }
       record(app, step("no console errors"), errors.length === 0, errors[0] ?? "");
       return;
     }

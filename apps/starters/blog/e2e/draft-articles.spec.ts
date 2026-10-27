@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { signIn } from "./mailbox";
+import { signUp } from "./mailbox";
 
 // The seed's "draft-ideas" is a draft by Ada, who has no account: nobody may read it.
 const SEEDED_DRAFT = "/articles/draft-ideas";
@@ -31,7 +31,7 @@ test.describe("draft articles by slug", () => {
   });
 
   test("the author still sees their own draft, and others do not", async ({ page, request }) => {
-    await signIn(page, "demo@fast.dev", "password123");
+    await signUp(page);
     const created = await page.request.post("/api/articles", {
       data: { title: "Private Thoughts", body: "Only the author reads this.", status: "draft" },
     });

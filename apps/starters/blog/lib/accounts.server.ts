@@ -1,4 +1,6 @@
 // Accounts, devices and sign-in codes for flows/login.flow.ts. Server only.
+import type { Database } from "bun:sqlite";
+
 import db from "../db";
 import { resolveSessionSecret } from "../session";
 
@@ -60,13 +62,17 @@ export async function checkPassword(id: number, password: string): Promise<boole
   return row === null ? false : Bun.password.verify(password, row.passwordHash);
 }
 
-/** "No, secure my account": no more passwords, and every session signed in so far ends. */
+/**
+ * "No, secure my account": no more passwords, every session signed in so far ends, and no
+ * device is known any more, so the one that was not the owner needs a code again.
+ */
 export function secureAccount(id: number): void {
   db._db.run("UPDATE users SET lockedAt = ?, sessionsValidAfter = ? WHERE id = ?", [
     new Date().toISOString(),
     Date.now(),
     id,
   ]);
+  db._db.run("DELETE FROM devices WHERE userId = ?", [id]);
 }
 
 /** A code from the mailbox proves the owner, so it lifts the lock. */
@@ -76,6 +82,53 @@ export function unlockAccount(id: number): void {
 
 export function userIdFor(email: string): number | null {
   return findAccount(email)?.id ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Limits per address, over a sliding 15 minutes: a new run or a cleared cookie starts the
+// flow afresh, so the counts live here, not in the run
+// ---------------------------------------------------------------------------
+
+export const LIMIT_WINDOW_MS = 15 * 60_000;
+/** Wrong passwords and codes together that lock sign-in for the address. */
+export const MAX_FAILURES = 5;
+/** Sign-in codes emailed to one address. */
+export const MAX_CODES = 5;
+
+type LimitKind = "failure" | "code";
+
+function recent(email: string, kind: LimitKind): number {
+  const row = db._db
+    .query("SELECT count(*) AS n FROM sign_in_events WHERE email = ? AND kind = ? AND at > ?")
+    .get(email, kind, Date.now() - LIMIT_WINDOW_MS) as { n: number };
+  return row.n;
+}
+
+// Written with the step (db.write), so a step that rolls back counts nothing.
+function record(tx: Database, email: string, kind: LimitKind): void {
+  const now = Date.now();
+  tx.run("DELETE FROM sign_in_events WHERE email = ? AND at <= ?", [email, now - LIMIT_WINDOW_MS]);
+  tx.run("INSERT INTO sign_in_events (email, kind, at) VALUES (?, ?, ?)", [email, kind, now]);
+}
+
+export function recentFailures(email: string): number {
+  return recent(email, "failure");
+}
+
+export function recordFailure(tx: Database, email: string): void {
+  record(tx, email, "failure");
+}
+
+export function clearFailures(email: string): void {
+  db._db.run("DELETE FROM sign_in_events WHERE email = ? AND kind = 'failure'", [email]);
+}
+
+export function canSendCode(email: string): boolean {
+  return recent(email, "code") < MAX_CODES;
+}
+
+export function recordCode(tx: Database, email: string): void {
+  record(tx, email, "code");
 }
 
 // ---------------------------------------------------------------------------

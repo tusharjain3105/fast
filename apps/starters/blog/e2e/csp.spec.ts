@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { signIn } from "./mailbox";
+import { signUp } from "./mailbox";
 
 // PRD-77: the blog runs under Fast's default CSP with no violation, reading and writing.
 
@@ -37,7 +37,7 @@ test.describe("Fast Blog - default CSP", () => {
     await page.getByTestId("comment-submit").click();
     await expect(page.getByText("Strict and still working.")).toBeVisible();
 
-    await signIn(page, "demo@fast.dev", "password123");
+    await signUp(page);
 
     await page.getByTestId("nav-new").click();
     await page.getByPlaceholder("Title").fill("A CSP Draft");

@@ -25,6 +25,13 @@ export default createDb({
       createdAt: column.text().notNull(),
       lastSeenAt: column.text().notNull(),
     }),
+    // Wrong passwords and codes ("failure") and codes sent ("code") per address, for the
+    // sign-in limits (lib/accounts.server.ts). at is epoch ms.
+    signInEvents: table("sign_in_events", {
+      email: column.text().notNull(),
+      kind: column.text().notNull(),
+      at: column.integer().notNull(),
+    }),
     articles: table("articles", {
       id: column.integer().primaryKey().autoIncrement(),
       slug: column.text().notNull().unique(),

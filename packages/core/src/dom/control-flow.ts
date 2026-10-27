@@ -29,7 +29,14 @@ import {
 import { IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _freshNode, _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
-import { _claimStepFocus } from "./step-focus";
+
+// A flow handle installs the step focus code (PRD-150 U15), so a page without a flow
+// does not ship it.
+let claimStepFocus: ((nodes: readonly Node[]) => void) | null = null;
+
+export function _setStepFocusClaim(claim: (nodes: readonly Node[]) => void): void {
+  claimStepFocus = claim;
+}
 
 // ---------------------------------------------------------------------------
 // Reactive duck-type — matches both State<T> and Computed<T>.
@@ -1027,7 +1034,7 @@ export function Switch<T = unknown>(props: SwitchProps<T>): Node {
     // The first case is built into a detached fragment; whoever inserts it mounts it.
     if (start.isConnected) for (const node of inserted) fireMount(node);
     // U15: a flow's step change swapped this branch in; its heading takes focus.
-    if (start.isConnected) _claimStepFocus(inserted);
+    if (start.isConnected) claimStepFocus?.(inserted);
   }
 
   const hydrateMatch = isHydrating ? firstMatch(matches, readValue(on)) : null;

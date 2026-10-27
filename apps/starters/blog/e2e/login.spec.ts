@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { codeIn, linkIn, messagesTo, signIn, waitForMail } from "./mailbox";
+import { codeIn, linkIn, messagesTo, signIn, signUp, waitForMail } from "./mailbox";
 
 // PRD-150: the blog's sign-in is a flow (flows/login.flow.ts). Mail goes to .fast/outbox.
 
@@ -97,7 +97,7 @@ test.describe("Fast Blog - sign in as a flow", () => {
     page,
   }) => {
     await page.goto("/login");
-    await page.getByTestId("login-email").fill("codes@fast.dev");
+    await page.getByTestId("login-email").fill("otp@fast.dev");
     await page.getByTestId("login-continue").click();
     await expect(page.getByTestId("login-step")).toHaveText("Check your email");
 
@@ -112,37 +112,29 @@ test.describe("Fast Blog - sign in as a flow", () => {
   test("resend: one new code, then a countdown until it may be sent again", async ({ page }) => {
     const since = Date.now();
     await page.goto("/login");
-    await page.getByTestId("login-email").fill("codes@fast.dev");
+    await page.getByTestId("login-email").fill("otp@fast.dev");
     await page.getByTestId("login-continue").click();
     await expect(page.getByTestId("login-step")).toHaveText("Check your email");
-    await waitForMail("codes@fast.dev", /sign-in code/, since);
+    await waitForMail("otp@fast.dev", /sign-in code/, since);
 
     const resend = page.getByTestId("login-resend");
     await expect(resend).toHaveText("Send a new code");
     await resend.click();
     await expect(resend).toHaveText(/^Resend in (30|29|28)s$/);
     await expect(resend).toBeDisabled();
-    await expect
-      .poll(() => messagesTo("codes@fast.dev").filter((m) => m.at >= since).length)
-      .toBe(2);
+    await expect.poll(() => messagesTo("otp@fast.dev").filter((m) => m.at >= since).length).toBe(2);
 
     // The newest code works; the first one was replaced.
-    const latest = await waitForMail("codes@fast.dev", /sign-in code/, since);
+    const latest = await waitForMail("otp@fast.dev", /sign-in code/, since);
     await page.getByTestId("login-code").fill(codeIn(latest));
     await page.getByTestId("login-verify").click();
-    await expect(page.getByTestId("nav-user")).toHaveText("codes@fast.dev");
+    await expect(page.getByTestId("nav-user")).toHaveText("otp@fast.dev");
   });
 
-  test("five wrong passwords lock sign-in for 15 minutes, with one email about it", async ({
+  test("five wrong passwords lock the address for 15 minutes, whatever the run, with one email", async ({
     page,
   }) => {
-    const email = fresh("locked");
-    await page.goto("/login");
-    await page.getByTestId("login-email").fill(email);
-    await page.getByTestId("login-continue").click();
-    await page.getByTestId("login-password").fill("right-password");
-    await page.getByTestId("login-create").click();
-    await expect(page.getByTestId("nav-user")).toHaveText(email);
+    const email = await signUp(page, "locked");
     await page.getByTestId("logout-btn").click();
     await expect(page.getByTestId("nav-login")).toBeVisible();
 
@@ -157,14 +149,63 @@ test.describe("Fast Blog - sign in as a flow", () => {
         `Wrong password, ${left} ${left === 1 ? "try" : "tries"} left`,
       );
     }
+    // Going back to the email step does not reset the count: it is kept per address.
+    await page.getByTestId("login-back").click();
+    await expect(page.getByTestId("login-step")).toHaveText("Sign in");
+    await page.getByTestId("login-email").fill(email);
+    await page.getByTestId("login-continue").click();
     await page.getByTestId("login-password").fill("wrong");
     await page.getByTestId("login-signin").click();
     await expect(page.getByTestId("login-step")).toHaveText("Too many tries");
     await expect(page.getByTestId("login-locked")).toContainText("Try again in 15 minutes");
     await page.reload();
     await expect(page.getByTestId("login-step")).toHaveText("Too many tries");
+
+    // Nor does a fresh browser: the address is locked, not the run.
+    await page.context().clearCookies();
+    await page.goto("/login");
+    await page.getByTestId("login-email").fill(email);
+    await page.getByTestId("login-continue").click();
+    await expect(page.getByTestId("login-step")).toHaveText("Too many tries");
+
     await waitForMail(email, /paused/, since);
     expect(messagesTo(email).filter((m) => /paused/.test(m.subject))).toHaveLength(1);
+  });
+
+  test("at most 5 sign-in codes per address in 15 minutes; then a message and no email", async ({
+    page,
+    browser,
+  }) => {
+    const email = await signUp(page, "codes-limit");
+    const since = Date.now();
+    const laptop = await (await browser.newContext()).newPage();
+    await laptop.goto("/login");
+    for (let sent = 1; sent <= 6; sent++) {
+      await laptop.getByTestId("login-email").fill(email);
+      await laptop.getByTestId("login-continue").click();
+      await expect(laptop.getByTestId("login-step")).toHaveText("Enter your password");
+      await laptop.getByTestId("login-password").fill("password123");
+      await laptop.getByTestId("login-signin").click();
+      if (sent === 6) break;
+      await expect(laptop.getByTestId("login-step")).toHaveText("Check your email");
+      await laptop.getByTestId("login-back").click();
+      await expect(laptop.getByTestId("login-step")).toHaveText("Sign in");
+    }
+    await expect(laptop.getByTestId("login-error")).toHaveText(
+      "Too many codes were sent to this address. Try again in 15 minutes.",
+    );
+    await expect(laptop.getByTestId("login-step")).toHaveText("Enter your password");
+    await expect
+      .poll(
+        () =>
+          messagesTo(email).filter((m) => m.at >= since && /sign-in code/.test(m.subject)).length,
+      )
+      .toBe(5);
+    await laptop.waitForTimeout(500);
+    expect(
+      messagesTo(email).filter((m) => m.at >= since && /sign-in code/.test(m.subject)),
+    ).toHaveLength(5);
+    await laptop.context().close();
   });
 
   test("the code email's link opened on another device shows a code to type here", async ({
@@ -221,9 +262,23 @@ test.describe("Fast Blog - sign in as a flow", () => {
       await expect(signedOut.getByTestId("nav-login")).toBeVisible();
     }
     // Locked: the password is no longer offered, only a code from the mailbox.
+    const unlock = Date.now();
+    await page.goto("/login");
+    await page.getByTestId("login-email").fill(email);
+    await page.getByTestId("login-continue").click();
+    await expect(page.getByTestId("login-step")).toHaveText("Check your email");
+    const code = await waitForMail(email, /sign-in code/, unlock);
+    await page.getByTestId("login-code").fill(codeIn(code));
+    await page.getByTestId("login-verify").click();
+    await expect(page.getByTestId("nav-user")).toHaveText(email);
+
+    // Unlocked, the password works again, but the device that was not the owner's is
+    // forgotten: it needs a code from the mailbox.
     await laptop.goto("/login");
     await laptop.getByTestId("login-email").fill(email);
     await laptop.getByTestId("login-continue").click();
+    await laptop.getByTestId("login-password").fill("right-password");
+    await laptop.getByTestId("login-signin").click();
     await expect(laptop.getByTestId("login-step")).toHaveText("Check your email");
     await laptop.context().close();
     await phone.context().close();

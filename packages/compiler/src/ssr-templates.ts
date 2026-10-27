@@ -96,8 +96,9 @@ interface ElementPlan {
   shape: string;
 }
 
-// The runtime's HTML boolean attributes (ssrAttribute in core's h.ts): true is written bare.
-const BOOLEAN_ATTRIBUTES = new Set([
+// The runtime's HTML boolean attributes: true is written bare. A copy of core's
+// _BOOLEAN_ATTRIBUTES (h.ts), since the compiler does not depend on core; a test keeps them equal.
+export const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
   "allowfullscreen",
   "async",
   "autofocus",
