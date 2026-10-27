@@ -183,10 +183,13 @@ export const POST = route(
 ```
 
 - **Every value is a string**, so coercion is the schema's job: `z.coerce.number()` for numbers, `z.coerce.boolean()` for a checkbox. A checkbox that is not ticked is **absent** from the form, not `"false"`: `z.coerce.boolean()` reads absent as `false`, and `.optional()` leaves it out. `z.coerce.boolean()` reads any non-empty string as `true`, `"false"` included; for a field that sends `"true"` or `"false"`, use `z.stringbool()`.
+- **A blank text field is `""`, not absent**, and `z.coerce.number()` turns `""` into `0`. To refuse a blank, check the string first: `z.string().min(1).pipe(z.coerce.number())`. To treat a blank as not given: `z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().optional())`.
+- **A file input with no file chosen is absent.** The browser still sends an empty part (no filename, no bytes); Fast leaves it out, as it does an unchecked checkbox, so `z.instanceof(File).optional()` reads it as not given. A chosen file that is empty keeps its name and arrives.
 - **A repeated name is an array only when it repeats.** One ticked box of a group arrives as a string, two as an array, so accept both where a group can send one: `z.union([z.string(), z.array(z.string())])`.
 - **The CSRF field is stripped** before the schema runs: Fast has already checked the `_csrf` token (`CSRF_FIELD`), so no schema declares it, and a strict object (`z.strictObject`) still passes. `request.formData()` still holds it.
 - **The order is fixed**: `security.bodyLimit` (413), then the CSRF check (403), then middleware, then the body guard (400), then the schema (422). A form that fails answers the same 422 problem+json as JSON; a multipart body that cannot be parsed, the same 400 "Unreadable input".
 - **The body guard applies to the form object**: a field named `__proto__`, `constructor` or `prototype` is refused with 400, `maxKeys` counts the field names, and `maxStringLength` covers each name and each string value. A file is not a string; its size is `security.bodyLimit`'s.
+- **Memory on upload routes.** With a body schema, a request can be held up to about three times while it is answered: the CSRF check's copy, the schema's copy and the handler's own read. That is negligible at the default `bodyLimit`, and worth sizing for when you raise it for uploads.
 - **The handler may still read the request.** The body is read from a copy, so `request.formData()` and `request.text()` work inside `route()`, and a body schema covers them for the build check. Prefer `body`: it is the checked, coerced value.
 - `rpc()` stays JSON only.
 
@@ -237,7 +240,7 @@ In `fast dev` each issue is printed in the terminal and an overlay shows on ever
 - Depth counts containers: `{"a":[1]}` is 2, a primitive 0. `maxKeys` counts object keys only; an array's length is left to `security.bodyLimit`. `maxStringLength` counts UTF-16 units and covers keys.
 - The limits are process-wide, one setting for every route, `rpc()` and socket. For `rpc()` they apply to each argument, not the call's envelope.
 - A route answers 400 problem+json "Unreadable input" with a path from `body`; `rpc()` answers the uniform 400; a socket replies `{ error: "invalid message", issues: [message] }`.
-- Under the Elysia adapter, only JSON `Content-Type`s and frames parsed to objects are guarded; a body with no `Content-Type` is not.
+- Under the Elysia adapter, JSON `Content-Type`s and frames parsed to objects are guarded, and so are form bodies that reach a `route()` body schema, as on Fast's own server. A body with no `Content-Type` is not guarded.
 
 ## Compared with
 

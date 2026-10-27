@@ -175,6 +175,79 @@ describe("route(): urlencoded and multipart bodies", () => {
     expect(seen).toEqual({ title: "Riff", public: true });
   });
 
+  it("an empty file part (no file chosen) is absent, as an unchecked checkbox is", async () => {
+    const boundary = "----fast";
+    const part = (headers: string, value: string): string =>
+      `--${boundary}\r\nContent-Disposition: form-data; ${headers}\r\n\r\n${value}\r\n`;
+    // As a browser sends an <input type="file"> with nothing selected.
+    const body =
+      part(`name="title"`, "Riff") +
+      `--${boundary}\r\nContent-Disposition: form-data; name="audio"; filename=""\r\n` +
+      `Content-Type: application/octet-stream\r\n\r\n\r\n` +
+      `--${boundary}--\r\n`;
+    let seen: unknown;
+    const POST = route(
+      { body: z.object({ title: z.string(), audio: z.instanceof(File).optional() }) },
+      ({ body: parsed }) => {
+        seen = parsed;
+        return null;
+      },
+    );
+    await POST(contextFor(body, { "content-type": `multipart/form-data; boundary=${boundary}` }));
+    expect(seen).toEqual({ title: "Riff" });
+
+    // A chosen file that happens to be empty keeps its name and stays.
+    const form = new FormData();
+    form.append("title", "Riff");
+    form.append("audio", new File([], "empty.wav"));
+    await POST(multipart(form));
+    expect((seen as { audio?: File }).audio?.name).toBe("empty.wav");
+  });
+
+  it("a bare z.coerce.boolean() reads a ticked box as true and an absent one as false", async () => {
+    let seen: unknown;
+    const POST = route({ body: z.object({ public: z.coerce.boolean() }) }, ({ body }) => {
+      seen = body;
+      return null;
+    });
+    await POST(urlencoded("public=on"));
+    expect(seen).toEqual({ public: true });
+    await POST(urlencoded(""));
+    expect(seen).toEqual({ public: false });
+  });
+
+  it('a blank number field is "": z.coerce.number() makes it 0, .min(1) on the string refuses it', async () => {
+    let seen: unknown;
+    const coerced = route({ body: z.object({ bpm: z.coerce.number() }) }, ({ body }) => {
+      seen = body;
+      return null;
+    });
+    await coerced(urlencoded("bpm="));
+    expect(seen).toEqual({ bpm: 0 });
+
+    const strict = route(
+      { body: z.object({ bpm: z.string().min(1).pipe(z.coerce.number()) }) },
+      () => null,
+    );
+    const answer = await problem(await strict(urlencoded("bpm=")));
+    expect(answer.status).toBe(422);
+    expect(answer.body.issues[0]?.path).toEqual(["body", "bpm"]);
+
+    const blankIsAbsent = route(
+      {
+        body: z.object({
+          bpm: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().optional()),
+        }),
+      },
+      ({ body }) => {
+        seen = body;
+        return null;
+      },
+    );
+    await blankIsAbsent(urlencoded("bpm="));
+    expect(seen).toEqual({ bpm: undefined });
+  });
+
   it("a form with no fields is an empty object, not a missing body", async () => {
     const capturing = capture();
     const POST = route({ body: capturing.schema }, () => null);

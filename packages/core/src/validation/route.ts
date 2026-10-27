@@ -84,6 +84,15 @@ type BodyRead = { ok: true; value: unknown } | { ok: false; issue: ValidationIss
 
 const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
 
+// A file input with nothing chosen still sends a part: no filename, no bytes. It is absent,
+// as an unchecked checkbox is, so `z.instanceof(File).optional()` reads it as not given.
+// Bun leaves `name` undefined for `filename=""`, so both spellings count as no name.
+function isEmptyFilePart(value: unknown): boolean {
+  if (!(value instanceof File) || value.size !== 0) return false;
+  const name = value.name as string | undefined;
+  return name === undefined || name === "";
+}
+
 function typeEssence(type: string | null): string | null {
   return type === null ? null : (type.split(";")[0]?.trim().toLowerCase() ?? "");
 }
@@ -101,7 +110,8 @@ function guarded(value: unknown): BodyRead {
 
 /**
  * A form as the schema sees it: no prototype, so a `__proto__` field is an own key the
- * guard then refuses; a repeated name is an array of its values, a file stays a File. The
+ * guard then refuses; a repeated name is an array of its values, a file stays a File, and
+ * an empty file part is left out. The
  * CSRF token is Fast's, checked before the handler, so no schema has to declare it.
  */
 async function readForm(ctx: RouteHandlerContext): Promise<BodyRead> {
@@ -111,7 +121,7 @@ async function readForm(ctx: RouteHandlerContext): Promise<BodyRead> {
     // Another host's parser read it first: take the object it made.
     if (ctx.body === null || typeof ctx.body !== "object") return { ok: true, value: form };
     for (const [key, value] of Object.entries(ctx.body)) {
-      if (!Object.is(key, CSRF_FIELD)) form[key] = value;
+      if (!Object.is(key, CSRF_FIELD) && !isEmptyFilePart(value)) form[key] = value;
     }
     return guarded(form);
   }
@@ -123,7 +133,7 @@ async function readForm(ctx: RouteHandlerContext): Promise<BodyRead> {
     return unreadable("Malformed form body");
   }
   for (const [key, value] of fields) {
-    if (Object.is(key, CSRF_FIELD)) continue;
+    if (Object.is(key, CSRF_FIELD) || isEmptyFilePart(value)) continue;
     const seen = form[key];
     if (seen === undefined) form[key] = value;
     else if (Array.isArray(seen)) seen.push(value);

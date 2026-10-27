@@ -201,11 +201,11 @@ For sessions, use [`@fast/session`](../data/session.mdx) rather than setting coo
 | Handler signature | `(ctx) => Response`, params and body pre-parsed | `(request, { params }) => Response`, body parsed by you | `({ request, params }) => Response` | `({ request, params })` |
 | Ambient request | `Fast.server`, AsyncLocalStorage | `headers()`, `cookies()`, request-scoped functions | `Astro.request`, `Astro.locals` | `getWebRequest()` |
 | Cookies | `CookieAPI`, staged writes | `cookies()` read and write | `Astro.cookies` | `getCookie` / `setCookie` |
-| Middleware | `_middleware.ts`, chosen by directory | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
+| Middleware | `_middleware.ts`, chosen by directory | `proxy.ts` (renamed from `middleware.ts` in v16, which is deprecated), one file at the project root with a `matcher` | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
 | Body parsing | A JSON body, automatically into `ctx.body` | `await request.json()` | Manual | Depends |
 | Input schemas (official docs, 2026-10-27) | `route({ params, query, headers, body })`, required where input is read | Not built in: read `request.json()`; the docs suggest `zod-form-data` for forms | Not built in for endpoints | Not built in for server routes |
 
-Middleware is where the designs differ most. Next's `middleware.ts` is one file for the application with a `matcher` deciding what it covers. Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
+Middleware is where the designs differ most. Next's `proxy.ts` (formerly `middleware.ts`) is one file for the application with a `matcher` deciding what it covers ([Next.js `proxy.js` reference](https://nextjs.org/docs/app/api-reference/file-conventions/proxy), checked 2026-10-27). Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
 
 `Astro.locals` plus its middleware is the same pattern and works well: middleware populates `locals`, handlers read it.
 
