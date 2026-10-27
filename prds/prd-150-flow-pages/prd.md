@@ -72,3 +72,10 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 | 2026-10-27 | FR4: errors are not stored on the run, so after the 303 a JavaScript-off page lost its field errors | Errors ride in a one-time HttpOnly cookie the next render reads and clears; typed values are not refilled (PRD-49) (user: 11a) | FR4 |
 | 2026-10-27 | FR6 did not say whose page the link confirm, used and expired pages are | Fast's plain default, replaceable by one app route file (user: 12a) | FR6 |
 | 2026-10-27 | The approve email's place ("Pune") needs an IP lookup Fast lacks | Fast gives device and time; the flow's `view()` may add a place from the app's own lookup (user: 13a) | FR6 |
+| 2026-10-27 | Approve links have two answers but `link()` names one event | One event with input `{ approved: boolean }`; the handler branches (user: 14b) | FR6 |
+| 2026-10-27 | Approve link opened in the starting browser | Applies directly as Yes (user: 15b) | FR6 |
+| 2026-10-27 | `otherDevice: "code"`: where the code is typed | The step's existing 6-digit `code` field accepts it; 5 wrong codes use the link up (user: 16a) | FR6 |
+| 2026-10-27 | A link's event could be sent by any page | `link()` needs a server-only event (user: 17a) | FR6 |
+| 2026-10-27 | Identifier on start-again, place on approve | `view().identifier` and `view().place` (user: 18a) | FR6 |
+| 2026-10-27 | `urls: true` first step and Back | Every step has a path, bare page redirects to the current step; one history entry per step, Back shows the current step and fixes the URL (user: 19a, 20a) | FR7 |
+| 2026-10-27 | State without `title` | Only explicit titles set the page title and are announced; otherwise the first heading is announced (user: 21a) | FR7 |
