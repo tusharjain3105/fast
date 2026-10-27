@@ -44,6 +44,16 @@ Choices the PRD and the PRD-149 design docs did not cover, taken by the PM on th
 | T3 forms | Message cookie `fast-flow-msg-<flow>`: HttpOnly, Lax, 60 s, `__Host-` on https; holds step, field errors, notice; 2 KB cap; read once; errors for an old step dropped. No cookie on CSRF failure or unknown flow | 11a; no cross-site plant |
 | T3 forms | CSRF runs before any field is read | T2 order kept |
 | Follow-up | Schema messages that quote input put it in the message cookie (documented); a form post into an iframe gets JSON | From the T3 forms review |
+| T4 links | `/_fast/link/<token>`: 190-bit token, only a prefixed SHA-256 stored, written in the step's transaction, purged a day after use or expiry and on erase. GET applies nothing; POST checks CSRF; event id from the token | FR6 |
+| T4 links | A link is claimed atomically before its event is sent; a losing click gets the used page with no cookie | Review: two devices could hold one run |
+| T4 links | continue-here (visitor flows only): the clicking device gets `<runId>.<secret>`; the starting device's plain cookie shows the first step and "Finished on another device", never the final step or redirect. Per-user and keyed runs just apply (documented) | Design's security rule; PM, not asked |
+| T4 links | code mode: 6 digits derived from the token, typed into the step's `code` field (16a), 5 wrong use it up; approve: one event `{ approved }` (14b), applies as Yes in the starting browser (15b); UA-parsed device, place from `view().place` (13a, 18a) | User |
+| T4 links | `link()` needs a server-only event (17a); production needs `server.origin` (throws `FLOW_LINK`), dev falls back to the request origin with a warning | Review: Host header poisoning |
+| T4 links | Landing page recorded with the token (`X-Fast-Page`, else `_return`, else same-origin Referer, else `/`); default pages plain HTML, server-rendered, replaceable by `routes/_flow-link.tsx` (12a) | PM, not asked |
+| T4 urls | Every step has `<page>/<step>` (19a), bare page and wrong step 302 to the current; history entry per step (20a). Matching only for pages importing a `urls` flow; other subpaths stay the cheap 404; real-route collisions fail the build; unreadable `states` warn | Review: junk-path renders |
+| T4 a11y | Only explicit `title`s set the page title (21a); first heading of the new step focused and announced on step change, never on first render | U15 |
+| T4 | Screens must be imported components, not inline in the `.flow.ts`; `redirect` applies on transitions only | Flow files never reach the browser |
+| Follow-up | Default link pages unstyled; a barrel re-exporting flows from a non-`.flow` file hides `urls` steps from the scan; a crash between claim and apply burns the link (documented) | From T4 reviews |
 | Follow-up | `started` is the server clock, so a restart across processes with clock skew can be ignored by open tabs until reload; a fix needs a per-key sequence in the schema | From the T3 review |
 | Follow-up | A keyed page subscribed with `?run=` does not follow a new run for the same key until reload | Builder note |
 | Follow-up | A per-user flow answers 401 signed out where an unknown flow answers 404; a malformed body on a page event is a 400 after the lookup; a timer firing before a lost-first-answer resend orphans that run | Minor, from the T2 re-review |
