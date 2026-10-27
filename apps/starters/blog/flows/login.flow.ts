@@ -14,6 +14,7 @@ import { z } from "zod";
 import {
   accountById,
   checkPassword,
+  checkTry,
   claimCode,
   claimTry,
   clearFailures,
@@ -177,7 +178,11 @@ export const login = flow("login", {
             const tried = claimTry(data.email);
             if (tried.kind === "locked") return to("locked");
             if (tried.kind === "busy") return fail({ password: BUSY });
-            if (await checkPassword(data.userId ?? 0, input.password)) {
+            // A check that throws counts as a wrong guess, so it cannot be a free one.
+            const right = await checkTry(tried, () =>
+              checkPassword(data.userId ?? 0, input.password),
+            );
+            if (right) {
               releaseTry(tried);
               // A new device confirms with a code, when the site can send one.
               if (data.newDevice && mailReady()) {
@@ -223,11 +228,11 @@ export const login = flow("login", {
               .trim()
               .regex(/^\d{6}$/, "Enter the 6-digit code."),
           }),
-          handle({ input, data, to, fail }) {
+          async handle({ input, data, to, fail }) {
             const tried = claimTry(data.email);
             if (tried.kind === "locked") return to("locked");
             if (tried.kind === "busy") return fail({ code: BUSY });
-            if (codeMatches(data.codeNonce, input.code)) {
+            if (await checkTry(tried, () => codeMatches(data.codeNonce, input.code))) {
               releaseTry(tried);
               return to("done");
             }

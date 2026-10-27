@@ -12,6 +12,8 @@ export interface ColumnDef {
   autoIncrement?: boolean;
   notNull?: boolean;
   unique?: boolean;
+  /** The value SQLite fills in when an insert leaves the column out. */
+  default?: string | number | null;
 }
 
 export interface TableDef {
@@ -27,6 +29,7 @@ export interface ColumnBuilder {
   autoIncrement(): this;
   notNull(): this;
   unique(): this;
+  default(value: string | number | null): this;
 }
 
 function makeColumnBuilder(type: ColumnDef["type"]): ColumnBuilder {
@@ -49,6 +52,10 @@ function makeColumnBuilder(type: ColumnDef["type"]): ColumnBuilder {
     },
     unique() {
       def.unique = true;
+      return builder;
+    },
+    default(value) {
+      def.default = value;
       return builder;
     },
   };

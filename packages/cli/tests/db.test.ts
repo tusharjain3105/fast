@@ -145,6 +145,29 @@ describe("db:push: schema application", () => {
     expect(cols.map((c) => c.name)).toContain("email");
   });
 
+  it("default(): the column gets a DEFAULT, so an insert may leave it out", async () => {
+    const dbInstance = createDb({
+      url: join(tmpDir, "test.db"),
+      schema: {
+        events: table("events", {
+          id: column.integer().primaryKey(),
+          pending: column.integer().notNull().default(0),
+          kind: column.text().notNull().default("it's"),
+          note: column.text().default(null),
+        }),
+      },
+    });
+
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+
+    dbInstance._db.run("INSERT INTO events (id) VALUES (1)");
+    expect(dbInstance._db.query("SELECT pending, kind, note FROM events").get()).toEqual({
+      pending: 0,
+      kind: "it's",
+      note: null,
+    });
+  });
+
   it("throws CLIError when db/index.ts is missing", async () => {
     await expect(dbPush({ projectRoot: tmpDir })).rejects.toThrow(CLIError);
   });

@@ -1,6 +1,7 @@
 // Accounts, devices and sign-in codes for flows/login.flow.ts. Server only.
 import db from "../db";
 import { resolveSessionSecret } from "../session";
+import { signInLimits } from "./sign-in-limits";
 
 export { mailReady } from "./mail";
 
@@ -83,92 +84,13 @@ export function userIdFor(email: string): number | null {
 }
 
 // ---------------------------------------------------------------------------
-// Limits per address, over a sliding 15 minutes: a new run or a cleared cookie starts the
-// flow afresh, so the counts live here, not in the run
+// Limits per address (lib/sign-in-limits.ts), on the app's database
 // ---------------------------------------------------------------------------
 
-export const LIMIT_WINDOW_MS = 15 * 60_000;
-/** Wrong passwords and codes together that lock sign-in for the address. */
-export const MAX_FAILURES = 5;
-/** Sign-in codes emailed to one address. */
-export const MAX_CODES = 5;
+export { MAX_FAILURES } from "./sign-in-limits";
 
-type LimitKind = "failure" | "code";
-
-const MAX: Record<LimitKind, number> = { failure: MAX_FAILURES, code: MAX_CODES };
-
-function windowStart(): number {
-  return Date.now() - LIMIT_WINDOW_MS;
-}
-
-function settledFailures(email: string): number {
-  const { n } = db._db
-    .query(
-      "SELECT count(*) AS n FROM sign_in_events WHERE email = ? AND kind = 'failure' AND pending = 0 AND at > ?",
-    )
-    .get(email, windowStart()) as { n: number };
-  return n;
-}
-
-// Check and insert in one immediate transaction, before any await: parallel requests for one
-// address (in this process or another) can never all read the same count and all go on.
-const claimRow = db._db.transaction((email: string, kind: LimitKind, now: number) => {
-  // Expired rows of every address go here, so the table stays small without a job.
-  db._db.run("DELETE FROM sign_in_events WHERE at <= ?", [now - LIMIT_WINDOW_MS]);
-  const { n } = db._db
-    .query("SELECT count(*) AS n FROM sign_in_events WHERE email = ? AND kind = ?")
-    .get(email, kind) as { n: number };
-  if (n >= MAX[kind]) return null;
-  const inserted = db._db.run(
-    "INSERT INTO sign_in_events (email, kind, at, pending) VALUES (?, ?, ?, ?)",
-    [email, kind, now, kind === "failure" ? 1 : 0],
-  );
-  return Number(inserted.lastInsertRowid);
-});
-
-const settleRow = db._db.transaction((row: number, email: string) => {
-  db._db.run("UPDATE sign_in_events SET pending = 0 WHERE rowid = ?", [row]);
-  return settledFailures(email);
-});
-
-export function isLocked(email: string): boolean {
-  return settledFailures(email) >= MAX_FAILURES;
-}
-
-export type TryClaim =
-  | { readonly kind: "claimed"; readonly row: number; readonly email: string }
-  | { readonly kind: "locked" }
-  | { readonly kind: "busy" };
-
-/**
- * Claims a try before the password or code is checked: a pending failure, settled when
- * wrong and dropped when right. `busy` when 5 tries for the address are still being
- * checked, `locked` when 5 have failed.
- */
-export function claimTry(email: string): TryClaim {
-  const row = claimRow.immediate(email, "failure", Date.now());
-  if (row !== null) return { kind: "claimed", row, email };
-  return isLocked(email) ? { kind: "locked" } : { kind: "busy" };
-}
-
-/** A right answer: its try was no failure. */
-export function releaseTry(tried: { readonly row: number }): void {
-  db._db.run("DELETE FROM sign_in_events WHERE rowid = ?", [tried.row]);
-}
-
-/** A wrong answer: returns the address's failures in the window, this one included. */
-export function failTry(tried: { readonly row: number; readonly email: string }): number {
-  return settleRow.immediate(tried.row, tried.email);
-}
-
-export function clearFailures(email: string): void {
-  db._db.run("DELETE FROM sign_in_events WHERE email = ? AND kind = 'failure'", [email]);
-}
-
-/** Claims one code email for the address; false when it already had its 5. */
-export function claimCode(email: string): boolean {
-  return claimRow.immediate(email, "code", Date.now()) !== null;
-}
+export const { isLocked, claimTry, checkTry, releaseTry, failTry, clearFailures, claimCode } =
+  signInLimits(db._db);
 
 // ---------------------------------------------------------------------------
 // Devices: a random id in an HttpOnly cookie, stored hashed per account

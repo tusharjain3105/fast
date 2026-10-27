@@ -805,7 +805,9 @@ are counted per address in the app's database, not in the run, so going back or 
 cookie does not reset them; codes sent are capped per address the same way. Each try is claimed
 in the database before the password is checked, so parallel guesses get at most 5 checks. The
 trade-off of per-address limits: anyone who knows an address can pause its sign-in for 15
-minutes.
+minutes. A try still being checked after 30 seconds (a crash mid-check) stops counting. The
+claim is not part of the step, so a handler the engine runs again after a conflict can count
+one guess twice: stricter, never looser.
 `identify` tells whether an account exists, a choice the starter makes so sign-up needs no page
 of its own; to hide it, send every address to `password` (an unknown one fails like a wrong
 password) and sign up elsewhere.
@@ -879,7 +881,8 @@ export const login = flow("login", {
             const tried = claimTry(data.email);
             if (tried.kind === "locked") return to("locked");
             if (tried.kind === "busy") return fail({ password: "Too many tries at once, try again" });
-            if (await checkPassword(data.userId!, input.password)) {
+            // checkTry settles the try as a failure when the check throws, then rethrows.
+            if (await checkTry(tried, () => checkPassword(data.userId!, input.password))) {
               releaseTry(tried);
               if (data.newDevice && mailReady()) return to("otp", { codeNonce: newCodeNonce() });
               return to("done");
@@ -905,10 +908,10 @@ export const login = flow("login", {
       on: {
         verify: {
           input: z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code.") }),
-          handle({ input, data, to, fail }) {
+          async handle({ input, data, to, fail }) {
             const tried = claimTry(data.email);
             if (tried.kind !== "claimed") return tried.kind === "locked" ? to("locked") : fail({ code: "Try again" });
-            if (codeMatches(data.codeNonce, input.code)) {
+            if (await checkTry(tried, () => codeMatches(data.codeNonce, input.code))) {
               releaseTry(tried);
               return to("done");
             }
