@@ -387,6 +387,28 @@ export interface FastSecurityHeadersConfig {
   crossOriginResourcePolicy?: CrossOriginResourcePolicyValue | false;
 }
 
+/** `security.json`: each limit a positive whole number, or `false` for none. */
+export interface FastSecurityJsonConfig {
+  /**
+   * How deep objects and arrays may nest; `{ "a": [1] }` is 2 deep.
+   *
+   * Default: 64
+   */
+  maxDepth?: number | false;
+  /**
+   * The most keys one object may have.
+   *
+   * Default: 1000
+   */
+  maxKeys?: number | false;
+  /**
+   * The most characters (UTF-16 code units) a string or an object key may have.
+   *
+   * Default: 1048576
+   */
+  maxStringLength?: number | false;
+}
+
 /**
  * Security headers and the Content-Security-Policy on every response the server sends, and
  * what the server refuses at the request boundary.
@@ -413,6 +435,14 @@ export interface FastSecurityConfig {
    */
   bodyLimit?: number | false;
   /**
+   * Limits on every JSON body Fast parses (route `ctx.body`, `route()` bodies, `rpc()`
+   * calls), checked before any schema or handler. A body over one, or with a
+   * `__proto__`, `constructor` or `prototype` key at any depth, is a 400.
+   *
+   * Default: each field's default
+   */
+  json?: FastSecurityJsonConfig;
+  /**
    * In `fast start`, an unexpected throw in a handler, loader, page, middleware or `rpc()`
    * answers a generic body with a request id; the server log has the message, stack and
    * cause under that id. `error(status, message)` still sends its message. `fast dev` always
@@ -434,6 +464,17 @@ export interface FastSecurityConfig {
    * Default: true
    */
   csrf?: boolean;
+}
+
+/** `validation` as an object: input stays `"required"`, and these fields are set. */
+export interface FastValidationConfig {
+  /**
+   * Run response schemas: what a handler returns is sent as the schema's output, with
+   * undeclared fields removed. `false` sends what a handler returns as it is.
+   *
+   * Default: true
+   */
+  responses?: boolean;
 }
 
 /**
@@ -552,6 +593,18 @@ export interface FastConfig {
    * Default: each field's default
    */
   security?: FastSecurityConfig;
+  /**
+   * Schemas on route handlers and server functions. `"required"`: `fast build` fails, and
+   * `fast dev` shows an overlay error, for each route handler that reads `body`, `query`,
+   * `params` or `headers`, and each `rpc()` with parameters, that has no schema.
+   * `"optional"`: schemas run where given, none is required. `false`: every schema is
+   * ignored, input and response, so an undeclared field such as `passwordHash` is sent;
+   * the JSON body guard stays on. An object keeps
+   * `"required"` and sets its fields, as `{ responses: false }`.
+   *
+   * Default: "required"
+   */
+  validation?: "required" | "optional" | false | FastValidationConfig;
 }
 
 /** Returns `config` as it is. It exists for the type: completion and a check of every key. */

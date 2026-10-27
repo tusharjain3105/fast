@@ -1,7 +1,52 @@
 [
-  {"category": "functional", "description": "Standard Schema adapter, route({ params, query, headers, body }, handler) and rpc(schema, fn) with typed outputs; 422 and 400 problem+json; ValidationError on the client (FR1, FR5)", "steps": ["Step 1: Unit and CLI tests with Zod 4, Valibot and ArkType; see them fail", "Step 2: Implement in core and the CLI request path", "Step 3: Run every suite"], "passes": false},
-  {"category": "functional", "description": "Response schemas: validator output on pass; dev 500 with overlay, production log plus declared-field stripping from Standard JSON Schema, fail closed otherwise (FR2)", "steps": ["Step 1: Unit tests for the field picker and CLI tests per environment; see them fail", "Step 2: Implement", "Step 3: Run every suite"], "passes": false},
-  {"category": "functional", "description": "Body guard: prototype keys and JSON depth, key-count and string-length limits under security.json, each with an off switch (FR4)", "steps": ["Step 1: Unit and CLI tests; see them fail", "Step 2: Implement before schemas and handlers", "Step 3: Run every suite"], "passes": false},
-  {"category": "functional", "description": "validation: required (default), optional, false; build error and dev overlay naming each input-taking endpoint without a schema; typed config and CONFIG_KEYS (FR3)", "steps": ["Step 1: CLI tests for each input case; see them fail", "Step 2: Implement the static check in the build and dev server", "Step 3: Run every suite"], "passes": false},
-  {"category": "functional", "description": "Migrate apps, starters, website examples and create-fast templates to schemas; docs and PRODUCT.md; e2e for bad rpc input and no leaked field", "steps": ["Step 1: e2e and verify:scaffold under required; see them fail", "Step 2: Migrate and document", "Step 3: Run every suite"], "passes": false}
+  {
+    "category": "functional",
+    "description": "Standard Schema adapter, route({ params, query, headers, body }, handler) and rpc(schema, fn) with typed outputs; 422 and 400 problem+json; ValidationError on the client (FR1, FR5)",
+    "steps": [
+      "Step 1: Unit and CLI tests with Zod 4, Valibot and ArkType; see them fail",
+      "Step 2: Implement in core and the CLI request path",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Response schemas: validator output on pass; dev 500 with overlay, production log plus declared-field stripping from Standard JSON Schema, fail closed otherwise (FR2)",
+    "steps": [
+      "Step 1: Unit tests for the field picker and CLI tests per environment; see them fail",
+      "Step 2: Implement",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Body guard: prototype keys and JSON depth, key-count and string-length limits under security.json, each with an off switch (FR4)",
+    "steps": [
+      "Step 1: Unit and CLI tests; see them fail",
+      "Step 2: Implement before schemas and handlers",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "validation: required (default), optional, false; build error and dev overlay naming each input-taking endpoint without a schema; typed config and CONFIG_KEYS (FR3)",
+    "steps": [
+      "Step 1: CLI tests for each input case; see them fail",
+      "Step 2: Implement the static check in the build and dev server",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Migrate apps, starters, website examples and create-fast templates to schemas; docs and PRODUCT.md; e2e for bad rpc input and no leaked field",
+    "steps": [
+      "Step 1: e2e and verify:scaffold under required; see them fail",
+      "Step 2: Migrate and document",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
 ]

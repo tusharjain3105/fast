@@ -16,10 +16,12 @@ import {
   type FastRoutesConfig,
   type FastSecurityConfig,
   type FastSecurityHeadersConfig,
+  type FastSecurityJsonConfig,
   type FastServerConfig,
   type FastSsrConfig,
   type FastFlowsConfig,
   type FastStudioConfig,
+  type FastValidationConfig,
   type PermissionsFeature,
   type ReferrerPolicyValue,
 } from "../../src/config";
@@ -64,6 +66,8 @@ const BLOCK_VARIABLES: Record<string, string> = {
   csp: "security.csp",
   headers: "security.headers",
   hsts: "security.headers.hsts",
+  json: "security.json",
+  validation: "validation",
 };
 
 // Every config key the CLI reads: a top-level read through `fastConfig` or a reader's
@@ -152,10 +156,12 @@ describe("FastConfig: one documented member per listed key", () => {
     const csp: Equal<keyof FastCspConfig, FieldsOf<"security.csp">> = true;
     const headers: Equal<keyof FastSecurityHeadersConfig, FieldsOf<"security.headers">> = true;
     const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
+    const json: Equal<keyof FastSecurityJsonConfig, FieldsOf<"security.json">> = true;
+    const validation: Equal<keyof FastValidationConfig, FieldsOf<"validation">> = true;
     expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
       false,
     );
-    expect([security, csp, headers, hsts]).not.toContain(false);
+    expect([security, csp, headers, hsts, json, validation]).not.toContain(false);
   });
 
   it("the literal unions are the values the validator accepts", () => {

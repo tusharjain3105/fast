@@ -103,3 +103,13 @@ Content-Type: application/problem+json
 - OpenAPI generation and a typed fetch client (a later PRD, which reuses the same schemas and JSON Schema).
 - Validating in the browser before sending.
 - A global input sanitizer (decided against; PRD-148 covers rendering user HTML).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-26 | The PRD checks `rpc()` return values but gives no syntax for the response schema | `rpc(argsSchema, fn, { response })`: an optional third argument; `rpc(schema, fn)` unchanged (user: 1a, tracker) | Decisions "Shape" |
+| 2026-10-26 | Open-ended schemas (`looseObject`, `.passthrough()`, `z.any()`, `z.record()`, Valibot `looseObject`) send fields the author did not name | Kept: the author chose an open schema; the docs say never use one for data holding secrets (user: 3a, tracker) | Decisions "Responses", task 5 docs |
+| 2026-10-26 | A handler returning a `Response` skips the response schema | Kept as the documented escape hatch for streams, files and redirects (user: 4a, tracker) | Decisions "Responses", task 5 docs |
+| 2026-10-27 | Under `"required"`, a handler reading `request.formData()` or `.text()` needs a body schema, but body schemas accepted only JSON, so form posts, form webhooks and uploads had no way through | Body schemas also take form and text bodies: urlencoded and multipart parse to an object (repeated keys become arrays, files stay `File`), `text/plain` to a string, then the schema runs; CSRF and the body cap run first (user: 7a) | Decisions "Bad input", FR1 |
+| 2026-10-27 | Merge when done | Merge to main and push once verified (user: 8a, tracker) | |

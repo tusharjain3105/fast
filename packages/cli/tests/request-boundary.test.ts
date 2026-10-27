@@ -49,8 +49,14 @@ function writeApp(name: string, files: Record<string, string>, config?: string):
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
   );
   for (const [rel, body] of Object.entries(files)) write(rel, body);
-  if (config !== undefined) write("fast.config.ts", config);
+  write("fast.config.ts", withOptionalValidation(config));
   return dir;
+}
+
+// These fixtures read bodies through plain handlers: PRD-145's schema requirement is not
+// what they test, so each runs under validation: "optional".
+function withOptionalValidation(config = "export default {};\n"): string {
+  return config.replace("export default {", 'export default { validation: "optional",');
 }
 
 function build(dir: string): void {
@@ -344,7 +350,8 @@ describe("security.bodyLimit: configured", () => {
       const dir = writeApp(
         `body-off-${command}`,
         APP,
-        `export default { security: { bodyLimit: false } };\n`,
+        // The body guard's string limit (PRD-145) would refuse the 3 MiB string on its own.
+        `export default { security: { bodyLimit: false, json: { maxStringLength: false } } };\n`,
       );
       if (command === "start") build(dir);
       const server = await serve(dir, command);

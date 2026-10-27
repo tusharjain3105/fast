@@ -80,9 +80,9 @@ page.value++;   // ?page=2, typed as number`,
     id: "rpc",
     row: "server-functions",
     title: "Server functions with their types",
-    body: "Wrap an export of a .server.ts file in rpc() and the browser gets a typed caller. Unwrapped exports stay unreachable.",
+    body: "Wrap an export of a .server.ts file in rpc() and the browser gets a typed caller. A schema checks every call's arguments on the server. Unwrapped exports stay unreachable.",
     code: `// server/riffs.server.ts
-export const listRiffs = rpc(async (limit: number) =>
+export const listRiffs = rpc(z.tuple([z.number().int().max(100)]), async (limit) =>
   db.select().from(riffs).limit(limit));`,
     doc: "docs/server/server-functions.mdx",
   },

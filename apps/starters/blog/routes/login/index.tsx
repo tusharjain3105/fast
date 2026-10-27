@@ -21,8 +21,15 @@ export default function Login() {
     });
     busy.value = false;
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      error.value = data.error ?? "Something went wrong.";
+      // A 422 from the route's schema lists one issue per bad field.
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        issues?: { message: string }[];
+      };
+      error.value =
+        data.error ??
+        data.issues?.map((issue) => issue.message).join(" ") ??
+        "Something went wrong.";
       return;
     }
     window.location.href = "/";

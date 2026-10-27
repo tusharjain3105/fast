@@ -60,9 +60,15 @@ describe("portable install: tarballs outside the monorepo", () => {
       dependencies: Record<string, string>;
       devDependencies: Record<string, string>;
     };
-    manifest.dependencies = Object.fromEntries(
-      PACKAGES.map((pkg) => [`@fast/${pkg}`, `file:${join(releaseDir, tarballName(pkg))}`]),
-    );
+    // Third-party dependencies (zod, for the db overlay's schemas) install from the registry.
+    manifest.dependencies = {
+      ...Object.fromEntries(
+        Object.entries(manifest.dependencies).filter(([name]) => !name.startsWith("@fast/")),
+      ),
+      ...Object.fromEntries(
+        PACKAGES.map((pkg) => [`@fast/${pkg}`, `file:${join(releaseDir, tarballName(pkg))}`]),
+      ),
+    };
     for (const name of Object.keys(manifest.devDependencies)) {
       if (name.startsWith("@fast/")) delete manifest.devDependencies[name];
     }

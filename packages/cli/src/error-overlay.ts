@@ -96,6 +96,8 @@ export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
     el.appendChild(h); el.appendChild(m); el.appendChild(s); el.appendChild(btn);
     mount(el);
   }
+  // For what the dev server reports into a page, such as endpoints without a schema.
+  window.__fastShowError = show;
   window.addEventListener("error", function(e){
     show("Client error", e.message, e.error && e.error.stack);
   });

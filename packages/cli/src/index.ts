@@ -40,6 +40,7 @@ import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
+import { hiddenResponseFailure, isOwnResponseFailure } from "../../core/src/validation/response";
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
 import {
   auditClientBundle,
@@ -72,7 +73,7 @@ import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
-import { registerServerModules } from "./rpc-modules";
+import { findServerModules, registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
   admitsUpgrade,
@@ -780,8 +781,25 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readBodyLimit, readCsrf, readHideErrors, readSecurityConfig } =
-      await import("./security-config");
+    const {
+      appScriptSources,
+      readBodyLimit,
+      readCsrf,
+      readHideErrors,
+      readJsonLimits,
+      readSecurityConfig,
+    } = await import("./security-config");
+    const { configureJsonGuard, parseJsonBody } =
+      await import("../../core/src/validation/body-guard");
+    const { configureValidation } = await import("../../core/src/validation/mode");
+    const {
+      createDevEndpointCheck,
+      problemSummary,
+      readValidationConfig,
+      validationOverlayScript,
+    } = await import("./validation-check");
+    type EndpointProblem = import("./validation-check").EndpointProblem;
+    const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
@@ -1650,6 +1668,47 @@ export default function Page() {
     // true if the order of the fetch ever changes.
     // PRD-78: fast start answers an unexpected throw generically; the log keeps the detail.
     const hideErrors = !isDev && readHideErrors(fastConfig?.security);
+    // PRD-145 FR4: the limits every JSON body is checked against, here and in rpc().
+    configureJsonGuard(readJsonLimits(fastConfig?.security));
+    // PRD-145 FR3: false ignores every schema, { responses: false } response schemas.
+    const validationConfig = readValidationConfig(fastConfig?.validation);
+    configureValidation(validationConfig);
+    // fast dev names each endpoint that takes input without a schema, in the terminal and
+    // in an overlay on every page, and keeps serving it: only fast build refuses.
+    const devRouteIndex = routeIndex;
+    const endpointCheck =
+      isDev && validationConfig.mode === "required" && devRouteIndex !== null
+        ? createDevEndpointCheck({
+            projectPath,
+            routeFiles: () => devRouteIndex.files().map((file) => file.filePath),
+          })
+        : null;
+    let endpointIssues: EndpointProblem[] = [];
+    let endpointCheckedAt = 0;
+    /** Rereads changed endpoint files, at most once a second unless `now`. */
+    function refreshEndpointIssues(now = false): void {
+      if (endpointCheck === null) return;
+      // `now` is startup and the file watcher: a server module may have been added.
+      if (now) endpointCheck.invalidate();
+      if (!now && Date.now() - endpointCheckedAt < 1000) return;
+      endpointCheckedAt = Date.now();
+      const problems = endpointCheck.check();
+      const report = problems.map((problem) => problem.text).join("\n");
+      if (report === endpointIssues.map((problem) => problem.text).join("\n")) return;
+      const hadIssues = endpointIssues.length > 0;
+      endpointIssues = problems;
+      // A cached page carries the overlay it was rendered with.
+      pageCaches.pages.clear();
+      pageCaches.shells.clear();
+      if (problems.length === 0) {
+        if (hadIssues)
+          console.log(kleur.green("[validation] every endpoint that takes input has a schema"));
+        return;
+      }
+      for (const problem of problems) console.error(kleur.red(problem.text));
+      console.error(kleur.red(`[validation] ${problemSummary(problems)}`));
+    }
+    refreshEndpointIssues(true);
 
     /** Logs a failure under the request id its hidden answer names, when there is one. */
     function logFailure(label: string, error: unknown, requestId: string | undefined): void {
@@ -1955,11 +2014,19 @@ export default function Page() {
     }
 
     // A failure names the path, parsed only then on the paths that never parse it.
-    function routeFailed(at: URL | Request, e: unknown): Response {
+    // `handler` is the route handler answering, when one ran: only its own response check
+    // is answered with declared fields.
+    function routeFailed(at: URL | Request, e: unknown, handler?: unknown): Response {
       const { pathname } = at instanceof URL ? at : new URL(at.url);
       if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
       if (hideErrors) {
         const requestId = newRequestId();
+        // PRD-145: a response that failed its schema is sent with only its declared fields.
+        if (isOwnResponseFailure(e, typeof handler === "function" ? handler : undefined)) {
+          const { response, logged } = hiddenResponseFailure(e, requestId);
+          logFailure(`[route] Error handling ${pathname},`, logged, requestId);
+          return response;
+        }
         logFailure(`[route] Error handling ${pathname},`, e, requestId);
         return Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
       }
@@ -1970,21 +2037,25 @@ export default function Page() {
       });
     }
 
-    function apiFailure(at: URL | Request, e: unknown): Response {
-      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e);
+    function apiFailure(at: URL | Request, e: unknown, handler?: unknown): Response {
+      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e, handler);
     }
 
-    function settleApi(at: URL | Request, result: unknown): Response | Promise<Response> {
+    function settleApi(
+      at: URL | Request,
+      result: unknown,
+      handler: unknown,
+    ): Response | Promise<Response> {
       if (isThenable(result)) {
         return Promise.resolve(result).then(
-          (value) => settleApi(at, value),
-          (e: unknown) => apiFailure(at, e),
+          (value) => settleApi(at, value, handler),
+          (e: unknown) => apiFailure(at, e, handler),
         );
       }
       try {
         return apiResponse(result);
       } catch (e) {
-        return apiFailure(at, e);
+        return apiFailure(at, e, handler);
       }
     }
 
@@ -2051,15 +2122,25 @@ export default function Page() {
 
     /**
      * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
-     * can still read the request itself (`formData()`, `text()`).
+     * can still read the request itself (`formData()`, `text()`). A body the guard refuses
+     * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
+     * stays undefined, as before: a handler may read the raw text itself.
      */
-    async function parsedBody(req: Request): Promise<unknown> {
-      if (req.body === null || !isJsonType(req.headers.get("content-type"))) return undefined;
-      try {
-        return await req.clone().json();
-      } catch {
-        return undefined;
+    async function parsedBody(req: Request): Promise<{ body: unknown } | { refused: Response }> {
+      if (req.body === null || !isJsonType(req.headers.get("content-type"))) {
+        return { body: undefined };
       }
+      let text: string;
+      try {
+        text = await req.clone().text();
+      } catch {
+        return { body: undefined };
+      }
+      const read = parseJsonBody(text);
+      if (read.ok) return { body: read.value };
+      if (read.malformed) return { body: undefined };
+      const issue = { path: ["body", ...read.issue.path], message: read.issue.message };
+      return { refused: validationProblem(400, [issue]) };
     }
 
     function invokeApi(
@@ -2099,9 +2180,9 @@ export default function Page() {
           return callApiWithBody(req, url, params, query, method, handlerFile, fn);
         }
         const ctx = { request: req, url, params, query, body: undefined, locals: {} };
-        return settleApi(url, invokeApi(fn, ctx, method, handlerFile));
+        return settleApi(url, invokeApi(fn, ctx, method, handlerFile), fn);
       } catch (e) {
-        return apiFailure(url, e);
+        return apiFailure(url, e, handler);
       }
     }
 
@@ -2116,14 +2197,16 @@ export default function Page() {
     ): Promise<Response> {
       const at = url ?? req;
       try {
-        const body = await parsedBody(req);
+        const parsed = await parsedBody(req);
+        if ("refused" in parsed) return parsed.refused;
+        const body = parsed.body;
         const ctx =
           url === undefined
             ? lazyContext(req, params, body)
             : { request: req, url, params, query, body, locals: {} };
-        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile));
+        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
       } catch (e) {
-        return apiFailure(at, e);
+        return apiFailure(at, e, handler);
       }
     }
 
@@ -2146,9 +2229,10 @@ export default function Page() {
         return settleApi(
           req,
           inRequestScope(req, () => handler(directContext(req, undefined, plain))),
+          handler,
         );
       } catch (e) {
-        return apiFailure(req, e);
+        return apiFailure(req, e, handler);
       }
     }
 
@@ -2163,14 +2247,16 @@ export default function Page() {
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      const body = await parsedBody(req);
+      const parsed = await parsedBody(req);
+      if ("refused" in parsed) return parsed.refused;
       try {
         return settleApi(
           req,
-          inRequestScope(req, () => handler(directContext(req, body, plain))),
+          inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
+          handler,
         );
       } catch (e) {
-        return apiFailure(req, e);
+        return apiFailure(req, e, handler);
       }
     }
 
@@ -2470,6 +2556,13 @@ export default function Page() {
      * `hydrate` marks the root so the built client entry hydrates it instead of mounting.
      * `title` is the page's resolved raw title; undefined is "Fast App".
      */
+    function devValidationScript(): string {
+      if (endpointCheck === null) return "";
+      refreshEndpointIssues();
+      const script = validationOverlayScript(endpointIssues);
+      return script === "" ? "" : `\n    ${script}`;
+    }
+
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
@@ -2482,7 +2575,7 @@ export default function Page() {
 <!DOCTYPE html>
 ${htmlOpen}
 <head>
-    <meta charset="UTF-8">${DEV_HEAD_SCRIPT}
+    <meta charset="UTF-8">${DEV_HEAD_SCRIPT}${devValidationScript()}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -3030,6 +3123,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       });
     }
 
+    // Settles once every .server module is registered. The server listens before the
+    // modules finish importing, and a call in that gap would find no function: a 400.
+    let rpcModulesReady: Promise<unknown> = Promise.resolve();
+
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
     const serveOptions: Parameters<typeof Bun.serve<WsData>>[0] = {
@@ -3118,20 +3215,22 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (middlewareLoadError !== null) {
             return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
           }
-          return handleRpcRequest(req, {
-            withContext: withRequestContext,
-            // Registered module paths are project-relative, so the pages
-            // directory is too, or every function would map to the root chain.
-            middleware: {
-              entries: middlewareEntries,
-              routesDir: relative(projectPath, routesDir),
-            },
-            // The client is told the message, or with errors hidden a request id, so the
-            // server log is the only place the rest of it exists.
-            onError: (describe, error, requestId) =>
-              logFailure(`[rpc] ${describe} threw`, error, requestId),
-            hideErrors,
-          });
+          return rpcModulesReady.then(() =>
+            handleRpcRequest(req, {
+              withContext: withRequestContext,
+              // Registered module paths are project-relative, so the pages
+              // directory is too, or every function would map to the root chain.
+              middleware: {
+                entries: middlewareEntries,
+                routesDir: relative(projectPath, routesDir),
+              },
+              // The client is told the message, or with errors hidden a request id, so the
+              // server log is the only place the rest of it exists.
+              onError: (describe, error, requestId) =>
+                logFailure(`[rpc] ${describe} threw`, error, requestId),
+              hideErrors,
+            }),
+          );
         }
 
         // WebSocket upgrade for live reload
@@ -4264,17 +4363,6 @@ export default undefined;
       server.publish(topic, frame);
     });
 
-    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
-    if (isDev) {
-      if (studioCfg.enabled) {
-        console.log(
-          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
-        );
-      }
-      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
-    }
-    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
-
     // Import every .server module and register its rpc() exports. The server
     // learns what is callable by looking at what the built module exported,
     // rather than from a compiler pass, so the registry cannot disagree with
@@ -4285,7 +4373,21 @@ export default undefined;
         error instanceof Error ? error.message : error,
       );
     };
-    const rpcCount = await registerServerModules(projectPath, reportRpcFailure);
+    // Before the announcement, so "Server active" means every function answers.
+    const registering = registerServerModules(projectPath, reportRpcFailure);
+    rpcModulesReady = registering;
+    const rpcCount = await registering;
+
+    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
+    if (isDev) {
+      if (studioCfg.enabled) {
+        console.log(
+          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
+        );
+      }
+      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+    }
+    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
     if (rpcCount > 0) {
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
     }
@@ -4370,6 +4472,7 @@ export default undefined;
             warnedRequestReads.clear();
             // A middleware may have been added, edited, broken or fixed.
             void reloadMiddleware();
+            refreshEndpointIssues(true);
           }
           scheduleHmr(message);
         }
@@ -4498,6 +4601,28 @@ export default undefined;
     createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
       console.warn(kleur.yellow(line)),
     )(routeIndex);
+    // PRD-145 FR3: under "required", an endpoint that takes input without a schema stops the build.
+    {
+      const { endpointProblems, problemSummary, readValidationConfig } =
+        await import("./validation-check");
+      const { configureValidation } = await import("../../core/src/validation/mode");
+      const validation = readValidationConfig(fastConfig?.validation);
+      // Pre-rendered pages call server functions as fast start would.
+      configureValidation(validation);
+      if (validation.mode === "required") {
+        const problems = endpointProblems(
+          projectPath,
+          routeIndex.files().map((file) => file.filePath),
+          findServerModules(projectPath),
+        );
+        if (problems.length > 0) {
+          console.error("");
+          for (const problem of problems) console.error(kleur.red(problem.text));
+          console.error(kleur.red(`\n✖ ${problemSummary(problems)}\n`));
+          process.exit(1);
+        }
+      }
+    }
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({

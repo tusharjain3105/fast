@@ -28,6 +28,7 @@ export default defineConfig({
     "csp-sweep.spec.ts",
     "csrf.spec.ts",
     "cleanup.spec.ts",
+    "validation.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

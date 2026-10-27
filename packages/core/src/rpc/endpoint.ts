@@ -18,6 +18,16 @@ import { serverStorage } from "../server/context";
 import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
 import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
+import { checkStandard, type StandardSchemaV1 } from "../socket/standard-schema";
+import { parseRpcPayload } from "../validation/body-guard";
+import { validationProblem } from "../validation/error";
+import { inputSchemasEnabled, responseSchemasEnabled } from "../validation/mode";
+import {
+  checkResponse,
+  isOwnResponseFailure,
+  ownResponseFailure,
+  settleHiddenFailure,
+} from "../validation/response";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
@@ -87,12 +97,16 @@ export async function handleRpcRequest(
   // the cheap half of CSRF defence and costs a legitimate caller nothing.
   if (!isJsonRequest(request)) return badRequest();
 
-  let payload: unknown;
+  let text: string;
   try {
-    payload = await request.json();
+    text = await request.text();
   } catch {
     return badRequest();
   }
+  // The body guard (PRD-145 FR4) answers like any other unreadable payload: uniform.
+  const read = parseRpcPayload(text);
+  if (!read.ok) return badRequest();
+  const payload = read.value;
 
   if (payload === null || typeof payload !== "object") return badRequest();
   const { id, args } = payload as { id?: unknown; args?: unknown };
@@ -114,12 +128,49 @@ export async function handleRpcRequest(
   const exportName = entry.describe.slice(entry.describe.lastIndexOf("#") + 1);
 
   const invoke = async (): Promise<Response> => {
+    // This invocation's own response check; a nested call's failure carries another owner.
+    const owner = {};
     try {
-      const value = encode(await span(exportName, "rpc", () => entry.fn(...decoded)));
+      // Inside invoke, so the check runs after the middleware chain, as a route's does,
+      // and inside the try, so a validator that throws is hidden like the function.
+      let target = entry.fn as (...args: unknown[]) => unknown;
+      let input = decoded;
+      let response: StandardSchemaV1 | undefined;
+      if (entry.checked !== undefined) {
+        target = entry.checked.fn;
+        if (entry.checked.args !== undefined && inputSchemasEnabled()) {
+          const checked = await checkStandard(entry.checked.args, decoded);
+          if (!checked.ok) return validationProblem(422, checked.issues);
+          input = checked.value as unknown[];
+        }
+        if (responseSchemasEnabled()) response = entry.checked.response;
+      }
+      const run = async (): Promise<unknown> => {
+        const value = await target(...input);
+        if (response === undefined) return value;
+        try {
+          return await checkResponse(response, value);
+        } catch (error) {
+          throw ownResponseFailure(error, owner);
+        }
+      };
+      const value = encode(await span(exportName, "rpc", run));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
       if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
         const requestId = newRequestId();
+        // PRD-145: a return value that failed its schema is sent with only its declared fields.
+        if (isOwnResponseFailure(error, owner)) {
+          const settled = settleHiddenFailure(error);
+          options.onError?.(entry.describe, settled.logged, requestId);
+          if (settled.sent) {
+            return Response.json({ ok: true, value: encode(settled.value) }, { status: 200 });
+          }
+          return Response.json(
+            { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },
+            { status: 500 },
+          );
+        }
         options.onError?.(entry.describe, error, requestId);
         return Response.json(
           { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },

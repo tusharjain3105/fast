@@ -1,4 +1,4 @@
-import { compute, For, query, Show, state } from "@fast/core";
+import { compute, For, isValidationError, query, Show, state } from "@fast/core";
 
 import { addTodo, listTodos, type Todo, toggleTodo } from "../../server/todos.server";
 import { Button } from "../_ui/button";
@@ -28,7 +28,9 @@ export default function TodosPage() {
       error.value = "";
       todos.refetch();
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : "Could not add that.";
+      // A refused argument carries one message per issue, from the schema.
+      if (isValidationError(cause)) error.value = cause.issues.map((i) => i.message).join(" ");
+      else error.value = cause instanceof Error ? cause.message : "Could not add that.";
     }
   }
 

@@ -41,6 +41,15 @@ async function startApp(
   // has its own tests (request-boundary.test.ts), so it is off here.
   write("fast.config.ts", `export default { security: { csrf: false } };\n`);
   for (const [rel, body] of Object.entries(files)) write(rel, body);
+  // Routing is tested through plain handlers that read params, query and body; PRD-145's
+  // schema requirement has its own tests (validation-required.test.ts).
+  write(
+    "fast.config.ts",
+    (files["fast.config.ts"] ?? `export default { security: { csrf: false } };\n`).replace(
+      "export default {",
+      'export default { validation: "optional",',
+    ),
+  );
 
   if (Object.is(command, "start")) {
     const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });

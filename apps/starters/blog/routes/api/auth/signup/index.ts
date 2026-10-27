@@ -1,35 +1,30 @@
 // POST /api/auth/signup - create a user, hash the password, start a session.
+import { route } from "@fast/core/server";
+
 import db from "../../../../db";
+import { SignUp } from "../../../../lib/schemas";
 import { session } from "../../../../session";
 
-function json(data: unknown, status = 200, extra?: Response): Response {
-  const res = new Response(JSON.stringify(data), {
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
     status,
     headers: { "Content-Type": "application/json" },
   });
-  if (extra) for (const [k, v] of extra.headers) res.headers.set(k, v);
-  return res;
 }
 
-export async function POST({ body }: { body?: { email?: string; password?: string } }) {
-  const email = (body?.email ?? "").trim().toLowerCase();
-  const password = body?.password ?? "";
-  if (!email || password.length < 6) {
-    return json({ error: "Email and a password of 6+ characters are required." }, 400);
-  }
-
-  const existing = db._db.query("SELECT id FROM users WHERE email = ?").get(email);
+export const POST = route({ body: SignUp }, async ({ body }) => {
+  const existing = db._db.query("SELECT id FROM users WHERE email = ?").get(body.email);
   if (existing) return json({ error: "That email is already registered." }, 409);
 
-  const passwordHash = await Bun.password.hash(password);
+  const passwordHash = await Bun.password.hash(body.password);
   db._db.run("INSERT INTO users (email, passwordHash, createdAt) VALUES (?, ?, ?)", [
-    email,
+    body.email,
     passwordHash,
     new Date().toISOString(),
   ]);
 
-  // Set the session cookie on the response.
-  const res = json({ user: { email } });
-  await session.set(res, { email });
+  // A Response skips any response schema, so this one names its fields by hand.
+  const res = json({ user: { email: body.email } });
+  await session.set(res, { email: body.email });
   return res;
-}
+});

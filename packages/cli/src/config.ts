@@ -14,6 +14,7 @@ import { resolveRoutesDir } from "./routes-dir";
 import { SECURITY_VALUE_CHECKS } from "./security-config";
 import { resolveSsrTemplates } from "./ssr-templates-config";
 import { readTitleConfig } from "./title-config";
+import { checkValidationValue } from "./validation-check";
 
 // Widened from the literal list, so an entry without a default reads as undefined.
 const KEYS: readonly ConfigKeyInfo[] = CONFIG_KEYS;
@@ -38,6 +39,7 @@ const OWN_CHECKS: Record<string, Check> = {
   "ssr.templates": (templates) => resolveSsrTemplates({ ssr: { templates } }, {}),
   "icons.sets": (sets) => readIconSets(sets),
   "icons.scale": (scale) => readIconScale(scale),
+  validation: (validation) => checkValidationValue(validation),
 };
 
 function invalid(message: string): Error {

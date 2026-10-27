@@ -105,6 +105,11 @@ function linkWorkspacePackages(appDir: string): void {
     join(REPO_ROOT, "node_modules", "@types", "bun"),
     join(appDir, "node_modules", "@types", "bun"),
   );
+  // The templates' schemas (PRD-145); core installs the same Zod for its own tests.
+  symlinkSync(
+    join(REPO_ROOT, "packages", "core", "node_modules", "zod"),
+    join(appDir, "node_modules", "zod"),
+  );
 }
 
 // A fresh app name under apps/. Hidden, so a run that dies before cleanup leaves

@@ -182,7 +182,9 @@
     "routes/type-import/index.tsx [anon]",
     "routes/type-import/index.tsx [anon] in layouts",
     "routes/user/[id]/index.tsx [anon]",
-    "routes/user/[id]/index.tsx [anon] in layouts"
+    "routes/user/[id]/index.tsx [anon] in layouts",
+    "routes/validation/index.tsx [anon]",
+    "routes/validation/index.tsx [anon] in layouts"
   ],
   "apps/starters/blog": [
     "routes/_layout.tsx [anon]",
