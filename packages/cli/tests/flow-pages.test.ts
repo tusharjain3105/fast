@@ -430,10 +430,8 @@ describe("fast dev: the event endpoint", () => {
   });
 
   it("refusals: a form body without the CSRF token, a server-only event, a stale tab", async () => {
-    // A script's form post that asks for JSON; a browser's own is task 3's 303.
     const form = await fetch(`${server.origin}/_fast/flow/login/submit`, {
       method: "POST",
-      headers: { Accept: "application/json" },
       body: new URLSearchParams({ email: "ada@example.com" }),
     });
     expect(form.status).toBe(403);

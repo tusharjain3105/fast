@@ -149,6 +149,24 @@ describe("run.event() as a form action: the rendered form", () => {
     expect(page.html).not.toContain('method="get"');
   });
 
+  it("an attribute's quoted value naming method or action is not an attribute", async () => {
+    const login = loginFlow();
+    const page = await render(() =>
+      h("form", { title: "x method=get", action: login.use().event("submit") }),
+    );
+    expect(page.html).toContain(
+      '<form title="x method=get" action="/_fast/flow/login/submit" method="post">',
+    );
+    const decoy = await render(() => {
+      login.use();
+      return h("form", { title: 'a action="/_fast/flow/login/submit"', action: "/search" });
+    });
+    expect(decoy.html).toContain(
+      '<form title="a action=&quot;/_fast/flow/login/submit&quot;" action="/search">',
+    );
+    expect(decoy.html).not.toContain('name="_event"');
+  });
+
   it("the state shown is the run's current one", async () => {
     const login = loginFlow();
     const run = await login.start({}, { key: { visitor: "v1" } });
@@ -207,6 +225,11 @@ describe("safeReturnPath(): only a path on this origin", () => {
       "\\\\evil.example",
       "https://evil.example/x",
       "javascript:alert(1)",
+      "/..//evil.example",
+      "/.//evil.example",
+      "/a/..//evil.example",
+      "/%2e%2e//evil.example",
+      "/a/%2E%2E//evil.example",
       "/a\tb",
       "/a\r\nLocation: x",
       `/${"a".repeat(3000)}`,

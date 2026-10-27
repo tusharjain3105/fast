@@ -228,24 +228,31 @@ fields first in the form:
 ```
 
 A post the browser makes itself, a form body on a document request (`Sec-Fetch-Dest:
-document`, or no `Sec-Fetch-Dest` and an `Accept` without `application/json`), answers
-`303 See Other` to its `_return` path whatever happened: applied, input errors, a
-stale tab, a refusal (CSRF, an unknown event, 401, 404) or a server error. A JSON body,
-or a form body that asks for `application/json`, keeps the answers above, so the
+document`, or, from a browser that sends no `Sec-Fetch-Dest`, an `Accept` naming
+`text/html`), answers `303 See Other` to its `_return` path whatever happened: applied,
+input errors, a stale tab, a refusal (an unknown event, 401, 404) or a server error. A
+post failing the CSRF check answers 303 to `/`, with nothing of its form read and no
+cookie written. A JSON body, or a form body from curl or a server's `fetch()` (no
+`Sec-Fetch-Dest`, no `text/html` in `Accept`), keeps the answers above, so the
 handle's sends are unchanged. The page then renders the run's new step, with no client
 code needed; a refresh reloads it rather than posting again. The first event of a
 visitor's run sets the run cookie on that 303. Before any run exists, input failing the
 event's schema creates nothing; a handler's `fail()` creates the run, as with JavaScript.
 
 `_return` must be a path on this origin: anything else (`//host`, `https://...`, a
-backslash, a control character, a relative path) answers with `/`, so the endpoint
+backslash, a control character, a relative path, or a path whose dot segments
+normalise to `//host`, such as `/..//host`) answers with `/`, so the endpoint
 is no open redirect. The fragment is dropped.
 
 What the person must see after the redirect travels in a one-time cookie,
 `fast-flow-msg-<name>` (`__Host-` and Secure in production or over https, as the run
 cookie): HttpOnly, SameSite=Lax, Path=/, Max-Age 60 seconds. It holds the field errors,
 the stale-tab notice or the refusal (`"unauthorized"` or `"refused"`), and the state
-the errors were for; never the run's data, the values typed, or a run id. The next
+the errors were for; never the run's data or a run id. Fast never puts the values typed
+in it, but an error message is copied as written: a schema message that quotes the
+submitted value ("`hunter2` is too short") lands in the cookie too, so write input
+messages that do not echo what was typed. A flow name the app does not have gets no
+cookie. The next
 server render of that flow's `use()` reads it into `run.errors`, `run.notice` and
 `run.error`, and clears it, so a reload shows the page clean. Errors for a step the run
 has left since are dropped. The values typed are not refilled. The cookie is capped at

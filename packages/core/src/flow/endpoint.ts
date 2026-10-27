@@ -19,7 +19,7 @@ import { checkStandard } from "../socket/standard-schema";
 import { checkJson, parseJsonBody } from "../validation/body-guard";
 import { type ValidationIssue, validationProblem } from "../validation/error";
 import { defaultFlowEngine, type FlowEngine } from "./engine";
-import { isNativeFormPost, nativeAnswer, readNativeFields } from "./forms";
+import { isNativeFormPost, nativeAnswer, readNativeFields, seeOther } from "./forms";
 import { randomBase62, isRunId } from "./ids";
 import { flowRunMoved } from "./live-bus";
 import {
@@ -216,11 +216,25 @@ export async function handleFlowEvent(
   // A browser's own form post (no JavaScript) answers 303 to its page in every case (FR4);
   // the handle's fetch keeps the answers below.
   if (isNativeFormPost(request)) {
-    const fields = await readNativeFields(request);
+    // Nothing of a forged post is read, and it plants no cookie.
+    if (!(await passesCsrf(request, options))) return seeOther("/");
+    // The form's own fields are read from a copy once the endpoint has answered, so the
+    // order stays CSRF, middleware, lookup, body.
+    const copy = request.clone();
     const answered = await answerEvent(request, url, named, options);
-    return nativeAnswer(answered, request, named.flow, fields);
+    const known = !Object.is((options.lookup ?? lookupFlow)(named.flow), null);
+    return nativeAnswer(answered, request, named.flow, await readNativeFields(copy), known);
   }
   return answerEvent(request, url, named, options);
+}
+
+// A form or untyped body can come from another site with the visitor's cookies.
+async function passesCsrf(request: Request, options: FlowEndpointOptions): Promise<boolean> {
+  return !(
+    (options.csrf ?? true) &&
+    _needsCsrfCheck(request) &&
+    !(await _hasValidCsrfToken(request))
+  );
 }
 
 interface FlowTarget {
@@ -234,8 +248,7 @@ async function answerEvent(
   target: FlowTarget,
   options: FlowEndpointOptions,
 ): Promise<Response> {
-  // A form or untyped body can come from another site with the visitor's cookies.
-  if ((options.csrf ?? true) && _needsCsrfCheck(request) && !(await _hasValidCsrfToken(request))) {
+  if (!(await passesCsrf(request, options))) {
     return problem(
       403,
       "Forbidden",

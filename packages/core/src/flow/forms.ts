@@ -12,7 +12,6 @@ import { _scopedRenderIds, type RenderIds } from "../reactivity/env";
 import { type FastServerContext, serverStorage } from "../server/context";
 import { _cookiesForRequest, type CookieAPI } from "../server/cookie";
 import { _csrfCookieName, CSRF_COOKIE, CSRF_FIELD, csrfToken } from "../server/csrf";
-import { getRequestType } from "../server/request-type";
 import { problemIssues } from "../validation/error";
 import { STALE_NOTICE } from "./handle";
 import { randomBase62 } from "./ids";
@@ -33,15 +32,14 @@ const RETURN_LIMIT = 2048;
 const FIELD_LIMIT = 64;
 const TEXT_LIMIT = 300;
 const BASE = "http://fast.invalid";
-// A flow's name as flow() accepts it: anything else in a path is never a cookie name.
-const FLOW_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,99}$/;
 const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
 
 // The markup is Fast's own, whose attribute values escape only & and ", so a quoted
 // value may hold a ">".
 const FORM_TAG = /<form\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
-const ACTION_ATTR = /\saction\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-const METHOD_ATTR = /\smethod\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi;
+// One attribute at a time, its quoted value consumed whole, so a value's text is never
+// read as an attribute of its own.
+const ATTRIBUTE = /\s*([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?|[\s\S]/g;
 
 type MessageError = "unauthorized" | "refused";
 
@@ -83,6 +81,8 @@ export function safeReturnPath(value: unknown): string {
     return "/";
   }
   if (!Object.is(url.origin, BASE)) return "/";
+  // Dot segments normalise away: "/..//host" and "/%2e%2e//host" become "//host".
+  if (url.pathname.startsWith("//") || url.pathname.startsWith("/\\")) return "/";
   return `${url.pathname}${url.search}`;
 }
 
@@ -102,10 +102,14 @@ function typeEssence(request: Request): string {
 
 /**
  * A browser's own form submission, not the handle's fetch: a form body on a request the
- * browser made for a document (Sec-Fetch-Dest, else Accept, as getRequestType reads them).
+ * browser made for a document. Without Sec-Fetch-Dest (an older browser), only an Accept
+ * naming text/html counts, so curl or a server's fetch keeps the JSON answers.
  */
 export function isNativeFormPost(request: Request): boolean {
-  return FORM_TYPES.has(typeEssence(request)) && Object.is(getRequestType(request), "html");
+  if (!FORM_TYPES.has(typeEssence(request))) return false;
+  const destination = request.headers.get("sec-fetch-dest") ?? "";
+  if (!Object.is(destination, "")) return Object.is(destination, "document");
+  return (request.headers.get("accept") ?? "").toLowerCase().includes("text/html");
 }
 
 /** What a native post's answer needs from its form: where to go back to, and the state shown. */
@@ -114,9 +118,10 @@ export interface NativeFields {
   readonly shown: string | undefined;
 }
 
-export async function readNativeFields(request: Request): Promise<NativeFields> {
+/** Reads `copy`, a clone of the request taken before the endpoint read its body. */
+export async function readNativeFields(copy: Request): Promise<NativeFields> {
   try {
-    const fields = await request.clone().formData();
+    const fields = await copy.formData();
     const shown = fields.get(FLOW_STATE_FIELD);
     return {
       returnTo: safeReturnPath(fields.get(FLOW_RETURN_FIELD)),
@@ -240,17 +245,27 @@ function writeMessage(
   });
 }
 
+/** A 303 to `path`, a path safeReturnPath allowed. */
+export function seeOther(path: string): Response {
+  return new Response(null, {
+    status: 303,
+    headers: { Location: path, "Cache-Control": "no-store" },
+  });
+}
+
 /**
  * A native post's answer: a 303 to its page, whatever `answer` was, with the message for
- * the next render in its cookie. The visitor cookie `answer`'s event set stays in the jar.
+ * the next render in its cookie, for a flow that exists (`known`). The visitor cookie
+ * `answer`'s event set stays in the jar.
  */
 export async function nativeAnswer(
   answer: Response,
   request: Request,
   flow: string,
   fields: NativeFields,
+  known: boolean,
 ): Promise<Response> {
-  if (FLOW_NAME.test(flow)) {
+  if (known) {
     const message = await messageOf(answer, fields.shown);
     const cookie = flowMessageCookieFor(flow, request);
     const jar = serverStorage.getStore()?.cookies ?? _cookiesForRequest(request);
@@ -258,10 +273,7 @@ export async function nativeAnswer(
     if (!Object.is(value, null)) writeMessage(jar, cookie, value as string, FLOW_MESSAGE_MAX_AGE);
     else if (!Object.is(jar.get(cookie.name), undefined)) writeMessage(jar, cookie, "", 0);
   }
-  return new Response(null, {
-    status: 303,
-    headers: { Location: fields.returnTo, "Cache-Control": "no-store" },
-  });
+  return seeOther(fields.returnTo);
 }
 
 // Per render: the messages already taken (two use() calls of one flow see the same one),
@@ -317,6 +329,22 @@ function decodeAttr(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
+interface Attribute {
+  /** Lowercased; "" for text that is no attribute, kept as written. */
+  readonly name: string;
+  readonly value: string;
+  readonly text: string;
+}
+
+function attributesOf(attrs: string): Attribute[] {
+  const found: Attribute[] = [];
+  for (const match of attrs.matchAll(ATTRIBUTE)) {
+    const name = match[1]?.toLowerCase() ?? "";
+    found.push({ name, value: match[2] ?? match[3] ?? match[4] ?? "", text: match[0] });
+  }
+  return found;
+}
+
 function hiddenInput(name: string, value: string): string {
   return `<input type="hidden" name="${name}" value="${escapeAttr(value)}">`;
 }
@@ -324,11 +352,12 @@ function hiddenInput(name: string, value: string): string {
 function rewriteFlowForms(html: string, shown: ReadonlyMap<string, string>): string {
   let shared: { token: string; returnTo: string } | null = null;
   return html.replace(FORM_TAG, (tag: string, attrs: string) => {
-    const action = ACTION_ATTR.exec(attrs);
+    const parsed = attributesOf(attrs);
+    const action = parsed.find((attribute) => Object.is(attribute.name, "action"));
     if (!action) return tag;
     let url: URL;
     try {
-      url = new URL(decodeAttr(action[1] ?? action[2] ?? action[3] ?? ""), BASE);
+      url = new URL(decodeAttr(action.value), BASE);
     } catch {
       return tag;
     }
@@ -344,7 +373,10 @@ function rewriteFlowForms(html: string, shown: ReadonlyMap<string, string>): str
     }
     const { token, returnTo } = shared as { token: string; returnTo: string };
     return (
-      `<form${attrs.replace(METHOD_ATTR, "")} method="post">` +
+      `<form${parsed
+        .filter((attribute) => !Object.is(attribute.name, "method"))
+        .map((attribute) => attribute.text)
+        .join("")} method="post">` +
       hiddenInput(FLOW_EVENT_ID_FIELD, `ev_${randomBase62(22)}`) +
       hiddenInput(FLOW_STATE_FIELD, state as string) +
       hiddenInput(CSRF_FIELD, token) +

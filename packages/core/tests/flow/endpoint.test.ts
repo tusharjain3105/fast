@@ -524,11 +524,7 @@ describe("handleFlowEvent(): refusals", () => {
       "/_fast/flow/login/webhook",
       "/_fast/flow/nope/x",
     ]) {
-      // Asking for JSON: a script's form post, answered as the handle's are.
-      const sent = await post(path, {
-        form: { email: "ada@example.com" },
-        headers: { Accept: "application/json" },
-      });
+      const sent = await post(path, { form: { email: "ada@example.com" } });
       expect(sent.status).toBe(403);
       expect(sent.text).toContain("CSRF");
     }
@@ -540,7 +536,6 @@ describe("handleFlowEvent(): refusals", () => {
     const sent = await post("/_fast/flow/login/submit", {
       form: { email: "ada@example.com", _csrf: CSRF, _event: eventId(), _state: "identify" },
       cookie: `fast-csrf=${CSRF}`,
-      headers: { Accept: "application/json" },
     });
     expect(sent.status).toBe(200);
     expect(sent.body).toMatchObject({ state: "otp", view: { email: "ada@example.com" } });
@@ -808,6 +803,9 @@ describe("handleFlowEvent(): a native form post (no JavaScript)", () => {
       ["login", "/"],
       ["/a\nb", "/"],
       ["", "/"],
+      ["/..//evil.example", "/"],
+      ["/a/..//evil.example", "/"],
+      ["/%2e%2e//evil.example", "/"],
       ["/ok/path?q=1#frag", "/ok/path?q=1"],
     ];
     for (const [given, expected] of cases) {
@@ -897,18 +895,30 @@ describe("handleFlowEvent(): a native form post (no JavaScript)", () => {
     expect(messageOf(sent)).toEqual({ state: "otp", notice: "This step was already completed" });
   });
 
-  it("refusals are 303 too: no CSRF token, an unknown event, nobody signed in", async () => {
+  it("no CSRF token: 303 to /, the form's fields unread and no cookie written", async () => {
     loginFlow();
-    onboardingFlow();
     const noToken = await nativePost(
       "/_fast/flow/login/submit",
       { email: "ada@example.com", _event: eventId(), _return: "/login" },
-      { csrf: false },
+      { csrf: false, cookie: `${flowMessageCookieName("login")}=${encodeURIComponent("{}")}` },
     );
     expect(noToken.status).toBe(303);
-    expect(noToken.location).toBe("/login");
-    expect(messageOf(noToken)).toEqual({ error: "refused" });
+    expect(noToken.location).toBe("/");
+    expect(noToken.cookies).toEqual([]);
+    expect(store.listRuns("login", {}).length).toBe(0);
+  });
 
+  it("an unknown flow: 303, and no message cookie under its name", async () => {
+    loginFlow();
+    const sent = await nativePost("/_fast/flow/ghost/x", { _event: eventId(), _return: "/login" });
+    expect(sent.status).toBe(303);
+    expect(sent.location).toBe("/login");
+    expect(sent.cookies.filter((line) => !line.startsWith("fast-csrf="))).toEqual([]);
+  });
+
+  it("refusals are 303 too: an unknown event, nobody signed in", async () => {
+    loginFlow();
+    onboardingFlow();
     const unknown = await nativePost("/_fast/flow/login/nope", {
       _event: eventId(),
       _return: "/login",
@@ -982,6 +992,30 @@ describe("handleFlowEvent(): a native form post (no JavaScript)", () => {
     const message = messageOf(sent, flowMessageCookieName("big")) as Message;
     expect(Object.keys(message.errors ?? {}).length).toBeGreaterThan(0);
     expect(Object.keys(message.errors ?? {}).length).toBeLessThan(50);
+  });
+
+  it("a bare form post (curl, a server's fetch: no Sec-Fetch-Dest, no Accept naming html) gets JSON", async () => {
+    loginFlow();
+    const variants: Record<string, string>[] = [
+      {},
+      { Accept: "*/*" },
+      { Accept: "application/json" },
+    ];
+    for (const headers of variants) {
+      const sent = await post("/_fast/flow/login/submit", {
+        form: { _csrf: CSRF, _event: eventId(), _state: "identify", email: "ada@example.com" },
+        cookie: `fast-csrf=${CSRF}`,
+        headers,
+      });
+      expect(sent.status).toBe(200);
+      expect(sent.body).toMatchObject({ applied: true, state: "otp" });
+    }
+    const html = await post("/_fast/flow/login/submit", {
+      form: { _csrf: CSRF, _event: eventId(), _state: "identify", _return: "/x" },
+      cookie: `fast-csrf=${CSRF}`,
+      headers: { Accept: "text/html,application/xhtml+xml" },
+    });
+    expect(html.status).toBe(303);
   });
 
   it("a form body asking for JSON, or a JSON body, keeps the JSON answers", async () => {
