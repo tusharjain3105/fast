@@ -289,6 +289,13 @@ test.describe("preferences: FR4 cost", () => {
     const response = await page.request.get("/preferences/static");
     const html = await response.text();
     expect(response.headers().vary ?? "").not.toMatch(/cookie/i);
+    // A cached page whose components read a preference stays cached for a visitor with one.
+    for (const mode of ["static", "isr", "ppr"]) {
+      const cached = await page.request.get(`/preferences/${mode}`, {
+        headers: { cookie: "fast-pref-theme=dark" },
+      });
+      expect([mode, cached.headers()["x-fast-cache"]]).not.toEqual([mode, "BYPASS"]);
+    }
     const script = /<script[^>]*>(\(function\(\)\{var h=document[\s\S]*?)<\/script>/.exec(html)?.[1];
     expect(script).toBeDefined();
     const bytes = Buffer.byteLength(script ?? "");
@@ -315,5 +322,43 @@ test.describe("preferences: FR4 cost", () => {
     });
     console.log(`[FR4] ${bytes} bytes; first run ${timing.first.toFixed(3)} ms, median ${timing.median.toFixed(3)} ms`);
     expect(timing.median).toBeLessThan(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: a flow page (PRD-150) under the same head script and policy
+// ---------------------------------------------------------------------------
+
+test.describe("preferences: a flow page", () => {
+  test("the stored choice holds through a flow's steps and a reload, with no violation", async ({
+    browser,
+    baseURL,
+  }) => {
+    const context = await newContext(browser, baseURL ?? "", { cookies: { theme: "dark" } });
+    try {
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const response = await page.goto("/flow-page");
+      expect(await response?.text()).toContain('data-theme="dark"');
+      await page.waitForFunction(() => window.__firstFrame !== undefined);
+      expect((await page.evaluate(() => window.__firstFrame))?.theme).toBe("dark");
+      await page.waitForLoadState("networkidle");
+
+      await page.getByTestId("flow-name").fill("Ada");
+      await page.getByTestId("flow-begin").click();
+      await expect(page.getByTestId("flow-step")).toHaveText("Details for Ada");
+      await page.getByTestId("flow-next").click();
+      await expect(page.getByTestId("flow-step")).toHaveText("Review Ada");
+
+      await page.reload();
+      await expect(page.getByTestId("flow-step")).toHaveText("Review Ada");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+      expect((await page.evaluate(() => window.__firstFrame))?.theme).toBe("dark");
+      await expectNoViolations(page);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
   });
 });
