@@ -1,5 +1,32 @@
 [
-  {"category": "functional", "description": "Typed preferences config (values, number, string pattern, system media query, attribute/class/cssVar target, apply with build-time self-containment check); deterministic Fast-emitted head script, hashed on cached pages and nonced on ssr; color-scheme meta; ssr pages write attributes from the request cookie; nothing emitted without preferences (FR1, FR2, FR4)", "steps": ["Step 1: Unit and CLI tests; see them fail", "Step 2: Implement in core config and the CLI document shell", "Step 3: Run every suite"], "passes": false},
-  {"category": "functional", "description": "preference(name): typed writable state; writes update html, the cookie and other tabs; hydration keeps what the head script applied (FR3)", "steps": ["Step 1: Unit tests; see them fail", "Step 2: Implement in core", "Step 3: Run every suite"], "passes": false},
-  {"category": "functional", "description": "First-frame e2e in every render mode, tampered cookies, JavaScript off; docs; landing-v2 moves to preference(\"theme\") and back to static with only the theme wiring changed (FR1-FR4)", "steps": ["Step 1: e2e; see them fail", "Step 2: Docs and the landing-v2 change", "Step 3: Run every suite and measure script size and time"], "passes": false}
+  {
+    "category": "functional",
+    "description": "Typed preferences config (values, number, string pattern, system media query, attribute/class/cssVar target, apply with build-time self-containment check); deterministic Fast-emitted head script, hashed on cached pages and nonced on ssr; color-scheme meta; ssr pages write attributes from the request cookie; nothing emitted without preferences (FR1, FR2, FR4)",
+    "steps": [
+      "Step 1: Unit and CLI tests; see them fail",
+      "Step 2: Implement in core config and the CLI document shell",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "preference(name): typed writable state; writes update html, the cookie and other tabs; hydration keeps what the head script applied (FR3)",
+    "steps": [
+      "Step 1: Unit tests; see them fail",
+      "Step 2: Implement in core",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "First-frame e2e in every render mode, tampered cookies, JavaScript off; docs; landing-v2 moves to preference(\"theme\") and back to static with only the theme wiring changed (FR1-FR4)",
+    "steps": [
+      "Step 1: e2e; see them fail",
+      "Step 2: Docs and the landing-v2 change",
+      "Step 3: Run every suite and measure script size and time"
+    ],
+    "passes": true
+  }
 ]
