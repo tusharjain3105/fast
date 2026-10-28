@@ -1,4 +1,4 @@
-// Finding every _middleware.ts under pages/ (PRD-48).
+// Finding every _middleware.ts under the routes directory (PRD-48).
 //
 // The whole module is written around one rule: a middleware that cannot be
 // loaded makes its paths refuse to serve. The natural shape here is a
@@ -7,9 +7,9 @@
 // failure below therefore throws.
 
 import fs from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import { convertSegment } from "../router/scanner";
+import { convertSegment, hasGroupSegment, isGroupSegment } from "../router/segments";
 import { MiddlewareError } from "./errors";
 import type { Middleware, MiddlewareEntry } from "./types";
 
@@ -23,6 +23,17 @@ export interface ScanMiddlewareOptions {
    * re-evaluate every middleware on every scan.
    */
   bustCache?: boolean;
+  /** The route files, which a `(name)` group's middleware needs to know what it covers. */
+  routeFiles?: () => readonly RouteLocation[];
+}
+
+/**
+ * A route file and the URL it serves. Passed in by the caller, which holds the
+ * route table: reading it here would pull the parser into the server barrel.
+ */
+export interface RouteLocation {
+  readonly filePath: string;
+  readonly routePath: string;
 }
 
 function isMiddlewareFile(file: string): boolean {
@@ -33,6 +44,11 @@ function isMiddlewareFile(file: string): boolean {
 export interface MiddlewareLocation {
   readonly filePath: string;
   readonly prefix: string;
+  /**
+   * Set when the middleware sits under a `(name)` group (PRD-115): the URL patterns of the
+   * route files below it, which are all it covers, since the group adds no URL prefix.
+   */
+  readonly routes?: readonly string[];
 }
 
 /** A located middleware and how to obtain its module. */
@@ -47,7 +63,10 @@ export interface MiddlewareSource extends MiddlewareLocation {
  * Split from the import so a build can record the files in its manifest and a
  * built server can load them from there, with no source tree to walk.
  */
-export function findMiddlewareFiles(dir: string): MiddlewareLocation[] {
+export function findMiddlewareFiles(
+  dir: string,
+  routeFiles?: () => readonly RouteLocation[],
+): MiddlewareLocation[] {
   const found: MiddlewareLocation[] = [];
 
   function walk(currentDir: string, prefix = ""): void {
@@ -55,7 +74,7 @@ export function findMiddlewareFiles(dir: string): MiddlewareLocation[] {
     try {
       files = fs.readdirSync(currentDir) as string[];
     } catch {
-      // An unreadable directory is not a middleware failure. A missing pages/
+      // An unreadable directory is not a middleware failure. A missing routes
       // tree is the ordinary case for a project that has not made one yet.
       return;
     }
@@ -66,7 +85,9 @@ export function findMiddlewareFiles(dir: string): MiddlewareLocation[] {
         // `_`-prefixed directories hold shared modules, never routes, so
         // nothing under them has a path a middleware could cover.
         if (file.startsWith("_")) continue;
-        walk(fullPath, `${prefix}/${convertSegment(file)}`);
+        // A group keeps its raw name here: it marks the entry as covering routes, not a prefix.
+        const segment = isGroupSegment(file) ? file : convertSegment(file);
+        walk(fullPath, `${prefix}/${segment}`);
         continue;
       }
       if (isMiddlewareFile(file)) found.push({ filePath: fullPath, prefix });
@@ -74,7 +95,27 @@ export function findMiddlewareFiles(dir: string): MiddlewareLocation[] {
   }
 
   walk(dir);
-  return found;
+  if (!found.some((location) => hasGroupSegment(location.prefix))) return found;
+
+  const grouped = found.find((location) => hasGroupSegment(location.prefix));
+  // Covering nothing would serve the group's pages unguarded, so refuse instead.
+  if (routeFiles === undefined) {
+    throw new MiddlewareError(
+      `${grouped?.filePath} is in a (name) route group, so it covers the group's routes, ` +
+        `but no route table was given to find them.`,
+    );
+  }
+  // Asked only when a group has middleware, so other apps pay nothing for it.
+  const files = routeFiles();
+  return found.map((location) => {
+    if (!hasGroupSegment(location.prefix)) return location;
+    const folder = dirname(location.filePath);
+    // Separator checked by hand: client builds stub node:path, and its stub has no sep.
+    const inside = (file: RouteLocation): boolean =>
+      file.filePath.startsWith(folder) && /[\\/]/.test(file.filePath.charAt(folder.length));
+    const routes = new Set(files.filter(inside).map((file) => file.routePath));
+    return { ...location, routes: [...routes].sort() };
+  });
 }
 
 /**
@@ -87,7 +128,7 @@ export async function loadMiddlewareEntries(
   sources: readonly MiddlewareSource[],
 ): Promise<MiddlewareEntry[]> {
   const entries: MiddlewareEntry[] = [];
-  for (const { filePath, prefix, load } of sources) {
+  for (const { filePath, prefix, routes, load } of sources) {
     let module: Record<string, unknown>;
     try {
       module = (await load()) as Record<string, unknown>;
@@ -106,7 +147,12 @@ export async function loadMiddlewareEntries(
       );
     }
 
-    entries.push({ prefix, filePath, middleware: exported as Middleware });
+    entries.push({
+      prefix,
+      filePath,
+      middleware: exported as Middleware,
+      ...(routes === undefined ? {} : { routes }),
+    });
   }
   return entries;
 }
@@ -121,7 +167,7 @@ export async function scanMiddleware(
   dir: string,
   options: ScanMiddlewareOptions = {},
 ): Promise<MiddlewareEntry[]> {
-  const sources = findMiddlewareFiles(dir).map((location) => ({
+  const sources = findMiddlewareFiles(dir, options.routeFiles).map((location) => ({
     ...location,
     load: () =>
       import(

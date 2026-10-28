@@ -1,6 +1,14 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { auditClientBundle, DEFAULT_DENYLIST, distinctiveLiterals } from "../src/bundle-audit";
+import {
+  auditClientBundle,
+  collectAuditInput,
+  DEFAULT_DENYLIST,
+  distinctiveLiterals,
+} from "../src/bundle-audit";
 
 /**
  * The build-time check that server code did not reach the browser.
@@ -121,5 +129,21 @@ describe("auditClientBundle", () => {
       serverModules: [],
     });
     expect(findings).toEqual([]);
+  });
+});
+
+describe("collectAuditInput", () => {
+  it("skips a dangling symlink, such as a link left behind by a deleted workspace package", () => {
+    const project = mkdtempSync(join(tmpdir(), "fast-audit-"));
+    try {
+      mkdirSync(join(project, "client"), { recursive: true });
+      writeFileSync(join(project, "client", "page.js"), "export const a = 1;");
+      writeFileSync(join(project, "page.tsx"), "export const b = 2;");
+      symlinkSync(join(project, "gone"), join(project, "dangling"));
+      const input = collectAuditInput(project, join(project, "client"));
+      expect(input.clientFiles.map((f) => f.file)).toEqual(["page.js"]);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 });

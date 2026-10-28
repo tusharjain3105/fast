@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { h } from "../../core/src/dom/h";
+import type { PageResult } from "../../core/src/dom/page-result";
 import { _setSSR } from "../../core/src/reactivity/env";
+import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";
 import {
   type AssetManifest,
   buildServerBundle,
@@ -40,115 +42,115 @@ function artifact(
 // ---------------------------------------------------------------------------
 // Task 4: Asset manifest generation
 // ---------------------------------------------------------------------------
-describe("generateAssetManifest() — source → hashed output mapping", () => {
+describe("generateAssetManifest(): source → hashed output mapping", () => {
   const projectRoot = "/app";
 
   it("maps each route's source path to its content-hashed entry file", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [
-      { path: "/", filePath: "/app/pages/index.tsx" },
-      { path: "/about", filePath: "/app/pages/about.tsx" },
+      { path: "/", filePath: "/app/routes/index.tsx" },
+      { path: "/about", filePath: "/app/routes/about.tsx" },
     ];
     const outputs = [
-      artifact(clientDir, "pages/index-a1b2c3.js", "entry-point"),
-      artifact(clientDir, "pages/about-d4e5f6.js", "entry-point"),
+      artifact(clientDir, "routes/index-a1b2c3.js", "entry-point"),
+      artifact(clientDir, "routes/about-d4e5f6.js", "entry-point"),
       artifact(clientDir, "chunk-99zz.js", "chunk"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/index.tsx"].file).toBe("pages/index-a1b2c3.js");
-    expect(manifest["/app/pages/about.tsx"].file).toBe("pages/about-d4e5f6.js");
+    expect(manifest["/app/routes/index.tsx"].file).toBe("routes/index-a1b2c3.js");
+    expect(manifest["/app/routes/about.tsx"].file).toBe("routes/about-d4e5f6.js");
   });
 
   it("disambiguates same-named page.tsx files by their directory path", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [
-      { path: "/blog", filePath: "/app/pages/blog/page.tsx" },
-      { path: "/shop", filePath: "/app/pages/shop/page.tsx" },
+      { path: "/blog", filePath: "/app/routes/blog/page.tsx" },
+      { path: "/shop", filePath: "/app/routes/shop/page.tsx" },
     ];
     const outputs = [
-      artifact(clientDir, "pages/blog/page-aaaa.js", "entry-point"),
-      artifact(clientDir, "pages/shop/page-bbbb.js", "entry-point"),
+      artifact(clientDir, "routes/blog/page-aaaa.js", "entry-point"),
+      artifact(clientDir, "routes/shop/page-bbbb.js", "entry-point"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/blog/page.tsx"].file).toBe("pages/blog/page-aaaa.js");
-    expect(manifest["/app/pages/shop/page.tsx"].file).toBe("pages/shop/page-bbbb.js");
+    expect(manifest["/app/routes/blog/page.tsx"].file).toBe("routes/blog/page-aaaa.js");
+    expect(manifest["/app/routes/shop/page.tsx"].file).toBe("routes/shop/page-bbbb.js");
   });
 
   it("records shared chunk imports and co-located css assets for each entry", () => {
     const clientDir = join(tmpDir, "client");
-    const routes = [{ path: "/about", filePath: "/app/pages/about.tsx" }];
+    const routes = [{ path: "/about", filePath: "/app/routes/about.tsx" }];
     const outputs = [
-      artifact(clientDir, "pages/about-d4e5f6.js", "entry-point"),
-      artifact(clientDir, "pages/about-1a2b.css", "asset"),
+      artifact(clientDir, "routes/about-d4e5f6.js", "entry-point"),
+      artifact(clientDir, "routes/about-1a2b.css", "asset"),
       artifact(clientDir, "chunk-99zz.js", "chunk"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/about.tsx"].css).toContain("pages/about-1a2b.css");
-    expect(manifest["/app/pages/about.tsx"].imports).toContain("chunk-99zz.js");
+    expect(manifest["/app/routes/about.tsx"].css).toContain("routes/about-1a2b.css");
+    expect(manifest["/app/routes/about.tsx"].imports).toContain("chunk-99zz.js");
   });
 
   it("gives each page its ancestor layouts' css, outermost first, then its own", () => {
     const clientDir = join(tmpDir, "client");
     const routes = [
-      { path: "/blog/post", filePath: "/app/pages/blog/post/page.tsx" },
-      { path: "/shop", filePath: "/app/pages/shop/page.tsx" },
+      { path: "/blog/post", filePath: "/app/routes/blog/post/page.tsx" },
+      { path: "/shop", filePath: "/app/routes/shop/page.tsx" },
     ];
     const outputs = [
-      artifact(clientDir, "pages/blog/post/page-aaaa.js", "entry-point"),
-      artifact(clientDir, "pages/shop/page-bbbb.js", "entry-point"),
-      artifact(clientDir, "pages/_layout.css", "asset"),
-      artifact(clientDir, "pages/blog/_layout-cccc.css", "asset"),
-      artifact(clientDir, "pages/blog/post/page-dddd.css", "asset"),
-      artifact(clientDir, "pages/shop/_layout-eeee.css", "asset"),
+      artifact(clientDir, "routes/blog/post/page-aaaa.js", "entry-point"),
+      artifact(clientDir, "routes/shop/page-bbbb.js", "entry-point"),
+      artifact(clientDir, "routes/_layout.css", "asset"),
+      artifact(clientDir, "routes/blog/_layout-cccc.css", "asset"),
+      artifact(clientDir, "routes/blog/post/page-dddd.css", "asset"),
+      artifact(clientDir, "routes/shop/_layout-eeee.css", "asset"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/blog/post/page.tsx"].css).toEqual([
-      "pages/_layout.css",
-      "pages/blog/_layout-cccc.css",
-      "pages/blog/post/page-dddd.css",
+    expect(manifest["/app/routes/blog/post/page.tsx"].css).toEqual([
+      "routes/_layout.css",
+      "routes/blog/_layout-cccc.css",
+      "routes/blog/post/page-dddd.css",
     ]);
-    expect(manifest["/app/pages/shop/page.tsx"].css).toEqual([
-      "pages/_layout.css",
-      "pages/shop/_layout-eeee.css",
+    expect(manifest["/app/routes/shop/page.tsx"].css).toEqual([
+      "routes/_layout.css",
+      "routes/shop/_layout-eeee.css",
     ]);
   });
 
   it("matches output Bun rooted above the project, as it does inside a monorepo", () => {
     const clientDir = join(tmpDir, "client");
-    const routes = [{ path: "/docs", filePath: "/app/pages/docs/page.tsx" }];
+    const routes = [{ path: "/docs", filePath: "/app/routes/docs/page.tsx" }];
     const outputs = [
-      artifact(clientDir, "apps/site/pages/docs/page.js", "entry-point"),
-      artifact(clientDir, "apps/site/pages/_layout.css", "asset"),
-      artifact(clientDir, "apps/site/otherpages/_layout.css", "asset"),
+      artifact(clientDir, "apps/site/routes/docs/page.js", "entry-point"),
+      artifact(clientDir, "apps/site/routes/_layout.css", "asset"),
+      artifact(clientDir, "apps/site/otherroutes/_layout.css", "asset"),
     ];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/docs/page.tsx"].file).toBe("apps/site/pages/docs/page.js");
-    expect(manifest["/app/pages/docs/page.tsx"].css).toEqual(["apps/site/pages/_layout.css"]);
+    expect(manifest["/app/routes/docs/page.tsx"].file).toBe("apps/site/routes/docs/page.js");
+    expect(manifest["/app/routes/docs/page.tsx"].css).toEqual(["apps/site/routes/_layout.css"]);
   });
 
   it("omits routes that have no matching build output", () => {
     const clientDir = join(tmpDir, "client");
-    const routes = [{ path: "/ghost", filePath: "/app/pages/ghost.tsx" }];
-    const outputs = [artifact(clientDir, "pages/index-a1b2c3.js", "entry-point")];
+    const routes = [{ path: "/ghost", filePath: "/app/routes/ghost.tsx" }];
+    const outputs = [artifact(clientDir, "routes/index-a1b2c3.js", "entry-point")];
 
     const manifest = generateAssetManifest(routes, outputs, clientDir, projectRoot);
 
-    expect(manifest["/app/pages/ghost.tsx"]).toBeUndefined();
+    expect(manifest["/app/routes/ghost.tsx"]).toBeUndefined();
   });
 
   it("writeAssetManifest writes valid JSON that round-trips", () => {
     const manifest: AssetManifest = {
-      "/app/pages/index.tsx": { file: "index-a1b2c3.js", css: [], imports: [] },
+      "/app/routes/index.tsx": { file: "index-a1b2c3.js", css: [], imports: [] },
     };
     const file = writeAssetManifest(manifest, tmpDir);
 
@@ -162,12 +164,12 @@ describe("generateAssetManifest() — source → hashed output mapping", () => {
 // ---------------------------------------------------------------------------
 // Task 4: Script/link tag injection from manifest
 // ---------------------------------------------------------------------------
-describe("injectAssetTags() — manifest-driven tag injection", () => {
+describe("injectAssetTags(): manifest-driven tag injection", () => {
   it("injects a module script for the entry file before </body>", () => {
     const html = '<!DOCTYPE html><html><head></head><body><div id="root"></div></body></html>';
     const out = injectAssetTags(html, { file: "index-a1b2c3.js", css: [], imports: [] });
 
-    expect(out).toContain('<script type="module" src="/index-a1b2c3.js"></script>');
+    expect(out).toContain(`<script type="module" src="/index-a1b2c3.js"${_INLINE_MARK}></script>`);
     // Script must sit before the closing body tag.
     expect(out.indexOf("/index-a1b2c3.js")).toBeLessThan(out.indexOf("</body>"));
   });
@@ -193,7 +195,7 @@ describe("injectAssetTags() — manifest-driven tag injection", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Static pre-rendering
 // ---------------------------------------------------------------------------
-describe("prerenderStaticRoutes() — render static routes to HTML files", () => {
+describe("prerenderStaticRoutes(): render static routes to HTML files", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -228,6 +230,192 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
     expect(existsSync(join(staticDir, "about", "index.html"))).toBe(true);
   });
 
+  // PRD-103: the file is what the server would render, so the client can hydrate it.
+  it("renders the page inside its layouts and the Outlet anchors, with the boot script", async () => {
+    const staticDir = join(tmpDir, "static");
+    const layout = (props: { children?: Node }) =>
+      h("div", { "data-testid": "layout" }, props.children as Node) as Node;
+    const page = () => h("p", null, "inside") as Node;
+    const routes = [{ path: "/", page, render: "static" as const }];
+
+    await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest: {},
+      layouts: [layout],
+      bootScript: '<script type="module" src="/boot.js"></script>',
+    });
+
+    const html = readFileSync(join(staticDir, "index.html"), "utf8");
+    expect(html).toContain(
+      '<!--outlet-0-start--><div data-testid="layout"><!--outlet-1-start--><p>inside</p><!--outlet-1-end--></div><!--outlet-0-end-->',
+    );
+    expect(html).toContain('<div id="root" data-fast-hydrate>');
+    expect(html).toContain('<script type="module" src="/boot.js"></script>');
+  });
+
+  // PRD-110: each page gets its own layout chain.
+  it("renders a route inside its own layouts, outermost first, over the shared ones", async () => {
+    const staticDir = join(tmpDir, "static");
+    const tagged = (tag: string) => (props: { children?: Node }) =>
+      h(tag, null, props.children as Node) as Node;
+    const page = () => h("p", null, "deep") as Node;
+    const routes = [
+      {
+        path: "/a/b",
+        page,
+        render: "static" as const,
+        layouts: [tagged("main"), tagged("section"), tagged("article")],
+      },
+    ];
+
+    await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest: {},
+      layouts: [tagged("aside")],
+    });
+
+    const html = readFileSync(join(staticDir, "a", "b", "index.html"), "utf8");
+    expect(html).toContain(
+      "<!--outlet-0-start--><main><!--outlet-1-start--><section><!--outlet-2-start--><article>" +
+        "<!--outlet-3-start--><p>deep</p><!--outlet-3-end--></article><!--outlet-2-end-->" +
+        "</section><!--outlet-1-end--></main><!--outlet-0-end-->",
+    );
+    expect(html).not.toContain("<aside>");
+  });
+
+  it("a page that exports hydrate = false gets no boot script and no hydration mark", async () => {
+    const staticDir = join(tmpDir, "static");
+    const page = () => h("p", null, "quiet") as Node;
+    const routes = [{ path: "/", page, render: "static" as const, hydrate: false }];
+
+    await prerenderStaticRoutes(routes, {
+      outputDir: staticDir,
+      manifest: {},
+      bootScript: '<script type="module" src="/boot.js"></script>',
+    });
+
+    const html = readFileSync(join(staticDir, "index.html"), "utf8");
+    expect(html).toContain('<div id="root">');
+    expect(html).not.toContain('<script type="module"');
+  });
+
+  it("runs the loader for each path with its params, and the HTML holds the data", async () => {
+    const staticDir = join(tmpDir, "static");
+    const seen: Array<{ params: unknown; pathname: string }> = [];
+    const loader = (args: { params: Record<string, string>; url: URL }) => {
+      seen.push({ params: args.params, pathname: args.url.pathname });
+      return { title: `Post ${args.params.slug}` };
+    };
+    const page = (props: Record<string, unknown>) =>
+      h("h1", null, (props.data as { title: string }).title) as Node;
+    const routes = [
+      {
+        path: "/blog/:slug",
+        page,
+        render: "static" as const,
+        loader,
+        params: () => [{ slug: "one" }, { slug: "two" }],
+      },
+    ];
+
+    await prerenderStaticRoutes(routes, { outputDir: staticDir, manifest: {} });
+
+    expect(seen).toEqual([
+      { params: { slug: "one" }, pathname: "/blog/one" },
+      { params: { slug: "two" }, pathname: "/blog/two" },
+    ]);
+    const html = readFileSync(join(staticDir, "blog", "two", "index.html"), "utf8");
+    expect(html).toContain("<h1>Post two</h1>");
+    // The client adopts the data from the page's hydration state.
+    expect(html).toContain(
+      '"fast:loader":{"href":"/blog/two","data":{"title":"Post two"},"pathOnly":true}',
+    );
+  });
+
+  it("writes no file for a path whose loader answers with a Response", async () => {
+    const staticDir = join(tmpDir, "static");
+    const loader = () => new Response(null, { status: 302, headers: { Location: "/" } });
+    const page = () => h("p", null, "never") as Node;
+    const routes = [{ path: "/moved", page, render: "static" as const, loader }];
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const results = await prerenderStaticRoutes(routes, { outputDir: staticDir, manifest: {} });
+      expect(results).toHaveLength(0);
+    } finally {
+      console.warn = originalWarn;
+    }
+    expect(existsSync(join(staticDir, "moved", "index.html"))).toBe(false);
+  });
+
+  it("a loader that throws skips that path with a warning and reports it, and the build goes on", async () => {
+    const staticDir = join(tmpDir, "static");
+    const loader = (args: { params: Record<string, string> }) => {
+      if (args.params.slug === "bad") throw new Error("database down");
+      return { slug: args.params.slug };
+    };
+    const page = (props: Record<string, unknown>) =>
+      h("p", null, (props.data as { slug: string }).slug) as Node;
+    const routes = [
+      {
+        path: "/docs/:slug",
+        page,
+        render: "static" as const,
+        loader,
+        params: () => [{ slug: "bad" }, { slug: "good" }],
+      },
+    ];
+    const skipped: Array<{ path: string; reason: string }> = [];
+    const warnings: unknown[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
+    try {
+      const results = await prerenderStaticRoutes(routes, {
+        outputDir: staticDir,
+        manifest: {},
+        onSkip: (path, reason) => skipped.push({ path, reason }),
+      });
+      expect(results.map((r) => r.path)).toEqual(["/docs/good"]);
+    } finally {
+      console.warn = originalWarn;
+    }
+    expect(skipped).toEqual([{ path: "/docs/bad", reason: "database down" }]);
+    expect(String(warnings[0])).toContain("/docs/bad");
+    expect(existsSync(join(staticDir, "docs", "bad", "index.html"))).toBe(false);
+  });
+
+  // PRD-134: a page or layout may return what any JSX child may be.
+  it("a page returning a string, a number, nothing or an array, inside a layout returning an array", async () => {
+    const staticDir = join(tmpDir, "static");
+    const layout = (props: { children?: Node }) => [h("nav", null, "N") as Node, props.children];
+    const pages: Record<string, () => PageResult> = {
+      "/text": () => "a <b>",
+      "/count": () => 42,
+      "/empty": () => null,
+      "/list": () => [h("p", null, "first") as Node, "second"],
+    };
+    const routes = Object.entries(pages).map(([path, page]) => ({
+      path,
+      page,
+      render: "static" as const,
+    }));
+
+    await prerenderStaticRoutes(routes, { outputDir: staticDir, manifest: {}, layouts: [layout] });
+
+    const expected: Record<string, string> = {
+      text: "a &lt;b&gt;",
+      count: "42",
+      empty: "",
+      list: "<p>first</p>second",
+    };
+    for (const [dir, content] of Object.entries(expected)) {
+      const html = readFileSync(join(staticDir, dir, "index.html"), "utf8");
+      expect(html).toContain(
+        `<!--outlet-0-start--><nav>N</nav><!--outlet-1-start-->${content}<!--outlet-1-end--><!--outlet-0-end-->`,
+      );
+    }
+  });
+
   it("skips non-static routes", async () => {
     const staticDir = join(tmpDir, "static");
     const page = () => h("div", null, "live") as Node;
@@ -243,7 +431,7 @@ describe("prerenderStaticRoutes() — render static routes to HTML files", () =>
 // ---------------------------------------------------------------------------
 // Task 5: start — static file resolution + immutable cache
 // ---------------------------------------------------------------------------
-describe("staticFilePath() — request path → pre-rendered file", () => {
+describe("staticFilePath(): request path → pre-rendered file", () => {
   it("maps / to index.html", () => {
     expect(staticFilePath("/", "/dist/static")).toBe(join("/dist/static", "index.html"));
   });
@@ -269,7 +457,7 @@ describe("IMMUTABLE_CACHE_CONTROL", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Server bundle
 // ---------------------------------------------------------------------------
-describe("buildServerBundle() — bundle the server entry for production", () => {
+describe("buildServerBundle(): bundle the server entry for production", () => {
   it("bundles a Bun-target server entry to a single runnable file", async () => {
     const entry = join(tmpDir, "server-entry.ts");
     writeFileSync(

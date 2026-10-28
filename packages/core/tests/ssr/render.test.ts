@@ -14,7 +14,7 @@ import { registerSSRRoute, renderToString, server, ssrFetch } from "../../src/ss
 // ---------------------------------------------------------------------------
 // Task 1: renderToString — basic rendering
 // ---------------------------------------------------------------------------
-describe("renderToString — basic rendering", () => {
+describe("renderToString: basic rendering", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -44,6 +44,32 @@ describe("renderToString — basic rendering", () => {
     expect(html).not.toContain("[object Object]");
   });
 
+  it("a boolean attribute that is false is left out; true is written bare", async () => {
+    const pending = state(false);
+    const forwarded = compute(() => compute(() => pending.value)); // through a component
+    const html = await renderToString(
+      () =>
+        h(
+          "form",
+          null,
+          h("button", { disabled: false, "data-a": "1" }) as Node,
+          h("button", { disabled: forwarded, "data-b": "1" }) as Node,
+          h("input", { checked: true, readonly: false, required: true }) as Node,
+          h("button", { disabled: undefined, hidden: null, "data-c": "1" }) as Node,
+          h("div", { "aria-hidden": false, draggable: false }) as Node,
+        ) as Node,
+    );
+    expect(html).not.toContain('disabled="false"');
+    expect(html).not.toMatch(/<button[^>]*disabled/);
+    expect(html).toMatch(/<input[^>]* checked[ >]/);
+    expect(html).toMatch(/<input[^>]* required[ >]/);
+    expect(html).not.toContain("readonly");
+    expect(html).not.toContain(" hidden");
+    // Not boolean attributes: "false" is their value.
+    expect(html).toContain('aria-hidden="false"');
+    expect(html).toContain('draggable="false"');
+  });
+
   it("renders nested elements correctly", async () => {
     const html = await renderToString(
       () => h("div", null, h("span", null, "child") as Node) as Node,
@@ -61,7 +87,7 @@ describe("renderToString — basic rendering", () => {
     expect(callCount).toBe(1);
   });
 
-  it("does not trigger DOM APIs — no event registration", async () => {
+  it("does not trigger DOM APIs: no event registration", async () => {
     let listenerAdded = false;
     const origAdd = EventTarget.prototype.addEventListener;
     // oxlint-disable-next-line typescript/no-explicit-any -- patching prototype for spy
@@ -99,7 +125,7 @@ describe("renderToString — basic rendering", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Reactive boundary markers
 // ---------------------------------------------------------------------------
-describe("renderToString — reactive boundary markers", () => {
+describe("renderToString: reactive boundary markers", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -159,7 +185,7 @@ describe("renderToString — reactive boundary markers", () => {
     expect(html).toContain('<script id="fast-state" type="application/json">{}');
   });
 
-  it("IDs are stable and deterministic — reset between renderToString calls", async () => {
+  it("IDs are stable and deterministic: reset between renderToString calls", async () => {
     const name = state("A");
     const html1 = await renderToString(
       () =>
@@ -188,11 +214,11 @@ describe("renderToString — reactive boundary markers", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Client-side hydration
 // ---------------------------------------------------------------------------
-describe("hydrate — client-side hydration", () => {
+describe("hydrate: client-side hydration", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it("does not modify DOM structure — element count identical before and after", async () => {
+  it("does not modify DOM structure: element count identical before and after", async () => {
     const name = state("World");
     const sig = compute(() => name.value);
     const html = await renderToString(() => h("div", null, h("span", null, sig) as Node) as Node);

@@ -15,7 +15,7 @@ interface SessionConfig {
   maxAge?: number;
   secure?: boolean;          // defaults to NODE_ENV === "production"
   sameSite?: "strict" | "lax" | "none";   // defaults to "lax"
-  db?: DbInstance;           // database adapter only
+  db?: Database | DbInstance; // database adapter only: bun:sqlite or createDb's handle
 }
 
 interface SessionInstance<TData> {
@@ -41,7 +41,10 @@ interface CreateAuthConfig {
   pages?: { login?: string; dashboard?: string };   // defaults /login and /dashboard
   user?: UserModelConfig;                            // extra fields on the user model
   telemetry?: boolean;                               // off unless explicitly true
+  db?: Database | DbInstance;                        // bun:sqlite or createDb's handle; omitted: in-memory, lost on restart
 }
+
+function migrateAuth(db: Database | DbInstance, customFields?: Record<string, ColumnDef>): Promise<void>;
 
 interface AuthGuards {
   required: Guard;
@@ -91,18 +94,22 @@ Auth, the full path:
 
 ```ts
 // lib/auth.ts
+import { createDb } from "@fast/core/server";
 import { createAuth, emailPassword, google, magicLink } from "@fast/auth";
 
 export const auth = createAuth({
   providers: [emailPassword(), google(), magicLink()],
   session: { adapter: "cookie", secret: process.env.AUTH_SECRET! },
   pages: { login: "/login", dashboard: "/" },
+  db: createDb({ url: "auth.db" }),   // or a bun:sqlite Database
 });
 ```
 
-```bash
-fast db:migrate    # after migrateAuth() adds the auth tables
-```
+Storage is Better Auth's built-in `bun:sqlite` support, and so is the schema. The `user`, `session`, `account` and `verification` tables, plus a column per custom user field, are created by Better Auth's own migrator when the plugin mounts, and the first auth request waits for it. `migrateAuth(db)` runs the same migration by hand, for a script or a test. It knows the base tables and custom fields, not provider plugins, which add no tables today.
+
+Without `db`, Better Auth keeps users and sessions in its in-memory store, and they are lost on restart. That suits a quick try-out, not an app.
+
+A custom user field added after the `user` table has rows must be nullable: SQLite cannot add a `NOT NULL` column without a default. That migration fails, `@fast/auth: auth table migration failed` is logged with the cause, and auth requests answer 500 until it is fixed.
 
 Guards protect navigation; handlers protect data:
 
@@ -152,23 +159,29 @@ export async function requireUser(request: Request): Promise<User> {
 Signing in and setting the cookie in one response:
 
 ```ts
-export async function POST({ body }: RouteHandlerContext) {
+const SignIn = z.object({ email: z.string().trim().toLowerCase(), password: z.string().min(1) });
+
+export const POST = route({ body: SignIn }, async ({ body }) => {
   const user = await signIn(db, body);
-  const response = json({ user });
+  // A Response skips any response schema, so name the user fields sent by hand.
+  const response = json({ user: { id: user.id, name: user.name } });
   await session.set(response, { userId: user.id });
   return response;
-}
+});
 ```
 
 Role-gated handler:
 
 ```ts
-export async function DELETE({ params, request }: RouteHandlerContext) {
-  const user = await requireUser(request);
-  if (user.role !== "admin") throw new RiffError("forbidden", "Admins only.");
-  await removeRiff(db, Number(params.id));
-  return new Response(null, { status: 204 });
-}
+export const DELETE = route(
+  { params: z.object({ id: z.coerce.number().int() }) },
+  async ({ params, request }) => {
+    const user = await requireUser(request);
+    if (user.role !== "admin") throw new RiffError("forbidden", "Admins only.");
+    await removeRiff(db, params.id);
+    return new Response(null, { status: 204 });
+  },
+);
 ```
 
 Prebuilt UI with a custom shell around it:

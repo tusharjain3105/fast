@@ -24,6 +24,7 @@ import {
   ms,
   openTrace,
   postJson,
+  routesDir,
   statusPillTone,
   statusTone,
   type Trace,
@@ -38,7 +39,7 @@ interface RpcFunction {
   id: string;
   name: string;
   module: string;
-  signature: { params: Param[]; returns: string | null } | null;
+  signature: { params: readonly Param[]; returns: string | null } | null;
 }
 interface RouteEndpoint {
   kind: "route";
@@ -50,7 +51,7 @@ interface PageEndpoint {
   kind: "page";
   path: string;
   file: string;
-  params: string[];
+  params: readonly string[];
 }
 interface SocketEndpoint {
   kind: "ws";
@@ -60,10 +61,10 @@ interface SocketEndpoint {
 type Endpoint = RpcFunction | RouteEndpoint | PageEndpoint | SocketEndpoint;
 
 interface Catalog {
-  functions: { module: string; items: RpcFunction[] }[];
-  routes: RouteEndpoint[];
-  pages: PageEndpoint[];
-  sockets: SocketEndpoint[];
+  functions: { module: string; items: readonly RpcFunction[] }[];
+  routes: readonly RouteEndpoint[];
+  pages: readonly PageEndpoint[];
+  sockets: readonly SocketEndpoint[];
 }
 
 interface CallResult {
@@ -71,7 +72,7 @@ interface CallResult {
   ok: boolean;
   durationMs: number;
   sizeBytes: number;
-  headers: [string, string][];
+  headers: readonly (readonly [string, string])[];
   body: string;
   traceId: string | null;
   dryRun?: { rolledBack: boolean; isolated: boolean };
@@ -219,7 +220,7 @@ const selected = compute(
     null,
 );
 
-function paramsOf(e: Endpoint | null): Param[] | null {
+function paramsOf(e: Endpoint | null): readonly Param[] | null {
   return e?.kind === "rpc" ? (e.signature?.params ?? null) : null;
 }
 
@@ -330,6 +331,17 @@ function parseHeaders(text: string): Record<string, string> {
   return headers;
 }
 
+// A client navigation's partial lives at the page's path under this prefix
+// (@fast/core router/nav-url.ts).
+const NAV_PATH_PREFIX = "/__fast/nav";
+
+/** The path a request for `e` is sent to: a page's nav partial has its own URL. */
+function pathFor(e: Endpoint): string {
+  return e.kind === "page" && pageMode.value === "nav"
+    ? `${NAV_PATH_PREFIX}${path.value}`
+    : path.value;
+}
+
 function requestFor(e: Endpoint): {
   method: string;
   headers: Record<string, string>;
@@ -337,8 +349,7 @@ function requestFor(e: Endpoint): {
 } {
   const headers = parseHeaders(headersText.value);
   if (e.kind === "page") {
-    if (pageMode.value === "nav") headers["X-Fast-Nav"] = "1";
-    else headers.Accept = "text/html";
+    if (pageMode.value !== "nav") headers.Accept = "text/html";
     return { method: "GET", headers };
   }
   const method = e.kind === "route" ? e.method : "GET";
@@ -385,7 +396,7 @@ async function send(): Promise<void> {
       const { method, headers, body } = requestFor(e);
       res = await postJson<CallResult | { error: string }>("/api/playground/send", {
         method,
-        path: path.value,
+        path: pathFor(e),
         headers,
         body,
         profile,
@@ -449,7 +460,7 @@ async function copyCurl(): Promise<void> {
     const { method, headers, body } = requestFor(e);
     const custom = profilePayload();
     if (custom.mode === "custom" && custom.cookie !== "") headers.Cookie = custom.cookie;
-    text = curlFor(method, `${location.origin}${path.value}`, headers, body);
+    text = curlFor(method, `${location.origin}${pathFor(e)}`, headers, body);
   }
   if (await copyText(text)) {
     copied.value = true;
@@ -1126,7 +1137,7 @@ function TraceTab(): Node {
         const trace = resultTrace.value;
         if (trace === null) return (<p className="prose">Waiting for the trace…</p>) as Node;
         return [
-          ...waterfall(trace).map(
+          ...waterfall(trace, routesDir).map(
             (r) =>
               (
                 <div className="mini-wf">

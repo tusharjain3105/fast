@@ -16,6 +16,10 @@ import { registerLifecycle } from "./events";
 // and lowercase). Used by the compiler and h() to route synthetic event props
 // to the correct registration function instead of delegation.
 // ---------------------------------------------------------------------------
+// Every synthetic handler is called with `this` as its element and the element
+// as the last argument, the same contract as a delegated DOM handler.
+export type SyntheticHandler<A> = (this: Element, arg: A, el: Element) => void;
+
 export const SYNTHETIC_EVENTS = new Set([
   "valuechange",
   "debouncedchange",
@@ -34,7 +38,7 @@ export const SYNTHETIC_EVENTS = new Set([
 
 const _previousValues = new WeakMap<Element, string>();
 
-export function registerValueChange(el: Element, handler: (value: string) => void): void {
+export function registerValueChange(el: Element, handler: SyntheticHandler<string>): void {
   const input = el as HTMLInputElement;
   _previousValues.set(el, input.value ?? "");
 
@@ -43,7 +47,7 @@ export function registerValueChange(el: Element, handler: (value: string) => voi
     const current = input.value;
     if (current !== prev) {
       _previousValues.set(el, current);
-      handler(current);
+      handler.call(el, current, el);
     }
   };
 
@@ -62,7 +66,7 @@ export function registerValueChange(el: Element, handler: (value: string) => voi
 
 export function registerDebouncedChange(
   el: Element,
-  handler: (value: string) => void,
+  handler: SyntheticHandler<string>,
   delayMs: number,
 ): void {
   const input = el as HTMLInputElement;
@@ -72,7 +76,7 @@ export function registerDebouncedChange(
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      handler(input.value);
+      handler.call(el, input.value, el);
     }, delayMs);
   };
 
@@ -90,8 +94,8 @@ export function registerDebouncedChange(
 // ---------------------------------------------------------------------------
 
 export type DebouncedClickValue =
-  | ((event: MouseEvent) => void)
-  | [(event: MouseEvent) => void, number];
+  | SyntheticHandler<MouseEvent>
+  | [SyntheticHandler<MouseEvent>, number];
 
 export function registerDebouncedClick(
   el: Element,
@@ -113,7 +117,7 @@ export function registerDebouncedClick(
     timer = setTimeout(() => {
       timer = null;
       // lastEvent is guaranteed non-null here — the timeout was started by a click
-      handler(lastEvent as MouseEvent);
+      handler.call(el, lastEvent as MouseEvent, el);
       lastEvent = null;
     }, delay);
   };
@@ -131,13 +135,13 @@ export function registerDebouncedClick(
 // 4. onClickOutside — fires when click target is outside element's subtree
 // ---------------------------------------------------------------------------
 
-export function registerClickOutside(el: Element, handler: (event: Event) => void): void {
+export function registerClickOutside(el: Element, handler: SyntheticHandler<Event>): void {
   if (typeof document === "undefined") return; // SSR guard
 
   const listener = (event: Event) => {
     const target = event.target as Node | null;
     if (target && !el.contains(target)) {
-      handler(event);
+      handler.call(el, event, el);
     }
   };
 
@@ -154,8 +158,8 @@ export function registerClickOutside(el: Element, handler: (event: Event) => voi
 // ---------------------------------------------------------------------------
 
 type VisibilityHandlers = {
-  visible?: (entry: IntersectionObserverEntry) => void;
-  hidden?: (entry: IntersectionObserverEntry) => void;
+  visible?: SyntheticHandler<IntersectionObserverEntry>;
+  hidden?: SyntheticHandler<IntersectionObserverEntry>;
 };
 
 // Pool of IntersectionObservers keyed by threshold string.
@@ -171,9 +175,9 @@ function getOrCreateObserver(threshold: number): IntersectionObserver {
           const handlers = _visibilityHandlers.get(entry.target);
           if (!handlers) continue;
           if (entry.isIntersecting) {
-            handlers.visible?.(entry);
+            handlers.visible?.call(entry.target, entry, entry.target);
           } else {
-            handlers.hidden?.(entry);
+            handlers.hidden?.call(entry.target, entry, entry.target);
           }
         }
       },
@@ -192,7 +196,7 @@ export function _resetObserverPoolForTesting(): void {
 
 export function registerVisible(
   el: Element,
-  handler: (entry: IntersectionObserverEntry) => void,
+  handler: SyntheticHandler<IntersectionObserverEntry>,
   threshold = 0,
 ): void {
   const existing = _visibilityHandlers.get(el) ?? {};
@@ -210,7 +214,7 @@ export function registerVisible(
 
 export function registerHidden(
   el: Element,
-  handler: (entry: IntersectionObserverEntry) => void,
+  handler: SyntheticHandler<IntersectionObserverEntry>,
   threshold = 0,
 ): void {
   const existing = _visibilityHandlers.get(el) ?? {};
@@ -230,10 +234,10 @@ export function registerHidden(
 // 4b. onResize — per-element ResizeObserver
 // ---------------------------------------------------------------------------
 
-export function registerResize(el: Element, handler: (entry: ResizeObserverEntry) => void): void {
+export function registerResize(el: Element, handler: SyntheticHandler<ResizeObserverEntry>): void {
   const observer = new ResizeObserver((entries) => {
     for (const entry of entries) {
-      handler(entry);
+      handler.call(el, entry, el);
     }
   });
 
@@ -250,14 +254,14 @@ export function registerResize(el: Element, handler: (entry: ResizeObserverEntry
 
 const _focusWithinFlags = new WeakMap<Element, boolean>();
 
-export function registerFocusWithin(el: Element, handler: (event: FocusEvent) => void): void {
+export function registerFocusWithin(el: Element, handler: SyntheticHandler<FocusEvent>): void {
   _focusWithinFlags.set(el, false);
 
   const listener = (event: Event) => {
     const hasFocus = _focusWithinFlags.get(el);
     if (!hasFocus) {
       _focusWithinFlags.set(el, true);
-      handler(event as FocusEvent);
+      handler.call(el, event as FocusEvent, el);
     }
   };
 
@@ -269,7 +273,7 @@ export function registerFocusWithin(el: Element, handler: (event: FocusEvent) =>
   });
 }
 
-export function registerBlurWithin(el: Element, handler: (event: FocusEvent) => void): void {
+export function registerBlurWithin(el: Element, handler: SyntheticHandler<FocusEvent>): void {
   const listener = (event: Event) => {
     const focusEvent = event as FocusEvent;
     const related = focusEvent.relatedTarget as Node | null;
@@ -277,7 +281,7 @@ export function registerBlurWithin(el: Element, handler: (event: FocusEvent) => 
     // If relatedTarget is null or outside the subtree, focus has left entirely.
     if (related === null || !el.contains(related)) {
       _focusWithinFlags.set(el, false);
-      handler(focusEvent);
+      handler.call(el, focusEvent, el);
     }
   };
 

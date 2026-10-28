@@ -22,7 +22,7 @@ function call(over: Partial<SavedCall> = {}): SavedCall {
 // ---------------------------------------------------------------------------
 // PRD-82 Task 4: a Playground call becomes a bun test
 // ---------------------------------------------------------------------------
-describe("generateTest() — the source", () => {
+describe("generateTest(): the source", () => {
   it("names the test by condition and outcome", () => {
     expect(generateTest(call()).title).toBe("addTodo as ada: answers 200");
     expect(generateTest(call({ profile: "Anonymous", cookie: null, status: 401 })).title).toBe(
@@ -53,12 +53,21 @@ describe("generateTest() — the source", () => {
     expect(block).toContain('{ cookie: "user=ada", rollback: db }');
   });
 
+  it("points the tester at the routes directory only when routesDir moves it", () => {
+    expect(generateTest(call()).header).toContain(
+      'createRpcTester({ root: join(import.meta.dir, "..") });',
+    );
+    expect(generateTest(call(), "pages").header).toContain(
+      'createRpcTester({ root: join(import.meta.dir, ".."), routesDir: "pages" });',
+    );
+  });
+
   it("matches a primitive value exactly", () => {
     expect(generateTest(call({ value: 3 })).block).toContain("expect(res.value).toEqual(3);");
   });
 });
 
-describe("writeTest() — into the app's tests/", () => {
+describe("writeTest(): into the app's tests/", () => {
   let root: string;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "fast-studio-test-"));

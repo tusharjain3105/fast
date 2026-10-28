@@ -1,0 +1,47 @@
+[
+  {
+    "category": "functional",
+    "description": "Inline content Fast emits is byte-stable across renders",
+    "steps": [
+      "Step 1: Write tests that render the same page twice in each render mode and compare bytes, including state serialization",
+      "Step 2: Make state serialization and the other inline blocks deterministic"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Per-request nonces for ssr and client pages, hashes for static, isr and ppr",
+    "steps": [
+      "Step 1: Write tests that every inline script and style carries the nonce or matches a policy hash, per render mode, including Studio and HMR in dev",
+      "Step 2: Thread nonce and hash generation through SSR and the dev tooling"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Root security middleware with the default header set and the fully typed security config: every key in FastConfig and CONFIG_KEYS, reportOnly, styleAttributes, refused at load when wrong, shown by fast config",
+    "steps": [
+      "Step 1: Write CLI and type tests for each header in dev and start, HSTS only in production, additive scriptSrc, reportOnly, styleAttributes, each off switch, a type error for unsafe-inline in scriptSrc, and a load-time refusal naming the key path",
+      "Step 2: Implement the middleware and add security to FastConfig"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "CSP violations are visible in development",
+    "steps": [
+      "Step 1: Write an e2e spec that triggers a violation and expects it in the overlay and terminal",
+      "Step 2: Report violations to the dev server and show them"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Browser sweep across render modes, docs, gap list and scaffold",
+    "steps": [
+      "Step 1: Write the e2e sweep across all five render modes with the policy enforced",
+      "Step 2: Update the gap list, docs, apps and create-fast templates, then run sync-create-fast"
+    ],
+    "passes": true
+  }
+]

@@ -6,7 +6,7 @@ import { createReactivityHub } from "../src/studio/reactivity";
 // ---------------------------------------------------------------------------
 // PRD-29 Task 4: server-side reactivity hub
 // ---------------------------------------------------------------------------
-describe("createReactivityHub() — snapshot + diffs", () => {
+describe("createReactivityHub(): snapshot + diffs", () => {
   it("stores an initial snapshot and serves it", () => {
     const hub = createReactivityHub();
     hub.ingest({

@@ -12,7 +12,7 @@ import { _setSSR } from "../../src/reactivity/env";
 // ---------------------------------------------------------------------------
 // Task 2: <Lazy> — loading state, success swap, error handling
 // ---------------------------------------------------------------------------
-describe("Lazy() — loading state", () => {
+describe("Lazy(): loading state", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -143,7 +143,7 @@ describe("Lazy() — loading state", () => {
 // ---------------------------------------------------------------------------
 // SSR mode — Lazy returns fallback synchronously without touching document
 // ---------------------------------------------------------------------------
-describe("Lazy() — SSR mode", () => {
+describe("Lazy(): SSR mode", () => {
   it("returns the fallback node when isSSR is true", () => {
     _setSSR(true);
     const fallback = document.createElement("span");

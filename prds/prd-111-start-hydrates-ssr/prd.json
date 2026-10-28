@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "fast start hydrates SSR pages instead of re-rendering them, and internal links are SPA navigations, with no dev code in the browser",
+    "steps": [
+      "Step 1: Write e2e-prod tests: a server node survives boot, a layout counter survives a link click, no full reload; see them fail",
+      "Step 2: Boot SSR pages in start through the hydration path and wire client navigation",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

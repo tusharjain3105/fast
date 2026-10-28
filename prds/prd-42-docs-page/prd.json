@@ -1,49 +1,54 @@
 [
   {
     "category": "functional",
-    "description": "Docs page layout with sticky sidebar and section navigation",
+    "description": "Sidebar active section follows scroll position, not only clicks",
     "steps": [
-      "Step 1: Create pages/docs/page.tsx with two-column layout",
-      "Step 2: Build sidebar with section links using anchor navigation",
-      "Step 3: Add active-section tracking via scroll position + state()",
-      "Step 4: Make sidebar responsive (collapses on mobile)",
-      "Step 5: Style code blocks with dark monospace theme"
+      "Step 1: Write apps/website/e2e/docs.spec.ts: every SECTIONS id has a heading, scrolling #routing into view marks Routing active, loading /docs#auth marks Authentication, a click still marks its link at once",
+      "Step 2: Track the section headings with an IntersectionObserver that sets activeSection",
+      "Step 3: Run the website e2e suite",
+      "Step 4 (user report 2026-10-11, /docs#store): the active section starts from location.hash, follows scroll, section headings get scroll-margin-top below the sticky header, and the heading and title colors are visible in light mode (they resolve to #ffffff); needs PRD-93 for click scrolling"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Docs page collapses the sidebar on mobile and has no horizontal scroll at 375px",
+    "steps": [
+      "Step 1: Write e2e tests at 375px: scrollWidth equals the viewport, the On this page toggle opens and closes, choosing a section closes it and scrolls to the anchor",
+      "Step 2: Below md, replace the fixed sidebar with a collapsible bar above the content; keep code blocks scrolling inside their own box",
+      "Step 3: Run the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Documentation content sections (Part 1: Core)",
+    "description": "Core content: correct import paths and a Lazy section",
     "steps": [
-      "Step 1: Write Overview section",
-      "Step 2: Write Getting Started section with install + project structure",
-      "Step 3: Write State Management section (state, store, compute, query, form)",
-      "Step 4: Write Components & JSX section (Show, For, Switch, ErrorBoundary, Portal, Lazy, Dynamic)",
-      "Step 5: Write Events section (DOM, lifecycle, synthetic)"
+      "Step 1: Write apps/website/tests/docs-content.test.ts: no sample imports from \"fast\" or \"fast/...\", every import specifier is a workspace package export, and a lazy section exists with Lazy and lazy() samples",
+      "Step 2: Fix the import paths and write the Lazy section; add it to SECTIONS",
+      "Step 3: Run the unit test and the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Documentation content sections (Part 2: Full-stack)",
+    "description": "Full-stack content rewritten on the PRD-74 model, with a new API Routes section",
     "steps": [
-      "Step 1: Write Routing section (Fast.url, file-based, config, guards, layouts)",
-      "Step 2: Write Rendering Modes section (static, ISR, PPR, SSR)",
-      "Step 3: Write API Routes section (dual-response, handlers, server state)",
-      "Step 4: Write Real-time section (live, channel)",
-      "Step 5: Write Database & Auth sections"
+      "Step 1: Write tests extending docs-content.test.ts: the source contains none of page.tsx, route.ts, ws.ts, server.ts, guard:, config-based routing, and contains index.tsx, export const path, loader, defineSocket and an api-routes section",
+      "Step 2: Rewrite Getting Started (current create-fast tree), Routing (file paths, index, segments, path override, loader, _layout, _middleware as the server check, client guards per docs/routing/navigation.mdx) and Real-time (sse method export, socket export)",
+      "Step 3: Write the API Routes section (method exports, Ctx<P>, page plus methods on one URL) and add it to SECTIONS",
+      "Step 4: Run the unit test and the website e2e suite"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Ctrl+K search with full-text indexing and keyboard navigation",
+    "description": "Docs content search: index headings and text, keyboard navigation, highlighted matches",
     "steps": [
-      "Step 1: Build search index from doc section headings and content",
-      "Step 2: Wire Ctrl+K modal to filter results using compute()",
-      "Step 3: Add keyboard navigation (arrow keys, Enter to select)",
-      "Step 4: Navigate to selected section on Enter",
-      "Step 5: Highlight matching text in results"
+      "Step 1: Write unit tests for the index builder (one entry per h2 and h3 with its text) and e2e tests: typing defineSocket finds Real-time, the match is highlighted, ArrowDown plus Enter lands on the anchor",
+      "Step 2: Build the index from the section content and register it through PRD-40's registerSearchItems",
+      "Step 3: Filter by heading and body text with compute(), highlight the matched substring in results",
+      "Step 4: Run the website unit tests and e2e suite once the search modal fix has landed"
     ],
     "passes": false
   }

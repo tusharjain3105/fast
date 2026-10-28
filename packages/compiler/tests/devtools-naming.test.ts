@@ -5,7 +5,7 @@ import { transform } from "../src/index";
 // ---------------------------------------------------------------------------
 // PRD-29 Task 3: dev-only devtools naming pass
 // ---------------------------------------------------------------------------
-describe("transform() — devtools naming (dev only)", () => {
+describe("transform(): devtools naming (dev only)", () => {
   it("wraps state/store/compute/query declarations with __fastDevName when devtools is on", () => {
     const src = [
       `const count = state(0);`,

@@ -1,5 +1,7 @@
+import type { Database } from "bun:sqlite";
+
 import type { Computed, State } from "@fast/core";
-import type { ColumnBuilder } from "@fast/core/server";
+import type { ColumnBuilder, DbInstance } from "@fast/core/server";
 import type { Elysia } from "elysia";
 
 // ---------------------------------------------------------------------------
@@ -103,6 +105,9 @@ export interface UserModelConfig {
   fields?: Record<string, ColumnBuilder>;
 }
 
+/** A bun:sqlite Database, or the handle `createDb` from @fast/core/server returns. */
+export type AuthDatabase = Database | DbInstance;
+
 export interface CreateAuthConfig {
   providers: AuthProvider[];
   session: AuthSessionConfig;
@@ -119,8 +124,12 @@ export interface CreateAuthConfig {
    * are hard dependencies of better-auth and stay installed either way.
    */
   telemetry?: boolean;
-  // oxlint-disable-next-line typescript/no-explicit-any -- drizzle db instance type varies
-  db?: any;
+  /**
+   * Where Better Auth stores users and sessions: a bun:sqlite Database or the
+   * handle `createDb` returns. Its tables are created on first use. Omitted,
+   * Better Auth uses its in-memory store, which is lost on restart.
+   */
+  db?: AuthDatabase;
 }
 
 // ---------------------------------------------------------------------------

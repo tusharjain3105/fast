@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "On the server, writes to state() and store() in any scope are ignored and reads return the initial value; fast dev warns once per write site; off switch server.constantState",
+    "steps": [
+      "Step 1: Write core tests for ignored server writes in render, loader, handler, rpc, socket and module init, nested store and array writes, the dev warning and the off switch; see them fail",
+      "Step 2: Make server writes no-ops with the dev warning, replace the PRD-116 warning path, wire the config switch",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "compute() on the server is evaluated per render with no cache across requests, and module-level query() runs per request in fast start",
+    "steps": [
+      "Step 1: Unskip the guide's lifetime tests and add concurrency tests for module-level compute over url and a start e2e for module-level query(); see them fail",
+      "Step 2: Drop the cross-request compute cache on the server and run module queries per request",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "A control-flow branch that differs between server and browser is corrected at hydration with a dev warning naming both values",
+    "steps": [
+      "Step 1: Unskip the Show mismatch tests and the e2e fixme, flip any that pin old behaviour; see them fail",
+      "Step 2: Correct control-flow mismatches at hydration and warn in dev",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs describe constants on the server and reactivity in the browser, the warning, where server-only shared data goes and the off switch; the SSR bench route is not slower",
+    "steps": [
+      "Step 1: Update the server-state guide and the state, store, compute and query pages",
+      "Step 2: Measure the ssr server route before and after, interleaved, on the same machine",
+      "Step 3: Run bun run check"
+    ],
+    "passes": true
+  }
+]

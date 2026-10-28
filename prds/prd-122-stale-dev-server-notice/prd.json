@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "fast dev prints one notice naming the file when Fast's own loaded code changes, in the terminal and browser console; dev.fastUpdateNotice false turns it off",
+    "steps": [
+      "Step 1: Write CLI tests for the notice, app-edit silence and the off switch; see them fail",
+      "Step 2: Watch the resolved @fast/* sources the dev server loaded and print a debounced notice",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

@@ -1,0 +1,4 @@
+[
+  {"category": "functional", "description": "server.trustProxy, ctx.ip and ctx.protocol; PRD-78 Secure detection uses them (FR2)", "steps": ["Step 1: Unit and CLI tests including spoofed headers; see them fail", "Step 2: Implement in core context and the CLI", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "rateLimit() middleware with sliding window, memory and Redis stores via @fast/cache, 429 with Retry-After and RateLimit headers; starter and template auth routes use it; docs (FR1)", "steps": ["Step 1: Unit, CLI and e2e tests; see them fail", "Step 2: Implement and migrate", "Step 3: Run every suite"], "passes": false}
+]

@@ -1,0 +1,39 @@
+[
+  {
+    "category": "functional",
+    "description": "Design for approval: entries(), build-time loaders under static/ISR/PPR, and loaders that return a query",
+    "steps": [
+      "Step 1: Write the design with snippets into prd.md, covering SSR await vs stream, hydration and PRD-80",
+      "Step 2: Present it and record the decisions in the Review log"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "renderMode static with a loader prerenders each entries() param set",
+    "steps": [
+      "Step 1: Build tests for HTML and data files per entry and the two build errors",
+      "Step 2: Implement in fast build and serve the data files on client navigation"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "ISR and PPR with loaders",
+    "steps": [
+      "Step 1: Tests for per-entry revalidation and the PPR shell",
+      "Step 2: Implement in the ISR cache and PPR renderer"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "A loader may return a query: data is a query on the page",
+    "steps": [
+      "Step 1: Type and unit tests for PageProps<typeof loader> as a query",
+      "Step 2: Server awaits and serializes; client navigation mounts at once; e2e for loading, data and refetch",
+      "Step 3: Docs and the blog starter"
+    ],
+    "passes": false
+  }
+]

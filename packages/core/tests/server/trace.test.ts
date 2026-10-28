@@ -33,7 +33,7 @@ async function traced(
 // ---------------------------------------------------------------------------
 // Task 1: tracing is off unless a dev server turns it on
 // ---------------------------------------------------------------------------
-describe("trace — disabled", () => {
+describe("trace: disabled", () => {
   it("span() outside a trace runs fn and records nothing", async () => {
     const buffer = createTraceBuffer();
     expect(await span("work", "handler", async () => 42)).toBe(42);
@@ -55,7 +55,7 @@ describe("trace — disabled", () => {
 // ---------------------------------------------------------------------------
 // Task 1: a traced request is a tree of timed spans
 // ---------------------------------------------------------------------------
-describe("trace — enabled", () => {
+describe("trace: enabled", () => {
   let buffer: TraceBuffer;
   beforeEach(() => {
     buffer = createTraceBuffer();
@@ -114,7 +114,7 @@ describe("trace — enabled", () => {
   it("recordSpan() adds an already-measured span under the current parent", async () => {
     const { id } = await traced(buffer, async () => {
       await span("render", "render", async () => {
-        recordSpan("compile pages/x.tsx", "compile", 3);
+        recordSpan("compile routes/x.tsx", "compile", 3);
       });
       return ok();
     });
@@ -126,13 +126,13 @@ describe("trace — enabled", () => {
 
   it("annotateTrace() sets trace-level attributes and kind", async () => {
     const { id } = await traced(buffer, async () => {
-      annotateTrace({ kind: "page", attrs: { renderMode: "static", file: "pages/page.tsx" } });
+      annotateTrace({ kind: "page", attrs: { renderMode: "static", file: "routes/page.tsx" } });
       annotateTrace({ attrs: { htmlBytes: 120 } });
       return ok();
     });
     expect(buffer.get(id)).toMatchObject({
       kind: "page",
-      attrs: { renderMode: "static", file: "pages/page.tsx", htmlBytes: 120 },
+      attrs: { renderMode: "static", file: "routes/page.tsx", htmlBytes: 120 },
     });
   });
 
@@ -182,7 +182,7 @@ describe("trace — enabled", () => {
 // ---------------------------------------------------------------------------
 // Task 1: the trace buffer
 // ---------------------------------------------------------------------------
-describe("createTraceBuffer() — bounded ring", () => {
+describe("createTraceBuffer(): bounded ring", () => {
   afterEach(() => disableTracing());
 
   it("keeps only the newest traces", async () => {
@@ -212,7 +212,7 @@ describe("createTraceBuffer() — bounded ring", () => {
 // ---------------------------------------------------------------------------
 // Task 1: SQLite queries are timed inside a trace
 // ---------------------------------------------------------------------------
-describe("instrumentSqlite() — timed queries", () => {
+describe("instrumentSqlite(): timed queries", () => {
   let buffer: TraceBuffer;
   let db: Database;
   beforeEach(() => {
@@ -263,7 +263,7 @@ describe("instrumentSqlite() — timed queries", () => {
 // ---------------------------------------------------------------------------
 // Task 1: tracing is cheap enough to leave on in every dev server
 // ---------------------------------------------------------------------------
-describe("trace — overhead", () => {
+describe("trace: overhead", () => {
   afterEach(() => disableTracing());
 
   // A dev page request makes about six spans: middleware, load, two compiles,
@@ -297,7 +297,7 @@ describe("trace — overhead", () => {
 // ---------------------------------------------------------------------------
 // Task 1: apps' databases come from createDb(), so its handle is timed
 // ---------------------------------------------------------------------------
-describe("createDb() — traced handle", () => {
+describe("createDb(): traced handle", () => {
   afterEach(() => disableTracing());
 
   it("times queries an app runs on db._db", async () => {

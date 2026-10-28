@@ -5,7 +5,7 @@ import { transform } from "../src/index";
 // ---------------------------------------------------------------------------
 // Reactive identifier detection — bare state/compute vars in JSX
 // ---------------------------------------------------------------------------
-describe("transform() — bare reactive identifiers auto-get .value", () => {
+describe("transform(): bare reactive identifiers auto-get .value", () => {
   it("bare state() identifier is rewritten to ident.value and wrapped", () => {
     const src = `
       const name = state("John");
@@ -79,7 +79,7 @@ describe("transform() — bare reactive identifiers auto-get .value", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Compiler transform — signal reads in JSX child expressions
 // ---------------------------------------------------------------------------
-describe("transform() — wrap signal reads in compute()", () => {
+describe("transform(): wrap signal reads in compute()", () => {
   it("wraps {signal.value} in compute(() => ...)", () => {
     const src = `function Foo() { return <div>{count.value}</div>; }`;
     const { code } = transform("test.tsx", src);
@@ -165,7 +165,7 @@ describe("transform() — wrap signal reads in compute()", () => {
 // ---------------------------------------------------------------------------
 // Task 4: Compiler transform — conditional rendering in compute()
 // ---------------------------------------------------------------------------
-describe("transform() — wrap JSX conditionals in compute()", () => {
+describe("transform(): wrap JSX conditionals in compute()", () => {
   it("wraps {cond && <El/>} in compute()", () => {
     const src = `function Foo() { return <div>{visible && <span>hi</span>}</div>; }`;
     const { code } = transform("test.tsx", src);
@@ -227,7 +227,7 @@ function Foo() {
 // ---------------------------------------------------------------------------
 // Auto-import injection — compute import is always present in transformed output
 // ---------------------------------------------------------------------------
-describe("transform() — auto-injects compute import when wraps are added", () => {
+describe("transform(): auto-injects compute import when wraps are added", () => {
   it("injects import when compute wraps are added and no import exists", () => {
     const src = `function Foo() { return <div>{count.value}</div>; }`;
     const { code } = transform("test.tsx", src);

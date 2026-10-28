@@ -36,4 +36,6 @@ export interface MiddlewareEntry {
   /** Absolute path of the file, so every refusal can name it. */
   readonly filePath: string;
   readonly middleware: Middleware;
+  /** For a middleware under a `(name)` group: the only URL patterns it covers (PRD-115). */
+  readonly routes?: readonly string[];
 }

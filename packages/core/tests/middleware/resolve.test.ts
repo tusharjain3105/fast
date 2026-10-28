@@ -12,10 +12,10 @@ import type { Middleware, MiddlewareEntry } from "../../src/middleware/types";
 const noop: Middleware = (_ctx, next) => next();
 
 function entry(prefix: string): MiddlewareEntry {
-  return { prefix, filePath: `pages${prefix}/_middleware.ts`, middleware: noop };
+  return { prefix, filePath: `routes${prefix}/_middleware.ts`, middleware: noop };
 }
 
-describe("resolveChain() — depth composition", () => {
+describe("resolveChain(): depth composition", () => {
   const entries = [entry(""), entry("/admin")];
 
   it("returns root then admin for a path beneath both", () => {
@@ -44,7 +44,7 @@ describe("resolveChain() — depth composition", () => {
   });
 });
 
-describe("resolveChain() — dynamic segments", () => {
+describe("resolveChain(): dynamic segments", () => {
   // ":id" comes from convertSegment("[id]"), so the matching rule here is the
   // router's own. A second rule would drift from it.
   const entries = [entry("/users/:id")];
@@ -78,12 +78,21 @@ describe("resolveChain() — dynamic segments", () => {
   });
 });
 
-describe("coveredPrefixes() — what the client is told", () => {
+describe("coveredPrefixes(): what the client is told", () => {
   it("lists every prefix once, shortest first", () => {
     expect(coveredPrefixes([entry("/admin/users"), entry(""), entry("/admin")])).toEqual([
       "",
       "/admin",
       "/admin/users",
     ]);
+  });
+
+  // PRD-77 FR1: the list rides in every page's state script, so its bytes must
+  // not depend on the order the directory scan found the files in.
+  it("lists prefixes of one depth in one order, whatever order the scan found them", () => {
+    const forward = coveredPrefixes([entry("/a"), entry("/b"), entry("/a/x"), entry("/b/y")]);
+    const backward = coveredPrefixes([entry("/b/y"), entry("/a/x"), entry("/b"), entry("/a")]);
+    expect(backward).toEqual(forward);
+    expect(forward).toEqual(["/a", "/b", "/a/x", "/b/y"]);
   });
 });

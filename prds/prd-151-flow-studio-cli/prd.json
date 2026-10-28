@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "Studio flow graph from the definition with live run counts per state (FR1)",
+    "steps": [
+      "Step 1: Studio tests; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test, bun run check"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Run search and timeline; actions retry, cancel, send, dev clock advance, each recorded in history (FR2, FR3)",
+    "steps": [
+      "Step 1: Studio unit and e2e tests; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test, bun run check, CI=1 bun run test:e2e"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "fast flows CLI: list, show, retry, cancel, advance, --json, --db (FR4)",
+    "steps": [
+      "Step 1: CLI tests, including against a stopped app's database; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test, bun run check"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Dev mail catcher shown in Studio; docs (FR5)",
+    "steps": [
+      "Step 1: Tests that an effect's mail lands in the catcher in fast dev only; see them fail",
+      "Step 2: Implement and document",
+      "Step 3: bun run test, bun run check"
+    ],
+    "passes": true
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "fast dev warns once per signal when a module-level state() or store() is written during a server render, with both locations and a docs link; off switch dev.warnSharedState; no check in production",
+    "steps": [
+      "Step 1: Write core tests (module-level write during SSR warns once, component-local and client writes do not, off switch) and a dev fixture test; see them fail",
+      "Step 2: Track signal creation scope and SSR render scope in dev, warn on write, wire the config option",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "docs/reactivity/server-and-shared-state.mdx explains shared module state on the server and the four alternatives, linked from state.mdx and store.mdx",
+    "steps": [
+      "Step 1: Write the page in the five-section docs format with the auth-mode example",
+      "Step 2: Link it from state.mdx, store.mdx and the warning",
+      "Step 3: Run bun run check"
+    ],
+    "passes": true
+  }
+]

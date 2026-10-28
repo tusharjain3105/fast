@@ -1,7 +1,7 @@
-// Dev server dispatches file-based route.ts API handlers (GET/POST), with params + body.
+// Dev server dispatches file-based API route handlers (GET/POST), with params + body.
 import { expect, test } from "@playwright/test";
 
-test.describe("file-based API routes (route.ts)", () => {
+test.describe("file-based API routes (GET/POST exports)", () => {
   test("GET dispatches the handler and returns JSON with query params", async ({ request }) => {
     const res = await request.get("/api/echo?x=1&y=two");
     expect(res.status()).toBe(200);

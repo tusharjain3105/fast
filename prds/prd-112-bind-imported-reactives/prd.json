@@ -1,0 +1,32 @@
+[
+  {
+    "category": "functional",
+    "description": "bind:value and bind:checked work on imported store members, states and form fields through a runtime binding; local sources compile as before",
+    "steps": [
+      "Step 1: Write compiler, core and e2e tests for imported store, state and form sources; see them fail",
+      "Step 2: Emit a runtime binding for imported roots and add the core helper",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "A compiler error is never served untransformed: dev shows the error page with file and line in both server plugins, fast build fails",
+    "steps": [
+      "Step 1: Write CLI tests for a compile error in dev (error page) and build (non-zero exit)",
+      "Step 2: Replace the untransformed fallbacks with the error path",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "JSX reads of imported reactive values are reactive with no hand-written compute(), in SSR, hydration and client render",
+    "steps": [
+      "Step 1: Write compiler and e2e tests: {globalStore.search} from a stores/ module updates as the bound input changes; a non-reactive import renders once",
+      "Step 2: Wrap JSX expressions whose root is an imported binding the way local store reads are wrapped",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

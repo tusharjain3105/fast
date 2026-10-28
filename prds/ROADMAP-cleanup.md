@@ -142,14 +142,16 @@ drift again; generating it from `prd.json` is the real fix, and a small script i
 next audit.
 
 **Three duplicate numbers.** 05 (`blog`, `control-flow`), 38 (`ppr-stability`, `unified-routes`) and
-39 (`dev-server-render-modes`, `production-routing`). Every number from 01 to 47 is taken, and 48 to
-57 are reserved by the gap-closure roadmap, so there is no free slot below 58.
+39 (`dev-server-render-modes`, `production-routing`). Every number from 01 to 47 is taken, and 47 to
+58 are reserved by the gap-closure roadmap, so there is no free slot below 59.
 
 *Recommendation: do not renumber.* The directory names are already unique; only the bare number is
 ambiguous. Renumbering to 58, 59 and 60 would put recent numbers on old shipped work, and would still
 leave every commit message and solution note saying "PRD-38". Instead make the slug part of the name
 in prose ("PRD-38-unified-routes") and have the rebuilt index list the three collisions explicitly.
 The alternative is available if you would rather have unique numbers than accurate history.
+*No longer possible: 58, 59 and 60 are now claimed (gap closure's PRD-58, prd-59-reactive-binding,
+the security roadmap's PRD-60).*
 
 **`AUTONOMOUS-LOG.md`** (57 lines) is the operating contract for one unattended session in the past.
 Delete.

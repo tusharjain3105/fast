@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { transform } from "../src/index";
 
-describe("Compiler — For loop reactivity", () => {
+describe("Compiler: For loop reactivity", () => {
   test("wraps property access on For items in compute()", () => {
     const source = `
       const todos = store([{ id: 1, text: "item", done: false }]);

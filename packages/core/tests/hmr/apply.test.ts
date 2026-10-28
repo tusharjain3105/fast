@@ -53,7 +53,7 @@ function counter(label: string): Comp {
         compute(() => `${label}${n.value}`),
       );
     },
-    "pages/counter.tsx#Counter",
+    "routes/counter.tsx#Counter",
     "state:n",
   );
 }
@@ -94,7 +94,7 @@ describe("applyHotUpdate", () => {
   it("carries the live value across, which is the whole point", () => {
     const host = mount(counter("a"));
     // Stand in for the user having clicked: move the signal off its initial value.
-    const [mounted] = getInstances("pages/counter.tsx#Counter");
+    const [mounted] = getInstances("routes/counter.tsx#Counter");
     (mounted.signals[0] as unknown as { value: number }).value = 7;
     expect(host.textContent).toBe("a7");
 
@@ -125,7 +125,7 @@ describe("applyHotUpdate", () => {
           compute(() => `${a.value}${b.value}`),
         );
       },
-      "pages/counter.tsx#Counter",
+      "routes/counter.tsx#Counter",
       "state:a,state:b",
     );
     const outcome = applyHotUpdate([{ Counter: changed }]);
@@ -145,7 +145,7 @@ describe("applyHotUpdate", () => {
     // Editing a route you are not looking at has nothing to swap, and the part
     // of the page you can see was updated.
     mount(counter("a"));
-    const elsewhere = tag(() => h("div", null, "x"), "pages/other.tsx#Other", "");
+    const elsewhere = tag(() => h("div", null, "x"), "routes/other.tsx#Other", "");
     const outcome = applyHotUpdate([{ Counter: counter("b") }, { Other: elsewhere }]);
     expect(outcome.reload).toBe(false);
     expect(outcome.swapped).toBe(1);
@@ -172,7 +172,7 @@ describe("applyHotUpdate", () => {
           compute(() => `p${n.value}`),
         );
       },
-      "pages/other.tsx#Other",
+      "routes/other.tsx#Other",
       "state:n",
     );
     const hostB = document.createElement("section");
@@ -188,7 +188,7 @@ describe("applyHotUpdate", () => {
           compute(() => `q${n.value}`),
         );
       },
-      "pages/other.tsx#Other",
+      "routes/other.tsx#Other",
       "state:n",
     );
     const outcome = applyHotUpdate([{ Counter: counter("b") }, { Other: secondNext }]);
@@ -201,7 +201,7 @@ describe("applyHotUpdate", () => {
     // One good swap and one refusal in the same update. Applying only the good
     // one leaves the page mixing code from two edits.
     mount(counter("a"));
-    const broken = tag(() => h("div", null, "x"), "pages/counter.tsx#Counter", null);
+    const broken = tag(() => h("div", null, "x"), "routes/counter.tsx#Counter", null);
     const outcome = applyHotUpdate([{ Counter: broken }]);
     expect(outcome.reload).toBe(true);
     expect(outcome.reason).toBe("unswappable");

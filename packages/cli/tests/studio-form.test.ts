@@ -22,7 +22,7 @@ function value(over: Partial<FieldValue> = {}): FieldValue {
 // ---------------------------------------------------------------------------
 // PRD-82 Task 3: form values become the arguments array
 // ---------------------------------------------------------------------------
-describe("argsFromForm() — typed values", () => {
+describe("argsFromForm(): typed values", () => {
   it("types each value by its parameter", () => {
     expect(
       argsFromForm(
@@ -98,7 +98,7 @@ describe("edge cases and defaults", () => {
   });
 });
 
-describe("signatureText() — the call bar", () => {
+describe("signatureText(): the call bar", () => {
   it("writes the signature as TypeScript would", () => {
     expect(signatureText([title, done, priority], "Promise<Todo>")).toBe(
       "(title: string, done?: boolean, priority: number) => Promise<Todo>",

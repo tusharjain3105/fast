@@ -1,0 +1,17 @@
+/* PRD-144: the docs' pattern. A system default follows the OS with JavaScript off, through
+   the media query, until the head script sets data-theme. */
+:root {
+  --prefs-bg: rgb(255, 255, 255);
+}
+:root[data-theme="dark"] {
+  --prefs-bg: rgb(0, 0, 0);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --prefs-bg: rgb(0, 0, 0);
+  }
+}
+.prefs {
+  background: var(--prefs-bg);
+  font-size: calc(1rem * var(--font-scale, 1));
+}

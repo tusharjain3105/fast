@@ -4,9 +4,16 @@
 // over the live route registry, trace buffer, and ws-client set so every panel reads
 // real in-process state. Nothing here is reachable in a production build.
 
+import type { DevMailRecord } from "../../../core/src/flow/dev-mail";
 import type { TraceBuffer } from "../../../core/src/server/trace";
+import {
+  _attachInlineSources,
+  _INLINE_MARK,
+  _sealInline,
+} from "../../../core/src/ssr/inline-sources";
 import type { RenderModeEdit } from "./apply";
 import type { RequestDetails } from "./details";
+import type { StudioFlowsProvider } from "./flows";
 import {
   type CookieProfile,
   type EndpointCatalog,
@@ -35,9 +42,13 @@ interface ResolvedStudioConfig {
  * Resolve the effective Studio config. Studio is dev-only: outside dev it is always
  * disabled regardless of the config value.
  */
-export function resolveStudioConfig(raw: StudioConfigInput, isDev: boolean): ResolvedStudioConfig {
-  if (!isDev || raw === false) return { enabled: false, mountPath: DEFAULT_MOUNT_PATH };
-  const mountPath = typeof raw === "object" && raw?.path ? raw.path : DEFAULT_MOUNT_PATH;
+export function resolveStudioConfig(
+  studio: StudioConfigInput,
+  isDev: boolean,
+): ResolvedStudioConfig {
+  if (!isDev || studio === false) return { enabled: false, mountPath: DEFAULT_MOUNT_PATH };
+  const path = typeof studio === "object" ? (studio as { path?: string }).path : undefined;
+  const mountPath = path ? path : DEFAULT_MOUNT_PATH;
   return { enabled: true, mountPath };
 }
 
@@ -56,6 +67,8 @@ export interface StudioContext {
   mountPath?: string;
   // Shown in the top bar; the project's package.json name.
   appName?: string;
+  /** The app-relative routes directory, for labels in the UI. Defaults to "routes". */
+  routesDir?: string;
   // Route Explorer data source (PRD-28 task 2).
   getRoutes?: () => StudioRoute[] | Promise<StudioRoute[]>;
   // Request traces — snapshot, by id, and live stream (PRD-81).
@@ -97,6 +110,18 @@ export interface StudioContext {
   // Database panel data + actions (PRD-30). Each call lazily loads the project's
   // db/index.ts; returns an { available: false } shape when no DB is configured.
   dbProvider?: StudioDbProvider;
+  // Flows panel (PRD-151). Set once the flow runner starts; absent or unavailable
+  // hides the panel, so an app without flows sees no trace of it.
+  flows?: StudioFlowsProvider;
+  // Mail panel (PRD-151 FR5): what devMail.send() caught under `fast dev`.
+  mail?: StudioMailProvider;
+}
+
+export interface StudioMailProvider {
+  /** False hides the panel: no flows and nothing caught. */
+  available(): boolean;
+  list(): DevMailRecord[];
+  clear(): void;
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any -- DB shapes live in cli/studio/db
@@ -127,11 +152,24 @@ export function createStudioHandler(
     // Reserved prefix, but feature disabled (e.g. production) → hide it entirely.
     if (!ctx.enabled) return notFound();
 
+    // Studio's writes (migrations, dry runs, flow actions) are for Studio's own page: a
+    // page on another origin posting here, a CSRF from any site the developer has open,
+    // is refused. A request with no Origin (curl, a test) is not from a browser page.
+    if (!SAFE_METHODS.has(req.method) && !sameOrigin(req)) {
+      return new Response("Cross-origin Studio request refused", { status: 403 });
+    }
+
     // Shell: GET on the mount root (with or without a trailing slash).
     if (req.method === "GET" && (pathname === mountPath || pathname === `${mountPath}/`)) {
-      return new Response(renderShell(mountPath, ctx.appName ?? "app"), {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
-      });
+      // Studio's document is made per request, so its inline blocks take a nonce (PRD-77).
+      const shell = _sealInline(
+        renderShell(mountPath, ctx.appName ?? "app", ctx.routesDir ?? "routes", optionalViews(ctx)),
+        "nonce",
+      );
+      return _attachInlineSources(
+        new Response(shell.html, { headers: { "Content-Type": "text/html; charset=utf-8" } }),
+        shell.sources,
+      );
     }
 
     // Route Explorer data (PRD-28 task 2).
@@ -264,6 +302,62 @@ export function createStudioHandler(
       }
     }
 
+    // Flows panel (PRD-151).
+    const flows = ctx.flows;
+    if (flows?.available() === true && pathname.startsWith(`${mountPath}/api/flows`)) {
+      const rest = pathname.slice(`${mountPath}/api/flows`.length);
+      if (req.method === "GET" && rest === "") return guardedJson(() => flows.overview());
+      if (req.method === "GET" && rest === "/runs") {
+        const params = new URL(req.url).searchParams;
+        return guardedJson(() =>
+          flows.search({
+            q: params.get("q") ?? undefined,
+            flow: params.get("flow") ?? undefined,
+            state: params.get("state") ?? undefined,
+          }),
+        );
+      }
+      const match = /^\/runs\/([^/]+)(?:\/(cancel|retry|send|advance))?$/.exec(rest);
+      if (match !== null) {
+        let id: string;
+        try {
+          id = decodeURIComponent(match[1] as string);
+        } catch {
+          return jsonError(400, `malformed run id ${match[1]}`);
+        }
+        const action = match[2];
+        if (req.method === "GET" && action === undefined) {
+          return guardedJson(() => flows.run(id), true);
+        }
+        if (req.method === "POST" && action === "cancel") {
+          return jsonAction(req, () => flows.cancel(id));
+        }
+        if (req.method === "POST" && action === "retry") {
+          return jsonAction(req, (body) => flows.retry(id, String(body.effect ?? "")));
+        }
+        if (req.method === "POST" && action === "send") {
+          return jsonAction(req, (body) => flows.send(id, String(body.event ?? ""), body.input));
+        }
+        if (req.method === "POST" && action === "advance") {
+          return jsonAction(req, (body) => flows.advance(id, String(body.by ?? "")));
+        }
+      }
+    }
+
+    // Mail panel (PRD-151).
+    const mail = ctx.mail;
+    if (mail?.available() === true) {
+      if (req.method === "GET" && pathname === `${mountPath}/api/mail`) {
+        return jsonResponse(mail.list());
+      }
+      if (req.method === "POST" && pathname === `${mountPath}/api/mail/clear`) {
+        return jsonAction(req, async () => {
+          mail.clear();
+          return { ok: true };
+        });
+      }
+    }
+
     // Studio UI client modules, compiled on the fly (PRD-28 task 4).
     if (
       req.method === "GET" &&
@@ -276,6 +370,27 @@ export function createStudioHandler(
 
     return notFound();
   };
+}
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function sameOrigin(req: Request): boolean {
+  const origin = req.headers.get("origin");
+  if (origin === null) return true;
+  try {
+    return Object.is(new URL(origin).host, new URL(req.url).host);
+  } catch {
+    // "null" (a sandboxed frame, a file) or garbage: not Studio's page.
+    return false;
+  }
+}
+
+// Views shown only when the app has what they show.
+function optionalViews(ctx: StudioContext): string[] {
+  const views: string[] = [];
+  if (ctx.flows?.available() === true) views.push("flows");
+  if (ctx.mail?.available() === true) views.push("mail");
+  return views;
 }
 
 function profileFrom(value: unknown): CookieProfile {
@@ -314,6 +429,28 @@ async function jsonAction(
     return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
       headers: { "Content-Type": "application/json" },
     });
+  }
+}
+
+function jsonError(status: number, message: string): Response {
+  return new Response(JSON.stringify({ error: message }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/**
+ * A GET's data as JSON; a throw (the runner stopped, the store went away) is a 500 with
+ * the message rather than a rejection the server never answers. `nullIsMissing` makes
+ * a null result a 404.
+ */
+async function guardedJson(read: () => Promise<unknown>, nullIsMissing = false): Promise<Response> {
+  try {
+    const data = await read();
+    if (nullIsMissing && data === null) return notFound();
+    return await jsonResponse(data);
+  } catch (failure) {
+    return jsonError(500, failure instanceof Error ? failure.message : String(failure));
   }
 }
 
@@ -382,23 +519,28 @@ const STUDIO_IMPORT_MAP = {
  * resolves `@fast/core*` to the dev server's source endpoints, and the entry module is
  * compiled on demand at `{mount}/_client/app.tsx`.
  */
-function renderShell(mountPath: string, appName: string): string {
+function renderShell(
+  mountPath: string,
+  appName: string,
+  routesDir: string,
+  views: readonly string[],
+): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Fast Studio</title>
-  <script>${THEME_BOOTSTRAP}</script>
+  <script${_INLINE_MARK}>${THEME_BOOTSTRAP}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
-  <style>${STUDIO_CSS}</style>
-  <script type="importmap">${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
+  <style${_INLINE_MARK}>${STUDIO_CSS}</style>
+  <script type="importmap"${_INLINE_MARK}>${JSON.stringify(STUDIO_IMPORT_MAP)}</script>
 </head>
 <body>
-  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}"></div>
-  <script type="module" src="${mountPath}/_client/app.tsx"></script>
+  <div id="studio-root" data-mount-path="${mountPath}" data-app-name="${escapeAttr(appName)}" data-routes-dir="${escapeAttr(routesDir)}" data-views="${escapeAttr(views.join(","))}"></div>
+  <script type="module" src="${mountPath}/_client/app.tsx"${_INLINE_MARK}></script>
 </body>
 </html>`;
 }

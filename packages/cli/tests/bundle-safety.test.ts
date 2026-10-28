@@ -180,7 +180,7 @@ describe("no dev source tags in build output", () => {
 // In this file because every build here writes the same .fast/ directory, and
 // test files run in parallel.
 // ---------------------------------------------------------------------------
-describe("fast build — output layout", () => {
+describe("fast build: output layout", () => {
   // Where the page's boot script asks for it: /.fast/dist/client-entry.js,
   // served from the client output directory.
   const ENTRY = join(DIST, "client", ".fast", "dist", "client-entry.js");
@@ -202,7 +202,7 @@ describe("fast build — output layout", () => {
     // and a built app served no client code.
     buildFrom(REPO);
     expect(existsSync(ENTRY)).toBe(true);
-    expect(existsSync(join(DIST, "client", "pages", "page.js"))).toBe(true);
+    expect(existsSync(join(DIST, "client", "routes", "index.js"))).toBe(true);
   }, 120_000);
 
   it("builds from a directory outside the app, with the app's own tsconfig", () => {

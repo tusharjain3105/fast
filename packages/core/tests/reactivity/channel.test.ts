@@ -67,7 +67,7 @@ function latestInstance(): MockWebSocket {
 // ---------------------------------------------------------------------------
 // channel() tests
 // ---------------------------------------------------------------------------
-describe("channel() — basic functionality", () => {
+describe("channel(): basic functionality", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockWebSocket();
@@ -133,7 +133,7 @@ describe("channel() — basic functionality", () => {
   });
 });
 
-describe("channel() — message queuing", () => {
+describe("channel(): message queuing", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockWebSocket();
@@ -165,7 +165,7 @@ describe("channel() — message queuing", () => {
   });
 });
 
-describe("channel() — reconnection", () => {
+describe("channel(): reconnection", () => {
   beforeEach(() => {
     _setSSR(false);
     setupMockWebSocket();

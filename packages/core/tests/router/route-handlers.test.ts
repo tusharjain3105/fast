@@ -13,34 +13,34 @@ function write(relPath: string, content: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// Task 1: file-based route.ts discovery + method-export extraction
+// Task 1: file-based route handler discovery + method-export extraction
 // ---------------------------------------------------------------------------
-describe("scanRouteHandlers() — file-based route.ts discovery", () => {
+describe("scanRouteHandlers(): file-based route handler discovery", () => {
   beforeAll(() => {
     mkdirSync(DIR, { recursive: true });
-    write("route.ts", "export const GET = async () => ({ root: true });");
+    write("index.ts", "export const GET = async () => ({ root: true });");
     write(
-      "users/route.ts",
+      "users/index.ts",
       "export const GET = async () => []; export const POST = async () => ({ created: true });",
     );
     write(
-      "users/[id]/route.ts",
+      "users/[id]/index.ts",
       "export const GET = async ({ params }) => ({ id: params.id });\nexport const DELETE = async () => new Response(null, { status: 204 });",
     );
-    write("posts/[...slug]/route.ts", "export const GET = async () => ({ slug: true });");
-    // A page (no route.ts) — must be ignored by the handler scanner.
+    write("posts/[...slug]/index.ts", "export const GET = async () => ({ slug: true });");
+    // A page (no handler) — must be ignored by the handler scanner.
     write("ignored/page.tsx", "export default function P() { return null; }");
   });
 
   afterAll(() => rmSync(DIR, { recursive: true, force: true }));
 
-  it("discovers all route.ts files and maps file paths to URL paths", async () => {
+  it("discovers all route handler files and maps file paths to URL paths", async () => {
     const handlers = await scanRouteHandlers(DIR);
     const paths = new Set(handlers.map((h) => h.path));
     expect(paths.has("/")).toBe(true);
     expect(paths.has("/users")).toBe(true);
     expect(paths.has("/users/:id")).toBe(true);
-    expect(paths.has("/posts/*")).toBe(true);
+    expect(paths.has("/posts/*slug")).toBe(true);
   });
 
   it("extracts each exported HTTP method as its own handler entry", async () => {
@@ -58,7 +58,7 @@ describe("scanRouteHandlers() — file-based route.ts discovery", () => {
 
   it("does not treat page.tsx as a route handler", async () => {
     const handlers = await scanRouteHandlers(DIR);
-    expect(handlers.some((h) => h.path === "/ignored")).toBe(false);
+    expect(handlers.some((h) => h.path.startsWith("/ignored"))).toBe(false);
   });
 
   it("returns callable handlers that resolve to their return value", async () => {
@@ -67,6 +67,7 @@ describe("scanRouteHandlers() — file-based route.ts discovery", () => {
     expect(get).toBeDefined();
     const result = await get?.handler({
       request: new Request("http://localhost/users/42"),
+      url: new URL("http://localhost/users/42"),
       params: { id: "42" },
       query: {},
     });

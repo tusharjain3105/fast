@@ -23,8 +23,8 @@ export interface SpeedPage {
   declared: boolean;
   hasGuard: boolean;
   source: string;
-  /** pages/_layout.tsx, which renders around every page in the same pass. */
-  layoutSource?: string;
+  /** Every _layout.tsx around the page, outermost first; each renders in the same pass. */
+  layoutSources?: string[];
   /** Every local module the page imports, transitively (see localImportSources). */
   dependencySources?: string[];
 }
@@ -84,10 +84,10 @@ export function suggestRenderMode(
   if (page.hasGuard) return null;
   const { code } = strip(page.file, page.source);
   if (LOADS_DATA.test(code)) return null;
-  // The layout renders in the same pass, so a layout that reads the request or
-  // loads data holds every page to ssr. Its own UI state does not.
-  if (page.layoutSource !== undefined) {
-    const layout = strip("pages/_layout.tsx", page.layoutSource).code;
+  // The layouts render in the same pass, so a layout that reads the request or
+  // loads data holds every page under it to ssr. Its own UI state does not.
+  for (const source of page.layoutSources ?? []) {
+    const layout = strip("_layout.tsx", source).code;
     if (LOADS_DATA.test(layout) || /\burl\.(params|query)\b/.test(layout)) return null;
   }
   // A helper the page imports can load data where the page shows only a call

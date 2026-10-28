@@ -1,4 +1,13 @@
+import type { Database } from "bun:sqlite";
+
 export type SameSite = "strict" | "lax" | "none";
+
+/** The shape of `createDb`'s handle from @fast/core/server, without depending on core. */
+export interface SessionDbHandle {
+  readonly _db: Database;
+}
+
+export type SessionDatabase = Database | SessionDbHandle;
 
 export interface SessionConfig {
   adapter: "cookie" | "database";
@@ -6,9 +15,8 @@ export interface SessionConfig {
   maxAge?: number;
   secure?: boolean;
   sameSite?: SameSite;
-  /** Database adapter only — a fast/db DbInstance */
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic DB instance type
-  db?: any;
+  /** Database adapter only: a bun:sqlite Database, or the handle `createDb` returns. */
+  db?: SessionDatabase;
 }
 
 export interface ResolvedSessionConfig {
@@ -18,8 +26,7 @@ export interface ResolvedSessionConfig {
   secure: boolean;
   sameSite: SameSite;
   cookieName: string;
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic DB instance type
-  db?: any;
+  db?: SessionDatabase;
 }
 
 export interface SessionInstance<TData extends Record<string, unknown> = Record<string, unknown>> {

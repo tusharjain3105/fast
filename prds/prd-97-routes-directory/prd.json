@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "routes/ is the default route directory, fast.config.ts routesDir changes it, and a pages/-only project fails with the one-line fix",
+    "steps": [
+      "Step 1: Write CLI tests for the default, routesDir, and the pages/-only failure before serving or building",
+      "Step 2: Thread routesDir through dev, build, start, Studio, the route map and the testing helper",
+      "Step 3: Run the CLI and core suites"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Move every app, starter, create-fast template, e2e fixture, doc page and PRODUCT.md to routes/ with git mv",
+    "steps": [
+      "Step 1: git mv every pages/ directory to routes/ and update imports and references",
+      "Step 2: Update docs, PRODUCT.md and create-fast templates",
+      "Step 3: Run every e2e config, the website specs and verify:scaffold"
+    ],
+    "passes": true
+  }
+]

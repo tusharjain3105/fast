@@ -129,7 +129,10 @@ function walk(dir: string, match: (file: string) => boolean): string[] {
   }
   for (const entry of entries) {
     const full = join(dir, entry);
-    if (statSync(full).isDirectory()) found.push(...walk(full, match));
+    // A dangling symlink (a workspace link whose package was deleted) has nothing to audit.
+    const stats = statSync(full, { throwIfNoEntry: false });
+    if (!stats) continue;
+    if (stats.isDirectory()) found.push(...walk(full, match));
     else if (match(entry)) found.push(full);
   }
   return found;

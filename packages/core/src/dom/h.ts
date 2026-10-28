@@ -1,7 +1,26 @@
 import { componentId, componentSignature, withInstance } from "../hmr/registry";
+import { getCleanupScope, onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
-import { _nextEventId, _nextSSRId, _ssrStringMode, isHydrating, isSSR } from "../reactivity/env";
+import {
+  _isDev,
+  _nextEventId,
+  _nextSSRId,
+  _ssrStringMode,
+  isHydrating,
+  isSSR,
+} from "../reactivity/env";
+import {
+  _ensureActiveLinkUpdater,
+  _hasLink,
+  _hintOldDataActive,
+  _markLink,
+  _serverActiveClass,
+  _setActiveClass,
+  _setAuthoredAriaCurrent,
+  _ssrLinkEmitted,
+} from "./active-link";
 import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
+import { escapeAttr, escapeHtml } from "./escape";
 import {
   LIFECYCLE_EVENTS,
   type LifecycleType,
@@ -28,7 +47,7 @@ import {
 // SPA link interceptor hook — registered by layout-outlet.ts on module load.
 // h() calls this for same-origin <a> elements to wire up SPA navigation.
 // ---------------------------------------------------------------------------
-type SpaLinkHandler = (el: HTMLAnchorElement, href: string, dataActive?: string) => void;
+type SpaLinkHandler = (el: HTMLAnchorElement, href: string) => void;
 let _spaLinkHandler: SpaLinkHandler | null = null;
 
 export function _registerSpaLinkHandler(fn: SpaLinkHandler): void {
@@ -53,6 +72,18 @@ const _nodeKeyMap = new WeakMap<Node, unknown>();
 
 export function _getNodeKey(node: Node): unknown {
   return _nodeKeyMap.get(node);
+}
+
+// Hydration returns an empty placeholder for every h() call. A placeholder that
+// outlives hydration (a component's children, held by a branch the server did not
+// render) would insert nothing, so each one remembers how to build itself (PRD-118).
+const _placeholderBuilds = new WeakMap<Node, () => Node>();
+
+/** The node to insert for `node`: a hydration placeholder is built fresh, anything else is itself. */
+export function _freshNode(node: Node): Node {
+  if (isHydrating || node.nodeType !== 11 || node.firstChild !== null) return node;
+  const build = _placeholderBuilds.get(node);
+  return build === undefined ? node : build();
 }
 
 // Child value accepted by h() and Fragment.
@@ -150,13 +181,7 @@ export class SafeHtml {
   }
 }
 
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function escapeAttr(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-}
+export { escapeAttr, escapeHtml };
 
 function camelToKebab(s: string): string {
   return s.replace(/([A-Z])/g, (_, c: string) => `-${c.toLowerCase()}`);
@@ -227,56 +252,281 @@ function markSelectedOptions(html: string, values: string[]): string {
   });
 }
 
+// <For> writes a server row's key into its boundary comment, which covers rows
+// that cannot carry data-fast-key (fragments, a <Show> or <For> at the root).
+function withSSRKey(html: SafeHtml, key: unknown): string {
+  _nodeKeyMap.set(html as unknown as Node, key);
+  return html as unknown as string;
+}
+
+// Set by ssrAttribute and ssrChild for the caller to read straight after the
+// call. A module flag instead of a returned pair keeps the per-element path free
+// of allocations. Each call assigns it last, after any nested render a reactive
+// value may run, so a nested element never leaks its flag into its parent.
+let _ssrFlag = false;
+
+// One attribute in string mode. Sets _ssrFlag when the element needs a
+// data-fast-ev marker: an event handler, or a reactive value hydration must
+// re-subscribe.
+// What the HTML tokenizer reads as one attribute name. Anything else written into
+// the markup as given could close the tag or add attributes of its own, and the
+// browser's setAttribute throws on it. The server and the client both leave it out.
+const ATTRIBUTE_NAME = /^[^\s"'>/=\u0000-\u001f\u007f-\u009f]+$/;
+// Each distinct name is tested once. Bounded: past the limit a name is just tested.
+const nameVerdicts = new Map<string, boolean>();
+const NAME_CACHE_LIMIT = 1000;
+const warnedNames = new Set<string>();
+const WARNED_LIMIT = 100;
+
+function refusedName(key: string): boolean {
+  let refused = nameVerdicts.get(key);
+  if (refused === undefined) {
+    refused = !ATTRIBUTE_NAME.test(key);
+    if (nameVerdicts.size < NAME_CACHE_LIMIT) nameVerdicts.set(key, refused);
+  }
+  if (refused && warnedNames.size < WARNED_LIMIT && !warnedNames.has(key) && _isDev()) {
+    warnedNames.add(key);
+    console.warn(
+      `[fast] ${JSON.stringify(key)} is not a valid attribute name, so Fast left it out.`,
+    );
+  }
+  return refused;
+}
+
+// HTML boolean attributes: their presence is the value, so `disabled="false"` disables.
+export const _BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "default",
+  "defer",
+  "disabled",
+  "formnovalidate",
+  "hidden",
+  "inert",
+  "ismap",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
+function ssrAttribute(key: string, value: unknown): string {
+  if (refusedName(key)) {
+    _ssrFlag = false;
+    return "";
+  }
+  let val = value;
+  let reactive = false;
+  if (isReactive(value)) {
+    // Fully unwrap: a reactive prop forwarded through a component nests
+    // (compute(() => compute(...))); a single unwrap would leave an object.
+    val = deepResolveReactive(value).value;
+    reactive = true;
+  }
+
+  // Event handlers are client-only.
+  if (typeof value === "function" && key.startsWith("on")) {
+    _ssrFlag = true;
+    return "";
+  }
+  _ssrFlag = reactive;
+  if ((val === null || val === undefined) && omitsNullish(key)) return "";
+  if (isAbsentHandler(key, val)) return "";
+  if (_BOOLEAN_ATTRIBUTES.has(key.toLowerCase())) {
+    // A forwarded optional prop (disabled={props.disabled}) with none given is off, as the
+    // client's `el.disabled = undefined` is.
+    if (val === null || val === undefined || val === false) return "";
+    if (val === true) return ` ${key}`;
+  }
+
+  if (key === "className") return ` class="${escapeAttr(String(val))}"`;
+  if (key === "style") {
+    if (typeof val === "object" && val !== null) {
+      let styleStr = "";
+      let first = true;
+      for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+        styleStr += `${first ? "" : ";"}${camelToKebab(k)}:${v}`;
+        first = false;
+      }
+      return ` style="${escapeAttr(styleStr)}"`;
+    }
+    // String style: emitted as written, no camelCase conversion.
+    if (typeof val === "string") return ` style="${escapeAttr(val)}"`;
+  }
+  return ` ${key}="${escapeAttr(String(val))}"`;
+}
+
+// data-* and aria-* with no value are left out, as a reactive one is removed on the client.
+function omitsNullish(key: string): boolean {
+  return key.startsWith("data-") || key.startsWith("aria-");
+}
+
+// A forwarded optional handler (onClick={props.onClick}) with none given. Written out it
+// would be an inline handler, onclick="undefined", which the CSP refuses on every event.
+function isAbsentHandler(key: string, value: unknown): boolean {
+  return key.startsWith("on") && key.length > 2 && (value == null || value === false);
+}
+
+function ssrReactiveChild(child: ReactiveChild): string {
+  const flat = flattenReactive(child);
+  const id = _nextSSRId(flat);
+  const val = flat.value;
+  // JSX conditional wrapped in compute(): already-serialized HTML.
+  if (val instanceof SafeHtml) return `<!--fast:${id}-->${val.html}<!--/fast-->`;
+  // Falsy conditional: an empty marker pair for hydration.
+  if (val === false || val === null || val === undefined) return `<!--fast:${id}--><!--/fast-->`;
+  if (Array.isArray(val)) {
+    // Array of JSX elements (e.g., items.map() wrapped in compute).
+    const arrHtml = (val as unknown[])
+      .flat(Infinity)
+      .map((item) => {
+        if (item instanceof SafeHtml) return (item as SafeHtml).html;
+        if (item === null || item === undefined || item === false) return "";
+        return escapeHtml(stringify(item));
+      })
+      .join("");
+    return `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
+  }
+  return `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
+}
+
+// One child in string mode, arrays walked depth first as flat(Infinity) would.
+// Sets _ssrFlag when the child, or anything in it, is reactive.
+function ssrChild(child: unknown): string {
+  if (child === null || child === undefined || child === false) {
+    _ssrFlag = false;
+    return "";
+  }
+  if (child instanceof SafeHtml) {
+    _ssrFlag = false;
+    return child.html;
+  }
+  if (typeof child === "string") {
+    _ssrFlag = false;
+    return escapeHtml(child);
+  }
+  if (typeof child === "number") {
+    _ssrFlag = false;
+    return escapeHtml(String(child));
+  }
+  if (Array.isArray(child)) {
+    let html = "";
+    let reactive = false;
+    for (let i = 0; i < child.length; i++) {
+      html += ssrChild(child[i]);
+      if (_ssrFlag) reactive = true;
+    }
+    _ssrFlag = reactive;
+    return html;
+  }
+  if (isReactive(child)) {
+    const html = ssrReactiveChild(child);
+    _ssrFlag = true;
+    return html;
+  }
+  _ssrFlag = false;
+  // Any other value (an Error, an object with toString) is text. Only SafeHtml,
+  // which a render produced, is markup.
+  return escapeHtml(String(child));
+}
+
+// Children arrive as h()'s own rest array, so it is only copied when a child is
+// itself an array that needs flattening.
+function flatChildren(children: Child[]): Child[] {
+  for (let i = 0; i < children.length; i++) {
+    if (Array.isArray(children[i])) return (children as unknown[]).flat(Infinity) as Child[];
+  }
+  return children;
+}
+
+// Set on the server (ssr/inline-sources.ts): the attribute that puts a <script src>
+// the app wrote under the page's CSP, or "" when its URL is not trusted. Kept out
+// of this module so it needs nothing from Node.
+let scriptTrust: ((src: string) => string) | null = null;
+
+/** Installs the CSP trust decision for JSX `<script src>`; null removes it. Internal. */
+export function _setScriptTrust(decide: ((src: string) => string) | null): void {
+  scriptTrust = decide;
+}
+
+function scriptTrustAttribute(props: Props): string {
+  if (scriptTrust === null || props === null || props === undefined) return "";
+  if (props.nonce !== undefined) return "";
+  // The browser keeps the first of duplicate attributes, whatever their case, so a
+  // second spelling of src could load another URL under this mark.
+  const spellings = Object.keys(props).filter((key) => Object.is(key.toLowerCase(), "src"));
+  if (spellings.length !== 1 || !Object.is(spellings[0], "src")) return "";
+  const src = isReactive(props.src) ? deepResolveReactive(props.src).value : props.src;
+  if (src === null || src === undefined) return "";
+  return scriptTrust(String(src));
+}
+
 // Build an HTML string from tag + props + children in SSR string mode.
 // Returns a string cast as Node to satisfy TypeScript call sites.
 function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   if (typeof tag === "function") {
     // Component path — call once, children already processed by outer h() calls.
-    const flat = (children as unknown[]).flat(Infinity) as Child[];
+    const flat = flatChildren(children);
     const childProp = flat.length === 1 ? flat[0] : flat;
     const result = tag({ ...(props ?? {}), children: childProp });
-    // A key on the call site has to reach the markup, or <For> cannot match a
-    // row to its server node during hydration and re-inserts it. Only the
-    // component path needed this: the intrinsic path emits data-fast-key in the
-    // attribute loop below, which a component return never reaches.
+    // A key on the call site reaches the markup as data-fast-key (documented
+    // markup; <For> itself reads the key from its row boundary, see
+    // withSSRKey). Only the component path needed this: the intrinsic path
+    // emits data-fast-key in the attribute loop below, which a component
+    // return never reaches.
     if (props?.key !== undefined) {
       // The compiler wraps every non-literal JSX attribute in compute(), so a
       // key arrives as a signal; String() on that is "[object Object]" and
       // every row would share one key.
       const rawKey = isReactive(props.key) ? deepResolveReactive(props.key).value : props.key;
       const keyed = withFastKey(String(result), rawKey);
-      if (keyed !== null) return new SafeHtml(keyed) as unknown as string;
+      if (keyed !== null) return withSSRKey(new SafeHtml(keyed), rawKey);
+      // Preserve the SafeHtml instance when a component already returns one.
+      // Re-wrapping in a fresh SafeHtml would break identity-based registries
+      // (e.g. <Match> sentinels keyed in a WeakMap that <Switch> looks up).
+      // SafeHtml is immutable, so sharing the instance is safe.
+      return withSSRKey(result instanceof SafeHtml ? result : new SafeHtml(String(result)), rawKey);
     }
-    // Preserve the SafeHtml instance when a component already returns one.
-    // Re-wrapping in a fresh SafeHtml would break identity-based registries
-    // (e.g. <Match> sentinels keyed in a WeakMap that <Switch> looks up).
-    // SafeHtml is immutable, so sharing the instance is safe.
     if (result instanceof SafeHtml) return result as unknown as string;
     return new SafeHtml(String(result)) as unknown as string;
   }
 
+  if (tag === "a") _ssrLinkEmitted();
+
   // Build attribute string.
   let attrStr = "";
-  let hasEvents = false;
-  let hasProactiveProps = false;
+  let needsMarker = false;
   let boundContent: string | undefined;
   let boundSelected: string[] | undefined;
   if (props) {
-    for (const [key, value] of Object.entries(props)) {
+    for (const key of Object.keys(props)) {
       if (key === "children") continue;
-      const binding = boundProp(tag, key, value);
+      const value = props[key];
+      // boundProp is null for every key but bind:value and bind:checked.
+      const binding = key.startsWith("bind:") ? boundProp(tag, key, value) : null;
       if (binding !== null) {
         const bound = renderBoundSSR(tag, binding.attribute, binding.box, props, escapeAttr);
         attrStr += bound.attr;
         boundContent = bound.content ?? boundContent;
         boundSelected = bound.selected ?? boundSelected;
         // The marker is how hydration finds the element to bind.
-        hasProactiveProps = true;
+        needsMarker = true;
         continue;
       }
       if (key === "key") {
-        // Emit the key as data-fast-key so <For> can rebuild its key→node map
-        // from the server DOM during hydration. (`key` itself is not a real
+        // Emit the key as data-fast-key, the documented marker for a keyed row
+        // (<For> reads its row boundary instead). (`key` itself is not a real
         // HTML attribute and is never serialized as-is.) The compiler wraps
         // reactive keys (e.g. key={item.id}) in compute(), so unwrap to the
         // current value before serializing.
@@ -286,85 +536,26 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
         }
         continue;
       }
-
-      let val = value;
-      if (isReactive(value)) {
-        hasProactiveProps = true;
-        // Fully unwrap — a reactive prop forwarded through a component nests
-        // (compute(() => compute(...))); a single unwrap would leave an object.
-        val = deepResolveReactive(value).value;
-      }
-
-      // Skip event handlers and data-active (client-only).
-      if (key.startsWith("on") && typeof value === "function") {
-        hasEvents = true;
+      if (key === "activeClass" && tag === "a") {
+        // Never an attribute; the marker tells hydration which link owns the class.
+        needsMarker = true;
         continue;
       }
-      if (key === "data-active") continue;
-
-      if (key === "className") {
-        attrStr += ` class="${escapeAttr(String(val))}"`;
-      } else if (key === "style" && typeof val === "object" && val !== null) {
-        const styleStr = Object.entries(val as Record<string, unknown>)
-          .map(([k, v]) => `${camelToKebab(k)}:${v}`)
-          .join(";");
-        attrStr += ` style="${escapeAttr(styleStr)}"`;
-      } else if (key === "style" && typeof val === "string") {
-        // String style — sanitise and emit as-is; no camelCase conversion.
-        attrStr += ` style="${escapeAttr(val)}"`;
-      } else {
-        attrStr += ` ${key}="${escapeAttr(String(val))}"`;
-      }
+      attrStr += ssrAttribute(key, value);
+      if (_ssrFlag) needsMarker = true;
     }
   }
 
   // Add event/prop marker so hydration can find this element and attach handlers.
-  if (hasEvents || hasProactiveProps) {
-    const eventId = _nextEventId();
-    attrStr += ` data-fast-ev="${eventId}"`;
-  }
+  if (needsMarker) attrStr += ` data-fast-ev="${_nextEventId()}"`;
+  if (tag === "script") attrStr += scriptTrustAttribute(props);
 
   // Build child HTML string.
   let childHtml = "";
   let hasReactive = false;
-  const flat = (children as unknown[]).flat(Infinity) as Child[];
-
-  for (const child of flat) {
-    if (child === null || child === undefined || child === false) continue;
-    if (child instanceof SafeHtml) {
-      // Result of a nested h() call in SSR mode — already serialized HTML.
-      childHtml += child.html;
-    } else if (isReactive(child)) {
-      hasReactive = true;
-      const flat = flattenReactive(child);
-      const id = _nextSSRId(flat);
-      const val = flat.value;
-      if (val instanceof SafeHtml) {
-        // JSX conditional wrapped in compute() — already-serialized HTML.
-        childHtml += `<!--fast:${id}-->${val.html}<!--/fast-->`;
-      } else if (val === false || val === null || val === undefined) {
-        // Falsy conditional — empty marker pair for hydration.
-        childHtml += `<!--fast:${id}--><!--/fast-->`;
-      } else if (Array.isArray(val)) {
-        // Array of JSX elements (e.g., items.map() wrapped in compute).
-        const arrHtml = (val as unknown[])
-          .flat(Infinity)
-          .map((item) => {
-            if (item instanceof SafeHtml) return (item as SafeHtml).html;
-            if (item === null || item === undefined || item === false) return "";
-            return escapeHtml(stringify(item));
-          })
-          .join("");
-        childHtml += `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
-      } else {
-        childHtml += `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
-      }
-    } else if (typeof child === "string" || typeof child === "number") {
-      // Raw text content — must be HTML-escaped.
-      childHtml += escapeHtml(String(child));
-    } else {
-      childHtml += String(child);
-    }
+  for (let i = 0; i < children.length; i++) {
+    childHtml += ssrChild(children[i]);
+    if (_ssrFlag) hasReactive = true;
   }
 
   if (boundContent !== undefined) childHtml = escapeHtml(boundContent);
@@ -375,8 +566,99 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
     attrStr += ' data-fast-hydratable="true"';
   }
 
-  if (VOID_TAGS.has(tag)) return new SafeHtml(`<${tag}${attrStr}>`) as unknown as string;
-  return new SafeHtml(`<${tag}${attrStr}>${childHtml}</${tag}>`) as unknown as string;
+  const html = VOID_TAGS.has(tag)
+    ? new SafeHtml(`<${tag}${attrStr}>`)
+    : new SafeHtml(`<${tag}${attrStr}>${childHtml}</${tag}>`);
+  if (props?.key === undefined) return html as unknown as string;
+  return withSSRKey(html, isReactive(props.key) ? deepResolveReactive(props.key).value : props.key);
+}
+
+/**
+ * An intrinsic element the compiler's SSR target split into static and dynamic
+ * parts (@fast/compiler, ssr-templates.ts).
+ *
+ * `open` holds the static markup around the dynamic attributes: open[0] starts
+ * with `<tag`, and open[i + 1] follows dynamic attribute i. `kids` does the
+ * same for the children, kids[0] following the opening tag's `>`.
+ */
+export interface SSRTemplate {
+  open: string[];
+  names: string[];
+  kids: string[];
+  close: string;
+  /** Set on first render: whether the static markup holds an `<a`. */
+  links?: boolean;
+}
+
+/**
+ * Renders a compiled element in string mode, byte-identical to _hSSR for the
+ * same tag, props and children. `values` holds the dynamic attribute values,
+ * then the dynamic children, which the caller evaluated in source order, as
+ * jsx() would have evaluated its props.
+ */
+export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
+  const { open, names, kids } = template;
+  template.links ??= _hasLink(open.join("") + kids.join(""));
+  if (template.links) _ssrLinkEmitted();
+  const attrCount = names.length;
+  let attrStr = open[0] as string;
+  let needsMarker = false;
+  for (let i = 0; i < attrCount; i++) {
+    attrStr += ssrAttribute(names[i] as string, values[i]);
+    if (_ssrFlag) needsMarker = true;
+    attrStr += open[i + 1] as string;
+  }
+  if (needsMarker) attrStr += ` data-fast-ev="${_nextEventId()}"`;
+
+  let childHtml = kids[0] as string;
+  let hasReactive = false;
+  for (let i = 1; i < kids.length; i++) {
+    childHtml += ssrChild(values[attrCount + i - 1]);
+    if (_ssrFlag) hasReactive = true;
+    childHtml += kids[i] as string;
+  }
+  if (hasReactive) attrStr += ' data-fast-hydratable="true"';
+  return new SafeHtml(attrStr + ">" + childHtml + template.close) as unknown as Node;
+}
+
+// The compiler's per-element renderers (ssr-templates.ts) concatenate an
+// element's markup in one expression when every value is plain, which is what
+// _hSSRTemplate would produce with no marker. These return null for anything
+// that could be reactive or need a marker, and the renderer then hands the same
+// values to _hSSRTemplate. They read nothing but the value, so the fallback
+// renders exactly what it would have.
+
+/** A dynamic attribute value, for an attribute name ssrAttribute treats as plain. */
+export function _ssrAttrText(value: unknown): string | null {
+  if (typeof value === "string") return escapeAttr(value);
+  // Nullish may leave the attribute out, which only ssrAttribute can do.
+  if (value === null || value === undefined) return null;
+  // A number's text has no & and no quote.
+  if (typeof value === "number") return `${value}`;
+  // A boolean attribute may be left out, which only ssrAttribute can do.
+  if (typeof value === "boolean") return null;
+  if (typeof value === "object" ? value !== null : typeof value === "function") return null;
+  return escapeAttr(String(value));
+}
+
+/** A dynamic child, as ssrChild renders it when nothing in it is reactive. */
+export function _ssrChildText(child: unknown): string | null {
+  if (typeof child === "string") return escapeHtml(child);
+  if (typeof child === "object") {
+    if (child === null) return "";
+    if (child instanceof SafeHtml) return child.html;
+    if (!Array.isArray(child)) return null;
+    let html = "";
+    for (let i = 0; i < child.length; i++) {
+      const part = _ssrChildText(child[i]);
+      if (part === null) return null;
+      html += part;
+    }
+    return html;
+  }
+  if (typeof child === "function") return null;
+  if (child === undefined || child === false) return "";
+  return escapeHtml(String(child));
 }
 
 type Props = Record<string, unknown> | null;
@@ -428,7 +710,40 @@ function setClassName(el: Element, isSvg: boolean, value: string): void {
   else (el as HTMLElement).className = value;
 }
 
+function classPart(value: unknown): string {
+  const resolved = deepResolveReactive(value).value;
+  if (resolved === null || resolved === undefined || resolved === false) return "";
+  return String(resolved);
+}
+
+function joinClassParts(classValue: unknown, classNameValue: unknown): string {
+  const first = classPart(classValue);
+  const second = classPart(classNameValue);
+  if (first === "") return second;
+  if (second === "") return first;
+  return `${first} ${second}`;
+}
+
+// class and className on one element become a single className, class first, so
+// every render path (client, string mode, hydration) writes one class list.
+function mergeClassProps(props: Record<string, unknown>): Record<string, unknown> {
+  const { class: classValue, className: classNameValue, ...rest } = props;
+  rest.className =
+    isReactive(classValue) || isReactive(classNameValue)
+      ? compute(() => joinClassParts(classValue, classNameValue))
+      : joinClassParts(classValue, classNameValue);
+  return rest;
+}
+
 export function h(tag: Tag, props: Props, ...children: Child[]): Node {
+  if (typeof tag === "string" && props !== null && "class" in props && "className" in props) {
+    props = mergeClassProps(props);
+  }
+  if (tag === "a" && props !== null) {
+    _hintOldDataActive(props);
+    if (_ssrStringMode && "activeClass" in props) props = _serverActiveClass(props);
+  }
+
   // In SSR string mode, delegate to the string builder instead of DOM APIs.
   if (_ssrStringMode) return _hSSR(tag, props, children) as unknown as Node;
 
@@ -441,16 +756,28 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     if (typeof tag === "function") {
       const flat = (children as unknown[]).flat(Infinity) as Child[];
       const childProp = flat.length === 1 ? flat[0] : flat;
-      return tag({ ...(props ?? {}), children: childProp });
+      const result = tag({ ...(props ?? {}), children: childProp });
+      // <For> keys adopted server rows by what the client renders, so the key
+      // has to reach hydration's placeholder nodes too.
+      if (props?.key !== undefined) _nodeKeyMap.set(result, props.key);
+      if (result instanceof Node) _placeholderBuilds.set(result, () => h(tag, props, ...children));
+      return result;
     }
 
-    // Collect event handlers and reactive props for this element.
+    // Collect event handlers and reactive props for this element, with the
+    // cleanup scope they are attached into once the run ends (PRD-141).
+    const cleanup = getCleanupScope();
     const eventBindings: { eventType: string; handler: EventListener }[] = [];
     const propBindings: { propName: string; value: ReactiveChild }[] = [];
     const binders: ((el: Element) => void)[] = [];
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
+        if (refusedName(key)) continue;
+        if (key === "activeClass" && tag === "a") {
+          binders.push((el) => _setActiveClass(el, value));
+          continue;
+        }
         const binding = boundProp(tag, key, value);
         if (binding !== null) {
           binders.push((el) => bindControl(el, binding.attribute, binding.box, props));
@@ -470,7 +797,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
     // If this element had events or reactive props, allocate the next ID and store bindings.
     if (eventBindings.length > 0 || propBindings.length > 0 || binders.length > 0) {
-      _nextEventId(eventBindings, propBindings, binders);
+      _nextEventId(eventBindings, propBindings, binders, cleanup);
     }
 
     // Process children to advance ID counters and collect nested handlers.
@@ -478,12 +805,15 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     for (const child of flat) {
       if (child === null || child === undefined || child === false) continue;
       if (isReactive(child)) {
-        _nextSSRId(flattenReactive(child));
+        _nextSSRId(flattenReactive(child), cleanup);
       }
     }
 
     // Return a dummy fragment — we don't touch the real DOM during this phase.
-    return document.createDocumentFragment();
+    const placeholder = document.createDocumentFragment();
+    if (props?.key !== undefined) _nodeKeyMap.set(placeholder, props.key);
+    _placeholderBuilds.set(placeholder, () => h(tag, props, ...children));
+    return placeholder;
   }
 
   if (typeof tag === "function") {
@@ -517,7 +847,6 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
 
   // Track <a>-specific props for SPA link interception and prefetch.
   let _anchorHref: string | null = null;
-  let _anchorDataActive: string | undefined;
   let _anchorPrefetch = false;
   // Bound after children exist: a <select> cannot select options it has not got yet.
   const pendingBindings: BoundProp[] = [];
@@ -525,6 +854,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children") continue;
+      // As the server does: a name setAttribute would throw on is left out.
+      if (refusedName(key)) continue;
       if (key === "key") {
         // Framework-level keyed-list identity (<For>) — never a DOM attribute.
         // Must be handled before the reactive-prop branch: the compiler wraps
@@ -535,6 +866,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         continue;
       }
 
+      if (tag === "a" && key === "activeClass") {
+        if (!isSSR) _setActiveClass(el, value);
+        continue;
+      }
       const binding = boundProp(tag as string, key, value);
       if (key.startsWith("on") && key.length > 2 && typeof value === "function") {
         const eventType = normalizeEventName(key);
@@ -633,8 +968,21 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
             el.setAttribute(key, String(v));
           }
         }
+        // A new class list or href may change what the link's active marks should be.
+        const isLinkProp = tag === "a" && !isSSR && (key === "className" || key === "href");
         applyReactiveProp(reactiveVal.value);
-        reactiveVal.subscribe(applyReactiveProp);
+        // The innermost signal may outlive this element: unsubscribe when the
+        // part of the page it renders in goes (PRD-141).
+        onScopeDispose(
+          reactiveVal.subscribe(
+            isLinkProp
+              ? (v: unknown) => {
+                  applyReactiveProp(v);
+                  _markLink(el as unknown as HTMLAnchorElement);
+                }
+              : applyReactiveProp,
+          ),
+        );
       } else if (key === "className") {
         setClassName(el, isSvg, String(value));
       } else if (key === "style" && typeof value === "object" && value !== null) {
@@ -642,9 +990,6 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (key === "style" && typeof value === "string") {
         // String style — replace the full style attribute in one call.
         el.setAttribute("style", value);
-      } else if (tag === "a" && key === "data-active") {
-        // Handled by the SPA link handler below — do not set as DOM attribute.
-        if (typeof value === "string") _anchorDataActive = value;
       } else if (tag === "a" && key === "prefetch") {
         // Framework-level attribute — triggers chunk prefetch on hover/focus.
         // Do not write to the DOM; it has no meaning as an HTML attribute.
@@ -657,6 +1002,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       ) {
         // These must be set as DOM properties (not attributes) for correct behaviour.
         (el as HTMLElement & Record<string, unknown>)[key] = value;
+      } else if ((value === null || value === undefined) && omitsNullish(key)) {
+        continue;
+      } else if (isAbsentHandler(key, value)) {
+        continue;
       } else {
         el.setAttribute(key, String(value));
         // Track href for <a> SPA interception.
@@ -666,9 +1015,15 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       }
     }
 
+    if (tag === "a" && !isSSR) {
+      if ("aria-current" in props) _setAuthoredAriaCurrent(el);
+      _ensureActiveLinkUpdater();
+      _markLink(el as unknown as HTMLAnchorElement);
+    }
+
     // Wire up SPA navigation for same-origin <a> elements.
     if (tag === "a" && !isSSR && _spaLinkHandler !== null && _anchorHref?.startsWith("/")) {
-      _spaLinkHandler(el as HTMLAnchorElement, _anchorHref, _anchorDataActive);
+      _spaLinkHandler(el as HTMLAnchorElement, _anchorHref);
     }
 
     // Wire up chunk prefetching for <a prefetch> elements.
@@ -710,7 +1065,7 @@ function insertReactiveContent(
     return;
   }
   const node: ChildNode =
-    val instanceof Node ? (val as ChildNode) : document.createTextNode(stringify(val));
+    val instanceof Node ? (_freshNode(val) as ChildNode) : document.createTextNode(stringify(val));
   parent.insertBefore(node, ref);
   out.push(node);
 }
@@ -725,7 +1080,7 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
   }
 
   if (child instanceof Node) {
-    parent.appendChild(child);
+    parent.appendChild(_freshNode(child));
     return;
   }
 
@@ -753,7 +1108,7 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
     apply(source.value);
 
     const parentEl = parent instanceof Element ? parent : null;
-    source.subscribe(makeGuardedUpdate(parentEl, () => apply(source.value)));
+    onScopeDispose(source.subscribe(makeGuardedUpdate(parentEl, () => apply(source.value))));
     return;
   }
 
@@ -771,8 +1126,8 @@ export function Fragment({ children }: { children?: Child | Child[] }): Document
       .map((c) => {
         if (c == null || c === false) return "";
         if (c instanceof SafeHtml) return c.html;
-        if (typeof c === "string" || typeof c === "number") return escapeHtml(String(c));
-        return String(c); // fallback
+        // Anything that is not rendered markup is text, as in ssrChild.
+        return escapeHtml(String(c));
       })
       .join("");
     return new SafeHtml(html) as unknown as DocumentFragment;

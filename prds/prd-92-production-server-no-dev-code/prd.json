@@ -1,0 +1,12 @@
+[
+  {
+    "category": "non-functional",
+    "description": "fast build bundles a production server entry, so the server ships no compiler, oxc-parser, dev server, HMR or Studio code",
+    "steps": [
+      "Step 1: Write a CLI test that builds a fixture app and asserts the server bundle has no dev-only modules, and that an added dev import fails the build",
+      "Step 2: Add the production entry and the build-time guard",
+      "Step 3: Run the production and start e2e configs and verify:scaffold, and record bundle size and cold start before and after"
+    ],
+    "passes": false
+  }
+]

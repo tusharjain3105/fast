@@ -4,12 +4,13 @@ if (typeof document === "undefined") GlobalRegistrator.register();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { _bindSource } from "../../src/dom/binding";
 import { h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
 import { _setHydrating, _setSSR, _setSSRStringMode } from "../../src/reactivity/env";
 import { bind, form } from "../../src/reactivity/form";
 import { state } from "../../src/reactivity/state";
-import { store } from "../../src/reactivity/store";
+import { isStoreProxy, store } from "../../src/reactivity/store";
 import { hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
@@ -191,6 +192,23 @@ describe("h() - control matrix", () => {
     const el = h("input", { type: "number", "bind:value": age }) as HTMLInputElement;
     typeInto(el, "42");
     expect(age.value).toBe("42");
+  });
+
+  it("type=range writes a number on each input event when the signal holds one", () => {
+    const volume = state(30);
+    const el = h("input", { type: "range", "bind:value": volume }) as HTMLInputElement;
+    expect(el.value).toBe("30");
+    typeInto(el, "42");
+    expect(volume.value).toBe(42);
+    volume.value = 7;
+    expect(el.value).toBe("7");
+  });
+
+  it("type=range keeps a string when the signal holds one", () => {
+    const volume = state("30");
+    const el = h("input", { type: "range", "bind:value": volume }) as HTMLInputElement;
+    typeInto(el, "42");
+    expect(volume.value).toBe("42");
   });
 
   it("type=number cleared writes null, not 0, NaN or the previous value", () => {
@@ -412,5 +430,131 @@ describe("SSR and hydration - two way binding", () => {
     const html = await serverRender(App);
     expect(html).toMatch(/id="r-m"[^>]* checked/);
     expect(html).not.toMatch(/id="r-s"[^>]* checked/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-112 Task 1: _bindSource() binds a source the compiler could not see
+// ---------------------------------------------------------------------------
+
+describe("_bindSource() - runtime binding for imported sources", () => {
+  beforeEach(() => {
+    _setSSRStringMode(false);
+    _setSSR(false);
+  });
+  afterEach(() => _setSSR(true));
+
+  // What the compiler emits for `bind:value={s.search}` with s imported.
+  function bindSearch(s: { search: unknown }, at = "a.tsx:1:1"): { value: unknown } {
+    return _bindSource(
+      at,
+      "bind:value",
+      () => s.search,
+      (v) => {
+        s.search = v;
+      },
+      () => s,
+    );
+  }
+
+  it("passes a state() through as itself", () => {
+    const name = state("Ada");
+    expect(_bindSource("a.tsx:1:1", "bind:value", () => name)).toBe(name);
+  });
+
+  it("passes a form() field through as itself", () => {
+    const f = form({ fields: { name: { value: "" } } });
+    expect(
+      _bindSource(
+        "a.tsx:1:1",
+        "bind:value",
+        () => f.name,
+        () => {},
+        () => f,
+      ),
+    ).toBe(f.name);
+  });
+
+  it("wraps a store member in a box that reads and writes the member", () => {
+    const s = store({ search: "a" });
+    const box = bindSearch(s);
+    expect(box.value).toBe("a");
+    box.value = "b";
+    expect(s.search).toBe("b");
+  });
+
+  it("wraps a member of a nested store object", () => {
+    const s = store({ filters: { search: "a" } });
+    const box = bindSearch(s.filters);
+    box.value = "b";
+    expect(s.filters.search).toBe("b");
+  });
+
+  it("binds a wrapped store member two way through h()", () => {
+    const s = store({ search: "" });
+    const el = h("input", { "bind:value": bindSearch(s) }) as HTMLInputElement;
+    typeInto(el, "hello");
+    expect(s.search).toBe("hello");
+    s.search = "bye";
+    expect(el.value).toBe("bye");
+  });
+
+  it("reads the source untracked, so the enclosing effect does not subscribe", () => {
+    const s = store({ search: "" });
+    let runs = 0;
+    const c = compute(() => {
+      runs++;
+      return bindSearch(s);
+    });
+    c.subscribe(() => {});
+    const before = runs;
+    s.search = "x";
+    expect(runs).toBe(before);
+  });
+
+  it("a plain value throws naming the file, line and binding", () => {
+    expect(() => _bindSource("routes/page.tsx:4:10", "bind:value", () => "x")).toThrow(
+      /routes\/page\.tsx:4:10.*bind:value needs something it can write to.*Got string/,
+    );
+  });
+
+  it("a member of a plain object throws instead of writing into it", () => {
+    const config = { search: "a" };
+    expect(() => bindSearch(config, "routes/page.tsx:7:2")).toThrow(
+      /routes\/page\.tsx:7:2.*bind:value needs something it can write to/,
+    );
+    expect(config.search).toBe("a");
+  });
+
+  it("a read only Computed throws", () => {
+    const total = compute(() => 1);
+    expect(() => _bindSource("p.tsx:2:3", "bind:checked", () => total)).toThrow(
+      /p\.tsx:2:3.*bind:checked.*read only Computed/,
+    );
+  });
+
+  it("a Computed's .value throws: its owner is not a store", () => {
+    const total = compute(() => 1);
+    expect(() =>
+      _bindSource(
+        "p.tsx:2:3",
+        "bind:value",
+        () => total.value,
+        () => {},
+        () => total,
+      ),
+    ).toThrow(/p\.tsx:2:3.*bind:value needs something it can write to.*Got number/);
+  });
+});
+
+describe("store() - proxies are marked", () => {
+  it("marks a store and its nested objects, not plain objects", () => {
+    const s = store({ a: { b: [1] } });
+    expect(isStoreProxy(s)).toBe(true);
+    expect(isStoreProxy(s.a)).toBe(true);
+    expect(isStoreProxy(s.a.b)).toBe(true);
+    expect(isStoreProxy({ a: 1 })).toBe(false);
+    expect(isStoreProxy(null)).toBe(false);
+    expect(isStoreProxy("x")).toBe(false);
   });
 });

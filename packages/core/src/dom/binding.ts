@@ -8,13 +8,44 @@
 // validation runs on.
 // ---------------------------------------------------------------------------
 
+import { onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
+import { withTracking } from "../reactivity/context";
+import { isStoreProxy } from "../reactivity/store";
+import { _onElementUnmount } from "./events";
 
 export interface WritableBox {
   value: unknown;
 }
 
-type ControlKind = "text" | "number" | "checkbox" | "radio" | "select" | "select-multiple";
+/**
+ * How one bind: element writes a box that is more than a value: searchParam()
+ * holds its history call until typing stops (PRD-132, PRD-135). `typing` is true
+ * for an input event on a text or number control. The element flushes on blur
+ * and Enter, and cancels when it unmounts.
+ */
+export interface BoundWriter {
+  write(value: unknown, typing: boolean): void;
+  flush(): void;
+  cancel(): void;
+}
+
+/** A box with this method gives each bound element its own BoundWriter. Any other box takes `.value =`. */
+export const BIND_WRITE: unique symbol = Symbol("fast.bindWrite");
+
+function boundWriter(box: WritableBox): BoundWriter | null {
+  const make = (box as { [BIND_WRITE]?: unknown })[BIND_WRITE];
+  return typeof make === "function" ? (make.call(box) as BoundWriter) : null;
+}
+
+type ControlKind =
+  | "text"
+  | "number"
+  | "range"
+  | "checkbox"
+  | "radio"
+  | "select"
+  | "select-multiple";
 
 type BindingProps = Record<string, unknown> | null;
 
@@ -51,14 +82,47 @@ export function boundProp(tag: string, key: string, value: unknown): BoundProp |
   const spec = BIND_KEYS.get(key);
   if (spec === undefined) return null;
   if (!spec.tags.has(tag)) throw new Error(`[fast] ${key} is not valid on <${tag}>.`);
-  if (!isWritableBox(value)) {
-    throw new Error(
-      `[fast] ${key} needs something it can write to: a state() signal, a form() field or a ` +
-        `store() member. Got ${value === null ? "null" : typeof value}${isReadOnlyReactive(value) ? " (a read only Computed)" : ""}. ` +
-        `For a one way read use ${spec.attribute}={...}.`,
-    );
-  }
+  if (!isWritableBox(value)) throw new Error(`[fast] ${notWritableMessage(key, value)}`);
   return { attribute: spec.attribute, box: value };
+}
+
+function notWritableMessage(key: string, value: unknown): string {
+  const attribute = key.slice("bind:".length);
+  return (
+    `${key} needs something it can write to: a state() signal, a form() field or a ` +
+    `store() member. Got ${value === null ? "null" : typeof value}${isReadOnlyReactive(value) ? " (a read only Computed)" : ""}. ` +
+    `For a one way read use ${attribute}={...}.`
+  );
+}
+
+// The compiler emits this for a bind: source rooted at an import, whose kind it
+// cannot see. A box (a state(), a form field) passes through; a member is wrapped
+// like a local store member only when the object holding it is a store proxy,
+// since writing a plain object's member would update nothing. `at` is the
+// file:line:col the compiler recorded, so the error points at the source.
+// `write` and `owner` are null for a bare identifier.
+export function _bindSource(
+  at: string,
+  key: string,
+  read: () => unknown,
+  write: ((v: unknown) => void) | null = null,
+  owner: (() => unknown) | null = null,
+): WritableBox {
+  // Untracked: binding must not subscribe the effect that is rendering the element.
+  const current = withTracking(null, read);
+  if (isWritableBox(current)) return current;
+  const isStoreMember = write !== null && owner !== null && isStoreProxy(withTracking(null, owner));
+  if (!isStoreMember || isReadOnlyReactive(current)) {
+    throw new Error(`[fast] ${at}: ${notWritableMessage(key, current)}`);
+  }
+  return {
+    get value() {
+      return read();
+    },
+    set value(v: unknown) {
+      write(v);
+    },
+  };
 }
 
 function isReadOnlyReactive(v: unknown): boolean {
@@ -84,6 +148,7 @@ function controlKind(tag: string, key: string, props: BindingProps): ControlKind
   if (tag === "select") return plainPropValue(props?.multiple) ? "select-multiple" : "select";
   if (key === "checked") return type === "radio" ? "radio" : "checkbox";
   if (tag === "input" && type === "number") return "number";
+  if (tag === "input" && type === "range") return "range";
   return "text";
 }
 
@@ -216,35 +281,53 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     if (touchable) Reflect.set(box, "touched", true);
   }
 
+  // A range writes per input event too, but nothing is being typed: its value is final each time.
+  const typing = kind === "text" || kind === "number";
+  const writer = boundWriter(box);
+
+  function writeBound(value: unknown): void {
+    if (writer === null) box.value = value;
+    else writer.write(value, typing);
+  }
+
   function write(): void {
     const current = reader.peek();
     switch (kind) {
       case "checkbox":
-        box.value = input.checked;
+        writeBound(input.checked);
         break;
       case "radio":
         if (!input.checked) return;
-        box.value = optionValue;
+        writeBound(optionValue);
         break;
       case "select-multiple":
-        box.value = Array.from(select.selectedOptions).map((o) => o.value);
+        writeBound(Array.from(select.selectedOptions).map((o) => o.value));
         break;
       case "select":
-        box.value = coerceSelect(select.value, current);
+        writeBound(coerceSelect(select.value, current));
         break;
       case "number":
-        box.value = coerceNumber(input.value, current);
+      case "range":
+        writeBound(coerceNumber(input.value, current));
         break;
       default:
-        box.value = input.value;
+        writeBound(input.value);
     }
     markTouched();
   }
 
   apply(reader.value);
-  reader.subscribe(apply);
+  // The box may outlive this element: unsubscribe when its part of the page goes (PRD-141).
+  onScopeDispose(reader.subscribe(apply));
 
-  const writeEvent = kind === "text" || kind === "number" ? "input" : "change";
+  const writeEvent = typing || kind === "range" ? "input" : "change";
   el.addEventListener(writeEvent, write);
   el.addEventListener("blur", markTouched);
+  if (writer === null) return;
+  // Leaving the field or pressing Enter means the text is final.
+  el.addEventListener("blur", () => writer.flush());
+  el.addEventListener("keydown", (event) => {
+    if ((event as KeyboardEvent).key === "Enter") writer.flush();
+  });
+  _onElementUnmount(el, () => writer.cancel());
 }

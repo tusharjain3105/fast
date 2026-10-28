@@ -11,3 +11,7 @@ test-results
 .fast
 *.db
 /packages/create-fast/starters
+.tsconfig.check.*.json
+
+# The macOS global Icon? rule matches icons/ folders.
+!icons/

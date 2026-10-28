@@ -190,6 +190,27 @@ async function browserFlow(app: string, label: string, base: string, combo: Comb
         page.url().includes("/articles/") && title.trim() !== "",
         page.url(),
       );
+      // Under fast start no mail transport is set, so the seeded password alone signs in
+      // (the login flow offers no code path without mail).
+      if (label === "start") {
+        await page.goto(`${base}/login`);
+        await page.getByTestId("login-email").fill("demo@fast.dev");
+        await page.getByTestId("login-continue").click();
+        await page.getByTestId("login-password").fill("password123");
+        await page.getByTestId("login-signin").click();
+        const user = page.getByTestId("nav-user");
+        await user
+          .filter({ hasText: "demo@fast.dev" })
+          .waitFor({ timeout: 10_000 })
+          .catch(() => {});
+        record(
+          app,
+          step("login signs in with the seeded password"),
+          ((await user.textContent()) ?? "") === "demo@fast.dev" &&
+            new URL(page.url()).pathname === "/",
+          `${page.url()} ${(await user.textContent()) ?? ""}`,
+        );
+      }
       record(app, step("no console errors"), errors.length === 0, errors[0] ?? "");
       return;
     }
@@ -298,11 +319,133 @@ async function serveAndCheck(
   try {
     const base = `http://localhost:${port}`;
     if (!record(app, `${label} server up`, await waitForServer(`${base}/`))) return;
+    // The templates ship public/ (PRD-106); a starter is copied whole and has its own.
+    if (combo.starter === undefined) {
+      const favicon = await fetch(`${base}/favicon.ico`).catch(() => null);
+      const head = favicon === null ? [] : [...new Uint8Array(await favicon.arrayBuffer())];
+      record(
+        app,
+        `${label} serves favicon.ico`,
+        favicon?.status === 200 && head.slice(0, 4).join() === "0,0,1,0",
+        String(favicon?.status ?? "no response"),
+      );
+    }
+    // PRD-77, launch gate 2: with no configuration the app serves a strict CSP and the full
+    // header set; HSTS only from fast start.
+    const headers = (await fetch(`${base}/`).catch(() => null))?.headers;
+    const csp = headers?.get("content-security-policy") ?? "";
+    const missing = [
+      ["strict CSP", csp.includes("'strict-dynamic'") && csp.includes("object-src 'none'")],
+      ["nosniff", headers?.get("x-content-type-options") === "nosniff"],
+      ["Referrer-Policy", headers?.get("referrer-policy") === "strict-origin-when-cross-origin"],
+      ["Permissions-Policy", (headers?.get("permissions-policy") ?? "").includes("camera=()")],
+      ["COOP", headers?.get("cross-origin-opener-policy") === "same-origin"],
+      ["CORP", headers?.get("cross-origin-resource-policy") === "same-origin"],
+      ["HSTS", headers?.has("strict-transport-security") === (label === "start")],
+    ]
+      .filter(([, ok]) => !ok)
+      .map(([name]) => name);
+    record(app, `${label} security headers`, missing.length === 0, missing.join(", "));
+    // PRD-131: the UI option's home page renders its Lucide icon as inline SVG.
+    if (combo.starter === undefined && combo.tailwind) {
+      const home = await (await fetch(`${base}/`)).text().catch(() => "");
+      record(
+        app,
+        `${label} renders the Lucide icon inline`,
+        /<svg [^>]*viewBox="0 0 24 24"[^>]*aria-hidden="true"/.test(home),
+      );
+    }
     await browserFlow(app, label, base, combo);
   } finally {
     server.kill();
     await server.exited;
   }
+}
+
+/**
+ * PRD-126: the app ships a defineConfig fast.config.ts that the type check covers, and that
+ * `fast config` loads with the expected title. A copy with a misspelt key must fail tsc,
+ * which proves the file is typed rather than merely present.
+ */
+async function checkConfig(
+  app: string,
+  appDir: string,
+  fast: string,
+  title: string,
+  env: Record<string, string>,
+): Promise<void> {
+  const configPath = join(appDir, "fast.config.ts");
+  const source = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
+  record(
+    app,
+    "fast.config.ts uses defineConfig",
+    source.includes('import { defineConfig } from "@fast/core/config";'),
+  );
+  // PRD-145: the scaffold builds under the default validation: "required", never an opt-out.
+  record(
+    app,
+    "fast.config.ts keeps validation required",
+    !/^\s*validation\s*:/m.test(source),
+    source.match(/^\s*validation\s*:.*$/m)?.[0]?.trim() ?? "",
+  );
+  const listed = await sh(
+    ["bun", "x", "tsc", "--noEmit", "-p", ".", "--listFilesOnly"],
+    appDir,
+    env,
+  );
+  record(app, "type-check covers fast.config.ts", listed.output.includes("/fast.config.ts"));
+
+  // PRD-77: the scaffold's commented security example, uncommented, type-checks.
+  if (source.includes("// security: {")) {
+    const securityProbe = join(appDir, "config-security-probe.ts");
+    writeFileSync(securityProbe, source.replace(/^(\s*)\/\/ (security: \{|  .*|\},)$/gm, "$1$2"));
+    try {
+      // Judged on the probe's own lines: other files can lack types until fast dev writes them.
+      const typed = await sh(["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
+      const errors = typed.output.split("\n").filter((l) => l.includes("config-security-probe.ts"));
+      record(app, "the security example type-checks", errors.length === 0, errors[0] ?? "");
+    } finally {
+      rmSync(securityProbe, { force: true });
+    }
+  }
+
+  const probe = join(appDir, "config-typo-probe.ts");
+  writeFileSync(
+    probe,
+    'import { defineConfig } from "@fast/core/config";\n\nexport default defineConfig({ publicdir: "public" });\n',
+  );
+  try {
+    const typo = await sh(["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
+    record(
+      app,
+      "type-check refuses a misspelt config key",
+      typo.code !== 0 && typo.output.includes("publicdir"),
+      typo.code === 0 ? "tsc passed" : "",
+    );
+  } finally {
+    rmSync(probe, { force: true });
+  }
+
+  const resolved = await sh(["bun", fast, "config", "--json"], appDir, env);
+  let parsed: { title?: unknown; lang?: unknown } = {};
+  try {
+    // stderr shares the output; the object is everything between the outer braces.
+    const json = resolved.output.slice(
+      resolved.output.indexOf("{"),
+      resolved.output.lastIndexOf("}") + 1,
+    );
+    parsed = JSON.parse(json) as typeof parsed;
+  } catch {
+    // Reported below with the output.
+  }
+  record(
+    app,
+    "fast config resolves the title and lang",
+    resolved.code === 0 && parsed.title === title && parsed.lang === "en",
+    resolved.code === 0
+      ? JSON.stringify({ title: parsed.title, lang: parsed.lang })
+      : resolved.output.trim(),
+  );
 }
 
 async function verify(mode: string, combo: Combo, port: number, home: string): Promise<void> {
@@ -328,17 +471,23 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       return;
     const installDir = mode === "repo" ? REPO : appDir;
     if (!(await expectCommand(app, "install", ["bun", "install"], installDir, env))) return;
-    await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
     await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
+    await checkConfig(app, appDir, fast, combo.starter === undefined ? name : "Blog", env);
     if (combo.db) {
       await expectCommand(app, "db:migrate", ["bun", fast, "db:migrate"], appDir, env);
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);
     }
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
+    // After the first `fast dev`, as in the README: it writes .fast/icons.d.ts, which types
+    // the UI option's `~icons/lucide` imports (PRD-131).
+    await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
     if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
       // `fast start` runs in production, where the blog template requires a real secret.
-      const startEnv = { ...env, SESSION_SECRET: "verify-scaffold-session-secret-0123456789abcdef" };
+      const startEnv = {
+        ...env,
+        SESSION_SECRET: "verify-scaffold-session-secret-0123456789abcdef",
+      };
       await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, startEnv);
     }
   } finally {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { transform } from "../src/index";
 
-describe("TDD — event handlers and reactivity", () => {
+describe("TDD: event handlers and reactivity", () => {
   test("does NOT wrap onClick handler in compute() even if it has .value", () => {
     const source = `
       const count = state(0);

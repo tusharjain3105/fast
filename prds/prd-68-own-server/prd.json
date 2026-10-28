@@ -1,23 +1,13 @@
 [
   {
     "category": "non-functional",
-    "description": "Bench harness: Fast and Elysia apps with the same five routes, k6 scripts, bun run bench with fair-run rules, baseline numbers recorded",
+    "description": "Fast wins every scenario: stream A (the request path is built at startup and precomposed per route, with a sync fast path) and stream B (single-pass escaping, one ALS scope, an SSR string compile target), until FR5 holds",
     "steps": [
-      "Step 1: Build bench/fast and bench/elysia with plaintext, JSON, params, POST JSON body and SSR routes returning identical bodies; test that both return the same bodies",
-      "Step 2: Write k6 scripts and bench/run.ts: warmup, 3 alternating runs, 50/200/1000 connections, load-average guard, results to bench/results",
-      "Step 3: Record the baseline in solution-note.md"
+      "Step 1: Stream A: move the proven per-request work to startup in fast start, wire only the layers the app uses, precompose per-route handlers on Bun.serve routes with a sync fast path; no feature or test regresses",
+      "Step 2: Stream B: single-pass escaping, one ALS scope per render, cheaper per-element work, and a compiler SSR target emitting strings with byte-identical hydration markers (golden-tested)",
+      "Step 3: Rerun the server bench (PRD-79 suite and the ablation driver) until every route meets FR5 at 100 connections; record the numbers in solution-note.md"
     ],
-    "passes": false
-  },
-  {
-    "category": "non-functional",
-    "description": "Fast wins every scenario: profile and optimize the server hot path until FR5 holds",
-    "steps": [
-      "Step 1: Profile each scenario Fast loses and write a regression test or micro-benchmark for each fix",
-      "Step 2: Optimize the request path (routing, request-type detection, SSR shell) without changing behaviour",
-      "Step 3: Rerun bun run bench until every scenario meets FR5; record the numbers"
-    ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -35,7 +25,8 @@
     "steps": [
       "Step 1: Write tests for auth.handler(request), session get/set/destroy on plain Request/Response, and a no-elysia check over package sources and manifests",
       "Step 2: Delete the adapter and its export, replace auth.plugin with auth.handler, delete deriveSession, drop elysia deps",
-      "Step 3: Port still-relevant adapter tests to the CLI server; run the full suite and e2e suites"
+      "Step 3: Port still-relevant adapter tests to the CLI server; run the full suite and e2e suites",
+      "Step 4: Test that the auth tables migrate on the first auth.handler request, as they do on plugin mount today (FR2)"
     ],
     "passes": false
   },

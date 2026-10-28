@@ -35,7 +35,6 @@ pulse-v1/
     cli/           @fast/cli: dev server, build, Studio, database commands
     compiler/      @fast/compiler: JSX transform on oxc-parser + MagicString
     auth/          @fast/auth: Better Auth behind Fast provider factories
-    db/            @fast/db: the supported Drizzle layer
     session/       @fast/session
     cache/         @fast/cache: memory and Redis adapters
     create-fast/   the `bun create fast` scaffolder
@@ -150,8 +149,9 @@ These patterns are enforced across the entire codebase. Follow them exactly — 
 
 ### Test Files
 
-- Describe block naming: `describe("primitive() — topic")`.
-- Test naming: `it("verb phrase")` or `it("condition — expected outcome")`.
+- Describe block naming: `describe("primitive(): topic")`.
+- Test naming: `it("verb phrase")` or `it("condition: expected outcome")`.
+- No em dashes in test names, comments or docs; use a colon, comma or hyphen.
 - Section dividers between `describe` blocks:
   ```ts
   // ---------------------------------------------------------------------------
@@ -165,7 +165,7 @@ These patterns are enforced across the entire codebase. Follow them exactly — 
   ```
 - SSR-specific tests rely on the default Bun environment — no override needed, but restore at the end:
   ```ts
-  it("SSR mode — ...", () => {
+  it("SSR mode: ...", () => {
     _setSSR(true);
     // ... test body ...
     _setSSR(false);
@@ -190,3 +190,5 @@ Set `"passes": true` only after all tests for that task pass. Max 5 tasks per PR
 ## Testing
 - Always do `bun check` after implementing a feature
 - After each feature implementation, Add examples in `packages/example/src/demos/` and run `bun run packages/example/src/index.ts` to verify the feature works as expected.
+- e2e ports are per checkout (path-hash offset on the old base ports), so two checkouts can run e2e at once. `FAST_E2E_PORT_OFFSET=0` restores the old fixed ports.
+- `FAST_E2E_REUSE=1` reuses an already running server (dev and blog configs only; start and production always build and start fresh). A busy port otherwise fails fast with one line.

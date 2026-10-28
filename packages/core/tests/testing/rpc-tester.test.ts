@@ -9,7 +9,7 @@ const MODULE = "server/notes.server.ts";
 // ---------------------------------------------------------------------------
 // PRD-82 Task 4: tests call server functions through the endpoint
 // ---------------------------------------------------------------------------
-describe("createRpcTester() — through the endpoint", () => {
+describe("createRpcTester(): through the endpoint", () => {
   const app = createRpcTester({ root: ROOT });
 
   it("runs the app's middleware, so cookies become the session", async () => {

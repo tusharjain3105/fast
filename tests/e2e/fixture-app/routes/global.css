@@ -1,0 +1,13 @@
+/* Probed by css-first-paint.spec.ts: visible only if the stylesheet arrived with the HTML. */
+[data-testid="nav"] {
+  border-bottom: 1px solid rgb(10, 20, 30);
+}
+
+/* active-links.spec.ts: the rules Tailwind generates for these variants (PRD-133). */
+.data-\[active\=true\]\:underline[data-active="true"],
+.underline {
+  text-decoration-line: underline;
+}
+.aria-\[current\=page\]\:font-bold[aria-current="page"] {
+  font-weight: 700;
+}

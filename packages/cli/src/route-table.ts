@@ -1,129 +1,63 @@
 import { isAbsolute, join, relative } from "node:path";
 
-import type { HttpMethod, RouteHandler } from "../../core/src/router/routes";
-import { scanRoutes, scanWebSockets } from "../../core/src/router/scanner";
+import type { HttpMethod } from "../../core/src/router/routes";
+import {
+  legacyAliasHint,
+  type RouteFileInfo,
+  type ScannedRouteEntry,
+  scanRoutes,
+} from "../../core/src/router/scanner";
 
 /**
- * One route table, built two ways.
+ * One route table, built two ways: from a parse of the routes directory in dev, and from the
+ * manifest a build emitted in production. Both produce this shape so the
+ * dispatch cannot behave differently in one environment than the other.
  *
- * The dev server walks `pages/` and imports each module. A built server has no
- * `pages/` directory beside it, so it reads a manifest the build emitted. Those
- * two paths must produce the same thing, because everything downstream, the
- * dispatch, the request discrimination, the 405 with `Allow`, reads this shape.
- *
- * Keeping them as one shape is the whole point of this module. The alternative,
- * two dispatchers kept in sync by hand, is how dual-response GET and
- * Sec-Fetch-Dest discrimination ended up working in dev and silently not in
- * production: a feature can land on one path and nothing notices.
+ * The table names files, never functions: a module is imported only when a
+ * request needs one of its exports (PRD-74).
  */
-
-// oxlint-disable-next-line typescript/no-explicit-any -- page components receive dynamic params
-type AnyPage = (props: any) => unknown;
 
 export interface RouteEntry {
   path: string;
-  /** Present when the module has a default export. */
-  page?: AnyPage;
-  methods: Partial<Record<HttpMethod, RouteHandler["handler"]>>;
-  /** Module that supplies the page, or the sole contributor. */
+  /** The page module when there is one, else the sole contributor. */
   file: string;
-  /**
-   * Every module contributing to this path.
-   *
-   * A path can legitimately have more than one: `page.tsx` alongside
-   * `route.ts` is the classic pair. Recording only one loses the other's
-   * exports when the table is rebuilt from a manifest, which is exactly how
-   * the first version of this dropped a DELETE handler.
-   */
   files: string[];
-}
-
-export interface SocketEntry {
-  path: string;
-  file: string;
+  hasPage: boolean;
+  hasLoader: boolean;
+  socketFile: string | undefined;
+  navigation: string | undefined;
+  /** PRD-150: the steps of the page's `urls` flows, served at `<path>/<step>`. */
+  flowSteps?: string[];
+  /** Method name to the file that exports it. */
+  methods: Partial<Record<HttpMethod, string>>;
 }
 
 export interface RouteTable {
   routes: RouteEntry[];
-  sockets: SocketEntry[];
 }
 
-/**
- * Manifest format version.
- *
- * Bumped whenever the emitted shape changes. A server meeting a version it does
- * not know refuses by name, rather than failing later on a field that is
- * missing for reasons nobody can see from the error.
- */
-export const MANIFEST_VERSION = 1;
+/** Bumped whenever the emitted shape changes, so an old build is refused by name. */
+export const MANIFEST_VERSION = 3;
 
 export interface RouteManifestEntry {
   path: string;
   /** Project-relative. An absolute path here is a build-machine path. */
+  file: string;
   files: string[];
   hasPage: boolean;
-  /**
-   * Which of `files` supplies the page. Absent from manifests built before it
-   * existed, which fall back to files[0]; that guessed wrong for a route.ts
-   * listed before its page.tsx.
-   */
-  pageFile?: string;
-  methods: HttpMethod[];
+  hasLoader: boolean;
+  socketFile?: string;
+  navigation?: string;
+  flowSteps?: string[];
+  methods: Partial<Record<HttpMethod, string>>;
 }
 
 export interface RouteManifest {
   version: number;
   routes: RouteManifestEntry[];
-  sockets: { path: string; file: string }[];
 }
 
-/** Builds the table by walking a `pages/` directory. Used by `fast dev`. */
-export async function fromScan(pagesDir: string): Promise<RouteTable> {
-  const scanned = await scanRoutes(pagesDir, { bustCache: false });
-  return {
-    routes: scanned.map((entry) => ({
-      path: entry.path,
-      page: entry.page as AnyPage | undefined,
-      methods: entry.methods,
-      file: entry.filePath,
-      files: entry.filePaths,
-    })),
-    sockets: scanWebSockets(pagesDir).map((s) => ({ path: s.path, file: s.filePath })),
-  };
-}
-
-/** The manifest that would reproduce this table, with paths relative to `projectRoot`. */
-export function manifestFor(table: RouteTable, projectRoot: string): RouteManifest {
-  const rel = (file: string) => relative(projectRoot, file);
-  return {
-    version: MANIFEST_VERSION,
-    routes: table.routes.map((route) => ({
-      path: route.path,
-      files: route.files.map(rel),
-      hasPage: route.page !== undefined,
-      ...(route.page === undefined ? {} : { pageFile: rel(route.file) }),
-      methods: Object.keys(route.methods).sort() as HttpMethod[],
-    })),
-    sockets: table.sockets.map((socket) => ({ path: socket.path, file: rel(socket.file) })),
-  };
-}
-
-/**
- * Turns a project-relative manifest path into the module it names.
- *
- * The generated manifest is a module with static imports, so the bundler
- * includes every handler and the standalone binary works. Passing the loader in
- * rather than importing by path here is what allows that: a bundled server has
- * no source tree to import from, and only the generated module knows how to
- * reach its own statically-imported handlers.
- */
-export type ModuleLoader = (relativeFile: string) => Promise<Record<string, unknown>>;
-
-/** A loader that imports from disk, for `fast start` in a project directory. */
-export function dynamicLoader(projectRoot: string): ModuleLoader {
-  return async (relativeFile) =>
-    (await import(join(projectRoot, relativeFile))) as Record<string, unknown>;
-}
+export type ModuleLoader = (file: string) => Promise<Record<string, unknown>>;
 
 export class ManifestError extends Error {
   constructor(message: string) {
@@ -132,100 +66,169 @@ export class ManifestError extends Error {
   }
 }
 
-/** Rebuilds the table from a manifest. Used by `fast start`. */
-export async function fromManifest(
-  manifest: RouteManifest,
-  load: ModuleLoader,
-): Promise<RouteTable> {
+export function tableFromEntries(entries: ScannedRouteEntry[]): RouteTable {
+  return {
+    routes: entries.map((entry) => ({
+      path: entry.path,
+      file: entry.filePath,
+      files: entry.filePaths,
+      hasPage: entry.hasPage,
+      hasLoader: entry.hasLoader,
+      socketFile: entry.socketFile,
+      navigation: entry.navigation,
+      ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
+      methods: entry.methods,
+    })),
+  };
+}
+
+/** Parses a routes directory; `label` is how errors name it. Used by `fast build` and tests. */
+export async function fromScan(routesDir: string, label?: string): Promise<RouteTable> {
+  return tableFromEntries(await scanRoutes(routesDir, label));
+}
+
+export function manifestFor(table: RouteTable, projectRoot: string): RouteManifest {
+  const rel = (file: string): string => relative(projectRoot, file);
+  return {
+    version: MANIFEST_VERSION,
+    routes: table.routes.map((route) => {
+      const methods: Partial<Record<HttpMethod, string>> = {};
+      for (const [method, file] of Object.entries(route.methods) as [HttpMethod, string][]) {
+        methods[method] = rel(file);
+      }
+      return {
+        path: route.path,
+        file: rel(route.file),
+        files: route.files.map(rel),
+        hasPage: route.hasPage,
+        hasLoader: route.hasLoader,
+        ...(route.socketFile === undefined ? {} : { socketFile: rel(route.socketFile) }),
+        ...(route.navigation === undefined ? {} : { navigation: route.navigation }),
+        ...(route.flowSteps === undefined ? {} : { flowSteps: route.flowSteps }),
+        methods,
+      };
+    }),
+  };
+}
+
+function assertRelative(file: string, owner: string): void {
+  if (!isAbsolute(file)) return;
+  throw new ManifestError(
+    `${owner} has an absolute path in the manifest (${file}). Manifest paths are ` +
+      `project-relative so a build made on one machine runs on another.`,
+  );
+}
+
+/** Rebuilds the table from a manifest. Used by `fast start`. Imports nothing. */
+export function fromManifest(manifest: RouteManifest): RouteTable {
   if (manifest.version !== MANIFEST_VERSION) {
     throw new ManifestError(
       `This build's route manifest is version ${manifest.version}, and this ` +
         `version of Fast reads version ${MANIFEST_VERSION}. Rebuild the app.`,
     );
   }
-
-  const routes: RouteEntry[] = [];
-  for (const entry of manifest.routes) {
-    const methods: RouteEntry["methods"] = {};
-    let page: AnyPage | undefined;
-    let pageFile: string | undefined;
-    const files: string[] = [];
-
-    // Merged the same way the scan merges: a path may be served by several
-    // files with disjoint capabilities.
-    for (const relFile of entry.files) {
-      if (isAbsolute(relFile)) {
-        throw new ManifestError(
-          `Route ${entry.path} has an absolute path in the manifest (${relFile}). ` +
-            `Manifest paths are project-relative so a build made on one machine ` +
-            `runs on another.`,
-        );
-      }
-      files.push(relFile);
-      const module = await load(relFile);
-
-      for (const method of entry.methods) {
-        const handler = module[method];
-        if (typeof handler === "function" && methods[method] === undefined) {
-          methods[method] = handler as RouteHandler["handler"];
-        }
-      }
-      if (entry.hasPage && page === undefined && typeof module.default === "function") {
-        page = module.default as AnyPage;
-        pageFile = relFile;
-      }
+  const routes: RouteEntry[] = manifest.routes.map((entry) => {
+    const owner = `Route ${entry.path}`;
+    for (const file of [entry.file, ...entry.files, ...Object.values(entry.methods)]) {
+      if (file !== undefined) assertRelative(file, owner);
     }
-
-    routes.push({ path: entry.path, page, methods, file: pageFile ?? files[0] ?? "", files });
-  }
-
-  const sockets: SocketEntry[] = manifest.sockets.map((socket) => {
-    if (isAbsolute(socket.file)) {
-      throw new ManifestError(
-        `Socket ${socket.path} has an absolute path in the manifest (${socket.file}).`,
-      );
-    }
-    return { path: socket.path, file: socket.file };
+    if (entry.socketFile !== undefined) assertRelative(entry.socketFile, owner);
+    return {
+      path: entry.path,
+      file: entry.file,
+      files: entry.files,
+      hasPage: entry.hasPage,
+      hasLoader: entry.hasLoader,
+      socketFile: entry.socketFile,
+      navigation: entry.navigation,
+      ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
+      methods: entry.methods,
+    };
   });
+  return { routes };
+}
 
-  return { routes, sockets };
+/** Imports from disk relative to a project, for tests and a non-bundled start. */
+export function dynamicLoader(projectRoot: string): ModuleLoader {
+  return async (file) => (await import(join(projectRoot, file))) as Record<string, unknown>;
 }
 
 /**
- * What the scan found that the manifest does not carry.
- *
- * The production 404s all had one cause: the manifest was built from
- * `scanPages`, which matches `.tsx`, so every handler-only module under
- * `pages/api` was invisible and simply never appeared. The end-to-end suite
- * catches that at run time; this catches it at build time, where the message
- * can name the route and the fix is obvious.
- *
- * Checked per capability rather than per path. A route present but missing its
- * POST is as broken as one missing entirely, and considerably harder to notice.
+ * Dev imports: one cache-busting generation shared by every module, bumped by
+ * the watcher, so an edit is picked up and an unchanged module is not re-run
+ * per request.
+ */
+export function devLoader(generation: () => number): ModuleLoader {
+  return async (file) => (await import(`${file}?v=${generation()}`)) as Record<string, unknown>;
+}
+
+/** A built server reaches modules only through the manifest's static-import closures. */
+export function manifestLoader(
+  routes: { modules?: { file: string; load: () => unknown }[] }[],
+): ModuleLoader {
+  const byFile = new Map<string, () => unknown>();
+  for (const route of routes) for (const mod of route.modules ?? []) byFile.set(mod.file, mod.load);
+  return async (file) => {
+    const load = byFile.get(file);
+    if (load === undefined) throw new Error(`Route manifest has no module for ${file}`);
+    return (await load()) as Record<string, unknown>;
+  };
+}
+
+export async function loadExport(load: ModuleLoader, file: string, name: string): Promise<unknown> {
+  return readExport(await load(file), file, name);
+}
+
+/** `loadExport` for a module already in hand. */
+export function readExport(module: Record<string, unknown>, file: string, name: string): unknown {
+  if (!(name in module)) {
+    throw new Error(
+      `${file} does not export ${name}. The route table says it does, so the file ` +
+        `changed since it was scanned.`,
+    );
+  }
+  return module[name];
+}
+
+/**
+ * What the scan found that the manifest does not carry, checked per capability:
+ * a route present but missing its POST is as broken as one missing entirely.
  */
 export function missingFromManifest(table: RouteTable, manifest: RouteManifest): string[] {
   const missing: string[] = [];
   const byPath = new Map(manifest.routes.map((route) => [route.path, route]));
-
   for (const route of table.routes) {
     const entry = byPath.get(route.path);
     if (entry === undefined) {
       missing.push(route.path);
       continue;
     }
-    if (route.page !== undefined && !entry.hasPage) {
-      missing.push(`${route.path} (page)`);
+    if (route.hasPage && !entry.hasPage) missing.push(`${route.path} (page)`);
+    if (route.hasLoader && !entry.hasLoader) missing.push(`${route.path} (loader)`);
+    if (route.socketFile !== undefined && entry.socketFile === undefined) {
+      missing.push(`${route.path} (socket)`);
     }
-    const carried = new Set(entry.methods);
     for (const method of Object.keys(route.methods)) {
-      if (!carried.has(method as HttpMethod)) missing.push(`${method} ${route.path}`);
+      if (entry.methods[method as HttpMethod] === undefined)
+        missing.push(`${method} ${route.path}`);
     }
   }
-
-  const sockets = new Set(manifest.sockets.map((socket) => socket.path));
-  for (const socket of table.sockets) {
-    if (!sockets.has(socket.path)) missing.push(`${socket.path} (websocket)`);
-  }
-
   return missing;
+}
+
+/** Prints the leftover-alias hint once per file for the life of the dev server. */
+export function noteLegacyAliases(
+  files: RouteFileInfo[],
+  dir: string,
+  seen: Set<string>,
+  log: (line: string) => void,
+  label?: string,
+): void {
+  for (const file of files) {
+    if (seen.has(file.filePath)) continue;
+    const hint = legacyAliasHint(file, dir, label);
+    if (hint === null) continue;
+    seen.add(file.filePath);
+    log(hint);
+  }
 }

@@ -13,14 +13,15 @@
       "@fast/core/client": ["./packages/core/src/client.ts"],
       "@fast/core/server": ["./packages/core/src/server.ts"],
       "@fast/core/testing": ["./packages/core/src/testing.ts"],
+      "@fast/core/flow": ["./packages/core/src/flow/index.ts"],
+      "@fast/core/config": ["./packages/core/src/config/index.ts"],
       "@fast/core/elysia": ["./packages/core/src/adapters/elysia.ts"],
       "@fast/core/jsx-runtime": ["./packages/core/src/jsx-runtime.ts"],
       "@fast/core/jsx-dev-runtime": ["./packages/core/src/jsx-dev-runtime.ts"],
       "@fast/compiler": ["./packages/compiler/src/index.ts"],
       "@fast/cache": ["./packages/cache/src/index.ts"],
       "@fast/session": ["./packages/session/src/index.ts"],
-      "@fast/auth": ["./packages/auth/src/index.ts"],
-      "@fast/db": ["./packages/db/src/index.ts"]
+      "@fast/auth": ["./packages/auth/src/index.ts"]
     }
   },
   "include": [
@@ -29,7 +30,8 @@
     "./packages/*/tests/**/*",
     "./apps/*/**/*.ts",
     "./apps/*/**/*.tsx",
-    "./scripts/**/*.ts"
+    "./scripts/**/*.ts",
+    "./bench/harness/**/*.ts"
   ],
   "exclude": ["**/node_modules", "**/.fast", "**/dist", "**/test-results"]
 }

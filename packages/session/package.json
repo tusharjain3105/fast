@@ -12,10 +12,8 @@
   "scripts": {
     "test": "bun test"
   },
-  "dependencies": {
-    "@fast/db": "workspace:*"
-  },
   "devDependencies": {
+    "@fast/core": "workspace:*",
     "elysia": "^1.4.27"
   }
 }

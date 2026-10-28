@@ -1,0 +1,47 @@
+[
+  {
+    "category": "functional",
+    "description": "seo config block, page description and image exports, resolved like titles",
+    "steps": [
+      "Step 1: Write tests for config validation and for description and image resolution, including (params, { data }) and layout defaults",
+      "Step 2: Add seo to FastConfig and extend the PRD-125 resolver; add the exports to ROUTE_EXPORTS and the docs table"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Head tags in the SSR shell, nav partials and client navigation",
+    "steps": [
+      "Step 1: Write CLI tests for every tag in dev, start and build output, escaping, absolute image URLs, and unchanged output with no seo block; write an e2e spec for client navigation",
+      "Step 2: Emit the tags in documentShell() and wrapDocument(), carry them in the nav partial, update them on the client"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "sitemap.xml and robots.txt generated from the route table, with public files winning",
+    "steps": [
+      "Step 1: Write CLI tests for static pages, params() sets, sitemap = false, the missing-origin warning, and public files winning with one notice",
+      "Step 2: Generate both files in fast build and serve them in dev and fast start"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "create-fast asks Set up SEO? and writes placeholders; fast build warns while they remain",
+    "steps": [
+      "Step 1: Extend verify:scaffold for --seo and --no-seo; write a CLI test for the placeholder warning",
+      "Step 2: Add the prompt, flags, placeholder files and the warning, then run sync-create-fast"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and apps adopt the SEO block",
+    "steps": [
+      "Step 1: Write the SEO docs page and the route export rows",
+      "Step 2: Adopt the block in apps/website and the blog starter"
+    ],
+    "passes": false
+  }
+]

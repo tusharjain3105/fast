@@ -12,7 +12,6 @@ import {
   dbPush,
   dbRollback,
   dbSeed,
-  dbStudio,
   ensureMigrationsTable,
   getAppliedMigrations,
 } from "../src/db";
@@ -32,7 +31,7 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 // Task 1: db:push — schema apply with production guard
 // ---------------------------------------------------------------------------
-describe("db:push — production guard", () => {
+describe("db:push: production guard", () => {
   it("throws CLIError when NODE_ENV is 'production'", async () => {
     const original = process.env.NODE_ENV;
     process.env.NODE_ENV = "production";
@@ -74,7 +73,7 @@ describe("db:push — production guard", () => {
   });
 });
 
-describe("db:push — schema application", () => {
+describe("db:push: schema application", () => {
   it("creates a new table from schema definition", async () => {
     const dbPath = join(tmpDir, "test.db");
     const dbInstance = createDb({
@@ -146,6 +145,29 @@ describe("db:push — schema application", () => {
     expect(cols.map((c) => c.name)).toContain("email");
   });
 
+  it("default(): the column gets a DEFAULT, so an insert may leave it out", async () => {
+    const dbInstance = createDb({
+      url: join(tmpDir, "test.db"),
+      schema: {
+        events: table("events", {
+          id: column.integer().primaryKey(),
+          pending: column.integer().notNull().default(0),
+          kind: column.text().notNull().default("it's"),
+          note: column.text().default(null),
+        }),
+      },
+    });
+
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+
+    dbInstance._db.run("INSERT INTO events (id) VALUES (1)");
+    expect(dbInstance._db.query("SELECT pending, kind, note FROM events").get()).toEqual({
+      pending: 0,
+      kind: "it's",
+      note: null,
+    });
+  });
+
   it("throws CLIError when db/index.ts is missing", async () => {
     await expect(dbPush({ projectRoot: tmpDir })).rejects.toThrow(CLIError);
   });
@@ -154,7 +176,7 @@ describe("db:push — schema application", () => {
 // ---------------------------------------------------------------------------
 // Task 2: db:migrate — apply SQL files with tracking
 // ---------------------------------------------------------------------------
-describe("db:migrate — pending migration application", () => {
+describe("db:migrate: pending migration application", () => {
   let dbPath: string;
   let migrationsDir: string;
 
@@ -252,7 +274,7 @@ describe("db:migrate — pending migration application", () => {
 // ---------------------------------------------------------------------------
 // Task 3: db:rollback — revert the most recent migration
 // ---------------------------------------------------------------------------
-describe("db:rollback — revert last migration", () => {
+describe("db:rollback: revert last migration", () => {
   let dbPath: string;
   let migrationsDir: string;
 
@@ -320,7 +342,7 @@ describe("db:rollback — revert last migration", () => {
 // ---------------------------------------------------------------------------
 // Task 4: db:seed — run seed file with --reset
 // ---------------------------------------------------------------------------
-describe("db:seed — seed file discovery and execution", () => {
+describe("db:seed: seed file discovery and execution", () => {
   let dbPath: string;
 
   beforeEach(() => {
@@ -466,78 +488,28 @@ export default function(db: Database) {
 });
 
 // ---------------------------------------------------------------------------
-// Task 5: db:studio — config loading and port passing
+// PRD-108: db:studio is removed; the Studio database panel is the one database UI
 // ---------------------------------------------------------------------------
-const noopOpenBrowser = () => {};
+const CLI_ENTRY = join(import.meta.dir, "..", "src", "index.ts");
 
-describe("db:studio — config resolution and port", () => {
-  it("passes the correct port to the spawn function", async () => {
-    const spawned: string[][] = [];
-    const mockSpawn = (args: string[]) => {
-      spawned.push(args);
-      return { exited: Promise.resolve(0) };
-    };
+function runCli(args: string[]): { exitCode: number; stdout: string } {
+  const proc = Bun.spawnSync(["bun", CLI_ENTRY, ...args], { cwd: tmpDir });
+  return { exitCode: proc.exitCode, stdout: proc.stdout.toString() };
+}
 
-    const dbInstance = createDb({ url: join(tmpDir, "test.db") });
-
-    await dbStudio({ projectRoot: tmpDir, port: 5555, dbInstance }, mockSpawn, noopOpenBrowser);
-
-    expect(spawned).toHaveLength(1);
-    expect(spawned[0]).toContain("--port=5555");
+describe("db:studio: removed", () => {
+  it("db:studio is an unknown command", () => {
+    const result = runCli(["db:studio"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("Unknown command: db:studio");
   });
 
-  it("uses default port 4983 when no port is specified", async () => {
-    const spawned: string[][] = [];
-    const mockSpawn = (args: string[]) => {
-      spawned.push(args);
-      return { exited: Promise.resolve(0) };
-    };
-
-    const dbInstance = createDb({ url: join(tmpDir, "test.db") });
-
-    // Default port = 4983 (caller must pass it; this tests the CLI handler logic)
-    await dbStudio({ projectRoot: tmpDir, port: 4983, dbInstance }, mockSpawn, noopOpenBrowser);
-
-    expect(spawned[0]).toContain("--port=4983");
-  });
-
-  it("spawns drizzle-kit studio command", async () => {
-    const spawned: string[][] = [];
-    const mockSpawn = (args: string[]) => {
-      spawned.push(args);
-      return { exited: Promise.resolve(0) };
-    };
-
-    const dbInstance = createDb({ url: join(tmpDir, "test.db") });
-
-    await dbStudio({ projectRoot: tmpDir, port: 4983, dbInstance }, mockSpawn, noopOpenBrowser);
-
-    expect(spawned[0]).toContain("drizzle-kit");
-    expect(spawned[0]).toContain("studio");
-  });
-
-  it("resolves db config from db/index.ts when dbInstance not provided", async () => {
-    const spawned: string[][] = [];
-    const mockSpawn = (args: string[]) => {
-      spawned.push(args);
-      return { exited: Promise.resolve(0) };
-    };
-
-    // Create a minimal db/index.ts fixture in the temp project
-    const dbIndexContent = `
-import { createDb } from "${join(process.cwd(), "packages/core/src/db.ts")}";
-export default createDb({ url: "${join(tmpDir, "fixture.db")}" });
-`;
-    writeFileSync(join(tmpDir, "db", "index.ts"), dbIndexContent);
-
-    await dbStudio({ projectRoot: tmpDir, port: 4983 }, mockSpawn, noopOpenBrowser);
-
-    expect(spawned).toHaveLength(1);
-  });
-
-  it("throws CLIError when db/index.ts is missing and no dbInstance provided", async () => {
-    await expect(
-      dbStudio({ projectRoot: tmpDir, port: 4983 }, undefined, noopOpenBrowser),
-    ).rejects.toThrow(CLIError);
+  it("db help lists the remaining commands and not db:studio", () => {
+    const result = runCli(["db"]);
+    expect(result.exitCode).toBe(0);
+    for (const name of ["db:push", "db:migrate", "db:rollback", "db:seed"]) {
+      expect(result.stdout).toContain(name);
+    }
+    expect(result.stdout).not.toContain("db:studio");
   });
 });

@@ -2,19 +2,16 @@ import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
 
 import { column } from "@fast/core/server";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
 
 // Exercise the package's public entry point — confirms exports are wired.
 import { createAuth, emailPassword, github, google, magicLink, otp } from "../src/index";
-import { authSchema } from "../src/schema";
 
 const SECRET = "integration-test-secret-long-enough";
 const BASE_URL = "http://localhost:3000";
 
 function makeApp() {
-  const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
+  const db = new Database(":memory:");
   const auth = createAuth({
     providers: [
       emailPassword(),
@@ -43,7 +40,7 @@ async function notFound(app: Elysia, path: string, method = "GET"): Promise<bool
 // ---------------------------------------------------------------------------
 // Task 5: integration — all features configured together
 // ---------------------------------------------------------------------------
-describe("auth integration — combined provider config", () => {
+describe("auth integration: combined provider config", () => {
   let app: Elysia;
   // oxlint-disable-next-line typescript/no-explicit-any -- auth instance type is broad here
   let auth: any;

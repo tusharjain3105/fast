@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Browser modules drop imports used only as types, in fast dev and fast build, keeping used values and side-effect imports",
+    "steps": [
+      "Step 1: Write CLI tests for the dev transpile and an e2e page importing Ctx without type, in dev and production",
+      "Step 2: Pass trimUnusedImports to every browser transpile (respecting verbatimModuleSyntax) and confirm fast build output",
+      "Step 3: Run the CLI and core suites and every e2e config"
+    ],
+    "passes": true
+  }
+]

@@ -48,6 +48,8 @@ Use `compute()` when a value is derived and read more than once, or when it is e
 
 Keep getters pure. The getter runs on read and on invalidation, at times you do not control, so side effects inside one are a source of surprise.
 
+On the server a `compute()` does not track its reads, and it keeps no value across requests: it is evaluated at most once per request, on its first read in that request. A module-level `compute(() => url.pathname ...)` is therefore right for every request, concurrent ones included, and the browser evaluates its own over the same initial state. See [server and shared state](server-and-shared-state.mdx).
+
 ## Compared with
 
 | | Fast | Next.js (React) | Astro | TanStack Start |

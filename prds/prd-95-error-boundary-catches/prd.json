@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "The compiler wraps ErrorBoundary children and fallback in thunks, so a JSX child that throws during its build renders the fallback in client render, hydration and SSR",
+    "steps": [
+      "Step 1: Write compiler tests for the thunks and core tests with real compiled JSX for client render, hydration and SSR",
+      "Step 2: Extend the control-flow thunking pass to ErrorBoundary",
+      "Step 3: Run the compiler, core and CLI suites and every e2e config"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "A boundary catches errors from computes and effects created in its subtree after mount, with fallback(err, reset)",
+    "steps": [
+      "Step 1: Write core tests for a compute throw after a state change, nested boundaries, reset, and a handler throw that is not caught",
+      "Step 2: Give boundaries an owner scope that computes and effects record, and route their errors to it; a fallback that throws (including one swapped in after a client-only throw during hydration, control-flow.ts:818) goes to the next outer boundary",
+      "Step 3: Update docs/components/error-boundary.mdx and the website docs, add the user's widget as an e2e, run every suite"
+    ],
+    "passes": true
+  }
+]

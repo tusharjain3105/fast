@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "Every event handler, normal and synthetic, gets this as its element, the element as the last argument, and event.currentTarget as the element for delegated events",
+    "steps": [
+      "Step 1: Write core tests for each event kind (delegated, direct, every synthetic event) checking this, the element argument and currentTarget, plus a type test",
+      "Step 2: Call handlers with the element bound and appended, set currentTarget during delegated dispatch, and update the JSX handler types",
+      "Step 3: Update docs/events/events.mdx and run the core and CLI suites and every e2e config"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Delegated events bubble through every matching handler, innermost first, until stopPropagation",
+    "steps": [
+      "Step 1: Write core and e2e tests for nested onClick handlers both running and stopPropagation stopping the outer one",
+      "Step 2: Replace first-match dispatch with a bubbling walk that honours stopPropagation and stopImmediatePropagation",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

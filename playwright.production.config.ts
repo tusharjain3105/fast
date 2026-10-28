@@ -1,8 +1,11 @@
 import { defineConfig } from "@playwright/test";
 
+import { e2ePort } from "./tests/e2e/e2e-port";
+import { requireFreePort } from "./tests/e2e/e2e-port-guard";
 import { linkFixturePackages } from "./tests/e2e/link-fixture-packages";
 
-const PORT = 3396;
+const PORT = e2ePort(3396);
+requireFreePort(PORT, "playwright.production.config.ts");
 
 // See playwright.config.ts: the links must exist before the server boots.
 linkFixturePackages(__dirname);
@@ -33,5 +36,7 @@ export default defineConfig({
     port: PORT,
     timeout: 120_000,
     reuseExistingServer: false,
+    // fast start builds email links on server.origin only (PRD-150).
+    env: { FAST_E2E_ORIGIN: `http://localhost:${PORT}` },
   },
 });

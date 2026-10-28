@@ -30,6 +30,12 @@ describe("stripServerExports - declaration forms", () => {
     expect(out).toContain("function Page()");
   });
 
+  it("removes export const socket", () => {
+    const out = strip(`export const socket = defineSocket({ open() {} });\n${PAGE}`);
+    expect(out).not.toContain("defineSocket({");
+    expect(out).toContain("function Page()");
+  });
+
   it("removes export function GET", () => {
     const out = strip(`export function GET() { return 1; }\n${PAGE}`);
     expect(out).not.toContain("GET");
@@ -62,6 +68,12 @@ ${PAGE}`,
   it("reports which methods it removed", () => {
     const result = stripServerExports("page.tsx", `export const GET = () => 1;\n${PAGE}`);
     expect(result.stripped).toEqual(["GET"]);
+  });
+
+  it("removes export async function loader", () => {
+    const out = strip(`export async function loader() { return { secret: 1 }; }\n${PAGE}`);
+    expect(out).not.toContain("secret");
+    expect(out).toContain("function Page()");
   });
 });
 

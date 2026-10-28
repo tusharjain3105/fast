@@ -26,7 +26,7 @@ test.describe("css arrives with the HTML", () => {
     await page.goto("/");
     await page.waitForFunction(() => document.querySelectorAll("script[type=module]").length > 0);
     await page.waitForLoadState("networkidle");
-    const tags = await page.locator('style[id="/pages/global.css"]').count();
+    const tags = await page.locator('style[id="/routes/global.css"]').count();
     expect(tags).toBe(1);
     await expect(page.getByTestId("nav")).toHaveCSS("border-bottom-color", PROBE);
   });

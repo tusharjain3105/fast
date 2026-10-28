@@ -8,6 +8,7 @@
 // developer would debug their own tooling. Every case where the order cannot be
 // trusted ends in a refusal, and the caller reloads.
 
+import { pageResultNode } from "../dom/page-result";
 import {
   adoptInstance,
   buildInstance,
@@ -25,7 +26,8 @@ export interface SwapOutcome {
   reason?: RefusalReason;
 }
 
-type ComponentFn = (props: Record<string, unknown>) => Node;
+// A page may return a string, a number, nothing or an array (PRD-134).
+type ComponentFn = (props: Record<string, unknown>) => unknown;
 
 /**
  * Replaces every mounted instance of `componentId` with `next`.
@@ -60,7 +62,7 @@ export function swapComponent(
       const { instance: fresh, result } = buildInstance(
         componentId,
         nextSignature,
-        () => next(instance.props),
+        () => pageResultNode(next(instance.props)),
         instance.props,
       );
       built.push({ old: instance, fresh, node: result });

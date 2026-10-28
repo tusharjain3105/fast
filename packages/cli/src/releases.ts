@@ -137,6 +137,8 @@ export interface ReleasePlan {
   packages: { dir: string; name: string }[];
   /** The templates were current for the previous version and nothing they teach has changed since. */
   templatesCarried: boolean;
+  /** CHANGELOG.md as the release writes it; a dry run returns it without writing. */
+  changelog: string;
 }
 
 // Variables that point git at a repository other than the one in `cwd`. Git sets
@@ -207,12 +209,17 @@ async function planRelease(repoRoot: string, kind: BumpKind): Promise<ReleasePla
     .split("\n")
     .filter((subject) => subject !== "" && !subject.startsWith("chore(release):"));
 
+  const version = bumpVersion(current, kind);
+  const changelogPath = join(repoRoot, "CHANGELOG.md");
+  const existing = existsSync(changelogPath) ? readFileSync(changelogPath, "utf8") : "";
+  const date = new Date().toISOString().slice(0, 10);
   return {
-    version: bumpVersion(current, kind),
+    version,
     previousTag,
     commits,
     packages: packages.map(({ dir, name }) => ({ dir, name })),
     templatesCarried: await templatesStillCurrent(repoRoot, current),
+    changelog: nextChangelog(existing, version, date, commits),
   };
 }
 
@@ -252,13 +259,45 @@ function writeVersion(repoRoot: string, dir: string, version: string): void {
   writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-function prependChangelog(repoRoot: string, plan: ReleasePlan): void {
-  const path = join(repoRoot, "CHANGELOG.md");
-  const header = "# Changelog\n\n";
-  const existing = existsSync(path) ? readFileSync(path, "utf8").replace(header, "") : "";
-  const date = new Date().toISOString().slice(0, 10);
-  const lines = plan.commits.map((subject) => `- ${subject}`).join("\n");
-  writeFileSync(path, `${header}## v${plan.version} (${date})\n\n${lines}\n\n${existing}`);
+const UNRELEASED = "## Unreleased";
+
+/**
+ * The changelog after releasing `version`: the curated "## Unreleased" section becomes the
+ * release, its raw commit subjects go under it collapsed, and a fresh Unreleased opens above.
+ */
+export function nextChangelog(
+  existing: string,
+  version: string,
+  date: string,
+  commits: string[],
+): string {
+  const text = existing.replaceAll("\r\n", "\n");
+  // The preamble is everything above the first section, so it stays on top however many
+  // lines it has, instead of only the "# Changelog" header being recognised.
+  const firstSection = text.search(/^## /m);
+  const preamble = firstSection === -1 ? text : text.slice(0, firstSection);
+  let sections = firstSection === -1 ? "" : text.slice(firstSection);
+
+  let curated = "";
+  const heading = /^## Unreleased[^\S\n]*$/m.exec(sections);
+  if (heading !== null) {
+    const bodyStart = heading.index + heading[0].length;
+    const next = sections.slice(bodyStart).search(/^## /m);
+    const end = next === -1 ? sections.length : bodyStart + next;
+    curated = sections.slice(bodyStart, end).trim();
+    sections = sections.slice(0, heading.index) + sections.slice(end);
+  }
+
+  const parts = [`## v${version} (${date})`];
+  if (curated !== "") parts.push(curated);
+  if (commits.length > 0) {
+    const list = commits.map((subject) => `- ${subject}`).join("\n");
+    parts.push(`<details><summary>Commits</summary>\n\n${list}\n\n</details>`);
+  }
+
+  const top = preamble.trim() === "" ? "# Changelog" : preamble.trimEnd();
+  const below = sections.trim() === "" ? "" : `\n${sections.trimEnd()}\n`;
+  return `${top}\n\n${UNRELEASED}\n\n${parts.join("\n\n")}\n${below}`;
 }
 
 export async function runRelease(options: ReleaseOptions): Promise<ReleasePlan> {
@@ -269,7 +308,7 @@ export async function runRelease(options: ReleaseOptions): Promise<ReleasePlan> 
 
   try {
     for (const pkg of plan.packages) writeVersion(repoRoot, pkg.dir, plan.version);
-    prependChangelog(repoRoot, plan);
+    writeFileSync(join(repoRoot, "CHANGELOG.md"), plan.changelog);
     if (plan.templatesCarried) writeFileSync(join(repoRoot, SYNCED_VERSION), `${plan.version}\n`);
     // The lockfile records workspace versions, so it moves with them.
     if (existsSync(join(repoRoot, "bun.lock"))) await sh(["bun", "install"], repoRoot);

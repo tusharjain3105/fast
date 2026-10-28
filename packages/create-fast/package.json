@@ -5,6 +5,7 @@
   "bin": "index.ts",
   "files": [
     "index.ts",
+    "git.ts",
     "releases.ts",
     "starters.ts",
     "manifest.ts",

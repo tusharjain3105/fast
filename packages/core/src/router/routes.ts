@@ -1,5 +1,7 @@
-import type { FastComponent } from "../dom/h";
+import type { PageResult } from "../dom/page-result";
 import type { GuardFn } from "./guards";
+import { matchPath } from "./match-path";
+import type { TitleModule } from "./title";
 
 export type RenderMode = "static" | "isr" | "ppr" | "ssr";
 
@@ -14,19 +16,24 @@ export type ExtractParams<T extends string> = string extends T
     ? { [K in Param]: string } & ExtractParams<Rest>
     : T extends `${string}:${infer Param}`
       ? { [K in Param]: string }
-      : T extends `${string}*`
-        ? { slug: string[] }
+      : T extends `${string}*${infer Name}`
+        ? { [K in Name extends "" ? "slug" : Name]: string[] }
         : Record<string, never>;
+
+/**
+ * A page or layout component. It may return what a JSX child may be: a Node, a
+ * string, a number, nothing, or an array of these (PRD-134).
+ */
+// oxlint-disable-next-line typescript/no-explicit-any -- props are route specific
+export type RouteComponent<P = any> = (props: P) => PageResult;
 
 export interface RouteConfig<P extends string = string> {
   path: P;
-  page: FastComponent<ExtractParams<P>>;
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
-  layout?: FastComponent<any>;
+  page: RouteComponent<ExtractParams<P>>;
+  layout?: RouteComponent;
   // Nested layout chain: layouts[0] is the outermost, layouts[N] the innermost.
   // Outlet at depth N renders layouts[N], falling through to page when exhausted.
-  // oxlint-disable-next-line typescript/no-explicit-any -- generic component
-  layouts?: Array<FastComponent<any>>;
+  layouts?: Array<RouteComponent>;
   guard?: GuardFn<ExtractParams<P>>;
   render?: RenderMode;
   revalidate?: number;
@@ -34,6 +41,14 @@ export interface RouteConfig<P extends string = string> {
   // a server-rendered partial for this route instead of re-running it in the
   // browser. Enables pages with server-only data without a full reload.
   serverNav?: boolean;
+  // The page exports a loader (PRD-74): client navigation fetches its data before rendering.
+  loader?: boolean;
+  // PRD-150 `urls: true`: the steps of its flow, each served at `<path>/<step>`.
+  flowSteps?: readonly string[];
+  // The page's `title` export (PRD-125), resolved on client navigation.
+  title?: unknown;
+  // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`.
+  layoutTitles?: readonly TitleModule[];
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }
@@ -41,13 +56,15 @@ export interface RouteConfig<P extends string = string> {
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
 
 /**
- * Context passed to a file-based `route.ts` handler. Mirrors the subset of the
+ * Context passed to a file-based route handler. Mirrors the subset of the
  * Elysia handler context that route handlers depend on; kept loose so handlers
  * can destructure `params`, `query`, `body`, and reach the raw `request`.
  */
 export interface RouteHandlerContext {
   request: Request;
-  params: Record<string, string>;
+  url: URL;
+  // A catch-all param is an array of its decoded segments.
+  params: Record<string, string | string[]>;
   query: Record<string, string>;
   // oxlint-disable-next-line typescript/no-explicit-any -- request body is handler-defined
   body?: any;
@@ -55,8 +72,8 @@ export interface RouteHandlerContext {
 }
 
 /**
- * A single file-based route handler: one exported HTTP method from a `route.ts`.
- * A `route.ts` exporting GET + POST yields two RouteHandler entries.
+ * A single file-based route handler: one exported HTTP method from a file.
+ * A file exporting GET + POST yields two RouteHandler entries.
  */
 export interface RouteHandler {
   path: string;
@@ -67,15 +84,15 @@ export interface RouteHandler {
 
 export interface CompiledRoute {
   path: string;
-  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
-  page: FastComponent<any>;
-  // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
-  layout?: FastComponent<any>;
+  page: RouteComponent;
+  layout?: RouteComponent;
   // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   guard?: GuardFn<any>;
   render?: RenderMode;
   revalidate?: number;
   serverNav?: boolean;
+  loader?: boolean;
+  flowSteps?: readonly string[];
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
   _regex: RegExp;
   _paramNames: string[];
@@ -105,9 +122,9 @@ function compileRoutePath(path: string): { regex: RegExp; paramNames: string[] }
   });
 
   // Handle wildcards/catch-alls
-  regexStr = regexStr.replace(/\*/g, () => {
-    paramNames.push("slug"); // Default array param implicitly returned as "slug"
-    return "(.*)";
+  regexStr = regexStr.replace(/\*([A-Za-z0-9_]*)/g, (_, name: string) => {
+    paramNames.push(name || "slug");
+    return "(.+)";
   });
 
   // Exact matching, tolerating one optional trailing slash. "/drafts" and
@@ -145,6 +162,11 @@ export function registerRoutes<const T extends readonly RouteConfig<any>[]>(rout
 export interface RouteMatchResult<P extends string = string> {
   route: RouteConfig<P>;
   params: ExtractParams<P>;
+  /**
+   * Matched through a flow step (PRD-150 `urls: true`): `<page>/<step>` renders the page,
+   * and the flow on it decides whether `step` is its current one.
+   */
+  step?: { readonly base: string; readonly name: string };
 }
 
 /**
@@ -153,27 +175,35 @@ export interface RouteMatchResult<P extends string = string> {
  */
 export function matchRoute(pathname: string): RouteMatchResult | null {
   for (const route of _routes) {
-    const match = pathname.match(route._regex);
-    if (match) {
-      const params: Record<string, string | string[]> = {};
-
-      for (let i = 0; i < route._paramNames.length; i++) {
-        const paramName = route._paramNames[i];
-        const matchValue = match[i + 1] || "";
-
-        // Automatically split multiple slash-separated values for wildcards.
-        // In scanner.ts `[...foo]` will be compiled to `*` and parameter name `foo`.
-        if (paramName.includes("slug") && matchValue.includes("/")) {
-          params[paramName] = matchValue.split("/").filter(Boolean);
-        } else {
-          params[paramName] = matchValue;
-        }
-      }
-
-      // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
-      return { route: route as any, params: params as any };
-    }
+    const params = matchPath(route.path, pathname);
+    if (params === null) continue;
+    // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
+    return { route: route as any, params: params as any };
   }
+  return matchFlowStep(pathname);
+}
 
+// A page whose flow has `urls: true` stands for `<page>/<step>`, for that flow's states
+// only (read from its files at scan time); its use() redirects to the current step.
+function matchFlowStep(pathname: string): RouteMatchResult | null {
+  const trimmed = pathname.replace(/\/+$/, "");
+  const cut = trimmed.lastIndexOf("/");
+  if (cut < 0) return null;
+  const segment = trimmed.slice(cut + 1);
+  if (Object.is(segment, "")) return null;
+  let name: string;
+  try {
+    name = decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+  const base = trimmed.slice(0, cut) || "/";
+  for (const route of _routes) {
+    if (!route.flowSteps?.includes(name)) continue;
+    const params = matchPath(route.path, base);
+    if (params === null) continue;
+    // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
+    return { route: route as any, params: params as any, step: { base, name } };
+  }
   return null;
 }

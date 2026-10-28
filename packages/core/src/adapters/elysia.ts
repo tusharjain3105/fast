@@ -2,10 +2,22 @@ import { resolve } from "node:path";
 
 import type { Elysia } from "elysia";
 
+import { matchPath, type RouteParams } from "../router/match-path";
 import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
-import type { WebSocketRoute } from "../router/scanner";
 import { getRequestType } from "../server/request-type";
+import { checkParsedBody, isJsonContainer, isJsonType } from "../validation/body-guard";
+import { validationProblem } from "../validation/error";
 import { invokeRouteHandler } from "./handler";
+
+// Here rather than on @fast/core/server: the scanner parses with oxc, and the
+// browser loads @fast/core/server's module graph whenever a page imports it.
+export { scanRouteHandlers } from "../router/scanner";
+
+/** A legacy socket module path for the Elysia adapter, which keeps the old open/message/close shape. */
+export interface WebSocketRoute {
+  path: string;
+  filePath: string;
+}
 
 // The Elysia context shape we read from. Kept minimal — Elysia's full context
 // type is large and version-specific.
@@ -22,11 +34,11 @@ interface ElysiaContext {
 
 /**
  * An Elysia plugin that registers Fast page routes (RouteConfig) and file-based
- * API route handlers (RouteHandler from `route.ts`).
+ * API route handlers (RouteHandler from a GET/POST/... export).
  *
- * When a path has both a page and a `route.ts` GET, the merged GET route serves
+ * When a path has both a page and a GET export, the merged GET route serves
  * three audiences via getRequestType(): full SSR HTML (browser), a JSON partial
- * (Fast navigation), or the route.ts handler's JSON (programmatic).
+ * (Fast navigation), or the route handler's JSON (programmatic).
  *
  * Page rendering remains the PRD-11 stub; this PRD wires the request-type
  * branching and handler registration around it.
@@ -53,24 +65,28 @@ export function fastElysiaPlugin(
     for (const route of routes) {
       const apiGetHandler = handlersByPath.get(route.path)?.get("GET");
 
-      app.get(route.path, async (context) => {
+      app.get(toElysiaPath(route.path), async (context) => {
         const ctx = context as unknown as ElysiaContext;
+        const params = paramsFor(route.path, ctx);
+        if (params === null) return notFound();
 
-        // Dual-response: branch only when a co-located route.ts GET exists.
+        // Dual-response: branch only when a co-located GET export exists.
         if (apiGetHandler) {
           const type = getRequestType(ctx.request);
           if (type === "api") {
-            return invokeRouteHandler(apiGetHandler, toHandlerContext(ctx));
+            return (
+              refusedBody(ctx) ?? invokeRouteHandler(apiGetHandler, toHandlerContext(ctx, params))
+            );
           }
           if (type === "nav") {
-            const redirect = await runGuard(route, ctx);
+            const redirect = await runGuard(route, ctx, params);
             if (redirect) return redirect;
             return Response.json(renderPagePartial(route));
           }
           // type === "html" falls through to full SSR render below.
         }
 
-        const redirect = await runGuard(route, ctx);
+        const redirect = await runGuard(route, ctx, params);
         if (redirect) return redirect;
         return renderPageHtml(route);
       });
@@ -84,9 +100,13 @@ export function fastElysiaPlugin(
 
         const verb = method.toLowerCase() as Lowercase<HttpMethod>;
         // oxlint-disable-next-line typescript/no-explicit-any -- dynamic Elysia verb dispatch
-        (app as any)[verb](path, (context: ElysiaContext) =>
-          invokeRouteHandler(handler, toHandlerContext(context)),
-        );
+        (app as any)[verb](toElysiaPath(path), (context: ElysiaContext) => {
+          const params = paramsFor(path, context);
+          if (params === null) return notFound();
+          return (
+            refusedBody(context) ?? invokeRouteHandler(handler, toHandlerContext(context, params))
+          );
+        });
       }
     }
 
@@ -98,7 +118,7 @@ export function fastElysiaPlugin(
     for (const wsRoute of wsRoutes) {
       // We lazily import the handler to avoid loading all handlers at once
       // and to support dynamic registration if needed.
-      app.ws(wsRoute.path, {
+      app.ws(toElysiaPath(wsRoute.path), {
         async open(ws) {
           const handler = await import(wsRoute.filePath);
 
@@ -129,6 +149,13 @@ export function fastElysiaPlugin(
           }
         },
         async message(ws, data) {
+          // Elysia parsed a JSON text frame into an object or array; the body guard refuses
+          // it as the Fast server does. Binary frames and plain text pass as they are.
+          const refused = isJsonContainer(data) ? checkParsedBody(data) : undefined;
+          if (refused !== undefined) {
+            ws.send(JSON.stringify({ error: "invalid message", issues: [refused.message] }));
+            return;
+          }
           const handler = await import(wsRoute.filePath);
           if (handler.message) {
             handler.message({
@@ -169,15 +196,45 @@ export function fastElysiaPlugin(
   };
 }
 
+/** Elysia's wildcard is a bare trailing `*`; Fast names it (`*slug`) so params carry the name. */
+function toElysiaPath(path: string): string {
+  return path.replace(/\/\*[^/]*$/, "/*");
+}
+
+/**
+ * Params come from matchPath, not Elysia, so a catch-all is a decoded string[]
+ * under its name and every param decodes exactly as the Fast server and client do.
+ */
+function paramsFor(pattern: string, context: ElysiaContext): RouteParams | null {
+  return matchPath(pattern, new URL(context.request.url).pathname);
+}
+
+function notFound(): Response {
+  return new Response("Not Found", { status: 404 });
+}
+
+/**
+ * The body guard (PRD-145 FR4) on the body Elysia parsed: a 400 like Fast's server
+ * answers, or null when it passes.
+ */
+function refusedBody(context: ElysiaContext): Response | null {
+  // Only a body Elysia parsed as JSON: a binary, text or form body is not the guard's.
+  if (!isJsonType(context.request.headers.get("content-type"))) return null;
+  const issue = checkParsedBody(context.body);
+  if (issue === undefined) return null;
+  return validationProblem(400, [{ path: ["body", ...issue.path], message: issue.message }]);
+}
+
 /**
  * Normalises an Elysia context into the loose RouteHandlerContext that
  * file-based handlers destructure (params/query/body + raw request).
  */
-function toHandlerContext(context: ElysiaContext): RouteHandlerContext {
+function toHandlerContext(context: ElysiaContext, params: RouteParams): RouteHandlerContext {
   return {
     ...context,
     request: context.request,
-    params: (context.params ?? {}) as Record<string, string>,
+    url: new URL(context.request.url),
+    params,
     query: (context.query ?? {}) as Record<string, string>,
     body: context.body,
   };
@@ -187,12 +244,16 @@ function toHandlerContext(context: ElysiaContext): RouteHandlerContext {
  * Runs a route guard if present and returns a redirect Response, or null when
  * the request may proceed.
  */
-async function runGuard(route: RouteConfig, context: ElysiaContext): Promise<Response | null> {
+async function runGuard(
+  route: RouteConfig,
+  context: ElysiaContext,
+  params: RouteParams,
+): Promise<Response | null> {
   if (!route.guard) return null;
   const guardCtx = {
     pathname: context.request.url ? new URL(context.request.url).pathname : route.path,
     query: context.query as Record<string, string>,
-    params: context.params as Record<string, string>,
+    params,
     request: context.request,
   };
   // oxlint-disable-next-line typescript/no-explicit-any -- guard generic over route params

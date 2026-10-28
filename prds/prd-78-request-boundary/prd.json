@@ -1,0 +1,38 @@
+[
+  {
+    "category": "functional",
+    "description": "Default body-size cap with a 413 before buffering",
+    "steps": [
+      "Step 1: Write tests for an over-limit body on a handler and on RPC, a configured limit, and false",
+      "Step 2: Implement the cap and add bodyLimit to the security config"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Production hides unexpected error messages; development unchanged",
+    "steps": [
+      "Step 1: Write tests for a throw in a handler, a loader and RPC in production and development, and error(status, message)",
+      "Step 2: Implement the generic body with the request id and full server logging"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Cookies default to HttpOnly, Secure in production, SameSite=Lax; Fast.server.cookies.set() reaches the response as Set-Cookie from pages, handlers, middleware and RPC, never cached for others; route handlers can read their own body (FR3, FR3b)",
+    "steps": [
+      "Step 1: Write tests for the defaults in each mode and explicit overrides",
+      "Step 2: Change the cookie defaults and update apps that read cookies in the browser"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "CSRF tokens for form-encoded and text/plain POSTs: __Host- cookie plus matching form field, bound to the session when one exists (FR4)",
+    "steps": [
+      "Step 1: Write tests for a missing token, a valid token, a cross-session token, and a progressive form with JavaScript off",
+      "Step 2: Implement the token helper and the check, and update the gap list and docs"
+    ],
+    "passes": true
+  }
+]

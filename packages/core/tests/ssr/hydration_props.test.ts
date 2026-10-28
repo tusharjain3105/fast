@@ -11,7 +11,7 @@ import { state } from "../../src/reactivity/state";
 import { hydrateApp } from "../../src/ssr/hydrate";
 import { renderToString } from "../../src/ssr/render";
 
-describe("Hydration — reactive props", () => {
+describe("Hydration: reactive props", () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="root"></div>';
   });

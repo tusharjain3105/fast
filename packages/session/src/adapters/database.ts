@@ -1,5 +1,7 @@
+import { Database } from "bun:sqlite";
+
 import { buildCookieString } from "../cookie-attributes";
-import type { ResolvedSessionConfig, SessionInstance } from "../types";
+import type { ResolvedSessionConfig, SessionDatabase, SessionInstance } from "../types";
 
 function parseCookie(cookieHeader: string, name: string): string | null {
   const entries = cookieHeader.split(";").map((s) => s.trim());
@@ -21,7 +23,7 @@ function generateId(): string {
  * Ensures the sessions table exists in the SQLite database.
  * This is called lazily on first use so tests with :memory: DBs work without migrations.
  */
-function ensureTable(client: { run: (sql: string) => void }): void {
+function ensureTable(client: Database): void {
   client.run(`
     CREATE TABLE IF NOT EXISTS fast_sessions (
       id TEXT PRIMARY KEY,
@@ -32,33 +34,26 @@ function ensureTable(client: { run: (sql: string) => void }): void {
   `);
 }
 
+function resolveClient(db: SessionDatabase | undefined): Database {
+  if (db instanceof Database) return db;
+  if (typeof db === "object" && db !== null && "_db" in db && db._db instanceof Database) {
+    return db._db;
+  }
+  throw new Error(
+    "database adapter requires a bun:sqlite Database or the handle from createDb. " +
+      "Pass { db: new Database(path) } or { db: createDb({ url }) } to createSession().",
+  );
+}
+
 export function databaseAdapter<TData extends Record<string, unknown>>(
   config: ResolvedSessionConfig,
 ): SessionInstance<TData> {
-  // Extract the underlying Bun SQLite client from the drizzle instance
-  // oxlint-disable-next-line typescript/no-explicit-any -- drizzle $client is typed differently per adapter
-  const client = (config.db as any)?.$client as
-    | {
-        run: (sql: string) => void;
-        query: (sql: string) => {
-          get: (...args: unknown[]) => unknown;
-          run: (...args: unknown[]) => void;
-        };
-      }
-    | undefined;
-
-  if (!client) {
-    throw new Error(
-      "database adapter requires a db instance. Pass { db: createDb(...) } to createSession().",
-    );
-  }
+  const client = resolveClient(config.db);
 
   let tableEnsured = false;
 
   function ensureOnce(): void {
     if (tableEnsured) return;
-    // client is guaranteed defined here — the early throw above guards this path
-    if (!client) return;
     ensureTable(client);
     tableEnsured = true;
   }

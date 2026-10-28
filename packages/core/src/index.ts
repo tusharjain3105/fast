@@ -4,6 +4,26 @@
 // on subpaths: database helpers on @fast/core/server (which already exports
 // column/createDb/table), the Elysia adapter on @fast/core/elysia. Re-exporting
 // ./db here pulled bun:sqlite into every browser bundle of the barrel.
+
+/**
+ * Every route the app serves, keyed by its file-style path (`/users/[id]`) or
+ * its `path` override. `fast dev` and `fast build` augment it from
+ * `.fast/routes.d.ts`; while it is empty, any path string is accepted.
+ */
+export interface RouteMap {}
+
+/**
+ * The app's own types. `fast dev` and `fast build` augment it from `.fast/routes.d.ts` with
+ * `config`, the type of fast.config.ts's default export, so `preference(name)` is typed
+ * from the `preferences` it declares; while it is empty, any name is accepted.
+ */
+export interface FastRegister {}
+
+export type { Ctx, LoaderArgs, ParamsOf, RoutePath } from "./router/route-types";
+export type { _RouteModule, LayoutTitleExports, Route, TitleContext } from "./router/route-type";
+export type { TitleTemplateFor } from "./router/title";
+export { matchPath, type RouteParams } from "./router/match-path";
+
 export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
 export type {
@@ -13,6 +33,7 @@ export type {
   ShowProps,
   SwitchProps,
 } from "./dom/control-flow";
+export { _bindSource } from "./dom/binding";
 export { conditional, ErrorBoundary, For, Match, Show, Switch } from "./dom/control-flow";
 export { _resetDynamicIds, Dynamic } from "./dom/dynamic";
 export type { LifecycleType } from "./dom/events";
@@ -28,6 +49,8 @@ export {
   unregisterEvent,
 } from "./dom/events";
 export { _getNodeKey, Fragment, h } from "./dom/h";
+export type { IconChild, IconComponent, IconNode, IconProps } from "./dom/icon";
+export { _icon } from "./dom/icon";
 export type { OutletProps } from "./dom/layout-outlet";
 export { _renderOutletSSR, Outlet, ProgressBar } from "./dom/layout-outlet";
 export type { LazyProps } from "./dom/lazy-component";
@@ -58,8 +81,8 @@ export { batch } from "./reactivity/batch";
 export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
 export type { Computed } from "./reactivity/compute";
-export { compute } from "./reactivity/compute";
-export { getActiveEffect, withTracking } from "./reactivity/context";
+export { _readImported, _unwrapImported, compute } from "./reactivity/compute";
+export { getActiveEffect, snapshot, withTracking } from "./reactivity/context";
 export type { DevtoolsHooks, NodeType } from "./reactivity/devtools-hooks";
 export { __fastDevName, _installDevtools } from "./reactivity/devtools-hooks";
 export { _getEventHandlerMap, _nextEventId, _resetEventRegistry, _setSSR } from "./reactivity/env";
@@ -67,7 +90,7 @@ export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivit
 export { bind, form } from "./reactivity/form";
 export type { QueryResult } from "./reactivity/query";
 export { query } from "./reactivity/query";
-export type { State } from "./reactivity/state";
+export type { DeepReadonly, MutableState, State, StateOptions } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export type { StoreOptions } from "./reactivity/store";
 export { store } from "./reactivity/store";
@@ -89,21 +112,33 @@ export {
   type HttpMethod,
   matchRoute,
   type RenderMode,
+  type RouteComponent,
   type RouteConfig,
   type RouteHandler,
   type RouteHandlerContext,
   registerRoutes,
 } from "./router/routes";
-export { scanPages, scanRouteHandlers } from "./router/scanner";
-export type { InternalUrlState, UrlStore } from "./router/url";
+export type { PageResult } from "./dom/page-result";
 export {
-  _reinitUrlStore,
-  createUrlStore,
-  matchPattern,
-  navigate,
-  setActivePattern,
-  url,
-} from "./router/url";
+  type LayoutProps,
+  LOADER_STATE_KEY,
+  type LoaderData,
+  type PageProps,
+  pageProps,
+} from "./router/loader";
+export type { InternalUrlState, UrlStore } from "./router/url";
+export { _reinitUrlStore, createUrlStore, navigate, setActivePattern, url } from "./router/url";
+export type {
+  SearchParam,
+  SearchParamArrayOptions,
+  SearchParamHrefPair,
+  SearchParamOptions,
+  SearchParamParser,
+  SearchParamWriteOptions,
+} from "./router/search-param";
+export { searchParam } from "./router/search-param";
+export type { Preference, PreferenceName, PreferenceValueOf } from "./preferences/preference";
+export { preference } from "./preferences/preference";
 export { Fast } from "./server/context";
 export { getRequestType, type RequestType } from "./server/request-type";
 export { hydrate } from "./ssr/hydrate";
@@ -114,3 +149,21 @@ export type { FastServerContext } from "./ssr/render";
 export { registerSSRRoute, renderToString, server, ssrFetch } from "./ssr/render";
 export type { StaticBuildOptions, StaticBuildResult } from "./ssr/static";
 export { buildStaticPages, renderStaticPage } from "./ssr/static";
+export { error, type HttpError, isHttpError } from "./server/http-error";
+export { isValidationError, type ValidationError, type ValidationIssue } from "./validation/error";
+export {
+  socket,
+  type SocketClient,
+  type SocketOptions,
+  type SocketPath,
+  type SocketStatus,
+  socketUrl,
+} from "./socket/client";
+export {
+  defineSocket,
+  type ServerSocket,
+  type SocketDefinition,
+  type UpgradeContext,
+} from "./socket/define";
+export { publish } from "./socket/publish";
+export type { StandardIssue, StandardResult, StandardSchemaV1 } from "./socket/standard-schema";

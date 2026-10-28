@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "A (name) folder adds no URL segment; its _layout and _middleware apply; clashes fail at startup; types, route map, nav partials and Studio show the real URL",
+    "steps": [
+      "Step 1: Write scanner and layout-chain unit tests and the (auth)/(app) e2e in the root and production configs; see them fail",
+      "Step 2: Drop group folders in the scanner and layout chain, add the clash check, update typed routes and Studio",
+      "Step 3: Document route groups in docs/routing with the auth example, run every suite"
+    ],
+    "passes": true
+  }
+]

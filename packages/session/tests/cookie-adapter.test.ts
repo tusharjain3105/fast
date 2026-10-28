@@ -8,7 +8,7 @@ import { signJwt, verifyJwt } from "../src/jwt";
 
 const SECRET = "a".repeat(32);
 
-describe("signJwt() / verifyJwt() — round-trip", () => {
+describe("signJwt() / verifyJwt(): round-trip", () => {
   it("verifies a freshly signed token and returns the payload", async () => {
     const data = { userId: "123", role: "admin" };
     const token = await signJwt(data, SECRET, 3600);
@@ -54,7 +54,7 @@ describe("signJwt() / verifyJwt() — round-trip", () => {
 // Task 2: Cookie adapter — get/set/destroy via createSession
 // ---------------------------------------------------------------------------
 
-describe("cookie adapter — get/set/destroy", () => {
+describe("cookie adapter: get/set/destroy", () => {
   it("set() adds a Set-Cookie header with session data", async () => {
     const { createSession } = await import("../src/create-session");
     const session = createSession({ adapter: "cookie", secret: SECRET });
@@ -110,7 +110,7 @@ describe("cookie adapter — get/set/destroy", () => {
 // Task 4: Cookie attributes
 // ---------------------------------------------------------------------------
 
-describe("cookie adapter — security attributes", () => {
+describe("cookie adapter: security attributes", () => {
   it("always sets HttpOnly regardless of config", async () => {
     const { createSession } = await import("../src/create-session");
     const session = createSession({ adapter: "cookie", secret: SECRET });

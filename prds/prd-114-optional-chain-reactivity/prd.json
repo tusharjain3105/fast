@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Optional-chain reads over a reactive root are wrapped like plain member reads, and bare local signals inside !, &&, ?: and comparisons get .value; imported bare signals work or warn in dev",
+    "steps": [
+      "Step 1: Write compiler unit tests and an e2e page for every FR1 and FR2 form, local and imported; see them fail",
+      "Step 2: Handle ChainExpression in reactive-read detection and the imported-root path; append .value to bare local signals in those positions; imported bare signal handling",
+      "Step 3: Update the reactivity docs with the forms that now work, run every suite"
+    ],
+    "passes": true
+  }
+]

@@ -1,4 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { _setSSR } from "@fast/core";
 
 import { createAuth } from "../src/create-auth";
 import { ConfigError } from "../src/errors";
@@ -15,7 +17,7 @@ const baseConfig = () => ({
   session: { adapter: "cookie" as const, secret: VALID_SECRET },
 });
 
-describe("createAuth() — config validation", () => {
+describe("createAuth(): config validation", () => {
   it("throws ConfigError when secret is empty string", () => {
     expect(() =>
       createAuth({ providers: [emailPassword()], session: { adapter: "cookie", secret: "" } }),
@@ -60,7 +62,11 @@ describe("createAuth() — config validation", () => {
   });
 });
 
-describe("createAuth() — returned API shape", () => {
+describe("createAuth(): returned API shape", () => {
+  // The .value setters are browser writes; on the server state() is constant (PRD-117).
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
   it("returns an object with plugin, user, session, signedIn, and loading", () => {
     const auth = createAuth(baseConfig());
 
@@ -120,7 +126,7 @@ describe("createAuth() — returned API shape", () => {
   });
 });
 
-describe("createAuth() — emailPassword provider options", () => {
+describe("createAuth(): emailPassword provider options", () => {
   it("accepts emailPassword with no options", () => {
     expect(() =>
       createAuth({

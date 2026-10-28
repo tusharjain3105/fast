@@ -365,7 +365,7 @@ describe("props", () => {
   it("rebuilds the replacement with the props the instance was built with", () => {
     const Greeting = tag(
       (props) => h("div", null, `hello ${String(props.name)}`),
-      "pages/page.tsx#Greeting",
+      "routes/page.tsx#Greeting",
       "",
     );
     const host = document.createElement("main");
@@ -375,10 +375,10 @@ describe("props", () => {
 
     const next = tag(
       (props) => h("div", null, `HI ${String(props.name)}`),
-      "pages/page.tsx#Greeting",
+      "routes/page.tsx#Greeting",
       "",
     );
-    expect(swapComponent("pages/page.tsx#Greeting", next, "").swapped).toBe(1);
+    expect(swapComponent("routes/page.tsx#Greeting", next, "").swapped).toBe(1);
     expect(host.textContent).toBe("HI ada");
   });
 });

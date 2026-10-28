@@ -1,0 +1,51 @@
+[
+  {
+    "category": "functional",
+    "description": "Context: extend PRD-74's minimal Ctx and LoaderArgs (params, query, url, request, locals) with writable cookies, requestId, ip and a request-bound session on PRD-68's get/set/destroy; catch-all and multi-value query fixes (typed params come from PRD-74's route map)",
+    "steps": [
+      "Step 1: Write tests for each context field, catch-all under its folder name as string[], repeated query keys",
+      "Step 2: Build the context in the CLI request path and apply staged cookies and x-request-id to the response",
+      "Step 3: Keep RouteHandlerContext handlers working unchanged"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Body parsing by content type (400 malformed, 413 over PRD-78's size cap) and response helpers json, text, html, file, stream, redirect, created, noContent",
+    "steps": [
+      "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, a body over PRD-78's cap, and each helper's status, headers and body including file MIME and Range",
+      "Step 2: Implement parsing (applying PRD-78's cap) and the helpers in @fast/core/server; replace app-local json() helpers in riffline and the blog template"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Errors: extend PRD-74's error()/HttpError with details, optional NotFound/ErrorPage exports of _layout, optional onError in _middleware, rendered through PRD-78's hidden production messages, crash proof with no setup (FR6)",
+    "steps": [
+      "Step 1: Write tests for thrown HttpError, unknown throws, 404, browser vs fetch responses, dev vs production, and the six FR6 probes (sync, async, render, stream, un-awaited rejection, timer) asserting the server keeps serving",
+      "Step 2: Implement error rendering, onError, and the framework's process-level handlers in fast dev and fast start"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Request identity and timeline built in: requestId, automatic phases plus db/cache/rpc spans, log line, Server-Timing, Studio waterfall, /__fast/metrics (FR7)",
+    "steps": [
+      "Step 1: Write tests for id generation and adoption, echo header, phases recorded per request, db/cache/rpc spans, Server-Timing dev vs production, metrics output and token",
+      "Step 2: Implement in the CLI request path, @fast/db, @fast/cache and rpc; add the Studio waterfall",
+      "Step 3: Run bun run bench with everything on and record the overhead",
+      "Step 4: Principle 8 off switches: request id, timeline, log line and the crash handlers can each be turned off in fast.config.ts; write a test for each switch"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and speed: docs sections plus the Express and Elysia to Fast page; bun run bench shows no regression",
+    "steps": [
+      "Step 1: Document each feature with the snippets from prd.md",
+      "Step 2: Write docs/server/coming-from-express-and-elysia.mdx",
+      "Step 3: Run bun run bench and record results in solution-note.md"
+    ],
+    "passes": false
+  }
+]

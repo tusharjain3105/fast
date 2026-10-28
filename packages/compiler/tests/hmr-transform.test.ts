@@ -26,8 +26,8 @@ function sigOf(code: string, component: string): string | undefined {
 
 describe("component ids", () => {
   it("derives an id from the module path and the exported name", () => {
-    const out = transform("pages/page.tsx", `export function Counter() { return <div/>; }`, HMR);
-    expect(idOf(out.code, "Counter")).toBe("pages/page.tsx#Counter");
+    const out = transform("routes/page.tsx", `export function Counter() { return <div/>; }`, HMR);
+    expect(idOf(out.code, "Counter")).toBe("routes/page.tsx#Counter");
   });
 
   it("gives two components in one module distinct ids", () => {
@@ -35,9 +35,9 @@ describe("component ids", () => {
       export function Header() { return <h1/>; }
       export function Footer() { return <footer/>; }
     `;
-    const out = transform("pages/parts.tsx", src, HMR);
-    expect(idOf(out.code, "Header")).toBe("pages/parts.tsx#Header");
-    expect(idOf(out.code, "Footer")).toBe("pages/parts.tsx#Footer");
+    const out = transform("routes/parts.tsx", src, HMR);
+    expect(idOf(out.code, "Header")).toBe("routes/parts.tsx#Header");
+    expect(idOf(out.code, "Footer")).toBe("routes/parts.tsx#Footer");
   });
 
   it("keeps an id stable across an unrelated edit elsewhere in the file", () => {
@@ -56,11 +56,11 @@ describe("component ids", () => {
 
   it("ids the default export", () => {
     const out = transform(
-      "pages/page.tsx",
+      "routes/page.tsx",
       `export default function Home() { return <div/>; }`,
       HMR,
     );
-    expect(idOf(out.code, "Home")).toBe("pages/page.tsx#Home");
+    expect(idOf(out.code, "Home")).toBe("routes/page.tsx#Home");
   });
 });
 
@@ -191,27 +191,27 @@ describe("module-local components", () => {
       function Counter() { const n = state(0); return <p>{n}</p>; }
       export default function Page() { return <div><Counter/></div>; }
     `;
-    const out = transform("pages/page.tsx", src, HMR);
-    expect(idOf(out.code, "Counter")).toBe("pages/page.tsx#Counter");
+    const out = transform("routes/page.tsx", src, HMR);
+    expect(idOf(out.code, "Counter")).toBe("routes/page.tsx#Counter");
     expect(sigOf(out.code, "Counter")).toBe("state:n");
   });
 
   it("tags one assigned to a const", () => {
     const src = `const Badge = () => <span/>;\nexport default function Page(){ return <Badge/>; }`;
-    const out = transform("pages/page.tsx", src, HMR);
-    expect(idOf(out.code, "Badge")).toBe("pages/page.tsx#Badge");
+    const out = transform("routes/page.tsx", src, HMR);
+    expect(idOf(out.code, "Badge")).toBe("routes/page.tsx#Badge");
   });
 
   it("still ignores a plain function, which is not a component", () => {
     const src = `function formatDate(d) { return String(d); }\nexport function Card(){ return <div/>; }`;
-    const out = transform("pages/page.tsx", src, HMR);
+    const out = transform("routes/page.tsx", src, HMR);
     expect(idOf(out.code, "formatDate")).toBeUndefined();
-    expect(idOf(out.code, "Card")).toBe("pages/page.tsx#Card");
+    expect(idOf(out.code, "Card")).toBe("routes/page.tsx#Card");
   });
 
   it("emits nothing at all when the flag is off", () => {
     const src = `function Counter() { return <p/>; }`;
-    expect(transform("pages/page.tsx", src, {}).code).not.toContain("__fastId");
+    expect(transform("routes/page.tsx", src, {}).code).not.toContain("__fastId");
   });
 });
 
@@ -227,17 +227,17 @@ describe("component registry export", () => {
       function Counter() { return <p/>; }
       export default function Page() { return <div><Counter/></div>; }
     `;
-    const out = transform("pages/page.tsx", src, HMR);
+    const out = transform("routes/page.tsx", src, HMR);
     expect(out.code).toContain("export const __fastComponents = { Counter, Page }");
   });
 
   it("emits no registry when the module has no components", () => {
-    const out = transform("pages/util.ts", `export function formatDate(d) { return d; }`, HMR);
+    const out = transform("routes/util.ts", `export function formatDate(d) { return d; }`, HMR);
     expect(out.code).not.toContain("__fastComponents");
   });
 
   it("emits no registry when the flag is off", () => {
     const src = `function Counter() { return <p/>; }`;
-    expect(transform("pages/page.tsx", src, {}).code).not.toContain("__fastComponents");
+    expect(transform("routes/page.tsx", src, {}).code).not.toContain("__fastComponents");
   });
 });

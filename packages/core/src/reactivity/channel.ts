@@ -1,3 +1,4 @@
+import { onScopeDispose } from "./cleanup";
 import { compute } from "./compute";
 import { isSSR } from "./env";
 import { calcDelay, type ReconnectOptions } from "./live";
@@ -48,7 +49,7 @@ const DEFAULT_QUEUE_OPTIONS = {
  * Callers may pass a relative path ("/ws"), the way live() already allows for
  * SSE. Requiring an absolute ws:// URL forces the author to read `location` in
  * the component body, and components run during SSR where there is no
- * location — which is how apps/website/pages/ws made the whole page 500.
+ * location — which is how apps/website/routes/ws made the whole page 500.
  *
  * Takes the origin as an argument rather than reading the global so it can be
  * tested without mutating globalThis.location.
@@ -148,7 +149,7 @@ export function channel<
 
   createWebSocket();
 
-  return {
+  const connection: ChannelConnection<T> = {
     state: connectionState,
     connected,
 
@@ -211,4 +212,7 @@ export function channel<
       createWebSocket();
     },
   };
+  // Made while a part of the page rendered: closes when that part goes (PRD-141).
+  onScopeDispose(() => connection.close());
+  return connection;
 }

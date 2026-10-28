@@ -29,7 +29,7 @@ function tarballName(pkg: string): string {
   return `fast-${pkg}-${version}.tgz`;
 }
 
-describe("portable install — tarballs outside the monorepo", () => {
+describe("portable install: tarballs outside the monorepo", () => {
   let root: string;
   let releaseDir: string;
   let appDir: string;
@@ -54,15 +54,21 @@ describe("portable install — tarballs outside the monorepo", () => {
         recursive: true,
       });
     }
-    const layout = join(appDir, "pages", "_layout.tsx");
+    const layout = join(appDir, "routes", "_layout.tsx");
     writeFileSync(layout, readFileSync(layout, "utf8").replace(/^ *\{\/\* fast:nav \*\/\}\n/m, ""));
     const manifest = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")) as {
       dependencies: Record<string, string>;
       devDependencies: Record<string, string>;
     };
-    manifest.dependencies = Object.fromEntries(
-      PACKAGES.map((pkg) => [`@fast/${pkg}`, `file:${join(releaseDir, tarballName(pkg))}`]),
-    );
+    // Third-party dependencies (zod, for the db overlay's schemas) install from the registry.
+    manifest.dependencies = {
+      ...Object.fromEntries(
+        Object.entries(manifest.dependencies).filter(([name]) => !name.startsWith("@fast/")),
+      ),
+      ...Object.fromEntries(
+        PACKAGES.map((pkg) => [`@fast/${pkg}`, `file:${join(releaseDir, tarballName(pkg))}`]),
+      ),
+    };
     for (const name of Object.keys(manifest.devDependencies)) {
       if (name.startsWith("@fast/")) delete manifest.devDependencies[name];
     }

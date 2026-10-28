@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "class is declared in the JSX types like className and behaves identically at runtime (static, reactive, SSR, hydration, SVG); both on one element are joined",
+    "steps": [
+      "Step 1: Write a type test and core/e2e tests for class parity; see them fail",
+      "Step 2: Declare class in HTMLAttributes and SVGAttributes; route class through the className paths in h.ts, SSR and the compiler",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

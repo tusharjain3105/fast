@@ -8,7 +8,7 @@ import { applyRenderMode, renderModeEdit } from "../src/studio/apply";
 // ---------------------------------------------------------------------------
 // PRD-82 Task 5: Speed's Apply writes one line into the page
 // ---------------------------------------------------------------------------
-describe("renderModeEdit() — where the line goes", () => {
+describe("renderModeEdit(): where the line goes", () => {
   it("goes after the last import, with a blank line either side", () => {
     const source = `import { state } from "@fast/core";
 import {
@@ -69,26 +69,43 @@ export default function About() {
   });
 });
 
-describe("applyRenderMode() — the file", () => {
+describe("applyRenderMode(): the file", () => {
   let root: string;
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "fast-apply-"));
-    mkdirSync(join(root, "pages", "about"), { recursive: true });
-    writeFileSync(join(root, "pages", "about", "page.tsx"), "export default () => <p>About</p>;\n");
+    mkdirSync(join(root, "routes", "about"), { recursive: true });
+    writeFileSync(
+      join(root, "routes", "about", "page.tsx"),
+      "export default () => <p>About</p>;\n",
+    );
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  it("writes the edit into a page under pages/", () => {
-    const result = applyRenderMode(root, "pages/about/page.tsx", "static");
+  it("writes the edit into a page under routes/", () => {
+    const result = applyRenderMode(root, "routes/about/page.tsx", "static");
     expect(result.line).toBe(1);
-    expect(readFileSync(join(root, "pages/about/page.tsx"), "utf8")).toStartWith(
+    expect(readFileSync(join(root, "routes/about/page.tsx"), "utf8")).toStartWith(
       'export const renderMode = "static";',
     );
   });
 
-  it("refuses a file outside pages/", () => {
+  it("refuses a file outside routes/", () => {
     writeFileSync(join(root, "server.ts"), "export default 1;\n");
     expect(() => applyRenderMode(root, "server.ts", "static")).toThrow("only edits pages");
-    expect(() => applyRenderMode(root, "pages/../server.ts", "static")).toThrow("only edits pages");
+    expect(() => applyRenderMode(root, "routes/../server.ts", "static")).toThrow(
+      "only edits pages",
+    );
+  });
+
+  it("edits under the directory routesDir names, and nowhere else", () => {
+    mkdirSync(join(root, "app"), { recursive: true });
+    writeFileSync(join(root, "app", "home.tsx"), "export default () => <p>Home</p>;\n");
+    applyRenderMode(root, "app/home.tsx", "isr", "app");
+    expect(readFileSync(join(root, "app/home.tsx"), "utf8")).toStartWith(
+      'export const renderMode = "isr";',
+    );
+    expect(() => applyRenderMode(root, "routes/about/page.tsx", "static", "app")).toThrow(
+      "only edits pages under app/",
+    );
   });
 });

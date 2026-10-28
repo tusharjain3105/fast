@@ -1,0 +1,3 @@
+[
+  {"category": "functional", "description": "Pages and layouts may return strings, numbers, nothing or arrays, rendering the same in SSR, hydration, client navigation, nav partials and static build", "steps": ["Step 1: Cherry-pick wip/page-return-values; add SSR, hydration and e2e tests; see them fail", "Step 2: Normalize return values at every use site; widen the route component type", "Step 3: Run every suite"], "passes": true}
+]

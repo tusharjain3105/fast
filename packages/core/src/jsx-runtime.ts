@@ -6,7 +6,18 @@
 // After our compiler transform (PRD-04), all reactive expressions are already
 // wrapped in compute() before reaching the jsx-runtime.
 
-import { Fragment, h } from "./dom/h";
+import { _markedStaticHtml, _ssrLinkEmitted } from "./dom/active-link";
+import {
+  _hSSRTemplate,
+  _ssrAttrText,
+  _ssrChildText,
+  escapeHtml,
+  Fragment,
+  h,
+  SafeHtml,
+  type SSRTemplate,
+} from "./dom/h";
+import { _ssrStringMode } from "./reactivity/env";
 
 export { Fragment };
 
@@ -31,6 +42,62 @@ export function jsxs(type: Tag, { children, ...props }: Props, key?: unknown): N
 
 // jsxDEV — development mode alias (same behaviour as jsxs)
 export const jsxDEV = jsxs;
+
+// ---------------------------------------------------------------------------
+// The compiler's SSR target (@fast/compiler, ssr-templates.ts) turns intrinsic
+// elements of server modules into these calls. In string mode they render the
+// markup jsx() would have, from precomputed static parts. Outside it they build
+// the element through h() from the template's shape, as jsx() would.
+// ---------------------------------------------------------------------------
+
+type ShapeValue = string | true | { v: number };
+type ShapeNode = string | { v: number } | ShapeElement;
+type ShapeElement = [string, [string, ShapeValue][], ShapeNode[]];
+
+interface CompiledElement extends SSRTemplate {
+  shape: ShapeElement;
+}
+
+interface CompiledStatic {
+  html: string;
+  shape: ShapeElement;
+}
+
+function isHole(value: ShapeValue | ShapeNode): value is { v: number } {
+  return typeof value === "object" && !Array.isArray(value);
+}
+
+function buildShape(shape: ShapeElement, values: unknown[]): Node {
+  const [tag, attrs, children] = shape;
+  const props: Record<string, unknown> = {};
+  for (const [name, value] of attrs) props[name] = isHole(value) ? values[value.v] : value;
+  const kids = children.map((child) => {
+    if (typeof child === "string") return child;
+    if (isHole(child)) return values[child.v];
+    return buildShape(child, values);
+  });
+  return h(tag, props, ...(kids as never[]));
+}
+
+export function _ssrElement(template: CompiledElement, ...values: unknown[]): Node {
+  if (_ssrStringMode) return _hSSRTemplate(template, values);
+  return buildShape(template.shape, values);
+}
+
+export function _ssrStatic(template: CompiledStatic): Node {
+  if (_ssrStringMode) return new SafeHtml(_markedStaticHtml(template)) as unknown as Node;
+  return buildShape(template.shape, []);
+}
+
+// Used by the compiler's per-element renderers: see _ssrAttrText in dom/h.ts.
+export { _ssrAttrText, _ssrChildText, escapeHtml as _ssrEscape, SafeHtml };
+
+// A function, not a re-exported binding, so a bundler cannot hand a renderer a stale copy.
+export function _ssrOn(writesLink?: 1): boolean {
+  // A renderer whose markup holds an <a> says so; the page render marks it (PRD-133).
+  if (writesLink !== undefined && _ssrStringMode) _ssrLinkEmitted();
+  return _ssrStringMode;
+}
 
 // ---------------------------------------------------------------------------
 // TypeScript JSX type declarations
@@ -106,29 +173,41 @@ declare global {
     // ---------------------------------------------------------------------------
     // Fast synthetic event handlers — framework-specific events not in the DOM.
     // ---------------------------------------------------------------------------
-    interface SyntheticEventHandlers {
+    /**
+     * An event prop's handler. `this` is the element the prop is on, as for a
+     * native listener, and the element is also the last argument so an arrow
+     * function can reach it: `(event, el) => ...`.
+     *
+     * Declared as a method so its parameters are bivariant: a `<div>` handler
+     * must still fit the wider `[tag: string]` fallback in IntrinsicElements.
+     */
+    type ElementHandler<E extends Element, A> = {
+      handler(this: E, arg: A, el: E): void;
+    }["handler"];
+
+    interface SyntheticEventHandlers<E extends Element = HTMLElement> {
       /** Fires only when the input value actually changes (differs from previous). */
-      onValueChange?: (value: string) => void;
+      onValueChange?: ElementHandler<E, string>;
       /** Fires after the user stops typing for a configurable delay (default 300ms). */
-      onDebouncedChange?: (value: string) => void;
+      onDebouncedChange?: ElementHandler<E, string>;
       /**
        * Fires once after rapid clicks settle.
        * Pass a tuple [handler, delayMs] to customise the delay:
        *   onDebouncedClick={[fn, 500]}
        */
-      onDebouncedClick?: ((event: MouseEvent) => void) | [(event: MouseEvent) => void, number];
+      onDebouncedClick?: ElementHandler<E, MouseEvent> | [ElementHandler<E, MouseEvent>, number];
       /** Fires when a click lands outside this element's subtree. */
-      onClickOutside?: (event: Event) => void;
+      onClickOutside?: ElementHandler<E, Event>;
       /** Fires via IntersectionObserver when the element enters the viewport. */
-      onVisible?: (entry: IntersectionObserverEntry) => void;
+      onVisible?: ElementHandler<E, IntersectionObserverEntry>;
       /** Fires via IntersectionObserver when the element leaves the viewport. */
-      onHidden?: (entry: IntersectionObserverEntry) => void;
+      onHidden?: ElementHandler<E, IntersectionObserverEntry>;
       /** Fires via ResizeObserver when the element's size changes. */
-      onResize?: (entry: ResizeObserverEntry) => void;
+      onResize?: ElementHandler<E, ResizeObserverEntry>;
       /** Fires when focus enters this element's subtree (fires once, not per child). */
-      onFocusWithin?: (event: FocusEvent) => void;
+      onFocusWithin?: ElementHandler<E, FocusEvent>;
       /** Fires when focus leaves this element's subtree entirely. */
-      onBlurWithin?: (event: FocusEvent) => void;
+      onBlurWithin?: ElementHandler<E, FocusEvent>;
     }
 
     // ---------------------------------------------------------------------------
@@ -148,59 +227,59 @@ declare global {
     // ---------------------------------------------------------------------------
     // Standard DOM event handlers — typed with their native event types.
     // ---------------------------------------------------------------------------
-    interface DOMEventHandlers {
-      onClick?: (event: MouseEvent) => void;
-      onDblClick?: (event: MouseEvent) => void;
-      onMouseDown?: (event: MouseEvent) => void;
-      onMouseUp?: (event: MouseEvent) => void;
-      onMouseMove?: (event: MouseEvent) => void;
-      onMouseEnter?: (event: MouseEvent) => void;
-      onMouseLeave?: (event: MouseEvent) => void;
-      onMouseOver?: (event: MouseEvent) => void;
-      onMouseOut?: (event: MouseEvent) => void;
-      onContextMenu?: (event: MouseEvent) => void;
-      onKeyDown?: (event: KeyboardEvent) => void;
-      onKeyUp?: (event: KeyboardEvent) => void;
+    interface DOMEventHandlers<E extends Element = HTMLElement> {
+      onClick?: ElementHandler<E, MouseEvent>;
+      onDblClick?: ElementHandler<E, MouseEvent>;
+      onMouseDown?: ElementHandler<E, MouseEvent>;
+      onMouseUp?: ElementHandler<E, MouseEvent>;
+      onMouseMove?: ElementHandler<E, MouseEvent>;
+      onMouseEnter?: ElementHandler<E, MouseEvent>;
+      onMouseLeave?: ElementHandler<E, MouseEvent>;
+      onMouseOver?: ElementHandler<E, MouseEvent>;
+      onMouseOut?: ElementHandler<E, MouseEvent>;
+      onContextMenu?: ElementHandler<E, MouseEvent>;
+      onKeyDown?: ElementHandler<E, KeyboardEvent>;
+      onKeyUp?: ElementHandler<E, KeyboardEvent>;
       /** @deprecated Use onKeyDown or onKeyUp instead. */
-      onKeyPress?: (event: KeyboardEvent) => void;
-      onFocus?: (event: FocusEvent) => void;
-      onBlur?: (event: FocusEvent) => void;
-      onChange?: (event: Event) => void;
-      onInput?: (event: InputEvent) => void;
-      onSubmit?: (event: SubmitEvent) => void;
-      onReset?: (event: Event) => void;
-      onScroll?: (event: Event) => void;
-      onWheel?: (event: WheelEvent) => void;
-      onPointerDown?: (event: PointerEvent) => void;
-      onPointerUp?: (event: PointerEvent) => void;
-      onPointerMove?: (event: PointerEvent) => void;
-      onPointerEnter?: (event: PointerEvent) => void;
-      onPointerLeave?: (event: PointerEvent) => void;
-      onPointerOver?: (event: PointerEvent) => void;
-      onPointerOut?: (event: PointerEvent) => void;
-      onPointerCancel?: (event: PointerEvent) => void;
-      onTouchStart?: (event: TouchEvent) => void;
-      onTouchEnd?: (event: TouchEvent) => void;
-      onTouchMove?: (event: TouchEvent) => void;
-      onTouchCancel?: (event: TouchEvent) => void;
-      onDragStart?: (event: DragEvent) => void;
-      onDrag?: (event: DragEvent) => void;
-      onDragEnd?: (event: DragEvent) => void;
-      onDragEnter?: (event: DragEvent) => void;
-      onDragLeave?: (event: DragEvent) => void;
-      onDragOver?: (event: DragEvent) => void;
-      onDrop?: (event: DragEvent) => void;
-      onLoad?: (event: Event) => void;
-      onError?: (event: Event) => void;
-      onAnimationStart?: (event: AnimationEvent) => void;
-      onAnimationEnd?: (event: AnimationEvent) => void;
-      onAnimationIteration?: (event: AnimationEvent) => void;
-      onTransitionEnd?: (event: TransitionEvent) => void;
-      onTransitionStart?: (event: TransitionEvent) => void;
-      onSelect?: (event: Event) => void;
-      onCopy?: (event: ClipboardEvent) => void;
-      onCut?: (event: ClipboardEvent) => void;
-      onPaste?: (event: ClipboardEvent) => void;
+      onKeyPress?: ElementHandler<E, KeyboardEvent>;
+      onFocus?: ElementHandler<E, FocusEvent>;
+      onBlur?: ElementHandler<E, FocusEvent>;
+      onChange?: ElementHandler<E, Event>;
+      onInput?: ElementHandler<E, InputEvent>;
+      onSubmit?: ElementHandler<E, SubmitEvent>;
+      onReset?: ElementHandler<E, Event>;
+      onScroll?: ElementHandler<E, Event>;
+      onWheel?: ElementHandler<E, WheelEvent>;
+      onPointerDown?: ElementHandler<E, PointerEvent>;
+      onPointerUp?: ElementHandler<E, PointerEvent>;
+      onPointerMove?: ElementHandler<E, PointerEvent>;
+      onPointerEnter?: ElementHandler<E, PointerEvent>;
+      onPointerLeave?: ElementHandler<E, PointerEvent>;
+      onPointerOver?: ElementHandler<E, PointerEvent>;
+      onPointerOut?: ElementHandler<E, PointerEvent>;
+      onPointerCancel?: ElementHandler<E, PointerEvent>;
+      onTouchStart?: ElementHandler<E, TouchEvent>;
+      onTouchEnd?: ElementHandler<E, TouchEvent>;
+      onTouchMove?: ElementHandler<E, TouchEvent>;
+      onTouchCancel?: ElementHandler<E, TouchEvent>;
+      onDragStart?: ElementHandler<E, DragEvent>;
+      onDrag?: ElementHandler<E, DragEvent>;
+      onDragEnd?: ElementHandler<E, DragEvent>;
+      onDragEnter?: ElementHandler<E, DragEvent>;
+      onDragLeave?: ElementHandler<E, DragEvent>;
+      onDragOver?: ElementHandler<E, DragEvent>;
+      onDrop?: ElementHandler<E, DragEvent>;
+      onLoad?: ElementHandler<E, Event>;
+      onError?: ElementHandler<E, Event>;
+      onAnimationStart?: ElementHandler<E, AnimationEvent>;
+      onAnimationEnd?: ElementHandler<E, AnimationEvent>;
+      onAnimationIteration?: ElementHandler<E, AnimationEvent>;
+      onTransitionEnd?: ElementHandler<E, TransitionEvent>;
+      onTransitionStart?: ElementHandler<E, TransitionEvent>;
+      onSelect?: ElementHandler<E, Event>;
+      onCopy?: ElementHandler<E, ClipboardEvent>;
+      onCut?: ElementHandler<E, ClipboardEvent>;
+      onPaste?: ElementHandler<E, ClipboardEvent>;
     }
 
     // ---------------------------------------------------------------------------
@@ -262,13 +341,26 @@ declare global {
     // Base HTML attributes — extended by all element-specific interfaces.
     // The [key: string] fallback allows arbitrary data-* and unknown attributes.
     // ---------------------------------------------------------------------------
-    interface HTMLAttributes
-      extends DOMEventHandlers, SyntheticEventHandlers, LifecycleEventHandlers, AriaAttributes {
+    interface HTMLAttributes<E extends Element = HTMLElement>
+      extends
+        DOMEventHandlers<E>,
+        SyntheticEventHandlers<E>,
+        LifecycleEventHandlers,
+        AriaAttributes {
       // Framework metadata — not written to the DOM
       children?: unknown;
       key?: unknown;
       // Global HTML attributes
       id?: MaybeReactive<string>;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
+      class?: MaybeReactive<string>;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
       className?: MaybeReactive<string>;
       style?: MaybeReactive<string | CSSProperties>;
       title?: MaybeReactive<string>;
@@ -290,7 +382,10 @@ declare global {
       >;
       translate?: MaybeReactive<"yes" | "no">;
       popover?: MaybeReactive<"auto" | "manual" | "">;
-      // Catch-all for data-* attributes and any unknown attributes
+      // data-* is always the app's: Fast reads none of them (PRD-133). A boolean or a
+      // number renders as its text; null and undefined leave the attribute out.
+      [key: `data-${string}`]: MaybeReactive<string | number | boolean | null | undefined>;
+      // Catch-all for any other attribute
       [key: string]: unknown;
     }
 
@@ -298,7 +393,7 @@ declare global {
     // Element-specific attribute interfaces
     // ---------------------------------------------------------------------------
 
-    interface AnchorHTMLAttributes extends HTMLAttributes {
+    interface AnchorHTMLAttributes extends HTMLAttributes<HTMLAnchorElement> {
       href?: MaybeReactive<string>;
       target?: MaybeReactive<"_blank" | "_self" | "_parent" | "_top" | string>;
       rel?: MaybeReactive<string>;
@@ -308,12 +403,16 @@ declare global {
       ping?: MaybeReactive<string>;
       type?: MaybeReactive<string>;
       referrerpolicy?: MaybeReactive<ReferrerPolicy>;
-      // Fast SPA navigation props — not written to the DOM
-      "data-active"?: string;
+      // Fast SPA navigation props, not written to the DOM
+      /**
+       * A class added while this link's path is the current page, and removed when it
+       * is not. Other classes are untouched. The link also gets `aria-current="page"`.
+       */
+      activeClass?: MaybeReactive<string>;
       prefetch?: boolean;
     }
 
-    interface ButtonHTMLAttributes extends HTMLAttributes {
+    interface ButtonHTMLAttributes extends HTMLAttributes<HTMLButtonElement> {
       disabled?: MaybeReactive<boolean>;
       form?: MaybeReactive<string>;
       formaction?: MaybeReactive<string>;
@@ -328,7 +427,7 @@ declare global {
       popovertargetaction?: MaybeReactive<"hide" | "show" | "toggle">;
     }
 
-    interface InputHTMLAttributes extends HTMLAttributes {
+    interface InputHTMLAttributes extends HTMLAttributes<HTMLInputElement> {
       accept?: MaybeReactive<string>;
       alt?: MaybeReactive<string>;
       autocomplete?: MaybeReactive<string>;
@@ -388,7 +487,7 @@ declare global {
       width?: MaybeReactive<number | string>;
     }
 
-    interface SelectHTMLAttributes extends HTMLAttributes {
+    interface SelectHTMLAttributes extends HTMLAttributes<HTMLSelectElement> {
       autocomplete?: MaybeReactive<string>;
       disabled?: MaybeReactive<boolean>;
       form?: MaybeReactive<string>;
@@ -400,7 +499,7 @@ declare global {
       "bind:value"?: Bindable<string | number | null | readonly string[]>;
     }
 
-    interface TextareaHTMLAttributes extends HTMLAttributes {
+    interface TextareaHTMLAttributes extends HTMLAttributes<HTMLTextAreaElement> {
       autocomplete?: MaybeReactive<string>;
       cols?: MaybeReactive<number>;
       dirname?: MaybeReactive<string>;
@@ -418,7 +517,7 @@ declare global {
       "bind:value"?: Bindable<string>;
     }
 
-    interface FormHTMLAttributes extends HTMLAttributes {
+    interface FormHTMLAttributes extends HTMLAttributes<HTMLFormElement> {
       acceptcharset?: MaybeReactive<string>;
       action?: MaybeReactive<string>;
       autocomplete?: MaybeReactive<"on" | "off">;
@@ -432,7 +531,7 @@ declare global {
       target?: MaybeReactive<string>;
     }
 
-    interface ImageHTMLAttributes extends HTMLAttributes {
+    interface ImageHTMLAttributes extends HTMLAttributes<HTMLImageElement> {
       alt?: MaybeReactive<string>;
       crossorigin?: MaybeReactive<"anonymous" | "use-credentials" | "">;
       decoding?: MaybeReactive<"sync" | "async" | "auto">;
@@ -448,14 +547,14 @@ declare global {
       width?: MaybeReactive<number | string>;
     }
 
-    interface LabelHTMLAttributes extends HTMLAttributes {
+    interface LabelHTMLAttributes extends HTMLAttributes<HTMLLabelElement> {
       /** Preferred camelCase alias for the `for` attribute. */
       htmlFor?: MaybeReactive<string>;
       for?: MaybeReactive<string>;
       form?: MaybeReactive<string>;
     }
 
-    interface ScriptHTMLAttributes extends HTMLAttributes {
+    interface ScriptHTMLAttributes extends HTMLAttributes<HTMLScriptElement> {
       async?: MaybeReactive<boolean>;
       crossorigin?: MaybeReactive<string>;
       defer?: MaybeReactive<boolean>;
@@ -466,7 +565,7 @@ declare global {
       type?: MaybeReactive<string>;
     }
 
-    interface LinkHTMLAttributes extends HTMLAttributes {
+    interface LinkHTMLAttributes extends HTMLAttributes<HTMLLinkElement> {
       as?: MaybeReactive<string>;
       crossorigin?: MaybeReactive<string>;
       disabled?: MaybeReactive<boolean>;
@@ -482,7 +581,7 @@ declare global {
       type?: MaybeReactive<string>;
     }
 
-    interface MetaHTMLAttributes extends HTMLAttributes {
+    interface MetaHTMLAttributes extends HTMLAttributes<HTMLMetaElement> {
       charset?: MaybeReactive<string>;
       content?: MaybeReactive<string>;
       "http-equiv"?: MaybeReactive<string>;
@@ -490,19 +589,19 @@ declare global {
       media?: MaybeReactive<string>;
     }
 
-    interface TableHTMLAttributes extends HTMLAttributes {
+    interface TableHTMLAttributes extends HTMLAttributes<HTMLTableElement> {
       cellpadding?: MaybeReactive<string | number>;
       cellspacing?: MaybeReactive<string | number>;
       summary?: MaybeReactive<string>;
     }
 
-    interface TdHTMLAttributes extends HTMLAttributes {
+    interface TdHTMLAttributes extends HTMLAttributes<HTMLTableCellElement> {
       colspan?: MaybeReactive<number>;
       headers?: MaybeReactive<string>;
       rowspan?: MaybeReactive<number>;
     }
 
-    interface ThHTMLAttributes extends HTMLAttributes {
+    interface ThHTMLAttributes extends HTMLAttributes<HTMLTableCellElement> {
       abbr?: MaybeReactive<string>;
       colspan?: MaybeReactive<number>;
       headers?: MaybeReactive<string>;
@@ -510,7 +609,7 @@ declare global {
       scope?: MaybeReactive<"col" | "colgroup" | "row" | "rowgroup">;
     }
 
-    interface IframeHTMLAttributes extends HTMLAttributes {
+    interface IframeHTMLAttributes extends HTMLAttributes<HTMLIFrameElement> {
       allow?: MaybeReactive<string>;
       allowfullscreen?: MaybeReactive<boolean>;
       height?: MaybeReactive<number | string>;
@@ -523,7 +622,7 @@ declare global {
       width?: MaybeReactive<number | string>;
     }
 
-    interface VideoHTMLAttributes extends HTMLAttributes {
+    interface VideoHTMLAttributes extends HTMLAttributes<HTMLVideoElement> {
       autoplay?: MaybeReactive<boolean>;
       controls?: MaybeReactive<boolean>;
       controlslist?: MaybeReactive<string>;
@@ -540,7 +639,7 @@ declare global {
       width?: MaybeReactive<number | string>;
     }
 
-    interface AudioHTMLAttributes extends HTMLAttributes {
+    interface AudioHTMLAttributes extends HTMLAttributes<HTMLAudioElement> {
       autoplay?: MaybeReactive<boolean>;
       controls?: MaybeReactive<boolean>;
       crossorigin?: MaybeReactive<"anonymous" | "use-credentials" | "">;
@@ -550,7 +649,7 @@ declare global {
       src?: MaybeReactive<string>;
     }
 
-    interface SourceHTMLAttributes extends HTMLAttributes {
+    interface SourceHTMLAttributes extends HTMLAttributes<HTMLSourceElement> {
       height?: MaybeReactive<number | string>;
       media?: MaybeReactive<string>;
       sizes?: MaybeReactive<string>;
@@ -560,7 +659,7 @@ declare global {
       width?: MaybeReactive<number | string>;
     }
 
-    interface TrackHTMLAttributes extends HTMLAttributes {
+    interface TrackHTMLAttributes extends HTMLAttributes<HTMLTrackElement> {
       default?: MaybeReactive<boolean>;
       kind?: MaybeReactive<"subtitles" | "captions" | "descriptions" | "chapters" | "metadata">;
       label?: MaybeReactive<string>;
@@ -568,65 +667,65 @@ declare global {
       srclang?: MaybeReactive<string>;
     }
 
-    interface OptionHTMLAttributes extends HTMLAttributes {
+    interface OptionHTMLAttributes extends HTMLAttributes<HTMLOptionElement> {
       disabled?: MaybeReactive<boolean>;
       label?: MaybeReactive<string>;
       selected?: MaybeReactive<boolean>;
       value?: MaybeReactive<string | number | readonly string[]>;
     }
 
-    interface OptgroupHTMLAttributes extends HTMLAttributes {
+    interface OptgroupHTMLAttributes extends HTMLAttributes<HTMLOptGroupElement> {
       disabled?: MaybeReactive<boolean>;
       label?: MaybeReactive<string>;
     }
 
-    interface FieldsetHTMLAttributes extends HTMLAttributes {
+    interface FieldsetHTMLAttributes extends HTMLAttributes<HTMLFieldSetElement> {
       disabled?: MaybeReactive<boolean>;
       form?: MaybeReactive<string>;
       name?: MaybeReactive<string>;
     }
 
-    interface DetailsHTMLAttributes extends HTMLAttributes {
+    interface DetailsHTMLAttributes extends HTMLAttributes<HTMLDetailsElement> {
       open?: MaybeReactive<boolean>;
       name?: MaybeReactive<string>;
     }
 
-    interface DialogHTMLAttributes extends HTMLAttributes {
+    interface DialogHTMLAttributes extends HTMLAttributes<HTMLDialogElement> {
       open?: MaybeReactive<boolean>;
     }
 
-    interface ColHTMLAttributes extends HTMLAttributes {
+    interface ColHTMLAttributes extends HTMLAttributes<HTMLTableColElement> {
       span?: MaybeReactive<number>;
       width?: MaybeReactive<number | string>;
     }
 
-    interface ColgroupHTMLAttributes extends HTMLAttributes {
+    interface ColgroupHTMLAttributes extends HTMLAttributes<HTMLTableColElement> {
       span?: MaybeReactive<number>;
     }
 
-    interface OlHTMLAttributes extends HTMLAttributes {
+    interface OlHTMLAttributes extends HTMLAttributes<HTMLOListElement> {
       reversed?: MaybeReactive<boolean>;
       start?: MaybeReactive<number>;
       type?: MaybeReactive<"1" | "a" | "A" | "i" | "I">;
     }
 
-    interface LiHTMLAttributes extends HTMLAttributes {
+    interface LiHTMLAttributes extends HTMLAttributes<HTMLLIElement> {
       value?: MaybeReactive<number>;
     }
 
-    interface BlockquoteHTMLAttributes extends HTMLAttributes {
+    interface BlockquoteHTMLAttributes extends HTMLAttributes<HTMLQuoteElement> {
       cite?: MaybeReactive<string>;
     }
 
-    interface TimeHTMLAttributes extends HTMLAttributes {
+    interface TimeHTMLAttributes extends HTMLAttributes<HTMLTimeElement> {
       datetime?: MaybeReactive<string>;
     }
 
-    interface DataHTMLAttributes extends HTMLAttributes {
+    interface DataHTMLAttributes extends HTMLAttributes<HTMLDataElement> {
       value?: MaybeReactive<string | readonly string[] | number>;
     }
 
-    interface MeterHTMLAttributes extends HTMLAttributes {
+    interface MeterHTMLAttributes extends HTMLAttributes<HTMLMeterElement> {
       form?: MaybeReactive<string>;
       high?: MaybeReactive<number>;
       low?: MaybeReactive<number>;
@@ -636,20 +735,29 @@ declare global {
       value?: MaybeReactive<string | readonly string[] | number>;
     }
 
-    interface ProgressHTMLAttributes extends HTMLAttributes {
+    interface ProgressHTMLAttributes extends HTMLAttributes<HTMLProgressElement> {
       max?: MaybeReactive<number | string>;
       value?: MaybeReactive<string | number>;
     }
 
-    interface SlotHTMLAttributes extends HTMLAttributes {
+    interface SlotHTMLAttributes extends HTMLAttributes<HTMLSlotElement> {
       name?: MaybeReactive<string>;
     }
 
     // SVG — broad catch-all since SVG has hundreds of attributes
-    interface SVGAttributes
-      extends DOMEventHandlers, SyntheticEventHandlers, LifecycleEventHandlers {
+    interface SVGAttributes<E extends Element = SVGElement>
+      extends DOMEventHandlers<E>, SyntheticEventHandlers<E>, LifecycleEventHandlers {
       children?: unknown;
       key?: unknown;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
+      class?: MaybeReactive<string>;
+      /**
+       * The element's class list. `class` and `className` are the same attribute;
+       * given both, they are joined with a space, `class` first.
+       */
       className?: MaybeReactive<string>;
       style?: MaybeReactive<string | CSSProperties>;
       id?: MaybeReactive<string>;
@@ -701,6 +809,7 @@ declare global {
       href?: MaybeReactive<string>;
       "xlink:href"?: MaybeReactive<string>;
       xlinkHref?: MaybeReactive<string>;
+      [key: `data-${string}`]: MaybeReactive<string | number | boolean | null | undefined>;
       // Catch-all for remaining SVG attributes
       [key: string]: unknown;
     }
@@ -710,183 +819,184 @@ declare global {
     // ---------------------------------------------------------------------------
     interface IntrinsicElements {
       // Content sectioning
-      address: HTMLAttributes;
-      article: HTMLAttributes;
-      aside: HTMLAttributes;
-      footer: HTMLAttributes;
-      header: HTMLAttributes;
-      h1: HTMLAttributes;
-      h2: HTMLAttributes;
-      h3: HTMLAttributes;
-      h4: HTMLAttributes;
-      h5: HTMLAttributes;
-      h6: HTMLAttributes;
-      hgroup: HTMLAttributes;
-      main: HTMLAttributes;
-      nav: HTMLAttributes;
-      section: HTMLAttributes;
-      search: HTMLAttributes;
+      address: HTMLAttributes<HTMLElementTagNameMap["address"]>;
+      article: HTMLAttributes<HTMLElementTagNameMap["article"]>;
+      aside: HTMLAttributes<HTMLElementTagNameMap["aside"]>;
+      footer: HTMLAttributes<HTMLElementTagNameMap["footer"]>;
+      header: HTMLAttributes<HTMLElementTagNameMap["header"]>;
+      h1: HTMLAttributes<HTMLElementTagNameMap["h1"]>;
+      h2: HTMLAttributes<HTMLElementTagNameMap["h2"]>;
+      h3: HTMLAttributes<HTMLElementTagNameMap["h3"]>;
+      h4: HTMLAttributes<HTMLElementTagNameMap["h4"]>;
+      h5: HTMLAttributes<HTMLElementTagNameMap["h5"]>;
+      h6: HTMLAttributes<HTMLElementTagNameMap["h6"]>;
+      hgroup: HTMLAttributes<HTMLElementTagNameMap["hgroup"]>;
+      main: HTMLAttributes<HTMLElementTagNameMap["main"]>;
+      nav: HTMLAttributes<HTMLElementTagNameMap["nav"]>;
+      section: HTMLAttributes<HTMLElementTagNameMap["section"]>;
+      search: HTMLAttributes<HTMLElementTagNameMap["search"]>;
       // Text content
       blockquote: BlockquoteHTMLAttributes;
-      dd: HTMLAttributes;
-      div: HTMLAttributes;
-      dl: HTMLAttributes;
-      dt: HTMLAttributes;
-      figcaption: HTMLAttributes;
-      figure: HTMLAttributes;
-      hr: HTMLAttributes;
+      dd: HTMLAttributes<HTMLElementTagNameMap["dd"]>;
+      div: HTMLAttributes<HTMLElementTagNameMap["div"]>;
+      dl: HTMLAttributes<HTMLElementTagNameMap["dl"]>;
+      dt: HTMLAttributes<HTMLElementTagNameMap["dt"]>;
+      figcaption: HTMLAttributes<HTMLElementTagNameMap["figcaption"]>;
+      figure: HTMLAttributes<HTMLElementTagNameMap["figure"]>;
+      hr: HTMLAttributes<HTMLElementTagNameMap["hr"]>;
       li: LiHTMLAttributes;
-      menu: HTMLAttributes;
+      menu: HTMLAttributes<HTMLElementTagNameMap["menu"]>;
       ol: OlHTMLAttributes;
-      p: HTMLAttributes;
-      pre: HTMLAttributes;
-      ul: HTMLAttributes;
+      p: HTMLAttributes<HTMLElementTagNameMap["p"]>;
+      pre: HTMLAttributes<HTMLElementTagNameMap["pre"]>;
+      ul: HTMLAttributes<HTMLElementTagNameMap["ul"]>;
       // Inline text semantics
       a: AnchorHTMLAttributes;
-      abbr: HTMLAttributes;
-      b: HTMLAttributes;
-      bdi: HTMLAttributes;
-      bdo: HTMLAttributes;
-      br: HTMLAttributes;
-      cite: HTMLAttributes;
-      code: HTMLAttributes;
+      abbr: HTMLAttributes<HTMLElementTagNameMap["abbr"]>;
+      b: HTMLAttributes<HTMLElementTagNameMap["b"]>;
+      bdi: HTMLAttributes<HTMLElementTagNameMap["bdi"]>;
+      bdo: HTMLAttributes<HTMLElementTagNameMap["bdo"]>;
+      br: HTMLAttributes<HTMLElementTagNameMap["br"]>;
+      cite: HTMLAttributes<HTMLElementTagNameMap["cite"]>;
+      code: HTMLAttributes<HTMLElementTagNameMap["code"]>;
       data: DataHTMLAttributes;
-      dfn: HTMLAttributes;
-      em: HTMLAttributes;
-      i: HTMLAttributes;
-      kbd: HTMLAttributes;
-      mark: HTMLAttributes;
-      q: HTMLAttributes;
-      rp: HTMLAttributes;
-      rt: HTMLAttributes;
-      ruby: HTMLAttributes;
-      s: HTMLAttributes;
-      samp: HTMLAttributes;
-      small: HTMLAttributes;
-      span: HTMLAttributes;
-      strong: HTMLAttributes;
-      sub: HTMLAttributes;
-      sup: HTMLAttributes;
+      dfn: HTMLAttributes<HTMLElementTagNameMap["dfn"]>;
+      em: HTMLAttributes<HTMLElementTagNameMap["em"]>;
+      i: HTMLAttributes<HTMLElementTagNameMap["i"]>;
+      kbd: HTMLAttributes<HTMLElementTagNameMap["kbd"]>;
+      mark: HTMLAttributes<HTMLElementTagNameMap["mark"]>;
+      q: HTMLAttributes<HTMLElementTagNameMap["q"]>;
+      rp: HTMLAttributes<HTMLElementTagNameMap["rp"]>;
+      rt: HTMLAttributes<HTMLElementTagNameMap["rt"]>;
+      ruby: HTMLAttributes<HTMLElementTagNameMap["ruby"]>;
+      s: HTMLAttributes<HTMLElementTagNameMap["s"]>;
+      samp: HTMLAttributes<HTMLElementTagNameMap["samp"]>;
+      small: HTMLAttributes<HTMLElementTagNameMap["small"]>;
+      span: HTMLAttributes<HTMLElementTagNameMap["span"]>;
+      strong: HTMLAttributes<HTMLElementTagNameMap["strong"]>;
+      sub: HTMLAttributes<HTMLElementTagNameMap["sub"]>;
+      sup: HTMLAttributes<HTMLElementTagNameMap["sup"]>;
       time: TimeHTMLAttributes;
-      u: HTMLAttributes;
-      var: HTMLAttributes;
-      wbr: HTMLAttributes;
+      u: HTMLAttributes<HTMLElementTagNameMap["u"]>;
+      var: HTMLAttributes<HTMLElementTagNameMap["var"]>;
+      wbr: HTMLAttributes<HTMLElementTagNameMap["wbr"]>;
       // Image and multimedia
-      area: HTMLAttributes;
+      area: HTMLAttributes<HTMLElementTagNameMap["area"]>;
       audio: AudioHTMLAttributes;
       img: ImageHTMLAttributes;
-      map: HTMLAttributes;
+      map: HTMLAttributes<HTMLElementTagNameMap["map"]>;
       track: TrackHTMLAttributes;
       video: VideoHTMLAttributes;
       // Embedded content
-      embed: HTMLAttributes;
+      embed: HTMLAttributes<HTMLElementTagNameMap["embed"]>;
       iframe: IframeHTMLAttributes;
-      object: HTMLAttributes;
-      picture: HTMLAttributes;
+      object: HTMLAttributes<HTMLElementTagNameMap["object"]>;
+      picture: HTMLAttributes<HTMLElementTagNameMap["picture"]>;
       source: SourceHTMLAttributes;
       // Scripting
-      canvas: HTMLAttributes;
-      noscript: HTMLAttributes;
+      canvas: HTMLAttributes<HTMLElementTagNameMap["canvas"]>;
+      noscript: HTMLAttributes<HTMLElementTagNameMap["noscript"]>;
       script: ScriptHTMLAttributes;
       // Demarcating edits
-      del: HTMLAttributes;
-      ins: HTMLAttributes;
+      del: HTMLAttributes<HTMLElementTagNameMap["del"]>;
+      ins: HTMLAttributes<HTMLElementTagNameMap["ins"]>;
       // Table content
-      caption: HTMLAttributes;
+      caption: HTMLAttributes<HTMLElementTagNameMap["caption"]>;
       col: ColHTMLAttributes;
       colgroup: ColgroupHTMLAttributes;
       table: TableHTMLAttributes;
-      tbody: HTMLAttributes;
+      tbody: HTMLAttributes<HTMLElementTagNameMap["tbody"]>;
       td: TdHTMLAttributes;
-      tfoot: HTMLAttributes;
+      tfoot: HTMLAttributes<HTMLElementTagNameMap["tfoot"]>;
       th: ThHTMLAttributes;
-      thead: HTMLAttributes;
-      tr: HTMLAttributes;
+      thead: HTMLAttributes<HTMLElementTagNameMap["thead"]>;
+      tr: HTMLAttributes<HTMLElementTagNameMap["tr"]>;
       // Forms
       button: ButtonHTMLAttributes;
-      datalist: HTMLAttributes;
+      datalist: HTMLAttributes<HTMLElementTagNameMap["datalist"]>;
       fieldset: FieldsetHTMLAttributes;
       form: FormHTMLAttributes;
       input: InputHTMLAttributes;
       label: LabelHTMLAttributes;
-      legend: HTMLAttributes;
+      legend: HTMLAttributes<HTMLElementTagNameMap["legend"]>;
       meter: MeterHTMLAttributes;
       optgroup: OptgroupHTMLAttributes;
       option: OptionHTMLAttributes;
-      output: HTMLAttributes;
+      output: HTMLAttributes<HTMLElementTagNameMap["output"]>;
       progress: ProgressHTMLAttributes;
       select: SelectHTMLAttributes;
       textarea: TextareaHTMLAttributes;
       // Interactive elements
       details: DetailsHTMLAttributes;
       dialog: DialogHTMLAttributes;
-      summary: HTMLAttributes;
+      summary: HTMLAttributes<HTMLElementTagNameMap["summary"]>;
       // Web components
       slot: SlotHTMLAttributes;
-      template: HTMLAttributes;
+      template: HTMLAttributes<HTMLElementTagNameMap["template"]>;
       // Document metadata
-      base: HTMLAttributes;
-      head: HTMLAttributes;
+      base: HTMLAttributes<HTMLElementTagNameMap["base"]>;
+      head: HTMLAttributes<HTMLElementTagNameMap["head"]>;
       link: LinkHTMLAttributes;
       meta: MetaHTMLAttributes;
-      style: HTMLAttributes;
-      title: HTMLAttributes;
+      style: HTMLAttributes<HTMLElementTagNameMap["style"]>;
+      title: HTMLAttributes<HTMLElementTagNameMap["title"]>;
       // Root
-      body: HTMLAttributes;
-      html: HTMLAttributes;
+      body: HTMLAttributes<HTMLElementTagNameMap["body"]>;
+      html: HTMLAttributes<HTMLElementTagNameMap["html"]>;
       // SVG
-      svg: SVGAttributes;
-      animate: SVGAttributes;
-      animateMotion: SVGAttributes;
-      animateTransform: SVGAttributes;
-      circle: SVGAttributes;
-      clipPath: SVGAttributes;
-      defs: SVGAttributes;
-      desc: SVGAttributes;
-      ellipse: SVGAttributes;
-      feBlend: SVGAttributes;
-      feColorMatrix: SVGAttributes;
-      feComposite: SVGAttributes;
-      feConvolveMatrix: SVGAttributes;
-      feDiffuseLighting: SVGAttributes;
-      feDisplacementMap: SVGAttributes;
-      feFlood: SVGAttributes;
-      feGaussianBlur: SVGAttributes;
-      feImage: SVGAttributes;
-      feMerge: SVGAttributes;
-      feMergeNode: SVGAttributes;
-      feMorphology: SVGAttributes;
-      feOffset: SVGAttributes;
-      feSpecularLighting: SVGAttributes;
-      feTile: SVGAttributes;
-      feTurbulence: SVGAttributes;
-      filter: SVGAttributes;
-      foreignObject: SVGAttributes;
-      g: SVGAttributes;
-      image: SVGAttributes;
-      line: SVGAttributes;
-      linearGradient: SVGAttributes;
-      marker: SVGAttributes;
-      mask: SVGAttributes;
-      metadata: SVGAttributes;
-      mpath: SVGAttributes;
-      path: SVGAttributes;
-      pattern: SVGAttributes;
-      polygon: SVGAttributes;
-      polyline: SVGAttributes;
-      radialGradient: SVGAttributes;
-      rect: SVGAttributes;
-      set: SVGAttributes;
-      stop: SVGAttributes;
-      switch: SVGAttributes;
-      symbol: SVGAttributes;
-      text: SVGAttributes;
-      textPath: SVGAttributes;
-      tspan: SVGAttributes;
-      use: SVGAttributes;
-      view: SVGAttributes;
-      // Fallback for custom elements and any tag not listed above
-      [tag: string]: HTMLAttributes;
+      svg: SVGAttributes<SVGElementTagNameMap["svg"]>;
+      animate: SVGAttributes<SVGElementTagNameMap["animate"]>;
+      animateMotion: SVGAttributes<SVGElementTagNameMap["animateMotion"]>;
+      animateTransform: SVGAttributes<SVGElementTagNameMap["animateTransform"]>;
+      circle: SVGAttributes<SVGElementTagNameMap["circle"]>;
+      clipPath: SVGAttributes<SVGElementTagNameMap["clipPath"]>;
+      defs: SVGAttributes<SVGElementTagNameMap["defs"]>;
+      desc: SVGAttributes<SVGElementTagNameMap["desc"]>;
+      ellipse: SVGAttributes<SVGElementTagNameMap["ellipse"]>;
+      feBlend: SVGAttributes<SVGElementTagNameMap["feBlend"]>;
+      feColorMatrix: SVGAttributes<SVGElementTagNameMap["feColorMatrix"]>;
+      feComposite: SVGAttributes<SVGElementTagNameMap["feComposite"]>;
+      feConvolveMatrix: SVGAttributes<SVGElementTagNameMap["feConvolveMatrix"]>;
+      feDiffuseLighting: SVGAttributes<SVGElementTagNameMap["feDiffuseLighting"]>;
+      feDisplacementMap: SVGAttributes<SVGElementTagNameMap["feDisplacementMap"]>;
+      feFlood: SVGAttributes<SVGElementTagNameMap["feFlood"]>;
+      feGaussianBlur: SVGAttributes<SVGElementTagNameMap["feGaussianBlur"]>;
+      feImage: SVGAttributes<SVGElementTagNameMap["feImage"]>;
+      feMerge: SVGAttributes<SVGElementTagNameMap["feMerge"]>;
+      feMergeNode: SVGAttributes<SVGElementTagNameMap["feMergeNode"]>;
+      feMorphology: SVGAttributes<SVGElementTagNameMap["feMorphology"]>;
+      feOffset: SVGAttributes<SVGElementTagNameMap["feOffset"]>;
+      feSpecularLighting: SVGAttributes<SVGElementTagNameMap["feSpecularLighting"]>;
+      feTile: SVGAttributes<SVGElementTagNameMap["feTile"]>;
+      feTurbulence: SVGAttributes<SVGElementTagNameMap["feTurbulence"]>;
+      filter: SVGAttributes<SVGElementTagNameMap["filter"]>;
+      foreignObject: SVGAttributes<SVGElementTagNameMap["foreignObject"]>;
+      g: SVGAttributes<SVGElementTagNameMap["g"]>;
+      image: SVGAttributes<SVGElementTagNameMap["image"]>;
+      line: SVGAttributes<SVGElementTagNameMap["line"]>;
+      linearGradient: SVGAttributes<SVGElementTagNameMap["linearGradient"]>;
+      marker: SVGAttributes<SVGElementTagNameMap["marker"]>;
+      mask: SVGAttributes<SVGElementTagNameMap["mask"]>;
+      metadata: SVGAttributes<SVGElementTagNameMap["metadata"]>;
+      mpath: SVGAttributes<SVGElementTagNameMap["mpath"]>;
+      path: SVGAttributes<SVGElementTagNameMap["path"]>;
+      pattern: SVGAttributes<SVGElementTagNameMap["pattern"]>;
+      polygon: SVGAttributes<SVGElementTagNameMap["polygon"]>;
+      polyline: SVGAttributes<SVGElementTagNameMap["polyline"]>;
+      radialGradient: SVGAttributes<SVGElementTagNameMap["radialGradient"]>;
+      rect: SVGAttributes<SVGElementTagNameMap["rect"]>;
+      set: SVGAttributes<SVGElementTagNameMap["set"]>;
+      stop: SVGAttributes<SVGElementTagNameMap["stop"]>;
+      switch: SVGAttributes<SVGElementTagNameMap["switch"]>;
+      symbol: SVGAttributes<SVGElementTagNameMap["symbol"]>;
+      text: SVGAttributes<SVGElementTagNameMap["text"]>;
+      textPath: SVGAttributes<SVGElementTagNameMap["textPath"]>;
+      tspan: SVGAttributes<SVGElementTagNameMap["tspan"]>;
+      use: SVGAttributes<SVGElementTagNameMap["use"]>;
+      view: SVGAttributes<SVGElementTagNameMap["view"]>;
+      // Fallback for custom elements and any tag not listed above. The element
+      // type is wide enough that every listed tag, SVG included, still fits it.
+      [tag: string]: HTMLAttributes<HTMLElement | SVGElement>;
     }
   }
 }

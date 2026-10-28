@@ -1,41 +1,67 @@
 # state
 
-A single reactive value.
+A single reactive value that you replace. Its value is read-only: to change an object, write a new
+one, or hold it in a [`store()`](store.mdx) and edit it in place.
 
 ## API
 
 ```ts
 function state<T>(initial: T): State<T>
+function state<T>(initial: T, options: { readonly: false }): MutableState<T>
 
 interface State<T> {
-  value: T;                                    // get subscribes, set notifies
-  peek(): T;                                   // get without subscribing
-  subscribe(cb: (value: T) => void): () => void; // returns an unsubscribe
+  get value(): DeepReadonly<T>;                  // subscribes
+  set value(next: T | DeepReadonly<T>);          // notifies
+  peek(): DeepReadonly<T>;                       // get without subscribing
+  subscribe(cb: (value: DeepReadonly<T>) => void): () => void; // returns an unsubscribe
+}
+
+interface MutableState<T> {                      // state(x, { readonly: false })
+  value: T;
+  peek(): T;
+  subscribe(cb: (value: T) => void): () => void;
 }
 ```
 
-Import from `@fast/core` or `@fast/core/client`.
+Import `state` from `@fast/core` or `@fast/core/client`; the `State`, `MutableState` and
+`DeepReadonly` types from either.
+
+`DeepReadonly<T>` makes every member read-only all the way down: arrays become `ReadonlyArray`, a
+`Map` or `Set` its read-only view. Functions, `Date`, `RegExp`, `Error`, `Promise` and signals are left
+as they are. It is a type only: at runtime `.value` is your object, untouched and never frozen.
 
 | Member | Behaviour |
 |---|---|
 | `value` (read) | Inside a tracked scope, registers the active effect as a dependency. Outside one, a plain read. |
 | `value` (write) | Notifies every registered effect and external subscriber, unless the new value is `Object.is`-equal to the current one, in which case the write is dropped. |
-| `peek()` | Reads without registering a dependency. Use in event handlers and effects that must not re-subscribe. |
+| `peek()` | Reads without registering a dependency. Use in event handlers and effects that must not re-subscribe. Typed read-only like `value`. `snapshot(() => expr)` from `@fast/core` is the general form, for any expression. |
 | `subscribe(cb)` | Manual subscription, returns a disposer. In SSR mode this is a no-op, while get and set keep working so data can pass through a server render. |
 
 ## Why
 
 `state()` is the atom the whole model rests on. Everything else, `compute`, `store`, `query`, `form`, is built from it or behaves like it.
 
-The design decision worth knowing is that it is shallow, and that its equality check is `Object.is` on the reference. Writing a primitive equal to the current one is dropped, which is what you want. Writing the *same object* after mutating it is also dropped, which is usually not:
+The design decision worth knowing is that it tracks only `.value` itself, with `Object.is` on the reference. Writing a primitive equal to the current one is dropped, which is what you want. Editing inside an object notifies nobody, and writing the same object back is dropped too, so the page would keep showing the old data with no error. That is why the value is typed read-only: the edit is a TypeScript error instead of a silent bug.
 
 ```ts
-const s = state({ n: 1 });
-s.value.n = 2;
-s.value = s.value;   // Object.is says unchanged, so nothing notifies
+const s = state({ user: { name: "a" }, tags: ["x"] });
+
+s.value.user.name = "b";        // error: read-only
+s.value.tags.push("y");         // error: ReadonlyArray has no push
+
+s.value = { ...s.value, user: { ...s.value.user, name: "b" } };   // replace: notifies
+s.value = { ...s.value, tags: [...s.value.tags, "y"] };
 ```
 
-That is the case `store()` exists for. Reach for `state()` when the value is a primitive or is replaced wholesale, and for `store()` when it is an object you mutate.
+`state()` holds a value you replace; `store()` holds an object you edit in place, tracked per member. Each has its job:
+
+| | `state()` | `store()` |
+|---|---|---|
+| Holds | Any value: a primitive, an object, an array | An object or array |
+| Change it by | Replacing `.value` | Editing members: `s.user.name = "b"`, `s.list.push(x)` |
+| Readers notified | Everyone reading `.value` | Only readers of the member that changed |
+| Value type | `DeepReadonly<T>` | `T` |
+| Pick it for | Primitives, values from the server, data replaced as a whole | Forms of nested data, lists edited item by item |
 
 The `.value` property, rather than a getter and setter pair, exists so the compiler can see reads syntactically and so that reading and writing look symmetrical at the call site.
 
@@ -65,10 +91,33 @@ export default function Contact() {
 }
 ```
 
-On the server a module-level state is one value shared by every request, so only write it from
-the browser (event handlers, effects). Never put per-user data in it during a server render.
+On the server a `state()` is a constant: it holds its initial value and ignores writes, wherever it
+was made, so one visitor's value never reaches another's page. Writes take effect in the browser
+(event handlers, `onMount`); `fast dev` warns at each line that writes one on the server. See [server and shared state](server-and-shared-state.mdx)
+for where each kind of state lives on the server and the safe patterns.
 
-For objects, reach for `store()` instead. `state({ a: 1 })` is legal, but only replacing the whole object notifies; mutating `a` does nothing.
+For an object you edit, reach for `store()` instead. `state({ a: 1 })` is legal and typed read-only; change it with `s.value = { ...s.value, a: 2 }`.
+
+A read-only value passed to a function that takes a mutable type is a type error, because a `ReadonlyArray` is not assignable to an array: `sum(s.value)` fails when `sum(list: number[])`. Widen the parameter to `readonly number[]` (it never needed to write), or pass a copy with `[...s.value]`.
+
+The same applies to an annotated `compute()`: `compute<string[]>(() => s.value.tags)` is an error (TS4104). Annotate `compute<readonly string[]>`, or copy with `[...s.value.tags]`.
+
+### The off switch
+
+`state(initial, { readonly: false })` types `.value` and `peek()` as plain `T`, as before. Nothing else changes: an edit inside the object still notifies nobody. Use it for a value you never render from, such as a buffer only an event handler reads, or while migrating code. A cast works too.
+
+```ts
+const buffer = state<number[]>([], { readonly: false });
+buffer.value.push(1);   // compiles, notifies nobody
+```
+
+Pass the options inline, or mark a variable `as const`. A plain variable widens `readonly` to `boolean` and picks the read-only overload:
+
+```ts
+const o = { readonly: false };
+state([], o);                          // State: still read-only
+state([], { readonly: false } as const); // MutableState
+```
 
 ## Compared with
 

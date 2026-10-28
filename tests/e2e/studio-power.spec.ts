@@ -124,7 +124,7 @@ test.describe("Save as test", () => {
 });
 
 test.describe("Apply", () => {
-  const pageFile = join(FIXTURE, "pages", "apply-me", "page.tsx");
+  const pageFile = join(FIXTURE, "routes", "apply-me", "index.tsx");
   let original = "";
   test.beforeEach(() => {
     original = readFileSync(pageFile, "utf8");

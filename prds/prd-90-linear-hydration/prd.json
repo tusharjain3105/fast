@@ -1,0 +1,12 @@
+[
+  {
+    "category": "non-functional",
+    "description": "Hydration finds event-bound elements in one pass, so its cost grows linearly with the page",
+    "steps": [
+      "Step 1: Write a core test that counts subtree searches while hydrating 10 and 1000 bindings and expects the same count, plus a partial-hydration scoping test",
+      "Step 2: Build an id to element map in one pass in attachCollectedBindings and attach from it",
+      "Step 3: Run the core and CLI suites, every e2e config, and bun run bench self before and after (1000 rows within 15x of 100 rows)"
+    ],
+    "passes": false
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "A re-running effect unsubscribes from its old sources, so subscriber sets stay bounded and dynamic dependencies are dropped",
+    "steps": [
+      "Step 1: Write core tests for constant subscriber counts after 10k updates, a branch that stops reading a source, collected closures, and flat per-write time",
+      "Step 2: Track each effect's sources and remove it from them before it re-runs, for state, compute and store",
+      "Step 3: Run the core and CLI suites, every e2e config, and bun run bench self before and after"
+    ],
+    "passes": false
+  }
+]

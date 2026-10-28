@@ -2,6 +2,7 @@
 
 export { conditional, ErrorBoundary, For, Match, Show, Switch } from "./dom/control-flow";
 export { registerEvent, registerLifecycle } from "./dom/events";
+export { setAriaCurrent } from "./dom/active-link";
 export { Fragment, h } from "./dom/h";
 export { Outlet } from "./dom/layout-outlet";
 export type { LazyProps } from "./dom/lazy-component";
@@ -22,19 +23,34 @@ export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
 export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
+export { socket, type SocketClient, type SocketStatus } from "./socket/client";
 export { compute } from "./reactivity/compute";
+export { snapshot } from "./reactivity/context";
 export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
 export { live } from "./reactivity/live";
 // Re-export core primitives for client-side use
+export type { DeepReadonly, MutableState, State, StateOptions } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
+export { setTitleConfig } from "./router/client-title";
 export { registerRoutes } from "./router/routes";
+export { resolveTitle } from "./router/title";
+export type { ResolveTitleInput, TitleConfig, TitleModule } from "./router/title";
 export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
 
+import { fireMountLifecycles, fireUnmountLifecycles } from "./dom/events";
 import { _hardNavigate } from "./dom/layout-outlet";
-import { navigate } from "./router/url";
-import { hydrateApp } from "./ssr/hydrate";
+import {
+  buildInCleanupScope,
+  type CleanupScope,
+  createCleanupScope,
+  disposeScope,
+} from "./reactivity/cleanup";
+import { _isPageLoading } from "./router/hash-scroll";
+import { navigationUrl } from "./router/nav-url";
+import { _samePageHashLink, navigate } from "./router/url";
+import { _takeHydratedAppScope, hydrateApp } from "./ssr/hydrate";
 
 type ClientComponent = (props: Record<string, unknown>) => Node;
 
@@ -44,10 +60,27 @@ type ClientComponent = (props: Record<string, unknown>) => Node;
  */
 export function mountApp(Page: ClientComponent, container?: Element): void {
   const root = container || document.getElementById("app") || document.body;
-  const result = Page({});
-  if (result instanceof Node) {
-    root.appendChild(result);
+  // The app root's cleanup scope: everything rendered below belongs to some scope.
+  const scope = createCleanupScope(null);
+  appScopes.set(root, scope);
+  const result = buildInCleanupScope(scope, () => Page({}));
+  if (!(result instanceof Node)) return;
+  // Captured before appending: appending a DocumentFragment empties it.
+  const inserted = result instanceof DocumentFragment ? Array.from(result.childNodes) : [result];
+  root.appendChild(result);
+  for (const node of inserted) if (node instanceof Element) fireMountLifecycles(node);
+}
+
+const appScopes = new WeakMap<Element, CleanupScope>();
+
+/** Removes an app mounted with mountApp() or hydrated with hydrateApp() and disposes everything it made. Internal. */
+export function _unmountApp(container: Element): void {
+  for (const node of Array.from(container.childNodes)) {
+    if (node instanceof Element) fireUnmountLifecycles(node);
   }
+  container.replaceChildren();
+  disposeScope(appScopes.get(container) ?? _takeHydratedAppScope(container));
+  appScopes.delete(container);
 }
 
 // Guard so repeated bootstrap()/initRouter() calls attach the click listener once.
@@ -93,10 +126,26 @@ export function initRouter(): void {
       return;
     }
     if (resolved.origin !== window.location.origin) return;
+    // A hash on this same page is the browser's job: it scrolls, adds a history
+    // entry and fires hashchange, which the url store follows. Not while a page
+    // loads: the address bar then shows the new URL over the old page.
+    if (!_isPageLoading() && isSamePageHash(resolved, href)) {
+      _samePageHashLink(resolved.href);
+      return;
+    }
 
     event.preventDefault();
     navigate(resolved.pathname + resolved.search + resolved.hash);
   });
+}
+
+function isSamePageHash(resolved: URL, href: string): boolean {
+  // `new URL("#", base).hash` is "", so the raw href is what says a fragment is there.
+  if (!href.includes("#")) return false;
+  return (
+    Object.is(resolved.pathname, window.location.pathname) &&
+    Object.is(resolved.search, window.location.search)
+  );
 }
 
 /**
@@ -122,7 +171,7 @@ export interface NavPartial {
 }
 
 /**
- * Fetches a route as a Fast navigation (X-Fast-Nav: 1) so the server returns a
+ * Fetches a route as a Fast navigation (its `/__fast/nav` URL) so the server returns a
  * JSON partial (PRD-25 dual-response) rather than a full HTML document.
  *
  * A middleware redirect is followed with a full page load, because the
@@ -130,7 +179,7 @@ export interface NavPartial {
  * answer for it. The partial is still returned so a caller can see why.
  */
 export async function navFetch(href: string): Promise<NavPartial> {
-  const res = await fetch(href, { headers: { "X-Fast-Nav": "1" } });
+  const res = await fetch(navigationUrl(href, "nav"));
   const partial = (await res.json()) as NavPartial;
   if (typeof partial.redirect === "string") _hardNavigate(partial.redirect);
   return partial;

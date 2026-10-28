@@ -14,7 +14,7 @@ import { transform } from "../src/index";
 // ---------------------------------------------------------------------------
 // Function calls containing reactive args
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — function call with reactive argument", () => {
+describe("compiler edge-cases: function call with reactive argument", () => {
   it("{fn(name)} wraps and rewrites name to name.value", () => {
     // greet(name) passes the signal object, not its value.
     // Expected: compute(() => greet(name.value))
@@ -49,7 +49,7 @@ describe("compiler edge-cases — function call with reactive argument", () => {
 // ---------------------------------------------------------------------------
 // Method calls on reactive identifiers
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — method call on reactive identifier", () => {
+describe("compiler edge-cases: method call on reactive identifier", () => {
   it("{name.toUpperCase()} wraps and rewrites to name.value.toUpperCase()", () => {
     // Without rewrite: name.toUpperCase() calls .toUpperCase() on the signal
     // object itself (returns undefined), not on the string value.
@@ -74,7 +74,7 @@ describe("compiler edge-cases — method call on reactive identifier", () => {
 // ---------------------------------------------------------------------------
 // Template literal with reactive identifiers
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — template literal with reactive identifier", () => {
+describe("compiler edge-cases: template literal with reactive identifier", () => {
   // oxlint-disable-next-line no-template-curly-in-string -- test pattern
   it("{`Hello ${name}!`} wraps and rewrites name to name.value", () => {
     const src = `
@@ -106,7 +106,7 @@ describe("compiler edge-cases — template literal with reactive identifier", ()
 // ---------------------------------------------------------------------------
 // Reactive identifier in ternary / logical branches
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — reactive identifier in conditional branch", () => {
+describe("compiler edge-cases: reactive identifier in conditional branch", () => {
   it("{flag ? name : 'guest'} rewrites name and wraps", () => {
     const src = `
       const name = state("John");
@@ -138,7 +138,7 @@ describe("compiler edge-cases — reactive identifier in conditional branch", ()
 // ---------------------------------------------------------------------------
 // Variable shadowing — local binding with same name as reactive state
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — variable shadowing", () => {
+describe("compiler edge-cases: variable shadowing", () => {
   it("reactive identifier NOT in JSXExpressionContainer is never rewritten", () => {
     // The reactive `name` at file scope must not cause rewrites outside JSX.
     // This is guaranteed because the transform only touches JSXExpressionContainers.
@@ -175,7 +175,7 @@ describe("compiler edge-cases — variable shadowing", () => {
     expect(() => transform("test.tsx", src)).toThrow("shadows the built-in compute() function");
   });
 
-  it("function parameter with same name as state var — compiler cannot detect scope", () => {
+  it("function parameter with same name as state var: compiler cannot detect scope", () => {
     // Known limitation: the compiler performs a file-level scan for state()/compute()
     // declarations. It does not track lexical scope. A function parameter named
     // identically to a state variable will be incorrectly rewritten.
@@ -198,7 +198,7 @@ describe("compiler edge-cases — variable shadowing", () => {
 // ---------------------------------------------------------------------------
 // Already-correct .value accesses — must not double-rewrite
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — no double-rewrite on .value access", () => {
+describe("compiler edge-cases: no double-rewrite on .value access", () => {
   it("{name.value} where name is declared as state is not rewritten to name.value.value", () => {
     const src = `
       const name = state("John");
@@ -225,7 +225,7 @@ describe("compiler edge-cases — no double-rewrite on .value access", () => {
 // ---------------------------------------------------------------------------
 // Reactive identifier in JSX attribute (not just children)
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — JSX attribute expressions", () => {
+describe("compiler edge-cases: JSX attribute expressions", () => {
   it("{fn(count)} in attribute is wrapped", () => {
     const src = `
       const count = state(0);
@@ -250,7 +250,7 @@ describe("compiler edge-cases — JSX attribute expressions", () => {
 // ---------------------------------------------------------------------------
 // Non-reactive expressions that must NOT be wrapped
 // ---------------------------------------------------------------------------
-describe("compiler edge-cases — no spurious wrapping", () => {
+describe("compiler edge-cases: no spurious wrapping", () => {
   it("{items.length} on plain array is never wrapped", () => {
     const src = `function Foo() { return <div>{items.length}</div>; }`;
     const { code } = transform("test.tsx", src);

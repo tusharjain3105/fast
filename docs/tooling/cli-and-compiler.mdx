@@ -14,6 +14,7 @@ fast build               # production build
 fast build --compile     # production build, plus a standalone binary
 fast build --no-audit    # skip the client bundle audit
 fast start               # serve a production build
+fast config [--json]     # print the resolved fast.config.ts
 fast studio              # open Fast Studio
 fast upgrade             # move the app to the newest local release
 fast --version           # print the CLI version
@@ -22,7 +23,14 @@ fast db:push             # apply schema directly, development only
 fast db:migrate          # generate and apply pending migrations
 fast db:rollback         # revert the most recent migration
 fast db:seed [--reset]   # run db/seed.ts
-fast db:studio [--port]  # launch the database browser
+
+fast flows [--db <path>] [--json]            # flows, live runs per state, failing effects
+fast flows show <run-id>                     # a run's timeline
+fast flows retry <run-id> <effect>           # run a failed effect again
+fast flows cancel <run-id>                   # end a live run in cancelled
+fast flows send <run-id> <event> [json]      # send a server event
+fast flows advance <run-id> <duration>       # development only: move its timers earlier
+fast flows upgrade <flow> [--from <v>] [--map old:new]
 ```
 
 Compiler, from `@fast/compiler`:
@@ -43,7 +51,13 @@ What `transform` does to your source:
 | `onClickOutside`, `onVisible`, and the other seven | The matching `register*` call |
 | `key={item.id}` on a component | `data-fast-key` on the component's SSR root |
 
+With `{ ssr: true }`, `transform` also compiles the module for the server: each HTML element becomes a precomputed string template with its dynamic values in place, and renders byte-identical markup to the default path. An element with both `class` and `className` keeps the default path, where the runtime joins them into one class list, `class` first. An `<a>` with `activeClass` keeps the default path too, where the runtime joins that class on the active link. An element whose dynamic attributes are all plain names (not `className`, `style` or an `on` handler) also gets a renderer of its own, which writes the markup in one concatenation when every value is plain text, a number or already rendered markup, and hands anything reactive to the template. The CLI applies it to server modules only; a browser never receives this output.
+
 `stripServerExports` removes method exports by span, across every export form, which is how a `.server.ts` becomes a client stub.
+
+`fast.config.ts` keys, with their types and defaults, are in [fast.config.ts](config.mdx). The ones this page covers: `ssr.templates` compiles server modules' markup to string templates (`false` renders every element through the JSX runtime), and `dev.fastUpdateNotice` has `fast dev` say when Fast's own server code changed under it.
+
+`FAST_SSR_TEMPLATES` overrides `ssr.templates` in either direction: `0` or `false` turns it off, `1` or `true` turns it on. Any other value is ignored with a warning.
 
 The build also runs a bundle audit over the emitted client chunks and fails when server-only content appears. Apps can carry an exemption in `package.json`, which must state why.
 
@@ -52,6 +66,10 @@ The build also runs a bundle audit over the emitted client chunks and fails when
 **oxc-parser plus MagicString, not a full AST rewrite.** The compiler parses to find spans and patches the original source in place rather than regenerating it from a tree. That preserves formatting, keeps source maps honest, and means a construct the compiler does not care about passes through untouched instead of being reprinted slightly differently.
 
 **The compiler decides what is reactive, from names it can see.** A JSX expression is wrapped in `compute()` only when it contains a `.value` read, a conditional or logical operator, or an identifier assigned in the same file from a reactive factory. `state()` and `compute()` results are signals, so a bare `{name}` becomes `compute(() => name.value)`. `store()`, `form()`, `query()`, `channel()` and `live()` results are roots whose members are reactive on their own, so `{f.name.error}` and `{q.loading}` are wrapped with nothing appended. Anything else is left alone: `{item.label}` on a plain object is not a `Computed`. A test fails when `@fast/core` exports a factory the compiler does not know, which is how `form()` went unnoticed before.
+
+Optional chaining reads the same as the plain form: `{preset.value?.heading}`, `{preset?.value?.heading}`, `{s.user?.name}`, `{s.list?.[0]}` and `{fn?.()}` are wrapped wherever the same read without `?.` is, in children, attributes, component props and `<Show when>`. A bare signal inside an expression gets `.value` too, so `<Show when={!!preset}>`, `{!open}`, `{open && <Panel />}`, `{open ? a : b}` and `{mode === "edit"}` all follow the signal's value rather than testing the signal object, which is always truthy.
+
+Imported names cannot be classified at compile time. A member read on an import (`{shared.user?.name}`) goes through `_readImported()`, which returns a `Computed` only when the read touched a reactive source. A bare import that an expression tests (the operand of `!`, either side of `&&`, `||` or `??`, a conditional's test, a comparison's operand) is passed through `_unwrapImported()`, which reads `.value` from a `state()` or `compute()` and returns anything else as itself, so `<Show when={!!authPreset}>` toggles when `authPreset` is an imported `compute()`. An import passed to a call or used alone (`{authMode}`) keeps its identity.
 
 The decision is per file and per name, so two shapes are not seen. A field forwarded as a prop (`<FieldError field={f.name} />` reading `{props.field.error}`) is not tracked, because `props` was not assigned from a factory. A destructured field (`const { name } = f`) is not either. In both cases write the read yourself: `{compute(() => props.field.error)}`. Wrapping every expression that is not provably static would close these holes, and it would also allocate a `Computed` for every `{item.name}` inside a `<For>`, in the hot path the framework exists to be fast in.
 
@@ -72,7 +90,20 @@ bun install
 fast dev
 ```
 
-`fast dev` transforms on demand, serves the client bundle, and hot-reloads. `fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
+`fast dev` transforms on demand, serves the client bundle, and hot-reloads. It hot-reloads your app's files, not Fast's own server code, which it loaded when it started. When a `@fast/*` package changes under it (a `git pull`, an upgrade, a framework edit), it prints one notice in the terminal and the browser console:
+
+```
+[fast] Fast was updated (@fast/core/src/router/match-path.ts); restart `fast dev` to use it.
+```
+
+The browser runtime needs no restart: `fast dev` reads and compiles it from disk on every request. To turn the notice off:
+
+```ts
+// fast.config.ts
+export default { dev: { fastUpdateNotice: false } };
+```
+
+`fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
 
 `fast build --compile` does everything `fast build` does, then bundles the server
 entry and Bun-compiles it into a single executable at `.fast/dist/bin/server-entry`.
@@ -82,15 +113,65 @@ machine you do not want a toolchain on. The intermediate bundle is left at
 `.fast/dist/server-entry-bundled.js` on purpose, for when the binary misbehaves and you
 need something readable to look at.
 
+Server rendering compiles each page's markup to string templates, which is faster than walking every element through the JSX runtime and produces the same bytes. Whether it does is decided at `fast build` time: the build reads `ssr.templates` (and `FAST_SSR_TEMPLATES`), records its choice in `.fast/dist/ssr.json`, and `fast start` serves with that choice even if the config has changed since. `FAST_SSR_TEMPLATES` set when running `fast start` against a source tree still overrides it, with a warning when it disagrees with what the build recorded. It has no effect on a bundled server, `.fast/dist/server/index.js` or the `fast build --compile` binary: their pages were compiled into the bundle at build time, so set it for `fast build` instead. `fast dev` reads the config when it starts. To turn templates off:
+
+```ts
+// fast.config.ts
+export default { ssr: { templates: false } };
+```
+
 One caveat: `fast start` does not check that the build is current. A stale `dist` is served silently, so make `build` and `start` adjacent in your deploy script rather than trusting whatever is on disk.
 
 Studio:
 
 ```bash
-fast db:studio --port 5555
+fast studio    # opens http://localhost:3000/__studio, served by `fast dev`
 ```
 
-Browse tables, edit rows, run queries against the development database. It is a development tool and expects to talk to a database you are willing to break.
+Its database panel browses tables, edits rows and runs queries against the development database. It is a development tool and expects to talk to a database you are willing to break. In an app with flows, its Flows and Mail panels show runs and caught mail; see [Studio](../studio/overview.mdx).
+
+### fast flows
+
+The [flows](../server/flows.mdx) commands. They appear in `fast --help` only in an app
+with flow files, and refuse to run without them unless `--db` names a database.
+
+| Command | Does |
+|---|---|
+| `fast flows` | Each flow, its live runs per state (every state of the definition, built-ins included), then the failing effects: failed, or retrying after an error |
+| `fast flows show <run-id>` | The run, its timeline (events with masked inputs, the states they moved between, effects with tries and last error) and pending timers |
+| `fast flows retry <run-id> <effect>` | Queues the run's failed effect, by name or id, to run now with its tries reset. Also takes one still backing off after an error |
+| `fast flows cancel <run-id>` | Ends a live run in `cancelled`: its timers are cancelled, queued effects still finish |
+| `fast flows send <run-id> <event> [json]` | Sends a server event with optional JSON input; the flow's handler runs in the CLI |
+| `fast flows advance <run-id> <duration>` | Moves the run's pending timers and idle time earlier, in development only |
+
+Every action is recorded in the run's history with the actor `cli`. Each command prints
+text, or the same data Studio reads with `--json`. Times are ISO 8601 in UTC.
+
+**Which database.** Without `--db`, the app's flow store: the database `db/index.ts`
+exports, else `.fast/flows.db`. `--db <path>` opens any SQLite file the engine wrote,
+such as a copy of production or the file of a stopped app; a missing file or one without
+flow tables is refused and nothing is created. `fast flows` and `show` open it read-only;
+no command ever creates or upgrades its tables, and a file whose flow schema is older
+than the CLI is refused (start the app with this Fast version to upgrade it). Flows the file has but the app does not
+define are listed without a graph, and `send` is refused for them, since only the flow
+files have the handlers. `send` and `cancel` with `--db` run the flow code stored in that
+database for each run's version (the code its deploy pinned), not this checkout's, and
+never write this checkout's versions into it; a run whose version has no stored code
+there runs this checkout's latest.
+
+**Beside a running app.** Writes go through the engine's revision-checked step, so they
+are safe while the app's runner works on the same file. The CLI never runs effects:
+those `retry`, `send` or `cancel` queue are run by the app's runner, at once when it is
+running, or on its next start.
+
+**`advance` is for development only.** It is refused when `NODE_ENV` is `production`,
+and on any store that is not the app's own development store: the database `db/index.ts`
+exports, else `.fast/flows.db`, whether reached with or without `--db`. Finding that
+path imports `db/index.ts`, as `fast dev` does. A production clock is never moved, even
+on a copy.
+
+Data and effect args are shown with the same fields masked as event inputs (`password`,
+`code`, `otp`, `token` and the flow's `secret`), in text and in `--json`.
 
 ## Compared with
 
@@ -100,7 +181,7 @@ Browse tables, edit rows, run queries against the development database. It is a 
 | Parser | oxc, Rust | SWC, Rust | esbuild plus Vite | esbuild plus Vite |
 | Dev server start | Fast, Bun runs TypeScript directly | Fast with Turbopack | Fast | Fast |
 | Database commands | Built into the CLI | None | `astro db` | None |
-| Database GUI | `fast db:studio` | None | Astro Studio | None |
+| Database GUI | Studio database panel, in `fast dev` | None | Astro Studio | None |
 | Bundle safety check | Yes, audit fails the build | RSC boundaries enforced by the compiler | Structural | Compiler-enforced |
 | Runtime | Bun only | Node, and edge runtimes | Node, Deno, edge, via adapters | Node, and edge |
 
@@ -108,7 +189,7 @@ The runtime row is the important one. Astro and TanStack Start deploy almost any
 
 Vite's plugin ecosystem is the other thing the others have and Fast does not. Astro and TanStack Start inherit years of Vite plugins; Fast's pipeline is its own, so an integration that exists as a Vite plugin has to be ported.
 
-The database tooling runs the other way. `fast db:migrate` and `fast db:studio` in the same binary as `fast dev` is genuinely less setup than installing Drizzle Kit and wiring scripts, and only Astro offers anything comparable.
+The database tooling runs the other way. `fast db:migrate` in the same binary as `fast dev`, and a database panel inside Studio, is genuinely less setup than installing an ORM's CLI and wiring scripts, and only Astro offers anything comparable.
 
 ## Examples
 
@@ -132,7 +213,7 @@ Auditing what actually reached the client bundle:
 
 ```bash
 fast build
-grep -rl "bun:sqlite\|drizzle-orm" .fast/dist/client/ || echo "clean"
+grep -rl "bun:sqlite" .fast/dist/client/ || echo "clean"
 ```
 
 Transforming a file directly, which is how the compiler tests work:
@@ -140,7 +221,10 @@ Transforming a file directly, which is how the compiler tests work:
 ```ts
 import { transform } from "@fast/compiler";
 
-const out = transform("Counter.tsx", source, { ssr: true });
+const out = transform("Counter.tsx", source);
 expect(out.code).toContain("compute(");
-expect(out.code.match(/data-fast-ev/g)?.length).toBe(3);
+
+// The server build of the same module: elements become string templates.
+const server = transform("Counter.tsx", source, { ssr: true });
+expect(server.code).toContain("_ssrElement");
 ```

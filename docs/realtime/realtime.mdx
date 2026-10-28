@@ -1,6 +1,6 @@
 # Real-time: channel, live and sse
 
-WebSockets through `channel()`, server-sent events through `sse()` on the server and `live()` in the browser.
+WebSockets through a route's `socket` export and the browser `socket()` (or the lower-level `channel()`), server-sent events through `sse()` on the server and `live()` in the browser.
 
 ## API
 
@@ -53,7 +53,20 @@ interface LiveConnection {
 }
 ```
 
-Server side, a WebSocket endpoint is a `ws.ts` file. Broadcasting comes in two forms:
+Server side, a WebSocket is the `socket` export of any route file, beside its page and methods:
+
+```ts
+export const socket = defineSocket({
+  receive?: StandardSchema,   // client to server; failures are answered, never delivered
+  send?: StandardSchema,      // server to client; checked before sending
+  upgrade?(ctx) {},           // throw error(401) to refuse; the return value is ws.data
+  open?(ws) {}, message?(ws, msg) {}, close?(ws, code, reason) {},
+});
+publish(topic, data);         // from any handler, loader or rpc
+socket(path, { params?, query?, reconnect? }) // browser: status and last are state()
+```
+
+`ws.send`, `ws.broadcast` (everyone else in the topic) and `ws.broadcastAll` (everyone) take values and send JSON. The upgrade request runs the `_middleware.ts` chain covering its URL.
 
 | Function | Recipients |
 |---|---|
@@ -79,31 +92,77 @@ Server side, a WebSocket endpoint is a `ws.ts` file. Broadcasting comes in two f
 A WebSocket endpoint:
 
 ```ts
-// pages/live/ws.ts
-export function open(ws) { ws.subscribe("feed"); }
+// routes/live.ts
+// WebSocket at /live - the two-way half of realtime.
+//
+// SSE (/api/stream) carries server-to-client events. This carries what only a
+// socket can: who is here and who is typing, which are per-connection facts the
+// server cannot derive from a database write.
+import { defineSocket, publish } from "@fast/core";
 
-export function message(ws, raw) {
-  const msg = JSON.parse(String(raw));
-  if (msg.type === "typing") broadcast("feed", { type: "typing", user: msg.user });
+import { subscribeRiffEvents } from "../lib/events";
+
+const ROOM = "riffline";
+
+interface LiveMessage {
+  event?: string;
+  data?: { handle?: string };
 }
+
+/** Viewers currently connected, published on every join and leave. */
+let viewers = 0;
+
+// Subscribed on first connection. publish() reaches the room without holding a
+// socket, which is what used to need a Set of live wrappers.
+let bridge: Promise<() => Promise<void>> | null = null;
+function ensureBridge(): void {
+  bridge ??= subscribeRiffEvents((event) => {
+    publish(ROOM, { event: event.type, data: event });
+  });
+}
+
+export const socket = defineSocket({
+  open(ws) {
+    ensureBridge();
+    ws.join(ROOM);
+    viewers += 1;
+    publish(ROOM, { event: "presence:count", data: { viewers } });
+  },
+  message(ws, message) {
+    if (typeof message !== "object" || message === null) return;
+    const parsed = message as LiveMessage;
+    if (parsed.event !== "typing:start" && parsed.event !== "typing:stop") return;
+    ws.broadcast(ROOM, { event: parsed.event, data: { handle: parsed.data?.handle ?? "someone" } });
+  },
+  close() {
+    // Never below zero: a close can arrive for a socket that failed to open.
+    viewers = Math.max(0, viewers - 1);
+    publish(ROOM, { event: "presence:count", data: { viewers } });
+  },
+});
 ```
 
 The client:
 
 ```tsx
-const ws = channel<{ send: { typing: { user: string } }; receive: { riff: Riff } }>("/live");
+// routes/_layout.tsx
+import { socket } from "@fast/core";
 
-ws.on("riff", (riff) => feed.mutate([riff, ...(feed.data.peek() ?? [])]));
-
-<Show when={compute(() => !ws.connected.value)}>
-  <p className="notice">Reconnecting…</p>
-</Show>
+// Presence, over the socket exported by routes/live.ts. Everything
+// server-to-client that is not per-connection goes over SSE.
+const live = socket("/live");
+live.last.subscribe((frame) => {
+  const message = frame as { event?: string; data?: { viewers?: number } } | undefined;
+  if (message?.event === "presence:count" && typeof message.data?.viewers === "number") {
+    viewers.value = message.data.viewers;
+  }
+});
 ```
 
 An SSE endpoint with replay:
 
 ```ts
-// pages/events/route.ts
+// routes/events.ts
 export const GET = sse(async (emit, { lastEventId }) => {
   if (lastEventId) {
     for (const e of await eventsSince(lastEventId)) emit(e.type, e.data, { id: e.id });
@@ -122,12 +181,24 @@ feed.on("riff:created", (riff) => { ... });
 
 Always return the cleanup function from an `sse` handler. It runs on disconnect, and without it every dropped connection leaks a subscription.
 
+### When a connection closes
+
+A `socket()`, `channel()` or `live()` opened while a component renders belongs to the part of the page that component sits in: a `<Show>` or `<Switch>` branch, a `<For>` row, an `Outlet` page or layout, a `<Lazy>`, or the app root. When that part goes, Fast calls its `close()`: the socket or event stream is closed, a pending reconnect is cancelled, and the server sees the disconnect (its `close` hook runs, the viewer count drops). Navigating to another page closes what the old page opened; the layout's connections stay open while the layout does. Content the server rendered and the browser hydrated behaves the same. Handlers added with `on()` go with the connection.
+
+A connection opened outside every component, at module level as in the layout example above, lives as long as the page. Call `close()` yourself when you are done with it. On the server nothing connects, so there is nothing to close.
+
+```tsx
+<Show when={chatOpen}>
+  <ChatPanel />   {/* its channel() closes when the panel does */}
+</Show>
+```
+
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
-| WebSocket server | `ws.ts` route, built in | Not supported on Vercel's default runtime. Separate server, or a hosted service | Not built in | Not built in |
-| WebSocket client | `channel()` with reconnect, queue, heartbeat | Bring your own | Bring your own | Bring your own |
+| WebSocket server | `socket` export on a route file, built in | Not supported on Vercel's default runtime. Separate server, or a hosted service | Not built in | Not built in |
+| WebSocket client | `socket()` typed from the route map, or `channel()`, both with reconnect, queue, heartbeat | Bring your own | Bring your own | Bring your own |
 | SSE server | `sse()` handler with heartbeat and replay | A route returning a `ReadableStream`, hand-rolled | An endpoint returning a stream | A route returning a stream |
 | SSE client | `live()` with reconnect | `EventSource` directly | `EventSource` | `EventSource` |
 | Reconnect and backoff | Built in, jittered | Yours | Yours | Yours |

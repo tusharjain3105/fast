@@ -17,7 +17,7 @@ function req(path: string, init: RequestInit = {}): Request {
 // ---------------------------------------------------------------------------
 // Task 1: which requests become traces
 // ---------------------------------------------------------------------------
-describe("isTracedRequest() — app requests only", () => {
+describe("isTracedRequest(): app requests only", () => {
   it("traces pages, route.ts paths and the rpc endpoint", () => {
     for (const path of ["/", "/todos", "/api/echo", "/__fast/rpc", "/user/7"]) {
       expect(isTracedRequest(req(path), SKIP)).toBe(true);
@@ -37,7 +37,7 @@ describe("isTracedRequest() — app requests only", () => {
   });
 
   it("skips files with an extension, which are modules and assets", () => {
-    for (const path of ["/pages/page.tsx", "/favicon.ico", "/styles/app.css"]) {
+    for (const path of ["/routes/page.tsx", "/favicon.ico", "/styles/app.css"]) {
       expect(isTracedRequest(req(path), SKIP)).toBe(false);
     }
   });
@@ -50,7 +50,7 @@ describe("isTracedRequest() — app requests only", () => {
 // ---------------------------------------------------------------------------
 // Task 1: the fetch wrapper
 // ---------------------------------------------------------------------------
-describe("withTracing() — wraps Bun.serve options", () => {
+describe("withTracing(): wraps Bun.serve options", () => {
   afterEach(() => disableTracing());
 
   type Opts = {

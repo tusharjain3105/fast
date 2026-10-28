@@ -20,15 +20,41 @@ import type {
 import MagicString from "magic-string";
 import { parseSync, Visitor } from "oxc-parser";
 
+import { expandReactiveAliases } from "./aliases";
+import { compileIconImports, type IconCompileOptions } from "./icons";
+import { isFlowModuleSpecifier } from "./route-exports";
+import { compileSSRTemplates, prependInLine } from "./ssr-templates";
+
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
+export { compileSSRTemplates } from "./ssr-templates";
 
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection
 // ---------------------------------------------------------------------------
 
+const NO_PREFERENCES: ReadonlySet<string> = new Set();
+
+/**
+ * A preference's `.applied` (PRD-144): on an identifier bound to `preference(...)`, or on
+ * the call itself. Any other object's `.applied` is plain data.
+ */
+function isPreferenceApplied(m: MemberExpression, preferenceIds: ReadonlySet<string>): boolean {
+  if (m.computed || m.property.type !== "Identifier") return false;
+  if ((m.property as IdentifierName).name !== "applied") return false;
+  const object = m.object as Expression;
+  if (object.type === "Identifier") return preferenceIds.has((object as IdentifierReference).name);
+  return (
+    object.type === "CallExpression" &&
+    factoryName((object as CallExpression).callee as Expression) === "preference"
+  );
+}
+
 // Returns true if node contains a .value member access (existing signal read).
 // Handles all expression forms that could contain a signal read.
-function containsValueAccess(node: Expression): boolean {
+function containsValueAccess(
+  node: Expression,
+  preferenceIds: ReadonlySet<string> = NO_PREFERENCES,
+): boolean {
   switch (node.type) {
     case "MemberExpression": {
       const m = node as MemberExpression;
@@ -39,23 +65,25 @@ function containsValueAccess(node: Expression): boolean {
       ) {
         return true;
       }
-      return containsValueAccess(m.object as Expression);
+      if (isPreferenceApplied(m, preferenceIds)) return true;
+      return containsValueAccess(m.object as Expression, preferenceIds);
     }
 
     case "BinaryExpression":
     case "LogicalExpression": {
       const b = node as BinaryExpression | LogicalExpression;
       return (
-        containsValueAccess(b.left as Expression) || containsValueAccess(b.right as Expression)
+        containsValueAccess(b.left as Expression, preferenceIds) ||
+        containsValueAccess(b.right as Expression, preferenceIds)
       );
     }
 
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
       return (
-        containsValueAccess(c.test as Expression) ||
-        containsValueAccess(c.consequent as Expression) ||
-        containsValueAccess(c.alternate as Expression)
+        containsValueAccess(c.test as Expression, preferenceIds) ||
+        containsValueAccess(c.consequent as Expression, preferenceIds) ||
+        containsValueAccess(c.alternate as Expression, preferenceIds)
       );
     }
 
@@ -63,37 +91,48 @@ function containsValueAccess(node: Expression): boolean {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const call = node as any;
       return (
-        containsValueAccess(call.callee) ||
+        containsValueAccess(call.callee, preferenceIds) ||
         // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
-        (call.arguments as any[]).some((a) => a.type !== "SpreadElement" && containsValueAccess(a))
+        (call.arguments as any[]).some(
+          (a) => a.type !== "SpreadElement" && containsValueAccess(a, preferenceIds),
+        )
       );
     }
 
     case "UnaryExpression":
     case "AwaitExpression":
-      return containsValueAccess((node as UnaryExpression).argument as Expression);
+      return containsValueAccess((node as UnaryExpression).argument as Expression, preferenceIds);
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return containsValueAccess(wrappedExpression(node), preferenceIds);
 
     case "TemplateLiteral":
-      return ((node as TemplateLiteral).expressions as Expression[]).some(containsValueAccess);
+      return ((node as TemplateLiteral).expressions as Expression[]).some((e) =>
+        containsValueAccess(e, preferenceIds),
+      );
 
     case "SequenceExpression":
-      return ((node as SequenceExpression).expressions as Expression[]).some(containsValueAccess);
+      return ((node as SequenceExpression).expressions as Expression[]).some((e) =>
+        containsValueAccess(e, preferenceIds),
+      );
 
     case "ArrayExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).elements.some(
         // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
-        (e: any) => e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e),
+        (e: any) =>
+          e && containsValueAccess(e.type === "SpreadElement" ? e.argument : e, preferenceIds),
       );
     }
 
     case "ObjectExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
-        if (p.type === "SpreadElement") return containsValueAccess(p.argument);
+        if (p.type === "SpreadElement") return containsValueAccess(p.argument, preferenceIds);
         if (p.type === "Property") {
-          if (p.computed && containsValueAccess(p.key)) return true;
-          return containsValueAccess(p.value);
+          if (p.computed && containsValueAccess(p.key, preferenceIds)) return true;
+          return containsValueAccess(p.value, preferenceIds);
         }
         return false;
       });
@@ -183,6 +222,80 @@ function isComputeCall(node: Expression): boolean {
   return callee?.type === "Identifier" && (callee as IdentifierReference).name === "compute";
 }
 
+// `a?.b` parses as a ChainExpression around the member or call, and `(a)` as a
+// ParenthesizedExpression; both read exactly what the wrapped expression reads.
+function wrappedExpression(node: Expression): Expression {
+  return (node as unknown as { expression: Expression }).expression;
+}
+
+// typeof, void and delete do not read a value the way !x or -x does.
+function readsOperand(node: UnaryExpression): boolean {
+  return node.operator !== "typeof" && node.operator !== "void" && node.operator !== "delete";
+}
+
+const COMPARISON_OPERATORS: ReadonlySet<string> = new Set([
+  "==",
+  "!=",
+  "===",
+  "!==",
+  "<",
+  "<=",
+  ">",
+  ">=",
+]);
+
+// The bare imported identifiers an expression tests: the operand of !, either
+// side of && || ??, a conditional's test, a comparison's operands. A signal
+// object there is always truthy, so the runtime unwraps it (PRD-114). Calls,
+// members and markup are not entered: an import passed along keeps its identity.
+function collectImportedTests(
+  node: Expression,
+  roots: Set<string>,
+  tested: boolean,
+  out: IdentifierReference[],
+): void {
+  switch (node.type) {
+    case "Identifier":
+      if (tested && roots.has((node as IdentifierReference).name)) {
+        out.push(node as IdentifierReference);
+      }
+      return;
+    case "ParenthesizedExpression":
+      collectImportedTests(wrappedExpression(node), roots, tested, out);
+      return;
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      collectImportedTests(u.argument as Expression, roots, u.operator === "!", out);
+      return;
+    }
+    case "LogicalExpression": {
+      const l = node as LogicalExpression;
+      collectImportedTests(l.left as Expression, roots, true, out);
+      collectImportedTests(l.right as Expression, roots, true, out);
+      return;
+    }
+    case "ConditionalExpression": {
+      const c = node as ConditionalExpression;
+      collectImportedTests(c.test as Expression, roots, true, out);
+      collectImportedTests(c.consequent as Expression, roots, false, out);
+      collectImportedTests(c.alternate as Expression, roots, false, out);
+      return;
+    }
+    case "BinaryExpression": {
+      const b = node as BinaryExpression;
+      const compares = COMPARISON_OPERATORS.has(b.operator);
+      collectImportedTests(b.left as Expression, roots, compares, out);
+      collectImportedTests(b.right as Expression, roots, compares, out);
+      return;
+    }
+    case "TemplateLiteral":
+      for (const e of (node as TemplateLiteral).expressions as Expression[]) {
+        collectImportedTests(e, roots, false, out);
+      }
+      return;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // AST helpers — bare reactive identifier detection and rewriting
 // ---------------------------------------------------------------------------
@@ -194,16 +307,42 @@ interface ReactiveIdentifiers {
   storeIds: Set<string>;
   /** Identifiers from state(): the only signals bind: may write to */
   stateIds: Set<string>;
+  /** Identifiers from searchParam() / searchParam.array(): `x.href()` is the param's own method */
+  searchParamIds: Set<string>;
   /** Identifiers from form(): their members are writable field boxes */
   formIds: Set<string>;
   /** Identifiers from store() and <For> items: bind: wraps their members in a box */
   storeRootIds: Set<string>;
+  /** Value imports: what they hold is only known at runtime, so bind: defers to _bindSource */
+  importedIds: Set<string>;
+  /** Identifiers from preference(): `.applied` is a reactive read on them (PRD-144) */
+  preferenceIds: Set<string>;
   /** Union of both sets for quick lookup */
   allIds: Set<string>;
 }
 
 // Factories whose result is read through .value: a bare identifier gets .value appended.
-export const SIGNAL_FACTORIES: ReadonlySet<string> = new Set(["state", "compute"]);
+export const SIGNAL_FACTORIES: ReadonlySet<string> = new Set([
+  "state",
+  "compute",
+  "searchParam",
+  "searchParam.array",
+]);
+// Signals bind: may write to.
+const WRITABLE_SIGNAL_FACTORIES: ReadonlySet<string> = new Set([
+  "state",
+  "searchParam",
+  "searchParam.array",
+]);
+
+// `state` for state(...), `searchParam.array` for searchParam.array(...); null for any other callee.
+function factoryName(callee: Expression): string | null {
+  if (callee?.type === "Identifier") return (callee as IdentifierReference).name;
+  if (callee?.type !== "MemberExpression") return null;
+  const member = callee as MemberExpression;
+  if (member.computed || member.object.type !== "Identifier") return null;
+  return `${(member.object as IdentifierReference).name}.${(member.property as IdentifierName).name}`;
+}
 // Factories whose result is read through its members, like a store proxy: members
 // are reactive reads on their own, so nothing is appended.
 export const STORE_FACTORIES: ReadonlySet<string> = new Set([
@@ -220,25 +359,48 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const storeIds = new Set<string>();
   const stateIds = new Set<string>();
   const formIds = new Set<string>();
+  const searchParamIds = new Set<string>();
   const storeRootIds = new Set<string>();
+  const importedIds = new Set<string>();
+  const preferenceIds = new Set<string>();
+  // Names imported from a `.flow` module: `x.use()` on one is a flow handle (PRD-150).
+  const flowImportIds = new Set<string>();
 
   const visitor = new Visitor({
+    // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
+    ImportDeclaration(node: any) {
+      if (node.importKind === "type") return;
+      const fromFlow = isFlowModuleSpecifier(String(node.source?.value ?? ""));
+      for (const specifier of node.specifiers ?? []) {
+        if (specifier.importKind === "type") continue;
+        importedIds.add(specifier.local.name as string);
+        if (fromFlow) flowImportIds.add(specifier.local.name as string);
+      }
+    },
     VariableDeclarator(node: VariableDeclarator) {
-      if (
-        node.id?.type === "Identifier" &&
-        node.init?.type === "CallExpression" &&
-        (node.init as CallExpression).callee?.type === "Identifier"
-      ) {
-        const calleeName = ((node.init as CallExpression).callee as IdentifierReference).name;
+      if (node.id?.type === "Identifier" && node.init?.type === "CallExpression") {
+        const calleeName = factoryName((node.init as CallExpression).callee as Expression);
+        if (calleeName === null) return;
         const varName = (node.id as BindingIdentifier).name;
+        // A flow handle's fields are signals behind getters: read through its members.
+        const [root, member] = calleeName.split(".");
+        if (Object.is(member, "use") && flowImportIds.has(root)) {
+          storeIds.add(varName);
+          return;
+        }
         if (SIGNAL_FACTORIES.has(calleeName)) {
           signalIds.add(varName);
         } else if (STORE_FACTORIES.has(calleeName)) {
           storeIds.add(varName);
         }
-        if (calleeName === "state") stateIds.add(varName);
+        // A searchParam() is a writable signal like a state() (PRD-132).
+        if (WRITABLE_SIGNAL_FACTORIES.has(calleeName)) stateIds.add(varName);
+        if (calleeName === "searchParam" || calleeName === "searchParam.array") {
+          searchParamIds.add(varName);
+        }
         if (calleeName === "form") formIds.add(varName);
         if (calleeName === "store") storeRootIds.add(varName);
+        if (calleeName === "preference") preferenceIds.add(varName);
       }
     },
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
@@ -267,7 +429,17 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
 
   visitor.visit(program);
   const allIds = new Set([...signalIds, ...storeIds]);
-  return { signalIds, storeIds, stateIds, formIds, storeRootIds, allIds };
+  return {
+    signalIds,
+    storeIds,
+    stateIds,
+    formIds,
+    searchParamIds,
+    storeRootIds,
+    importedIds,
+    preferenceIds,
+    allIds,
+  };
 }
 
 // bind:<name> -> the elements it is valid on.
@@ -299,19 +471,39 @@ function isMemberChain(node: Expression): boolean {
   return current.type === "Identifier";
 }
 
-type BindSource = "pass" | "store-box" | null;
+type BindSource = "pass" | "store-box" | "runtime" | null;
+
+// A local reactive declaration wins over an import of the same name.
+function isImportedRoot(name: string, ids: ReactiveIdentifiers): boolean {
+  return ids.importedIds.has(name) && !ids.allIds.has(name);
+}
 
 function classifyBindSource(node: Expression, ids: ReactiveIdentifiers): BindSource {
   if (node.type === "Identifier") {
-    return ids.stateIds.has((node as IdentifierReference).name) ? "pass" : null;
+    const name = (node as IdentifierReference).name;
+    if (ids.stateIds.has(name)) return "pass";
+    return isImportedRoot(name, ids) ? "runtime" : null;
   }
   if (node.type !== "MemberExpression" || !isMemberChain(node)) return null;
   const root = (memberRoot(node as MemberExpression) as IdentifierReference).name;
+  if (isImportedRoot(root, ids)) return "runtime";
   if (ids.storeRootIds.has(root)) return "store-box";
   const m = node as MemberExpression;
   const trailingValue = !m.computed && (m.property as IdentifierName)?.name === "value";
   if (ids.formIds.has(root) && !trailingValue) return "pass";
   return null;
+}
+
+// Names the first error's file:line:col, so the dev error page and a failed build
+// point at the source as a bind: error does.
+function parseErrorMessage(
+  filename: string,
+  source: string,
+  errors: readonly { message: string; labels?: readonly { start: number }[] }[],
+): string {
+  const at = errors[0]?.labels?.[0]?.start;
+  const where = at === undefined ? filename : `${filename}:${lineAndColumn(source, at)}`;
+  return `[Fast compiler] Parse errors in ${where}: ${errors.map((e) => e.message).join("; ")}`;
 }
 
 function lineAndColumn(source: string, offset: number): string {
@@ -323,15 +515,19 @@ function lineAndColumn(source: string, offset: number): string {
 // bind:value= and bind:checked= are the only two way positions. A signal or a form
 // field reaches h() as itself; a store member is usually a primitive, so it is
 // wrapped in a get/set box that reads through the proxy and writes the member.
-// Returns the expression starts Pass 3 must leave alone.
+// An imported source is unknown here, so _bindSource decides at runtime: a box
+// passes through, a member is wrapped, anything else throws naming this location.
+// Returns the expression starts Pass 3 must leave alone, and whether _bindSource
+// is needed.
 function rewriteBindDirectives(
   program: Program,
   ids: ReactiveIdentifiers,
   filename: string,
   source: string,
   s: MagicString,
-): Set<number> {
+): { handled: Set<number>; usesBindSource: boolean } {
   const handled = new Set<number>();
+  let usesBindSource = false;
   function fail(at: number, message: string): never {
     throw new Error(`[Fast compiler] ${filename}:${lineAndColumn(source, at)}: ${message}`);
   }
@@ -365,6 +561,24 @@ function rewriteBindDirectives(
           );
         }
         handled.add(expr.start as number);
+        if (kind === "runtime") {
+          const text = source.slice(expr.start as number, expr.end as number);
+          const at = JSON.stringify(`${filename}:${lineAndColumn(source, attr.start as number)}`);
+          // A member also passes its write and the object holding it, which the
+          // runtime checks is a store before writing.
+          let member = "";
+          if (expr.type === "MemberExpression") {
+            const owner = expr.object as Expression;
+            const ownerText = source.slice(owner.start as number, owner.end as number);
+            member = `, (v) => { ${text} = v }, () => ${ownerText}`;
+          }
+          s.overwrite(
+            expr.start as number,
+            expr.end as number,
+            `_bindSource(${at}, "${label}", () => ${text}${member})`,
+          );
+          usesBindSource = true;
+        }
         if (kind === "store-box") {
           const text = source.slice(expr.start as number, expr.end as number);
           s.overwrite(
@@ -377,13 +591,17 @@ function rewriteBindDirectives(
     },
   });
   visitor.visit(program);
-  return handled;
+  return { handled, usesBindSource };
 }
 
 // Returns true if the expression contains a bare reactive identifier (one that
 // does NOT already have .value appended). Skips over foo.value MemberExpressions
 // to avoid matching the object of an already-correct access.
-function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean {
+function containsReactiveIdentifier(
+  node: Expression,
+  ids: Set<string>,
+  preferenceIds: ReadonlySet<string> = NO_PREFERENCES,
+): boolean {
   if (!ids.size) return false;
 
   switch (node.type) {
@@ -400,30 +618,42 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       ) {
         return false;
       }
-      return containsReactiveIdentifier(m.object as Expression, ids);
+      if (isPreferenceApplied(m, preferenceIds)) return false;
+      return containsReactiveIdentifier(m.object as Expression, ids, preferenceIds);
     }
 
     case "BinaryExpression":
     case "LogicalExpression": {
       const b = node as BinaryExpression | LogicalExpression;
       return (
-        containsReactiveIdentifier(b.left as Expression, ids) ||
-        containsReactiveIdentifier(b.right as Expression, ids)
+        containsReactiveIdentifier(b.left as Expression, ids, preferenceIds) ||
+        containsReactiveIdentifier(b.right as Expression, ids, preferenceIds)
       );
     }
+
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      return (
+        readsOperand(u) && containsReactiveIdentifier(u.argument as Expression, ids, preferenceIds)
+      );
+    }
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return containsReactiveIdentifier(wrappedExpression(node), ids, preferenceIds);
 
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
       return (
-        containsReactiveIdentifier(c.test as Expression, ids) ||
-        containsReactiveIdentifier(c.consequent as Expression, ids) ||
-        containsReactiveIdentifier(c.alternate as Expression, ids)
+        containsReactiveIdentifier(c.test as Expression, ids, preferenceIds) ||
+        containsReactiveIdentifier(c.consequent as Expression, ids, preferenceIds) ||
+        containsReactiveIdentifier(c.alternate as Expression, ids, preferenceIds)
       );
     }
 
     case "TemplateLiteral":
       return ((node as TemplateLiteral).expressions as Expression[]).some((e) =>
-        containsReactiveIdentifier(e, ids),
+        containsReactiveIdentifier(e, ids, preferenceIds),
       );
 
     case "CallExpression": {
@@ -432,10 +662,10 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       // reactive (callee MemberExpression has name as its object) and into
       // all arguments — covers {fn(name)} where name is a reactive arg.
       return (
-        containsReactiveIdentifier(call.callee, ids) ||
+        containsReactiveIdentifier(call.callee, ids, preferenceIds) ||
         // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
         (call.arguments as any[]).some(
-          (a) => a.type !== "SpreadElement" && containsReactiveIdentifier(a, ids),
+          (a) => a.type !== "SpreadElement" && containsReactiveIdentifier(a, ids, preferenceIds),
         )
       );
     }
@@ -445,17 +675,23 @@ function containsReactiveIdentifier(node: Expression, ids: Set<string>): boolean
       return (node as any).elements.some(
         // oxlint-disable-next-line typescript/no-explicit-any -- AST nodes from oxc-parser
         (e: any) =>
-          e && containsReactiveIdentifier(e.type === "SpreadElement" ? e.argument : e, ids),
+          e &&
+          containsReactiveIdentifier(
+            e.type === "SpreadElement" ? e.argument : e,
+            ids,
+            preferenceIds,
+          ),
       );
     }
 
     case "ObjectExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       return (node as any).properties.some((p: any) => {
-        if (p.type === "SpreadElement") return containsReactiveIdentifier(p.argument, ids);
+        if (p.type === "SpreadElement")
+          return containsReactiveIdentifier(p.argument, ids, preferenceIds);
         if (p.type === "Property") {
-          if (p.computed && containsReactiveIdentifier(p.key, ids)) return true;
-          return containsReactiveIdentifier(p.value, ids);
+          if (p.computed && containsReactiveIdentifier(p.key, ids, preferenceIds)) return true;
+          return containsReactiveIdentifier(p.value, ids, preferenceIds);
         }
         return false;
       });
@@ -488,6 +724,15 @@ function containsStoreAccess(node: Expression, storeIds: Set<string>): boolean {
         containsStoreAccess(b.right as Expression, storeIds)
       );
     }
+
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      return readsOperand(u) && containsStoreAccess(u.argument as Expression, storeIds);
+    }
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      return containsStoreAccess(wrappedExpression(node), storeIds);
 
     case "ConditionalExpression": {
       const c = node as ConditionalExpression;
@@ -548,9 +793,26 @@ function isRootedInStore(node: MemberExpression, storeIds: Set<string>): boolean
   return current.type === "Identifier" && storeIds.has((current as IdentifierReference).name);
 }
 
+// oxlint-disable-next-line typescript/no-explicit-any -- AST node from oxc-parser
+function isSearchParamHrefCallee(callee: any, searchParamIds: ReadonlySet<string>): boolean {
+  return (
+    callee?.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.property?.name === "href" &&
+    callee.object.type === "Identifier" &&
+    searchParamIds.has(callee.object.name)
+  );
+}
+
 // Append .value to every bare reactive identifier found in the expression tree,
 // skipping any that are already the object of a foo.value MemberExpression.
-function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: MagicString): void {
+function rewriteReactiveIdentifiers(
+  node: Expression,
+  ids: Set<string>,
+  s: MagicString,
+  searchParamIds: ReadonlySet<string>,
+  preferenceIds: ReadonlySet<string> = NO_PREFERENCES,
+): void {
   if (!ids.size) return;
 
   switch (node.type) {
@@ -573,7 +835,8 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       if (!m.computed && m.property?.type === "Identifier" && m.property.name === "value") {
         return;
       }
-      rewriteReactiveIdentifiers(m.object, ids, s);
+      if (isPreferenceApplied(m, preferenceIds)) return;
+      rewriteReactiveIdentifiers(m.object, ids, s, searchParamIds, preferenceIds);
       break;
     }
 
@@ -581,23 +844,36 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
     case "LogicalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const b = node as any;
-      rewriteReactiveIdentifiers(b.left, ids, s);
-      rewriteReactiveIdentifiers(b.right, ids, s);
+      rewriteReactiveIdentifiers(b.left, ids, s, searchParamIds, preferenceIds);
+      rewriteReactiveIdentifiers(b.right, ids, s, searchParamIds, preferenceIds);
       break;
     }
+
+    case "UnaryExpression": {
+      const u = node as UnaryExpression;
+      if (readsOperand(u)) {
+        rewriteReactiveIdentifiers(u.argument as Expression, ids, s, searchParamIds, preferenceIds);
+      }
+      break;
+    }
+
+    case "ChainExpression":
+    case "ParenthesizedExpression":
+      rewriteReactiveIdentifiers(wrappedExpression(node), ids, s, searchParamIds, preferenceIds);
+      break;
 
     case "ConditionalExpression": {
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       const c = node as any;
-      rewriteReactiveIdentifiers(c.test, ids, s);
-      rewriteReactiveIdentifiers(c.consequent, ids, s);
-      rewriteReactiveIdentifiers(c.alternate, ids, s);
+      rewriteReactiveIdentifiers(c.test, ids, s, searchParamIds, preferenceIds);
+      rewriteReactiveIdentifiers(c.consequent, ids, s, searchParamIds, preferenceIds);
+      rewriteReactiveIdentifiers(c.alternate, ids, s, searchParamIds, preferenceIds);
       break;
     }
 
     case "TemplateLiteral": {
       for (const expr of (node as TemplateLiteral).expressions as Expression[]) {
-        rewriteReactiveIdentifiers(expr, ids, s);
+        rewriteReactiveIdentifiers(expr, ids, s, searchParamIds, preferenceIds);
       }
       break;
     }
@@ -610,10 +886,23 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // Recurse into the callee to handle {name.toUpperCase()} →
       // name.value.toUpperCase(). The MemberExpression handler inserts .value
       // before the method name by appending to the object identifier.
-      rewriteReactiveIdentifiers(call.callee, ids, s);
+      // q.href(value) calls the searchParam()'s own link builder (PRD-135); a bare
+      // q.href is a field of its value, so only the callee of a call is exempt.
+      if (!isSearchParamHrefCallee(call.callee, searchParamIds)) {
+        rewriteReactiveIdentifiers(call.callee, ids, s, searchParamIds, preferenceIds);
+      }
+      // searchParam.href([page, 2]): each pair starts with the param itself, not its value.
+      const pairs = factoryName(call.callee) === "searchParam.href";
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const arg of call.arguments as any[]) {
-        if (arg.type !== "SpreadElement") rewriteReactiveIdentifiers(arg, ids, s);
+        if (arg.type === "SpreadElement") continue;
+        if (pairs && arg.type === "ArrayExpression" && arg.elements[0]?.type === "Identifier") {
+          for (const el of arg.elements.slice(1)) {
+            if (el) rewriteReactiveIdentifiers(el, ids, s, searchParamIds, preferenceIds);
+          }
+          continue;
+        }
+        rewriteReactiveIdentifiers(arg, ids, s, searchParamIds, preferenceIds);
       }
       break;
     }
@@ -622,14 +911,15 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const prop of (node as any).properties) {
         if (prop.type === "SpreadElement") {
-          rewriteReactiveIdentifiers(prop.argument, ids, s);
+          rewriteReactiveIdentifiers(prop.argument, ids, s, searchParamIds, preferenceIds);
         } else if (prop.type === "Property") {
           if (prop.shorthand && prop.value.type === "Identifier" && ids.has(prop.value.name)) {
             // Expand shorthand: { color } -> { color: color.value }
             s.prependLeft(prop.value.start, `${prop.value.name}: `);
           }
-          if (prop.computed) rewriteReactiveIdentifiers(prop.key, ids, s);
-          rewriteReactiveIdentifiers(prop.value, ids, s);
+          if (prop.computed)
+            rewriteReactiveIdentifiers(prop.key, ids, s, searchParamIds, preferenceIds);
+          rewriteReactiveIdentifiers(prop.value, ids, s, searchParamIds, preferenceIds);
         }
       }
       break;
@@ -639,7 +929,13 @@ function rewriteReactiveIdentifiers(node: Expression, ids: Set<string>, s: Magic
       // oxlint-disable-next-line typescript/no-explicit-any -- AST narrowing
       for (const el of (node as any).elements) {
         if (!el) continue;
-        rewriteReactiveIdentifiers(el.type === "SpreadElement" ? el.argument : el, ids, s);
+        rewriteReactiveIdentifiers(
+          el.type === "SpreadElement" ? el.argument : el,
+          ids,
+          s,
+          searchParamIds,
+          preferenceIds,
+        );
       }
       break;
     }
@@ -657,6 +953,8 @@ export interface TransformResult {
   hasComputeWraps: boolean;
   /** True if at least one event prop was routed to registerEvent / registerLifecycle */
   hasEventRouting: boolean;
+  /** With `ssr`: why the SSR templates pass failed, when the code is the plain output instead. */
+  ssrFallback?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -806,6 +1104,26 @@ export interface TransformOptions {
   // The app's root directory. Component ids and dev source tags name files
   // relative to it ("pages/page.tsx#Page"); a file outside it gets no tags.
   root?: string;
+  // Server modules only: compile intrinsic elements to string templates
+  // (ssr-templates.ts). The markup is byte-identical to the runtime's; the
+  // output cannot render DOM in a browser that hydrates, so never for a client.
+  ssr?: boolean;
+  // Dev browser modules only (PRD-118): each <Show>, <Switch> and <Match> carries
+  // its location, relative to this directory, and its `when` source, so a
+  // hydration mismatch warning can say where it happened.
+  sourceRoot?: string;
+  // PRD-131: `icons` from fast.config.ts (size and default class of icon components).
+  icons?: IconCompileOptions;
+}
+
+const CONDITION_TAGS = new Set(["Show", "Switch", "Match"]);
+
+// Long conditions are cut: the warning names the line, the text only reminds.
+const MAX_EXPR_TEXT = 80;
+
+function relativeTo(root: string, filename: string): string {
+  const prefix = root.endsWith("/") ? root : `${root}/`;
+  return filename.startsWith(prefix) ? filename.slice(prefix.length) : filename;
 }
 
 // ---------------------------------------------------------------------------
@@ -1158,11 +1476,26 @@ function emitSourceTags(
   walk(program.body);
 }
 
-export function transform(
-  filename: string,
-  source: string,
-  options: TransformOptions = {},
-): TransformResult {
+// True when the only meaningful JSX child is {() => ...} or {function () {...}}.
+// Whitespace-only text that spans a line break is dropped by JSX, so it does
+// not count.
+// oxlint-disable-next-line typescript/no-explicit-any -- oxc AST nodes are untyped here
+function isSingleFunctionChild(children: any[] | undefined): boolean {
+  const meaningful = (children ?? []).filter((c) => {
+    if (c.type !== "JSXText") return true;
+    const text = c.value as string;
+    return text.trim() !== "" || !text.includes("\n");
+  });
+  if (meaningful.length !== 1) return false;
+  const only = meaningful[0];
+  return (
+    only.type === "JSXExpressionContainer" &&
+    (only.expression?.type === "ArrowFunctionExpression" ||
+      only.expression?.type === "FunctionExpression")
+  );
+}
+
+function parseComponentSource(filename: string, source: string): Program {
   // Pre-process numeric modifiers: :300 -> _300.
   // oxc-parser (standard JSX) does not allow numeric modifiers after a colon.
   // Replacing with underscore keeps string length identical, so AST offsets
@@ -1173,19 +1506,42 @@ export function transform(
     lang: "tsx",
   });
 
-  if (errors.length > 0) {
-    const msg = errors.map((e) => e.message).join("; ");
-    throw new Error(`Parse errors in ${filename}: ${msg}`);
-  }
+  if (errors.length > 0) throw new Error(parseErrorMessage(filename, source, errors));
+  return program;
+}
+
+export function transform(
+  filename: string,
+  rawInput: string,
+  options: TransformOptions = {},
+): TransformResult {
+  // PRD-131: icon and `?component` imports become components before anything
+  // else reads the module, so every later pass sees ordinary declarations.
+  const input = compileIconImports(filename, rawInput, options.icons) ?? rawInput;
+  const parsed = parseComponentSource(filename, input);
 
   // Pass 1 — discover reactive identifiers in this file
-  const reactiveIdentifiers = collectReactiveIdentifiers(program);
+  const reactiveIdentifiers = collectReactiveIdentifiers(parsed);
   const { signalIds, storeIds } = reactiveIdentifiers;
+  // An import may hold a store, so a member read on it goes through
+  // _readImported(), which returns a Computed only when the read touched a
+  // reactive source; a plain import stays the value itself (PRD-113). A bare
+  // imported identifier needs nothing: h() reads a state() or compute() as itself.
+  const importedRoots = new Set(
+    [...reactiveIdentifiers.importedIds].filter((name) => !reactiveIdentifiers.allIds.has(name)),
+  );
+
+  // Reads of a reactive alias become the chain it names (PRD-124), so every pass
+  // below sees `authStore.preset.link` where the source wrote `link`. Declarations
+  // are untouched, so the reactive identifiers collected above still hold.
+  const expanded = expandReactiveAliases(parsed, input, { storeIds, signalIds, importedRoots });
+  const source = expanded ?? input;
+  const program = expanded === null ? parsed : parseComponentSource(filename, expanded);
   // Backwards compat alias: functions that only care about signal ids
   const reactiveIds = signalIds;
 
   const s = new MagicString(source);
-  const bindDirectiveStarts = rewriteBindDirectives(
+  const { handled: bindDirectiveStarts, usesBindSource } = rewriteBindDirectives(
     program,
     reactiveIdentifiers,
     filename,
@@ -1193,6 +1549,8 @@ export function transform(
     s,
   );
   let hasComputeWraps = false;
+  let hasImportedReads = false;
+  let hasImportedUnwraps = false;
   let hasEventRouting = false;
   let hasDevNames = false;
 
@@ -1302,52 +1660,110 @@ export function transform(
 
   eventVisitor.visit(program);
 
-  // Pass 2.5 — control-flow children thunking (<Show>, <Match>).
-  // These components' children (and <Show fallback>) are wrapped in thunks so
-  // they are built lazily as real DOM. This lets the components ADOPT their
-  // server-rendered DOM during hydration and rebuild branches on demand
-  // afterwards (PRD-32.5). <For> already takes a render-function child, and
-  // {cond && <El/>} / ternaries go through compute(), so neither needs this.
+  // Pass 2.5 — control-flow children thunking (<Show>, <Match>, <ErrorBoundary>,
+  // <Dynamic>). Their children (and the Show/ErrorBoundary/Dynamic fallback) are
+  // wrapped in thunks so they are built lazily as real DOM. This lets the
+  // components ADOPT their server-rendered DOM during hydration and rebuild
+  // branches on demand afterwards (PRD-32.5), and lets <ErrorBoundary> build
+  // its children inside its try/catch at all (PRD-95): an unwrapped child runs
+  // as an argument, before the boundary exists. <Dynamic> must not build its
+  // children for the PPR shell at all (PRD-101). <For> already takes a
+  // render-function child, and {cond && <El/>} / ternaries go through
+  // compute(), so neither needs this.
   //
   // Children become a fragment thunk: BODY → {() => <>BODY</>}. The fragment's
   // own JSXExpressionContainers are still visited by Pass 3 (reactive text
-  // inside a branch stays reactive). The <Show fallback> expression is recorded
-  // so Pass 3 does NOT compute-wrap it — it must stay a renderable Node thunk.
+  // inside a branch stays reactive). Fallback expressions are recorded so Pass 3
+  // does NOT compute-wrap them: they must stay renderable Node factories.
   const thunkWrappedExprStarts = new Set<number>();
+  // `<Match is={...}>` values are compared once per evaluation, not tracked, so
+  // they must reach the component as written.
+  const plainExprStarts = new Set<number>();
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXElement
+  function recordPlainIs(node: any): void {
+    for (const attr of node.openingElement.attributes ?? []) {
+      if (
+        attr.type === "JSXAttribute" &&
+        attr.name?.name === "is" &&
+        attr.value?.type === "JSXExpressionContainer"
+      ) {
+        plainExprStarts.add(attr.value.expression.start as number);
+      }
+    }
+  }
+  // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXElement
+  function recordSourceLocation(node: any, tag: string, root: string): void {
+    const opening = node.openingElement;
+    const attrs: string[] = [];
+    const at = `${relativeTo(root, filename)}:${lineAndColumn(source, node.start as number)}`;
+    attrs.push(`__loc={${JSON.stringify(at)}}`);
+    const when = (opening.attributes ?? []).find(
+      // oxlint-disable-next-line typescript/no-explicit-any -- oxc JSXAttribute
+      (attr: any) => attr.name?.name === "when" || (tag === "Match" && attr.name?.name === "is"),
+    );
+    const expr = when?.value?.type === "JSXExpressionContainer" ? when.value.expression : null;
+    if (expr !== null && expr.type !== "JSXEmptyExpression") {
+      const text = source.slice(expr.start as number, expr.end as number).replace(/\s+/g, " ");
+      const shown = text.length > MAX_EXPR_TEXT ? `${text.slice(0, MAX_EXPR_TEXT)}...` : text;
+      attrs.push(`__expr={${JSON.stringify(shown)}}`);
+    }
+    if (attrs.length > 0) s.appendLeft(opening.name.end as number, ` ${attrs.join(" ")}`);
+  }
   const controlFlowVisitor = new Visitor({
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
     JSXElement(node: any) {
       const nameNode = node.openingElement?.name;
       if (nameNode?.type !== "JSXIdentifier") return;
       const tag = nameNode.name as string;
-      if (tag !== "Show" && tag !== "Match") return;
+      if (options.sourceRoot !== undefined && CONDITION_TAGS.has(tag)) {
+        recordSourceLocation(node, tag, options.sourceRoot);
+      }
+      if (tag !== "Show" && tag !== "Match" && tag !== "ErrorBoundary" && tag !== "Dynamic") {
+        return;
+      }
+      if (tag === "Match") recordPlainIs(node);
 
-      // Wrap the children region in a fragment thunk.
-      if (node.closingElement) {
+      // Dynamic takes its children and fallback exactly as ErrorBoundary does.
+      const isBoundary = tag === "ErrorBoundary" || tag === "Dynamic";
+      // A boundary whose only child is already {() => ...} is lazy as written;
+      // wrapping it again would render the function instead of calling it.
+      if (node.closingElement && !(isBoundary && isSingleFunctionChild(node.children))) {
         s.prependLeft(node.openingElement.end as number, "{() => <>");
         s.appendRight(node.closingElement.start as number, "</>}");
       }
 
-      // <Show fallback={EXPR}> → fallback={() => (EXPR)}
-      if (tag === "Show") {
-        for (const attr of node.openingElement.attributes ?? []) {
-          if (
-            attr.type === "JSXAttribute" &&
-            attr.name?.type === "JSXIdentifier" &&
-            attr.name.name === "fallback" &&
-            attr.value?.type === "JSXExpressionContainer" &&
-            attr.value.expression?.type !== "JSXEmptyExpression"
-          ) {
-            const expr = attr.value.expression;
-            s.prependLeft(expr.start as number, "() => (");
-            s.appendRight(expr.end as number, ")");
-            thunkWrappedExprStarts.add(expr.start as number);
-          }
+      if (tag !== "Show" && !isBoundary) return;
+      for (const attr of node.openingElement.attributes ?? []) {
+        if (
+          attr.type === "JSXAttribute" &&
+          attr.name?.type === "JSXIdentifier" &&
+          attr.name.name === "fallback" &&
+          attr.value?.type === "JSXExpressionContainer" &&
+          attr.value.expression?.type !== "JSXEmptyExpression"
+        ) {
+          const expr = attr.value.expression;
+          thunkWrappedExprStarts.add(expr.start as number);
+          // A boundary fallback may be (err) => Node, or an identifier or call
+          // that yields one; only markup is known to be a bare Node.
+          const isMarkup = expr.type === "JSXElement" || expr.type === "JSXFragment";
+          if (isBoundary && !isMarkup) continue;
+          // fallback={EXPR} → fallback={() => (EXPR)}
+          s.prependLeft(expr.start as number, "() => (");
+          s.appendRight(expr.end as number, ")");
         }
       }
     },
   });
   controlFlowVisitor.visit(program);
+
+  // Runs before the wrapper is added at the same offsets, so the wrapper ends up outside.
+  function unwrapImportedTests(identifiers: IdentifierReference[]): void {
+    for (const id of identifiers) {
+      s.prependLeft(id.start as number, "_unwrapImported(");
+      s.appendRight(id.end as number, ")");
+      hasImportedUnwraps = true;
+    }
+  }
 
   // Pass 3 — transform JSX expression containers (reactive wrapping)
   const visitor = new Visitor({
@@ -1359,25 +1775,51 @@ export function transform(
       // be compute-wrapped — they are plain functions handled by h(), and their
       // bodies legitimately contain .value reads.
       if (eventHandlerExprStarts.has(expr.start as number)) return;
-      // <Show fallback> thunks must stay renderable Node factories, not compute().
+      // Control-flow fallbacks must stay renderable Node factories, not compute().
       if (thunkWrappedExprStarts.has(expr.start as number)) return;
+      if (plainExprStarts.has(expr.start as number)) return;
       if (bindDirectiveStarts.has(expr.start as number)) return;
       if (isComputeCall(expr as Expression)) return;
       if (isStaticLiteral(expr as Expression)) return;
 
-      const hasDotValue = containsValueAccess(expr as Expression);
+      const hasDotValue = containsValueAccess(
+        expr as Expression,
+        reactiveIdentifiers.preferenceIds,
+      );
       const hasCondLogic = containsConditionalOrLogical(expr as Expression);
-      const hasBareReactive = containsReactiveIdentifier(expr as Expression, reactiveIds);
-      const hasStoreAccess = containsStoreAccess(expr as Expression, storeIds);
+      const hasBareReactive = containsReactiveIdentifier(
+        expr as Expression,
+        reactiveIds,
+        reactiveIdentifiers.preferenceIds,
+      );
+      const hasLocalStoreAccess = containsStoreAccess(expr as Expression, storeIds);
+      const hasImportedAccess = containsStoreAccess(expr as Expression, importedRoots);
+      const importedTests: IdentifierReference[] = [];
+      collectImportedTests(expr as Expression, importedRoots, false, importedTests);
 
-      if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasStoreAccess) return;
+      if (!hasDotValue && !hasCondLogic && !hasBareReactive && !hasLocalStoreAccess) {
+        if (!hasImportedAccess && importedTests.length === 0) return;
+        unwrapImportedTests(importedTests);
+        const needsParens = expr.type === "ObjectExpression";
+        s.prependLeft(expr.start, `_readImported(() => ${needsParens ? "(" : ""}`);
+        s.appendRight(expr.end, `${needsParens ? ")" : ""})`);
+        hasImportedReads = true;
+        return;
+      }
 
       // Rewrite bare signal identifiers before wrapping — appends .value to
       // each occurrence that does not already have .value.
       // Store identifiers are NOT rewritten — they are reactive via proxy.
       if (hasBareReactive) {
-        rewriteReactiveIdentifiers(expr as Expression, reactiveIds, s);
+        rewriteReactiveIdentifiers(
+          expr as Expression,
+          reactiveIds,
+          s,
+          reactiveIdentifiers.searchParamIds,
+          reactiveIdentifiers.preferenceIds,
+        );
       }
+      unwrapImportedTests(importedTests);
 
       const needsParens = expr.type === "ObjectExpression";
       s.prependLeft(expr.start, `compute(() => ${needsParens ? "(" : ""}`);
@@ -1400,9 +1842,19 @@ export function transform(
 
   // Auto-inject 'import { compute, registerEvent, ... } from "@fast/core"' when the
   // compiler added wraps and the import is not already present in the source.
-  if (hasComputeWraps || hasEventRouting || hasDevNames) {
+  if (
+    hasComputeWraps ||
+    hasImportedReads ||
+    hasImportedUnwraps ||
+    hasEventRouting ||
+    hasDevNames ||
+    usesBindSource
+  ) {
     const symbols = [];
     if (hasComputeWraps) symbols.push("compute");
+    if (hasImportedReads) symbols.push("_readImported");
+    if (hasImportedUnwraps) symbols.push("_unwrapImported");
+    if (usesBindSource) symbols.push("_bindSource");
     if (hasDevNames) symbols.push("__fastDevName");
     if (hasEventRouting) {
       symbols.push("registerEvent", "registerLifecycle");
@@ -1429,11 +1881,12 @@ export function transform(
         // Append to existing import
         const lastSymbolIndex =
           (existingImportMatch.index ?? 0) + existingImportMatch[0].indexOf("}");
-        s.appendLeft(lastSymbolIndex, `, ${symbolsToInject.join(", ")}`);
+        // A multi-line list may already end in a comma; a second one is a syntax error.
+        const separator = existingImportMatch[1].trimEnd().endsWith(",") ? " " : ", ";
+        s.appendLeft(lastSymbolIndex, `${separator}${symbolsToInject.join(", ")}`);
       }
     } else {
-      // Create new import
-      s.prepend(`import { ${symbolsToInject.join(", ")} } from "@fast/core";\n`);
+      prependInLine(s, source, `import { ${symbolsToInject.join(", ")} } from "@fast/core";`);
     }
   }
 
@@ -1441,7 +1894,27 @@ export function transform(
   // construction, so the emitted code is byte-identical when the flag is off.
   if (options.hmr) emitHmrMetadata(components, moduleId, s);
 
-  return { code: s.toString(), hasComputeWraps, hasEventRouting };
+  const transformed = s.toString();
+  if (!options.ssr) return { code: transformed, hasComputeWraps, hasEventRouting };
+  const { code, ssrFallback } = _ssrOrPlain(filename, transformed);
+  return ssrFallback === undefined
+    ? { code, hasComputeWraps, hasEventRouting }
+    : { code, hasComputeWraps, hasEventRouting, ssrFallback };
+}
+
+// The templates are an optimisation over code that is already correct, so a
+// failure in that pass costs speed, never the page. The reason is returned so
+// a caller can say so, and a test can fail on it.
+export function _ssrOrPlain(
+  filename: string,
+  code: string,
+  compile: (filename: string, code: string) => string = compileSSRTemplates,
+): { code: string; ssrFallback?: string } {
+  try {
+    return { code: compile(filename, code) };
+  } catch (error) {
+    return { code, ssrFallback: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1462,8 +1935,18 @@ export function transform(
 // driver.
 // ---------------------------------------------------------------------------
 
-/** The seven method names a route module may export. Uppercase by convention. */
-const SERVER_EXPORT_NAMES = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+/** The method names, `socket` and `loader` exports a route module may carry; none runs in the browser. */
+const SERVER_EXPORT_NAMES = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+  "socket",
+  "loader",
+]);
 
 export interface StripServerExportsResult {
   /** Source with method exports removed; identical when there were none. */
@@ -1480,12 +1963,6 @@ interface SpanNode {
 
 // Newlines are whitespace wherever an export sits, so leaving them changes
 // nothing a parser sees beyond the line numbers it reports.
-function removeKeepingLines(s: MagicString, source: string, from: number, to: number): void {
-  const newlines = source.slice(from, to).replace(/[^\n]/g, "");
-  if (newlines === "") s.remove(from, to);
-  else s.overwrite(from, to, newlines);
-}
-
 // A whole statement leaves an empty statement behind. Without it, the lines
 // either side can join: `const a = 1` then a removed export then `(x)` reads
 // as the call `1(x)`.
@@ -1512,10 +1989,7 @@ export function stripServerExports(filename: string, source: string): StripServe
     sourceType: "module",
     lang: "tsx",
   });
-  if (errors.length > 0) {
-    const msg = errors.map((e) => e.message).join("; ");
-    throw new Error(`Parse errors in ${filename}: ${msg}`);
-  }
+  if (errors.length > 0) throw new Error(parseErrorMessage(filename, source, errors));
 
   const s = new MagicString(source);
   const stripped: string[] = [];
@@ -1607,6 +2081,15 @@ export function stripServerExports(filename: string, source: string): StripServe
   return { code: changed ? s.toString() : source, stripped };
 }
 
+// Keeps the removed span's line breaks, so every line after it keeps its number:
+// the browser's stack traces and the dev mismatch warning name source lines.
+function removeKeepingLines(s: MagicString, source: string, from: number, to: number): void {
+  if (from === to) return;
+  const breaks = source.slice(from, to).replace(/[^\n]/g, "");
+  if (breaks === "") s.remove(from, to);
+  else s.overwrite(from, to, breaks);
+}
+
 /**
  * End offset for removing the first item of a comma-separated list: the item
  * plus the comma that follows it, so the next item does not inherit a leading
@@ -1633,3 +2116,5 @@ function nextSpecifierStart(source: string, spec: any, list: any[], index: numbe
     ? spec.end
     : spanThroughComma(source, spec.end as number, next.start as number);
 }
+
+export { readRouteExports, type RouteExports } from "./route-exports";

@@ -44,9 +44,10 @@ This is the sharpest operational edge in the framework, and it is worth understa
 
 - A `query()` without a `key` starts at `null` on the client, so the client renders a loading branch where the server rendered data. Different node counts, shifted ids, broken handlers, and the breakage appears in whatever renders last, which is the layout.
 - A component whose output depends on `typeof window`, `Date.now()`, or `Math.random()` produces the same class of drift.
-- A `key` dropped from a component's SSR root does the same thing, which is why `h()` explicitly injects `data-fast-key` on the root element.
+- A value the server and the browser compute differently. Server `state()` and `store()` are constants, so both start from the same values, but a render-time browser write (a page setting a store its layout reads) or anything from the list above still differs: a reactive text binding shows the server's value, then the browser's once hydrated (a visible flicker), and a `<Show>`, `<Switch>` or `{cond && ...}` whose branch differs is replaced with the browser's branch right after hydration, with a dev warning naming both values. The server records each branch and the id counters after it in the region's closing comment, so the ids after a replaced branch stay aligned. See [server and shared state](../reactivity/server-and-shared-state.mdx).
+- A `<For>` whose client list differs from the server's would do the same thing, which is why the server writes a boundary comment before each row carrying the id counters and the row's `key`. Hydration skips a server row the client has no item for without shifting later ids, and rebuilds a row whose key does not match the client's item.
 
-The framework's answer to all three is the same: make the client's first render identical to the server's, then let reactivity take over. `query({ key })` transfers the data so the first render matches. `bootstrap` reads `#fast-state` synchronously at construction, not a tick later, because a tick later is already after the hydrating render.
+The framework's answer to the first two is the same: make the client's first render identical to the server's, then let reactivity take over. `query({ key })` transfers the data so the first render matches. `bootstrap` reads `#fast-state` synchronously at construction, not a tick later, because a tick later is already after the hydrating render.
 
 ## How to use
 

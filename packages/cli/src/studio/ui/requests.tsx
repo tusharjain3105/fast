@@ -16,6 +16,7 @@ import {
   type Trace,
   traceLabel,
   traces,
+  routesDir,
   view,
   viewHref,
 } from "./shared";
@@ -157,12 +158,12 @@ function subtitleFor(trace: Trace): string {
     return "From the first byte on the server to the HTML it sent, in one waterfall.";
   if (trace.kind === "rpc")
     return "A server function call, through its middleware to the value it returned.";
-  if (trace.kind === "api") return "A route.ts handler, through its middleware to the response.";
+  if (trace.kind === "api") return "A route handler, through its middleware to the response.";
   return "Everything the server did to answer this request.";
 }
 
 function Waterfall({ trace }: { trace: Trace }): Node {
-  const rows = waterfall(trace);
+  const rows = waterfall(trace, routesDir);
   const boundary =
     trace.kind === "page" && typeof trace.attrs.htmlBytes === "number"
       ? `HTML, ${bytes(trace.attrs.htmlBytes)}, and ${bytes(Number(trace.attrs.hydrationStateBytes ?? 0))} of hydration state sent to the browser.`
@@ -251,7 +252,7 @@ function Detail({ trace }: { trace: Trace }): Node {
           {typeof trace.attrs.layout === "boolean"
             ? ([
                 (<span>layout</span>) as Node,
-                (<span>{trace.attrs.layout ? "pages/_layout.tsx" : "none"}</span>) as Node,
+                (<span>{trace.attrs.layout ? "_layout.tsx" : "none"}</span>) as Node,
               ] as Node[])
             : null}
           {typeof trace.attrs.renderMode === "string"
@@ -405,8 +406,8 @@ export function RequestsView(): Node {
               <main className="content">
                 <div className="empty">
                   <strong>No requests yet</strong>
-                  Open your app in another tab. Every page, route.ts call and server function call
-                  appears here with its full server waterfall.
+                  Open your app in another tab. Every page, route handler call and server function
+                  call appears here with its full server waterfall.
                 </div>
               </main>
             ) as Node;

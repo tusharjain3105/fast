@@ -2,19 +2,16 @@ import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
 
 import { column } from "@fast/core/server";
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
 
 import { createAuth } from "../src/create-auth";
 import { emailPassword } from "../src/providers";
-import { authSchema } from "../src/schema";
 
 const SECRET = "user-fields-test-secret-long-enough";
 const BASE_URL = "http://localhost:3000";
 
 function makeApp() {
   const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
   const auth = createAuth({
     providers: [emailPassword()],
     session: { adapter: "cookie", secret: SECRET },
@@ -25,7 +22,7 @@ function makeApp() {
         companyId: column.text(),
       },
     },
-    db,
+    db: client,
   });
   const app = new Elysia({ aot: false }).use(auth.plugin);
   return { app, client };
@@ -44,10 +41,13 @@ async function appFetch(app: Elysia, path: string, body: unknown) {
 // ---------------------------------------------------------------------------
 // Task 4: user-model extension (custom fields)
 // ---------------------------------------------------------------------------
-describe("user.fields — migration", () => {
+describe("user.fields: migration", () => {
   let client: Database;
-  beforeAll(() => {
-    ({ client } = makeApp());
+  beforeAll(async () => {
+    const made = makeApp();
+    client = made.client;
+    // Auth tables are created on first use, so make one request before reading them.
+    await made.app.handle(new Request(`${BASE_URL}/auth/get-session`));
   });
 
   it("adds the custom columns to the user table", () => {
@@ -62,11 +62,11 @@ describe("user.fields — migration", () => {
     const cols = client.query('PRAGMA table_info("user")').all() as Array<{ name: string }>;
     const names = cols.map((c) => c.name);
     expect(names).toContain("email");
-    expect(names).toContain("email_verified");
+    expect(names).toContain("emailVerified");
   });
 });
 
-describe("user.fields — persistence on sign-up", () => {
+describe("user.fields: persistence on sign-up", () => {
   it("persists a custom field provided at sign-up", async () => {
     const { app, client } = makeApp();
     const status = await appFetch(app, "/auth/sign-up/email", {

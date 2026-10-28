@@ -10,6 +10,7 @@
 import { join } from "node:path";
 
 import type { RouteConfig } from "../router/routes";
+import { _runPrebuild } from "./prebuild";
 import { renderToString } from "./render";
 
 export interface StaticBuildOptions {
@@ -71,8 +72,9 @@ export async function buildStaticPages(
       const file = pathToFile(urlPath, outputDir);
       const page = route.page;
 
-      const html = await renderToString(() =>
-        (page as (p: Record<string, string>) => Node)(params),
+      // No server answers these files, so a page that needs the visitor (a flow) fails here.
+      const html = await _runPrebuild(() =>
+        renderToString(() => (page as (p: Record<string, string>) => Node)(params)),
       );
 
       await Bun.write(file, html);

@@ -1,4 +1,0 @@
-/* Probed by css-first-paint.spec.ts: visible only if the stylesheet arrived with the HTML. */
-[data-testid="nav"] {
-  border-bottom: 1px solid rgb(10, 20, 30);
-}

@@ -2,8 +2,13 @@
 // behind it, out of the browser bundle; rpc() is what makes an export callable
 // from a component. An unwrapped export stays unreachable.
 //
-// This lives outside pages/ because a `.server.ts` file under pages/ is refused.
+// A function that takes arguments declares them as a schema: the server checks every
+// call against it, and a bad one is refused before the function runs. The schema
+// also tidies the input (trim) so the function gets clean values.
+//
+// This lives outside routes/ because a `.server.ts` file under routes/ is refused.
 import { rpc } from "@fast/core/server";
+import { z } from "zod";
 
 import db from "../db";
 
@@ -22,12 +27,13 @@ export const listTodos = rpc(async (): Promise<Todo[]> => {
   return rows.map((row) => ({ id: row.id, title: row.title, done: row.done === 1 }));
 });
 
-export const addTodo = rpc(async (title: string): Promise<void> => {
-  const trimmed = title.trim();
-  if (trimmed === "") throw new Error("A todo needs a title.");
-  db._db.run("INSERT INTO todos (title, done) VALUES (?, 0)", [trimmed]);
-});
+export const addTodo = rpc(
+  z.tuple([z.string().trim().min(1, "A todo needs a title.").max(200)]),
+  async (title): Promise<void> => {
+    db._db.run("INSERT INTO todos (title, done) VALUES (?, 0)", [title]);
+  },
+);
 
-export const toggleTodo = rpc(async (id: number): Promise<void> => {
+export const toggleTodo = rpc(z.tuple([z.number().int()]), async (id): Promise<void> => {
   db._db.run("UPDATE todos SET done = 1 - COALESCE(done, 0) WHERE id = ?", [id]);
 });

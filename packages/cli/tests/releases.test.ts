@@ -10,6 +10,7 @@ import {
   compareVersions,
   fastHome,
   isolatedGitEnv,
+  nextChangelog,
   readLatestRelease,
   readRelease,
   runRelease,
@@ -21,7 +22,7 @@ import {
 // ---------------------------------------------------------------------------
 // Versions
 // ---------------------------------------------------------------------------
-describe("releases — versions", () => {
+describe("releases: versions", () => {
   it("compares numerically, not as strings", () => {
     expect(compareVersions("0.10.0", "0.9.0")).toBeGreaterThan(0);
     expect(compareVersions("1.0.0", "1.0.0")).toBe(0);
@@ -41,9 +42,101 @@ describe("releases — versions", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The changelog
+// ---------------------------------------------------------------------------
+describe("releases: nextChangelog()", () => {
+  const preamble = "# Changelog\n\nReleases before 0.2.2 were renumbered.\n\n";
+  const older = "## v0.1.0 (2026-01-01)\n\n### Added\n\n- The first thing.\n";
+
+  function section(changelog: string, version: string): string {
+    const start = changelog.indexOf(`## v${version}`);
+    const end = changelog.indexOf("\n## ", start + 1);
+    return changelog.slice(start, end === -1 ? undefined : end + 1);
+  }
+
+  it("renames Unreleased to the version and keeps its curated entries", () => {
+    const existing = `${preamble}## Unreleased\n\n### Fixed\n\n- A fix, in plain words.\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: a fix"]);
+    expect(section(next, "0.1.1")).toStartWith(
+      "## v0.1.1 (2026-02-02)\n\n### Fixed\n\n- A fix, in plain words.\n",
+    );
+    expect(next).toEndWith(older);
+  });
+
+  it("appends the commit subjects as a collapsed list under the release", () => {
+    const existing = `${preamble}## Unreleased\n\n- Curated.\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one", "feat: two"]);
+    expect(section(next, "0.1.1")).toBe(
+      "## v0.1.1 (2026-02-02)\n\n- Curated.\n\n<details><summary>Commits</summary>\n\n- fix: one\n- feat: two\n\n</details>\n\n",
+    );
+  });
+
+  it("starts a fresh empty Unreleased above the new release", () => {
+    const existing = `${preamble}## Unreleased\n\n- Curated.\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).toStartWith(`${preamble}## Unreleased\n\n## v0.1.1 (2026-02-02)\n`);
+    expect(next.match(/^## Unreleased$/gm)?.length).toBe(1);
+  });
+
+  it("keeps the preamble at the top once, never below the new entry", () => {
+    const next = nextChangelog(`${preamble}${older}`, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next.split("Releases before 0.2.2 were renumbered.").length).toBe(2);
+    expect(next).toStartWith(preamble);
+    expect(next.indexOf("## v0.1.1")).toBeLessThan(next.indexOf("## v0.1.0"));
+  });
+
+  it("lists only the commits when nothing was curated", () => {
+    const next = nextChangelog(`${preamble}${older}`, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(section(next, "0.1.1")).toBe(
+      "## v0.1.1 (2026-02-02)\n\n<details><summary>Commits</summary>\n\n- fix: one\n\n</details>\n\n",
+    );
+  });
+
+  it("releases an empty Unreleased as the commit list alone", () => {
+    const existing = `${preamble}## Unreleased\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).toBe(
+      `${preamble}## Unreleased\n\n## v0.1.1 (2026-02-02)\n\n<details><summary>Commits</summary>\n\n- fix: one\n\n</details>\n\n${older}`,
+    );
+  });
+
+  it("finds an Unreleased heading with trailing whitespace", () => {
+    const existing = `${preamble}## Unreleased   \n\n- Curated.\n\n${older}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(section(next, "0.1.1")).toStartWith("## v0.1.1 (2026-02-02)\n\n- Curated.\n");
+    expect(next.match(/^## Unreleased/gm)?.length).toBe(1);
+  });
+
+  it("reads a CRLF changelog and writes it back with LF", () => {
+    const existing = `${preamble}## Unreleased\n\n- Curated.\n\n${older}`.replaceAll("\n", "\r\n");
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).not.toContain("\r");
+    expect(section(next, "0.1.1")).toStartWith("## v0.1.1 (2026-02-02)\n\n- Curated.\n");
+    expect(next.match(/^## Unreleased/gm)?.length).toBe(1);
+  });
+
+  it("takes an Unreleased that is not the first section, and opens the new one on top", () => {
+    const newer = "## v0.1.0 (2026-01-01)\n\n- The first thing.\n\n";
+    const oldest = "## v0.0.9 (2025-12-01)\n\n- Older.\n";
+    const existing = `${preamble}${newer}## Unreleased\n\n- Curated.\n\n${oldest}`;
+    const next = nextChangelog(existing, "0.1.1", "2026-02-02", ["fix: one"]);
+    expect(next).toStartWith(`${preamble}## Unreleased\n\n## v0.1.1 (2026-02-02)\n\n- Curated.\n`);
+    expect(next.match(/^## Unreleased/gm)?.length).toBe(1);
+    expect(next).toEndWith(`</details>\n\n${newer}${oldest}`);
+  });
+
+  it("writes a header when there is no changelog yet", () => {
+    const next = nextChangelog("", "0.1.0", "2026-02-02", ["feat: first"]);
+    expect(next).toBe(
+      "# Changelog\n\n## Unreleased\n\n## v0.1.0 (2026-02-02)\n\n<details><summary>Commits</summary>\n\n- feat: first\n\n</details>\n",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
 // The notice
 // ---------------------------------------------------------------------------
-describe("releases — update notice", () => {
+describe("releases: update notice", () => {
   let home: string;
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "fast-home-"));
@@ -94,7 +187,7 @@ describe("releases — update notice", () => {
 // ---------------------------------------------------------------------------
 // fast upgrade
 // ---------------------------------------------------------------------------
-describe("releases — upgradeManifest()", () => {
+describe("releases: upgradeManifest()", () => {
   const release = {
     version: "0.2.0",
     tarballs: {
@@ -135,7 +228,7 @@ describe("releases — upgradeManifest()", () => {
 // ---------------------------------------------------------------------------
 // The release itself, against a throwaway repo
 // ---------------------------------------------------------------------------
-describe("releases — runRelease()", () => {
+describe("releases: runRelease()", () => {
   let root: string;
   let repo: string;
   let home: string;
@@ -196,7 +289,7 @@ describe("releases — runRelease()", () => {
     expect(await git("tag", "-l")).toBe("");
     expect(existsSync(join(repo, "CHANGELOG.md"))).toBe(false);
     expect(existsSync(join(home, "releases"))).toBe(false);
-  });
+  }, 60_000);
 
   it("ignores a GIT_INDEX_FILE inherited from an outer commit hook", async () => {
     // `git commit -a` runs the pre-commit hook, and so this suite, with
@@ -216,6 +309,32 @@ describe("releases — runRelease()", () => {
     expect(existsSync(outer)).toBe(false);
     expect(await git("log", "-1", "--format=%s")).toBe("chore(release): v0.1.0");
   }, 60_000);
+
+  it("releases the curated Unreleased section and keeps the preamble on top", async () => {
+    writeFileSync(
+      join(repo, "CHANGELOG.md"),
+      "# Changelog\n\nA preamble line.\n\n## Unreleased\n\n### Added\n\n- A curated entry.\n",
+    );
+    await git("add", ".");
+    await git("commit", "-q", "-m", "docs(changelog): curate");
+    await runRelease({ repoRoot: repo, kind: "minor", home });
+
+    const changelog = readFileSync(join(repo, "CHANGELOG.md"), "utf8");
+    expect(changelog).toStartWith(
+      "# Changelog\n\nA preamble line.\n\n## Unreleased\n\n## v0.1.0 (",
+    );
+    expect(changelog.split("A preamble line.").length).toBe(2);
+    expect(changelog).toContain(
+      "### Added\n\n- A curated entry.\n\n<details><summary>Commits</summary>\n\n- docs(changelog): curate\n",
+    );
+  }, 60_000);
+
+  it("returns the changelog it would write on a dry run, and writes nothing", async () => {
+    const plan = await runRelease({ repoRoot: repo, kind: "minor", home, dryRun: true });
+    expect(plan.changelog).toContain("## v0.1.0 (");
+    expect(plan.changelog).toContain("- feat: the first thing\n");
+    expect(existsSync(join(repo, "CHANGELOG.md"))).toBe(false);
+  });
 
   it("changes nothing on a dry run", async () => {
     const plan = await runRelease({ repoRoot: repo, kind: "minor", home, dryRun: true });
@@ -345,7 +464,7 @@ describe("releases — runRelease()", () => {
 // ---------------------------------------------------------------------------
 // The CLI surface
 // ---------------------------------------------------------------------------
-describe("fast CLI — version, notice and upgrade", () => {
+describe("fast CLI: version, notice and upgrade", () => {
   const CLI = join(import.meta.dir, "..", "src", "index.ts");
   const version = (
     JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as {

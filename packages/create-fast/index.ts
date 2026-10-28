@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
+import { initRepo } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
   fastHome,
@@ -241,7 +242,7 @@ async function resolveConfirm(key: string, message: string, def: boolean): Promi
 const useTailwind = start === null ? await resolveStyling() : true;
 const useDb =
   start === null
-    ? await resolveConfirm("db", "Add a SQLite database (Drizzle-free, @fast/core)?", false)
+    ? await resolveConfirm("db", "Add a SQLite database (createDb from @fast/core)?", false)
     : false;
 const useAuth =
   start === null
@@ -257,6 +258,12 @@ const templates = templatesDir;
 
 async function scaffoldBlank(): Promise<void> {
   await cp(join(templates, "base"), targetDir, { recursive: true });
+  // Written here, not shipped as a template file: package packers drop a .gitignore.
+  // .fast holds build output, flows.db and the dev mail catcher's messages.
+  await writeFile(
+    join(targetDir, ".gitignore"),
+    ["node_modules", "dist", ".fast", ".env", "*.db", "*.db-*", ""].join("\n"),
+  );
 
   // Overlays — copied over the base (overwrite where files collide).
   // Each feature has a plain variant and, where it renders UI, a tailwind one
@@ -268,9 +275,10 @@ async function scaffoldBlank(): Promise<void> {
   for (const overlay of overlays) {
     await cp(join(templates, overlay), targetDir, { recursive: true });
   }
-  await writeNavLinks(join(targetDir, "pages", "_layout.tsx"), navLinks({ useDb, useAuth }), {
+  await writeNavLinks(join(targetDir, "routes", "_layout.tsx"), navLinks({ useDb, useAuth }), {
     useTailwind,
   });
+  await writeTitles(targetDir, name);
 
   // package.json — name, workspace deps, scripts, and feature devDeps.
   const pkgPath = join(targetDir, "package.json");
@@ -295,6 +303,8 @@ async function scaffoldBlank(): Promise<void> {
     pkg.devDependencies = {
       ...pkg.devDependencies,
       "@tailwindcss/postcss": "^4.2.1",
+      // PRD-131: icons for the UI kit, compiled to inline SVG (`~icons/lucide`).
+      "@iconify-json/lucide": "^1.2.146",
       postcss: "^8.5.8",
       tailwindcss: "^4.2.1",
     };
@@ -335,7 +345,7 @@ try {
   else await scaffoldStarter(start);
 
   if (useGit) {
-    await Bun.spawn(["git", "init"], { cwd: targetDir, stdout: "ignore", stderr: "ignore" }).exited;
+    await initRepo(targetDir);
   }
   if (doInstall) {
     console.log(kleur.dim("Installing dependencies...\n"));
@@ -400,6 +410,21 @@ async function writeNavLinks(
   await writeFile(layoutPath, layout.replace(marker, markup));
 }
 
+/**
+ * PRD-125 and PRD-126: the app's name as the title and in the titleTemplate of the
+ * template's fast.config.ts, which ships "My App".
+ */
+async function writeTitles(dir: string, appName: string): Promise<void> {
+  const configPath = join(dir, "fast.config.ts");
+  const config = await Bun.file(configPath).text();
+  await writeFile(
+    configPath,
+    config
+      .replace('"My App"', JSON.stringify(appName))
+      .replace('"%s | My App"', JSON.stringify(`%s | ${appName}`)),
+  );
+}
+
 function summary(o: {
   useTailwind: boolean;
   useDb: boolean;
@@ -446,12 +471,12 @@ function readme(
   }
   if (o.useAuth) {
     sections.push(
-      "## Protected area\n\n`pages/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
+      "## Protected area\n\n`routes/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
     );
   }
   if (o.useTailwind) {
     sections.push(
-      "## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `pages/_ui/`.",
+      '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run dev` and `bun run build` write their types to `.fast/icons.d.ts`, so run one before type-checking.',
     );
   }
   if (o.fromRelease) {

@@ -1,19 +1,16 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, it } from "bun:test";
 
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
 
 import { createAuth } from "../src/create-auth";
 import { magicLink, otp } from "../src/providers";
-import { authSchema } from "../src/schema";
 
 const VALID_SECRET = "passwordless-test-secret-long-enough";
 const BASE_URL = "http://localhost:3000";
 
 function makeApp(providers: Parameters<typeof createAuth>[0]["providers"]) {
-  const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
+  const db = new Database(":memory:");
   const auth = createAuth({
     providers,
     session: { adapter: "cookie", secret: VALID_SECRET },
@@ -35,7 +32,7 @@ async function status(app: Elysia, path: string, method = "GET", body?: unknown)
 // ---------------------------------------------------------------------------
 // Task 2: magic link + OTP provider factories
 // ---------------------------------------------------------------------------
-describe("magicLink() / otp() — factory shape", () => {
+describe("magicLink() / otp(): factory shape", () => {
   it("magicLink() returns a typed provider carrying the transport", () => {
     const send = async () => {};
     const p = magicLink({ sendMagicLink: send });
@@ -57,7 +54,7 @@ describe("magicLink() / otp() — factory shape", () => {
   });
 });
 
-describe("magicLink() / otp() — route registration", () => {
+describe("magicLink() / otp(): route registration", () => {
   it("registers the magic-link sign-in route (not 404)", async () => {
     const { app } = makeApp([magicLink({ sendMagicLink: async () => {} })]);
     const s = await status(app, "/auth/sign-in/magic-link", "POST", { email: "a@example.com" });
@@ -74,7 +71,7 @@ describe("magicLink() / otp() — route registration", () => {
   });
 });
 
-describe("magicLink() / otp() — transport invocation", () => {
+describe("magicLink() / otp(): transport invocation", () => {
   it("invokes the supplied magic-link transport with the email", async () => {
     let captured: { email: string; url: string } | null = null;
     const { app } = makeApp([
@@ -114,7 +111,7 @@ describe("magicLink() / otp() — transport invocation", () => {
 // ---------------------------------------------------------------------------
 // Task 2: production guard for missing transport
 // ---------------------------------------------------------------------------
-describe("passwordless — transport config validation", () => {
+describe("passwordless: transport config validation", () => {
   const prev = Bun.env.NODE_ENV;
   beforeEach(() => {
     Bun.env.NODE_ENV = prev;
@@ -122,8 +119,7 @@ describe("passwordless — transport config validation", () => {
 
   it("throws in production when a transport is omitted", () => {
     Bun.env.NODE_ENV = "production";
-    const client = new Database(":memory:");
-    const db = drizzle(client, { schema: authSchema });
+    const db = new Database(":memory:");
     expect(() =>
       createAuth({
         providers: [otp({})],
@@ -136,8 +132,7 @@ describe("passwordless — transport config validation", () => {
 
   it("does not throw in non-production when a transport is omitted (dev console fallback)", () => {
     Bun.env.NODE_ENV = "development";
-    const client = new Database(":memory:");
-    const db = drizzle(client, { schema: authSchema });
+    const db = new Database(":memory:");
     expect(() =>
       createAuth({
         providers: [magicLink({})],

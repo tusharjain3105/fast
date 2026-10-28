@@ -32,14 +32,14 @@ Fast's advantage runs the other way, in the client model: TanStack Start is Reac
 | Server functions | `rpc()` in a `.server.ts`, typed, runs directory middleware | `createServerFn()`, stable, typed, with middleware |
 | Data fetching | `query()` with an SSR key | Route loaders plus TanStack Query |
 | Client cache | None | TanStack Query: stale time, dedupe, invalidation, background refetch |
-| Routing | `pages/`, exports classify | `routes/`, filename encodes the path |
+| Routing | `routes/`, exports classify | `routes/`, filename encodes the path |
 | Page and API at one URL | Yes | No |
 | Layouts | `_layout.tsx` with `<Outlet />` | Route components with `<Outlet />` |
 | Streaming | No | Yes |
 | Forms | `form()` in core | TanStack Form, separate package |
 | WebSockets | Built in | Not built in |
 | SSE | `sse()` with heartbeat and replay | Hand-rolled |
-| Database | Drizzle bundled, CLI, Studio | Bring your own |
+| Database | `createDb` on `bun:sqlite`, CLI migrations, Studio panel; any ORM is your own | Bring your own |
 | Auth | Bundled with UI components | Bring your own |
 | Cache (server) | `@fast/cache` | Bring your own |
 | Bundler | Bun native | Vite |
@@ -49,7 +49,7 @@ Fast's advantage runs the other way, in the client model: TanStack Start is Reac
 
 **Typed everything.** Routes, params, search params, loader data. Search params in particular are validated per route, so `?tab=hot` is parsed into a typed value with a schema rather than read as a string and hoped about. This catches a category of bug Fast cannot currently catch.
 
-**`createServerFn` composes middleware per function; Fast's `rpc()` does not.** Both are shipped, both are typed end to end. TanStack's composes middleware onto a server function and works from loaders as well as event handlers. Fast's [`rpc()`](../server/server-functions.mdx) posts to one allowlisted endpoint and runs the `_middleware.ts` chain of the directory it was defined in. A `.server.ts` module cannot live under `pages/` today, so in practice that is the root chain, and per-function policy still lives in the function.
+**`createServerFn` composes middleware per function; Fast's `rpc()` does not.** Both are shipped, both are typed end to end. TanStack's composes middleware onto a server function and works from loaders as well as event handlers. Fast's [`rpc()`](../server/server-functions.mdx) posts to one allowlisted endpoint and runs the `_middleware.ts` chain of the directory it was defined in. A `.server.ts` module cannot live under `routes/` today, so in practice that is the root chain, and per-function policy still lives in the function.
 
 **TanStack Query is a real cache.** Stale time, request deduplication, background refetch, an invalidation graph, devtools. Fast's `query()` is one fetch with lifecycle signals: it does not deduplicate two components asking for the same thing and has no invalidation model.
 

@@ -1,3 +1,5 @@
+import type { CleanupScope } from "./cleanup";
+
 // Runtime environment flag. True when running on the server (no DOM).
 // Exported so tests can override it to exercise both code paths.
 export let isSSR: boolean = typeof globalThis.document === "undefined";
@@ -22,40 +24,102 @@ export function _setHydrating(value: boolean): void {
   isHydrating = value;
 }
 
-// Per-render counter for deterministic data-fast-id attributes.
-// Reset at the start of each renderToString() call.
-let _ssrIdCounter = 0;
-const _ssrRegistry: Record<string, unknown> = {};
-const _hydrationRegistry: Record<string, unknown> = {};
+// One render's hydration ids, binding values and PPR mode. A server render runs
+// with its own ids (installed by ssr/render.ts), so two renders interleaving at
+// an await never number each other's elements or embed each other's bindings: the
+// same page always renders the same bytes. Outside a render, and in the browser,
+// the ambient ids below are used.
+export type PPRMode = "shell" | "holes" | null;
 
-// Per-render counter for control-flow region markers (<Show>, <For>, <Switch>,
-// conditional()). SSR emits <!--type:cfN-->…<!--/type:cfN--> anchor pairs; the
-// client re-runs the same component tree in identical order during hydration,
-// so the counter stays aligned and each component finds its own marker pair.
-// Separate from _ssrIdCounter so control-flow ids never collide with reactive
-// text ids ("cN").
-let _cfIdCounter = 0;
-
-export function _nextControlFlowId(): string {
-  return `cf${_cfIdCounter++}`;
+export interface RenderIds {
+  /** Reactive text ids ("cN"). */
+  ssr: number;
+  /**
+   * Control-flow region ids ("cfN") for <Show>, <For>, <Switch> and conditional()
+   * anchor pairs. Apart from "cN" so the two never collide; hydration re-runs the
+   * tree in the same order, so each component finds its own pair.
+   */
+  cf: number;
+  /** Event ids ("eN"). */
+  event: number;
+  /** <Dynamic> hole ids ("dN"). */
+  dynamic: number;
+  /** The values behind this render's "cN" ids, embedded as hydration state. */
+  registry: Record<string, unknown>;
+  /** Set when the render is a PPR shell or holes pass. */
+  ppr: PPRMode;
+  /**
+   * Rewrites of the finished markup, by name, which something rendered asked for (a
+   * flow's forms). Absent until one is added, so a render without one pays nothing.
+   */
+  htmlPasses?: Map<string, (html: string) => string>;
 }
 
-export function _nextSSRId(value: unknown): string {
-  const id = `c${_ssrIdCounter++}`;
+export function _newRenderIds(ppr: PPRMode = null): RenderIds {
+  return { ssr: 0, cf: 0, event: 0, dynamic: 0, registry: {}, ppr };
+}
+
+const ambientIds = _newRenderIds();
+let renderIdsProbe: () => RenderIds | undefined = () => undefined;
+
+/** Installed by ssr/render.ts, which owns the async context a render runs in. */
+export function _setRenderIdsProbe(probe: () => RenderIds | undefined): void {
+  renderIdsProbe = probe;
+}
+
+/** The running server render's ids; undefined outside one. */
+export function _scopedRenderIds(): RenderIds | undefined {
+  return renderIdsProbe();
+}
+
+export function _currentRenderIds(): RenderIds {
+  return renderIdsProbe() ?? ambientIds;
+}
+
+const _hydrationRegistry: Record<string, unknown> = {};
+
+// The cleanup scope each reactive text id was collected in during the current
+// hydration run. hydrate() subscribes after the run, so it subscribes into the
+// scope recorded here (PRD-141).
+let _hydrationScopes: Record<string, CleanupScope | null> = {};
+
+export function _nextControlFlowId(): string {
+  return `cf${_currentRenderIds().cf++}`;
+}
+
+export function _nextSSRId(value: unknown, cleanup: CleanupScope | null = null): string {
+  const scope = _currentRenderIds();
+  const id = `c${scope.ssr++}`;
   if (isSSR) {
-    _ssrRegistry[id] = value;
+    scope.registry[id] = value;
   } else if (isHydrating) {
     _hydrationRegistry[id] = value;
+    _hydrationScopes[id] = cleanup;
   }
   return id;
 }
 
+/** True when the current render has registered no binding, so its state needs no copy. */
+export function _ssrRegistryIsEmpty(): boolean {
+  for (const _ in _currentRenderIds().registry) return false;
+  return true;
+}
+
 export function _getSSRRegistry(): Record<string, unknown> {
-  return { ..._ssrRegistry };
+  return { ..._currentRenderIds().registry };
 }
 
 export function _getHydrationRegistry(): Record<string, unknown> {
   return { ..._hydrationRegistry };
+}
+
+/** One value of the hydration state: the page's, or the last navigation partial's. */
+export function _readHydrationValue(key: string): unknown {
+  return Object.hasOwn(_hydrationRegistry, key) ? _hydrationRegistry[key] : undefined;
+}
+
+export function _getHydrationScopes(): Record<string, CleanupScope | null> {
+  return _hydrationScopes;
 }
 
 export function _setHydrationData(data: Record<string, unknown>): void {
@@ -104,9 +168,11 @@ export function _resetBootState(): void {
 }
 
 export function _resetSSRRegistry(): void {
-  _ssrIdCounter = 0;
-  _cfIdCounter = 0;
-  for (const k in _ssrRegistry) delete _ssrRegistry[k];
+  const scope = _currentRenderIds();
+  scope.ssr = 0;
+  scope.cf = 0;
+  scope.registry = {};
+  _hydrationScopes = {};
   // Note: we do NOT reset _hydrationRegistry here because it's populated once
   // at the start of hydration and must persist until all components have run.
 }
@@ -139,9 +205,11 @@ interface HydrationBindings {
   events: EventBinding[];
   props: PropBinding[];
   binders: ElementBinder[];
+  // The cleanup scope the element was rendered in: its bindings are attached
+  // after the run, into this scope (PRD-141).
+  scope: CleanupScope | null;
 }
 
-let _eventIdCounter = 0;
 const _eventHandlerMap: Record<string, HydrationBindings> = {};
 
 /**
@@ -152,13 +220,15 @@ export function _nextEventId(
   events?: EventBinding[],
   props?: PropBinding[],
   binders?: ElementBinder[],
+  scope: CleanupScope | null = null,
 ): string {
-  const id = `e${_eventIdCounter++}`;
+  const id = `e${_currentRenderIds().event++}`;
   if (isHydrating && (events || props || binders)) {
     _eventHandlerMap[id] = {
       events: events ?? [],
       props: props ?? [],
       binders: binders ?? [],
+      scope,
     };
   }
   return id;
@@ -168,7 +238,48 @@ export function _getEventHandlerMap(): Record<string, HydrationBindings> {
   return _eventHandlerMap;
 }
 
+// The subtree a hydration run adopts. A nav partial hydrates a detached
+// fragment whose ids restart at zero, so searching the whole document for its
+// markers would find the live layout's instead.
+let _hydrationRoot: ParentNode | null = null;
+
+export function _setHydrationRoot(root: ParentNode | null): void {
+  _hydrationRoot = root;
+}
+
+export function _getHydrationRoot(): ParentNode | null {
+  return _hydrationRoot;
+}
+
+// The hydration id counters (event, reactive text, control flow), in that
+// order. <For> writes them at each server row so hydration can skip a row the
+// client does not render and still number everything after the list as the
+// server did.
+export type IdCounters = readonly [number, number, number];
+
+export function _getIdCounters(): IdCounters {
+  const scope = _currentRenderIds();
+  return [scope.event, scope.ssr, scope.cf];
+}
+
+export function _setIdCounters(counters: IdCounters): void {
+  const scope = _currentRenderIds();
+  [scope.event, scope.ssr, scope.cf] = counters;
+}
+
 export function _resetEventRegistry(): void {
-  _eventIdCounter = 0;
+  _currentRenderIds().event = 0;
   for (const k in _eventHandlerMap) delete _eventHandlerMap[k];
+}
+
+// Hydration-mismatch warnings are development-only. Defaults to dev (warn) when
+// the environment can't be determined — safe in the browser where `process` is
+// usually absent.
+export function _isDev(): boolean {
+  try {
+    // oxlint-disable-next-line typescript/no-explicit-any -- optional process global in the browser
+    return (globalThis as any).process?.env?.NODE_ENV !== "production";
+  } catch {
+    return true;
+  }
 }

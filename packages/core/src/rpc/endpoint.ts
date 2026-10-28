@@ -11,12 +11,23 @@
 // stack trace describes the shape of the server: its paths, its dependencies,
 // and which line is reachable from outside.
 
-import { resolveChain } from "../middleware/resolve";
-import { pathnameForModule } from "../middleware/rpc-chain";
+import { resolveModuleChain } from "../middleware/rpc-chain";
 import { runChain } from "../middleware/run";
 import type { MiddlewareEntry } from "../middleware/types";
 import { serverStorage } from "../server/context";
+import { GENERIC_ERROR_MESSAGE, hideErrorsByDefault, newRequestId } from "../server/hidden-error";
+import { isHttpError } from "../server/http-error";
 import { annotateTrace, span } from "../server/trace";
+import { checkStandard, type StandardSchemaV1 } from "../socket/standard-schema";
+import { parseRpcPayload } from "../validation/body-guard";
+import { validationProblem } from "../validation/error";
+import { inputSchemasEnabled, responseSchemasEnabled } from "../validation/mode";
+import {
+  checkResponse,
+  isOwnResponseFailure,
+  ownResponseFailure,
+  settleHiddenFailure,
+} from "../validation/response";
 import { decode, encode } from "./codec";
 import { withRequestContext } from "./context";
 import { lookupRpc } from "./registry";
@@ -32,18 +43,26 @@ export interface RpcHandlerOptions {
    * mechanism and `Fast.server` means the same thing in both.
    */
   withContext?: <T>(request: Request, fn: () => Promise<T>) => Promise<T>;
-  /** Called when a function throws, so a server can log what a client cannot see. */
-  onError?: (describe: string, error: unknown) => void;
   /**
-   * The middleware to apply, and the pages directory chains are keyed against.
+   * Called when a function throws, so a server can log what a client cannot see. A hidden
+   * error comes with the request id its answer names.
+   */
+  onError?: (describe: string, error: unknown, requestId?: string) => void;
+  /**
+   * Answer an unexpected throw with a generic message and a request id. `error(status,
+   * message)` keeps its message. Defaults to true when NODE_ENV is "production".
+   */
+  hideErrors?: boolean;
+  /**
+   * The middleware to apply, and the routes directory chains are keyed against.
    *
    * The chain is chosen from the registry's record of where the function was
-   * defined, so a caller cannot choose its own (PRD-48). `pagesDir` must be in
+   * defined, so a caller cannot choose its own (PRD-48). `routesDir` must be in
    * the same form as the registered module paths, absolute or project-relative.
    */
   middleware?: {
     entries: readonly MiddlewareEntry[];
-    pagesDir: string;
+    routesDir: string;
   };
 }
 
@@ -78,12 +97,16 @@ export async function handleRpcRequest(
   // the cheap half of CSRF defence and costs a legitimate caller nothing.
   if (!isJsonRequest(request)) return badRequest();
 
-  let payload: unknown;
+  let text: string;
   try {
-    payload = await request.json();
+    text = await request.text();
   } catch {
     return badRequest();
   }
+  // The body guard (PRD-145 FR4) answers like any other unreadable payload: uniform.
+  const read = parseRpcPayload(text);
+  if (!read.ok) return badRequest();
+  const payload = read.value;
 
   if (payload === null || typeof payload !== "object") return badRequest();
   const { id, args } = payload as { id?: unknown; args?: unknown };
@@ -105,10 +128,55 @@ export async function handleRpcRequest(
   const exportName = entry.describe.slice(entry.describe.lastIndexOf("#") + 1);
 
   const invoke = async (): Promise<Response> => {
+    // This invocation's own response check; a nested call's failure carries another owner.
+    const owner = {};
     try {
-      const value = encode(await span(exportName, "rpc", () => entry.fn(...decoded)));
+      // Inside invoke, so the check runs after the middleware chain, as a route's does,
+      // and inside the try, so a validator that throws is hidden like the function.
+      let target = entry.fn as (...args: unknown[]) => unknown;
+      let input = decoded;
+      let response: StandardSchemaV1 | undefined;
+      if (entry.checked !== undefined) {
+        target = entry.checked.fn;
+        if (entry.checked.args !== undefined && inputSchemasEnabled()) {
+          const checked = await checkStandard(entry.checked.args, decoded);
+          if (!checked.ok) return validationProblem(422, checked.issues);
+          input = checked.value as unknown[];
+        }
+        if (responseSchemasEnabled()) response = entry.checked.response;
+      }
+      const run = async (): Promise<unknown> => {
+        const value = await target(...input);
+        if (response === undefined) return value;
+        try {
+          return await checkResponse(response, value);
+        } catch (error) {
+          throw ownResponseFailure(error, owner);
+        }
+      };
+      const value = encode(await span(exportName, "rpc", run));
       return Response.json({ ok: true, value }, { status: 200 });
     } catch (error: unknown) {
+      if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
+        const requestId = newRequestId();
+        // PRD-145: a return value that failed its schema is sent with only its declared fields.
+        if (isOwnResponseFailure(error, owner)) {
+          const settled = settleHiddenFailure(error);
+          options.onError?.(entry.describe, settled.logged, requestId);
+          if (settled.sent) {
+            return Response.json({ ok: true, value: encode(settled.value) }, { status: 200 });
+          }
+          return Response.json(
+            { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },
+            { status: 500 },
+          );
+        }
+        options.onError?.(entry.describe, error, requestId);
+        return Response.json(
+          { ok: false, error: GENERIC_ERROR_MESSAGE, requestId },
+          { status: 500 },
+        );
+      }
       options.onError?.(entry.describe, error);
       // Only the message, and only when it is an Error. A thrown string, object
       // or rejected value was not written as something a user should read, and
@@ -123,9 +191,10 @@ export async function handleRpcRequest(
   const chain =
     options.middleware === undefined
       ? []
-      : resolveChain(
+      : resolveModuleChain(
           options.middleware.entries,
-          pathnameForModule(entry.modulePath, options.middleware.pagesDir),
+          entry.modulePath,
+          options.middleware.routesDir,
         );
 
   if (chain.length === 0) {
@@ -140,6 +209,9 @@ export async function handleRpcRequest(
   return establish(request, async () => {
     const ctx = serverStorage.getStore();
     if (ctx === undefined) return invoke();
-    return runChain(chain, Object.assign(ctx, { url }), invoke, { onError: options.onError });
+    return runChain(chain, Object.assign(ctx, { url }), invoke, {
+      onError: options.onError,
+      hideErrors: options.hideErrors,
+    });
   });
 }

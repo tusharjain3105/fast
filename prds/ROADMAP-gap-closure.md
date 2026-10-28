@@ -1,6 +1,6 @@
 # Roadmap: closing the gaps
 
-Fast's documentation lists twelve things it does not do. This is the plan to remove that list, so
+Fast's documentation lists the things it does not do. This is the plan to remove that list, so
 what the framework promises and what it delivers are the same thing.
 
 Scope decisions taken before writing this:
@@ -29,7 +29,7 @@ dropped: the count went stale twice in a single day, which is the same failure `
 | Bun is required | Reclassified. The thesis, not a defect |
 | Server functions are designed, not built | PRD-47, done |
 | No server-side middleware | PRD-48, done |
-| Routes, path params and search params are untyped | PRD-50 |
+| Routes, path params and search params are untyped | PRD-50, delivered by PRD-74 and PRD-70's roadmap item 7 |
 | No streaming SSR | PRD-52, blocked on PRD-51 |
 | No progressive enhancement for forms | PRD-49 |
 | ISR invalidation is TTL-only | PRD-53 |
@@ -37,7 +37,7 @@ dropped: the count went stale twice in a single day, which is the same failure `
 | Hot reload does not cover everything: a component that has only hydrated | PRD-58 |
 | Two database layers share the name `createDb` | PRD-54 |
 | Fourteen underscore-prefixed internals are exported | PRD-56 |
-| No benchmark harness | PRD-55 |
+| No benchmark harness | PRD-55, delivered by PRD-79 |
 | `fast start` does not check that the build is current | PRD-56 |
 | `detectRenderMode` is exported and never called | Closed in the cleanup. Off the barrel, and its parked status documented |
 
@@ -68,7 +68,7 @@ Done. `feat/hmr`, `feat/server-functions` and PR #14 are all in `main`, and the 
 PRD-47 server functions
    ├── PRD-48 middleware          (wraps route handlers and RPC calls)
    └── PRD-49 form progressive enhancement
-PRD-50 typed routes               (independent, can run in parallel)
+PRD-50 typed routes               (retired: delivered by PRD-74, then PRD-70 roadmap item 7)
 PRD-51 stable hydration identity
    ├── PRD-52 streaming SSR       (blocked until 51 lands)
    └── PRD-58 HMR for hydrated components (blocked until 51 lands)
@@ -142,6 +142,8 @@ is caught and becomes a 500 with the error logged and not exposed.
 
 ### PRD-49 Form progressive enhancement
 
+**Written up as [prd-49-form-progressive-enhancement](./prd-49-form-progressive-enhancement/prd.md)** (approved 2026-10-23); the sketch below is kept as history.
+
 **The gap.** A Fast form needs JavaScript to submit. A slow connection, a failed chunk, or a
 browser extension breaking a script means the form does nothing.
 
@@ -160,6 +162,11 @@ behaviour is unchanged from today. Both verified in a browser, not in happy-dom.
 ## Phase 2: types and rendering
 
 ### PRD-50 Typed routes, params and search
+
+**Status: retired (2026-10-10).** Delivered by PRD-74, which generates the route map from file
+paths and `path` exports and types `Ctx<P>`, `LoaderArgs<P>` and params from it, and by item 7 of
+PRD-70's roadmap (numbered 73 there, no folder yet), which checks `navigate()` and `<a href>`
+against that map. The text below is the original brief, kept so references resolve.
 
 **The gap.** Routes, path params and search params are plain strings. A typo in a path is a runtime
 404 and a renamed param is a silent `undefined`.
@@ -310,6 +317,9 @@ complains.
 commits. A deliberate regression, introduced on purpose, shows up in the output.
 
 **Size.** Medium.
+
+**Delivered by PRD-79** (`prds/prd-79-benchmarks/`) as its `self` suite, alongside head-to-head
+suites against other frameworks. No separate PRD-55 folder will exist.
 
 ### PRD-56 Public API and hygiene
 

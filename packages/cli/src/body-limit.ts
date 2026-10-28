@@ -1,0 +1,61 @@
+// PRD-78 FR1: request bodies over `security.bodyLimit` are refused with 413 before they are
+// buffered. Applied outermost, so route handlers, RPC, middleware and pages share one cap.
+
+/** Bun's own default for `maxRequestBodySize`. */
+const BUN_DEFAULT_MAX_BODY = 128 * 1_048_576;
+const DECIMAL = /^\d+$/;
+
+function tooLarge(): Response {
+  return new Response("Payload Too Large", {
+    status: 413,
+    // The rest of the body is never read, so the connection cannot be reused for another request.
+    headers: { "Content-Type": "text/plain; charset=utf-8", Connection: "close" },
+  });
+}
+
+async function readCapped(
+  req: Request,
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<Request | Response> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of body) {
+    size += chunk.byteLength;
+    if (size > limit) return tooLarge();
+    chunks.push(chunk);
+  }
+  const headers = new Headers(req.headers);
+  headers.delete("transfer-encoding");
+  headers.set("content-length", String(size));
+  return new Request(req.url, { method: req.method, headers, body: Buffer.concat(chunks) });
+}
+
+/**
+ * The request to answer, or the 413 that answers it. A plain decimal `Content-Length` over
+ * the cap is refused unread; Bun reads no more than a smaller declared length. Any other
+ * body (chunked, or a duplicated or malformed `Content-Length`, whose `Number()` is NaN) is
+ * counted as it arrives, read only up to the cap, and the request rebuilt from those bytes.
+ */
+export function limitBody(
+  req: Request,
+  limit: number,
+): Request | Response | Promise<Request | Response> {
+  const declared = req.headers.get("content-length");
+  if (declared !== null && DECIMAL.test(declared)) {
+    return Number(declared) > limit ? tooLarge() : req;
+  }
+  if (declared === null && !req.headers.has("transfer-encoding")) return req;
+  const body = req.body;
+  if (body === null) return req;
+  return readCapped(req, body, limit);
+}
+
+/**
+ * Bun's `maxRequestBodySize`: raised past its default when the app takes more, so the
+ * config is the cap that holds. Off, it is lifted entirely.
+ */
+export function bunMaxRequestBodySize(limit: number | false): number {
+  if (limit === false) return Number.MAX_SAFE_INTEGER;
+  return Math.max(limit, BUN_DEFAULT_MAX_BODY);
+}

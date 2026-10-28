@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "bun:test";
 
+import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 import {
   clientScript,
   encode,
@@ -30,8 +31,8 @@ describe("encode", () => {
 
 describe("styleTag", () => {
   it("records the source so the client can find the tag to swap", () => {
-    expect(styleTag("pages/global.css", "body{color:red}")).toBe(
-      '<style id="/pages/global.css" data-ssr-style data-href="pages/global.css">body{color:red}</style>',
+    expect(styleTag("routes/global.css", "body{color:red}")).toBe(
+      `<style id="/routes/global.css" data-ssr-style data-href="routes/global.css"${_PER_REQUEST_MARK}>body{color:red}</style>`,
     );
   });
 
@@ -54,7 +55,7 @@ describe("clientScript", () => {
 
   it("finds the tag dev actually creates, which is keyed by id not data-href", () => {
     // An imported stylesheet is served as a JS module that creates
-    // <style id="/pages/global.css">. Looking only for data-href finds nothing
+    // <style id="/routes/global.css">. Looking only for data-href finds nothing
     // and every style edit falls through to a reload.
     expect(script).toContain("getElementById");
   });
@@ -145,7 +146,7 @@ describe("planChange", () => {
   it("updates the edited component instead of reloading", () => {
     expect(planChange("counter.tsx", noGraph, "7")).toEqual({
       kind: "update",
-      modules: ["pages/counter.tsx"],
+      modules: ["routes/counter.tsx"],
       version: "7",
       styles: [],
     });
@@ -155,13 +156,22 @@ describe("planChange", () => {
     // Criterion 3: editing lib/format.ts has to reach the components that
     // render through it, or the page keeps the old output.
     const graph = {
-      affectedBy: (m: string) => (m === "pages/lib/format.ts" ? [m, "pages/counter.tsx"] : [m]),
+      affectedBy: (m: string) => (m === "routes/lib/format.ts" ? [m, "routes/counter.tsx"] : [m]),
       reloadOnly: () => false,
     };
     expect(planChange("lib/format.ts", graph, "3")).toEqual({
       kind: "update",
-      modules: ["pages/lib/format.ts", "pages/counter.tsx"],
+      modules: ["routes/lib/format.ts", "routes/counter.tsx"],
       version: "3",
+      styles: [],
+    });
+  });
+
+  it("names the module under the directory routesDir names", () => {
+    expect(planChange("counter.tsx", noGraph, "7", [], "src/app")).toEqual({
+      kind: "update",
+      modules: ["src/app/counter.tsx"],
+      version: "7",
       styles: [],
     });
   });
@@ -181,8 +191,8 @@ describe("planChange", () => {
     // The edited file is swappable but one of its importers is a route handler,
     // and swapping the browser's copy leaves the server running old code.
     const graph = {
-      affectedBy: (m: string) => [m, "pages/api/route.ts"],
-      reloadOnly: (m: string) => m === "pages/api/route.ts",
+      affectedBy: (m: string) => [m, "routes/api/route.ts"],
+      reloadOnly: (m: string) => m === "routes/api/route.ts",
     };
     expect(planChange("lib/format.ts", graph, "1")).toEqual({ kind: "reload" });
   });
@@ -190,15 +200,20 @@ describe("planChange", () => {
 
 describe("encode, for updates", () => {
   it("carries the version and the module list", () => {
-    expect(encode({ kind: "update", modules: ["pages/a.tsx"], version: "9", styles: [] })).toBe(
-      "update:9:pages/a.tsx:",
+    expect(encode({ kind: "update", modules: ["routes/a.tsx"], version: "9", styles: [] })).toBe(
+      "update:9:routes/a.tsx:",
     );
   });
 
   it("separates several modules", () => {
     expect(
-      encode({ kind: "update", modules: ["pages/a.tsx", "pages/b.ts"], version: "9", styles: [] }),
-    ).toBe("update:9:pages/a.tsx,pages/b.ts:");
+      encode({
+        kind: "update",
+        modules: ["routes/a.tsx", "routes/b.ts"],
+        version: "9",
+        styles: [],
+      }),
+    ).toBe("update:9:routes/a.tsx,routes/b.ts:");
   });
 });
 
@@ -206,19 +221,19 @@ describe("stampImports", () => {
   it("versions a project import so the fresh module gets the fresh dependency", () => {
     // Without this the browser answers the nested import from its module cache,
     // so a re-imported component still binds the code you just edited away.
-    expect(stampImports('import { fmt } from "/pages/lib/format.ts";', "4")).toBe(
-      'import { fmt } from "/pages/lib/format.ts?v=4";',
+    expect(stampImports('import { fmt } from "/routes/lib/format.ts";', "4")).toBe(
+      'import { fmt } from "/routes/lib/format.ts?v=4";',
     );
   });
 
   it("versions a re-export too", () => {
-    expect(stampImports('export { a } from "/pages/a.ts";', "4")).toBe(
-      'export { a } from "/pages/a.ts?v=4";',
+    expect(stampImports('export { a } from "/routes/a.ts";', "4")).toBe(
+      'export { a } from "/routes/a.ts?v=4";',
     );
   });
 
   it("versions a dynamic import", () => {
-    expect(stampImports('import("/pages/late.tsx")', "4")).toBe('import("/pages/late.tsx?v=4")');
+    expect(stampImports('import("/routes/late.tsx")', "4")).toBe('import("/routes/late.tsx?v=4")');
   });
 
   it("leaves the framework alone, so the registry stays one module", () => {
@@ -238,8 +253,8 @@ describe("stampImports", () => {
   });
 
   it("appends to an existing query rather than replacing it", () => {
-    expect(stampImports('import "/pages/global.css?import";', "4")).toBe(
-      'import "/pages/global.css?import&v=4";',
+    expect(stampImports('import "/routes/global.css?import";', "4")).toBe(
+      'import "/routes/global.css?import&v=4";',
     );
   });
 });
@@ -289,12 +304,12 @@ describe("mergePending", () => {
     // queued update with the newer one silently drops the first file's change,
     // and the page keeps rendering code the developer already edited.
     const merged = mergePending(
-      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: [] },
-      { kind: "update", modules: ["pages/b.tsx"], version: "2", styles: [] },
+      { kind: "update", modules: ["routes/a.tsx"], version: "1", styles: [] },
+      { kind: "update", modules: ["routes/b.tsx"], version: "2", styles: [] },
     );
     expect(merged).toEqual({
       kind: "update",
-      modules: ["pages/a.tsx", "pages/b.tsx"],
+      modules: ["routes/a.tsx", "routes/b.tsx"],
       version: "2",
       styles: [],
     });
@@ -302,12 +317,12 @@ describe("mergePending", () => {
 
   it("does not repeat a module present in both updates", () => {
     const merged = mergePending(
-      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: [] },
-      { kind: "update", modules: ["pages/a.tsx", "pages/b.tsx"], version: "2", styles: [] },
+      { kind: "update", modules: ["routes/a.tsx"], version: "1", styles: [] },
+      { kind: "update", modules: ["routes/a.tsx", "routes/b.tsx"], version: "2", styles: [] },
     );
     expect(merged).toEqual({
       kind: "update",
-      modules: ["pages/a.tsx", "pages/b.tsx"],
+      modules: ["routes/a.tsx", "routes/b.tsx"],
       version: "2",
       styles: [],
     });
@@ -317,10 +332,10 @@ describe("mergePending", () => {
     // The socket carries one message. Rather than choosing which edit to
     // deliver, deliver both the only way one message can.
     expect(
-      mergePending(css, { kind: "update", modules: ["pages/a.tsx"], version: "2", styles: [] }),
+      mergePending(css, { kind: "update", modules: ["routes/a.tsx"], version: "2", styles: [] }),
     ).toEqual(reload);
     expect(
-      mergePending({ kind: "update", modules: ["pages/a.tsx"], version: "1", styles: [] }, css),
+      mergePending({ kind: "update", modules: ["routes/a.tsx"], version: "1", styles: [] }, css),
     ).toEqual(reload);
   });
 });
@@ -344,7 +359,7 @@ describe("planChange, for stylesheets generated from source", () => {
     // loaded at boot, so a newly used utility class renders unstyled.
     expect(planChange("counter.tsx", noGraph, "7", ["global.css"])).toEqual({
       kind: "update",
-      modules: ["pages/counter.tsx"],
+      modules: ["routes/counter.tsx"],
       version: "7",
       styles: ["global.css"],
     });
@@ -353,7 +368,7 @@ describe("planChange, for stylesheets generated from source", () => {
   it("carries every generated stylesheet, not just the first", () => {
     expect(planChange("counter.tsx", noGraph, "7", ["global.css", "admin/theme.css"])).toEqual({
       kind: "update",
-      modules: ["pages/counter.tsx"],
+      modules: ["routes/counter.tsx"],
       version: "7",
       styles: ["global.css", "admin/theme.css"],
     });
@@ -364,7 +379,7 @@ describe("planChange, for stylesheets generated from source", () => {
     // by a component edit, so there is nothing to refetch.
     expect(planChange("counter.tsx", noGraph, "7", [])).toEqual({
       kind: "update",
-      modules: ["pages/counter.tsx"],
+      modules: ["routes/counter.tsx"],
       version: "7",
       styles: [],
     });
@@ -385,24 +400,24 @@ describe("planChange, for stylesheets generated from source", () => {
 describe("encode, for updates carrying stylesheets", () => {
   it("carries the stylesheets after the modules", () => {
     expect(
-      encode({ kind: "update", modules: ["pages/a.tsx"], version: "9", styles: ["global.css"] }),
-    ).toBe("update:9:pages/a.tsx:global.css");
+      encode({ kind: "update", modules: ["routes/a.tsx"], version: "9", styles: ["global.css"] }),
+    ).toBe("update:9:routes/a.tsx:global.css");
   });
 
   it("separates several stylesheets", () => {
     expect(
       encode({
         kind: "update",
-        modules: ["pages/a.tsx"],
+        modules: ["routes/a.tsx"],
         version: "9",
         styles: ["global.css", "admin/theme.css"],
       }),
-    ).toBe("update:9:pages/a.tsx:global.css,admin/theme.css");
+    ).toBe("update:9:routes/a.tsx:global.css,admin/theme.css");
   });
 
   it("keeps the separator when there are none, so one parse reads every update", () => {
-    expect(encode({ kind: "update", modules: ["pages/a.tsx"], version: "9", styles: [] })).toBe(
-      "update:9:pages/a.tsx:",
+    expect(encode({ kind: "update", modules: ["routes/a.tsx"], version: "9", styles: [] })).toBe(
+      "update:9:routes/a.tsx:",
     );
   });
 });
@@ -410,12 +425,12 @@ describe("encode, for updates carrying stylesheets", () => {
 describe("mergePending, for updates carrying stylesheets", () => {
   it("unions the stylesheets of two updates in one save", () => {
     const merged = mergePending(
-      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: ["global.css"] },
-      { kind: "update", modules: ["pages/b.tsx"], version: "2", styles: ["admin/theme.css"] },
+      { kind: "update", modules: ["routes/a.tsx"], version: "1", styles: ["global.css"] },
+      { kind: "update", modules: ["routes/b.tsx"], version: "2", styles: ["admin/theme.css"] },
     );
     expect(merged).toEqual({
       kind: "update",
-      modules: ["pages/a.tsx", "pages/b.tsx"],
+      modules: ["routes/a.tsx", "routes/b.tsx"],
       version: "2",
       styles: ["global.css", "admin/theme.css"],
     });
@@ -423,12 +438,12 @@ describe("mergePending, for updates carrying stylesheets", () => {
 
   it("does not repeat a stylesheet present in both updates", () => {
     const merged = mergePending(
-      { kind: "update", modules: ["pages/a.tsx"], version: "1", styles: ["global.css"] },
-      { kind: "update", modules: ["pages/b.tsx"], version: "2", styles: ["global.css"] },
+      { kind: "update", modules: ["routes/a.tsx"], version: "1", styles: ["global.css"] },
+      { kind: "update", modules: ["routes/b.tsx"], version: "2", styles: ["global.css"] },
     );
     expect(merged).toEqual({
       kind: "update",
-      modules: ["pages/a.tsx", "pages/b.tsx"],
+      modules: ["routes/a.tsx", "routes/b.tsx"],
       version: "2",
       styles: ["global.css"],
     });

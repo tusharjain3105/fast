@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "The loader is part of the cached unit: a cache hit runs neither loader nor render, and fast build runs the loader for each prerendered path",
+    "steps": [
+      "Step 1: Write a loader-counter test that fails today (a hit still runs the loader) and a prerender test that the built HTML contains loader data",
+      "Step 2: Cache the loader result with the HTML and hydration state, skip it on a hit, run it at prerender with the path params",
+      "Step 3: Run the CLI and core tests"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Cache keys and lifetimes: revalidate = 0 means never cached, ISR and PPR keys include the sorted query string, caches are LRU-bounded by cache.maxEntries (default 1000)",
+    "steps": [
+      "Step 1: Write ISR cache tests for revalidate 0 and missing, query-string keys, and LRU eviction",
+      "Step 2: Fix the || default, key by path plus sorted query, add the LRU bound and the config option",
+      "Step 3: Document that static pages ignore the query string by design"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Cached page responses carry X-Fast-Cache and a mode-derived Cache-Control in dev and start; a response that sets a cookie becomes private, no-store",
+    "steps": [
+      "Step 1: Write header tests for static, ISR (MISS, HIT, STALE) and the Set-Cookie case, and an e2e in the root and production configs",
+      "Step 2: Pass the headers from the ISR handler through renderForMode to the page response",
+      "Step 3: Run the e2e suites"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Failures are never cached: a throwing first render gets the error page, a failed background regeneration keeps the stale copy and retries on the next request",
+    "steps": [
+      "Step 1: Write tests for a throwing render, a throwing loader, and a throwing background regeneration",
+      "Step 2: Fix whatever the tests show",
+      "Step 3: Run the core tests"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "docs/rendering/isr-ppr-static.mdx matches the code: renderMode, revalidate, params(), pprPatchDelay, cache.maxEntries, the headers, and real signatures",
+    "steps": [
+      "Step 1: Compare every code sample and claim on the page with the code",
+      "Step 2: Rewrite the page in the five-section docs format",
+      "Step 3: Run bun run check"
+    ],
+    "passes": true
+  }
+]

@@ -1,7 +1,7 @@
 // Speed's Apply (PRD-82 task 5): write a suggested render mode into a page.
 //
 // One line, after the imports, shown as a diff before it is written. Only page
-// files under pages/ are ever edited, and only on the developer's confirm.
+// files under the routes directory are ever edited, and only on the developer's confirm.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
@@ -58,21 +58,32 @@ export function renderModeEdit(source: string, mode: string): RenderModeEdit {
   };
 }
 
-function pageFile(projectPath: string, file: string): string {
+function pageFile(projectPath: string, routesName: string, file: string): string {
   const full = normalize(join(projectPath, file));
-  const rel = relative(join(projectPath, "pages"), full);
+  const rel = relative(join(projectPath, routesName), full);
   if (rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes("..")) {
-    throw new Error("Apply only edits pages under pages/.");
+    throw new Error(`Apply only edits pages under ${routesName}/.`);
   }
   return full;
 }
 
-export function previewRenderMode(projectPath: string, file: string, mode: string): RenderModeEdit {
-  return renderModeEdit(readFileSync(pageFile(projectPath, file), "utf8"), mode);
+/** `routesName` is the project-relative routes directory: "routes" unless routesDir says otherwise. */
+export function previewRenderMode(
+  projectPath: string,
+  file: string,
+  mode: string,
+  routesName = "routes",
+): RenderModeEdit {
+  return renderModeEdit(readFileSync(pageFile(projectPath, routesName, file), "utf8"), mode);
 }
 
-export function applyRenderMode(projectPath: string, file: string, mode: string): RenderModeEdit {
-  const path = pageFile(projectPath, file);
+export function applyRenderMode(
+  projectPath: string,
+  file: string,
+  mode: string,
+  routesName = "routes",
+): RenderModeEdit {
+  const path = pageFile(projectPath, routesName, file);
   const edit = renderModeEdit(readFileSync(path, "utf8"), mode);
   writeFileSync(path, edit.source);
   return edit;

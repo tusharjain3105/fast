@@ -59,6 +59,41 @@ batch(() => {
 
 Class instances, `Map`, `Set` and `Date` are not proxied. Store plain objects and arrays, and keep the exotic types behind a `state()` holding an immutable value.
 
+On the server a store is a constant: member writes, nested writes and array mutations (`push`, `splice`, `delete`) are ignored and it keeps its initial value, so one visitor's value never reaches another's page. Writes take effect in the browser; `fast dev` warns at each line that writes one on the server, naming the member. A `Map`, `Set`, `Date` or class instance held in a store is not proxied, so its own mutators (`map.set`, `date.setTime`) are not covered and do change it on the server: keep server-shared data of that kind in plain JavaScript or an external store, as [server and shared state](server-and-shared-state.mdx) describes. See [server and shared state](server-and-shared-state.mdx).
+
+### Aliases
+
+A component runs once, yet a `const` taken from a store in its body stays reactive. The compiler reads it as an alias: every later use of the name compiles to the member chain it was taken from, so markup updates and a handler sees the current value.
+
+```tsx
+import { authStore } from "../stores/auth.store";
+
+export default function Nav() {
+  const link = authStore.preset.link;   // alias of authStore.preset.link
+  const { label } = authStore.preset;   // alias of authStore.preset.label
+  return <a href={link} onClick={() => track(link)}>{label}</a>;
+}
+```
+
+| Aliased | Not aliased (a one-time snapshot) |
+|---|---|
+| A `const` directly in a component body (a capitalised function, or the default export, that returns markup) | `snapshot(() => ...)`, module-level consts, `let`, consts inside handlers or helpers |
+| A member chain on a store, an imported value, or `state().value` / `compute().value`: `a.b.c`, `a?.b`, `a.b[0]`, `a.b[k]` with `k` a `const` | Calls, arithmetic, templates, a dynamic `[key]`, a bare store or signal (already live) |
+| Object destructuring of such a chain or of a store: `const { a, b: { c } } = s` | A pattern with a default, a rest element, or an array pattern |
+| An alias of an alias: `const p = s.preset; const link = p.link` | |
+
+To keep the value from the moment the component ran, wrap the read in `snapshot()` from `@fast/core`. It runs the function with tracking off and returns its value, and the compiler never aliases it. A `let` also stays a snapshot. `snapshot(fn)` is the general form of `.peek()` on a `state()` or `compute()`:
+
+```tsx
+const before = snapshot(() => authStore.preset.link);   // snapshot
+let label = authStore.preset.label;                     // snapshot
+const was = count.peek();                               // snapshot, same idea
+```
+
+A component here is a capitalised top-level function, or the default export, that returns markup (directly, or through `?:`, `&&` or `as`). Route handler exports (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `loader`, `middleware`, `socket`) never are. Not aliased either: a wrapped component (`memo(function P() {})`, `defineComponent(...)`), one that builds its markup only with `h()`, and a chain with a call in it (`ui.make().link`).
+
+A name shadowed by a parameter or an inner declaration of the same name is left alone there. If the chain's root or a `[key]` is shadowed at any read, the const is a snapshot everywhere, never live in one place and frozen in another. A read placed before the declaration is not a temporal-dead-zone error any more: it reads the chain. A called alias, `run()`, is called as `s.run()`, so `this` is its owner. Reads past an optional link join the chain: with `const p = s?.preset`, `p.link` reads `s?.preset.link`.
+
 ## Compared with
 
 | | Fast | Next.js (React) | Astro | TanStack Start |

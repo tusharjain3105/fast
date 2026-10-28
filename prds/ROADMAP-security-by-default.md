@@ -42,7 +42,7 @@ nowhere else. That is what "by default" is supposed to fix.
 
 ### A note on honesty
 
-`docs/README.md` lists eleven things Fast does not do. "No security headers" is
+`docs/README.md` lists the things Fast does not do. "No security headers" is
 not one of them, and neither is CSRF. By the gap-closure roadmap's own rule —
 the published list is the promise — an unlisted gap is worse than a listed one.
 **The first commit of this phase should add these to the gap list**, before any
@@ -70,7 +70,7 @@ The cost is real and should be stated: the first time someone adds a third-party
 script they will hit a CSP violation. That is the feature working. The
 alternative is they hit it in production.
 
-### 3. Relaxations are additive, never replacement
+### 3. Relaxations are additive; switching off is explicit
 
 A `security` field in `fast.config.ts` where a directive extends the secure
 baseline rather than replacing it:
@@ -83,11 +83,15 @@ export default {
 };
 ```
 
-There is deliberately no way to express "replace the whole policy". The failure
-this prevents is specific and predictable: someone needs one CDN, pastes a
-policy from a blog post, and silently loses every other protection. Because
-relaxations are declared in one greppable place, the preflight in PRD-60 can
-read them and refuse the dangerous ones.
+Fast's "nothing forced" rule (PRD-70 principle 8) still applies: every default
+here (the headers, the CSP, the body-size cap, hidden production errors) has an
+off switch or a relaxation in the same `security` field. What there is no way
+to do is replace the policy by accident. Switching a protection off is its own
+named setting, never a side effect of supplying a policy. The failure this
+prevents is specific and predictable: someone needs one CDN, pastes a policy
+from a blog post, and silently loses every other protection. Because
+relaxations and off switches are declared in one greppable place, the
+preflight in PRD-60 can read them and refuse or warn on the dangerous ones.
 
 ### 4. Delivered as middleware, on top of PRD-48
 
@@ -132,10 +136,16 @@ Studio injects a dev launcher into development pages. Under a strict CSP that
 script needs nonce treatment, or the first thing security-by-default does is
 kill the dev tools.
 
-## PRD-58 — Headers and CSP
+## PRD-77: Headers and CSP
+
+Promoted to [prd-77-headers-and-csp](./prd-77-headers-and-csp/prd.md) on 2026-10-18; that file is now the spec.
 
 **Depends on:** PRD-48.
 **Size:** Large.
+
+Owns security headers and CSP. PRD-70 and PRD-72 defer to it rather than
+shipping their own `securityHeaders()`. Each header and the CSP can be relaxed
+or switched off in `fast.config.ts`.
 
 Nonce and hash generation, threaded through SSR into every inline script and
 style Fast emits; the render-mode split above; the full header set; the additive
@@ -175,10 +185,17 @@ security config wholesale, which costs more than it buys.
 intermittently if determinism regresses. This wants a browser sweep across all
 five render modes before merge, not a happy-dom suite.
 
-## PRD-59 — The request boundary
+## PRD-78: The request boundary
+
+Promoted to [prd-78-request-boundary](./prd-78-request-boundary/prd.md) on 2026-10-18; that file is now the spec.
 
 **Depends on:** PRD-48. **Must land before PRD-49.**
 **Size:** Medium.
+
+Owns the body-size cap and hiding production error messages. PRD-70's body
+parsing (FR2) and error rendering (FR4) apply them rather than defining their
+own; PRD-70 keeps `HttpError`, `error()` and `onError`. Both have an off switch
+or relaxation in `fast.config.ts`.
 
 Four things that share one theme: what the boundary accepts, and what it refuses
 to say.
@@ -204,8 +221,9 @@ it is an `Error`; no stack, no file path, no cause chain — to
 In development the full error still reaches the overlay; in production the
 client gets a generic 500 and the server log gets everything.
 
-**Body-size limit.** A default cap on request bodies, configurable, applied to
-route handlers and the RPC endpoint.
+**Body-size limit.** A default cap on request bodies, configurable or switched
+off in `fast.config.ts`, applied to route handlers and the RPC endpoint. A body
+over it is a 413.
 
 **Acceptance sketch.**
 
@@ -218,9 +236,10 @@ route handlers and the RPC endpoint.
   throw in development reaches the overlay in full.
 - A body over the limit is refused before it is buffered.
 
-## PRD-60 — Production preflight
+## PRD-60: Production preflight
 
-**Depends on:** PRD-58, PRD-59. Merges with PRD-56's stale-build check.
+**Depends on:** PRD-77, PRD-78. Merges with PRD-56's stale-build check;
+[ROADMAP-launch.md](./ROADMAP-launch.md) merges PRD-60 with PRD-56 in Phase 3.
 **Size:** Small to medium.
 
 `fast build` and `fast start` inspect the app and refuse, or warn, before
@@ -243,8 +262,8 @@ check runs in CI as well as locally.
 
 ## Changes to the gap-closure roadmap
 
-1. **New dependency:** PRD-59 before PRD-49.
-2. **New dependents on PRD-48:** PRDs 58 and 59, which makes 48 load-bearing for
+1. **New dependency:** PRD-78 before PRD-49.
+2. **New dependents on PRD-48:** PRDs 77 and 78, which makes 48 load-bearing for
    more than it was.
 3. **PRD-60 overlaps PRD-56**, which already owns "`fast start` does not check
    that the build is current". They should be one implementation.
@@ -256,22 +275,23 @@ Revised Phase 1:
 ```
 PRD-47 server functions                              done
    └── PRD-48 middleware
-          ├── PRD-58 headers and CSP
-          └── PRD-59 the request boundary
+          ├── PRD-77 headers and CSP
+          └── PRD-78 the request boundary
                  └── PRD-49 form progressive enhancement
-PRD-60 production preflight   (after 58 and 59; merge with 56)
+PRD-60 production preflight   (after 77 and 78; merge with 56)
 ```
 
 ## Deliberately out of scope
 
-- **Rate limiting.** Real rate limiting needs shared state across processes,
-  which means a storage decision the framework should not make for you. A
-  documented middleware recipe is the honest answer.
+- **Rate limiting as a default.** Real rate limiting needs shared state across
+  processes, which means a storage decision the framework should not make for
+  you. It ships as `rateLimit()`, an opt-in middleware with a memory or Redis
+  store, in PRD-72 (see PRD-70's roadmap).
 - **Authentication and authorisation policy.** `@fast/auth` and PRD-48 middleware
   cover this. This phase is about the defaults underneath it.
 - **Dependency and secret scanning.** A CI concern, not a framework one.
 - **Subresource Integrity for third-party scripts.** Worth doing, but it needs
-  the build to know about external origins, and that is a PRD-58 follow-up
+  the build to know about external origins, and that is a PRD-77 follow-up
   rather than part of it.
 
 ## Open questions for review
@@ -279,6 +299,7 @@ PRD-60 production preflight   (after 58 and 59; merge with 56)
 1. **Is PRD-60 its own PRD, or the security half of PRD-56?** Merging is tidier;
    splitting means the security work is not blocked behind PRD-56, which the
    gap-closure roadmap puts near the end.
+   *Answered in [ROADMAP-launch.md](./ROADMAP-launch.md): merge, as PRD-56 + PRD-60 in Phase 3.*
 2. **How far does `create-fast` go?** A scaffolded app could include a commented
    `security` block showing how to extend the policy, or include nothing on the
    grounds that nothing needs configuring. The second is more in keeping with
@@ -290,3 +311,4 @@ PRD-60 production preflight   (after 58 and 59; merge with 56)
    the blog starter (`apps/starters/blog`) are the only real evidence that the
    defaults do not break working applications, which argues for during.
    (`blog` and `riffline` were removed on 2026-10-10.)
+   *Answered in [ROADMAP-launch.md](./ROADMAP-launch.md): during the work.*

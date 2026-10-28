@@ -1,24 +1,36 @@
 // `@fast/core/testing`: calling an app's server functions from `bun test` the way
-// the browser does (PRD-82). A call goes through the same endpoint code as a
-// real one, so the app's middleware, its request context and the rpc codec all
-// apply. Studio's Playground writes tests that use it.
+// the browser does (PRD-82), and driving a flow's runs on a fake clock (PRD-149). A
+// call goes through the same endpoint code as a real one, so the app's middleware,
+// its request context and the rpc codec all apply. Studio's Playground writes tests
+// that use it.
 
 import { join } from "node:path";
 
 import type { DbInstance } from "./db";
 import { scanMiddleware } from "./middleware/scan";
 import type { MiddlewareEntry } from "./middleware/types";
+import { createRouteIndex } from "./router/scanner";
 import { decode, encode } from "./rpc/codec";
 import { withRequestContext } from "./rpc/context";
 import { handleRpcRequest, RPC_PATH } from "./rpc/endpoint";
 import { rpcId } from "./rpc/marker";
 import { lookupRpc, registerRpcModule } from "./rpc/registry";
 
+export {
+  type RecordedEffect,
+  TEST_FLOW_EPOCH,
+  type TestFlow,
+  type TestFlowEffects,
+  type TestFlowOptions,
+  type TestFlowServer,
+  testFlow,
+} from "./flow/test-flow";
+
 export interface RpcTesterOptions {
-  /** The app's root: the directory holding pages/ and its server modules. */
+  /** The app's root: the directory holding routes/ and its server modules. */
   root: string;
-  /** Relative to root. Defaults to "pages". */
-  pagesDir?: string;
+  /** Relative to root. Defaults to "routes"; match fast.config.ts routesDir if the app sets it. */
+  routesDir?: string;
 }
 
 export interface RpcCallOptions {
@@ -46,7 +58,7 @@ export interface RpcTester {
 }
 
 export function createRpcTester(options: RpcTesterOptions): RpcTester {
-  const pagesDir = options.pagesDir ?? "pages";
+  const routesDir = options.routesDir ?? "routes";
   let middleware: Promise<MiddlewareEntry[]> | null = null;
   const loaded = new Set<string>();
 
@@ -70,7 +82,9 @@ export function createRpcTester(options: RpcTesterOptions): RpcTester {
     if (lookupRpc(id) === undefined) {
       throw new Error(`${module} has no rpc() export named ${name}.`);
     }
-    middleware ??= scanMiddleware(join(options.root, pagesDir));
+    middleware ??= scanMiddleware(join(options.root, routesDir), {
+      routeFiles: () => createRouteIndex(join(options.root, routesDir)).files(),
+    });
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (cookie !== undefined) headers.cookie = cookie;
     return handleRpcRequest(
@@ -81,7 +95,7 @@ export function createRpcTester(options: RpcTesterOptions): RpcTester {
       }),
       {
         withContext: withRequestContext,
-        middleware: { entries: await middleware, pagesDir },
+        middleware: { entries: await middleware, routesDir },
       },
     );
   }

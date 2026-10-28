@@ -6,9 +6,9 @@ test.describe("dev source tags", () => {
   test("SSR emits data-fast-src and data-fast-c for the page component", async ({ request }) => {
     const html = await (await request.get("/")).text();
     expect(html).toContain(
-      `<section data-fast-src="pages/page.tsx:12" data-fast-c="pages/page.tsx#Home"`,
+      `<section data-fast-src="routes/index.tsx:12" data-fast-c="routes/index.tsx#Home"`,
     );
-    expect(html).toContain(`<h1 data-fast-src="pages/page.tsx:13" data-testid="heading">`);
+    expect(html).toContain(`<h1 data-fast-src="routes/index.tsx:13" data-testid="heading">`);
   });
 
   test("hydration adopts the tagged nodes without replacing or retagging them", async ({
@@ -41,8 +41,8 @@ test.describe("dev source tags", () => {
     await page.getByTestId("increment").click();
     await expect(page.getByTestId("count")).toHaveText("1");
 
-    const section = page.locator("section[data-fast-c='pages/page.tsx#Home']");
-    await expect(section).toHaveAttribute("data-fast-src", "pages/page.tsx:12");
+    const section = page.locator("section[data-fast-c='routes/index.tsx#Home']");
+    await expect(section).toHaveAttribute("data-fast-src", "routes/index.tsx:12");
     const changes = await page.evaluate(
       () => (window as Window & { __tagChanges?: string[] }).__tagChanges,
     );
@@ -52,7 +52,7 @@ test.describe("dev source tags", () => {
 
   test("nodes built in the browser carry the same tags as server ones", async ({ page }) => {
     await page.goto("/control-flow");
-    const file = "pages/control-flow/page.tsx";
+    const file = "routes/control-flow/index.tsx";
     await expect(page.getByTestId("li-1")).toHaveAttribute("data-fast-src", `${file}:49`);
 
     await page.getByTestId("add-item").click();

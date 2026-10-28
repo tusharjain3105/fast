@@ -16,7 +16,7 @@ afterEach(() => _setSSR(true));
 // ---------------------------------------------------------------------------
 // Task 1: Nested object fields
 // ---------------------------------------------------------------------------
-describe("form() — nested object fields", () => {
+describe("form(): nested object fields", () => {
   it("nested field access mirrors definition structure", () => {
     const f = form({
       fields: {
@@ -144,7 +144,7 @@ describe("form() — nested object fields", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Array field type
 // ---------------------------------------------------------------------------
-describe("form() — array field type", () => {
+describe("form(): array field type", () => {
   it("creates initial array items with correct field values", () => {
     const f = form({
       fields: {
@@ -220,7 +220,7 @@ describe("form() — array field type", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Array operations — add / remove / move
 // ---------------------------------------------------------------------------
-describe("form() — array operations", () => {
+describe("form(): array operations", () => {
   it("add() increases length by 1", () => {
     const f = form({
       fields: {
@@ -336,7 +336,7 @@ describe("form() — array operations", () => {
     expect(f.contacts[2].name.value).toBe("Alice");
   });
 
-  it("move() preserves store identity — same object reference after reorder", () => {
+  it("move() preserves store identity: same object reference after reorder", () => {
     const f = form({
       fields: {
         contacts: {
@@ -356,8 +356,8 @@ describe("form() — array operations", () => {
 // ---------------------------------------------------------------------------
 // Task 4: Per-item reactive state
 // ---------------------------------------------------------------------------
-describe("form() — per-item reactive state", () => {
-  it("items are independent — error on item[0] does not affect item[1]", () => {
+describe("form(): per-item reactive state", () => {
+  it("items are independent: error on item[0] does not affect item[1]", () => {
     const f = form({
       fields: {
         contacts: {
@@ -464,7 +464,7 @@ describe("form() — per-item reactive state", () => {
     expect(f.valid).toBe(false);
   });
 
-  it("removing an item detaches it — form.length decreases and remaining items are accessible", () => {
+  it("removing an item detaches it: form.length decreases and remaining items are accessible", () => {
     const f = form({
       fields: {
         contacts: {
@@ -486,8 +486,8 @@ describe("form() — per-item reactive state", () => {
 // ---------------------------------------------------------------------------
 // Task 5: Deep validation in submit()
 // ---------------------------------------------------------------------------
-describe("form() — deep validation in submit()", () => {
-  it("submit() validates nested fields — aborts if nested field fails", async () => {
+describe("form(): deep validation in submit()", () => {
+  it("submit() validates nested fields: aborts if nested field fails", async () => {
     let submitted = false;
     const f = form({
       fields: {
@@ -527,7 +527,7 @@ describe("form() — deep validation in submit()", () => {
     expect(f.address.zip.error).toBe("Invalid ZIP");
   });
 
-  it("submit() validates array items — aborts if any item field fails", async () => {
+  it("submit() validates array items: aborts if any item field fails", async () => {
     let submitted = false;
     const f = form({
       fields: {

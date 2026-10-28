@@ -88,7 +88,7 @@ test.describe("Requests", () => {
     await expect(page.locator(".wf-row", { hasText: "SSR render" })).toBeVisible();
     await expect(page.locator(".wf-boundary")).toContainText("HTML");
     const context = page.getByRole("complementary", { name: "Request context" });
-    await expect(context).toContainText("pages/binding/page.tsx");
+    await expect(context).toContainText("routes/binding/index.tsx");
     await expect(context).toContainText("ssr (default)");
     expect(errors).toEqual([]);
   });
@@ -142,7 +142,7 @@ test.describe("Requests", () => {
     await page.goto("/__studio#/requests");
     await page.getByRole("group", { name: "Filter requests" }).getByRole("button", { name: "API" }).click();
     await expect(page.locator(".req-item").first()).toContainText("/api/echo");
-    // route.ts calls only: no pages, no server functions.
+    // route handler calls only: no pages, no server functions.
     for (const label of await page.locator(".req-item").allInnerTexts()) {
       expect(label).not.toContain("rpc ");
       expect(label).not.toMatch(/GET \/(binding|rpc|control-flow|user)\b/);
@@ -204,7 +204,7 @@ test.describe("Playground", () => {
     await page.getByRole("tab", { name: "Headers" }).click();
     await expect(response).toContainText("x-fixture-middleware: 1");
     await page.getByRole("tab", { name: "Trace" }).click();
-    await expect(response).toContainText("pages/traced/_middleware.ts");
+    await expect(response).toContainText("routes/traced/_middleware.ts");
   });
 
   test("sends a page as a nav partial, and lists the call in history", async ({ page }) => {

@@ -22,6 +22,10 @@ from that pattern, and the blog starter shows both:
   Opening `/articles/:slug` directly returns HTML with "Loading" instead of the
   article: bad for SEO, and it is the first template people copy.
 
+**Update 2026-10-10:** the route data API (`loader`) moved to PRD-74 task 4, which
+lands first. FR2 and FR3 are met by it, and FR4: the starter's article and drafts pages use `loader`. This PRD
+keeps FR1 (lazy client route modules). Its tasks for FR2 to FR4 left `prd.json`.
+
 ## Functional requirements
 
 **FR1 Only the visited route's queries run.** Loading a page runs the queries of

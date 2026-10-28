@@ -1,10 +1,11 @@
 // Server-only article reads.
 //
-// The pages that need these run on both sides, so they are client modules and
-// cannot carry the marker themselves. Keeping the queries here and reaching
-// them through a dynamic import is what keeps the SQL, and the schema it
-// discloses, out of the browser bundle.
+// Pages reach these from their loaders, which the client build strips, and
+// any import that survives resolves to the `.server` stub. Keeping the queries
+// here is what keeps the SQL, and the schema it discloses, out of the browser
+// bundle.
 import db from "../db";
+import { session } from "../session";
 
 export interface Article {
   id: number;
@@ -61,4 +62,24 @@ export function findArticleWithComments(
     )
     .all(article.id) as Comment[];
   return { article, comments };
+}
+
+/** The article as this request's viewer may see it: an author sees their own draft. */
+export async function articleForRequest(
+  slug: string,
+  request: Request,
+): Promise<{ article: Article | null; comments: Comment[] }> {
+  const viewer = (await session.get(request))?.email ?? null;
+  return findArticleWithComments(slug, viewer);
+}
+
+/** The signed-in author's drafts; nobody's when signed out. */
+export async function draftsForRequest(request: Request): Promise<Article[]> {
+  const user = await session.get(request);
+  if (!user) return [];
+  return db._db
+    .query(
+      `SELECT ${COLUMNS} FROM articles WHERE status = 'draft' AND author = ? ORDER BY createdAt DESC`,
+    )
+    .all(user.email) as Article[];
 }

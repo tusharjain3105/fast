@@ -1,4 +1,7 @@
+import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, it } from "bun:test";
+
+import { createDb } from "@fast/core/server";
 
 import { createSession } from "../src/create-session";
 
@@ -8,24 +11,19 @@ import { createSession } from "../src/create-session";
 
 const SECRET = "a".repeat(32);
 
-// The database adapter requires a sessions table. We use an in-memory SQLite
-// instance via @fast/db for tests.
+// The adapter creates its own sessions table on first use, so an in-memory
+// bun:sqlite Database needs no migration.
 let session: ReturnType<typeof createSession>;
 
-beforeEach(async () => {
+beforeEach(() => {
   session = createSession({
     adapter: "database",
     secret: SECRET,
-    db: await createTestDb(),
+    db: new Database(":memory:"),
   });
 });
 
-async function createTestDb() {
-  const { createDb } = await import("@fast/db");
-  return createDb({ adapter: "sqlite", url: ":memory:" });
-}
-
-describe("database adapter — set() / get()", () => {
+describe("database adapter: set() / get()", () => {
   it("set() creates a DB row and sets a session ID cookie", async () => {
     const response = new Response("ok");
     await session.set(response, { userId: "db-u1" });
@@ -82,7 +80,7 @@ describe("database adapter — set() / get()", () => {
   });
 });
 
-describe("database adapter — destroy()", () => {
+describe("database adapter: destroy()", () => {
   it("destroy() removes the DB row and clears the cookie", async () => {
     const setResponse = new Response("ok");
     await session.set(setResponse, { userId: "db-u3" });
@@ -106,5 +104,57 @@ describe("database adapter — destroy()", () => {
     });
     const data = await session.get(getRequest);
     expect(data).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-108: the adapter takes a bun:sqlite Database or the handle from createDb
+// ---------------------------------------------------------------------------
+describe("database adapter: accepted db handles", () => {
+  async function roundTrip(db: Database | ReturnType<typeof createDb>): Promise<unknown> {
+    const store = createSession({ adapter: "database", secret: SECRET, db });
+    const response = new Response("ok");
+    await store.set(response, { userId: "handle-u1" });
+    const cookieValue = (response.headers.get("Set-Cookie") ?? "").split(";")[0];
+    const data = await store.get(
+      new Request("http://localhost/", { headers: { Cookie: cookieValue } }),
+    );
+    return data?.userId;
+  }
+
+  it("a bun:sqlite Database, stores the session in fast_sessions", async () => {
+    const db = new Database(":memory:");
+    expect(await roundTrip(db)).toBe("handle-u1");
+    const row = db.query("SELECT COUNT(*) AS n FROM fast_sessions").get() as { n: number };
+    expect(row.n).toBe(1);
+  });
+
+  it("the createDb handle, stores the session in its database", async () => {
+    const handle = createDb({ url: ":memory:" });
+    expect(await roundTrip(handle)).toBe("handle-u1");
+    const row = handle._db.query("SELECT COUNT(*) AS n FROM fast_sessions").get() as {
+      n: number;
+    };
+    expect(row.n).toBe(1);
+  });
+
+  it("no db, throws a message naming both accepted handles", () => {
+    expect(() => createSession({ adapter: "database", secret: SECRET })).toThrow(
+      /bun:sqlite Database or the handle from createDb/,
+    );
+  });
+
+  it("a value that is neither, throws", () => {
+    expect(() =>
+      // oxlint-disable-next-line typescript/no-explicit-any -- deliberately wrong handle
+      createSession({ adapter: "database", secret: SECRET, db: { $client: {} } as any }),
+    ).toThrow(/bun:sqlite Database or the handle from createDb/);
+  });
+
+  it("a non-object value, such as a connection string, throws the same message", () => {
+    expect(() =>
+      // oxlint-disable-next-line typescript/no-explicit-any -- deliberately wrong handle
+      createSession({ adapter: "database", secret: SECRET, db: "app.db" as any }),
+    ).toThrow(/bun:sqlite Database or the handle from createDb/);
   });
 });

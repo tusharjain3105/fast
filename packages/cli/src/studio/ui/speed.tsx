@@ -575,7 +575,7 @@ export function SpeedView(): Node {
               <strong>
                 {compute(() => (report.value === null ? "Reading pages…" : "No pages found"))}
               </strong>
-              Pages under pages/ show here with their render mode.
+              Pages under routes/ show here with their render mode.
             </div>
           }
         >

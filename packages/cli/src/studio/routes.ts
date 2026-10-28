@@ -1,5 +1,5 @@
 // Route Explorer data collection. Normalizes the dev server's existing scanner
-// output (pages, route.ts handlers, ws.ts files) into a flat, UI-friendly list.
+// output (pages, route handlers, socket exports) into a flat, UI-friendly list.
 
 import type { HttpMethod, RenderMode } from "../../../core/src/router/routes";
 
@@ -50,13 +50,13 @@ const METHOD_ORDER: readonly HttpMethod[] = [
 ];
 
 /**
- * Extract param names from a router path. `:id` → "id", a trailing `*` catch-all → "slug".
+ * Extract param names from a router path. `:id` → "id", a trailing `*name` catch-all gives name, a bare `*` gives slug.
  */
 export function paramNamesFromPath(path: string): string[] {
   const names: string[] = [];
   for (const segment of path.split("/")) {
     if (segment.startsWith(":")) names.push(segment.slice(1));
-    else if (segment === "*") names.push("slug");
+    else if (segment.startsWith("*")) names.push(segment.slice(1) || "slug");
   }
   return names;
 }

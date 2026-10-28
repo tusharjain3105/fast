@@ -1,7 +1,11 @@
 import { queueNotification, runPropagation } from "./batch";
-import { getActiveEffect, getActiveOwnerId } from "./context";
+import { getActiveEffect, getActiveOwnerId, noteReactiveRead, noteSource } from "./context";
 import { getDevtoolsHooks, nextDevId, takePendingDevName } from "./devtools-hooks";
 import { isSSR } from "./env";
+import { getErrorOwner, runUnowned } from "./owner";
+import { _serverSignalWritten } from "./request-scope";
+import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
+import { sharedStateGuard } from "./shared-state";
 import { forEachSnapshot } from "./snapshot";
 
 // Resolve a dot-separated path against a raw object for devtools peek().
@@ -17,6 +21,14 @@ function resolvePath(root: object, path: string): unknown {
 
 export type StoreOptions = { shallow?: boolean };
 
+// Every store proxy, nested ones included, so bind: on an imported source can
+// tell a store member (safe to write) from a plain object's (not reactive).
+const storeProxies = new WeakSet<object>();
+
+export function isStoreProxy(value: unknown): boolean {
+  return value !== null && typeof value === "object" && storeProxies.has(value);
+}
+
 // store<T>(initial, options?) — deep reactive Proxy primitive.
 //
 // Unlike state(), store() tracks at the individual property level. Reading
@@ -29,6 +41,8 @@ export type StoreOptions = { shallow?: boolean };
 // cases where property-level granularity on nested objects is not needed.
 export function store<T extends object>(initial: T, options?: StoreOptions): T {
   const shallow = options?.shallow ?? false;
+  // PRD-117: on the server a store is a constant; only Fast's own stores take writes.
+  const serverWritable = _makingServerWritable();
 
   // Per-property subscriber sets. Key is the full dot-separated path from root.
   // e.g. "address.city" for user.address.city
@@ -40,6 +54,9 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
   // WeakMap cache: raw object → its Proxy. Ensures user.address === user.address.
   // Scoped to this store instance so different stores are independent.
   const proxyCache = new WeakMap<object, object>();
+
+  // Dev-only (PRD-116): null unless this is a server store made outside a render.
+  const guard = sharedStateGuard("store");
 
   // Devtools: each tracked property path is its own graph node (e.g.
   // "store#2:address.city"), matching the store's property-level reactivity.
@@ -79,7 +96,12 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
       // Wrap the effect loop in runPropagation() so that downstream compute()
       // subscriber flushes are deferred until the full invalidation cascade
       // completes (matches the behaviour of state.notify()).
-      fn = () => {
+      const notifier = (): void => {
+        // Written from inside an owned callback: see state.notify (PRD-95).
+        if (getErrorOwner() !== null) {
+          runUnowned(notifier);
+          return;
+        }
         const subs = subscribers.get(path);
         if (subs?.size) {
           runPropagation(() => {
@@ -89,16 +111,20 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
           });
         }
       };
+      fn = notifier;
       notifiers.set(path, fn);
     }
     return fn;
   }
 
   function track(path: string): void {
+    noteReactiveRead();
     if (isSSR) return;
     const effect = getActiveEffect();
     if (effect !== null) {
-      getOrCreateSubscribers(path).add(effect);
+      const subscribers = getOrCreateSubscribers(path);
+      subscribers.add(effect);
+      noteSource(subscribers);
     }
     // Devtools: register this path node and record an edge to the consuming node.
     const hooks = getDevtoolsHooks();
@@ -151,42 +177,95 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         return value;
       },
 
-      set(obj, key, value) {
-        const oldValue = Reflect.get(obj, key, obj);
+      // An unguarded store keeps setMember itself, with no check in its write path.
+      set: guard === null ? setMember : guardedSetMember,
 
-        // Skip notification if value is identical — avoids unnecessary re-runs.
-        if (Object.is(oldValue, value)) return true;
-
-        // For arrays, capture length before mutation. Setting an index beyond
-        // the current length (e.g. via push) implicitly updates the raw array's
-        // length before any explicit length assignment. We detect this and also
-        // notify length subscribers so effects tracking .length re-run correctly.
-        const isArray = Array.isArray(obj);
-        const oldLength = isArray ? (obj as unknown[]).length : -1;
-
-        const result = Reflect.set(obj, key, value);
-
-        if (typeof key !== "symbol") {
-          const fullPath = path ? `${path}.${String(key)}` : String(key);
-          notify(fullPath);
-
-          // Implicit length change: notify length subscribers when an index write
-          // caused the raw array length to change (e.g. list[3] = 'x' on a
-          // 3-element array). Skipped if we already notified length directly.
-          if (isArray) {
-            const newLength = (obj as unknown[]).length;
-            const lengthPath = path ? `${path}.length` : "length";
-            if (newLength !== oldLength && fullPath !== lengthPath) {
-              notify(lengthPath);
-            }
-          }
+      // Array mutators (shift, splice) delete trailing indexes: a server store
+      // refuses those too, or its array is left half mutated.
+      deleteProperty(obj, key) {
+        if (isSSR && constantState && !serverWritable) {
+          ignoredServerWrite("store", memberPath(key));
+          return true;
         }
+        return Reflect.deleteProperty(obj, key);
+      },
 
-        return result;
+      // Object.defineProperty and Object.setPrototypeOf reach the target past
+      // the set trap, so a server store refuses them too.
+      defineProperty(obj, key, descriptor) {
+        if (isSSR && constantState && !serverWritable) {
+          ignoredServerWrite("store", memberPath(key));
+          // Reporting success is refused by the Proxy invariants for a
+          // non-configurable or new member on a sealed target; false makes
+          // Object.defineProperty throw, and the store is untouched either way.
+          return (
+            descriptor.configurable !== false &&
+            (Reflect.isExtensible(obj) || Object.hasOwn(obj, key))
+          );
+        }
+        return Reflect.defineProperty(obj, key, descriptor);
+      },
+
+      setPrototypeOf(obj, prototype) {
+        if (isSSR && constantState && !serverWritable) {
+          ignoredServerWrite("store", path === "" ? "[[Prototype]]" : `${path}.[[Prototype]]`);
+          return Reflect.isExtensible(obj) || Reflect.getPrototypeOf(obj) === prototype;
+        }
+        return Reflect.setPrototypeOf(obj, prototype);
       },
     });
 
+    function memberPath(key: string | symbol): string {
+      return path ? `${path}.${String(key)}` : String(key);
+    }
+
+    function guardedSetMember(obj: O, key: string | symbol, value: unknown): boolean {
+      guard?.();
+      return setMember(obj, key, value);
+    }
+
+    function setMember(obj: O, key: string | symbol, value: unknown): boolean {
+      if (isSSR && constantState && !serverWritable) {
+        ignoredServerWrite("store", memberPath(key));
+        return true;
+      }
+      const oldValue = Reflect.get(obj, key, obj);
+
+      // Skip notification if value is identical — avoids unnecessary re-runs.
+      if (Object.is(oldValue, value)) return true;
+
+      // For arrays, capture length before mutation. Setting an index beyond
+      // the current length (e.g. via push) implicitly updates the raw array's
+      // length before any explicit length assignment. We detect this and also
+      // notify length subscribers so effects tracking .length re-run correctly.
+      const isArray = Array.isArray(obj);
+      const oldLength = isArray ? (obj as unknown[]).length : -1;
+
+      const result = Reflect.set(obj, key, value);
+      // Server computes track nothing: a new epoch makes them re-read this write.
+      if (isSSR) _serverSignalWritten();
+
+      if (typeof key !== "symbol") {
+        const fullPath = path ? `${path}.${String(key)}` : String(key);
+        notify(fullPath);
+
+        // Implicit length change: notify length subscribers when an index write
+        // caused the raw array length to change (e.g. list[3] = 'x' on a
+        // 3-element array). Skipped if we already notified length directly.
+        if (isArray) {
+          const newLength = (obj as unknown[]).length;
+          const lengthPath = path ? `${path}.length` : "length";
+          if (newLength !== oldLength && fullPath !== lengthPath) {
+            notify(lengthPath);
+          }
+        }
+      }
+
+      return result;
+    }
+
     proxyCache.set(target, proxy);
+    storeProxies.add(proxy);
     return proxy;
   }
 

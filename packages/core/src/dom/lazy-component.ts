@@ -8,6 +8,12 @@
 // the abort/dedup overhead that would be excessive for a one-shot mount load.
 
 import type { LazyDescriptor } from "../lazy";
+import {
+  buildInCleanupScope,
+  createCleanupScope,
+  getCleanupScope,
+  onScopeDispose,
+} from "../reactivity/cleanup";
 import { isSSR } from "../reactivity/env";
 import { state } from "../reactivity/state";
 import type { FastComponent } from "./h";
@@ -44,6 +50,14 @@ export function Lazy({ component, fallback, ...passThroughProps }: LazyProps): N
   if (fallback) frag.appendChild(fallback);
   frag.appendChild(end);
 
+  // The loaded component renders in a scope of its own, inside the part of the
+  // page this Lazy sits in; once that part is gone, a late load renders nothing.
+  const loadedCleanup = createCleanupScope(getCleanupScope());
+  let gone = false;
+  onScopeDispose(() => {
+    gone = true;
+  });
+
   // Reactive signals — subscriptions below drive the DOM swap.
   const loadedFn = state<FastComponent | null>(null);
   const loadError = state<Error | null>(null);
@@ -61,11 +75,14 @@ export function Lazy({ component, fallback, ...passThroughProps }: LazyProps): N
 
   // Swap fallback for the loaded component when the import resolves.
   loadedFn.subscribe((fn) => {
-    if (!fn) return;
+    if (!fn || gone) return;
     clearBetween(start, end);
     const parent = start.parentNode;
     if (!parent) return;
-    parent.insertBefore(fn(passThroughProps), end);
+    parent.insertBefore(
+      buildInCleanupScope(loadedCleanup, () => fn(passThroughProps)),
+      end,
+    );
   });
 
   // On load error, replace fallback with a comment node carrying the message.

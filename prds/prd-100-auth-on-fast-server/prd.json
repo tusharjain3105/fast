@@ -1,0 +1,22 @@
+[
+  {
+    "category": "functional",
+    "description": "A client-safe @fast/auth entry (createAuthClient) that the sign-in components use, with no secret or server code in the client bundle, and browser-safe env reads in shared packages",
+    "steps": [
+      "Step 1: Write tests for createAuthClient in a browser environment, the components on it, and a bundle check for secrets and server code",
+      "Step 2: Add the client entry, move the components onto it, and read env through a browser-safe helper",
+      "Step 3: Run the auth, core and CLI suites"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "auth.getSession(request) and a provided root middleware that fills ctx.session, so requireAuth works on file routes; email and password auth end to end on fast dev and fast start; auth docs match the API",
+    "steps": [
+      "Step 1: Write unit tests for getSession and the middleware, and an e2e for sign-up, sign-in, a guarded page and sign-out in dev and production",
+      "Step 2: Implement them (after PRD-68's plain handler and PRD-88's lazy body)",
+      "Step 3: Fix docs/data/auth-and-session.mdx and run every suite"
+    ],
+    "passes": false
+  }
+]

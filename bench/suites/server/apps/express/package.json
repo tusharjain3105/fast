@@ -1,0 +1,12 @@
+{
+  "name": "bench-server-express",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite: the five routes in Express, run on Node and on Bun. SSR is a template literal, Express having no renderer of its own.",
+  "dependencies": {
+    "express": "5.3.0"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6"
+  }
+}

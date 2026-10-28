@@ -5,12 +5,20 @@ One file can serve an HTML page and a JSON API at the same URL. The request deci
 ## API
 
 ```ts
-export default function Page() {}   // or: export const Page = ...
-export const title = "…";           // document title for the page
+// routes/users/[id].tsx
+import { route } from "@fast/core/server";
+import { z } from "zod";
 
-export async function GET(ctx: RouteHandlerContext) {}
-export async function POST(ctx: RouteHandlerContext) {}
+export default function Page() {}   // the page: a default export
+export const title = "…";           // the document title, on every load
+
+const Params = z.object({ id: z.string() });
+export const GET = route({ params: Params }, ({ params }) => findUser(params.id)); // params.id: string
+export const POST = route({ params: Params, body: z.object({ name: z.string() }) }, ({ params, body }) =>
+  renameUser(params.id, body.name));
 // PUT, PATCH, DELETE, HEAD, OPTIONS likewise
+
+export const path = "/u/:id";      // optional: serve this file at another URL
 ```
 
 ```ts
@@ -23,17 +31,115 @@ Discrimination order:
 
 | Check | Result |
 |---|---|
-| `X-Fast-Nav: 1` | `nav`, a client-side navigation wanting a JSON partial |
+| `X-Fast-Nav: 1` | `nav`, a client-side navigation wanting a JSON partial (the client asks at `/__fast/nav/<path>`, which the server answers as the page's path with this header) |
 | `Sec-Fetch-Dest` present and `document` | `html` |
 | `Sec-Fetch-Dest` present and anything else | `api` |
 | No `Sec-Fetch-Dest`, `Accept` includes JSON | `api` |
 | Otherwise | `html` |
 
-A method with no matching export returns `405` with an `Allow` header listing what the file does export.
+A method with no matching export returns `405` with an `Allow` header listing what the file does export. A file with a `GET` export, or a page, also lists `HEAD`, because `GET` answers `HEAD` when the file has no `HEAD` export of its own.
+
+`export const path` must be a string literal starting with `/`, built from plain segments, `:name` params and one trailing `*name` catch-all. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
+
+A `_`-prefixed file or folder is never a route, so the override is also how a URL starting with `_` is served: `export const path = "/_health"` in `routes/health.ts`. Paths starting with `/__` are reserved for Fast's dev tools. See [routing](introduction.mdx).
+
+`fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override. `Ctx<"...">` and `LoaderArgs<"...">` accept only keys in that map, and type `params` from it: `[id]` and `:id` are strings, `[...rest]` and `*rest` are `string[]`. Plain `Ctx`, or no annotation at all, keeps working.
+
+### Route exports
+
+Every export Fast reads from a route file. `P` is the route's key in the map.
+
+| Export | Type | Default | What it does |
+|---|---|---|---|
+| `default` | component | none, no page | The page. A file without one serves no HTML. |
+| `GET` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers GET requests to the URL. Return a Response, or data sent as JSON. |
+| `POST` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers POST requests to the URL. Return a Response, or data sent as JSON. |
+| `PUT` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers PUT requests to the URL. Return a Response, or data sent as JSON. |
+| `PATCH` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers PATCH requests to the URL. Return a Response, or data sent as JSON. |
+| `DELETE` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers DELETE requests to the URL. Return a Response, or data sent as JSON. |
+| `HEAD` | `(ctx: Ctx<P>) => unknown` | the page, else `GET` with no body, else 405 with an Allow header | Answers HEAD requests to the URL. Return a Response, or data sent as JSON. |
+| `OPTIONS` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers OPTIONS requests to the URL. Return a Response, or data sent as JSON. |
+| `socket` | `defineSocket({...})` | none, no WebSocket | A WebSocket at the URL, typed for `socket(path)` in the browser. |
+| `loader` | `(args: LoaderArgs<P>) => data or Response` | none, the page gets no data | Loads the page's data on the server, for a full load and each client navigation. Needs a default export in the same file. |
+| `path` | string literal, `"/u/:id"` | the file path | Serves the file at another URL. |
+| `navigation` | `"server"` string literal | client rendering | `server`: a client navigation fetches a server-rendered partial instead. |
+| `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | `"ssr"` | How and when the page is rendered and cached. |
+| `revalidate` | number, seconds | `60` | ISR: how long a cached page is served before it is rendered again in the background. 0 never caches. |
+| `pprPatchDelay` | number, milliseconds | `0` | PPR: the delay before the dynamic holes are patched in. |
+| `hydrate` | boolean | `true`, the page boots the client and hydrates | `false`: the page is sent with no client script, so nothing in it is interactive. |
+| `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
+| `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`. |
+| `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
+| `csrf` | `false` | checked, a form or untyped request needs the visitor's token | `false`: this route's handlers take unsafe requests without a CSRF token, for a webhook whose sender has none. |
+| `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
+
+A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. It runs once per request, under `fast dev` and `fast start` alike, with that request's `url`. See [server and shared state](../reactivity/server-and-shared-state.mdx). Any other export is the file's own helper.
+
+The `Route` type lists the same exports, each with its default and an example in its JSDoc. Annotations are opt-in, per export:
+
+```ts
+import type { Route } from "@fast/core";
+
+export const renderMode: Route["renderMode"] = "isr";
+export const revalidate: Route["revalidate"] = 300;
+export const HEAD: Route<"/users/[id]">["HEAD"] = () => new Response(null, { status: 204 });
+```
+
+`Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do. Under the default `validation: "required"`, a handler that reads `params`, `query`, `headers` or `body` is written with [`route()`](../server/validation.mdx) instead, and its input is typed from the schema; `Route<P>` and `Ctx<P>` type the handlers that read none, and every handler under `validation: "optional"`.
+
+Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs<"/users/[id]">)`.
+
+Without any annotation, `.fast/routes.d.ts` still checks each route file against `Route<its path>`, so `tsc` and the editor flag `export const revalidate = "60"` or `export const renderMode = "fast"`. The error is reported in `.fast/routes.check.ts`, on the line for that route, and names the file and the export. The check lives there, in a `.ts` file the declaration file references, because `skipLibCheck` skips a `.d.ts`. A handler may also take the looser `RouteHandlerContext`.
+
+`fast dev` and `fast build` warn once when an export is one edit away from a route export, since Fast would ignore it silently. A case change alone warns only for `renderMode`, `revalidate`, `pprPatchDelay` and `navigation`, and for the lowercase methods `get`, `post`, `put`, `patch` and `delete`; `Loader`, `Title`, `head` and `options` are left alone as ordinary names. A file whose only exports are misspelled methods warns too:
+
+```
+[routes] routes/blog.tsx exports renderMod, which Fast does not read. Did you mean renderMode?
+```
+
+Exports starting with `_`, type-only exports and `query()` exports never warn. A page that exports `titleTemplate` warns too, since only a `_layout`'s is read:
+
+```
+[routes] routes/about.tsx exports titleTemplate, which only applies in a _layout. Move it to a _layout.tsx, or export title instead.
+```
+
+`routes: { warnUnknownExports: false }` in `fast.config.ts` turns both warnings off.
+
+### Page titles
+
+`title` is the document title wherever the page is shown: in the HTML of a direct load or a refresh, in a server navigation partial, and on every client navigation. Layouts and `fast.config.ts` shape it:
+
+```ts
+// fast.config.ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  title: "Riffline",                // the fallback when nothing else sets one; never templated
+  titleTemplate: "%s | Riffline",   // the outermost wrapper; false turns every template off
+});
+```
+
+```tsx
+// routes/account/_layout.tsx
+export const titleTemplate = "%s - Account";   // wraps every page beneath it
+export const title = "Overview";               // default for pages that export none
+
+// routes/account/orders/[id].tsx
+export const title = (params: { id: string }, { data }: TitleContext<typeof loader>) =>
+  `Order ${data.order.number}`;
+```
+
+`/account/orders/42` is titled `Order 42 - Account | Riffline`; a page under that layout with no `title` of its own is `Overview - Account | Riffline`; a page outside it with none is `Riffline`. With no config, no layout export and no page `title`, every page says `Fast App`, as before.
+
+The precedence is the page `title`, the nearest layout `title`, the config `title`, then `"Fast App"`. Templates wrap inner layouts first, then the config one. The text is escaped where it is written, so a title from loader data cannot add markup. A `title` function that throws is logged and the next level down is used, so the request still succeeds.
+
+Hydration keeps the title the server wrote. Each client navigation resolves it again in the browser with the same resolver, from the page and layout modules it already has, so a page with no title gets the fallback rather than keeping the last page's.
+
+A `titleTemplate` must contain exactly one `%s`. A literal without one stops `fast dev` and `fast build`, naming the layout, and a computed one stops `fast start`. A computed one that `fast dev` only meets while rendering fails that request, naming the file.
 
 ## Why
 
-The starting point was a complaint about ceremony. A URL that is both a page and an endpoint needed `page.tsx` and `route.ts` side by side, two files describing one thing, and the split was bookkeeping rather than meaning.
+The starting point was a complaint about ceremony. A URL that is both a page and an endpoint needed a page file and a route file side by side, two files describing one thing, and the split was bookkeeping rather than meaning. PRD-74 finished the job: `page` and `route` are no longer aliases, the URL comes from the file path or `export const path`, and a WebSocket is a `socket` export rather than a `ws.ts` file.
 
 Once the filename stops being the classifier, something has to be, and the exports are already there and already unambiguous. A default export is a page. A `GET` is an endpoint. Both is both, and the only remaining question is which one a given request wants.
 
@@ -44,7 +150,7 @@ The `405` with an `Allow` header is a small thing that was a real bug before. Wi
 ## How to use
 
 ```tsx
-// pages/hashtags.tsx
+// routes/hashtags.tsx
 export const title = "Hashtags";
 
 export default function HashtagsPage() { ... }
@@ -53,10 +159,13 @@ export async function GET() {
   return json(await listHashtags(db));
 }
 
-export async function POST({ body, request }: RouteHandlerContext) {
-  const user = await requireUser(request);
-  return json(await followHashtag(db, user, body.tag), 201);
-}
+export const POST = route(
+  { body: z.object({ tag: z.string().trim().toLowerCase().min(1).max(50) }) },
+  async ({ body, request }) => {
+    const user = await requireUser(request);
+    return json(await followHashtag(db, user, body.tag), 201);
+  },
+);
 ```
 
 Now `/hashtags` serves the page to a browser and JSON to a `fetch`, `POST /hashtags` follows a tag, and `PUT /hashtags` is a 405.
@@ -74,16 +183,27 @@ export async function GET({ request }: RouteHandlerContext) {
 }
 ```
 
+Give an old URL to a file without moving it:
+
+```tsx
+// routes/legacy-profile.tsx serves /u/:id
+export const path = "/u/:id";
+
+export const GET = route({ params: z.object({ id: z.string() }) }, ({ params }) =>
+  findUser(params.id),
+);
+```
+
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
-| Page and API at one URL | Yes, one file | No. `page.tsx` and `route.ts` cannot coexist in a segment | No. `.astro` or `.ts`, not both | No |
+| Page and API at one URL | Yes, one file | No. A page and a route file cannot coexist in a segment | No. `.astro` or `.ts`, not both | No |
 | Classifier | Exports | Filename | File extension | Directory plus exports |
 | Content negotiation | Built in, `Sec-Fetch-Dest` first | Manual, inside a handler | Manual | Manual |
 | Wrong method | 405 with `Allow` | 405 | 404 or 405 depending on setup | 405 |
 
-Next explicitly forbids `page.tsx` and `route.ts` in the same segment, and that is the constraint export-based routing removes. The Next answer is to put the API at a different path, which is fine and is what most applications do anyway. Fast's answer is useful when the page and the endpoint genuinely are the same resource, and it is the difference between `/hashtags` plus `/api/hashtags` and just `/hashtags`.
+Next explicitly forbids a page file and a route file in the same segment, and that is the constraint export-based routing removes. The Next answer is to put the API at a different path, which is fine and is what most applications do anyway. Fast's answer is useful when the page and the endpoint genuinely are the same resource, and it is the difference between `/hashtags` plus `/api/hashtags` and just `/hashtags`.
 
 Astro's endpoints are `.ts` files exporting `GET`, `POST` and so on, which is exactly Fast's export convention. The difference is only that Astro cannot pair them with a page in the same file.
 
@@ -94,36 +214,41 @@ The risk in this design is worth naming: one file now has two audiences, and it 
 A resource that is browsed and consumed:
 
 ```tsx
-// pages/riff/[id]/page.tsx
+// routes/riff/[id].tsx
 export default function RiffPage() { ... }
 
-export async function GET({ params }: RouteHandlerContext) {
-  return json(await findRiff(db, Number(params.id)));
-}
+const Params = z.object({ id: z.coerce.number().int() });
 
-export async function DELETE({ params, request }: RouteHandlerContext) {
+export const GET = route({ params: Params }, async ({ params }) =>
+  json(await findRiff(db, params.id)),
+);
+
+export const DELETE = route({ params: Params }, async ({ params, request }) => {
   const user = await requireUser(request);
-  await deleteRiff(db, user, Number(params.id));
+  await deleteRiff(db, user, params.id);
   return new Response(null, { status: 204 });
-}
+});
 ```
 
 An API-only route, which is just a file with no default export:
 
 ```ts
-// pages/api/auth/login/route.ts
-export async function POST({ body }: RouteHandlerContext) {
-  const user = await signIn(db, body);
-  const response = json({ user });
-  await session.set(response, { userId: user.id });
-  return response;
-}
+// routes/api/auth/login.ts
+export const POST = route(
+  { body: z.object({ email: z.string().trim().toLowerCase(), password: z.string().min(1) }) },
+  async ({ body }) => {
+    const user = await signIn(db, body);
+    const response = json({ user: { id: user.id, name: user.name } });
+    await session.set(response, { userId: user.id });
+    return response;
+  },
+);
 ```
 
 A page-only route, which is a file with no method exports:
 
 ```tsx
-// pages/about.tsx
+// routes/about.tsx
 export const title = "About";
 export default function AboutPage() { return <article>…</article>; }
 ```

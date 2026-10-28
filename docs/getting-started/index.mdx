@@ -19,13 +19,13 @@ cd apps
 bunx create-fast my-fast-app --yes --tailwind --db --no-git --no-install
 ```
 
-| Flag | Effect |
-|---|---|
-| `--yes` | Accept defaults, no prompts |
+| Flag                           | Effect                                                     |
+| ------------------------------ | ---------------------------------------------------------- |
+| `--yes`                        | Accept defaults, no prompts                                |
 | `--tailwind` / `--no-tailwind` | Tailwind 4 plus a small UI kit (`Button`, `Card`, `Input`) |
-| `--db` / `--no-db` | SQLite, a `todos` table, a seed script |
-| `--git` / `--no-git` | Initialise a repository |
-| `--install` / `--no-install` | Run the install for you |
+| `--db` / `--no-db`             | SQLite, a `todos` table, a seed script                     |
+| `--git` / `--no-git`           | Initialise a repository                                    |
+| `--install` / `--no-install`   | Run the install for you                                    |
 
 Omit a flag and it prompts. `--no-install` is right here because the install has to run from the repo root, not from the app. The name `my-fast-app` is in the repo's `.gitignore`, so this scratch app cannot be committed by accident.
 
@@ -33,10 +33,14 @@ What you get:
 
 ```
 apps/my-fast-app/
+  fast.config.ts
   package.json
   tsconfig.json
   README.md
   .env.example
+  public/
+    favicon.ico
+    robots.txt
   db/
     index.ts
     seed.ts
@@ -44,14 +48,33 @@ apps/my-fast-app/
     migrations/0001_init.down.sql
   server/
     todos.server.ts
-  pages/
+  routes/
     _layout.tsx
-    page.tsx
-    about/page.tsx
-    todos/page.tsx
+    index.tsx
+    about.tsx
+    todos.tsx
     global.css
     _ui/{button,card,input}.tsx
 ```
+
+`fast.config.ts` is typed, and sets the keys a new app is most likely to change:
+
+```ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  // Shown in the browser tab when a page sets no title of its own.
+  title: "my-fast-app",
+  // Wraps every page title. Remove it to show page titles as they are.
+  titleTemplate: "%s | my-fast-app",
+  // The document language, for screen readers and search engines.
+  lang: "en",
+  // Static files served at the site root.
+  publicDir: "public",
+});
+```
+
+Every other key completes in the editor, with its default in the hover. A misspelt key fails `fast dev` with the one it meant, and `bunx fast config` prints every resolved value and where it came from. See [fast.config.ts](../tooling/config.mdx).
 
 ## Install and migrate
 
@@ -94,7 +117,7 @@ bun run dev -- --port 3999
 Three things to check, and all three answer 200:
 
 ```bash
-curl -s -H 'Sec-Fetch-Dest: document' localhost:3999/ | grep '<title>'   # <title>Fast App</title>
+curl -s -H 'Sec-Fetch-Dest: document' localhost:3999/ | grep '<title>'   # <title>Home | my-fast-app</title>
 curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/about            # 200
 curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/__studio         # 200
 ```
@@ -103,14 +126,14 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:3999/__studio         # 200
 
 ## Things worth trying
 
-**Fine-grained updates.** Add a counter to `pages/page.tsx` and watch the component body log once, no matter how many times you click:
+**Fine-grained updates.** Add a counter to `routes/index.tsx` and watch the component body log once, no matter how many times you click:
 
 ```tsx
 import { state } from "@fast/core";
 
 export default function HomePage() {
   const count = state(0);
-  console.log("body ran");                      // once, ever
+  console.log("body ran"); // once, ever
   return <button onClick={() => count.value++}>Clicked {count.value} times</button>;
 }
 ```
@@ -131,7 +154,7 @@ curl -H 'Accept: application/json' localhost:3999/   # {"ok":true}
 curl -X PUT -i localhost:3999/                       # 405, with an Allow header
 ```
 
-**A new route with no config.** Create `pages/explore.tsx` with a default export and it serves at `/explore`. The filename is the route; there is no `page.tsx` requirement.
+**A new route with no config.** Create `routes/explore.tsx` with a default export and it serves at `/explore`. The filename is the route. Only `index` adds no URL segment; any other filename, `page` and `route` included, is a segment, and `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`.
 
 **The server-only boundary.** Put a database import in a page and watch the build refuse it:
 
@@ -141,12 +164,12 @@ bunx fast build
 # ...audit failure naming the module   ← after you import db/index.ts from a page
 ```
 
-Move the import into `pages/api/todos/route.ts` and the audit passes again.
+Move the import into `routes/api/todos.ts` and the audit passes again.
 
 **Hydration and the query key.** Add a `query()` without a `key`, then with one, and compare:
 
 ```tsx
-const todos = query(() => fetch("/api/todos").then((r) => r.json()));              // drifts
+const todos = query(() => fetch("/api/todos").then((r) => r.json())); // drifts
 const todos = query(() => fetch("/api/todos").then((r) => r.json()), { key: "todos" }); // stable
 ```
 

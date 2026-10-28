@@ -16,7 +16,7 @@ function stream(chunks: string[], { endless = false } = {}): ReadableStream<Uint
 // ---------------------------------------------------------------------------
 // PRD-83 Task 1: bodies are read capped in size and in time
 // ---------------------------------------------------------------------------
-describe("readCapped() — a body, within limits", () => {
+describe("readCapped(): a body, within limits", () => {
   it("reads a text body whole when it fits", async () => {
     const body = await readCapped(stream(['{"a":', "1}"]), { contentType: "application/json" });
     expect(body).toEqual({
@@ -60,7 +60,7 @@ describe("readCapped() — a body, within limits", () => {
 // ---------------------------------------------------------------------------
 // PRD-83 Task 1: what a request's details hold
 // ---------------------------------------------------------------------------
-describe("captureDetails() — request and response, in full", () => {
+describe("captureDetails(): request and response, in full", () => {
   it("keeps every header with its value, the cookies, and both bodies", async () => {
     const req = new Request("http://localhost:3000/api/todos?x=1", {
       method: "POST",
@@ -124,7 +124,7 @@ describe("captureDetails() — request and response, in full", () => {
 // ---------------------------------------------------------------------------
 // PRD-83 Task 2: the store
 // ---------------------------------------------------------------------------
-describe("createDetailsStore() — bounded, in memory", () => {
+describe("createDetailsStore(): bounded, in memory", () => {
   it("drops the oldest past its capacity", () => {
     const store = createDetailsStore(2);
     const d = { request: {}, response: {} } as never;

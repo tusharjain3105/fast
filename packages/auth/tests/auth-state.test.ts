@@ -24,7 +24,7 @@ const fakeSession = {
   createdAt: new Date("2024-01-01"),
 };
 
-describe("createAuthState() — initial values", () => {
+describe("createAuthState(): initial values", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -49,7 +49,7 @@ describe("createAuthState() — initial values", () => {
   });
 });
 
-describe("createAuthState() — sign-in simulation", () => {
+describe("createAuthState(): sign-in simulation", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -74,7 +74,7 @@ describe("createAuthState() — sign-in simulation", () => {
   });
 });
 
-describe("createAuthState() — sign-out simulation", () => {
+describe("createAuthState(): sign-out simulation", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -94,7 +94,7 @@ describe("createAuthState() — sign-out simulation", () => {
   });
 });
 
-describe("createAuthState() — loading state", () => {
+describe("createAuthState(): loading state", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -107,7 +107,7 @@ describe("createAuthState() — loading state", () => {
   });
 });
 
-describe("createAuthState() — subscriptions", () => {
+describe("createAuthState(): subscriptions", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -129,7 +129,7 @@ describe("createAuthState() — subscriptions", () => {
   });
 });
 
-describe("createAuthState() — SSR mode", () => {
+describe("createAuthState(): SSR mode", () => {
   it("values are readable during SSR (subscriptions are no-ops)", () => {
     // _setSSR(true) is the default in Bun test environment
     const { user, signedIn, loading } = createAuthState();

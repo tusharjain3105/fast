@@ -25,7 +25,7 @@ function trace(spans: TraceSpan[], durationMs = 10): Trace {
 // ---------------------------------------------------------------------------
 // Task 3: the waterfall puts every span on one axis, in tree order
 // ---------------------------------------------------------------------------
-describe("waterfall() — layout", () => {
+describe("waterfall(): layout", () => {
   it("orders each parent before its children, by start time", () => {
     const rows = waterfall(
       trace([
@@ -33,16 +33,16 @@ describe("waterfall() — layout", () => {
         span({
           id: 1,
           kind: "middleware",
-          name: "pages/_middleware.ts",
+          name: "routes/_middleware.ts",
           startMs: 0,
           durationMs: 4,
         }),
         span({ id: 4, kind: "sql", parentId: 3, startMs: 6, attrs: { sql: "SELECT 1", rows: 1 } }),
-        span({ id: 2, kind: "load", parentId: 1, name: "pages/page.tsx", startMs: 1 }),
+        span({ id: 2, kind: "load", parentId: 1, name: "routes/page.tsx", startMs: 1 }),
       ]),
     );
     expect(rows.map((r) => [r.name, r.depth])).toEqual([
-      ["pages/_middleware.ts", 0],
+      ["routes/_middleware.ts", 0],
       ["load page.tsx", 1],
       ["SSR render", 0],
       ["SELECT 1", 1],
@@ -78,14 +78,21 @@ describe("waterfall() — layout", () => {
     expect(rows[1]?.note).toBe("4.0ms · ssr");
   });
 
-  it("names spans for reading: SQL by its text, files without pages/", () => {
+  it("names spans for reading: SQL by its text, files without routes/", () => {
     expect(
       spanName(span({ id: 1, kind: "sql", name: "SELECT", attrs: { sql: "SELECT * FROM t" } })),
     ).toBe("SELECT * FROM t");
-    expect(spanName(span({ id: 1, kind: "compile", name: "pages/_layout.tsx" }))).toBe(
+    expect(spanName(span({ id: 1, kind: "compile", name: "routes/_layout.tsx" }))).toBe(
       "compile _layout.tsx",
     );
     expect(spanName(span({ id: 1, kind: "load", name: "module queries" }))).toBe("module queries");
+    // A configured routesDir is the prefix stripped, not a literal routes/.
+    expect(spanName(span({ id: 1, kind: "compile", name: "src/app/_layout.tsx" }), "src/app")).toBe(
+      "compile _layout.tsx",
+    );
+    expect(spanName(span({ id: 1, kind: "compile", name: "routes/_layout.tsx" }), "src/app")).toBe(
+      "compile routes/_layout.tsx",
+    );
   });
 
   it("marks five ticks across the trace", () => {
@@ -93,7 +100,7 @@ describe("waterfall() — layout", () => {
   });
 });
 
-describe("format — the numbers Studio prints", () => {
+describe("format: the numbers Studio prints", () => {
   it("formats durations, sizes and ages", () => {
     expect([ms(0.01), ms(0.43), ms(12.4), ms(240), ms(1530)]).toEqual([
       "<0.1ms",

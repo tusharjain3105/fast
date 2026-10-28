@@ -1,0 +1,1 @@
+{"framework":"react-hooks-v19.2.0-keyed","keyed":true,"benchmark":"22_run-memory","type":"memory","values":{"DEFAULT":{"min":4.5,"max":4.7,"median":4.6,"mean":4.6,"stddev":0.1,"values":[4.5,4.7]}}}

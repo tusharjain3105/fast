@@ -7,7 +7,7 @@ import { Elysia } from "elysia";
 import { fastElysiaPlugin } from "../../src/adapters/elysia";
 import { scanRouteHandlers } from "../../src/router/scanner";
 
-// End-to-end example: discover real route.ts files from disk, register them in
+// End-to-end example: discover real route handler files from disk, register them in
 // the Elysia adapter alongside a co-located page, and exercise all three
 // response types (api / nav / html) plus a pure API endpoint.
 
@@ -22,19 +22,19 @@ function write(relPath: string, content: string): void {
 // oxlint-disable-next-line typescript/no-explicit-any -- test stub page component
 const page = () => null as any;
 
-describe("API routes — end-to-end (scan -> register -> serve)", () => {
+describe("API routes: end-to-end (scan -> register -> serve)", () => {
   beforeAll(() => {
     mkdirSync(DIR, { recursive: true });
     // Co-located with a /users page: GET returns a list, POST creates.
     write(
-      "users/route.ts",
+      "users/index.ts",
       [
         "export const GET = async () => [{ id: 1, name: 'Ada' }];",
         "export const POST = async ({ body }) => Response.json({ id: 2, ...body }, { status: 201 });",
       ].join("\n"),
     );
     // Pure API endpoint with a path param, no page.
-    write("health/route.ts", "export const GET = async () => ({ status: 'ok' });");
+    write("health/index.ts", "export const GET = async () => ({ status: 'ok' });");
   });
 
   afterAll(() => rmSync(DIR, { recursive: true, force: true }));
@@ -44,7 +44,7 @@ describe("API routes — end-to-end (scan -> register -> serve)", () => {
     return new Elysia().use(fastElysiaPlugin([{ path: "/users", page }], [], handlers));
   }
 
-  it("serves the route.ts GET as JSON to an api consumer", async () => {
+  it("serves the handler GET as JSON to an api consumer", async () => {
     const app = await buildApp();
     const res = await app.handle(
       new Request("http://localhost/users", { headers: { Accept: "application/json" } }),

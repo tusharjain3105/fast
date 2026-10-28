@@ -25,12 +25,12 @@ function contextFor(href = "http://localhost/admin/users"): MiddlewareContext {
 }
 
 function entry(prefix: string, middleware: Middleware): MiddlewareEntry {
-  return { prefix, filePath: `pages${prefix}/_middleware.ts`, middleware };
+  return { prefix, filePath: `routes${prefix}/_middleware.ts`, middleware };
 }
 
 const handlerOk = async (): Promise<Response> => new Response("handler", { status: 200 });
 
-describe("runChain() — passing through", () => {
+describe("runChain(): passing through", () => {
   it("invokes the handler when the chain is empty", async () => {
     const response = await runChain([], contextFor(), handlerOk);
     expect(await response.text()).toBe("handler");
@@ -81,7 +81,7 @@ describe("runChain() — passing through", () => {
   });
 });
 
-describe("runChain() — short-circuiting", () => {
+describe("runChain(): short-circuiting", () => {
   it("returns the middleware's response and never reaches the handler", async () => {
     let reached = false;
     const chain = [entry("", () => new Response("denied", { status: 401 }))];
@@ -107,7 +107,7 @@ describe("runChain() — short-circuiting", () => {
   });
 });
 
-describe("runChain() — misuse is loud", () => {
+describe("runChain(): misuse is loud", () => {
   it("answers 500 when a middleware returns nothing and never called next", async () => {
     const chain = [entry("", () => undefined)];
     const response = await runChain(chain, contextFor(), handlerOk);
@@ -119,7 +119,7 @@ describe("runChain() — misuse is loud", () => {
     const response = await runChain(chain, contextFor(), handlerOk);
     const body = await response.text();
     expect(body).not.toContain("_middleware.ts");
-    expect(body).not.toContain("pages/");
+    expect(body).not.toContain("routes/");
   });
 
   it("names the file when a middleware drops the request", async () => {
@@ -130,7 +130,7 @@ describe("runChain() — misuse is loud", () => {
         described = describe;
       },
     });
-    expect(described).toContain("pages/admin/_middleware.ts");
+    expect(described).toContain("routes/admin/_middleware.ts");
   });
 
   it("refuses a second next() call and runs the handler exactly once", async () => {
@@ -150,7 +150,7 @@ describe("runChain() — misuse is loud", () => {
   });
 });
 
-describe("runChain() — a throwing middleware", () => {
+describe("runChain(): a throwing middleware", () => {
   it("answers 500 and leaks no stack, path or cause", async () => {
     const chain = [
       entry("", () => {
@@ -182,7 +182,7 @@ describe("runChain() — a throwing middleware", () => {
   });
 });
 
-describe("runChain() — one context for the whole chain", () => {
+describe("runChain(): one context for the whole chain", () => {
   it("lets a root middleware populate session for its children", async () => {
     let seen: unknown = "not read";
     const chain = [

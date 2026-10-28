@@ -1,9 +1,19 @@
 // Server entry point — import from "@fast/core/server"
 
+/**
+ * Request-scoped values middleware hands to handlers and loaders. Empty until an
+ * app (or PRD-70) extends it with interface merging.
+ */
+export interface Locals {}
+
+export type { Ctx, LoaderArgs } from "./router/route-types";
+
 export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
 export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from "./db";
 export { column, createDb, table } from "./db";
+export { compose } from "./middleware/compose";
+export { cors, type CorsOptions, type CorsOrigin } from "./middleware/cors";
 export { MiddlewareError } from "./middleware/errors";
 export { isRedirectResponse, redirectResponse, toNavRedirect } from "./middleware/redirect";
 export { coveredPrefixes, isCoveredPath, resolveChain } from "./middleware/resolve";
@@ -21,7 +31,6 @@ export { handleRpcRequest, RPC_PATH, type RpcHandlerOptions } from "./rpc/endpoi
 export { rpc, type RpcFunction } from "./rpc/marker";
 export { registerRpcModule } from "./rpc/registry";
 export type { RouteHandler, RouteHandlerContext } from "./router/routes";
-export { scanRouteHandlers } from "./router/scanner";
 export { Fast, serverStorage } from "./server/context";
 export type { CookieAPI, CookieSetOptions } from "./server/cookie";
 export {
@@ -30,6 +39,7 @@ export {
   createElysiaCookieAPI,
   parseCookieHeader,
 } from "./server/cookie";
+export { CSRF_COOKIE, CSRF_FIELD, csrfToken } from "./server/csrf";
 export { deriveLocale, deriveUser } from "./server/derive";
 export type { ElysiaResponseSet } from "./server/headers";
 export { getHeader, setHeader } from "./server/headers";
@@ -38,3 +48,20 @@ export type { EmitFunction, EmitOptions, SseContext, SseHandler } from "./sse";
 export { sse } from "./sse";
 export type { FastServerContext } from "./ssr/render";
 export { registerSSRRoute, renderToString, server, ssrFetch } from "./ssr/render";
+export { error, type HttpError, isHttpError } from "./server/http-error";
+export {
+  defineSocket,
+  type ServerSocket,
+  type SocketDefinition,
+  type UpgradeContext,
+} from "./socket/define";
+export { publish } from "./socket/publish";
+export type { StandardSchemaV1 } from "./socket/standard-schema";
+export { isValidationError, type ValidationError, type ValidationIssue } from "./validation/error";
+export { isResponseValidationError, type ResponseValidationError } from "./validation/response";
+export {
+  route,
+  type RouteInput,
+  type RouteSchemas,
+  type ValidatedRouteHandler,
+} from "./validation/route";

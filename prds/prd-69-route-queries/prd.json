@@ -1,40 +1,11 @@
 [
   {
     "category": "functional",
-    "description": "Investigate and design per-route, per-request route data; present the design for approval",
-    "steps": [
-      "Step 1: Write failing e2e tests against the blog starter or the e2e fixture: home runs no foreign queries; two direct /articles/:slug loads each SSR their own article",
-      "Step 2: Trace how the boot script imports routes and how SSR evaluates module-level queries; write the root cause into solution-note.md",
-      "Step 3: Propose the route data pattern and get approval"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
     "description": "Only the visited route's queries run: lazy route modules on the client",
     "steps": [
       "Step 1: Unit tests for the boot script importing only the current route and its layouts",
       "Step 2: Load other route modules on navigation, keeping SPA navigation and prefetch working",
-      "Step 3: Flip the eager-route-queries spec to a normal test; run all e2e suites"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Per-request route data on the server, in dev and start",
-    "steps": [
-      "Step 1: Unit tests in @fast/core for the approved pattern resolving params per request",
-      "Step 2: Implement it in the SSR pipeline and hydration serialization",
-      "Step 3: Document it in docs/data and update the examples"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
-    "description": "Blog template uses the new pattern and drops its workaround",
-    "steps": [
-      "Step 1: Move the template's route data to the approved pattern",
-      "Step 2: Run /sync-create-fast and verify:scaffold --only blog in both modes"
+      "Step 3: Write the eager-route-queries spec again against apps/starters/blog as a normal passing test; run all e2e suites"
     ],
     "passes": false
   }

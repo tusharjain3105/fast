@@ -1,35 +1,8 @@
 # Database
 
-Fast currently ships two database layers with the same function name. This page documents both and says which to use.
+Fast's database layer is `createDb` from `@fast/core/server`: a `bun:sqlite` handle with a small schema DSL that the `fast db:*` commands and the Studio database panel understand. Fast ships no ORM. An app that wants one installs it.
 
 ## API
-
-**`@fast/db`**, the Drizzle layer:
-
-```ts
-import { createDb, sqliteTable, text, integer, eq, and, relations, sql } from "@fast/db";
-
-interface CreateDbConfig<TSchema> {
-  adapter?: "sqlite" | "postgres";   // default "sqlite", overridden by DB_ADAPTER
-  schema?: TSchema;
-  url?: string;                      // overridden by DATABASE_URL
-}
-```
-
-Precedence for both settings is explicit config, then environment variable, then default. The sqlite default url is `:memory:` under `NODE_ENV=test` and `./dev.db` otherwise, which is what makes tests isolated with no configuration.
-
-The package re-exports Drizzle so a project has one import path:
-
-| Group | Exports |
-|---|---|
-| Tables | `sqliteTable`, `pgTable` |
-| SQLite columns | `text`, `integer`, `real`, `numeric`, `blob` |
-| Postgres columns | `pgText`, `pgInteger`, `serial`, `boolean`, `json`, `jsonb`, `timestamp`, `uuid` |
-| Constraints | `primaryKey`, `foreignKey`, `index`, `uniqueIndex` |
-| Operators | `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `and`, `or`, `not`, `inArray`, `isNull`, `isNotNull`, `sql` |
-| Relations | `relations` |
-
-**`@fast/core/server`**, the thin layer:
 
 ```ts
 import { createDb, table, column } from "@fast/core/server";
@@ -38,111 +11,133 @@ interface DbConfig { url: string; schema?: Record<string, TableDef> }
 interface DbInstance { readonly _db: Database; readonly _config: DbConfig }
 ```
 
-This one wraps `bun:sqlite` directly with its own small schema DSL. It is SQLite-only and has no query builder: you reach through `_db` and write SQL.
+`createDb` opens a `bun:sqlite` `Database` at `url` and keeps the schema beside it. There is no query builder: `_db` is the `Database`, and you write SQL against it.
+
+The schema DSL:
+
+| Builder | Produces |
+|---|---|
+| `table(name, columns)` | a `TableDef` |
+| `column.integer()`, `column.text()`, `column.real()`, `column.blob()` | a column builder |
+| `.primaryKey()`, `.autoIncrement()`, `.notNull()`, `.unique()`, `.default(value)` | modifiers, chained; `default` takes a string, number or `null`, and `db:push` writes it as the column's `DEFAULT` |
+
+The CLI reads the default export of `db/index.ts`:
+
+```bash
+fast db:push       # create missing tables and columns from the schema, development only
+fast db:migrate    # apply pending db/migrations/*.sql, recorded in _migrations
+fast db:rollback   # revert the most recent one with its .down.sql
+fast db:seed       # run db/seed.ts, --reset to clear first
+```
+
+The Studio database panel (`/__studio`, inside `fast dev`) browses and edits the same database.
 
 ## Why
 
-**Use `@fast/db`.** It is the supported layer, it has both dialects, and Drizzle gives you a typed query builder and a migration story that the CLI already drives.
+**SQL first, ORM optional.** Bun's sqlite driver is fast enough that an ORM is a convenience, not a performance decision, and which ORM to use belongs to the app. Fast used to bundle Drizzle as `@fast/db`. It was removed because every Fast feature has an off switch or is opt-in, and a bundled ORM was neither.
 
-The `@fast/core/server` layer predates it and still exists because the CLI's schema commands and DB Studio grew up against its `TableDef` shape. Two `createDb` functions with the same name and incompatible semantics is a wart, not a design, and it is on the list to resolve. Documented here so that finding both does not cost you an afternoon.
+**One handle shape.** `{ _db, _config }` is what the CLI, Studio, `@fast/session`'s database adapter and `@fast/auth` all accept. A raw `bun:sqlite` `Database` works in the session and auth packages too.
 
-A third option is worth naming because the largest app in this repo uses it: raw `bun:sqlite`. Riffline holds a `Database` directly and writes SQL by hand, and for a schema that is well understood and queries that are hand-tuned for a ranking algorithm, that is a legitimate choice rather than a gap. Bun's sqlite driver is fast enough that an ORM is a convenience, not a performance decision.
+**Postgres is not built in.** Use `Bun.sql` or any driver directly. A first-party Postgres option for `createDb` may come later.
 
 One behaviour that catches people: `bun:sqlite`'s `.get()` returns `null` for no row, not `undefined`. Checking `=== undefined` compiles, type-checks, and is wrong. That bug appeared four times in this repo before the pattern was recognised.
 
 ## How to use
 
 ```ts
-// db/schema.ts
-import { sqliteTable, text, integer } from "@fast/db";
+// db/index.ts
+import { join } from "node:path";
+import { column, createDb, table } from "@fast/core/server";
 
-export const users = sqliteTable("users", {
-  id: integer("id").primaryKey(),
-  handle: text("handle").notNull().unique(),
-  createdAt: text("created_at").notNull(),
+export default createDb({
+  url: join(import.meta.dir, "app.db"),
+  schema: {
+    todos: table("todos", {
+      id: column.integer().primaryKey().autoIncrement(),
+      title: column.text().notNull(),
+      done: column.integer(),
+    }),
+  },
 });
 ```
 
 ```ts
-// lib/db.server.ts
-import { createDb } from "@fast/db";
-import * as schema from "../db/schema";
+// server/todos.server.ts
+import { rpc } from "@fast/core/server";
+import db from "../db";
 
-export const db = createDb({ schema });
+export const listTodos = rpc(async () =>
+  db._db.query("SELECT id, title, done FROM todos ORDER BY id").all(),
+);
 ```
 
 The `.server.ts` marker is not decoration. A database handle in a module the browser can import is the leak the [boundary](../concepts/server-client-boundary.mdx) exists to prevent, and the bundle audit fails the build over it.
 
-Then the CLI drives the schema:
+### Using an ORM
+
+Install it in the app and point it at the same file. Drizzle, for example:
 
 ```bash
-fast db:push       # apply schema directly, development only
-fast db:migrate    # generate and apply migrations
-fast db:rollback   # revert the most recent one
-fast db:seed       # run db/seed.ts, --reset to clear first
-fast db:studio     # browse and edit
+bun add drizzle-orm
+bun add -d drizzle-kit
 ```
+
+```ts
+// server/orm.server.ts
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import db from "../db";
+
+export const orm = drizzle(db._db);
+```
+
+Fast does not know about the ORM: its migrations, its studio and its types are the ORM's own.
 
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
-| Bundled ORM | Yes, Drizzle re-exported through `@fast/db` | No, bring your own | Astro DB (libSQL), or bring your own | No, bring your own |
-| Dialects | SQLite and Postgres | Whatever you install | libSQL / Turso | Whatever you install |
-| Migrations | `fast db:migrate` | Your ORM's CLI | `astro db push` | Your ORM's CLI |
-| Studio | `fast db:studio`, built in | Drizzle Studio or Prisma Studio, separately | Astro Studio | Separate |
-| Test isolation | `:memory:` automatically under `NODE_ENV=test` | Configure it yourself | Configure it yourself | Configure it yourself |
+| Bundled ORM | No. `createDb` on `bun:sqlite`, bring an ORM if you want one | No, bring your own | Astro DB (libSQL), or bring your own | No, bring your own |
+| Dialects | SQLite built in, anything else by your driver | Whatever you install | libSQL / Turso | Whatever you install |
+| Migrations | `fast db:migrate`, plain SQL files | Your ORM's CLI | `astro db push` | Your ORM's CLI |
+| Database UI | Studio database panel, built into `fast dev` | Separate | Astro Studio | Separate |
 
-Next and TanStack Start take no position, which is the safer product decision and means you configure Prisma or Drizzle yourself, wire migrations into your scripts, and run a separate studio. Fast's position saves that setup and costs you the freedom to pick something else without leaving the batteries behind.
-
-Astro DB is the closest comparison, and it is more opinionated still: a single schema file, libSQL underneath, and a hosted counterpart. Fast is less prescriptive about where the database lives.
-
-The automatic `:memory:` under `NODE_ENV=test` is a small thing that saves real friction. It is why the tests in this repo need no database fixture and no teardown.
+Next and TanStack Start take no position on the database. Fast takes a small one: SQLite through Bun, plain SQL migrations and a built-in browser for them, with no ORM in the way. Astro DB is more opinionated: a single schema file, libSQL underneath, and a hosted counterpart.
 
 ## Examples
 
-Schema with a relation:
+A seed file, run by `fast db:seed`:
 
 ```ts
-export const riffs = sqliteTable("riffs", {
-  id: integer("id").primaryKey(),
-  authorId: integer("author_id").notNull().references(() => users.id),
-  body: text("body").notNull(),
-  createdAt: text("created_at").notNull(),
-});
+// db/seed.ts
+import type { Database } from "bun:sqlite";
 
-export const riffRelations = relations(riffs, ({ one }) => ({
-  author: one(users, { fields: [riffs.authorId], references: [users.id] }),
-}));
-```
-
-A query:
-
-```ts
-import { db } from "../lib/db.server";
-import { riffs, users } from "../db/schema";
-import { eq, and, desc } from "@fast/db";
-
-export function recentByAuthor(authorId: number, limit = 20) {
-  return db
-    .select()
-    .from(riffs)
-    .where(and(eq(riffs.authorId, authorId), isNull(riffs.deletedAt)))
-    .orderBy(desc(riffs.createdAt))
-    .limit(limit);
+export default function seed(db: Database): void {
+  db.run("INSERT INTO todos (title, done) VALUES (?, ?)", ["Try Fast Studio", 0]);
 }
 ```
 
-Raw `bun:sqlite`, the Riffline approach, with the `null` trap handled correctly:
+A migration pair, applied by `fast db:migrate` and reverted by `fast db:rollback`:
+
+```sql
+-- db/migrations/0002_tags.sql
+ALTER TABLE todos ADD COLUMN tag TEXT;
+```
+
+```sql
+-- db/migrations/0002_tags.down.sql
+ALTER TABLE todos DROP COLUMN tag;
+```
+
+A lookup with the `null` trap handled correctly:
 
 ```ts
-const row = db.query("SELECT * FROM users WHERE handle = ?").get(handle) as UserRow | null;
+const row = db._db.query("SELECT * FROM users WHERE handle = ?").get(handle) as UserRow | null;
 if (row === null) return null;      // not `=== undefined`
 return toUser(row);
 ```
 
-Postgres by environment variable, with no code change:
+A tests-only database:
 
-```bash
-DB_ADAPTER=postgres DATABASE_URL=postgres://localhost/myapp bun run start
+```ts
+const db = createDb({ url: ":memory:" });
 ```

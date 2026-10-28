@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 
 import {
+  _setCookieHeaders,
   createCookieAPI,
   createCookieAPIFromHeader,
   createElysiaCookieAPI,
@@ -10,7 +11,7 @@ import {
 // ---------------------------------------------------------------------------
 // Task 1: parseCookieHeader — parse a Cookie header string
 // ---------------------------------------------------------------------------
-describe("parseCookieHeader — parsing", () => {
+describe("parseCookieHeader: parsing", () => {
   it("returns empty object for empty string", () => {
     expect(parseCookieHeader("")).toEqual({});
   });
@@ -41,7 +42,7 @@ describe("parseCookieHeader — parsing", () => {
 // ---------------------------------------------------------------------------
 // Task 1: createCookieAPI — in-memory CookieAPI for SSR
 // ---------------------------------------------------------------------------
-describe("createCookieAPI — get/set/delete", () => {
+describe("createCookieAPI: get/set/delete", () => {
   it("get returns undefined for a missing cookie", () => {
     const api = createCookieAPI();
     expect(api.get("theme")).toBeUndefined();
@@ -82,7 +83,7 @@ describe("createCookieAPI — get/set/delete", () => {
 // ---------------------------------------------------------------------------
 // Task 1: createCookieAPIFromHeader — construct from Cookie request header
 // ---------------------------------------------------------------------------
-describe("createCookieAPIFromHeader — round-trip", () => {
+describe("createCookieAPIFromHeader: round-trip", () => {
   it("parses cookies from header string and makes them readable", () => {
     const api = createCookieAPIFromHeader("session=xyz123; theme=dark");
     expect(api.get("session")).toBe("xyz123");
@@ -98,7 +99,7 @@ describe("createCookieAPIFromHeader — round-trip", () => {
 // ---------------------------------------------------------------------------
 // Task 1: createElysiaCookieAPI — wraps Elysia's native cookie jar
 // ---------------------------------------------------------------------------
-describe("createElysiaCookieAPI — Elysia jar wrapper", () => {
+describe("createElysiaCookieAPI: Elysia jar wrapper", () => {
   it("get reads .value from cookie jar entry", () => {
     const jar = { theme: { value: "dark", remove: () => {} } };
     const api = createElysiaCookieAPI(jar);
@@ -145,5 +146,84 @@ describe("createElysiaCookieAPI — Elysia jar wrapper", () => {
     const jar = {};
     const api = createElysiaCookieAPI(jar);
     expect(() => api.delete("missing")).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-78 task 3: HttpOnly, SameSite=Lax, and Secure in production by default
+// ---------------------------------------------------------------------------
+describe("cookies.set(): the default attributes", () => {
+  const environment = Bun.env.NODE_ENV;
+  afterEach(() => {
+    Bun.env.NODE_ENV = environment;
+  });
+
+  it("development: HttpOnly and SameSite=Lax, no Secure", () => {
+    Bun.env.NODE_ENV = "development";
+    const api = createCookieAPI();
+    api.set("x", "y");
+    expect(_setCookieHeaders(api)).toEqual(["x=y; Path=/; HttpOnly; SameSite=Lax"]);
+  });
+
+  it("production: HttpOnly, Secure and SameSite=Lax", () => {
+    Bun.env.NODE_ENV = "production";
+    const api = createCookieAPI();
+    api.set("x", "y");
+    expect(_setCookieHeaders(api)).toEqual(["x=y; Path=/; HttpOnly; Secure; SameSite=Lax"]);
+  });
+
+  it("explicit options win over each default", () => {
+    Bun.env.NODE_ENV = "production";
+    const api = createCookieAPI();
+    api.set("theme", "dark", { httpOnly: false, secure: false, sameSite: "strict" });
+    api.set("embed", "1", { sameSite: "none", maxAge: 60, path: "/", domain: "example.com" });
+    expect(_setCookieHeaders(api)).toEqual([
+      "theme=dark; Path=/; SameSite=Strict",
+      "embed=1; Max-Age=60; Domain=example.com; Path=/; HttpOnly; Secure; SameSite=None",
+    ]);
+  });
+
+  it("Path=/ by default, so the cookie reaches every page; an explicit path wins", () => {
+    Bun.env.NODE_ENV = "development";
+    const api = createCookieAPI();
+    api.set("a", "1", { path: "/admin" });
+    api.delete("b");
+    api.delete("c");
+    expect(_setCookieHeaders(api)).toEqual([
+      "a=1; Path=/admin; HttpOnly; SameSite=Lax",
+      "b=; Max-Age=0; Path=/",
+      "c=; Max-Age=0; Path=/",
+    ]);
+  });
+
+  it("an option passed as undefined keeps its default", () => {
+    Bun.env.NODE_ENV = "production";
+    const api = createCookieAPI();
+    api.set("x", "y", { secure: undefined, httpOnly: undefined, sameSite: undefined });
+    expect(_setCookieHeaders(api)).toEqual(["x=y; Path=/; HttpOnly; Secure; SameSite=Lax"]);
+    const jar = { a: { value: "" } } as Record<string, Record<string, unknown>>;
+    createElysiaCookieAPI(jar).set("a", "1", { secure: undefined });
+    expect(jar.a).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax" });
+  });
+
+  it("only writes are sent, a value is encoded, and delete expires the cookie", () => {
+    Bun.env.NODE_ENV = "development";
+    const api = createCookieAPIFromHeader("kept=1; gone=2");
+    api.set("note", "a b;c");
+    api.delete("gone");
+    expect(_setCookieHeaders(api)).toEqual([
+      "note=a%20b%3Bc; Path=/; HttpOnly; SameSite=Lax",
+      "gone=; Max-Age=0; Path=/",
+    ]);
+  });
+
+  it("the Elysia jar gets the same defaults, and explicit options win", () => {
+    Bun.env.NODE_ENV = "production";
+    const jar = { a: { value: "" }, b: { value: "" } } as Record<string, Record<string, unknown>>;
+    const api = createElysiaCookieAPI(jar);
+    api.set("a", "1");
+    api.set("b", "2", { httpOnly: false });
+    expect(jar.a).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax" });
+    expect(jar.b).toMatchObject({ httpOnly: false, secure: true, sameSite: "lax" });
   });
 });

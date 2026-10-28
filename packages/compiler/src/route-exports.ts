@@ -1,0 +1,180 @@
+import { parseSync } from "oxc-parser";
+
+/** What a route module exports, read from its source without running it. */
+export interface RouteExports {
+  /** Every value name the module exports, `default` included, in source order. */
+  names: string[];
+  /** `export const NAME = "literal"`, so config such as `navigation` is readable statically. */
+  literals: Record<string, string>;
+  /** A bare `export * from`, whose names cannot be known without resolving another file. */
+  hasStarExport: boolean;
+  /** `export const NAME = fn(...)`: the called function's name, so a `query()` export is known. */
+  calls: Record<string, string>;
+  /** The module imports a `.flow` file for its values, so the page renders a flow (PRD-150). */
+  importsFlow: boolean;
+  /** Those `.flow` modules' specifiers, as written: their `urls` flows give the page step paths. */
+  flowImports: string[];
+}
+
+// `./login.flow`, `../flows/login.flow.ts`: the marker is the last segment before the extension.
+const FLOW_MODULE = /(^|[/\\])[^/\\]+\.flow(\.(tsx|ts|jsx|js))?$/;
+
+/** A `.flow` module specifier: the client build swaps it for a handle; a page importing one is server-nav. */
+export function isFlowModuleSpecifier(specifier: string): boolean {
+  return FLOW_MODULE.test(specifier);
+}
+
+type ParseLang = "ts" | "tsx" | "js" | "jsx";
+
+interface Named {
+  type: string;
+  name?: string;
+  value?: unknown;
+}
+
+interface Declarator {
+  id?: Named;
+  init?: Expression | null;
+}
+
+interface Expression {
+  type: string;
+  value?: unknown;
+  expression?: Expression;
+  callee?: Expression;
+  name?: string;
+  property?: Named;
+}
+
+interface Declaration {
+  type: string;
+  kind?: string;
+  id?: Named | null;
+  declarations?: Declarator[];
+}
+
+interface ExportNode {
+  type: string;
+  exportKind?: string;
+  importKind?: string;
+  source?: { value?: unknown } | null;
+  declaration?: Declaration | null;
+  specifiers?: { exported?: Named; exportKind?: string }[];
+  exported?: Named | null;
+}
+
+const TYPE_ONLY_DECLARATIONS = new Set([
+  "TSInterfaceDeclaration",
+  "TSTypeAliasDeclaration",
+  "TSDeclareFunction",
+]);
+
+function langFor(filename: string): ParseLang {
+  if (filename.endsWith(".tsx")) return "tsx";
+  if (filename.endsWith(".jsx")) return "jsx";
+  if (filename.endsWith(".js")) return "js";
+  return "ts";
+}
+
+function nameOf(node: Named | null | undefined): string | undefined {
+  if (node == null) return undefined;
+  if (typeof node.name === "string") return node.name;
+  return typeof node.value === "string" ? node.value : undefined;
+}
+
+// Type-only wrappers leave the runtime value untouched, so `"server" as const` is still a literal.
+const TRANSPARENT_WRAPPERS = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "ParenthesizedExpression",
+]);
+
+function unwrap(node: Expression | null | undefined): Expression | null | undefined {
+  let current = node;
+  while (current != null && TRANSPARENT_WRAPPERS.has(current.type)) current = current.expression;
+  return current;
+}
+
+function stringLiteralOf(node: Expression | null | undefined): string | undefined {
+  const current = unwrap(node);
+  if (current?.type !== "Literal") return undefined;
+  return typeof current.value === "string" ? current.value : undefined;
+}
+
+// `query(...)` and `Fast.query(...)` both name `query`.
+function calleeNameOf(node: Expression | null | undefined): string | undefined {
+  const current = unwrap(node);
+  if (current?.type !== "CallExpression") return undefined;
+  const callee = unwrap(current.callee);
+  if (callee?.type === "Identifier") return callee.name;
+  if (callee?.type === "MemberExpression") return nameOf(callee.property);
+  return undefined;
+}
+
+export function readRouteExports(filename: string, source: string): RouteExports {
+  const { program, errors } = parseSync(filename, source, {
+    sourceType: "module",
+    lang: langFor(filename),
+  });
+  if (errors.length > 0) {
+    throw new Error(`Parse errors in ${filename}: ${errors.map((e) => e.message).join("; ")}`);
+  }
+
+  const names: string[] = [];
+  const literals: Record<string, string> = {};
+  const calls: Record<string, string> = {};
+  let hasStarExport = false;
+  let importsFlow = false;
+  const flowImports: string[] = [];
+
+  for (const node of program.body as unknown as ExportNode[]) {
+    if (node.type === "ImportDeclaration") {
+      const from = node.source?.value;
+      if (node.importKind !== "type" && typeof from === "string" && isFlowModuleSpecifier(from)) {
+        importsFlow = true;
+        flowImports.push(from);
+      }
+      continue;
+    }
+    if (node.type === "ExportDefaultDeclaration") {
+      names.push("default");
+      continue;
+    }
+    if (node.type === "ExportAllDeclaration") {
+      const alias = nameOf(node.exported);
+      if (alias === undefined) hasStarExport = true;
+      else names.push(alias);
+      continue;
+    }
+    if (node.type !== "ExportNamedDeclaration" || node.exportKind === "type") continue;
+
+    const declaration = node.declaration;
+    if (declaration != null) {
+      if (TYPE_ONLY_DECLARATIONS.has(declaration.type)) continue;
+      if (declaration.type !== "VariableDeclaration") {
+        const name = nameOf(declaration.id);
+        if (name !== undefined) names.push(name);
+        continue;
+      }
+      for (const declarator of declaration.declarations ?? []) {
+        const name = nameOf(declarator.id);
+        // A destructuring export has no single name to classify by.
+        if (name === undefined) continue;
+        names.push(name);
+        const literal = stringLiteralOf(declarator.init);
+        if (declaration.kind === "const" && literal !== undefined) literals[name] = literal;
+        const callee = calleeNameOf(declarator.init);
+        if (callee !== undefined) calls[name] = callee;
+      }
+      continue;
+    }
+
+    for (const specifier of node.specifiers ?? []) {
+      if (specifier.exportKind === "type") continue;
+      const name = nameOf(specifier.exported);
+      if (name !== undefined) names.push(name);
+    }
+  }
+
+  return { names, literals, hasStarExport, calls, importsFlow, flowImports };
+}

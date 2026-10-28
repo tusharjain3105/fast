@@ -7,14 +7,12 @@ import { scanRoutes } from "../../src/router/scanner";
 /**
  * PRD-38: a route is classified by what a module exports, not by its filename.
  *
- * `page.tsx` and `route.ts` stop being magic names and become the two
- * degenerate cases of one rule: a module with only a default export, and a
- * module with only method exports. A module with both serves one URL to both
- * audiences.
+ * A page file and a handler file are the two degenerate cases of one rule: a
+ * module with only a default export, and a module with only method exports. A
+ * module with both serves one URL to both audiences.
  *
- * These fixtures are real files because classification requires importing the
- * module. The older scanner tests mock `fs` instead, which works only while the
- * scan never reads what a file exports.
+ * These fixtures are real files because classification parses each module's
+ * exports (PRD-74).
  */
 
 const DIR = join(process.cwd(), "temp-pages-scan-routes");
@@ -34,8 +32,8 @@ beforeAll(() => {
   // A page under a free filename.
   write("explore.tsx", PAGE);
   // The classic pair, still expressible.
-  write("classic/page.tsx", PAGE);
-  write("classic/route.ts", GET_ONLY);
+  write("classic/index.tsx", PAGE);
+  write("classic/index.ts", GET_ONLY);
   // One file serving both audiences.
   write(
     "unified.tsx",
@@ -74,26 +72,26 @@ describe("scanRoutes - classification by export", () => {
   it("registers a page from a default export under any filename", async () => {
     const route = await routeFor("/explore");
     expect(route).toBeDefined();
-    expect(typeof route?.page).toBe("function");
+    expect(route?.hasPage).toBe(true);
     expect(route?.methods ?? {}).toEqual({});
   });
 
   it("registers handlers from method exports under any filename", async () => {
     const route = await routeFor("/handlers");
-    expect(route?.page).toBeUndefined();
+    expect(route?.hasPage).toBe(false);
     expect(Object.keys(route?.methods ?? {}).sort()).toEqual(["DELETE", "GET"]);
   });
 
   it("registers a page and handlers from one file", async () => {
     const route = await routeFor("/unified");
-    expect(typeof route?.page).toBe("function");
+    expect(route?.hasPage).toBe(true);
     expect(Object.keys(route?.methods ?? {}).sort()).toEqual(["GET", "POST"]);
   });
 
-  it("still supports the page.tsx and route.ts pair", async () => {
+  it("still supports a page and a handler file for one path", async () => {
     // The compatibility claim: existing projects move no files.
     const route = await routeFor("/classic");
-    expect(typeof route?.page).toBe("function");
+    expect(route?.hasPage).toBe(true);
     expect(Object.keys(route?.methods ?? {})).toEqual(["GET"]);
   });
 
@@ -104,18 +102,18 @@ describe("scanRoutes - classification by export", () => {
 
   it("reads handlers from a .ts file and pages from .tsx", async () => {
     expect((await routeFor("/handlers"))?.methods?.GET).toBeDefined();
-    expect((await routeFor("/explore"))?.page).toBeDefined();
+    expect((await routeFor("/explore"))?.hasPage).toBe(true);
   });
 
   it("keeps dynamic and catch-all segment mapping unchanged", async () => {
     expect(await routeFor("/posts/:id")).toBeDefined();
-    expect(await routeFor("/docs/*")).toBeDefined();
+    expect(await routeFor("/docs/*slug")).toBeDefined();
   });
 
   it("does not mistake a config export for a handler", async () => {
     const route = await routeFor("/configured");
     expect(Object.keys(route?.methods ?? {})).toEqual(["GET"]);
-    expect(typeof route?.page).toBe("function");
+    expect(route?.hasPage).toBe(true);
   });
 
   it("carries the file path on every route, for error messages", async () => {
@@ -131,8 +129,8 @@ describe("scanRoutes - filename equivalence", () => {
     writeFileSync(full, body);
   };
 
-  it("treats explore.tsx, explore/index.tsx and explore/page.tsx alike", async () => {
-    for (const variant of ["explore.tsx", "explore/index.tsx", "explore/page.tsx"]) {
+  it("treats explore.tsx and explore/index.tsx alike", async () => {
+    for (const variant of ["explore.tsx", "explore/index.tsx"]) {
       rmSync(EQUIV, { recursive: true, force: true });
       w(variant, PAGE);
       const routes = await scanRoutes(EQUIV);
@@ -148,9 +146,9 @@ describe("scanRoutes - filename equivalence", () => {
     rmSync(EQUIV, { recursive: true, force: true });
   });
 
-  it("maps a root route.ts to /", async () => {
+  it("maps a root index.ts to /", async () => {
     rmSync(EQUIV, { recursive: true, force: true });
-    w("route.ts", GET_ONLY);
+    w("index.ts", GET_ONLY);
     expect((await scanRoutes(EQUIV)).map((r) => r.path)).toEqual(["/"]);
     rmSync(EQUIV, { recursive: true, force: true });
   });
@@ -164,13 +162,13 @@ describe("scanRoutes - filename equivalence", () => {
     rmSync(EQUIV, { recursive: true, force: true });
   });
 
-  it("skips ws.ts, which the websocket scanner owns", async () => {
+  it("treats a socket export as a route, whatever the file is called", async () => {
     rmSync(EQUIV, { recursive: true, force: true });
-    w("chat/ws.ts", `export const open = () => {};`);
-    w("chat/page.tsx", PAGE);
+    w("chat.ts", `export const socket = {};`);
     const routes = await scanRoutes(EQUIV);
-    expect(routes.map((r) => r.path)).toEqual(["/chat"]);
-    expect(routes[0]?.methods ?? {}).toEqual({});
+    expect(routes.map((r) => [r.path, r.socketFile?.endsWith("chat.ts")])).toEqual([
+      ["/chat", true],
+    ]);
     rmSync(EQUIV, { recursive: true, force: true });
   });
 });

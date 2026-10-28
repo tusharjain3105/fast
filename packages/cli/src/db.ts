@@ -24,6 +24,16 @@ export class CLIError extends Error {
 // Schema helpers — generate SQL DDL from TableDef, apply to SQLite
 // ---------------------------------------------------------------------------
 
+function defaultSQL(value: string | number | null): string {
+  if (value === null) return "NULL";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new CLIError(`A column default must be a finite number, got ${value}`);
+    return String(value);
+  }
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
 function buildColumnSQL(name: string, def: ColumnDef): string {
   let sql = `"${name}" ${def.type.toUpperCase()}`;
   if (def.primaryKey) sql += " PRIMARY KEY";
@@ -31,6 +41,7 @@ function buildColumnSQL(name: string, def: ColumnDef): string {
   if (def.autoIncrement && def.primaryKey) sql += " AUTOINCREMENT";
   if (def.notNull && !def.primaryKey) sql += " NOT NULL";
   if (def.unique && !def.primaryKey) sql += " UNIQUE";
+  if (def.default !== undefined) sql += ` DEFAULT ${defaultSQL(def.default)}`;
   return sql;
 }
 
@@ -251,56 +262,4 @@ export async function dbSeed(opts: {
 
   await seedFn(db);
   console.log(kleur.green("✓ Seeding complete"));
-}
-
-// ---------------------------------------------------------------------------
-// db:studio
-// ---------------------------------------------------------------------------
-
-export type SpawnFn = (args: string[]) => { exited: Promise<number> };
-export type OpenBrowserFn = (url: string) => void;
-
-const defaultSpawn: SpawnFn = (args) =>
-  Bun.spawn(args, { stdio: ["inherit", "inherit", "inherit"] });
-
-const defaultOpenBrowser: OpenBrowserFn = (url) => {
-  const opener =
-    process.platform === "win32" ? "start" : process.platform === "darwin" ? "open" : "xdg-open";
-  Bun.spawn([opener, url], { stdio: ["ignore", "ignore", "ignore"] });
-};
-
-export async function dbStudio(
-  opts: {
-    projectRoot: string;
-    port: number;
-    dbInstance?: DbInstance;
-  },
-  spawnFn: SpawnFn = defaultSpawn,
-  openBrowserFn: OpenBrowserFn = defaultOpenBrowser,
-): Promise<void> {
-  let dbInstance = opts.dbInstance;
-
-  if (!dbInstance) {
-    const configPath = join(opts.projectRoot, "db", "index.ts");
-    if (!existsSync(configPath)) {
-      throw new CLIError(`db/index.ts not found in ${opts.projectRoot}`);
-    }
-    const mod = await import(configPath);
-    dbInstance = mod.default as DbInstance;
-  }
-
-  const dbUrl = dbInstance._config.url;
-  const studioUrl = `http://localhost:${opts.port}`;
-
-  console.log(kleur.cyan("\n⚡ Fast DB Studio"));
-  console.log(kleur.dim(`   URL:      ${studioUrl}`));
-  console.log(kleur.dim(`   Database: ${dbUrl}`));
-  console.log(kleur.dim("   Press Ctrl+C to stop\n"));
-
-  // Open the browser to the Studio URL.
-  openBrowserFn(studioUrl);
-
-  // Spawn the studio process and wait for it to exit (keep-alive until Ctrl+C).
-  const proc = spawnFn(["bunx", "drizzle-kit", "studio", `--port=${opts.port}`]);
-  await proc.exited;
 }

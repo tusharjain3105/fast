@@ -2,6 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { CookieAPI } from "./cookie";
 
+/** The request's path and matched route pattern, so `url` on the server is per request. */
+export interface RouteUrl {
+  href: string;
+  pattern: string;
+}
+
 export interface FastServerContext {
   cookies: CookieAPI;
   headers: Record<string, string>;
@@ -10,6 +16,22 @@ export interface FastServerContext {
   user: unknown;
   locale: string;
   request: Request;
+  routeUrl?: RouteUrl;
+}
+
+// Requests a scope was opened for (withRequestContext, a page, a middleware),
+// as opposed to the placeholder a bare renderToString() makes. `url` on the
+// server answers from these when no page route is set (PRD-117).
+const incomingRequests = new WeakSet<Request>();
+
+export function _markIncomingRequest(request: Request): void {
+  incomingRequests.add(request);
+}
+
+export function _isIncomingRequest(request: unknown): request is Request {
+  return (
+    typeof request === "object" && request !== null && incomingRequests.has(request as Request)
+  );
 }
 
 // One AsyncLocalStorage instance per process — never recreated.

@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Same-page hash links scroll natively and update url.hash; cross-page links with a hash scroll to the target after render; back and forward work",
+    "steps": [
+      "Step 1: Write core tests for the click handler and url.hash on hashchange, and e2e in the fixture app for same-page, cross-page and history",
+      "Step 2: Stop intercepting same-page hash links and scroll to the hash after a page navigation renders",
+      "Step 3: Run the core and CLI suites and every e2e config"
+    ],
+    "passes": true
+  }
+]

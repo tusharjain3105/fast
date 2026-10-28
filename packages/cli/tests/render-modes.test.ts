@@ -4,57 +4,80 @@ import { _resetDynamicIds, Dynamic } from "../../core/src/dom/dynamic";
 import { h } from "../../core/src/dom/h";
 import { _setSSR } from "../../core/src/reactivity/env";
 import { _clearISRCache } from "../../core/src/ssr/isr";
-import { renderForMode } from "../src/render-modes";
+import { type CachedPage, type PageCaches, renderForMode } from "../src/render-modes";
+
+// One map for static pages and PPR shells: each test exercises one mode.
+function both(cache: Map<string, CachedPage>): PageCaches {
+  return { pages: cache, shells: cache };
+}
 
 // ---------------------------------------------------------------------------
 // Task 2: static caching
 // ---------------------------------------------------------------------------
-describe("renderForMode() — static", () => {
+describe("renderForMode(): static", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
   it("returns same HTML on repeated calls with the same cache key", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let callCount = 0;
     const factory = () => {
       callCount++;
       return h("div", null, String(callCount)) as Node;
     };
 
-    const { content: html1 } = await renderForMode(factory, "static", cache, "/page");
-    const { content: html2 } = await renderForMode(factory, "static", cache, "/page");
+    const { content: html1 } = await renderForMode(factory, "static", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
+    const { content: html2 } = await renderForMode(factory, "static", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
 
     expect(html1).toBe(html2);
     expect(callCount).toBe(1); // factory called only once — cache hit on second call
   });
 
   it("sets fromCache false on first call, true on subsequent calls", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "hello") as Node;
 
-    const { fromCache: first } = await renderForMode(factory, "static", cache, "/page");
-    const { fromCache: second } = await renderForMode(factory, "static", cache, "/page");
+    const { fromCache: first } = await renderForMode(factory, "static", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
+    const { fromCache: second } = await renderForMode(factory, "static", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
 
     expect(first).toBe(false);
     expect(second).toBe(true);
   });
 
   it("different cache keys render independently without cross-contamination", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
 
-    await renderForMode(() => h("p", null, "page-a") as Node, "static", cache, "/a");
-    await renderForMode(() => h("p", null, "page-b") as Node, "static", cache, "/b");
+    await renderForMode(() => h("p", null, "page-a") as Node, "static", {
+      caches: both(cache),
+      cacheKey: "/a",
+    });
+    await renderForMode(() => h("p", null, "page-b") as Node, "static", {
+      caches: both(cache),
+      cacheKey: "/b",
+    });
 
     expect(cache.size).toBe(2);
-    expect(cache.get("/a")).toContain("page-a");
-    expect(cache.get("/b")).toContain("page-b");
+    expect(cache.get("/a")?.html).toContain("page-a");
+    expect(cache.get("/b")?.html).toContain("page-b");
   });
 });
 
 // ---------------------------------------------------------------------------
 // Task 3: PPR — shell + holes
 // ---------------------------------------------------------------------------
-describe("renderForMode() — ppr", () => {
+describe("renderForMode(): ppr", () => {
   beforeEach(() => {
     _setSSR(false);
     _resetDynamicIds();
@@ -73,7 +96,10 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr");
+    const { content } = await renderForMode(factory, "ppr", {
+      caches: both(new Map()),
+      cacheKey: "/ppr",
+    });
 
     // Shell (before the patch <script>) must have the marker and fallback
     const shellPart = content.split("<script>")[0];
@@ -95,7 +121,10 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr");
+    const { content } = await renderForMode(factory, "ppr", {
+      caches: both(new Map()),
+      cacheKey: "/ppr",
+    });
 
     // The holes JSON (inside the <script>) must carry the real content
     expect(content).toContain("Real content");
@@ -114,14 +143,17 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content } = await renderForMode(factory, "ppr", new Map(), "/ppr");
+    const { content } = await renderForMode(factory, "ppr", {
+      caches: both(new Map()),
+      cacheKey: "/ppr",
+    });
 
     const shellPart = content.split("<script>")[0];
     expect(shellPart).toContain("Static Title");
   });
 
-  it("fromCache is always false — holes are always fresh", async () => {
-    const cache = new Map<string, string>();
+  it("fromCache is always false: holes are always fresh", async () => {
+    const cache = new Map<string, CachedPage>();
     const factory = () =>
       h(
         "div",
@@ -129,15 +161,21 @@ describe("renderForMode() — ppr", () => {
         h(Dynamic, { fallback: h("span", null, "s") as Node }, h("p", null, "d") as Node) as Node,
       ) as Node;
 
-    const { fromCache: first } = await renderForMode(factory, "ppr", cache, "/ppr");
-    const { fromCache: second } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { fromCache: first } = await renderForMode(factory, "ppr", {
+      caches: both(cache),
+      cacheKey: "/ppr",
+    });
+    const { fromCache: second } = await renderForMode(factory, "ppr", {
+      caches: both(cache),
+      cacheKey: "/ppr",
+    });
 
     expect(first).toBe(false);
     expect(second).toBe(false);
   });
 
   it("shell is cached after first render and reused on subsequent requests", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let shellCounter = 0;
 
     // shellCounter increments at module scope (before Dynamic) — in shell mode
@@ -156,10 +194,16 @@ describe("renderForMode() — ppr", () => {
       ) as Node;
     };
 
-    const { content: c1 } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { content: c1 } = await renderForMode(factory, "ppr", {
+      caches: both(cache),
+      cacheKey: "/ppr",
+    });
     const shell1 = c1.split("<script>")[0];
 
-    const { content: c2 } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { content: c2 } = await renderForMode(factory, "ppr", {
+      caches: both(cache),
+      cacheKey: "/ppr",
+    });
 
     const shell2 = c2.split("<script>")[0];
 
@@ -167,11 +211,11 @@ describe("renderForMode() — ppr", () => {
     expect(shell1).toBe(shell2);
     // Shell counter should only have incremented for the shell render on the first request
     // (holes pass also calls factory but doesn't affect shell cache)
-    expect(cache.has("ppr-shell:/ppr")).toBe(true);
+    expect(cache.has("/ppr")).toBe(true);
   });
 
   it("holes differ across requests when factory produces dynamic output", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let holeCounter = 0;
 
     const factory = () =>
@@ -185,8 +229,14 @@ describe("renderForMode() — ppr", () => {
         ) as Node,
       ) as Node;
 
-    const { content: c1 } = await renderForMode(factory, "ppr", cache, "/ppr");
-    const { content: c2 } = await renderForMode(factory, "ppr", cache, "/ppr");
+    const { content: c1 } = await renderForMode(factory, "ppr", {
+      caches: both(cache),
+      cacheKey: "/ppr",
+    });
+    const { content: c2 } = await renderForMode(factory, "ppr", {
+      caches: both(cache),
+      cacheKey: "/ppr",
+    });
 
     // Patch scripts should differ because hole content changed
     const script1 = c1.split("<script>")[1];
@@ -195,80 +245,131 @@ describe("renderForMode() — ppr", () => {
     expect(script1).toContain("Hole-");
     expect(script2).toContain("Hole-");
   });
+
+  // PRD-103: the hydrated page adopts a hole once the script says it is in.
+  it("patch script: patches the hole, marks it ready and tells the page", async () => {
+    const factory = () =>
+      h(
+        "div",
+        null,
+        h(
+          Dynamic,
+          { fallback: h("span", null, "Loading") as Node },
+          h("p", null, "Real") as Node,
+        ) as Node,
+      ) as Node;
+    const { content } = await renderForMode(factory, "ppr", {
+      caches: both(new Map()),
+      cacheKey: "/ppr",
+    });
+    const script = /<script>([\s\S]*)<\/script>$/.exec(content)?.[1] ?? "";
+
+    const attributes = new Map<string, string>([["data-dynamic-id", "d0"]]);
+    const hole = {
+      innerHTML: "<span>Loading</span>",
+      getAttribute: (name: string) => attributes.get(name) ?? null,
+      setAttribute: (name: string, value: string) => void attributes.set(name, value),
+    };
+    const dispatched: string[] = [];
+    const fakeDocument = {
+      getElementById: () => ({ querySelectorAll: () => [hole] }),
+      dispatchEvent: (event: { type: string }) => void dispatched.push(event.type),
+    };
+    new Function("document", script)(fakeDocument);
+
+    expect(hole.innerHTML).toBe("<p>Real</p>");
+    expect(attributes.has("data-dynamic-ready")).toBe(true);
+    expect(dispatched).toEqual(["fast:dynamic"]);
+  });
 });
 
 // ---------------------------------------------------------------------------
 // Task 4: ISR — stale-while-revalidate
 // ---------------------------------------------------------------------------
-describe("renderForMode() — isr", () => {
+describe("renderForMode(): isr", () => {
   beforeEach(() => {
     _clearISRCache();
     _setSSR(false);
   });
   afterEach(() => _setSSR(true));
 
-  it("first request is a cache miss — fromCache false", async () => {
-    const cache = new Map<string, string>();
+  it("first request is a cache miss: fromCache false", async () => {
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr-content") as Node;
 
-    const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
+    const { fromCache } = await renderForMode(factory, "isr", {
+      caches: both(cache),
+      cacheKey: "/isr",
+      revalidate: 60,
+    });
 
     expect(fromCache).toBe(false);
   });
 
-  it("second request within revalidate window is a cache hit — fromCache true", async () => {
-    const cache = new Map<string, string>();
+  it("second request within revalidate window is a cache hit: fromCache true", async () => {
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr-content") as Node;
 
-    await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
-    const { fromCache } = await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
+    await renderForMode(factory, "isr", { caches: both(cache), cacheKey: "/isr", revalidate: 60 });
+    const { fromCache } = await renderForMode(factory, "isr", {
+      caches: both(cache),
+      cacheKey: "/isr",
+      revalidate: 60,
+    });
 
     expect(fromCache).toBe(true);
   });
 
   it("cache hit returns the same HTML as the first render", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => h("p", null, `render-${++counter}`) as Node;
 
-    const { content: html1 } = await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
-    const { content: html2 } = await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
+    const { content: html1 } = await renderForMode(factory, "isr", {
+      caches: both(cache),
+      cacheKey: "/isr",
+      revalidate: 60,
+    });
+    const { content: html2 } = await renderForMode(factory, "isr", {
+      caches: both(cache),
+      cacheKey: "/isr",
+      revalidate: 60,
+    });
 
     expect(html1).toBe(html2);
   });
 
-  it("stale request — returns old content immediately and triggers background regen", async () => {
-    const cache = new Map<string, string>();
+  it("stale request: returns old content immediately and triggers background regen", async () => {
+    const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => h("p", null, `render-${++counter}`) as Node;
 
-    // Prime the cache with a 0-second revalidate window so it's immediately stale.
-    await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 0);
+    // Prime the cache with a 1ms revalidate window so it is stale almost at once.
+    await renderForMode(factory, "isr", {
+      caches: both(cache),
+      cacheKey: "/isr",
+      revalidate: 0.001,
+    });
 
-    // Wait 1ms so ageSeconds > 0, guaranteeing the entry is stale on the next call.
-    await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 5));
 
     // Stale path — cached content returned immediately (fromCache true; it IS from cache).
-    const { content: staleHtml, fromCache } = await renderForMode(
-      factory,
-      "isr",
-      cache,
-      "/isr",
-      undefined,
-      0,
-      0,
-    );
+    const { content: staleHtml, fromCache } = await renderForMode(factory, "isr", {
+      caches: both(cache),
+      cacheKey: "/isr",
+      revalidate: 0.001,
+    });
 
     expect(staleHtml).toContain("render-1");
     expect(fromCache).toBe(true);
   });
 
-  it("does not store anything in the staticCache map — ISR has its own cache", async () => {
-    const cache = new Map<string, string>();
+  it("does not store anything in the staticCache map: ISR has its own cache", async () => {
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "isr") as Node;
 
-    await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
-    await renderForMode(factory, "isr", cache, "/isr", undefined, 0, 60);
+    await renderForMode(factory, "isr", { caches: both(cache), cacheKey: "/isr", revalidate: 60 });
+    await renderForMode(factory, "isr", { caches: both(cache), cacheKey: "/isr", revalidate: 60 });
 
     expect(cache.size).toBe(0);
   });
@@ -277,43 +378,102 @@ describe("renderForMode() — isr", () => {
 // ---------------------------------------------------------------------------
 // Task 6: SSR — factory re-invoked every call
 // ---------------------------------------------------------------------------
-describe("renderForMode() — ssr", () => {
+describe("renderForMode(): ssr", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
-  it("re-invokes the factory on every call — HTML differs", async () => {
-    const cache = new Map<string, string>();
+  it("re-invokes the factory on every call: HTML differs", async () => {
+    const cache = new Map<string, CachedPage>();
     let counter = 0;
     const factory = () => {
       counter++;
       return h("div", null, String(counter)) as Node;
     };
 
-    const { content: html1 } = await renderForMode(factory, "ssr", cache, "/page");
-    const { content: html2 } = await renderForMode(factory, "ssr", cache, "/page");
+    const { content: html1 } = await renderForMode(factory, "ssr", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
+    const { content: html2 } = await renderForMode(factory, "ssr", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
 
     expect(html1).not.toBe(html2);
     expect(counter).toBe(2); // factory called twice
   });
 
   it("fromCache is always false", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "ssr") as Node;
 
-    const { fromCache: first } = await renderForMode(factory, "ssr", cache, "/page");
-    const { fromCache: second } = await renderForMode(factory, "ssr", cache, "/page");
+    const { fromCache: first } = await renderForMode(factory, "ssr", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
+    const { fromCache: second } = await renderForMode(factory, "ssr", {
+      caches: both(cache),
+      cacheKey: "/page",
+    });
 
     expect(first).toBe(false);
     expect(second).toBe(false);
   });
 
   it("does not pollute the static cache even when called with the same key", async () => {
-    const cache = new Map<string, string>();
+    const cache = new Map<string, CachedPage>();
     const factory = () => h("p", null, "ssr") as Node;
 
-    await renderForMode(factory, "ssr", cache, "/page");
-    await renderForMode(factory, "ssr", cache, "/page");
+    await renderForMode(factory, "ssr", { caches: both(cache), cacheKey: "/page" });
+    await renderForMode(factory, "ssr", { caches: both(cache), cacheKey: "/page" });
 
     expect(cache.size).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-125 task 3: the title is resolved with the render and cached with it
+// ---------------------------------------------------------------------------
+describe("renderForMode(): title", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    _clearISRCache();
+  });
+  afterEach(() => _setSSR(true));
+
+  for (const mode of ["static", "isr", "ppr", "ssr"] as const) {
+    it(`${mode}: resolves the title from the loader data and keeps it on a hit`, async () => {
+      const cache = new Map<string, CachedPage>();
+      let loads = 0;
+      let titles = 0;
+      const options = {
+        caches: both(cache),
+        cacheKey: `/title-${mode}`,
+        revalidate: 60,
+        load: async () => ({ kind: "data" as const, data: { name: `n${++loads}` } }),
+        title: (data: unknown) => {
+          titles++;
+          return `Post ${(data as { name: string }).name}`;
+        },
+      };
+      const first = await renderForMode(() => h("p", null, "x") as Node, mode, options);
+      const second = await renderForMode(() => h("p", null, "x") as Node, mode, options);
+      expect(first.title).toBe("Post n1");
+      if (mode === "ssr") {
+        expect(second.title).toBe("Post n2");
+        expect(titles).toBe(2);
+      } else {
+        expect(second.title).toBe("Post n1");
+        expect(titles).toBe(1);
+      }
+    });
+  }
+
+  it("no title option: the result carries no title", async () => {
+    const result = await renderForMode(() => h("p", null, "x") as Node, "ssr", {
+      caches: both(new Map()),
+      cacheKey: "/none",
+    });
+    expect(result.title).toBeUndefined();
   });
 });

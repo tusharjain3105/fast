@@ -2,7 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 if (typeof document === "undefined") GlobalRegistrator.register();
 
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 
 import {
   _reinitUrlStore,
@@ -11,17 +11,30 @@ import {
   ProgressBar,
   registerLifecycle,
   registerRoutes,
+  searchParam,
   setActivePattern,
   url,
 } from "@fast/core";
 
-import { _setHardNavigate } from "../../src/dom/layout-outlet";
+import { _resetActiveLinkUpdater } from "../../src/dom/active-link";
+import { h } from "../../src/dom/h";
+import { _renderOutletSSR, _setHardNavigate } from "../../src/dom/layout-outlet";
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
+import { _resetBootLoaderData } from "../../src/router/loader";
+import { readNavigationPath } from "../../src/router/nav-url";
 import { _routes } from "../../src/router/routes";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** The page href a navigation fetch was for, and which kind of navigation URL it used. */
+function fromNavigationUrl(input: string): { href: string; kind: "nav" | "data" | null } {
+  const url = new URL(input, "http://localhost/");
+  const target = readNavigationPath(url.pathname);
+  if (target === null) return { href: input, kind: null };
+  return { href: `${target.path}${url.search}`, kind: target.kind };
+}
 
 function mount(node: Node): HTMLDivElement {
   const container = document.createElement("div");
@@ -42,6 +55,8 @@ function resetRouter(): void {
     window.location.href = "http://localhost/";
   }
   _reinitUrlStore();
+  // Its one url subscription belongs to the store just replaced.
+  _resetActiveLinkUpdater();
 }
 
 // Simple page components
@@ -69,7 +84,7 @@ function UserPage({ id }: { id?: string }): Node {
 // ---------------------------------------------------------------------------
 // PRD Item 1: Outlet — basic rendering
 // ---------------------------------------------------------------------------
-describe("Outlet — basic rendering", () => {
+describe("Outlet: basic rendering", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -117,7 +132,7 @@ describe("Outlet — basic rendering", () => {
     cleanup(container);
   });
 
-  it("Outlet inserts no wrapper element — content adjacent to anchors", () => {
+  it("Outlet inserts no wrapper element: content adjacent to anchors", () => {
     registerRoutes([{ path: "/about", page: AboutPage }]);
     navigate("http://localhost/about");
 
@@ -153,12 +168,58 @@ describe("Outlet — basic rendering", () => {
     expect(container.querySelector(".page-user")?.textContent).toBe("User 42");
     cleanup(container);
   });
+
+  it("page returning a string or nothing: renders as text on client navigation", async () => {
+    registerRoutes([
+      { path: "/about", page: AboutPage },
+      { path: "/text", page: () => "Explore" },
+      { path: "/count", page: () => 3 },
+      { path: "/empty", page: () => null },
+    ]);
+    navigate("http://localhost/about");
+    await Promise.resolve();
+
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/text");
+    await Promise.resolve();
+    expect(container.querySelector(".page-about")).toBeNull();
+    expect(container.textContent).toBe("Explore");
+
+    navigate("http://localhost/count");
+    await Promise.resolve();
+    expect(container.textContent).toBe("3");
+
+    navigate("http://localhost/empty");
+    await Promise.resolve();
+    expect(container.textContent).toBe("");
+    cleanup(container);
+  });
+});
+
+describe("Outlet: SSR page results", () => {
+  it("SSR mode: a string page is escaped and a null page renders empty", () => {
+    _setSSR(true);
+    const text = _renderOutletSSR({
+      layouts: [],
+      page: () => "<b>hi</b>",
+      params: {},
+    }) as unknown as { html: string };
+    expect(text.html).toBe("<!--outlet-0-start-->&lt;b&gt;hi&lt;/b&gt;<!--outlet-0-end-->");
+
+    const empty = _renderOutletSSR({
+      layouts: [],
+      page: () => null,
+      params: {},
+    }) as unknown as { html: string };
+    expect(empty.html).toBe("<!--outlet-0-start--><!--outlet-0-end-->");
+  });
 });
 
 // ---------------------------------------------------------------------------
 // PRD Item 2: Layout persistence
 // ---------------------------------------------------------------------------
-describe("Outlet — layout persistence", () => {
+describe("Outlet: layout persistence", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -281,14 +342,14 @@ describe("Outlet — layout persistence", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 3: Navigation scenarios
 // ---------------------------------------------------------------------------
-describe("Outlet — navigation scenarios", () => {
+describe("Outlet: navigation scenarios", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
   });
   afterEach(() => _setSSR(true));
 
-  it("scenario 1: param change — same route, params update, no page remount", async () => {
+  it("scenario 1: param change - same route remounts the page with the new params", async () => {
     let renderCount = 0;
 
     function CountedUserPage({ id }: { id?: string }): Node {
@@ -304,21 +365,47 @@ describe("Outlet — navigation scenarios", () => {
     navigate("http://localhost/users/1");
     await Promise.resolve();
 
-    const outlet = Outlet({});
-    const container = mount(outlet);
+    const container = mount(Outlet({}));
     expect(renderCount).toBe(1);
-    expect(container.querySelector(".page-user")?.textContent).toBe("User 1");
 
-    // Navigate to same route, different param — page component identity unchanged
     navigate("http://localhost/users/2");
     await Promise.resolve();
 
-    // Page component function is the same reference → Outlet returns early
-    expect(renderCount).toBe(1);
+    expect(renderCount).toBe(2);
+    expect(container.querySelectorAll(".page-user")).toHaveLength(1);
+    expect(container.querySelector(".page-user")?.textContent).toBe("User 2");
     cleanup(container);
   });
 
-  it("scenario 2: same-layout page change — swaps page, keeps layout", async () => {
+  it("query-only change - a page without a loader keeps its instance and state", async () => {
+    let renderCount = 0;
+
+    function SearchPage(): Node {
+      renderCount++;
+      const el = document.createElement("input");
+      el.className = "page-search";
+      return el;
+    }
+
+    registerRoutes([{ path: "/search", page: SearchPage }]);
+    navigate("http://localhost/search");
+    await Promise.resolve();
+
+    const container = mount(Outlet({}));
+    const input = container.querySelector<HTMLInputElement>(".page-search");
+    if (input === null) throw new Error("page did not mount");
+    input.value = "typed";
+
+    navigate("http://localhost/search?q=x");
+    await Promise.resolve();
+
+    expect(renderCount).toBe(1);
+    expect(container.querySelector(".page-search")).toBe(input);
+    expect(input.value).toBe("typed");
+    cleanup(container);
+  });
+
+  it("scenario 2: same-layout page change: swaps page, keeps layout", async () => {
     let layoutRenderCount = 0;
 
     function CountedLayout({ children }: { children?: Node }): Node {
@@ -352,7 +439,7 @@ describe("Outlet — navigation scenarios", () => {
     cleanup(container);
   });
 
-  it("scenario 3: different layout — unmounts old layout subtree, mounts new", async () => {
+  it("scenario 3: different layout: unmounts old layout subtree, mounts new", async () => {
     function LayoutA({ children }: { children?: Node }): Node {
       const el = document.createElement("div");
       el.className = "layout-a";
@@ -391,9 +478,96 @@ describe("Outlet — navigation scenarios", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-110 Task 2: nested layout chains across client navigation
+// ---------------------------------------------------------------------------
+describe("Outlet: nested layout chains", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+  });
+  afterEach(() => _setSSR(true));
+
+  const renders: Record<string, number> = {};
+  function counted(name: string, isLayout: boolean): (props: { children?: Node }) => Node {
+    return ({ children }) => {
+      renders[name] = (renders[name] ?? 0) + 1;
+      const el = document.createElement("div");
+      el.className = name;
+      if (isLayout && children instanceof Node) el.appendChild(children);
+      return el;
+    };
+  }
+
+  async function setup(): Promise<HTMLDivElement> {
+    for (const key of Object.keys(renders)) delete renders[key];
+    const Root = counted("root", true);
+    const Nested = counted("nested", true);
+    const Deep = counted("deep", true);
+    registerRoutes([
+      { path: "/nested", page: counted("page-a", false), layouts: [Root, Nested] },
+      { path: "/nested/other", page: counted("page-b", false), layouts: [Root, Nested] },
+      { path: "/nested/deep", page: counted("page-x", false), layouts: [Root, Nested, Deep] },
+      { path: "/outside", page: counted("page-out", false), layouts: [Root] },
+    ]);
+    navigate("http://localhost/nested");
+    await Promise.resolve();
+    return mount(Outlet({}));
+  }
+
+  async function go(path: string): Promise<void> {
+    navigate(`http://localhost${path}`);
+    await Promise.resolve();
+  }
+
+  it("renders the chain outermost first", async () => {
+    const container = await setup();
+    expect(container.querySelector(".root > .nested > .page-a")).not.toBeNull();
+    cleanup(container);
+  });
+
+  it("keeps the shared layouts and adds the deeper one when going down", async () => {
+    const container = await setup();
+    await go("/nested/deep");
+    expect(container.querySelector(".root > .nested > .deep > .page-x")).not.toBeNull();
+    expect(renders.root).toBe(1);
+    expect(renders.nested).toBe(1);
+    expect(renders.deep).toBe(1);
+    cleanup(container);
+  });
+
+  it("removes the deeper layout when going back up, rendering the page once", async () => {
+    const container = await setup();
+    await go("/nested/deep");
+    await go("/nested/other");
+    expect(container.querySelector(".deep")).toBeNull();
+    expect(container.querySelector(".root > .nested > .page-b")).not.toBeNull();
+    expect(renders["page-b"]).toBe(1);
+    expect(renders.nested).toBe(1);
+    cleanup(container);
+  });
+
+  it("an Outlet whose layout was removed renders nothing on later navigations", async () => {
+    const container = await setup();
+    await go("/nested/deep");
+    await go("/nested/other");
+    await go("/nested");
+    await go("/outside");
+    // Each visit renders its page once; a detached Outlet left behind by the
+    // deep layout would render every later page a second time, off screen.
+    expect(renders["page-a"]).toBe(2);
+    expect(renders["page-b"]).toBe(1);
+    expect(renders["page-out"]).toBe(1);
+    expect(container.querySelector(".nested")).toBeNull();
+    expect(container.querySelector(".root > .page-out")).not.toBeNull();
+    expect(renders.root).toBe(1);
+    cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // PRD Item 4: <a> tag interception
 // ---------------------------------------------------------------------------
-describe("h() — <a> tag interception", () => {
+describe("h(): <a> tag interception", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -440,45 +614,23 @@ describe("h() — <a> tag interception", () => {
     anchor.remove();
   });
 
-  it("data-active applies class when pathname matches href", async () => {
+  it("activeClass applies its class when pathname matches href, and data-active is plain", async () => {
     const { h } = await import("@fast/core");
 
     navigate("http://localhost/about");
     await Promise.resolve();
 
-    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
+    const anchor = h(
+      "a",
+      { href: "/about", activeClass: "active", "data-active": "true" },
+      "About",
+    ) as HTMLElement;
     document.body.appendChild(anchor);
-
     expect(anchor.className).toBe("active");
-    anchor.remove();
-  });
-
-  it("data-active removes class when pathname does not match", async () => {
-    const { h } = await import("@fast/core");
+    expect(anchor.getAttribute("data-active")).toBe("true");
 
     navigate("http://localhost/contact");
     await Promise.resolve();
-
-    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
-    document.body.appendChild(anchor);
-
-    expect(anchor.className).toBe("");
-    anchor.remove();
-  });
-
-  it("data-active updates reactively when pathname changes", async () => {
-    const { h } = await import("@fast/core");
-
-    navigate("http://localhost/about");
-    await Promise.resolve();
-
-    const anchor = h("a", { href: "/about", "data-active": "active" }, "About") as HTMLElement;
-    document.body.appendChild(anchor);
-    expect(anchor.className).toBe("active");
-
-    navigate("http://localhost/contact");
-    await Promise.resolve();
-
     expect(anchor.className).toBe("");
     anchor.remove();
   });
@@ -487,7 +639,7 @@ describe("h() — <a> tag interception", () => {
 // ---------------------------------------------------------------------------
 // PRD Item 5: ProgressBar
 // ---------------------------------------------------------------------------
-describe("ProgressBar — pending state indicator", () => {
+describe("ProgressBar: pending state indicator", () => {
   beforeEach(() => {
     _setSSR(false);
     resetRouter();
@@ -567,9 +719,9 @@ describe("Outlet - middleware-covered paths", () => {
     document.body.appendChild(bootState);
     _resetBootState();
     _setHardNavigate((href) => hardNavigations.push(href));
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      fetched.push({ href: String(input), nav: headers["X-Fast-Nav"] ?? null });
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const { href, kind } = fromNavigationUrl(String(input));
+      fetched.push({ href, nav: kind === "nav" ? "1" : null });
       return Response.json(answer);
     }) as typeof fetch;
   });
@@ -595,6 +747,39 @@ describe("Outlet - middleware-covered paths", () => {
     expect(fetched).toEqual([{ href: "/admin", nav: "1" }]);
     expect(container.querySelector(".from-server")).not.toBeNull();
     expect(container.querySelector(".page-admin-client")).toBeNull();
+    cleanup(container);
+  });
+
+  it("refetches a server-nav page when only the query changes", async () => {
+    // The server may filter by the query, so the partial it sent is stale.
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/search", page: AboutPage, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/search?q=a");
+    await settle();
+    navigate("http://localhost/search?q=b");
+    await settle();
+
+    expect(fetched.map((f) => f.href)).toEqual(["/search?q=a", "/search?q=b"]);
+    cleanup(container);
+  });
+
+  it("refetches a middleware-covered page when only the query changes", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/admin", page: AdminPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/admin?tab=1");
+    await settle();
+    navigate("http://localhost/admin?tab=2");
+    await settle();
+
+    expect(fetched.map((f) => f.href)).toEqual(["/admin?tab=1", "/admin?tab=2"]);
     cleanup(container);
   });
 
@@ -645,5 +830,416 @@ describe("Outlet - middleware-covered paths", () => {
     expect(hardNavigations).toEqual(["/admin"]);
     expect(container.querySelector(".page-admin-client")).toBeNull();
     cleanup(container);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-74: loader routes
+// ---------------------------------------------------------------------------
+describe("Outlet - loader routes", () => {
+  const originalFetch = globalThis.fetch;
+  let fetched: { href: string; loader: string | null }[] = [];
+  let pending = new Map<string, (body: unknown) => void>();
+  let pendingRaw = new Map<string, (response: Response) => void>();
+  let hardNavigations: string[] = [];
+
+  function ItemPage(props: { id?: string; data?: { name?: string } }): Node {
+    const el = document.createElement("div");
+    el.className = "page-item";
+    el.textContent = props.data?.name ?? "none";
+    return el;
+  }
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  // Under fake timers: microtasks only, since advanceTimersByTime(0) moves Bun's clock by 1 ms.
+  async function settleFaked(): Promise<void> {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  }
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+    _resetBootState();
+    _resetBootLoaderData();
+    fetched = [];
+    pending = new Map();
+    pendingRaw = new Map();
+    hardNavigations = [];
+    _setHardNavigate((href) => hardNavigations.push(href));
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const { href, kind } = fromNavigationUrl(String(input));
+      fetched.push({ href, loader: kind === "data" ? "1" : null });
+      return new Promise<Response>((resolve) => {
+        pending.set(href, (body) => resolve(Response.json(body)));
+        pendingRaw.set(href, resolve);
+      });
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    _setHardNavigate(null);
+    _resetBootState();
+    _resetBootLoaderData();
+    _setSSR(true);
+  });
+
+  it("fetches loader data on navigation and renders the page with it", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    expect(fetched).toEqual([{ href: "/items/1", loader: "1" }]);
+
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    expect(container.querySelector(".page-item")?.textContent).toBe("one");
+    cleanup(container);
+  });
+
+  // Review Focus 4: the newest navigation wins, whatever order responses arrive in.
+  it("keeps the newest navigation when responses arrive out of order", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ data: { name: "two" } });
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+
+    expect(container.querySelectorAll(".page-item")).toHaveLength(1);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+  });
+
+  it("reruns the loader for a query-only change", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/1?tab=x");
+    await settle();
+
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
+
+    pending.get("/items/1?tab=x")?.({ data: { name: "tabbed" } });
+    await settle();
+    expect(container.querySelectorAll(".page-item")).toHaveLength(1);
+    expect(container.querySelector(".page-item")?.textContent).toBe("tabbed");
+    cleanup(container);
+  });
+
+  // PRD-132: a searchParam() write is not a navigation.
+  it("keeps the page and fetches nothing when a searchParam() writes the query", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    const page = container.querySelector(".page-item");
+
+    const tab = searchParam("tab");
+    tab.value = "x";
+    await Bun.sleep(60);
+    await settle();
+
+    expect(url.query.tab).toBe("x");
+    expect(window.location.search).toBe("?tab=x");
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBe(page);
+    cleanup(container);
+  });
+
+  it("re-runs the loader with the new query for a reload: true write", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+
+    jest.useFakeTimers();
+    try {
+      const tab = searchParam("tab", { reload: true });
+      tab.value = "x";
+      await settleFaked();
+      // PRD-135: the loader re-runs with the history call, after the 50 ms throttle.
+      jest.advanceTimersByTime(49);
+      await settleFaked();
+      expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+      jest.advanceTimersByTime(1);
+      await settleFaked();
+    } finally {
+      jest.useRealTimers();
+    }
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?tab=x"]);
+    pending.get("/items/1?tab=x")?.({ data: { name: "tabbed" } });
+    await settle();
+    expect(container.querySelector(".page-item")?.textContent).toBe("tabbed");
+    cleanup(container);
+  });
+
+  it("Back and Forward over pushed searchParam() writes restore the query without a fetch", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    const page = container.querySelector(".page-item");
+    const moveHistory = async (step: () => void): Promise<void> => {
+      step();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settle();
+    };
+
+    const tab = searchParam("tab", { history: "push", throttle: 0 });
+    tab.value = "x";
+    await settle();
+    tab.value = "y";
+    await settle();
+    await moveHistory(() => window.history.back());
+    expect(tab.value).toBe("x");
+    await moveHistory(() => window.history.back());
+    expect(tab.value).toBeNull();
+    await moveHistory(() => window.history.forward());
+    expect(tab.value).toBe("x");
+
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBe(page);
+    cleanup(container);
+  });
+
+  it("reload: true typing runs the loader once, when typing stops", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+    const page = container.querySelector(".page-item");
+
+    jest.useFakeTimers();
+    try {
+      const q = searchParam("q", { default: "", reload: true, debounce: 30 });
+      const input = h("input", { "bind:value": q }) as HTMLInputElement;
+      for (const text of ["h", "ha", "hat"]) {
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await settleFaked();
+        expect(url.query.q).toBe(text);
+        jest.advanceTimersByTime(20);
+      }
+      jest.advanceTimersByTime(9);
+      await settleFaked();
+      expect(fetched.map((f) => f.href)).toEqual(["/items/1"]);
+      expect(container.querySelector(".page-item")).toBe(page);
+      jest.advanceTimersByTime(1);
+      await settleFaked();
+    } finally {
+      jest.useRealTimers();
+    }
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/1?q=hat"]);
+    cleanup(container);
+  });
+
+  // Review fix: the href does not change, but the data on screen is for another query.
+  it("navigating to the URL a searchParam() write already shows loads its data", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1?page=1");
+    await settle();
+    pending.get("/items/1?page=1")?.({ data: { name: "page one" } });
+    await settle();
+
+    searchParam("page").value = "2";
+    await settle();
+    navigate("http://localhost/items/1?page=2");
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1?page=1", "/items/1?page=2"]);
+    pending.get("/items/1?page=2")?.({ data: { name: "page two" } });
+    await settle();
+    expect(container.querySelector(".page-item")?.textContent).toBe("page two");
+    cleanup(container);
+  });
+
+  it("a navigation after a searchParam() write runs the loader for its own URL", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ data: { name: "one" } });
+    await settle();
+
+    searchParam("tab").value = "x";
+    await settle();
+    navigate("http://localhost/items/2?tab=x");
+    await settle();
+    expect(fetched.map((f) => f.href)).toEqual(["/items/1", "/items/2?tab=x"]);
+    cleanup(container);
+  });
+
+  // Review fix: a stale load that fails must not hard-navigate over the newer page.
+  it("ignores a stale loader fetch that answers 500", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ data: { name: "two" } });
+    await settle();
+    pendingRaw.get("/items/1")?.(new Response("boom", { status: 500 }));
+    await settle();
+
+    expect(hardNavigations).toEqual([]);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+  });
+
+  it("ignores a stale loader fetch that answers a redirect", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ data: { name: "two" } });
+    await settle();
+    pending.get("/items/1")?.({ redirect: "/login" });
+    await settle();
+
+    expect(hardNavigations).toEqual([]);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+  });
+
+  it("follows a redirect from the current loader fetch", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    pending.get("/items/1")?.({ redirect: "/login" });
+    await settle();
+
+    expect(hardNavigations).toEqual(["/login"]);
+    cleanup(container);
+  });
+
+  it("hard-navigates when a server-nav loader route cannot fetch its partial", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    pendingRaw.get("/items/1")?.(new Response("not json", { status: 200 }));
+    await settle();
+
+    expect(hardNavigations).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBeNull();
+    cleanup(container);
+  });
+
+  it("hard-navigates when a server-nav loader route's partial answers error(404)", async () => {
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage, loader: true, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    pendingRaw.get("/items/1")?.(Response.json({ error: "No such item" }, { status: 404 }));
+    await settle();
+
+    expect(hardNavigations).toEqual(["/items/1"]);
+    expect(container.querySelector(".page-item")).toBeNull();
+    cleanup(container);
+  });
+
+  it("ignores a stale middleware-covered partial that is refused", async () => {
+    const bootState = document.createElement("script");
+    bootState.id = "fast-state";
+    bootState.type = "application/json";
+    bootState.textContent = JSON.stringify({ __fastMiddlewarePrefixes: ["/items"] });
+    document.body.appendChild(bootState);
+    _resetBootState();
+    registerRoutes([
+      { path: "/", page: ContactPage },
+      { path: "/items/:id", page: ItemPage },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/items/2");
+    await settle();
+
+    pending.get("/items/2")?.({ html: '<div class="page-item">two</div>', state: {} });
+    await settle();
+    pendingRaw.get("/items/1")?.(new Response("refused", { status: 403 }));
+    await settle();
+
+    expect(hardNavigations).toEqual([]);
+    expect(container.querySelector(".page-item")?.textContent).toBe("two");
+    cleanup(container);
+    bootState.remove();
   });
 });

@@ -5,7 +5,7 @@ import { getHeader, setHeader } from "../../src/server/headers";
 // ---------------------------------------------------------------------------
 // Task 2: getHeader — normalised request header access
 // ---------------------------------------------------------------------------
-describe("getHeader — case-insensitive lookup", () => {
+describe("getHeader: case-insensitive lookup", () => {
   it("returns the value for an exact-match lowercase key", () => {
     const headers = { "accept-language": "en-US" };
     expect(getHeader(headers, "accept-language")).toBe("en-US");
@@ -31,7 +31,7 @@ describe("getHeader — case-insensitive lookup", () => {
 // ---------------------------------------------------------------------------
 // Task 2: setHeader — normalised response header write
 // ---------------------------------------------------------------------------
-describe("setHeader — write to set.headers", () => {
+describe("setHeader: write to set.headers", () => {
   it("writes the header with a normalised lowercase name", () => {
     const set = { headers: {} as Record<string, string> };
     setHeader(set, "X-Powered-By", "Fast");

@@ -10,12 +10,32 @@
 // matching the dev/prod server's existing expectations — NOT a top-level dist/.
 // ---------------------------------------------------------------------------
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import type { RouteConfig } from "../../core/src/router/routes";
+import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
+import { LOADER_STATE_KEY } from "../../core/src/router/loader";
+import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
+import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
+import { _setSSRUrl } from "../../core/src/router/url";
+import {
+  _INLINE_MARK,
+  _sealInline,
+  _trustAppScripts,
+  type InlineSources,
+} from "../../core/src/ssr/inline-sources";
+import { _runPrebuild } from "../../core/src/ssr/prebuild";
 import { renderToString } from "../../core/src/ssr/render";
+import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import {
+  DEFAULT_DOCUMENT_CONFIG,
+  type DocumentConfig,
+  htmlOpenTag,
+  viewportTag,
+} from "./document-config";
+import { runLoader } from "./route-loader";
+import { titleTag } from "./title-config";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
 // forever because the filename changes whenever the content changes.
@@ -34,12 +54,21 @@ export interface AssetManifestEntry {
 // server can resolve a matched route → its hashed assets without re-scanning.
 export type AssetManifest = Record<string, AssetManifestEntry>;
 
+/** The script a built page boots from: the client entry `fast build` writes. */
+export const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"${_INLINE_MARK}></script>`;
+
+/**
+ * Set on the root of a page the client entry hydrates rather than mounts: a
+ * static, ISR or PPR page, whose server HTML must stay in place (PRD-103).
+ */
+export const HYDRATE_ROOT_ATTRIBUTE = "data-fast-hydrate";
+
 // Minimal shape of a Bun.build output artifact that we actually read.
 type BuildOutput = { path: string; kind: string };
 
 // Normalise a built output path to its source-relative identity: relative to
 // clientDir, with the file extension and Bun's `-[hash]` suffix stripped, in
-// forward-slash form. e.g. "<clientDir>/pages/blog/page-A1B2.js" → "pages/blog/page".
+// forward-slash form. e.g. "<clientDir>/routes/blog/page-A1B2.js" → "routes/blog/page".
 function normaliseOutput(outputPath: string, clientDir: string): string {
   const rel = path.relative(clientDir, outputPath).split(path.sep).join("/");
   const ext = path.extname(rel);
@@ -51,7 +80,7 @@ function normaliseOutput(outputPath: string, clientDir: string): string {
 // Expected source-relative identity of a route, mirroring how Bun lays out the
 // output: the source path relative to the project root, ext stripped. Bun roots
 // `[dir]` at the common ancestor of all entrypoints (the project root), so e.g.
-// "<root>/pages/blog/page.tsx" emits as "pages/blog/page.js".
+// "<root>/routes/blog/index.tsx" emits as "routes/blog/index.js".
 function routeIdentity(filePath: string, projectRoot: string): string {
   const rel = path.relative(projectRoot, filePath).split(path.sep).join("/");
   const ext = path.extname(rel);
@@ -59,14 +88,14 @@ function routeIdentity(filePath: string, projectRoot: string): string {
 }
 
 // Bun roots output at the common ancestor of every entrypoint and resolved
-// module. Inside a monorepo that can sit above the project, so "pages/page"
-// emits as "apps/site/pages/page"; match on whole trailing path segments.
+// module. Inside a monorepo that can sit above the project, so "routes/index"
+// emits as "apps/site/routes/index"; match on whole trailing path segments.
 function sameSource(output: string, identity: string): boolean {
   return output === identity || output.endsWith(`/${identity}`);
 }
 
 // The `_layout` identities wrapping a route, outermost first:
-// "pages/blog/post/page" → ["pages/_layout", "pages/blog/_layout", "pages/blog/post/_layout"].
+// "routes/blog/post/page" → ["routes/_layout", "routes/blog/_layout", "routes/blog/post/_layout"].
 function layoutIdentities(identity: string): string[] {
   const dirs = identity.split("/").slice(0, -1);
   return dirs.map((_, i) => `${dirs.slice(0, i + 1).join("/")}/_layout`);
@@ -75,7 +104,7 @@ function layoutIdentities(identity: string): string[] {
 // generateAssetManifest — derive a source→assets map from Bun.build outputs.
 //
 // Matching is by full source-relative path (NOT basename) because file-based
-// routing names every page file `page.tsx`; only the directory disambiguates
+// routing can name many page files `index.tsx`; only the directory disambiguates
 // them. Shared chunks are recorded as `imports`. Routes with no matching
 // entry-point output are omitted.
 export function generateAssetManifest(
@@ -131,27 +160,60 @@ export function writeAssetManifest(manifest: AssetManifest, outDir: string): str
 // before </body>. A missing entry leaves the HTML untouched.
 export function injectAssetTags(html: string, entry: AssetManifestEntry | undefined): string {
   if (!entry) return html;
+  const script = `<script type="module" src="/${entry.file}"${_INLINE_MARK}></script>`;
+  return injectStylesheets(html, entry).replace("</body>", `${script}</body>`);
+}
 
-  let out = html;
-
-  if (entry.css.length > 0) {
-    const links = entry.css.map((c) => `<link rel="stylesheet" href="/${c}">`).join("");
-    out = out.replace("</head>", `${links}</head>`);
-  }
-
-  const script = `<script type="module" src="/${entry.file}"></script>`;
-  out = out.replace("</body>", `${script}</body>`);
-
-  return out;
+// The manifest entry's stylesheets, linked in <head>.
+function injectStylesheets(html: string, entry: AssetManifestEntry | undefined): string {
+  if (!entry || entry.css.length === 0) return html;
+  const links = entry.css.map((c) => `<link rel="stylesheet" href="/${c}">`).join("");
+  return html.replace("</head>", `${links}</head>`);
 }
 
 // ---------------------------------------------------------------------------
 // Static pre-rendering
 // ---------------------------------------------------------------------------
 
+// Layouts take children, pages take params; either may return a string, nothing or an array.
+type PrerenderComponent = RouteComponent;
+
 export interface PrerenderOptions {
   outputDir: string;
   manifest: AssetManifest;
+  /** A path left for the server to answer live: its loader threw, redirected or errored. */
+  onSkip?: (path: string, reason: string) => void;
+  /**
+   * The layouts around a page with no `layouts` of its own, outermost first,
+   * rendered as the server renders them.
+   */
+  layouts?: PrerenderComponent[];
+  /**
+   * The client boot script. A page gets it, and its root is marked for
+   * hydration, unless the page exports `hydrate = false`. Without it no page
+   * gets a script.
+   */
+  bootScript?: string;
+  /** fast.config.ts `title` and `titleTemplate`, already validated. */
+  titleConfig?: TitleConfig;
+  /** fast.config.ts `lang` and `viewport`; their defaults when absent. */
+  document?: DocumentConfig;
+  /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
+  scriptSrc?: readonly string[];
+}
+
+/**
+ * Beside the pre-rendered pages: each page's CSP hashes, keyed by its file
+ * relative to the static directory. The page's bytes are fixed at build, so the
+ * hashes are taken from them there (PRD-77).
+ */
+export const INLINE_SOURCES_FILE = "inline-sources.json";
+
+/** The hashes `fast build` wrote beside the pre-rendered pages; empty when there are none. */
+export function readInlineSourcesFile(staticDir: string): Record<string, InlineSources> {
+  const file = path.join(staticDir, INLINE_SOURCES_FILE);
+  if (!existsSync(file)) return {};
+  return JSON.parse(readFileSync(file, "utf8")) as Record<string, InlineSources>;
 }
 
 export interface StaticBuildResult {
@@ -160,16 +222,25 @@ export interface StaticBuildResult {
 }
 
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
-// script is already embedded inside `content` by renderToString.
-function wrapDocument(content: string): string {
+// script is already embedded inside `content` by renderToString. `title` is the
+// raw resolved title; undefined keeps "Fast App".
+function wrapDocument(
+  content: string,
+  bootScript: string,
+  title: string | undefined,
+  document: DocumentConfig,
+): string {
+  const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
-<html>
+${htmlOpenTag(document)}
 <head>
-    <meta charset="UTF-8">
-    <title>Fast App</title>
+    <meta charset="UTF-8">${document.preferenceHead}
+    ${viewportTag(document)}
+    ${titleTag(title)}
 </head>
 <body style="margin:0">
-    <div id="root">${content}</div>
+    ${root}${content}</div>
+    ${bootScript}
 </body>
 </html>`;
 }
@@ -186,14 +257,60 @@ function fillParams(template: string, params: Record<string, string>): string {
   return template.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => params[name] ?? name);
 }
 
+function isPrebuiltRefusal(failure: unknown): failure is Error {
+  return (
+    failure instanceof Error && Object.is((failure as { code?: unknown }).code, "FLOW_PREBUILT")
+  );
+}
+
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
-// HTML file with manifest-injected asset tags, written to dist/static/{path}.
-// The output requires no SSR middleware to serve.
+// HTML file with its stylesheets and the boot script, written to dist/static/{path}.
+// The output requires no SSR middleware to serve. A route's loader runs once per
+// path, with that path's params, and its data rides in the hydration state.
 export async function prerenderStaticRoutes(
-  routes: Array<RouteConfig & { filePath?: string }>,
+  routes: PrerenderRoute[],
+  options: PrerenderOptions,
+): Promise<StaticBuildResult[]> {
+  // A JSX <script src> on this origin or a listed one renders with Fast's mark.
+  _trustAppScripts(options.scriptSrc ?? []);
+  try {
+    return await prerenderTrusted(routes, options);
+  } finally {
+    _trustAppScripts(null);
+  }
+}
+
+type PrerenderRoute = Omit<RouteConfig, "loader"> & {
+  filePath?: string;
+  loader?: unknown;
+  hydrate?: boolean;
+  /** The page module's `title` export. */
+  title?: unknown;
+  /** The layouts' title exports, outermost first, as `layouts` lists their components. */
+  layoutTitles?: readonly TitleModule[];
+};
+
+async function prerenderTrusted(
+  routes: Array<
+    Omit<RouteConfig, "loader"> & {
+      filePath?: string;
+      loader?: unknown;
+      hydrate?: boolean;
+      /** The page module's `title` export. */
+      title?: unknown;
+      /** The layouts' title exports, outermost first, as `layouts` lists their components. */
+      layoutTitles?: readonly TitleModule[];
+    }
+  >,
   options: PrerenderOptions,
 ): Promise<StaticBuildResult[]> {
   const results: StaticBuildResult[] = [];
+  const inlineSources: Record<string, InlineSources> = {};
+
+  function skip(urlPath: string, reason: string): void {
+    console.warn(`  ⚠ Not pre-rendered: ${urlPath} (${reason}); the server answers it live`);
+    options.onSkip?.(urlPath, reason);
+  }
 
   for (const route of routes) {
     if (route.render !== "static") continue;
@@ -209,16 +326,88 @@ export async function prerenderStaticRoutes(
     for (const params of paramSets) {
       const urlPath = Object.keys(params).length > 0 ? fillParams(route.path, params) : route.path;
 
-      const content = await renderToString(() =>
-        (route.page as (p: Record<string, string>) => Node)(params),
+      const url = new URL(urlPath, "http://localhost");
+      let loaded: Awaited<ReturnType<typeof runLoader>>;
+      try {
+        const request = new Request(url);
+        loaded = await runWithServerUrl(request, route.path, () =>
+          runLoader(
+            { loader: route.loader },
+            { url, params, query: {}, request, locals: {} },
+            route.path,
+          ),
+        );
+      } catch (failure) {
+        skip(urlPath, failure instanceof Error ? failure.message : String(failure));
+        continue;
+      }
+      // A redirect or an error() has no static form: the server answers that path live.
+      if (loaded.kind === "response" || loaded.kind === "error") {
+        skip(urlPath, "the loader answered with a response");
+        continue;
+      }
+      const state: Record<string, unknown> =
+        loaded.kind === "data"
+          ? { [LOADER_STATE_KEY]: { href: urlPath, data: loaded.data, pathOnly: true } }
+          : {};
+      // As the server renders a page: inside its layouts, between the Outlet
+      // anchors the client adopts when it hydrates, with `url` set to the path.
+      // A page scope, as a request has: outside one, `url` on the server is the
+      // neutral default (PRD-117).
+      _setSSRUrl(urlPath, route.path);
+      let content: string;
+      try {
+        content = await _runPrebuild(() =>
+          runWithServerUrl(new Request(url), route.path, () =>
+            renderToString(
+              () =>
+                _renderOutletSSR({
+                  layouts:
+                    (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
+                  page: route.page as PrerenderComponent,
+                  params,
+                  data: loaded.data,
+                }),
+              { state },
+            ),
+          ),
+        );
+      } catch (failure) {
+        // A page that renders a flow depends on the visitor: `fast start` renders it per
+        // request instead (PRD-150). Any other render error still fails the build.
+        if (!isPrebuiltRefusal(failure)) throw failure;
+        skip(urlPath, failure.message);
+        continue;
+      }
+      const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
+      const title = resolveTitle({
+        page: { title: route.title },
+        layouts: route.layoutTitles ?? [],
+        params,
+        data: loaded.data,
+        config: options.titleConfig,
+      });
+      // Served to everyone as written, so hashed: a nonce here would be a constant.
+      const { html, sources } = _sealInline(
+        injectStylesheets(
+          wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+          entry,
+        ),
+        "hash",
       );
-      const html = injectAssetTags(wrapDocument(content), entry);
 
       const file = pathToFile(urlPath, options.outputDir);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, html);
+      inlineSources[path.relative(options.outputDir, file).split(path.sep).join("/")] = sources;
       results.push({ path: urlPath, file });
     }
+  }
+  if (results.length > 0) {
+    writeFileSync(
+      path.join(options.outputDir, INLINE_SOURCES_FILE),
+      JSON.stringify(inlineSources, null, 2),
+    );
   }
 
   return results;

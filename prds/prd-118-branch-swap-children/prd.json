@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "A control-flow branch swapped in at hydration renders its children, nested Outlets and pages fresh in client mode; the mismatch warning names file, line, expression, both values and any ignored server write",
+    "steps": [
+      "Step 1: Write core tests and an e2e fixture mirroring apps/sample/routes/auth/_layout.tsx (page content missing on first load, warning without location); see them fail",
+      "Step 2: Render swapped branches fresh, record the source location in the compiler output, link the ignored server write in the warning",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  }
+]

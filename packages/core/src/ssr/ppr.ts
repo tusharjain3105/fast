@@ -11,8 +11,13 @@
 // of each data-dynamic-id element with the rendered hole HTML.
 // ---------------------------------------------------------------------------
 
-import { _resetDynamicIds, _setPPRHolesCaptureMode, _setPPRShellMode } from "../dom/dynamic";
-import type { FastServerContext } from "./render";
+import {
+  _resetDynamicIds,
+  _setPPRHolesCaptureMode,
+  _setPPRShellMode,
+  DYNAMIC_PATCHED_EVENT,
+  DYNAMIC_READY_ATTRIBUTE,
+} from "../dom/dynamic";
 import { renderToString } from "./render";
 
 // ---------------------------------------------------------------------------
@@ -20,15 +25,19 @@ import { renderToString } from "./render";
 // ---------------------------------------------------------------------------
 export async function renderPPRShell(
   factory: () => Node | Promise<Node>,
-  ctx?: Partial<FastServerContext>,
+  ctx?: Parameters<typeof renderToString>[1],
 ): Promise<string> {
   _resetDynamicIds();
+  // The render takes the mode as it starts; clearing it straight after keeps a
+  // render that starts while this one awaits from being taken for a shell.
   _setPPRShellMode(true);
+  let rendering: Promise<string>;
   try {
-    return await renderToString(factory, ctx);
+    rendering = renderToString(factory, ctx);
   } finally {
     _setPPRShellMode(false);
   }
+  return await rendering;
 }
 
 // ---------------------------------------------------------------------------
@@ -38,16 +47,29 @@ export async function renderPPRShell(
 // ---------------------------------------------------------------------------
 export async function renderPPRHoles(
   factory: () => Node | Promise<Node>,
-  ctx?: Partial<FastServerContext>,
+  ctx?: Parameters<typeof renderToString>[1],
 ): Promise<Map<string, string>> {
+  return (await _renderPPRHolesAndState(factory, ctx)).holes;
+}
+
+/**
+ * renderPPRHoles, plus the holes render's hydration state. Holes hydrate without the
+ * shell's state, so per-request values they need (a flow's run, PRD-150) ship apart.
+ * Internal.
+ */
+export async function _renderPPRHolesAndState(
+  factory: () => Node | Promise<Node>,
+  ctx?: Parameters<typeof renderToString>[1],
+): Promise<{ holes: Map<string, string>; state: Record<string, unknown> }> {
   _resetDynamicIds();
   _setPPRHolesCaptureMode(true);
-  let fullHtml = "";
+  let rendering: Promise<string>;
   try {
-    fullHtml = await renderToString(factory, ctx);
+    rendering = renderToString(factory, ctx);
   } finally {
     _setPPRHolesCaptureMode(false);
   }
+  const fullHtml = await rendering;
 
   // Extract <!--dynamic-hole:id-->...<!--/dynamic-hole:id--> sections.
   const holes = new Map<string, string>();
@@ -57,12 +79,17 @@ export async function renderPPRHoles(
     holes.set(match[1], match[2]);
     match = pattern.exec(fullHtml);
   }
-  return holes;
+  const stateJson = /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/.exec(
+    fullHtml,
+  )?.[1];
+  const state = !stateJson ? {} : (JSON.parse(stateJson) as Record<string, unknown>);
+  return { holes, state };
 }
 
 // ---------------------------------------------------------------------------
 // patchDynamicHoles — replace each [data-dynamic-id] element's inner HTML
-// with the corresponding rendered hole content.
+// with the corresponding rendered hole content, then tells a hydrated page
+// the holes are in, so it hydrates them.
 // ---------------------------------------------------------------------------
 export function patchDynamicHoles(root: Element, holes: Map<string, string>): void {
   const marked = root.querySelectorAll("[data-dynamic-id]");
@@ -72,6 +99,8 @@ export function patchDynamicHoles(root: Element, holes: Map<string, string>): vo
     const html = holes.get(id);
     if (html !== undefined) {
       (el as HTMLElement).innerHTML = html;
+      el.setAttribute(DYNAMIC_READY_ATTRIBUTE, "");
     }
   }
+  root.ownerDocument.dispatchEvent(new Event(DYNAMIC_PATCHED_EVENT));
 }

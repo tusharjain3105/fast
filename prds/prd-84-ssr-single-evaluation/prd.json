@@ -1,0 +1,31 @@
+[
+  {
+    "category": "functional",
+    "description": "Server rendering runs each reactive child's getter once, so server and hydration event ids match",
+    "steps": [
+      "Step 1: Write core tests for getter run count in SSR string and DOM mode, contiguous event ids, and a hydrated reactive list whose items each run their own handler",
+      "Step 2: Fix it in core (cache in peek(), or read once in flattenReactive and the SSR child path) without changing peek()'s no-subscribe rule or subscribe's re-tracking",
+      "Step 3: Run the core and CLI suites and every e2e config"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Find whether the apps/blog For-over-query duplicated list has the same cause, and prove it fixed or split it out",
+    "steps": [
+      "Step 1: Write an e2e or core test reproducing a list rendered twice after hydration",
+      "Step 2: Show whether task 1's fix removes it; if not, report the separate cause without fixing it"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "For hydrates by row: per-row boundary markers let it adopt or remove whole server rows and skip the ids of rows the client does not render",
+    "steps": [
+      "Step 1: Write tests for fewer, equal and more client items, fragment and Show-root rows, keyed and unkeyed For, nested For, and a later sibling's onClick and Show after a For with fewer client items",
+      "Step 2: Emit a per-row boundary comment carrying the next event id (and other hydration counters) and hydrate by row, advancing counters past rows the client does not render",
+      "Step 3: Run the core and CLI suites and every e2e config"
+    ],
+    "passes": true
+  }
+]

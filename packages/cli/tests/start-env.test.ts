@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { defaultStartEnv } from "../src/start-env";
 
-describe("defaultStartEnv() — fast start runs in production", () => {
+describe("defaultStartEnv(): fast start runs in production", () => {
   it("sets NODE_ENV to production when unset", () => {
     const env: Record<string, string | undefined> = {};
     defaultStartEnv(env);

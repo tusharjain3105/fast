@@ -1,7 +1,7 @@
 # Your First Fast App
 
-Fast is file-based: a component exported as `default` from `pages/page.tsx` is served at
-`/`. Open the generated `pages/page.tsx` and replace it with this minimal counter:
+Fast is file-based: a component exported as `default` from `routes/index.tsx` is served at
+`/`. Open the generated `routes/index.tsx` and replace it with this minimal counter:
 
 ```tsx
 import { state } from "@fast/core";
@@ -37,7 +37,7 @@ goes the other way too: typing writes the signal, with no handler.
 
 ## Add another route
 
-Create `pages/about/page.tsx` and it's instantly served at `/about`:
+Create `routes/about.tsx` and it's instantly served at `/about`:
 
 ```tsx
 export default function About() {

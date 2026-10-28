@@ -2,9 +2,11 @@ import { describe, expect, it } from "bun:test";
 
 import { invokeRouteHandler } from "../../src/adapters/handler";
 import type { RouteHandlerContext } from "../../src/router/routes";
+import { error } from "../../src/server/http-error";
 
 const ctx = (): RouteHandlerContext => ({
   request: new Request("http://localhost/users"),
+  url: new URL("http://localhost/users"),
   params: {},
   query: {},
 });
@@ -12,7 +14,7 @@ const ctx = (): RouteHandlerContext => ({
 // ---------------------------------------------------------------------------
 // Task 2: handler return-value normalization
 // ---------------------------------------------------------------------------
-describe("invokeRouteHandler() — return normalization", () => {
+describe("invokeRouteHandler(): return normalization", () => {
   it("serializes a plain object to JSON with status 200", async () => {
     const res = await invokeRouteHandler(async () => ({ ok: true }), ctx());
     expect(res.status).toBe(200);
@@ -52,5 +54,26 @@ describe("invokeRouteHandler() — return normalization", () => {
   it("supports synchronous (non-async) handlers", async () => {
     const res = await invokeRouteHandler(() => ({ sync: true }), ctx());
     expect(await res.json()).toEqual({ sync: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-74 FR7: error(status) from a handler
+// ---------------------------------------------------------------------------
+describe("invokeRouteHandler() - error(status)", () => {
+  it("answers a thrown error(404) with 404 and { error }", async () => {
+    const res = await invokeRouteHandler(() => {
+      throw error(404, "No such user");
+    }, ctx());
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "No such user" });
+  });
+
+  it("answers a thrown error(403) with 403", async () => {
+    const res = await invokeRouteHandler(() => {
+      throw error(403);
+    }, ctx());
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Forbidden" });
   });
 });

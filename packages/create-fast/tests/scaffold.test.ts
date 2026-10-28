@@ -15,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,6 +23,9 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { validateFastConfig } from "../../cli/src/config";
+import { writeIconTypes } from "../../cli/src/icon-types";
+import { readSecurityConfig } from "../../cli/src/security-config";
 import { writeStarter } from "./starter-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -39,7 +43,7 @@ const VERSION = (
 const FIXTURE_HOME = mkdtempSync(join(tmpdir(), "fast-home-fixture-"));
 function writeRelease(home: string, version: string): Record<string, string> {
   const tarballs = Object.fromEntries(
-    ["core", "cli", "compiler", "session", "auth", "cache", "db"].map((pkg) => [
+    ["core", "cli", "compiler", "session", "auth", "cache"].map((pkg) => [
       `@fast/${pkg}`,
       join(home, "releases", version, `fast-${pkg}-${version}.tgz`),
     ]),
@@ -101,6 +105,11 @@ function linkWorkspacePackages(appDir: string): void {
     join(REPO_ROOT, "node_modules", "@types", "bun"),
     join(appDir, "node_modules", "@types", "bun"),
   );
+  // The templates' schemas (PRD-145); core installs the same Zod for its own tests.
+  symlinkSync(
+    join(REPO_ROOT, "packages", "core", "node_modules", "zod"),
+    join(appDir, "node_modules", "zod"),
+  );
 }
 
 // A fresh app name under apps/. Hidden, so a run that dies before cleanup leaves
@@ -114,7 +123,7 @@ function repoApp(prefix: string): { cwd: string; name: string; dir: string } {
 // ---------------------------------------------------------------------------
 // Base scaffold (no options)
 // ---------------------------------------------------------------------------
-describe("create-fast — base project", () => {
+describe("create-fast: base project", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -129,16 +138,23 @@ describe("create-fast — base project", () => {
     for (const f of [
       "package.json",
       "tsconfig.json",
-      "pages/_layout.tsx",
-      "pages/page.tsx",
-      "pages/about/page.tsx",
+      "routes/_layout.tsx",
+      "routes/index.tsx",
+      "routes/about/index.tsx",
       "README.md",
       ".env.example",
+      "public/favicon.ico",
+      "public/robots.txt",
     ]) {
       expect(existsSync(join(appDir, f))).toBe(true);
     }
-    expect(existsSync(join(appDir, "pages/global.css"))).toBe(false);
+    expect(existsSync(join(appDir, "routes/global.css"))).toBe(false);
     expect(existsSync(join(appDir, "db/index.ts"))).toBe(false);
+  });
+
+  it("ignores .fast, local databases and .env in git (PRD-151: caught dev mail lives in .fast)", () => {
+    const ignore = readFileSync(join(appDir, ".gitignore"), "utf8").split("\n");
+    for (const line of ["node_modules", ".fast", ".env", "*.db"]) expect(ignore).toContain(line);
   });
 
   it("wires @fast/* workspace deps and dev/build/start scripts inside the repo", async () => {
@@ -154,8 +170,56 @@ describe("create-fast — base project", () => {
     expect(pkg.scripts.build).toBe("fast build");
   });
 
+  it("writes a typed fast.config.ts titled by the app's name (PRD-125, PRD-126)", () => {
+    expect(readFileSync(join(appDir, "fast.config.ts"), "utf8")).toBe(
+      [
+        'import { defineConfig } from "@fast/core/config";',
+        "",
+        "export default defineConfig({",
+        "  // Shown in the browser tab when a page sets no title of its own.",
+        '  title: "my-app",',
+        "  // Wraps every page title. Remove it to show page titles as they are.",
+        '  titleTemplate: "%s | my-app",',
+        "  // The document language, for screen readers and search engines.",
+        '  lang: "en",',
+        "  // Static files served at the site root.",
+        '  publicDir: "public",',
+        "  // Security headers and a strict Content-Security-Policy are on by default.",
+        "  // To load a script from another origin, list it here (additive, typed):",
+        "  // security: {",
+        '  //   csp: { scriptSrc: ["https://cdn.example.com"] },',
+        "  // },",
+        "});",
+        "",
+      ].join("\n"),
+    );
+    // The config wraps titles; a layout template as well would wrap them twice.
+    const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
+    expect(layout).not.toContain("titleTemplate");
+    expect(layout).not.toContain("Fast App");
+    expect(readFileSync(join(appDir, "routes/about/index.tsx"), "utf8")).toContain(
+      'export const title = "About";',
+    );
+  });
+
+  it("the commented security example, uncommented, is a valid config (PRD-77)", () => {
+    const config = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    const example = config
+      .split("\n")
+      .filter((line) => /^\s*\/\/ (security: \{|  |\},)/.test(line))
+      .map((line) => line.replace("// ", ""))
+      .join("\n");
+    expect(example).toContain("security: {");
+    const parsed: unknown = new Function(`return { ${example} };`)();
+    const valid = validateFastConfig(parsed, appDir) as { security: unknown };
+    const settings = readSecurityConfig(valid.security);
+    expect(settings.csp === false ? [] : settings.csp.additions.scriptSrc).toEqual([
+      "https://cdn.example.com",
+    ]);
+  });
+
   it("home page demonstrates state() and links to the second page", () => {
-    const page = readFileSync(join(appDir, "pages/page.tsx"), "utf8");
+    const page = readFileSync(join(appDir, "routes/index.tsx"), "utf8");
     expect(page).toContain("state(");
     expect(page).toContain('href="/about"');
   });
@@ -164,7 +228,7 @@ describe("create-fast — base project", () => {
 // ---------------------------------------------------------------------------
 // Tailwind + shadcn-style UI overlay
 // ---------------------------------------------------------------------------
-describe("create-fast — --tailwind", () => {
+describe("create-fast: --tailwind", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -182,13 +246,13 @@ describe("create-fast — --tailwind", () => {
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   it("adds the Tailwind stylesheet and the UI kit", () => {
-    expect(existsSync(join(appDir, "pages/global.css"))).toBe(true);
-    expect(existsSync(join(appDir, "pages/_ui/button.tsx"))).toBe(true);
-    expect(existsSync(join(appDir, "pages/_ui/card.tsx"))).toBe(true);
-    expect(readFileSync(join(appDir, "pages/global.css"), "utf8")).toContain(
+    expect(existsSync(join(appDir, "routes/global.css"))).toBe(true);
+    expect(existsSync(join(appDir, "routes/_ui/button.tsx"))).toBe(true);
+    expect(existsSync(join(appDir, "routes/_ui/card.tsx"))).toBe(true);
+    expect(readFileSync(join(appDir, "routes/global.css"), "utf8")).toContain(
       '@import "tailwindcss"',
     );
-    expect(readFileSync(join(appDir, "pages/_layout.tsx"), "utf8")).toContain(
+    expect(readFileSync(join(appDir, "routes/_layout.tsx"), "utf8")).toContain(
       'import "./global.css"',
     );
   });
@@ -199,12 +263,34 @@ describe("create-fast — --tailwind", () => {
     expect(pkg.devDependencies["@tailwindcss/postcss"]).toBeDefined();
     expect(pkg.devDependencies.postcss).toBeDefined();
   });
+
+  // PRD-131: the UI option ships Lucide, and the home page uses one icon.
+  it("adds @iconify-json/lucide and an icon on the home page", () => {
+    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+    expect(pkg.devDependencies["@iconify-json/lucide"]).toBeDefined();
+    expect(readFileSync(join(appDir, "routes/index.tsx"), "utf8")).toMatch(
+      /import \{ \w+ \} from "~icons\/lucide";/,
+    );
+  });
+});
+
+describe("create-fast: --no-tailwind", () => {
+  it("ships no icon set", async () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "fast-create-plain-"));
+    try {
+      await runScaffold(tmpDir, "plain-app", BASE);
+      const pkg = JSON.parse(readFileSync(join(tmpDir, "plain-app", "package.json"), "utf8"));
+      expect(pkg.devDependencies?.["@iconify-json/lucide"]).toBeUndefined();
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
 // Database overlay
 // ---------------------------------------------------------------------------
-describe("create-fast — --db", () => {
+describe("create-fast: --db", () => {
   let tmpDir: string;
   let appDir: string;
 
@@ -234,7 +320,7 @@ describe("create-fast — --db", () => {
 // ---------------------------------------------------------------------------
 // Two-way binding: the home pages show the idiom PRD-59 made possible
 // ---------------------------------------------------------------------------
-describe("create-fast — home page binds an input two way", () => {
+describe("create-fast: home page binds an input two way", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-bind-"));
@@ -250,7 +336,7 @@ describe("create-fast — home page binds an input two way", () => {
         "--no-install",
         "--no-auth",
       ]);
-      const page = readFileSync(join(tmpDir, "app", "pages/page.tsx"), "utf8");
+      const page = readFileSync(join(tmpDir, "app", "routes/index.tsx"), "utf8");
       expect(page).toContain("bind:value={name}");
       expect(page).not.toMatch(/[^:]value=\{name/);
       expect(page).not.toContain("onInput");
@@ -258,7 +344,7 @@ describe("create-fast — home page binds an input two way", () => {
 
     it(`${styling} - the todos draft binds with bind:value`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
-      const page = readFileSync(join(tmpDir, "app", "pages/todos/page.tsx"), "utf8");
+      const page = readFileSync(join(tmpDir, "app", "routes/todos/index.tsx"), "utf8");
       expect(page).toContain("bind:value={draft}");
       expect(page).not.toMatch(/[^:]value=\{draft\}/);
     });
@@ -268,7 +354,7 @@ describe("create-fast — home page binds an input two way", () => {
 // ---------------------------------------------------------------------------
 // --db: a page that reads the database through rpc()
 // ---------------------------------------------------------------------------
-describe("create-fast — --db wires a todos page to the database", () => {
+describe("create-fast: --db wires a todos page to the database", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-todos-"));
@@ -276,7 +362,7 @@ describe("create-fast — --db wires a todos page to the database", () => {
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   for (const styling of ["--no-tailwind", "--tailwind"]) {
-    it(`${styling} — adds server functions, a todos page, and a nav link`, async () => {
+    it(`${styling}: adds server functions, a todos page, and a nav link`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
       const appDir = join(tmpDir, "app");
       const server = readFileSync(join(appDir, "server/todos.server.ts"), "utf8");
@@ -284,10 +370,10 @@ describe("create-fast — --db wires a todos page to the database", () => {
       for (const fn of ["listTodos", "addTodo", "toggleTodo"]) {
         expect(server).toContain(`export const ${fn} = rpc(`);
       }
-      const page = readFileSync(join(appDir, "pages/todos/page.tsx"), "utf8");
+      const page = readFileSync(join(appDir, "routes/todos/index.tsx"), "utf8");
       expect(page).toContain('from "../../server/todos.server"');
       expect(page).toContain("query(");
-      const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+      const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
       expect(layout).toContain('href="/todos"');
       expect(layout).not.toContain("fast:nav");
     });
@@ -297,8 +383,8 @@ describe("create-fast — --db wires a todos page to the database", () => {
     await runScaffold(tmpDir, "app");
     const appDir = join(tmpDir, "app");
     expect(existsSync(join(appDir, "server"))).toBe(false);
-    expect(existsSync(join(appDir, "pages/todos"))).toBe(false);
-    const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+    expect(existsSync(join(appDir, "routes/todos"))).toBe(false);
+    const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
     expect(layout).not.toContain('href="/todos"');
     expect(layout).not.toContain("fast:nav");
   });
@@ -307,7 +393,7 @@ describe("create-fast — --db wires a todos page to the database", () => {
 // ---------------------------------------------------------------------------
 // --auth: a protected directory guarded by _middleware.ts
 // ---------------------------------------------------------------------------
-describe("create-fast — --auth adds a protected admin area", () => {
+describe("create-fast: --auth adds a protected admin area", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-auth-"));
@@ -315,19 +401,19 @@ describe("create-fast — --auth adds a protected admin area", () => {
   afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
 
   for (const styling of ["--no-tailwind", "--tailwind"]) {
-    it(`${styling} — adds middleware, admin, login and logout, and a nav link`, async () => {
+    it(`${styling}: adds middleware, admin, login and logout, and a nav link`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--no-db", "--auth", "--no-git", "--no-install"]);
       const appDir = join(tmpDir, "app");
-      const middleware = readFileSync(join(appDir, "pages/admin/_middleware.ts"), "utf8");
+      const middleware = readFileSync(join(appDir, "routes/admin/_middleware.ts"), "utf8");
       expect(middleware).toContain("redirectResponse(");
-      expect(existsSync(join(appDir, "pages/admin/page.tsx"))).toBe(true);
-      const login = readFileSync(join(appDir, "pages/login.tsx"), "utf8");
+      expect(existsSync(join(appDir, "routes/admin/index.tsx"))).toBe(true);
+      const login = readFileSync(join(appDir, "routes/login.tsx"), "utf8");
       expect(login).toContain("export default");
       expect(login).toContain("export function POST");
-      expect(readFileSync(join(appDir, "pages/logout.ts"), "utf8")).toContain(
+      expect(readFileSync(join(appDir, "routes/logout.ts"), "utf8")).toContain(
         "export function POST",
       );
-      const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+      const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
       expect(layout).toContain('href="/admin"');
     });
   }
@@ -335,9 +421,9 @@ describe("create-fast — --auth adds a protected admin area", () => {
   it("is off by default, including under --yes", async () => {
     await runScaffold(tmpDir, "app", ["--yes", "--no-git", "--no-install"]);
     const appDir = join(tmpDir, "app");
-    expect(existsSync(join(appDir, "pages/admin"))).toBe(false);
-    expect(existsSync(join(appDir, "pages/login.tsx"))).toBe(false);
-    const layout = readFileSync(join(appDir, "pages/_layout.tsx"), "utf8");
+    expect(existsSync(join(appDir, "routes/admin"))).toBe(false);
+    expect(existsSync(join(appDir, "routes/login.tsx"))).toBe(false);
+    const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
     expect(layout).not.toContain('href="/admin"');
   });
 });
@@ -345,7 +431,7 @@ describe("create-fast — --auth adds a protected admin area", () => {
 // ---------------------------------------------------------------------------
 // Interactive name prompt
 // ---------------------------------------------------------------------------
-describe("create-fast — prompts for a name when none is given", () => {
+describe("create-fast: prompts for a name when none is given", () => {
   let tmpDir: string;
   beforeEach(() => {
     tmpDir = mkdtempSync(join(tmpdir(), "fast-create-prompt-"));
@@ -365,7 +451,7 @@ describe("create-fast — prompts for a name when none is given", () => {
 // ---------------------------------------------------------------------------
 // Live serve — fast dev responds with SSR HTML
 // ---------------------------------------------------------------------------
-describe("create-fast — fast dev serves the scaffold", () => {
+describe("create-fast: fast dev serves the scaffold", () => {
   let app: { cwd: string; name: string; dir: string };
 
   beforeEach(() => {
@@ -401,6 +487,14 @@ describe("create-fast — fast dev serves the scaffold", () => {
       }
       expect(html).toContain("⚡ Fast");
       expect(html).toContain("Count:");
+      expect(html).toContain(`<title>Home | ${app.name}</title>`);
+      // PRD-106: the template's public/ folder is served at the site root.
+      const favicon = await fetch(`http://localhost:${port}/favicon.ico`);
+      expect(favicon.status).toBe(200);
+      expect([...new Uint8Array(await favicon.arrayBuffer()).slice(0, 4)]).toEqual([0, 0, 1, 0]);
+      expect(await (await fetch(`http://localhost:${port}/robots.txt`)).text()).toContain(
+        "User-agent",
+      );
     } finally {
       server.kill();
       await server.exited;
@@ -417,7 +511,7 @@ describe("create-fast — fast dev serves the scaffold", () => {
 // the generated package.json depended on "fast", which is an unrelated package
 // on the public registry.
 // ---------------------------------------------------------------------------
-describe("create-fast — the generated manifest is installable", () => {
+describe("create-fast: the generated manifest is installable", () => {
   // The other tests symlink @fast/* into node_modules by hand and never run
   // `bun install`, so they cannot see a manifest that resolves to nothing.
   // These assert on the manifest itself.
@@ -474,10 +568,10 @@ describe("create-fast — the generated manifest is installable", () => {
   });
 });
 
-describe("create-fast — the scaffold type-checks", () => {
+describe("create-fast: the scaffold type-checks", () => {
   // The tailwind UI kit typed its components as `children?: Node`, which rejects
   // `<Button>Save</Button>` even though that is exactly how the generated
-  // page.tsx calls it. Nothing caught it: no test ran tsc over a scaffold, so a
+  // routes/index.tsx calls it. Nothing caught it: no test ran tsc over a scaffold, so a
   // fresh project failed `bun run check` on its first commit.
   let dir: string;
   beforeEach(() => {
@@ -493,6 +587,13 @@ describe("create-fast — the scaffold type-checks", () => {
       await runScaffold(dir, "app", ["--no-git", "--no-install", "--auth", styling, "--db"]);
       const appDir = join(dir, "app");
       linkWorkspacePackages(appDir);
+      // What the first `fast dev` does: .fast/icons.d.ts types the installed sets (PRD-131).
+      mkdirSync(join(appDir, "node_modules", "@iconify-json"), { recursive: true });
+      symlinkSync(
+        join(REPO_ROOT, "node_modules", "@iconify-json", "lucide"),
+        join(appDir, "node_modules", "@iconify-json", "lucide"),
+      );
+      writeIconTypes(appDir, {});
 
       const proc = Bun.spawn(
         ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],
@@ -510,7 +611,7 @@ describe("create-fast — the scaffold type-checks", () => {
 // ---------------------------------------------------------------------------
 // Live serve with every option: the guard and the database page actually work
 // ---------------------------------------------------------------------------
-describe("create-fast — fast dev serves the db and auth overlays", () => {
+describe("create-fast: fast dev serves the db and auth overlays", () => {
   let app: { cwd: string; name: string; dir: string };
   beforeEach(() => {
     app = repoApp("create-fast-full");
@@ -557,7 +658,19 @@ describe("create-fast — fast dev serves the db and auth overlays", () => {
       expect(anonymous.status).toBe(302);
       expect(anonymous.headers.get("location")).toBe("/login");
 
-      const login = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      // The login form carries the visitor's CSRF token (PRD-78); a post must too.
+      const form = await fetch(`${base}/login`);
+      const csrfCookie = (form.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
+      const token = /name="_csrf" value="([^"]+)"/.exec(await form.text())?.[1] ?? "";
+      expect(token).not.toBe("");
+      const refused = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      expect(refused.status).toBe(403);
+      const login = await fetch(`${base}/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: csrfCookie },
+        body: `_csrf=${token}`,
+      });
       expect(login.status).toBe(303);
       const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
       expect(cookie).toContain("user=");
@@ -669,7 +782,7 @@ describe("template integrity", () => {
 // ---------------------------------------------------------------------------
 // PRD-61: release mode outside the repo, and the two warnings
 // ---------------------------------------------------------------------------
-describe("create-fast — outside the repo it installs from a local release", () => {
+describe("create-fast: outside the repo it installs from a local release", () => {
   let dir: string;
   let home: string;
   beforeEach(() => {
@@ -695,7 +808,7 @@ describe("create-fast — outside the repo it installs from a local release", ()
     const tarballs = writeRelease(home, VERSION);
     await runScaffold(dir, "app", BASE, home);
     const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
-    for (const name of ["@fast/core", "@fast/session", "@fast/db"]) {
+    for (const name of ["@fast/core", "@fast/session", "@fast/cache"]) {
       expect(pkg.overrides[name]).toBe(`file:${tarballs[name]}`);
     }
   });
@@ -732,7 +845,76 @@ describe("create-fast — outside the repo it installs from a local release", ()
   });
 });
 
-describe("create-fast — inside the repo but outside apps/", () => {
+// This suite runs from the pre-commit hook, which exports GIT_DIR and friends. The
+// test's own git calls must drop them too, or they would act on the real repo.
+const HOOK_GIT_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+];
+function cleanGitEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const name of HOOK_GIT_VARS) delete env[name];
+  return env;
+}
+function git(cwd: string, ...args: string[]): string {
+  const proc = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    cwd,
+    env: cleanGitEnv(),
+  });
+  if (proc.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${proc.stderr.toString()}`);
+  return proc.stdout.toString().trim();
+}
+
+describe("create-fast: --git ignores a git hook's environment", () => {
+  let dir: string;
+  let outer: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-git-"));
+    outer = mkdtempSync(join(tmpdir(), "create-fast-outer-repo-"));
+    git(outer, "init", "-q");
+    git(outer, "commit", "-q", "--allow-empty", "-m", "outer");
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outer, { recursive: true, force: true });
+  });
+
+  it("inits the new app's own repo and leaves the hook's repo untouched", async () => {
+    const outerGit = join(outer, ".git");
+    const headBefore = git(outer, "rev-parse", "HEAD");
+    const configBefore = readFileSync(join(outerGit, "config"), "utf8");
+
+    const args = ["--no-tailwind", "--no-db", "--no-auth", "--git", "--no-install"];
+    const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...args], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...cleanGitEnv(),
+        FAST_HOME: FIXTURE_HOME,
+        GIT_DIR: outerGit,
+        GIT_INDEX_FILE: join(outerGit, "index"),
+      },
+    });
+    expect(await proc.exited).toBe(0);
+
+    expect(git(outer, "config", "core.bare")).toBe("false");
+    expect(readFileSync(join(outerGit, "config"), "utf8")).toBe(configBefore);
+    expect(git(outer, "rev-parse", "HEAD")).toBe(headBefore);
+    expect(git(outer, "rev-list", "--count", "HEAD")).toBe("1");
+    expect(existsSync(join(dir, "app", ".git", "HEAD"))).toBe(true);
+    expect(git(join(dir, "app"), "rev-parse", "--show-toplevel")).toBe(
+      realpathSync(join(dir, "app")),
+    );
+  });
+});
+
+describe("create-fast: inside the repo but outside apps/", () => {
   // `bunx create-fast` at the repo root used to write workspace:* deps into a
   // folder no workspace glob covers, so nothing linked and db:seed failed.
   it("refuses, creating nothing, and says where to scaffold instead", async () => {
@@ -756,7 +938,7 @@ describe("create-fast — inside the repo but outside apps/", () => {
   });
 });
 
-describe("create-fast — template sync notice", () => {
+describe("create-fast: template sync notice", () => {
   it("names the synced version and the skill when the framework has moved on", async () => {
     const { templatesLagNotice } = await import("../releases");
     const notice = templatesLagNotice("0.3.0", "0.2.0");
@@ -782,7 +964,7 @@ describe("create-fast — template sync notice", () => {
 // is not on PATH in a new project, so bare `fast db:migrate` failed, and the
 // natural guess, `bunx db:migrate`, asked Bun to install a package by that name.
 // ---------------------------------------------------------------------------
-describe("create-fast — the commands it prints are runnable", () => {
+describe("create-fast: the commands it prints are runnable", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "create-fast-cmds-"));
@@ -902,14 +1084,14 @@ describe("create-fast - starters", () => {
     ]);
     expect(code).toBe(0);
     const app = join(tmpDir, "app");
-    expect(existsSync(join(app, "pages/page.tsx"))).toBe(true);
+    expect(existsSync(join(app, "routes/index.tsx"))).toBe(true);
     for (const gone of ["starter.json", ".env", "db/app.db", "e2e", "playwright.config.ts"]) {
       expect(existsSync(join(app, gone))).toBe(false);
     }
     const pkg = JSON.parse(readFileSync(join(app, "package.json"), "utf8"));
     expect(pkg.name).toBe("app");
     expect(pkg.dependencies["@fast/session"]).toMatch(/^file:.*fast-session-/);
-    expect(pkg.overrides["@fast/db"]).toMatch(/^file:.*fast-db-/);
+    expect(pkg.overrides["@fast/cache"]).toMatch(/^file:.*fast-cache-/);
     expect(pkg.scripts.upgrade).toBe("fast upgrade");
     const readme = readFileSync(join(app, "README.md"), "utf8");
     expect(readme.split("\n")[0]).toBe("# app");
@@ -968,7 +1150,7 @@ describe("create-fast - starters", () => {
   it("prompt - Enter on the first choice starts the tutorial", async () => {
     const { code } = await runWithStarters(tmpDir, starters, ["app", ...GIT_INSTALL], ["\n"]);
     expect(code).toBe(0);
-    expect(existsSync(join(tmpDir, "app", "pages/page.tsx"))).toBe(true);
+    expect(existsSync(join(tmpDir, "app", "routes/index.tsx"))).toBe(true);
   }, 60_000);
 
   it("prompt - template then the second template scaffolds that template", async () => {
@@ -1003,14 +1185,14 @@ describe("create-fast - starters", () => {
     ]);
     expect(code).toBe(0);
     expect(output).not.toContain("How do you want to start?");
-    expect(existsSync(join(tmpDir, "app", "pages/todos/page.tsx"))).toBe(true);
+    expect(existsSync(join(tmpDir, "app", "routes/todos/index.tsx"))).toBe(true);
   }, 60_000);
 
   it("--yes alone - blank app with defaults", async () => {
     const { code } = await runWithStarters(tmpDir, starters, ["app", "--yes", ...GIT_INSTALL]);
     expect(code).toBe(0);
-    expect(existsSync(join(tmpDir, "app", "pages/global.css"))).toBe(true);
-    expect(existsSync(join(tmpDir, "app", "pages/todos"))).toBe(false);
+    expect(existsSync(join(tmpDir, "app", "routes/global.css"))).toBe(true);
+    expect(existsSync(join(tmpDir, "app", "routes/todos"))).toBe(false);
   }, 60_000);
 
   it("stdin closed at a prompt - exits 1 instead of hanging", async () => {
@@ -1048,13 +1230,19 @@ describe("create-fast - blank file lists are unchanged", () => {
 
   const PLAIN = [
     ".env.example",
+    // PRD-151: ignores .fast (build output, flows.db, caught dev mail).
+    ".gitignore",
     ".oxfmtrc.json",
     ".oxlintrc.json",
     "README.md",
+    // PRD-125: the app's name as its fallback title.
+    "fast.config.ts",
     "package.json",
-    "pages/_layout.tsx",
-    "pages/about/page.tsx",
-    "pages/page.tsx",
+    "public/favicon.ico",
+    "public/robots.txt",
+    "routes/_layout.tsx",
+    "routes/about/index.tsx",
+    "routes/index.tsx",
     "tsconfig.json",
   ];
   const FULL = [
@@ -1063,15 +1251,15 @@ describe("create-fast - blank file lists are unchanged", () => {
     "db/migrations/0001_init.down.sql",
     "db/migrations/0001_init.sql",
     "db/seed.ts",
-    "pages/_ui/button.tsx",
-    "pages/_ui/card.tsx",
-    "pages/_ui/input.tsx",
-    "pages/admin/_middleware.ts",
-    "pages/admin/page.tsx",
-    "pages/global.css",
-    "pages/login.tsx",
-    "pages/logout.ts",
-    "pages/todos/page.tsx",
+    "routes/_ui/button.tsx",
+    "routes/_ui/card.tsx",
+    "routes/_ui/input.tsx",
+    "routes/admin/_middleware.ts",
+    "routes/admin/index.tsx",
+    "routes/global.css",
+    "routes/login.tsx",
+    "routes/logout.ts",
+    "routes/todos/index.tsx",
     "server/todos.server.ts",
   ];
 

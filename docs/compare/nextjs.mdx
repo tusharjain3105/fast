@@ -36,7 +36,7 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 | Component executions | Once per mount | Once per state change |
 | Server/client split | `.server.ts` filename | `"use client"` / `"use server"` directives |
 | Server functions | `rpc()` in a `.server.ts`, one endpoint, allowlisted | Server Actions, stable |
-| Routing | `pages/`, filename free, exports classify | `app/`, fixed filenames |
+| Routing | `routes/`, filename free, exports classify | `app/`, fixed filenames |
 | Page and API at one URL | Yes | No |
 | Layouts | `_layout.tsx` with `<Outlet />` | `layout.tsx` with `{children}` |
 | Middleware | `_middleware.ts`, by directory, covering pages, handlers and `rpc()` | `middleware.ts` |
@@ -46,9 +46,9 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 | PPR | `<Dynamic>`, patched client-side | Experimental, holes stream in |
 | Forms | `form()` with per-field signals | React Hook Form, or Server Actions on a plain `<form>` |
 | Progressive enhancement | No | Yes, via Server Actions |
-| WebSockets | Built in, `ws.ts` routes | Not on the default serverless target |
+| WebSockets | Built in, a `socket` export on a route | Not on the default serverless target |
 | SSE | `sse()` with heartbeat and replay | Hand-rolled stream |
-| Database | Drizzle bundled, CLI migrations, Studio | Bring your own |
+| Database | `createDb` on `bun:sqlite`, CLI migrations, Studio panel; any ORM is your own | Bring your own |
 | Auth | Bundled, with UI components | Auth.js, Clerk, or your own |
 | Cache | `@fast/cache`, memory and Redis | Framework cache, platform dependent |
 | Runtime | Bun only | Node and edge, most hosts |
@@ -74,7 +74,7 @@ The cost is that reactivity is carried by an object rather than by re-execution,
 
 **No dependency arrays.** `compute()` collects its own dependencies. There is no lint rule for this because there is nothing to get wrong.
 
-**Real WebSockets.** Bun holds connections, so `ws.ts` is a route and `broadcast()` is one call. Most Next deployments cannot do this without a third-party service.
+**Real WebSockets.** Bun holds connections, so a `socket` export on a route file upgrades connections and `broadcast()` is one call. Most Next deployments cannot do this without a third-party service.
 
 **Batteries that actually fit together.** Database, migrations, a database GUI, auth with UI components, sessions, and a cache with two backends, all in one install and one CLI. Assembling the Next equivalent is a day of decisions before you write a feature.
 

@@ -23,9 +23,12 @@ function mount(node: Node): HTMLDivElement {
 // ---------------------------------------------------------------------------
 // Task 1: Show — conditional mounting
 // ---------------------------------------------------------------------------
-describe("Show — conditional mounting", () => {
+describe("Show: conditional mounting", () => {
   beforeEach(() => _setSSR(false));
-  afterEach(() => _setSSR(true));
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
 
   it("inserts children when when is initially true", () => {
     const child = h("span", null, "hello");
@@ -99,7 +102,8 @@ describe("Show — conditional mounting", () => {
       },
     });
     const visible = state(false);
-    mount(Show({ when: visible, children: child }));
+    // onMount fires only in the document (PRD-87).
+    document.body.appendChild(mount(Show({ when: visible, children: child })));
 
     expect(mounted).toBe(false);
     visible.value = true;
@@ -128,7 +132,7 @@ describe("Show — conditional mounting", () => {
       onUnmount: () => log.push("unmount"),
     });
     const visible = state(false);
-    mount(Show({ when: visible, children: child }));
+    document.body.appendChild(mount(Show({ when: visible, children: child })));
 
     visible.value = true;
     visible.value = false;
@@ -140,7 +144,7 @@ describe("Show — conditional mounting", () => {
 // ---------------------------------------------------------------------------
 // Task 2: For — keyed list rendering
 // ---------------------------------------------------------------------------
-describe("For — keyed list rendering", () => {
+describe("For: keyed list rendering", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -236,7 +240,7 @@ describe("For — keyed list rendering", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Switch / Match — reactive case matching
 // ---------------------------------------------------------------------------
-describe("Switch — reactive case matching", () => {
+describe("Switch: reactive case matching", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -339,7 +343,7 @@ describe("Switch — reactive case matching", () => {
 // ---------------------------------------------------------------------------
 // Task 4: ErrorBoundary — error catching
 // ---------------------------------------------------------------------------
-describe("ErrorBoundary — error handling", () => {
+describe("ErrorBoundary: error handling", () => {
   // ErrorBoundary catches synchronous render errors — no browser mode required
   // for the error catching itself, but we need DOM for element creation.
   beforeEach(() => _setSSR(false));
@@ -415,7 +419,7 @@ describe("ErrorBoundary — error handling", () => {
 // ---------------------------------------------------------------------------
 // Task 5: conditional() — compiler runtime anchor pattern
 // ---------------------------------------------------------------------------
-describe("conditional — reactive anchor pattern", () => {
+describe("conditional: reactive anchor pattern", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));
 
@@ -461,7 +465,7 @@ describe("conditional — reactive anchor pattern", () => {
     expect(container.querySelector("span")).toBeNull();
   });
 
-  it("handles ternary — shows then-branch or else-branch", () => {
+  it("handles ternary: shows then-branch or else-branch", () => {
     const cond = state(true);
     const container = mount(
       conditional(
@@ -480,7 +484,7 @@ describe("conditional — reactive anchor pattern", () => {
     expect(container.textContent).toBe("then");
   });
 
-  it("parent element is not re-created — only anchor's sibling changes", () => {
+  it("parent element is not re-created: only anchor's sibling changes", () => {
     const cond = state(true);
     const frag = conditional(cond, () => h("span", null, "a"));
     const container = mount(frag);
@@ -498,5 +502,412 @@ describe("conditional — reactive anchor pattern", () => {
       (n) => n.nodeType === Node.COMMENT_NODE,
     ) as NonNullable<ChildNode>;
     expect(anchorAfter).toBe(anchorNode);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-136 Task 1: Switch on and Match is
+// ---------------------------------------------------------------------------
+describe("Switch on / Match is: value cases", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  function kase(is: unknown, text: string): Node {
+    return Match({ is, children: () => h("p", null, text) as Node } as never);
+  }
+
+  it("renders the first case whose is value equals on", () => {
+    const status = state("error");
+    const container = mount(
+      Switch({
+        on: status,
+        children: [kase("loading", "L"), kase("error", "E"), kase("error", "second")],
+      } as never),
+    );
+    expect(container.textContent).toBe("E");
+  });
+
+  it("renders nothing when no case matches", () => {
+    const container = mount(Switch({ on: state("x"), children: [kase("a", "A")] } as never));
+    expect(container.textContent).toBe("");
+  });
+
+  it("re-renders the case when on changes", () => {
+    const status = state("loading");
+    const container = mount(
+      Switch({ on: status, children: [kase("loading", "L"), kase("ready", "R")] } as never),
+    );
+    expect(container.textContent).toBe("L");
+    status.value = "ready";
+    expect(container.textContent).toBe("R");
+    expect(container.querySelectorAll("p").length).toBe(1);
+  });
+
+  it("keeps the rendered branch when on changes within the same case", () => {
+    const status = state("a");
+    const container = mount(
+      Switch({ on: status, children: [kase(["a", "b"], "AB"), kase("c", "C")] } as never),
+    );
+    const before = container.querySelector("p");
+    status.value = "b";
+    expect(container.querySelector("p")).toBe(before);
+  });
+
+  it("accepts a plain on value", () => {
+    const container = mount(Switch({ on: 2, children: [kase(1, "one"), kase(2, "two")] } as never));
+    expect(container.textContent).toBe("two");
+  });
+
+  it("an array is value-equal on any element", () => {
+    const status = state("timeout");
+    const container = mount(
+      Switch({
+        on: status,
+        children: [kase("loading", "L"), kase(["error", "timeout"], "Oops")],
+      } as never),
+    );
+    expect(container.textContent).toBe("Oops");
+    status.value = "error";
+    expect(container.textContent).toBe("Oops");
+    status.value = "loading";
+    expect(container.textContent).toBe("L");
+  });
+
+  it("an empty array never matches", () => {
+    const container = mount(
+      Switch({
+        on: state(undefined),
+        children: [kase([], "never"), kase(undefined, "u")],
+      } as never),
+    );
+    expect(container.textContent).toBe("u");
+  });
+
+  it("compares with Object.is: NaN matches NaN, 0 does not match -0", () => {
+    const nan = mount(Switch({ on: NaN, children: [kase(NaN, "nan")] } as never));
+    expect(nan.textContent).toBe("nan");
+    const zero = mount(Switch({ on: 0, children: [kase(-0, "neg"), kase(0, "pos")] } as never));
+    expect(zero.textContent).toBe("pos");
+  });
+
+  it("does not coerce: 1 does not match '1'", () => {
+    const container = mount(Switch({ on: 1, children: [kase("1", "str")] } as never));
+    expect(container.textContent).toBe("");
+  });
+
+  it("an array on value matches by identity, not by element", () => {
+    const arr = [1];
+    const container = mount(
+      Switch({ on: arr, children: [kase([[1]], "copy"), kase([arr], "same")] } as never),
+    );
+    expect(container.textContent).toBe("same");
+  });
+});
+
+describe("Switch on / Match is: SSR", () => {
+  it("renders the matching case between the switch markers", async () => {
+    const { renderToString } = await import("../../src/ssr/render");
+    function Page(): Node {
+      return Switch({
+        on: "b",
+        children: [
+          Match({ is: "a", children: () => h("p", null, "A") as Node } as never),
+          Match({ is: ["b", "c"], children: () => h("p", null, "B") as Node } as never),
+        ],
+      } as never);
+    }
+    const html = await renderToString(Page);
+    expect(html).toContain("<p>B</p>");
+    expect(html).not.toContain("<p>A</p>");
+    expect(html).toMatch(/<!--switch:cf\d+-->.*<!--\/switch:cf\d+:1:/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-136 Task 2: Match default and the dev-time errors
+// ---------------------------------------------------------------------------
+describe("Match default: the catch-all case", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  function kase(props: Record<string, unknown>, text: string): Node {
+    return Match({ ...props, children: () => h("p", null, text) as Node } as never);
+  }
+
+  it("renders when no other case matches", () => {
+    const container = mount(
+      Switch({
+        on: "z",
+        children: [kase({ is: "a" }, "A"), kase({ default: true }, "fallback")],
+      } as never),
+    );
+    expect(container.textContent).toBe("fallback");
+  });
+
+  it("is evaluated last wherever it is written", () => {
+    const status = state("b");
+    const container = mount(
+      Switch({
+        on: status,
+        children: [
+          kase({ default: true }, "fallback"),
+          kase({ is: "a" }, "A"),
+          kase({ is: "b" }, "B"),
+        ],
+      } as never),
+    );
+    expect(container.textContent).toBe("B");
+    status.value = "q";
+    expect(container.textContent).toBe("fallback");
+    status.value = "a";
+    expect(container.textContent).toBe("A");
+  });
+
+  it("works in the when form", () => {
+    const open = state(false);
+    const container = mount(
+      Switch({
+        children: [kase({ default: true }, "closed"), kase({ when: open }, "open")],
+      } as never),
+    );
+    expect(container.textContent).toBe("closed");
+    open.value = true;
+    expect(container.textContent).toBe("open");
+  });
+
+  it("renders nothing when it is the only case and the Switch has no value", () => {
+    const container = mount(Switch({ children: [kase({ default: true }, "only")] } as never));
+    expect(container.textContent).toBe("only");
+  });
+
+  it("two defaults throw in dev, naming the file and line", () => {
+    expect(() =>
+      Switch({
+        on: 1,
+        __loc: "routes/a.tsx:4:3",
+        children: [kase({ default: true }, "x"), kase({ default: true }, "y")],
+      } as never),
+    ).toThrow(/routes\/a\.tsx:4:3.*default/s);
+  });
+});
+
+describe("Switch on / Match is: mixing forms", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  const child = (): Node => h("p", null, "x") as Node;
+
+  it("a Match with when inside a Switch with on throws, naming the Match line", () => {
+    expect(() =>
+      Switch({
+        on: 1,
+        __loc: "routes/a.tsx:4:3",
+        children: [
+          Match({ is: 1, children: child } as never),
+          Match({ when: true, __loc: "routes/a.tsx:6:5", children: child } as never),
+        ],
+      } as never),
+    ).toThrow(/routes\/a\.tsx:6:5/);
+  });
+
+  it("a Match with is inside a Switch without on throws", () => {
+    expect(() =>
+      Switch({
+        __loc: "routes/a.tsx:4:3",
+        children: [Match({ is: 1, __loc: "routes/a.tsx:5:5", children: child } as never)],
+      } as never),
+    ).toThrow(/routes\/a\.tsx:5:5/);
+  });
+
+  it("a Match with both is and when throws", () => {
+    expect(() =>
+      Match({ is: 1, when: true, __loc: "routes/a.tsx:7:5", children: child } as never),
+    ).toThrow(/routes\/a\.tsx:7:5/);
+  });
+
+  it("falls back to the Switch id when the compiler gave no location", () => {
+    expect(() =>
+      Switch({ on: 1, children: [Match({ when: true, children: child } as never)] } as never),
+    ).toThrow(/<Switch cf\d+>/);
+  });
+
+  it("an error names the offending props", () => {
+    expect(() =>
+      Switch({ on: 1, children: [Match({ when: true, children: child } as never)] } as never),
+    ).toThrow(/on.*when/s);
+  });
+
+  describe("in production", () => {
+    let previous: string | undefined;
+    beforeEach(() => {
+      previous = process.env.NODE_ENV;
+      process.env.NODE_ENV = "production";
+    });
+    afterEach(() => {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    });
+
+    it("takes the form of the Switch and skips cases of the other form", () => {
+      const container = mount(
+        Switch({
+          on: 1,
+          children: [
+            Match({ when: true, children: () => h("p", null, "when") as Node } as never),
+            Match({ is: 1, children: () => h("p", null, "is") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("is");
+    });
+
+    it("uses the first default when there are two", () => {
+      const container = mount(
+        Switch({
+          on: 1,
+          children: [
+            Match({ default: true, children: () => h("p", null, "first") as Node } as never),
+            Match({ default: true, children: () => h("p", null, "second") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("first");
+    });
+
+    it("a Match with both is and when uses is", () => {
+      const container = mount(
+        Switch({
+          on: 1,
+          children: [
+            Match({ is: 1, when: false, children: () => h("p", null, "is") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("is");
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-136 review: default with is or when, SSR string-mode errors, production
+// ---------------------------------------------------------------------------
+describe("Match default: combined with is or when", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  const child = (): Node => h("p", null, "x") as Node;
+
+  it("default with is throws in dev, naming the file and line", () => {
+    expect(() =>
+      Match({ default: true, is: 1, __loc: "routes/a.tsx:8:5", children: child } as never),
+    ).toThrow(/routes\/a\.tsx:8:5.*default/s);
+  });
+
+  it("default with when throws in dev, naming the file and line", () => {
+    expect(() =>
+      Match({ default: true, when: true, __loc: "routes/a.tsx:9:5", children: child } as never),
+    ).toThrow(/routes\/a\.tsx:9:5.*default/s);
+  });
+
+  it("in production it is a plain default", () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const container = mount(
+        Switch({
+          on: 2,
+          children: [
+            Match({ default: true, is: 1, children: () => h("p", null, "dflt") as Node } as never),
+            Match({ is: 3, children: () => h("p", null, "three") as Node } as never),
+          ],
+        } as never),
+      );
+      expect(container.textContent).toBe("dflt");
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previous;
+    }
+  });
+});
+
+describe("Switch on / Match is: dev errors in SSR string mode", () => {
+  const child = (): Node => h("p", null, "x") as Node;
+
+  async function render(factory: () => Node): Promise<string> {
+    const { renderToString } = await import("../../src/ssr/render");
+    return renderToString(factory);
+  }
+
+  it("mixing when into a Switch with on throws", async () => {
+    await expect(
+      render(() =>
+        Switch({
+          on: 1,
+          __loc: "routes/a.tsx:4:3",
+          children: [Match({ when: true, __loc: "routes/a.tsx:5:5", children: child } as never)],
+        } as never),
+      ),
+    ).rejects.toThrow(/routes\/a\.tsx:5:5/);
+  });
+
+  it("two defaults throw", async () => {
+    await expect(
+      render(() =>
+        Switch({
+          on: 1,
+          __loc: "routes/a.tsx:4:3",
+          children: [
+            Match({ default: true, children: child } as never),
+            Match({ default: true, children: child } as never),
+          ],
+        } as never),
+      ),
+    ).rejects.toThrow(/routes\/a\.tsx:4:3.*two/s);
+  });
+
+  it("default with is throws", async () => {
+    await expect(
+      render(() =>
+        Match({ default: true, is: 1, __loc: "routes/a.tsx:6:5", children: child } as never),
+      ),
+    ).rejects.toThrow(/routes\/a\.tsx:6:5/);
+  });
+});
+
+describe("Switch without on in production", () => {
+  let previous: string | undefined;
+  beforeEach(() => {
+    _setSSR(false);
+    previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+  });
+  afterEach(() => {
+    _setSSR(true);
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  });
+
+  it("an is first case sets the form: when cases are skipped", () => {
+    const container = mount(
+      Switch({
+        children: [
+          Match({ is: undefined, children: () => h("p", null, "is") as Node } as never),
+          Match({ when: true, children: () => h("p", null, "when") as Node } as never),
+        ],
+      } as never),
+    );
+    expect(container.textContent).toBe("is");
+  });
+
+  it("a when first case sets the form: is cases are skipped", () => {
+    const container = mount(
+      Switch({
+        children: [
+          Match({ when: false, children: () => h("p", null, "when") as Node } as never),
+          Match({ is: undefined, children: () => h("p", null, "is") as Node } as never),
+        ],
+      } as never),
+    );
+    expect(container.textContent).toBe("");
   });
 });

@@ -5,7 +5,7 @@ import { createStudioHandler, isStudioPath, resolveStudioConfig } from "../src/s
 // ---------------------------------------------------------------------------
 // Task 1: Studio mount + shell
 // ---------------------------------------------------------------------------
-describe("resolveStudioConfig() — config resolution", () => {
+describe("resolveStudioConfig(): config resolution", () => {
   it("enables Studio by default in dev with the default mount path", () => {
     expect(resolveStudioConfig(undefined, true)).toEqual({ enabled: true, mountPath: "/__studio" });
   });
@@ -27,7 +27,7 @@ describe("resolveStudioConfig() — config resolution", () => {
   });
 });
 
-describe("isStudioPath() — prefix matching", () => {
+describe("isStudioPath(): prefix matching", () => {
   it("matches the exact mount path and sub-paths", () => {
     expect(isStudioPath("/__studio", "/__studio")).toBe(true);
     expect(isStudioPath("/__studio/api/routes", "/__studio")).toBe(true);
@@ -42,7 +42,7 @@ describe("isStudioPath() — prefix matching", () => {
   });
 });
 
-describe("createStudioHandler() — request routing", () => {
+describe("createStudioHandler(): request routing", () => {
   it("returns undefined for non-studio requests so the app handler continues", () => {
     const handler = createStudioHandler({ enabled: true });
     expect(handler(new Request("http://localhost:3000/"))).toBeUndefined();
@@ -85,7 +85,7 @@ describe("createStudioHandler() — request routing", () => {
           path: "/",
           kind: "page",
           paramNames: [],
-          filePath: "/app/pages/page.tsx",
+          filePath: "/app/routes/page.tsx",
           renderMode: "ssr",
           hasGuard: false,
           serverNav: false,

@@ -56,6 +56,13 @@ function submit() {
 }
 ```
 
+`snapshot(fn)` is the general form: it runs `fn` with tracking off and returns its value, so any expression, a store member chain included, is read without subscribing. Nested tracking inside it still works, and the previous tracking scope is restored afterwards, also when `fn` throws.
+
+```tsx
+const total = compute(() => price.value * snapshot(() => cart.quantity));   // tracks price only
+const before = snapshot(() => authStore.preset.link);                       // a const that stays a snapshot
+```
+
 ## Compared with
 
 | | Fast | Next.js (React) | Astro | TanStack Start |

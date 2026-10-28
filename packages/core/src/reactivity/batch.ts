@@ -73,12 +73,15 @@ export function batch(fn: () => void): void {
     batchDepth--;
     if (batchDepth === 0) {
       // Snapshot and clear before flushing to handle writes triggered inside
-      // a subscriber correctly.
+      // a subscriber correctly. One propagation scope around every notify marks
+      // all dependents stale before any subscriber runs, so a subscriber reached
+      // through the first signal never reads a compute over a later one that
+      // has not caught up (PRD-137).
       const pending = Array.from(pendingNotifications);
       pendingNotifications.clear();
-      for (const notify of pending) {
-        notify();
-      }
+      runPropagation(() => {
+        for (const notify of pending) notify();
+      });
     }
   }
 }

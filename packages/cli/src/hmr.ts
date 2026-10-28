@@ -10,6 +10,8 @@
 // mounted instances in place, carrying their live values across. Anything the
 // swap cannot vouch for still reloads, which is where every change started.
 
+import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
+
 /**
  * Files an editor writes beside the one you saved.
  *
@@ -80,7 +82,8 @@ export interface ModuleGraph {
 const MODULE_EXTENSION = /\.[jt]sx?$/;
 
 /**
- * What a change to `filename` (relative to the pages directory) requires.
+ * What a change to `filename` (relative to the routes directory, whose
+ * project-relative name is `routesName`) requires.
  *
  * Anything the update path cannot answer for falls back to a reload, which is
  * what every change did before, so the worst case is today's behaviour.
@@ -90,6 +93,7 @@ export function planChange(
   graph: ModuleGraph,
   version: string,
   generatedStyles: readonly string[] = [],
+  routesName = "routes",
 ): HmrMessage {
   // Match the extension, not a substring: "styles.css.ts" is a TypeScript
   // module, and swapping it as a stylesheet would leave the page running the
@@ -97,7 +101,7 @@ export function planChange(
   if (/\.css$/i.test(filename)) return { kind: "css", href: filename };
   if (!MODULE_EXTENSION.test(filename)) return { kind: "reload" };
 
-  const moduleId = `pages/${filename}`;
+  const moduleId = `${routesName}/${filename}`;
   const modules = graph.affectedBy(moduleId);
   // A .server module never reaches the browser, so there is nothing mounted to
   // replace, and its importers need the server's new behaviour rather than a
@@ -149,10 +153,13 @@ function escapeAttribute(value: string): string {
  * is nothing on the page identifying which tag a changed file produced. The id
  * is the one the client's `?import` CSS module looks up, so on hydration it
  * adopts this tag instead of appending a second copy.
+ *
+ * It wears the response's nonce on every page, hashed ones included (PRD-77): the
+ * client rewrites its text on an edit, which a hash of the old text would block.
  */
 export function styleTag(href: string, css: string): string {
   const path = escapeAttribute(href);
-  return `<style id="/${path}" data-ssr-style data-href="${path}">${css}</style>`;
+  return `<style id="/${path}" data-ssr-style data-href="${path}"${_PER_REQUEST_MARK}>${css}</style>`;
 }
 
 /**
@@ -170,16 +177,19 @@ export function styleTag(href: string, css: string): string {
  * previous version scheduled an unconditional reload one second after any
  * disconnect, so a dev server that took a moment to restart reloaded the page
  * repeatedly, which reads as flickering rather than as one refresh.
+ *
+ * It wears the response's nonce on hashed pages too, so a style a CSS import adds
+ * always has one to borrow (PRD-77).
  */
 export function clientScript(hmrPath: string): string {
-  return `<script>
+  return `<script${_PER_REQUEST_MARK}>
 (function(){
   var RETRY_MIN = 250, RETRY_MAX = 5000;
   var retry = RETRY_MIN, sawDisconnect = false;
 
   function findStyle(href){
     // Dev serves an imported stylesheet as a JS module that creates
-    // <style id="/pages/global.css">, so the id is the request path.
+    // <style id="/routes/global.css">, so the id is the request path.
     var byId = document.getElementById('/' + href);
     if (byId !== null && byId.tagName === 'STYLE') return { el: byId, path: '/' + href };
     var all = document.querySelectorAll('style[id], style[data-ssr-style][data-href]');
@@ -259,6 +269,7 @@ export function clientScript(hmrPath: string): string {
     };
     ws.onmessage = function(e){
       var data = String(e.data);
+      if (data.indexOf('notice:') === 0) { console.warn('[fast] ' + data.slice(7)); return; }
       if (data.indexOf('css:') === 0) { swapCss(data.slice(4)); return; }
       if (data.indexOf('update:') === 0) {
         var rest = data.slice(7);

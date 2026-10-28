@@ -1,12 +1,10 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
 
-import { drizzle } from "drizzle-orm/bun-sqlite";
 import { Elysia } from "elysia";
 
 import { createAuth } from "../src/create-auth";
 import { emailPassword } from "../src/providers";
-import { authSchema } from "../src/schema";
 
 // ---------------------------------------------------------------------------
 // Task 5: Auto-registered Elysia route plugin
@@ -19,8 +17,7 @@ const VALID_SECRET = "plugin-test-secret-long-enough-to-pass";
 const BASE_URL = "http://localhost:3000";
 
 function makeAppWithAuth() {
-  const client = new Database(":memory:");
-  const db = drizzle(client, { schema: authSchema });
+  const db = new Database(":memory:");
 
   const auth = createAuth({
     providers: [emailPassword({ verification: false })],
@@ -56,7 +53,7 @@ async function appFetch(
 // Route registration
 // ---------------------------------------------------------------------------
 
-describe("auth.plugin — route registration", () => {
+describe("auth.plugin: route registration", () => {
   let app: Elysia;
 
   beforeAll(() => {
@@ -95,7 +92,7 @@ describe("auth.plugin — route registration", () => {
 // End-to-end flow through Elysia plugin
 // ---------------------------------------------------------------------------
 
-describe("auth.plugin — end-to-end sign-up + sign-in", () => {
+describe("auth.plugin: end-to-end sign-up + sign-in", () => {
   let app: Elysia;
 
   beforeAll(() => {

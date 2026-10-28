@@ -28,7 +28,7 @@ function trace(overrides: Partial<Trace> = {}): Trace {
 // ---------------------------------------------------------------------------
 // PRD-81 Task 1: traces over HTTP, the one shape every consumer reads
 // ---------------------------------------------------------------------------
-describe("createStudioHandler() — trace endpoints", () => {
+describe("createStudioHandler(): trace endpoints", () => {
   afterEach(() => disableTracing());
 
   it("serves traces from /api/traces and one by id", async () => {
@@ -99,7 +99,7 @@ describe("createStudioHandler() — trace endpoints", () => {
 // ---------------------------------------------------------------------------
 // PRD-81 Task 2: the Studio 2 shell
 // ---------------------------------------------------------------------------
-describe("createStudioHandler() — Studio 2 shell", () => {
+describe("createStudioHandler(): Studio 2 shell", () => {
   async function shell(appName?: string): Promise<string> {
     const handler = createStudioHandler({ enabled: true, appName });
     const res = (await handler(new Request("http://localhost/__studio"))) as Response;
@@ -120,11 +120,18 @@ describe("createStudioHandler() — Studio 2 shell", () => {
     const html = await shell();
     const bootstrap = html.indexOf("fast-studio-theme");
     expect(bootstrap).toBeGreaterThan(-1);
-    expect(bootstrap).toBeLessThan(html.indexOf("<style>"));
+    expect(bootstrap).toBeLessThan(html.indexOf("<style"));
   });
 
   it("names the app, escaped", async () => {
     expect(await shell('my "app"')).toContain('data-app-name="my &quot;app&quot;"');
+  });
+
+  it("tells the UI the routes directory, routes/ unless routesDir moves it", async () => {
+    expect(await shell()).toContain('data-routes-dir="routes"');
+    const handler = createStudioHandler({ enabled: true, routesDir: "src/app" });
+    const res = (await handler(new Request("http://localhost/__studio"))) as Response;
+    expect(await res.text()).toContain('data-routes-dir="src/app"');
   });
 
   it("has none of Studio 1's panels", async () => {

@@ -16,8 +16,12 @@ interface ForProps<T> {
   children: (item: T, index: number) => Node;   // a render function, not markup
 }
 
-interface SwitchProps { children?: Node | Node[] }   // expects Match children
-interface MatchProps { when: Reactive<unknown> | boolean; children?: Node | (() => Node) }
+interface SwitchProps<T> { on?: Reactive<T> | T; children?: Node | Node[] }   // expects Match children
+type MatchProps<T> = { children?: Node | (() => Node) } & (
+  | { when: Reactive<unknown> | boolean }   // the condition form
+  | { is: T | readonly T[] }                // the value form, with Switch on
+  | { default: true }                       // the catch-all, on its own
+);
 
 function conditional(
   condition: Reactive<unknown> | boolean,
@@ -33,9 +37,10 @@ Import from `@fast/core` or `@fast/core/client`.
 | `Show` | Renders children when `when` is truthy, `fallback` otherwise. Branches are thunks, so the inactive branch is not built. |
 | `For` | Keyed list. Reuses the DOM node for an item whose `key` is unchanged. |
 | `Switch` / `Match` | First truthy `Match` wins. Everything after it is skipped. |
+| `Switch on` / `Match is` | Compares one value against many cases with `Object.is`. `is` takes an array to match any element. `Match default` is the catch-all. |
 | `conditional` | The function form the compiler emits for a ternary in JSX. Rarely written by hand. |
 
-`For` reads `key` from each rendered element. Keys are stringified before comparison, so a server-rendered `data-fast-key` of `"7"` matches a client-derived `7`. A reactive key such as `key={item.id}` is unwrapped from its `compute()` wrapper first.
+`For` reads `key` from each rendered element. Keys are stringified before comparison, so a server-rendered key of `"7"` matches a client-derived `7`. A reactive key such as `key={item.id}` is unwrapped from its `compute()` wrapper first.
 
 ## Why
 
@@ -63,7 +68,9 @@ Children are passed as thunks rather than as built nodes, and that detail carrie
 </For>
 ```
 
-Always give the rendered element a `key`. Without one, `For` cannot tell a moved row from a changed row and rebuilds more than it needs to.
+Always give the rendered element a `key`. Without one, `For` matches rows by index, so the row at each position keeps the content it first rendered: reordering, inserting, removing or replacing items leaves rows showing the wrong item. Pass a `key` whenever items can be reordered, inserted, removed or replaced.
+
+Neither a keyed nor an unkeyed `For` re-renders a row whose item changed in place. If `{ id: 1, title: "old" }` is replaced by `{ id: 1, title: "new" }`, the row keyed `1` still shows "old". Read the changing fields reactively inside the row (for example from a `store`), or give the changed item a new key.
 
 ```tsx
 <Switch>
@@ -73,7 +80,48 @@ Always give the rendered element a `key`. Without one, `For` cannot tell a moved
 </Switch>
 ```
 
-`Switch` has no `fallback` prop. A final `Match when={true}` is the default case.
+`Switch` has no `fallback` prop. A final `Match when={true}` is the default case, or use `Match default` in the value form below.
+
+### Switching on one value
+
+When every case compares the same value, name it once with `on` and list the values with `is`:
+
+```tsx
+<Switch on={status}>
+  <Match is="loading"><Spinner /></Match>
+  <Match is={["error", "timeout"]}><ErrorNotice /></Match>
+  <Match default><Results /></Match>
+</Switch>
+```
+
+- `on` takes the signal itself or `status.value`. The compiler wraps it like `when`, so the `Switch` swaps the case when it changes.
+- `is` values are plain and are not tracked. Comparison is `Object.is`: `NaN` matches `NaN`, and `1` does not match `"1"`.
+- `is` accepts an array and matches when any element is equal. An empty array never matches.
+- `Match default` renders when no other case matches, wherever it is written: it is always evaluated last. A `Switch` takes one `default`.
+- The first matching case wins, as in the `when` form. The `when` form is unchanged and keeps working.
+
+- `on` compares by identity, so an array-valued `on` matches only by wrapping it in a list: `is={[arr]}`. `is={arr}` would be read as a list of values.
+
+A `Switch` uses one form. Mixing `on`/`is` with `when` in the same `Switch`, putting `is` and `when` on one `Match`, adding `is` or `when` to a `Match default`, or writing two `default` cases throws in development with the file and line. In a production build the `Switch` takes the first form it sees and the first `default`, skips cases of the other form, and reads a `Match default` with `is` or `when` as a plain default. `is` is typed against `on` when the type is given: `<Match<Status> is="idle">` is an error if `"idle"` is not a `Status`.
+
+### What removing a branch, row or case cleans up
+
+Each `Show` branch (and its `fallback`), each `Switch` case, each `For` row and each `conditional()` branch is a part of the page with its own cleanup. When it goes (the condition flips, the case changes, the row's item leaves the list) Fast disposes what the components inside it made while they rendered:
+
+- every `query()`: re-runs stop and the request in flight is aborted;
+- every `socket()`, `channel()` and `live()`: closed, with any pending reconnect cancelled;
+- every `compute()`, reactive prop, reactive text and `bind:`, and whatever an `onMount` handler made: removed from the signals it read, so it never runs again;
+- whatever nested branches and rows made, innermost first.
+
+`onUnmount` handlers run for the removed elements as before. Signals, stores and queries made outside every component (at module level) are untouched, even when a removed branch read them. Content the server rendered and the browser hydrated is cleaned up the same way, including a server row the browser rebuilds because it showed another item. An `Outlet` page, a layout and a `<Lazy>` follow the same rule, and `Portal` content goes with the part that holds the `Portal`.
+
+```tsx
+<Show when={open}>
+  <Comments postId={id} />   {/* its query() and channel() stop when the Show closes */}
+</Show>
+```
+
+Cleanup and lifecycle follow Fast's own insertion points (`mountApp`, hydration, `Outlet`, `Show`, `Switch`, `For`). A `Show` you append by hand, `container.appendChild(Show(...))`, does not fire `onMount` for its first branch, because nothing that knows about the document inserted it; render it from a component instead. Removing such nodes by hand (`container.remove()`) disposes nothing either: the part goes when Fast removes it.
 
 ## Compared with
 
@@ -106,6 +154,16 @@ Loading, error and success in one place:
       {(riff) => <RiffCard key={riff.id} riff={riff} />}
     </For>
   </Match>
+</Switch>
+```
+
+The same loading, error and success switch on a single status value:
+
+```tsx
+<Switch on={status}>
+  <Match is="loading"><FeedSkeleton /></Match>
+  <Match is={["error", "timeout"]}><p className="notice notice-error">Could not load.</p></Match>
+  <Match default><FeedList /></Match>
 </Switch>
 ```
 

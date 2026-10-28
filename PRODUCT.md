@@ -35,7 +35,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 | Language | TypeScript + TSX |
 | Linter / Formatter | oxlint / oxfmt |
 | Server | Elysia (preferred), Hono, Express (adapters) |
-| ORM | Drizzle (wrapped via fast/db) |
+| Database | `createDb` on `bun:sqlite` (`@fast/core/server`); no bundled ORM, bring your own |
 | Auth | Better Auth (wrapped via fast/auth) |
 | Bundler | Bun bundler |
 | CSS | Bring your own (framework is CSS-agnostic) |
@@ -65,7 +65,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 │                                                             │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────┐  │
 │  │   Database   │  │     Auth     │  │  Fast Studio    │  │
-│  │   fast/db   │  │  fast/auth  │  │  (dev dashboard) │  │
+│  │   createDb   │  │  fast/auth  │  │  (dev dashboard) │  │
 │  └──────────────┘  └──────────────┘  └──────────────────┘  │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -320,30 +320,31 @@ Fast.url.href.value = '/users/2'  // triggers reactive updates everywhere
 
 ### File-based routing (auto-generates config)
 ```
-pages/
-  layout.tsx              →  RootLayout
-  page.tsx                →  /
+routes/
+  _layout.tsx             →  RootLayout
+  index.tsx               →  /
   dashboard/
-    layout.tsx            →  DashboardLayout
-    page.tsx              →  /dashboard
+    _layout.tsx           →  DashboardLayout
+    index.tsx             →  /dashboard
+    users.tsx             →  /dashboard/users (page, plus GET/POST exports for the API)
     users/
-      page.tsx            →  /dashboard/users
-      route.ts            →  API handler
-      [id]/
-        page.tsx          →  /dashboard/users/:id
-        ws.ts             →  WebSocket handler
+      [id].tsx            →  /dashboard/users/:id (page, plus a socket export for WebSocket)
 ```
+
+Only `index` adds no URL segment. Any other filename, `page` and `route` included, is a segment; `fast dev` prints a hint for a leftover `page.tsx` or `route.ts`. What a file exports decides what it serves: a default export renders, `GET`/`POST`/... answer, a `socket` export upgrades.
+
+`routes/` is the default; `fast.config.ts` `routesDir` names another directory (`routesDir: "pages"` keeps an older app as it was). A `_`-prefixed file or folder is not a route; a URL starting with `_` is served by `export const path = "/_health"` in a normally named file. Paths starting with `/__` are reserved for Fast's dev tools.
 
 ### Native `<a>` tag — enhanced by compiler
 ```tsx
-<a href="/dashboard" prefetch priority="high" match="exact" data-active="active">
+<a href="/dashboard" prefetch priority="high" activeClass="active">
   Dashboard
 </a>
 ```
 - Compiler intercepts clicks → SPA navigation via `Fast.url`
 - `prefetch` — preloads route chunk on hover/focus
-- `match` — controls active state matching strategy
-- `data-active` — CSS class applied when route is active
+- `activeClass`: class added while the link is the current page; Fast also sets `aria-current="page"` (PRD-133)
+- `data-*` attributes are always the app's: Fast reserves none
 
 ### Layout hierarchy
 ```
@@ -352,6 +353,20 @@ RootLayout     → mounts once, never unmounts
     Page       → mounts per route
 ```
 `<Outlet>` is a reactive compute() on `Fast.url` — only the changed level updates.
+
+### Page titles
+```ts
+// fast.config.ts
+export default defineConfig({ title: "Riffline", titleTemplate: "%s | Riffline" });
+
+// routes/account/_layout.tsx
+export const titleTemplate = "%s - Account";   // wraps the titles of pages beneath it
+export const title = "Overview";               // default for pages that export none
+
+// routes/account/orders/[id].tsx
+export const title = (params, { data }: TitleContext<typeof loader>) => `Order ${data.order.number}`;
+```
+One resolver, `resolveTitle()` in `@fast/core`, answers for the served HTML (dev, `fast start`, the static build), the server-navigation partial and client navigation. Precedence: page `title`, nearest layout `title`, config `title`, then "Fast App". Layout templates wrap inner to outer, then the config template; the config fallback is never templated, and `titleTemplate: false` turns templating off. Hydration keeps the title the server wrote; every client navigation sets it, so a tab never keeps the last page's title.
 
 ### Route guards
 ```ts
@@ -407,27 +422,42 @@ The same URL serves both HTML and JSON based on request headers:
 | Request type | Detection | Response |
 |---|---|---|
 | `html` | `Accept: text/html` | Full SSR HTML |
-| `nav` | `X-Fast-Nav: 1` | JSON partial (layout stays mounted) |
+| `nav` | fetched at `/__fast/nav/<path>` (the server reads it as `X-Fast-Nav: 1`) | JSON partial (layout stays mounted) |
 | `api` | `Accept: application/json` | Raw JSON from route handler |
 
 ### File structure
 ```
-pages/users/
-  page.tsx   →  GET /users → HTML
-  route.ts   →  GET /users → JSON, POST /users → create
+routes/
+  users.tsx  →  GET /users → HTML (default export), JSON (GET export), POST /users → create (POST export)
 ```
 
 ### Route handler
 ```ts
-// route.ts
-export async function GET({ user }) {
-  return { data: await db.select().from(users) }
-}
-export async function POST(req: Request) {
-  const body = await req.json()
-  return { data: await db.insert(users).values(body).returning() }
-}
+// routes/users.tsx
+const User = z.object({ id: z.number(), name: z.string() })
+
+// No input read: no schema needed. The response schema sends only id and name.
+export const GET = route({ response: z.array(User) }, () => db.select().from(users))
+
+export const POST = route(
+  { body: z.object({ name: z.string().trim().min(1).max(80) }), response: User },
+  ({ body }) => db.insert(users).values(body).returning().get(),
+)
 ```
+
+`route({ params, query, headers, body, response }, handler)` checks each part against any Standard Schema (Zod 4, Valibot, ArkType) before the handler runs, and hands it the typed output. Bad input is a 422 `application/problem+json` with `issues`; an unreadable body a 400. A plain `export function GET` still works for a handler that reads no input.
+
+### Server functions
+```ts
+// server/riffs.server.ts
+export const createRiff = rpc(z.tuple([Draft]), async (draft) => insertRiff(draft))
+export const getMe = rpc(async () => currentUserRow(), { response: PublicUser })
+```
+
+`rpc(argsSchema, fn)` checks the argument tuple on every call, browser or server; a failed call rejects in the browser with a `ValidationError` (`isValidationError(e)`, `e.issues`). `{ response }` sends the return value as the schema's output, so a `passwordHash` in the row never leaves the server.
+
+### Validation by default
+`validation: "required"` (the default) fails `fast build`, and shows an overlay in `fast dev`, for any route handler or `rpc()` that takes input without a schema. `"optional"` requires none; `false` ignores schemas. A JSON body guard runs before every schema: prototype keys are refused, and nesting depth, keys per object and string length are limited under `security.json`.
 
 ### Server adapters
 ```ts
@@ -489,42 +519,39 @@ app.derive(async ({ cookies }) => ({
 ### Setup
 ```ts
 // db/index.ts
-export const db = createDb({
-  adapter: Bun.env.DB_ADAPTER ?? 'sqlite',
-  schema,
-  url: Bun.env.DATABASE_URL ?? 'fast.db'
+import { join } from 'node:path'
+import { column, createDb, table } from '@fast/core/server'
+
+export default createDb({
+  url: join(import.meta.dir, 'app.db'),
+  schema: {
+    users: table('users', {
+      id:    column.integer().primaryKey().autoIncrement(),
+      name:  column.text().notNull(),
+      email: column.text().unique().notNull()
+    })
+  }
 })
 ```
 
-### Schema
-```ts
-// db/schema.ts — Drizzle syntax via fast/db
-import { table, text, integer, timestamp } from 'fast/db'
+`createDb` wraps a `bun:sqlite` `Database` (`db._db`) and keeps the schema beside
+it for the CLI and the Studio database panel. Queries are SQL against `_db`.
 
-export const users = table('users', {
-  id:        integer().primaryKey().autoincrement(),
-  name:      text().notNull(),
-  email:     text().unique().notNull(),
-  createdAt: timestamp().defaultNow()
-})
-```
-
-### Adapters
-| Adapter | Driver | Use case |
-|---|---|---|
-| `sqlite` | Bun native bun:sqlite | Development, edge, small apps |
-| `postgres` | Drizzle + postgres.js | Production |
-| `mysql` | Drizzle + mysql2 | Production |
-| `libsql` | Drizzle + libsql | Turso edge SQLite |
+### Bring your own ORM
+Fast ships no ORM. An app that wants Drizzle, Kysely or Prisma installs it and
+points it at the same database (`drizzle(db._db)`). Postgres and other databases
+use `Bun.sql` or any driver; a first-party Postgres option for `createDb` may
+come later as its own PRD.
 
 ### CLI
 ```bash
-bun fast db:push       # dev — sync schema directly
-bun fast db:migrate    # prod — generate + run migration files
-bun fast db:rollback   # revert last migration
+bun fast db:push       # dev: create missing tables and columns from the schema
+bun fast db:migrate    # apply pending db/migrations/*.sql
+bun fast db:rollback   # revert last migration with its .down.sql
 bun fast db:seed       # run db/seed.ts
-bun fast db:studio     # open Drizzle Studio
 ```
+
+The Studio database panel (`/__studio`) is the database UI.
 
 ---
 
@@ -609,7 +636,7 @@ feed.on('update', (data) => {})
 feed.close()
 feed.reconnect()
 
-// Server (route.ts)
+// Server (a GET export)
 export async function GET({ sse }) {
   return sse(async (emit, { lastEventId }) => {
     if (lastEventId) {
@@ -634,15 +661,15 @@ type ChatEvents = {
   typing:   { userId: string }
   presence: { users: string[] }
 }
-const ws = channel<ChatEvents>('/ws/chat/room-1', {
+const ws = channel<ChatEvents>('/chat/room-1', {
   queue: { enabled: true, maxSize: 100, strategy: 'drop-old' }
 })
 ws.send('message', { text: 'Hello', userId: '1' })
 ws.on('message', (msg) => messages.push(msg))
 ws.on('presence', (data) => onlineUsers.set(data.users))
 
-// Server (ws.ts)
-export default {
+// Server (a socket export in routes/chat/[roomId].tsx)
+export const socket = defineSocket({
   open(ws) {
     ws.join(ws.params.roomId)
     ws.broadcast(ws.params.roomId, { type: 'presence', users: getOnlineUsers() })
@@ -653,7 +680,7 @@ export default {
   close(ws) {
     ws.leave(ws.params.roomId)
   }
-}
+})
 ```
 
 **Reliability:** Message queue during disconnect, ping/pong heartbeat, exponential backoff reconnect.
@@ -667,7 +694,47 @@ Bidirectional high-freq  →  channel() (WebSocket)
 
 ---
 
-## 16. Fast Studio
+## 16. Flows
+
+A multi-step activity a person thinks of as one thing (sign in, check out, verify a seller) is one `flow()`: states, the events each state accepts, timers and named effects. Runs live in the app's database (or `.fast/flows.db`), so they survive restarts, deploys and retries. Full reference: `docs/server/flows.mdx`.
+
+```ts
+// flows/onboarding.flow.ts
+export const onboarding = flow("onboarding", {
+  data: z.object({ userId: z.string() }),
+  per: "user",
+  userKey: "userId",
+  effects: {
+    welcome: ({ userId }: { userId: string }, { key }) => mail.welcome(userId, { idempotencyKey: key }),
+    nudge: ({ userId }: { userId: string }) => mail.nudge(userId),
+  },
+  initial: "welcome",
+  on: { finished: "done" },
+  states: {
+    welcome: { enter: ({ data, effect }) => effect("welcome", data), after: { "1h": "nudge" } },
+    nudge: { enter: ({ data, effect }) => effect("nudge", data) },
+    done: { final: true },
+  },
+});
+
+await onboarding.start({ userId });                   // idempotent per user
+await onboarding.send({ user: userId }, "finished");  // leaving the state cancels the nudge
+```
+
+| Guarantee | How |
+|---|---|
+| An event applies once | Event ids; a retry gets the first result back, marked `duplicate: true` |
+| A step is atomic | State, data, event, timers, effects and `db.write()` commit in one SQLite transaction |
+| Effects run at least once | Queued with the step, run after commit with a stable `key`, retried 1 s doubling to 1 h for 24 h |
+| Timers fire after downtime | Timer rows; the runner in `fast dev` / `fast start` fires overdue ones on start |
+| Old runs keep their code | Each run is pinned to its bundled version; `fast flows upgrade` moves runs on purpose |
+| Privacy | `password`, `code`, `otp`, `token` and `secret` fields masked in history; `retain` (30 days) after a run ends; `erase()` |
+
+Server API: `start`, `send`, `get`, `list`, `erase`, addressed by the per key or `{ id: "run_..." }`. Tests use `testFlow(flow)` from `@fast/core/testing`: the real engine on an in-memory store with a fake clock and recorded effects. Opt-in: no flow files means no tables, no runner and no engine import; `flows: false` turns them off. SQLite only; no parallel states. The page side (`use()`, cookies, forms, live updates) is PRD-150; Studio and more `fast flows` commands are PRD-151.
+
+---
+
+## 17. Fast Studio
 
 Built into the framework. Starts automatically on port 3001 in dev. Tree-shaken from production builds.
 
@@ -688,29 +755,25 @@ bun fast dev
 | **Component Inspector** | Component tree, props, signal subscriptions, re-render count, PPR boundaries |
 | **Form Inspector** | Active form() instances, live field state, validation rules, submit history |
 | **Session & Auth Inspector** | Active sessions, force expire, auth event log |
-| **Database Viewer** | Drizzle Studio embed, migration history, query runner, seed runner, ER diagram |
+| **Database Viewer** | Table browser and row editor, migration history, query runner, seed runner, ER diagram |
 | **Server Logs** | Structured request log, SSR errors, hydration mismatch warnings |
 | **Build Analyzer** | Bundle sizes, static/dynamic distribution, PPR boundary visualization |
 
 ---
 
-## 17. Project Structure (recommended)
+## 18. Project Structure (recommended)
 
 ```
 fast-app/
-  pages/
-    layout.tsx              → RootLayout
-    page.tsx                → Home page
+  routes/
+    _layout.tsx             → RootLayout
+    index.tsx               → Home page
     dashboard/
-      layout.tsx            → DashboardLayout
-      page.tsx              → Dashboard page
+      _layout.tsx           → DashboardLayout
+      index.tsx             → Dashboard page
+      users.tsx             → Users list, GET/POST /dashboard/users
       users/
-        page.tsx            → Users list
-        route.ts            → GET/POST /dashboard/users
-        [id]/
-          page.tsx          → User detail
-          route.ts          → GET/PUT/DELETE /dashboard/users/:id
-          ws.ts             → WebSocket (if needed)
+        [id].tsx            → User detail, GET/PUT/DELETE /dashboard/users/:id, socket export if needed
   db/
     index.ts                → createDb() config
     schema.ts               → table definitions
@@ -718,11 +781,28 @@ fast-app/
   auth.config.ts            → createAuth() config
   session.config.ts         → createSession() config
   server.ts                 → Elysia app entry point
+  fast.config.ts            → defineConfig(): title, lang, folders, server and dev switches
 ```
+
+### `fast.config.ts`
+```ts
+import { defineConfig } from "@fast/core/config";
+
+export default defineConfig({
+  title: "My App",
+  titleTemplate: "%s | My App",
+  lang: "en",
+  publicDir: "public",
+});
+```
+The file and every key are optional. `FastConfig` types every key Fast reads, each with its default in the hover docs; `defineConfig` is an identity function that exists for the type. Loading checks the file against the same key list: an unknown key at any depth stops `fast dev`, `fast start` and `fast build` with the closest known key (`unknown key "publicdir". Did you mean "publicDir"?`), and a wrong type names the key path. Every shell writes `<html lang="en">` and a `width=device-width, initial-scale=1` viewport meta unless `lang` or `viewport` says otherwise; `false` leaves either out. `fast config` prints each resolved key, its value and whether it came from the file or a default; `--json` prints the object. create-fast writes the file above with the app's name, plus a commented `security` example.
+
+### Security headers and CSP
+Every app serves a strict Content-Security-Policy and the recommended security headers with no configuration, in `fast dev` and `fast start` alike: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` denying camera, microphone, geolocation and payment, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` `same-origin`, and HSTS from `fast start` only. The policy has no `'unsafe-inline'`: Fast owns the HTML, so it seals every inline script and style it emits with a per-response nonce (`ssr`, `client`) or a sha256 hash of the served bytes (`static`, `isr`, `ppr`), and `'strict-dynamic'` trusts what those load. A `<script src>` written in JSX is trusted when it is same-origin or its origin is in `security.csp.scriptSrc`; inline `<script>` and `<style>` in app code and raw HTML stay blocked. The `security` block in `fast.config.ts` only adds sources to the baseline, is typed so `'unsafe-inline'` is an error, and turns things off by name (`csp: false`, `headers: false`, a header set to `false`); `csp.reportOnly` reports without blocking. Violations in `fast dev` appear in the overlay and the terminal. See `docs/server/security-headers.mdx`.
 
 ---
 
-## 18. Developer Experience Summary
+## 19. Developer Experience Summary
 
 ### One install
 ```bash
@@ -755,7 +835,7 @@ bun fast dev
 
 ---
 
-## 19. V1 Scope
+## 20. V1 Scope
 
 ### Included in V1
 - Complete reactivity engine (`state`, `store`, `compute`, `query`, `form`)
@@ -767,7 +847,7 @@ bun fast dev
 - SSR pipeline + selective hydration
 - All four rendering modes (static, isr, ppr, ssr)
 - API routes + dual-response GET
-- Database integration (SQLite, Postgres)
+- Database integration (SQLite via `createDb`; other databases through your own driver or ORM)
 - Database CLI
 - Session management
 - Server state (`Fast.server`, cookies, headers)
@@ -779,6 +859,8 @@ bun fast dev
 - Portal components
 - Error boundaries
 - Fast Studio (core + advanced + database panels)
+- Security headers and a strict CSP by default (nonces and hashes per render mode)
+- Flows: durable multi-step activities with timers, effects, pinned versions and `testFlow` (server engine; the page side follows)
 
 ### Deferred to V2
 - Transitions + animations (`<Transition>`, `<TransitionGroup>`)
@@ -790,7 +872,7 @@ bun fast dev
 
 ---
 
-## 20. Positioning
+## 21. Positioning
 
 | | React + Next.js | SolidJS | Fast |
 |---|---|---|---|

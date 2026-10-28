@@ -7,6 +7,7 @@
 // Reactivity/event helpers the Fast compiler may emit calls to without an import.
 const AUTO_INJECT_SYMBOLS = [
   "compute",
+  "_bindSource",
   "registerEvent",
   "registerLifecycle",
   "registerValueChange",

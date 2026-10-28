@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "Static export analysis: build the route table by parsing exports, not importing modules",
+    "steps": [
+      "Step 1: Write scanner tests for classification by parsed exports, index, _ skip, and that scanning imports nothing",
+      "Step 2: Implement export parsing with oxc and incremental dev rescans",
+      "Step 3: Run the CLI, core and e2e suites"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "export const path override with conflict detection and typed params",
+    "steps": [
+      "Step 1: Write tests for literal validation, override routing, conflicts naming both files, and param types",
+      "Step 2: Implement it in the scanner and the build manifest"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "socket export replaces ws.ts, with an upgrade hook",
+    "steps": [
+      "Step 1: Write tests for a socket on a route file, a page plus methods plus socket on one URL, and upgrade refusal",
+      "Step 2: Implement it, delete the ws.ts scanner, migrate riffline's live socket"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "loader export: per-request route data passed to the page as data; FR7 minimal Ctx (params, query, url, request, locals) and error()/HttpError answering with its status from handlers, loader and upgrade",
+    "steps": [
+      "Step 1: Write unit tests and flip PRD-69's article SSR spec to a normal test",
+      "Step 2: Implement loader in the SSR pipeline, hydration serialization and client navigation, remounting on param change",
+      "Step 3: Move the blog template's article and drafts data to loader",
+      "Step 4: Document loader as the route data pattern in docs/, in both fast dev and fast start",
+      "Step 5: Add url to Ctx, LoaderArgs and UpgradeContext; a thrown error(status) from a handler or loader answers with that status; tests for both"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Drop the page and route aliases and migrate every app, template, doc and PRODUCT.md",
+    "steps": [
+      "Step 1: Write a test that page.tsx and route.ts are ordinary segments and the dev hint prints once",
+      "Step 2: Rename files in riffline, blog, playground, website, starters and create-fast templates; update docs and PRODUCT.md",
+      "Step 3: Run every e2e suite and verify:scaffold full matrix"
+    ],
+    "passes": true
+  }
+]

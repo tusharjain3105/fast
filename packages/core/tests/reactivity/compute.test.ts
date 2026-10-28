@@ -12,7 +12,7 @@ afterEach(() => _setSSR(true));
 // ---------------------------------------------------------------------------
 // Task 1: Lazy evaluation
 // ---------------------------------------------------------------------------
-describe("compute() — lazy evaluation", () => {
+describe("compute(): lazy evaluation", () => {
   it("getter is NOT called on creation", () => {
     let calls = 0;
     compute(() => {
@@ -89,7 +89,7 @@ describe("compute() — lazy evaluation", () => {
 // ---------------------------------------------------------------------------
 // Task 2: Memoization — re-evaluates only when a tracked dep changes
 // ---------------------------------------------------------------------------
-describe("compute() — memoization", () => {
+describe("compute(): memoization", () => {
   it("multiple dep writes between two reads cause only one re-evaluation", () => {
     let calls = 0;
     const s = state(0);
@@ -174,7 +174,7 @@ describe("compute() — memoization", () => {
 // ---------------------------------------------------------------------------
 // Task 3: Dependency auto-tracking
 // ---------------------------------------------------------------------------
-describe("compute() — dependency auto-tracking", () => {
+describe("compute(): dependency auto-tracking", () => {
   it("state() read inside getter registers compute as subscriber", () => {
     const s = state(1);
     const c = compute(() => s.value * 2);
@@ -213,7 +213,7 @@ describe("compute() — dependency auto-tracking", () => {
     expect(snapshot).toBe(1);
   });
 
-  it("multiple state deps — mutating any one invalidates the cache", () => {
+  it("multiple state deps: mutating any one invalidates the cache", () => {
     const a = state(1);
     const b = state(10);
     const c = compute(() => a.value + b.value);
@@ -229,7 +229,7 @@ describe("compute() — dependency auto-tracking", () => {
 // ---------------------------------------------------------------------------
 // Task 4: subscribe() — external watchers
 // ---------------------------------------------------------------------------
-describe("compute() — subscribe()", () => {
+describe("compute(): subscribe()", () => {
   it("subscriber fires when dep changes and computed value differs", () => {
     const s = state(1);
     const c = compute(() => s.value * 2);
@@ -313,7 +313,7 @@ describe("compute() — subscribe()", () => {
 // ---------------------------------------------------------------------------
 // Task 5: Nested compute()
 // ---------------------------------------------------------------------------
-describe("compute() — nested compute()", () => {
+describe("compute(): nested compute()", () => {
   it("inner compute tracks its own deps independently", () => {
     const a = state(1);
     const b = state(10);
@@ -387,7 +387,7 @@ describe("compute() — nested compute()", () => {
     expect(bCalls).toBe(1);
   });
 
-  it("inner and outer compute() via withTracking — outer re-runs when inner changes", () => {
+  it("inner and outer compute() via withTracking: outer re-runs when inner changes", () => {
     const s = state(1);
     const inner = compute(() => s.value * 2);
     let outerRuns = 0;
@@ -410,7 +410,7 @@ describe("compute() — nested compute()", () => {
 // ---------------------------------------------------------------------------
 // Task 6: peek() — untracked read
 // ---------------------------------------------------------------------------
-describe("compute() — peek()", () => {
+describe("compute(): peek()", () => {
   it("returns the current computed value", () => {
     const s = state(5);
     const c = compute(() => s.value * 2);

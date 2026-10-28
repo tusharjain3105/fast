@@ -1,0 +1,12 @@
+[
+  {
+    "category": "functional",
+    "description": "Design for user approval: async components (or a use()-style read), a fallback boundary, streaming SSR, client-only components, and how they hydrate and fit fine-grained reactivity, designed with PRD-89",
+    "steps": [
+      "Step 1: Write the design with the options and a recommendation for each question, prototyping the riskiest part (streaming plus hydration markers)",
+      "Step 2: Present it to the user and record the decisions",
+      "Step 3: Split the approved design into build tasks in this prd.json"
+    ],
+    "passes": false
+  }
+]
