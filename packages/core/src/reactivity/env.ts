@@ -48,6 +48,11 @@ export interface RenderIds {
   registry: Record<string, unknown>;
   /** Set when the render is a PPR shell or holes pass. */
   ppr: PPRMode;
+  /**
+   * Rewrites of the finished markup, by name, which something rendered asked for (a
+   * flow's forms). Absent until one is added, so a render without one pays nothing.
+   */
+  htmlPasses?: Map<string, (html: string) => string>;
 }
 
 export function _newRenderIds(ppr: PPRMode = null): RenderIds {
@@ -106,6 +111,11 @@ export function _getSSRRegistry(): Record<string, unknown> {
 
 export function _getHydrationRegistry(): Record<string, unknown> {
   return { ..._hydrationRegistry };
+}
+
+/** One value of the hydration state: the page's, or the last navigation partial's. */
+export function _readHydrationValue(key: string): unknown {
+  return Object.hasOwn(_hydrationRegistry, key) ? _hydrationRegistry[key] : undefined;
 }
 
 export function _getHydrationScopes(): Record<string, CleanupScope | null> {

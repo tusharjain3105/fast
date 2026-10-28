@@ -5,8 +5,12 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import { FLOW_LINK_PATH } from "../../core/src/flow/link";
+import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
+import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
 import { _setMiddlewarePrefixes, middlewarePrefixes } from "../../core/src/middleware/prefixes";
+import { redirectResponse, toNavRedirect } from "../../core/src/middleware/redirect";
 import { coveredPrefixes, isCoveredPath, resolveChain } from "../../core/src/middleware/resolve";
 import {
   loadMiddlewareEntries,
@@ -23,12 +27,30 @@ import {
   resolveTitle,
   type TitleConfig,
 } from "../../core/src/router/title";
-import { withRequestContext } from "../../core/src/rpc/context";
+import { lazyRequestContext, withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
-import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
+import {
+  _responseSetCookies,
+  _runWithResponseCookies,
+  type ResponseCookies,
+} from "../../core/src/server/cookie";
+import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
+import {
+  errorDetail,
+  GENERIC_ERROR_MESSAGE,
+  newRequestId,
+} from "../../core/src/server/hidden-error";
+import {
+  type HttpError,
+  httpErrorJson,
+  httpErrorPage,
+  isHttpError,
+  isRedirectError,
+} from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
+import { hiddenResponseFailure, isOwnResponseFailure } from "../../core/src/validation/response";
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
 import {
   auditClientBundle,
@@ -45,6 +67,7 @@ import {
   fastUpdateNoticeScript,
   watchFastUpdates,
 } from "./fast-update-notice";
+import { buildFlowModuleStub, isFlowModuleSpecifier } from "./flow-modules";
 import {
   clientScript as hmrClientScript,
   encode as encodeHmr,
@@ -61,7 +84,7 @@ import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
-import { registerServerModules } from "./rpc-modules";
+import { findServerModules, registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
   admitsUpgrade,
@@ -87,6 +110,19 @@ const pkgCliDir = resolve(import.meta.dir, "..");
 const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
+
+/** A client route registration's `flowSteps` field, empty for a page without step paths. */
+function flowStepsField(steps: readonly string[] | undefined): string {
+  return steps === undefined ? "" : `, flowSteps: ${JSON.stringify(steps)}`;
+}
+
+/** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
+const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
+
+/** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
+function isClientHttpError(error: unknown): error is HttpError {
+  return isHttpError(error) && error.status < 500;
+}
 
 const { positionals, values: globalValues } = parseArgs({
   args: process.argv.slice(2),
@@ -149,6 +185,11 @@ if (!command) {
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
   console.log("  db       Database management");
+  // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
+  const { findFlowFiles } = await import("./flows");
+  if (findFlowFiles(process.cwd()).length > 0) {
+    console.log("  flows    Flow runs: list, show, retry, cancel, send, advance, upgrade");
+  }
   console.log("  studio   Open Fast Studio");
   console.log("  upgrade  Move this app to the newest local Fast release\n");
   process.exit(0);
@@ -717,7 +758,7 @@ export default function Page() {
     }
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const {
       privateIfCookie,
       readCacheConfig,
@@ -764,7 +805,26 @@ export default function Page() {
     const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
-    const { appScriptSources, readSecurityConfig } = await import("./security-config");
+    const {
+      appScriptSources,
+      readBodyLimit,
+      readCsrf,
+      readHideErrors,
+      readJsonLimits,
+      readSecurityConfig,
+    } = await import("./security-config");
+    const { configureJsonGuard, parseJsonBody } =
+      await import("../../core/src/validation/body-guard");
+    const { configureValidation } = await import("../../core/src/validation/mode");
+    const {
+      createDevEndpointCheck,
+      problemSummary,
+      readValidationConfig,
+      validationOverlayScript,
+    } = await import("./validation-check");
+    type EndpointProblem = import("./validation-check").EndpointProblem;
+    const { validationProblem } = await import("../../core/src/validation/error");
+    const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -933,6 +993,8 @@ export default function Page() {
       routes: LoadableRoute[];
       /** Each layout file, project-relative, to its module (PRD-110). */
       layouts?: Record<string, { filePath: string; load: () => PageModule | Promise<PageModule> }>;
+      /** `routes/_flow-link.tsx`, the app's own email link page (PRD-150), when it has one. */
+      flowLinkPage?: { filePath: string; load: () => PageModule | Promise<PageModule> } | null;
     }
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
@@ -997,9 +1059,17 @@ export default function Page() {
       return null;
     }
 
+    // `fast dev` names each route shadowing a urls flow's step once; `fast build` fails on it.
+    const stepCollisionsShown = new Set<string>();
     function pageRoutesFrom(
       entries: import("../../core/src/router/scanner").ScannedRouteEntry[],
     ): LoadableRoute[] {
+      const stepProblems = entries.flatMap((entry) => entry.flowStepProblems ?? []);
+      for (const line of [...flowStepCollisions(entries), ...stepProblems]) {
+        if (stepCollisionsShown.has(line)) continue;
+        stepCollisionsShown.add(line);
+        console.warn(kleur.yellow(`[flows] ${line}`));
+      }
       return entries
         .filter((entry) => entry.hasPage)
         .map((entry) => ({
@@ -1008,6 +1078,7 @@ export default function Page() {
           page: placeholderPage as unknown as LoadableRoute["page"],
           serverNav: entry.navigation === "server",
           loader: entry.hasLoader,
+          ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
         }));
     }
 
@@ -1526,6 +1597,32 @@ export default function Page() {
       return entry === undefined ? { found: false } : { found: true, data: entry.data };
     }
 
+    const warnedFlowRoutes = new Set<string>();
+    /**
+     * Once per page, `fast dev`: the render used a flow on a route the client navigates
+     * to without a server partial (the flow came through a layout or an imported
+     * component), so a client navigation could not bring the visitor's run (PRD-150).
+     */
+    function warnFlowWithoutServerNav(file: string, html: string): void {
+      if (warnedFlowRoutes.has(file)) return;
+      const names = new Set<string>();
+      for (const script of html.matchAll(
+        /<script[^>]*id="fast-(?:flow-)?state"[^>]*>([\s\S]*?)<\/script>/g,
+      )) {
+        for (const key of script[1].matchAll(/"flow:([A-Za-z][\w-]*)/g)) names.add(key[1]);
+      }
+      if (Object.is(names.size, 0)) return;
+      warnedFlowRoutes.add(file);
+      const flows = [...names].map((name) => `"${name}"`).join(", ");
+      console.warn(
+        kleur.yellow(
+          `[flows] ${file} renders flow ${flows} through a layout or an imported component, ` +
+            `so a client navigation to it cannot bring the visitor's run. ` +
+            `Add export const navigation = "server" to ${file}.`,
+        ),
+      );
+    }
+
     const warnedRequestReads = new Set<string>();
     /** Once per page: a cache fill read the request, so it was not cached. */
     function warnRequestRead(
@@ -1634,6 +1731,56 @@ export default function Page() {
     // the first workaround anyone reaches for is to weaken the middleware. They
     // are answered before any app branch anyway; listing them here keeps that
     // true if the order of the fetch ever changes.
+    // PRD-78: fast start answers an unexpected throw generically; the log keeps the detail.
+    const hideErrors = !isDev && readHideErrors(fastConfig?.security);
+    // PRD-145 FR4: the limits every JSON body is checked against, here and in rpc().
+    configureJsonGuard(readJsonLimits(fastConfig?.security));
+    // PRD-145 FR3: false ignores every schema, { responses: false } response schemas.
+    const validationConfig = readValidationConfig(fastConfig?.validation);
+    configureValidation(validationConfig);
+    // fast dev names each endpoint that takes input without a schema, in the terminal and
+    // in an overlay on every page, and keeps serving it: only fast build refuses.
+    const devRouteIndex = routeIndex;
+    const endpointCheck =
+      isDev && validationConfig.mode === "required" && devRouteIndex !== null
+        ? createDevEndpointCheck({
+            projectPath,
+            routeFiles: () => devRouteIndex.files().map((file) => file.filePath),
+          })
+        : null;
+    let endpointIssues: EndpointProblem[] = [];
+    let endpointCheckedAt = 0;
+    /** Rereads changed endpoint files, at most once a second unless `now`. */
+    function refreshEndpointIssues(now = false): void {
+      if (endpointCheck === null) return;
+      // `now` is startup and the file watcher: a server module may have been added.
+      if (now) endpointCheck.invalidate();
+      if (!now && Date.now() - endpointCheckedAt < 1000) return;
+      endpointCheckedAt = Date.now();
+      const problems = endpointCheck.check();
+      const report = problems.map((problem) => problem.text).join("\n");
+      if (report === endpointIssues.map((problem) => problem.text).join("\n")) return;
+      const hadIssues = endpointIssues.length > 0;
+      endpointIssues = problems;
+      // A cached page carries the overlay it was rendered with.
+      pageCaches.pages.clear();
+      pageCaches.shells.clear();
+      if (problems.length === 0) {
+        if (hadIssues)
+          console.log(kleur.green("[validation] every endpoint that takes input has a schema"));
+        return;
+      }
+      for (const problem of problems) console.error(kleur.red(problem.text));
+      console.error(kleur.red(`[validation] ${problemSummary(problems)}`));
+    }
+    refreshEndpointIssues(true);
+
+    /** Logs a failure under the request id its hidden answer names, when there is one. */
+    function logFailure(label: string, error: unknown, requestId: string | undefined): void {
+      const prefix = requestId === undefined ? label : `${label} request ${requestId}:`;
+      console.error(kleur.red(prefix), errorDetail(error));
+    }
+
     const dispatchMiddleware = createMiddlewareDispatch({
       entries: () => middlewareEntries,
       reservedPrefixes: [
@@ -1644,12 +1791,9 @@ export default function Page() {
         reactivityWsPath,
         ...(isDev ? [CSP_REPORT_PATH] : []),
       ],
-      onError: (describe, error) => {
-        console.error(
-          kleur.red(`[middleware] ${describe}`),
-          error instanceof Error ? (error.stack ?? error.message) : error,
-        );
-      },
+      onError: (describe, error, requestId) =>
+        logFailure(`[middleware] ${describe}`, error, requestId),
+      hideErrors,
     });
 
     let warnedApiHook = false;
@@ -1790,8 +1934,11 @@ export default function Page() {
       params: RouteParams,
       data: unknown,
     ): string | undefined {
+      // A flow step's own title (PRD-150) stands in for the page's, under the same templates.
+      const request = serverStorage.getStore()?.request;
+      const stepTitle = request === undefined ? undefined : _flowPageTitle(request);
       return resolveTitle({
-        page: { title: pageModule.title },
+        page: { title: stepTitle ?? pageModule.title },
         layouts: layoutModules.map((layoutModule, i) => ({
           title: layoutModule.title,
           titleTemplate: layoutModule.titleTemplate,
@@ -1891,11 +2038,31 @@ export default function Page() {
     // A JSX <script src> on this origin or a listed one renders with Fast's mark.
     _trustAppScripts(appScriptSources(security));
 
-    /** A 500: the dev error page, sealed like a page; a terse body in production. */
-    function errorResponse(error: unknown): Response {
+    /**
+     * A 500: the dev error page, sealed like a page; in production a terse page, naming the
+     * request id the log line carries when errors are hidden.
+     */
+    function errorResponse(error: unknown, req?: Request): Response {
+      // A flow page with urls sending the visitor to the current step (PRD-150). A client
+      // navigation cannot act on a 302 (fetch follows it), so it gets the redirect as JSON.
+      if (isRedirectError(error)) {
+        const redirect = redirectResponse(error.location, error.status);
+        return req !== undefined && isNavigationFetch(req) ? toNavRedirect(redirect) : redirect;
+      }
+      // error(404) thrown while a page renders, such as a flow's use() refusing a run. A 5xx
+      // keeps the generic answer below: its message may hold internals.
+      if (isClientHttpError(error)) return httpErrorPage(error);
       const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
-      if (!isDev) return new Response("Internal Server Error", init);
-      return sealedPage(renderErrorPage(error), "ssr", init);
+      if (isDev) return sealedPage(renderErrorPage(error), "ssr", init);
+      if (!hideErrors) return new Response(GENERIC_ERROR_MESSAGE, init);
+      const requestId = newRequestId();
+      logFailure("[page]", error, requestId);
+      const title = `500 ${GENERIC_ERROR_MESSAGE}`;
+      return new Response(
+        `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>` +
+          `<body><h1>${title}</h1><p>Request id: <code>${requestId}</code></p></body></html>`,
+        init,
+      );
     }
 
     /** A page document, its marked inline blocks sealed for this response. */
@@ -1924,31 +2091,48 @@ export default function Page() {
     }
 
     // A failure names the path, parsed only then on the paths that never parse it.
-    function routeFailed(at: URL | Request, e: unknown): Response {
+    // `handler` is the route handler answering, when one ran: only its own response check
+    // is answered with declared fields.
+    function routeFailed(at: URL | Request, e: unknown, handler?: unknown): Response {
       const { pathname } = at instanceof URL ? at : new URL(at.url);
-      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
       if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
+      if (hideErrors) {
+        const requestId = newRequestId();
+        // PRD-145: a response that failed its schema is sent with only its declared fields.
+        if (isOwnResponseFailure(e, typeof handler === "function" ? handler : undefined)) {
+          const { response, logged } = hiddenResponseFailure(e, requestId);
+          logFailure(`[route] Error handling ${pathname},`, logged, requestId);
+          return response;
+        }
+        logFailure(`[route] Error handling ${pathname},`, e, requestId);
+        return Response.json({ error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
+      }
+      console.error(kleur.red(`[route] Error handling ${pathname}: ${e}`));
       return new Response(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }), {
         status: 500,
         headers: { "Content-Type": "application/json" },
       });
     }
 
-    function apiFailure(at: URL | Request, e: unknown): Response {
-      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e);
+    function apiFailure(at: URL | Request, e: unknown, handler?: unknown): Response {
+      return isHttpError(e) ? httpErrorJson(e) : routeFailed(at, e, handler);
     }
 
-    function settleApi(at: URL | Request, result: unknown): Response | Promise<Response> {
+    function settleApi(
+      at: URL | Request,
+      result: unknown,
+      handler: unknown,
+    ): Response | Promise<Response> {
       if (isThenable(result)) {
         return Promise.resolve(result).then(
-          (value) => settleApi(at, value),
-          (e: unknown) => apiFailure(at, e),
+          (value) => settleApi(at, value, handler),
+          (e: unknown) => apiFailure(at, e, handler),
         );
       }
       try {
         return apiResponse(result);
       } catch (e) {
-        return apiFailure(at, e);
+        return apiFailure(at, e, handler);
       }
     }
 
@@ -2000,16 +2184,55 @@ export default function Page() {
 
     type ApiHandler = (ctx: unknown) => unknown;
 
+    /** Runs a route handler with `Fast.server`: the middleware's scope, or one of its own. */
+    function inRequestScope<T>(req: Request, fn: () => T): T {
+      if (serverStorage.getStore() !== undefined) return fn();
+      return serverStorage.run(lazyRequestContext(req), fn);
+    }
+
+    // application/json or a +json type, in any case and with any parameters.
+    function isJsonType(type: string | null): boolean {
+      if (type === null) return false;
+      const essence = type.split(";")[0]?.trim().toLowerCase() ?? "";
+      return Object.is(essence, "application/json") || essence.endsWith("+json");
+    }
+
+    /**
+     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
+     * can still read the request itself (`formData()`, `text()`). A body the guard refuses
+     * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
+     * stays undefined, as before: a handler may read the raw text itself.
+     */
+    async function parsedBody(req: Request): Promise<{ body: unknown } | { refused: Response }> {
+      if (req.body === null || !isJsonType(req.headers.get("content-type"))) {
+        return { body: undefined };
+      }
+      let text: string;
+      try {
+        text = await req.clone().text();
+      } catch {
+        return { body: undefined };
+      }
+      const read = parseJsonBody(text);
+      if (read.ok) return { body: read.value };
+      if (read.malformed) return { body: undefined };
+      const issue = { path: ["body", ...read.issue.path], message: read.issue.message };
+      return { refused: validationProblem(400, [issue]) };
+    }
+
     function invokeApi(
       handler: ApiHandler,
       ctx: unknown,
       method: string,
       handlerFile: string,
     ): unknown {
-      if (!tracing) return handler(ctx);
+      const request = (ctx as { request: Request }).request;
+      if (!tracing) return inRequestScope(request, () => handler(ctx));
       annotateTrace({ kind: "api" });
       const routeFile = relative(projectPath, resolve(projectPath, handlerFile));
-      return span(`${method} ${routeFile}`, "handler", () => handler(ctx));
+      return inRequestScope(request, () =>
+        span(`${method} ${routeFile}`, "handler", () => handler(ctx)),
+      );
     }
 
     /**
@@ -2034,9 +2257,9 @@ export default function Page() {
           return callApiWithBody(req, url, params, query, method, handlerFile, fn);
         }
         const ctx = { request: req, url, params, query, body: undefined, locals: {} };
-        return settleApi(url, invokeApi(fn, ctx, method, handlerFile));
+        return settleApi(url, invokeApi(fn, ctx, method, handlerFile), fn);
       } catch (e) {
-        return apiFailure(url, e);
+        return apiFailure(url, e, handler);
       }
     }
 
@@ -2051,19 +2274,16 @@ export default function Page() {
     ): Promise<Response> {
       const at = url ?? req;
       try {
-        let body: unknown;
-        try {
-          body = await req.json();
-        } catch {
-          body = undefined;
-        }
+        const parsed = await parsedBody(req);
+        if ("refused" in parsed) return parsed.refused;
+        const body = parsed.body;
         const ctx =
           url === undefined
             ? lazyContext(req, params, body)
             : { request: req, url, params, query, body, locals: {} };
-        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile));
+        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
       } catch (e) {
-        return apiFailure(at, e);
+        return apiFailure(at, e, handler);
       }
     }
 
@@ -2083,9 +2303,13 @@ export default function Page() {
         return answerDirectWithBody(req, handler, plain);
       }
       try {
-        return settleApi(req, handler(directContext(req, undefined, plain)));
+        return settleApi(
+          req,
+          inRequestScope(req, () => handler(directContext(req, undefined, plain))),
+          handler,
+        );
       } catch (e) {
-        return apiFailure(req, e);
+        return apiFailure(req, e, handler);
       }
     }
 
@@ -2100,16 +2324,16 @@ export default function Page() {
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      let body: unknown;
+      const parsed = await parsedBody(req);
+      if ("refused" in parsed) return parsed.refused;
       try {
-        body = await req.json();
-      } catch {
-        body = undefined;
-      }
-      try {
-        return settleApi(req, handler(directContext(req, body, plain)));
+        return settleApi(
+          req,
+          inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
+          handler,
+        );
       } catch (e) {
-        return apiFailure(req, e);
+        return apiFailure(req, e, handler);
       }
     }
 
@@ -2173,7 +2397,11 @@ export default function Page() {
       clientFile: string | null;
       /** The pre-rendered page this pathname names, when there is one. */
       staticHtml: string | null;
-      page: { route: LoadableRoute; params: RouteParams } | null;
+      page: {
+        route: LoadableRoute;
+        params: RouteParams;
+        step?: { readonly base: string; readonly name: string };
+      } | null;
     };
 
     function prodPlanFor(pathname: string): ProdPlan {
@@ -2189,7 +2417,11 @@ export default function Page() {
         page:
           match === null
             ? null
-            : { route: match.route as LoadableRoute, params: match.params as RouteParams },
+            : {
+                route: match.route as LoadableRoute,
+                params: match.params as RouteParams,
+                step: match.step,
+              },
       };
     }
 
@@ -2225,10 +2457,10 @@ export default function Page() {
         );
       }
       if (plan.page !== null) {
-        const { route } = plan.page;
+        const { route, step } = plan.page;
         const params = freshParams(plan.page.params);
         // After the chain: a middleware may have set a cookie on a cacheable page.
-        return afterChain(withMiddleware(req, () => renderPage(req, url, route, params)));
+        return afterChain(withMiddleware(req, () => renderMatched(req, url, route, params, step)));
       }
       // Paths no route claims still run their chain: a middleware adding
       // security headers or refusing a caller has to cover the 404 too.
@@ -2258,6 +2490,12 @@ export default function Page() {
           ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
           : filePath;
         return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
+      }
+      if (isFlowModuleSpecifier(filePath)) {
+        const shown = filePath.startsWith(projectPath)
+          ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
+          : filePath;
+        return buildFlowModuleStub(shown, raw, "/@fast/core/flow/client-handle.ts");
       }
       if (!filePath.startsWith(routesDir)) return raw;
       if (process.env.FAST_NO_STRIP === "1") return raw;
@@ -2420,6 +2658,13 @@ export default function Page() {
      * `title` is the page's resolved raw title; undefined is "Fast App". `html` replaces
      * the opening `<html>` tag. The preferences head script comes first in `<head>`.
      */
+    function devValidationScript(): string {
+      if (endpointCheck === null) return "";
+      refreshEndpointIssues();
+      const script = validationOverlayScript(endpointIssues);
+      return script === "" ? "" : `\n    ${script}`;
+    }
+
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
@@ -2432,7 +2677,7 @@ export default function Page() {
 <!DOCTYPE html>
 ${html}
 <head>
-    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}
+    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -2568,7 +2813,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
           if (
             req.headers.get("x-fast-nav") === "1" &&
-            (metaModule.navigation === "server" || coveredByMiddleware)
+            // A page that renders a flow is server-nav whatever it exports: the route
+            // table marks it, and only the partial carries the visitor's run (PRD-150).
+            (metaModule.navigation === "server" ||
+              Object.is(route.serverNav, true) ||
+              coveredByMiddleware)
           ) {
             const Page = metaModule.default;
             if (Page) {
@@ -2770,6 +3019,14 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             : await render();
           if (rendered.answer !== undefined) return rendered.answer;
           const ssrContent = rendered.content;
+          if (
+            isDev &&
+            !Object.is(route.serverNav, true) &&
+            !Object.is(metaModule.navigation, "server") &&
+            !coveredByMiddleware
+          ) {
+            warnFlowWithoutServerNav(pageFile, ssrContent);
+          }
           const tSsr = performance.now() - tSsrStart - tCompile;
 
           // Generate client-side route registration code.
@@ -2789,7 +3046,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
+              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
             );
           }
 
@@ -2969,16 +3226,77 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             headers: { ...rendered.headers, "Content-Type": "text/html" },
           });
         } catch (err) {
-          console.error(err);
+          // Hidden, errorResponse logs it under the request id it answers with.
+          if (!hideErrors && !isClientHttpError(err) && !isRedirectError(err)) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
           // Dev: return a styled error page with message + source-mapped stack.
           // Production: a terse 500 (no internals leaked).
-          return errorResponse(err);
+          return errorResponse(err, req);
         }
       });
     }
+
+    /**
+     * The app's own link page, `routes/_flow-link.tsx` (PRD-150, 12a): its default export,
+     * given the page's props, rendered on the server alone. Null when the app has none.
+     */
+    function flowLinkPage():
+      | ((props: import("../../core/src/flow/link-endpoint").FlowLinkPageProps) => Promise<string>)
+      | undefined {
+      // A built server reads it from the manifest, which a binary without sources carries.
+      const built = isDev ? undefined : (manifest?.flowLinkPage ?? undefined);
+      const file =
+        built?.filePath ??
+        FLOW_LINK_PAGE_EXTENSIONS.map((ext) => join(routesDir, `_flow-link.${ext}`)).find(
+          (candidate) => existsSync(candidate),
+        );
+      if (file === undefined) return undefined;
+      return async (props) => {
+        if (isDev) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+        const module = (await (built
+          ? built.load()
+          : import(isDev ? `${file}?update=${Date.now()}` : file))) as { default?: unknown };
+        if (typeof module.default !== "function") {
+          throw new Error(`${file} has no default export to render.`);
+        }
+        const { h } = await import("../../core/src/dom/h");
+        const Component = module.default as (props: unknown) => Node;
+        const html = await renderToString(() => h(Component as never, props as never) as Node);
+        return html.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+      };
+    }
+
+    /**
+     * renderPage for a match, which may have come through a flow step (PRD-150 urls):
+     * `<page>/<step>` renders the page, and is a 404 unless a flow on it took the step.
+     */
+    async function renderMatched(
+      req: Request,
+      url: URL,
+      route: LoadableRoute,
+      params: RouteParams,
+      step: { readonly base: string; readonly name: string } | undefined,
+    ): Promise<Response> {
+      if (step === undefined) return renderPage(req, url, route, params);
+      _markFlowStep(req, step.base, step.name);
+      const response = await renderPage(req, url, route, params);
+      if (_flowStepClaimed(req)) return response;
+      return new Response("Not Found", { status: 404 });
+    }
+
+    // Settles once every .server module is registered. The server listens before the
+    // modules finish importing, and a call in that gap would find no function: a 400.
+    let rpcModulesReady: Promise<unknown> = Promise.resolve();
+
+    // PRD-150: the flow event endpoint, set once flows have started; an app with no flow
+    // has no such route, so the path falls through to the app like any other.
+    let flowEvents: ((req: Request) => Promise<Response>) | null = null;
+    // The email links a flow's link() makes land under /_fast/link/ (PRD-150 FR6).
+    const isFlowEventPath = (pathname: string): boolean =>
+      flowEvents !== null &&
+      (pathname.startsWith(`${FLOW_EVENT_PATH}/`) || pathname.startsWith(`${FLOW_LINK_PATH}/`));
 
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
@@ -3068,23 +3386,31 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (middlewareLoadError !== null) {
             return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
           }
-          return handleRpcRequest(req, {
-            withContext: withRequestContext,
-            // Registered module paths are project-relative, so the pages
-            // directory is too, or every function would map to the root chain.
-            middleware: {
-              entries: middlewareEntries,
-              routesDir: relative(projectPath, routesDir),
-            },
-            onError: (describe, error) => {
-              // The client is told the message and nothing else, so the server
-              // log is the only place the rest of it exists.
-              console.error(
-                kleur.red(`[rpc] ${describe} threw:`),
-                error instanceof Error ? (error.stack ?? error.message) : error,
-              );
-            },
-          });
+          return rpcModulesReady.then(() =>
+            handleRpcRequest(req, {
+              withContext: withRequestContext,
+              // Registered module paths are project-relative, so the pages
+              // directory is too, or every function would map to the root chain.
+              middleware: {
+                entries: middlewareEntries,
+                routesDir: relative(projectPath, routesDir),
+              },
+              // The client is told the message, or with errors hidden a request id, so the
+              // server log is the only place the rest of it exists.
+              onError: (describe, error, requestId) =>
+                logFailure(`[rpc] ${describe} threw`, error, requestId),
+              hideErrors,
+            }),
+          );
+        }
+
+        // PRD-150: a page's flow events, checked for CSRF, from, access() and input, and
+        // GET /_fast/flow/<name>, the live stream of its run.
+        if (isFlowEventPath(url.pathname)) {
+          if (middlewareLoadError !== null) {
+            return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
+          }
+          return (flowEvents as (req: Request) => Promise<Response>)(req);
         }
 
         // WebSocket upgrade for live reload
@@ -3507,7 +3833,7 @@ export default undefined;
         if (route) {
           const routeParams = (match?.params ?? {}) as RouteParams;
           const pageResponse = await withMiddleware(req, () =>
-            renderPage(req, url, route, routeParams),
+            renderMatched(req, url, route, routeParams, match?.step),
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
           return privateIfCookie(pageResponse);
@@ -3623,6 +3949,7 @@ export default undefined;
       return (
         isStudioPath(pathname, studioCfg.mountPath) ||
         pathname === RPC_PATH ||
+        isFlowEventPath(pathname) ||
         isNavigationPath(pathname) ||
         pathname === HMR_PATH
       );
@@ -3761,6 +4088,8 @@ export default undefined;
           return null;
         }
         const { route, params } = plan.page;
+        // A flow page's title and redirects depend on its run (PRD-150): the general path.
+        if (Object.is(route.serverNav, true)) return null;
         const pageModule = loadedNow(route.load?.());
         if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
         const layouts: LayoutComponent[] = [];
@@ -3802,11 +4131,8 @@ export default undefined;
           });
         }
         function renderFailed(err: unknown): Response {
-          console.error(err);
-          return new Response("Internal Server Error", {
-            status: 500,
-            headers: { "Content-Type": "text/html; charset=utf-8" },
-          });
+          if (!hideErrors && !isClientHttpError(err)) console.error(err);
+          return errorResponse(err);
         }
         function render(
           url: URL,
@@ -3967,21 +4293,117 @@ export default undefined;
       ]);
     }
 
+    /**
+     * PRD-78 FR3b: the cookies the request's contexts wrote, one Set-Cookie each after any
+     * the response set itself. Such a response is per visitor, so no shared cache keeps it.
+     */
+    function withSetCookies(response: Response, cookies: ResponseCookies): Response {
+      const values = _responseSetCookies(cookies);
+      if (values.length === 0) return response;
+      let target = response;
+      try {
+        for (const value of values) target.headers.append("Set-Cookie", value);
+      } catch {
+        // An immutable response (a redirect, a fetched one): copied, with what it already had.
+        target = new Response(response.body, response);
+        for (const value of values) target.headers.append("Set-Cookie", value);
+      }
+      const cacheControl = target.headers.get("cache-control") ?? "";
+      if (!/\b(?:private|no-store)\b/i.test(cacheControl)) {
+        target.headers.set("Cache-Control", "private, no-store");
+      }
+      return target;
+    }
+
     function secureAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
-        const result = _collectInlineSources(collected, () => answer(req, ...rest));
+        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const result = _runWithResponseCookies(cookies, () =>
+          _collectInlineSources(collected, () => answer(req, ...rest)),
+        );
         const finish = (response: Response | undefined): Response | undefined =>
-          response === undefined ? undefined : secured(response, collected, req);
+          response === undefined
+            ? undefined
+            : secured(withSetCookies(response, cookies), collected, req);
         return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
+    // ---- PRD-78: request bodies over security.bodyLimit are a 413, inside the headers ----
+    const bodyLimit = readBodyLimit(fastConfig?.security);
+
+    function limited<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (bodyLimit === false) return answer;
+      const limit = bodyLimit;
+      return (req, ...rest) => {
+        // Studio is dev tooling with its own requests; the app it calls is still capped.
+        if (isDev && isStudioPath(new URL(req.url).pathname, studioCfg.mountPath)) {
+          return answer(req, ...rest);
+        }
+        const checked = limitBody(req, limit);
+        if (checked === req) return answer(req, ...rest);
+        if (checked instanceof Response) return checked;
+        if (checked instanceof Request) return answer(checked, ...rest);
+        return checked.then((next) => (next instanceof Response ? next : answer(next, ...rest)));
+      };
+    }
+
+    // ---- PRD-78: a form post without the visitor's CSRF token is a 403 ----
+    const csrf = readCsrf(fastConfig?.security);
+
+    // Fast's own endpoints refuse anything but JSON themselves; Studio is dev tooling, and
+    // its path is exempt only while it is served, never a user route at that path.
+    function csrfExempt(pathname: string): boolean {
+      if (Object.is(pathname, RPC_PATH)) return true;
+      // The flow endpoint checks the token itself, first, before any other refusal.
+      if (isFlowEventPath(pathname)) return true;
+      if (isDev && Object.is(pathname, CSP_REPORT_PATH)) return true;
+      return studioCfg.enabled && isStudioPath(pathname, studioCfg.mountPath);
+    }
+
+    /**
+     * Planned before the token is checked (decision 2b): a method no handler takes answers
+     * 405 as it always did, and `export const csrf = false` on the handler that would
+     * answer (a webhook) skips the check.
+     */
+    async function csrfAppliesTo(req: Request, pathname: string): Promise<boolean> {
+      try {
+        const table = await routeTableFor();
+        const plan = planPath(table, routes, pathname);
+        const decision = decideApi(plan, req.method.toUpperCase(), () => getRequestType(req));
+        if (Object.is(decision.kind, "not-allowed")) return false;
+        if (decision.kind !== "handler") return true;
+        const routeModule =
+          prodModules.get(decision.file) ?? (await loadRouteModule(decision.file));
+        return !Object.is(routeModule.csrf, false);
+      } catch {
+        // A route that cannot load is answered (and reported) by the dispatch, still checked.
+        return true;
+      }
+    }
+
+    function csrfChecked<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (!csrf) return answer;
+      return (req, ...rest) => {
+        if (!_needsCsrfCheck(req)) return answer(req, ...rest);
+        const { pathname } = new URL(req.url);
+        if (csrfExempt(pathname)) return answer(req, ...rest);
+        return csrfAppliesTo(req, pathname)
+          .then((applies) => !applies || _hasValidCsrfToken(req))
+          .then((allowed) => (allowed ? answer(req, ...rest) : _csrfRefusal()));
       };
     }
 
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return secureAnswer(route as AppRoute) as R;
+      return secureAnswer(limited(csrfChecked(route as AppRoute))) as R;
     }
 
     // Bun's static routes are headed once here: their headers are the same on every request.
@@ -4010,8 +4432,118 @@ export default undefined;
 
     const securedOptions = {
       ...serveOptions,
-      fetch: secureAnswer(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+      fetch: secureAnswer(
+        limited(csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer)),
+      ),
+      maxRequestBodySize: bunMaxRequestBodySize(bodyLimit),
     } as typeof serveOptions;
+
+    // PRD-151: under fast dev, devMail.send() lands in .fast/dev-mail.jsonl for Studio's
+    // Mail panel; installed before the runner starts so the first effects are caught.
+    let devMailFile: import("./dev-mail-store").DevMailFile | null = null;
+    if (isDev) {
+      const { createDevMailFile } = await import("./dev-mail-store");
+      const { _setDevMailSink } = await import("../../core/src/flow/dev-mail");
+      const caught = createDevMailFile(projectPath);
+      _setDevMailSink({ save: (record) => caught.save(record) });
+      devMailFile = caught;
+    }
+
+    // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
+    const { isFlowsRefusal, startFlows } = await import("./flows");
+    let flowsRuntime: Awaited<ReturnType<typeof startFlows>> = null;
+    try {
+      flowsRuntime = await startFlows({
+        projectPath,
+        config: fastConfig,
+        mode: isDev ? "dev" : "start",
+        onImportError: (file, error) => {
+          console.error(kleur.red(`[flows] could not load ${file}:`), error);
+        },
+        onNotice: (line) => console.warn(kleur.yellow(`[flows] ${line}`)),
+        // A page's step paths are read from the flow files it imports: re-read them.
+        onReload: () => {
+          try {
+            routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+          } catch (e) {
+            console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+          }
+        },
+      });
+    } catch (error) {
+      if (!isFlowsRefusal(error)) throw error;
+      for (const line of error.messages) console.error(kleur.red(`[flows] ${line}`));
+      console.error(kleur.red("✗ fast start refused to start: live runs are in a removed state"));
+      process.exit(1);
+    }
+    if (devMailFile !== null && studioCfg.enabled) {
+      const caught = devMailFile;
+      const hasFlows = flowsRuntime !== null;
+      studioContext.mail = {
+        available: () => hasFlows || caught.hasMail(),
+        list: () => caught.list(),
+        clear: () => caught.clear(),
+      };
+    }
+    if (flowsRuntime !== null && studioCfg.enabled) {
+      const { createStudioFlows } = await import("./studio/flows");
+      const { listFlows } = await import("../../core/src/flow/registry");
+      const runtime = flowsRuntime;
+      studioContext.flows = createStudioFlows({
+        engine: () => runtime.runner.engine,
+        flows: listFlows,
+      });
+    }
+    if (flowsRuntime !== null) {
+      const { handleFlowEvent } = await import("../../core/src/flow/endpoint");
+      const { handleFlowLive } = await import("../../core/src/flow/live");
+      const { parseFlowLivePath } = await import("../../core/src/flow/payload-key");
+      const flowEventOptions = {
+        withContext: withRequestContext,
+        // A flow's file selects its chain as an rpc() module's does: the root chain for flows/.
+        middleware: {
+          get entries() {
+            return middlewareEntries;
+          },
+          routesDir,
+        },
+        csrf,
+        hideErrors,
+        onError: (describe: string, error: unknown, requestId?: string) =>
+          logFailure(`[flows] ${describe} threw`, error, requestId),
+      };
+      const { handleFlowLink } = await import("../../core/src/flow/link-endpoint");
+      const { _setFlowLinkOrigin } = await import("../../core/src/flow/link");
+      // link() builds absolute URLs on server.origin; fast start will not use the Host header.
+      _setFlowLinkOrigin(fillOrigin, { required: !isDev });
+      const flowLinkOptions = { ...flowEventOptions, renderPage: flowLinkPage() };
+      flowEvents = (req) => {
+        const pathname = new URL(req.url).pathname;
+        if (pathname.startsWith(`${FLOW_LINK_PATH}/`)) return handleFlowLink(req, flowLinkOptions);
+        return parseFlowLivePath(pathname) === null
+          ? handleFlowEvent(req, flowEventOptions)
+          : handleFlowLive(req, flowEventOptions);
+      };
+      const names = flowsRuntime.flows;
+      const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
+      console.log(
+        kleur.dim(
+          `   Flows: ${names.length} flow${names.length === 1 ? "" : "s"} (${names.join(", ")}), runner started${pinning}`,
+        ),
+      );
+      // Leases are released on the way out, so another process takes the rows at once.
+      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.once(signal, () => {
+          const stopped = flowsRuntime.stop().catch((error: unknown) => {
+            console.error(kleur.red("[flows] stopping the runner failed:"), error);
+          });
+          void Promise.race([stopped, Bun.sleep(5000)]).finally(() =>
+            process.exit(exitCodes[signal]),
+          );
+        });
+      }
+    }
 
     const appRoutes = isDev ? null : prodRoutes();
     const server = Bun.serve<WsData>(
@@ -4060,17 +4592,6 @@ export default undefined;
       server.publish(topic, frame);
     });
 
-    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
-    if (isDev) {
-      if (studioCfg.enabled) {
-        console.log(
-          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
-        );
-      }
-      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
-    }
-    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
-
     // Import every .server module and register its rpc() exports. The server
     // learns what is callable by looking at what the built module exported,
     // rather than from a compiler pass, so the registry cannot disagree with
@@ -4081,7 +4602,21 @@ export default undefined;
         error instanceof Error ? error.message : error,
       );
     };
-    const rpcCount = await registerServerModules(projectPath, reportRpcFailure);
+    // Before the announcement, so "Server active" means every function answers.
+    const registering = registerServerModules(projectPath, reportRpcFailure);
+    rpcModulesReady = registering;
+    const rpcCount = await registering;
+
+    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
+    if (isDev) {
+      if (studioCfg.enabled) {
+        console.log(
+          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
+        );
+      }
+      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+    }
+    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
     if (rpcCount > 0) {
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
     }
@@ -4166,6 +4701,7 @@ export default undefined;
             warnedRequestReads.clear();
             // A middleware may have been added, edited, broken or fixed.
             void reloadMiddleware();
+            refreshEndpointIssues(true);
           }
           scheduleHmr(message);
         }
@@ -4284,7 +4820,7 @@ export default undefined;
 
     // Discover routes
     const scannedRoutes = await scanRoutes(routesDir, routesName);
-    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
     const routeIndex = createRouteIndex(routesDir, routesName);
     writeRouteMap(projectPath, routeIndex.files());
@@ -4294,6 +4830,28 @@ export default undefined;
     createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
       console.warn(kleur.yellow(line)),
     )(routeIndex);
+    // PRD-145 FR3: under "required", an endpoint that takes input without a schema stops the build.
+    {
+      const { endpointProblems, problemSummary, readValidationConfig } =
+        await import("./validation-check");
+      const { configureValidation } = await import("../../core/src/validation/mode");
+      const validation = readValidationConfig(fastConfig?.validation);
+      // Pre-rendered pages call server functions as fast start would.
+      configureValidation(validation);
+      if (validation.mode === "required") {
+        const problems = endpointProblems(
+          projectPath,
+          routeIndex.files().map((file) => file.filePath),
+          findServerModules(projectPath),
+        );
+        if (problems.length > 0) {
+          console.error("");
+          for (const problem of problems) console.error(kleur.red(problem.text));
+          console.error(kleur.red(`\n✖ ${problemSummary(problems)}\n`));
+          process.exit(1);
+        }
+      }
+    }
     const routes = scannedRoutes
       .filter((entry) => entry.hasPage)
       .map((entry) => ({
@@ -4301,13 +4859,25 @@ export default undefined;
         filePath: entry.filePath,
         loader: entry.hasLoader,
         serverNav: entry.navigation === "server",
+        flowSteps: entry.flowSteps,
       }));
+    // PRD-150: a route at a urls flow's step path would shadow that step.
+    for (const entry of scannedRoutes) {
+      for (const line of entry.flowStepProblems ?? [])
+        console.warn(kleur.yellow(`[flows] ${line}`));
+    }
+    const stepCollisions = flowStepCollisions(scannedRoutes);
+    if (stepCollisions.length > 0) {
+      for (const line of stepCollisions) console.error(kleur.red(`✖ ${line}`));
+      process.exit(1);
+    }
 
     const entrypoints = routes.map((r) => r.filePath);
 
     // Every layout is an entrypoint, so its CSS is a chunk of its own (build.ts layoutIdentities).
     const layoutFiles = routeIndex.layoutFiles().sort();
     entrypoints.push(...layoutFiles);
+
     const knownLayouts = new Set(layoutFiles);
     const layoutChains = routes.map((r) =>
       layoutChain(routesDir, r.filePath, (file) => knownLayouts.has(file)),
@@ -4334,7 +4904,7 @@ export default undefined;
           : `import Route${i} from ${JSON.stringify(r.filePath)};`,
       );
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader} }`,
+        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
       );
     }
 
@@ -4439,7 +5009,10 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
         (route.socketFile === undefined
           ? ""
           : `, socketFile: ${JSON.stringify(route.socketFile)}`) +
-        (route.navigation === undefined ? "" : `, navigation: ${JSON.stringify(route.navigation)}`);
+        (route.navigation === undefined
+          ? ""
+          : `, navigation: ${JSON.stringify(route.navigation)}`) +
+        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`);
       return (
         `{ path: ${JSON.stringify(route.path)}, file: ${JSON.stringify(route.file)}, ` +
         `hasPage: ${route.hasPage}, hasLoader: ${route.hasLoader}${optional}, ` +
@@ -4471,6 +5044,15 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
       return `${JSON.stringify(rel)}: { filePath: ${JSON.stringify(rel)}, load: () => ${idFor(rel)} }`;
     });
 
+    // The app's own email link page (PRD-150): fast start renders it on the server only.
+    const flowLinkFile = FLOW_LINK_PAGE_EXTENSIONS.map((ext) =>
+      join(routesDir, `_flow-link.${ext}`),
+    ).find((candidate) => existsSync(candidate));
+    const flowLinkEntry =
+      flowLinkFile === undefined
+        ? "null"
+        : `{ filePath: ${JSON.stringify(relative(projectPath, flowLinkFile))}, load: () => ${idFor(relative(projectPath, flowLinkFile))} }`;
+
     const manifestSource = `
 // Auto-generated route manifest. Do not edit.
 //
@@ -4492,6 +5074,8 @@ export const middleware = [
 export const layouts = {
   ${manifestLayoutEntries.join(",\n  ")}
 };
+
+export const flowLinkPage = ${flowLinkEntry};
 `;
     await Bun.write(manifestPath, manifestSource);
 
@@ -4546,6 +5130,15 @@ export const layouts = {
             contents: buildServerModuleStub(shown, source),
             loader: "ts" as const,
           };
+        });
+
+        // A flow file is server code too (PRD-150): the browser gets a handle per flow.
+        build.onLoad({ filter: /\.flow\.(tsx|ts|jsx|js)$/ }, async (args) => {
+          const source = await Bun.file(args.path).text();
+          const shown = args.path.startsWith(projectPath)
+            ? args.path.slice(projectPath.length).replace(/^[/\\]/, "")
+            : args.path;
+          return { contents: buildFlowModuleStub(shown, source), loader: "ts" as const };
         });
 
         // The HMR registry is imported unconditionally by h.ts and state.ts and
@@ -4626,6 +5219,22 @@ export const layouts = {
         cssPlugin,
       ],
     });
+
+    // PRD-149 FR6: each flow file bundled with its imports; fast start saves the versions.
+    {
+      const { flowsEnabled, flowsPinning, writeFlowBundles } = await import("./flows");
+      if (flowsEnabled(fastConfig) && flowsPinning(fastConfig)) {
+        try {
+          const bundles = await writeFlowBundles(projectPath, outDir);
+          if (bundles.length > 0) {
+            console.log(kleur.dim(`   Flows: ${bundles.length} flow file(s) bundled for pinning`));
+          }
+        } catch (e) {
+          console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+          process.exit(1);
+        }
+      }
+    }
 
     const duration = Math.round(performance.now() - buildStartTime);
 
@@ -4871,6 +5480,27 @@ console.log("[binary] argv spoofed");
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
     break;
+  }
+
+  // PRD-149: `fast flows upgrade <flow>`; PRD-151: list, show, retry, cancel, send, advance.
+  case "flows": {
+    const { loadFastConfig } = await import("./routes-dir");
+    const { runFlowsCommand } = await import("./flows");
+    const projectPath = process.cwd();
+    let fastConfig: Record<string, unknown> | undefined;
+    try {
+      fastConfig = await loadFastConfig(projectPath);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    const code = await runFlowsCommand({
+      projectPath,
+      config: fastConfig,
+      args: process.argv.slice(process.argv.indexOf("flows") + 1),
+      error: (line) => console.error(kleur.red(line)),
+    });
+    process.exit(code);
   }
 
   // PRD-126: the resolved fast.config.ts, each value marked as from the file or a default.

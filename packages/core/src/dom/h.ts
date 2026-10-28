@@ -293,6 +293,34 @@ function refusedName(key: string): boolean {
   return refused;
 }
 
+// HTML boolean attributes: their presence is the value, so `disabled="false"` disables.
+export const _BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "default",
+  "defer",
+  "disabled",
+  "formnovalidate",
+  "hidden",
+  "inert",
+  "ismap",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
 function ssrAttribute(key: string, value: unknown): string {
   if (refusedName(key)) {
     _ssrFlag = false;
@@ -315,6 +343,12 @@ function ssrAttribute(key: string, value: unknown): string {
   _ssrFlag = reactive;
   if ((val === null || val === undefined) && omitsNullish(key)) return "";
   if (isAbsentHandler(key, val)) return "";
+  if (_BOOLEAN_ATTRIBUTES.has(key.toLowerCase())) {
+    // A forwarded optional prop (disabled={props.disabled}) with none given is off, as the
+    // client's `el.disabled = undefined` is.
+    if (val === null || val === undefined || val === false) return "";
+    if (val === true) return ` ${key}`;
+  }
 
   if (key === "className") return ` class="${escapeAttr(String(val))}"`;
   if (key === "style") {
@@ -601,6 +635,8 @@ export function _ssrAttrText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   // A number's text has no & and no quote.
   if (typeof value === "number") return `${value}`;
+  // A boolean attribute may be left out, which only ssrAttribute can do.
+  if (typeof value === "boolean") return null;
   if (typeof value === "object" ? value !== null : typeof value === "function") return null;
   return escapeAttr(String(value));
 }

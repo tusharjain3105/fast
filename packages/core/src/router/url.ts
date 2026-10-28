@@ -269,8 +269,8 @@ export function _setServerUrlSource(source: (() => RouteUrl | null) | null): voi
   serverUrlSource = source;
 }
 
-// What `url` reads on the server outside any request scope (an API handler with
-// no middleware, a socket, module init in `fast start`, a bare renderToString):
+// What `url` reads on the server outside any request scope (a socket, module init
+// in `fast start`, a bare renderToString):
 // never the singleton, which holds whatever page request ran last (PRD-117).
 const NO_REQUEST_URL: RouteUrl = { href: "http://localhost/", pattern: "" };
 

@@ -103,6 +103,19 @@ describe("decodeIncoming() - client to server frames", () => {
     });
   });
 
+  it("the body guard refuses a prototype key or a deep frame, with or without a schema", async () => {
+    for (const definition of [asAny(defineSocket({})), asAny(defineSocket({ receive: text }))]) {
+      expect(await decodeIncoming(definition, '{"text":"hi","x":{"__proto__":{}}}')).toEqual({
+        ok: false,
+        issues: ['Key "__proto__" is not allowed'],
+      });
+      expect(await decodeIncoming(definition, "[".repeat(100_000) + "]".repeat(100_000))).toEqual({
+        ok: false,
+        issues: ["Nested deeper than 64 levels"],
+      });
+    }
+  });
+
   it("decodes a binary frame as UTF-8 text", async () => {
     expect(await decodeIncoming(asAny(defineSocket({})), Buffer.from('{"b":2}'))).toEqual({
       ok: true,

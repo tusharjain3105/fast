@@ -1,4 +1,5 @@
 // bun run bench [suite...] [--only a,b] [--runtime node|bun]
+//   server only: [--routes a,b] [--connections 50,200] [--duration seconds] [--no-batteries]
 // FAST_BENCH_RESULTS_DIR redirects saved runs, so tests never write into bench/results/.
 import { join } from "node:path";
 

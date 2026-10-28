@@ -20,6 +20,7 @@ import { parseSync, Visitor } from "oxc-parser";
 
 import { expandReactiveAliases } from "./aliases";
 import { compileIconImports, type IconCompileOptions } from "./icons";
+import { isFlowModuleSpecifier } from "./route-exports";
 import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
@@ -360,14 +361,18 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
   const storeRootIds = new Set<string>();
   const importedIds = new Set<string>();
   const preferenceIds = new Set<string>();
+  // Names imported from a `.flow` module: `x.use()` on one is a flow handle (PRD-150).
+  const flowImportIds = new Set<string>();
 
   const visitor = new Visitor({
     // oxlint-disable-next-line typescript/no-explicit-any -- Visitor pattern
     ImportDeclaration(node: any) {
       if (node.importKind === "type") return;
+      const fromFlow = isFlowModuleSpecifier(String(node.source?.value ?? ""));
       for (const specifier of node.specifiers ?? []) {
         if (specifier.importKind === "type") continue;
         importedIds.add(specifier.local.name as string);
+        if (fromFlow) flowImportIds.add(specifier.local.name as string);
       }
     },
     VariableDeclarator(node: VariableDeclarator) {
@@ -375,6 +380,12 @@ function collectReactiveIdentifiers(program: Program): ReactiveIdentifiers {
         const calleeName = factoryName((node.init as CallExpression).callee as Expression);
         if (calleeName === null) return;
         const varName = (node.id as BindingIdentifier).name;
+        // A flow handle's fields are signals behind getters: read through its members.
+        const [root, member] = calleeName.split(".");
+        if (Object.is(member, "use") && flowImportIds.has(root)) {
+          storeIds.add(varName);
+          return;
+        }
         if (SIGNAL_FACTORIES.has(calleeName)) {
           signalIds.add(varName);
         } else if (STORE_FACTORIES.has(calleeName)) {

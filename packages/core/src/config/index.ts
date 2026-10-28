@@ -109,6 +109,28 @@ export interface FastStudioConfig {
   path?: string;
 }
 
+/** Flows (PRD-149): which code a run executes. */
+export interface FastFlowsConfig {
+  /**
+   * Runs finish on the bundled flow code they started with. `false` runs every run on
+   * the latest code; `fast dev` never pins.
+   *
+   * Default: true
+   */
+  pin?: boolean;
+  /**
+   * Shares live updates between processes: each change to a run is published here, and
+   * every process pushes it to the pages it serves. An `@fast/cache` instance on Redis
+   * fits as it is. Without it, live updates reach the pages one process serves.
+   *
+   * Default: none
+   */
+  pubsub?: {
+    publish(channel: string, payload: unknown): Promise<void>;
+    subscribe(channel: string, handler: (payload: unknown) => void): Promise<() => Promise<void>>;
+  };
+}
+
 /** Icon components: `~icons/<set>/<name>` imports and `.svg?component` files. */
 export interface FastIconsConfig {
   /**
@@ -376,7 +398,32 @@ export interface FastSecurityHeadersConfig {
   crossOriginResourcePolicy?: CrossOriginResourcePolicyValue | false;
 }
 
-/** Security headers and the Content-Security-Policy, on every response the server sends. */
+/** `security.json`: each limit a positive whole number, or `false` for none. */
+export interface FastSecurityJsonConfig {
+  /**
+   * How deep objects and arrays may nest; `{ "a": [1] }` is 2 deep.
+   *
+   * Default: 64
+   */
+  maxDepth?: number | false;
+  /**
+   * The most keys one object may have.
+   *
+   * Default: 1000
+   */
+  maxKeys?: number | false;
+  /**
+   * The most characters (UTF-16 code units) a string or an object key may have.
+   *
+   * Default: 1048576
+   */
+  maxStringLength?: number | false;
+}
+
+/**
+ * Security headers and the Content-Security-Policy on every response the server sends, and
+ * what the server refuses at the request boundary.
+ */
 export interface FastSecurityConfig {
   /**
    * The Content-Security-Policy, on HTML responses. `false` turns it off.
@@ -390,6 +437,55 @@ export interface FastSecurityConfig {
    * Default: each field's default
    */
   headers?: FastSecurityHeadersConfig | false;
+  /**
+   * The most bytes a request body may have. A larger body is refused with 413 before it is
+   * read, by its `Content-Length` or as it arrives. A body under it is held in memory whole,
+   * so this is also each request's memory bound; `false` removes the cap and the bound.
+   *
+   * Default: 1048576
+   */
+  bodyLimit?: number | false;
+  /**
+   * Limits on every JSON body Fast parses (route `ctx.body`, `route()` bodies, `rpc()`
+   * calls), checked before any schema or handler. A body over one, or with a
+   * `__proto__`, `constructor` or `prototype` key at any depth, is a 400.
+   *
+   * Default: each field's default
+   */
+  json?: FastSecurityJsonConfig;
+  /**
+   * In `fast start`, an unexpected throw in a handler, loader, page, middleware or `rpc()`
+   * answers a generic body with a request id; the server log has the message, stack and
+   * cause under that id. `error(status, message)` still sends its message. `fast dev` always
+   * shows the error. `false` sends the message from handlers, `rpc()` and middleware in
+   * production; a failed page still shows a plain "Internal Server Error" page.
+   *
+   * Default: true, in fast start only
+   */
+  hideErrors?: boolean;
+  /**
+   * A POST, or a PUT, PATCH or DELETE with a body, whose body is form-encoded, multipart,
+   * `text/plain`, untyped or absent must carry the visitor's CSRF token (a `_csrf` field or
+   * the `X-Fast-Csrf` header) matching its cookie, which `csrfToken()` issues, or it is
+   * refused with 403 before any middleware or handler runs. A method no handler takes
+   * still answers 405. JSON is refused cross-site by the browser's preflight and needs no
+   * token. A route opts out with `export const csrf = false`; `false` here turns the check
+   * off for the app.
+   *
+   * Default: true
+   */
+  csrf?: boolean;
+}
+
+/** `validation` as an object: input stays `"required"`, and these fields are set. */
+export interface FastValidationConfig {
+  /**
+   * Run response schemas: what a handler returns is sent as the schema's output, with
+   * undeclared fields removed. `false` sends what a handler returns as it is.
+   *
+   * Default: true
+   */
+  responses?: boolean;
 }
 
 /**
@@ -562,17 +658,37 @@ export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesCon
    */
   studio?: boolean | FastStudioConfig;
   /**
+   * Flows: `fast dev` and `fast start` import every `.flow.ts` file under `flows/` and run
+   * the flow runner when at least one exists. `false` loads none and starts no runner; an
+   * object configures them.
+   *
+   * Default: true
+   */
+  flows?: boolean | FastFlowsConfig;
+  /**
    * Icon components from Iconify sets and SVG files.
    *
    * Default: each field's default
    */
   icons?: FastIconsConfig;
   /**
-   * Security headers and the Content-Security-Policy.
+   * Security headers, the Content-Security-Policy and the request boundary.
    *
    * Default: each field's default
    */
   security?: FastSecurityConfig;
+  /**
+   * Schemas on route handlers and server functions. `"required"`: `fast build` fails, and
+   * `fast dev` shows an overlay error, for each route handler that reads `body`, `query`,
+   * `params` or `headers`, and each `rpc()` with parameters, that has no schema.
+   * `"optional"`: schemas run where given, none is required. `false`: every schema is
+   * ignored, input and response, so an undeclared field such as `passwordHash` is sent;
+   * the JSON body guard stays on. An object keeps
+   * `"required"` and sets its fields, as `{ responses: false }`.
+   *
+   * Default: "required"
+   */
+  validation?: "required" | "optional" | false | FastValidationConfig;
   /**
    * Visitor preferences right on the first paint (theme, density, font scale), each stored
    * in a `fast-pref-<name>` cookie and applied to `<html>` by a script Fast puts first in

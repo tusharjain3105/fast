@@ -4,7 +4,15 @@ What a handler receives, how to reach request state from anywhere on the server,
 
 ## API
 
-A handler:
+A handler that takes input declares a schema for it with `route()`, from `@fast/core/server`:
+
+```ts
+export const POST = route({ params?, query?, headers?, body?, response? }, (ctx) => Response | value)
+```
+
+Each part is any Standard Schema (Zod 4, Valibot, ArkType). It is checked after CSRF and middleware and before the handler runs; the handler receives the schema's output, typed from it. Input that fails answers 422 `application/problem+json` with `issues`, a body that cannot be read 400. With `response`, what the handler returns is sent as that schema's output, undeclared fields removed. Under the default `validation: "required"`, `fast build` fails for a handler that reads `body`, `query`, `params` or `headers` without one. The rules, the error format and the off switches are in [validation](validation.mdx).
+
+A plain handler, for one that takes no input (or an app on `validation: "optional"`):
 
 ```ts
 export async function GET(ctx: RouteHandlerContext): Promise<Response>
@@ -14,10 +22,14 @@ interface RouteHandlerContext {
   url: URL;                                  // the request URL: pathname, searchParams
   params: Record<string, string | string[]>; // a catch-all is string[]
   query: Record<string, string>;
-  body?: unknown;                            // parsed for methods that carry one
+  body?: unknown;                            // a JSON body, parsed; otherwise undefined
   [key: string]: unknown;
 }
 ```
+
+Inside `route()`, `params`, `query` and `body` are the schemas' outputs instead, and `headers` (lowercase names) exists when a headers schema is given. A plain handler's `query` keeps the last value of a repeated key; a query schema receives repeated keys as an array.
+
+In a plain handler, `body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. Inside `route()` with a `body` schema, a form (`application/x-www-form-urlencoded` or `multipart/form-data`) arrives as an object, with repeated names as arrays and files as `File`, and `text/plain` as a string; see [validation](validation.mdx#forms). Either way the body is read from a copy, so a handler can still read the request itself: `await request.formData()`, `await request.text()` (within `security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
 
 `Ctx<"/users/[id]">` is the same context with `params` typed from the route map. A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
 
@@ -34,7 +46,7 @@ interface HttpError extends Error {
 }
 ```
 
-`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500 with the error logged and not exposed.
+`throw error(404, "No such riff")` from a handler, a `loader` or an `upgrade` hook answers with that status. A handler answers `{ error: message }` JSON; a page load gets a plain status page; an `upgrade` answers the message as text. Without a message, the status's standard text is used (`error(401)` is "Unauthorized"). Any other throw is a 500. `fast dev` sends its message (a page gets the error overlay); `fast start` sends `{ error: "Internal Server Error", requestId }` (a page gets a plain 500 page with the id) and logs the message, stack and cause under that id. `security.hideErrors: false` sends the message from handlers, `rpc()` and middleware in production; a page then shows a plain "Internal Server Error" page.
 
 Ambient request state, from `@fast/core/server`:
 
@@ -109,22 +121,30 @@ The ambient path is the one that needs a guard, and it has one. Returning `null`
 
 ```ts
 // routes/api/riffs.ts
+import { route } from "@fast/core/server";
+import { z } from "zod";
+
 import { json, errorResponse } from "../../../lib/http";
 
-export async function GET({ query }: RouteHandlerContext) {
-  const limit = Number(query.limit ?? 20);
-  return json(await listRiffs(db, { limit }));
-}
+export const GET = route(
+  { query: z.object({ limit: z.coerce.number().int().max(100).default(20) }) },
+  async ({ query }) => json(await listRiffs(db, { limit: query.limit })),
+);
 
-export async function POST({ body, request }: RouteHandlerContext) {
-  try {
-    const user = await requireUser(request);
-    return json(await createRiff(db, user, body), 201);
-  } catch (error) {
-    return errorResponse(error);
-  }
-}
+export const POST = route(
+  { body: z.object({ title: z.string().trim().min(1).max(80), bpm: z.number().int() }) },
+  async ({ body, request }) => {
+    try {
+      const user = await requireUser(request);
+      return json(await createRiff(db, user, body), 201);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  },
+);
 ```
+
+`params` and `query` reach the schema as raw strings, so a number needs `z.coerce.number()`. Normalise in the schema too (`.trim()`, `.toLowerCase()` on an email), so the handler only sees clean values. A handler that returns a `Response`, as `json()` does here, skips a response schema: return the value itself when you want the schema to cut it to the declared fields, and keep `Response` for streams, files, redirects and cookies set on the response.
 
 A handler can authenticate itself, as above. To cover a whole directory at once, put the check in a `_middleware.ts` beside the routes: it runs on the server for every page, route handler and `rpc()` call beneath it. A client-side [guard](../routing/navigation.mdx) does not count: a guard runs in the browser and an attacker is not using your browser.
 
@@ -142,7 +162,7 @@ const middleware: Middleware = async (ctx, next) => {
 export default middleware;
 ```
 
-One function per file, composed by directory depth with the root outermost. A `_middleware.ts` inside a `(name)` route group covers the routes filed under that group rather than a URL prefix, and runs after the URL middleware above it; see [route groups](../routing/introduction.mdx#route-groups). `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500 with the error logged and not exposed. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
+One function per file, composed by directory depth with the root outermost. A `_middleware.ts` inside a `(name)` route group covers the routes filed under that group rather than a URL prefix, and runs after the URL middleware above it; see [route groups](../routing/introduction.mdx#route-groups). `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500, its message hidden behind a request id in `fast start` as for a handler. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
 
 Cookies:
 
@@ -151,6 +171,26 @@ const cookies = createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
 const theme = cookies.get("theme") ?? "light";
 cookies.set("theme", "dark", { maxAge: 31_536_000, sameSite: "lax", path: "/" });
 ```
+
+`Fast.server.cookies` is the request's own jar: a cookie set or deleted through it, from a
+page, a loader, a handler, a middleware or an `rpc()` call, reaches the response as one
+`Set-Cookie` header each, after any the response set itself. Such a response is sent with
+`Cache-Control: private, no-store` unless it already says `private` or `no-store`, and a
+static, ISR or PPR page whose fill writes a cookie is not cached (BYPASS, as for a read).
+
+```ts
+import { Fast } from "@fast/core/server";
+
+export function POST() {
+  Fast.server.cookies.set("theme", "dark", { maxAge: 31_536_000, path: "/" });
+  return { ok: true };
+}
+```
+
+`set` defaults to `Path=/`, `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV` is
+`production` (as under `fast start`); an option you pass wins. `delete` expires the cookie
+at `Path=/`. A cookie the browser's JavaScript has to
+read says `httpOnly: false`.
 
 For sessions, use [`@fast/session`](../data/session.mdx) rather than setting cookies by hand. It signs the payload, forces `httpOnly`, and turns `secure` on in production.
 
@@ -161,10 +201,11 @@ For sessions, use [`@fast/session`](../data/session.mdx) rather than setting coo
 | Handler signature | `(ctx) => Response`, params and body pre-parsed | `(request, { params }) => Response`, body parsed by you | `({ request, params }) => Response` | `({ request, params })` |
 | Ambient request | `Fast.server`, AsyncLocalStorage | `headers()`, `cookies()`, request-scoped functions | `Astro.request`, `Astro.locals` | `getWebRequest()` |
 | Cookies | `CookieAPI`, staged writes | `cookies()` read and write | `Astro.cookies` | `getCookie` / `setCookie` |
-| Middleware | `_middleware.ts`, chosen by directory | `middleware.ts`, runs before every matching request | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
-| Body parsing | Automatic into `ctx.body` | `await request.json()` | Manual | Depends |
+| Middleware | `_middleware.ts`, chosen by directory | `proxy.ts` (renamed from `middleware.ts` in v16, which is deprecated), one file at the project root with a `matcher` | `middleware.ts` | Route `beforeLoad`, server middleware on functions |
+| Body parsing | A JSON body, automatically into `ctx.body` | `await request.json()` | Manual | Depends |
+| Input schemas (official docs, 2026-10-27) | `route({ params, query, headers, body })`, required where input is read | Not built in: read `request.json()`; the docs suggest `zod-form-data` for forms | Not built in for endpoints | Not built in for server routes |
 
-Middleware is where the designs differ most. Next's `middleware.ts` is one file for the application with a `matcher` deciding what it covers. Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
+Middleware is where the designs differ most. Next's `proxy.ts` (formerly `middleware.ts`) is one file for the application with a `matcher` deciding what it covers ([Next.js `proxy.js` reference](https://nextjs.org/docs/app/api-reference/file-conventions/proxy), checked 2026-10-27). Fast's is chosen by the directory a route lives in, so moving a route into a protected directory protects it, and a 404 under that directory is covered too. It wraps `rpc()` calls as well as pages and handlers, so the server functions and the routes share one security model rather than two.
 
 `Astro.locals` plus its middleware is the same pattern and works well: middleware populates `locals`, handlers read it.
 
@@ -172,16 +213,25 @@ The place Fast's version is nicer is testing. A handler is a plain function of a
 
 ## Examples
 
-Reading params, query and body in one route:
+Reading params and body in one route, with the row cut to what the client may see:
 
 ```ts
 // routes/riff/[id].ts
-export async function PATCH({ params, body, request }: RouteHandlerContext) {
-  const user = await requireUser(request);
-  const riff = await findRiff(db, Number(params.id));
-  if (riff.authorId !== user.id) throw new RiffError("forbidden", "Not your riff.");
-  return json(await updateRiff(db, riff.id, body));
-}
+const Riff = z.object({ id: z.number(), title: z.string(), bpm: z.number() });
+
+export const PATCH = route(
+  {
+    params: z.object({ id: z.coerce.number().int() }),
+    body: z.object({ title: z.string().trim().min(1).max(80) }),
+    response: Riff,
+  },
+  async ({ params, body, request }) => {
+    const user = await requireUser(request);
+    const riff = await findRiff(db, params.id);
+    if (riff.authorId !== user.id) throw error(403, "Not your riff.");
+    return updateRiff(db, riff.id, body); // authorId and any other column stay here
+  },
+);
 ```
 
 A theme cookie read during SSR and used in the rendered output:

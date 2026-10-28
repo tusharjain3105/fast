@@ -41,11 +41,14 @@ Every key Fast reads:
 | `routes.ariaCurrent` | boolean | true | Give the link to the current page `aria-current="page"`. `false` turns it off. |
 | `studio` | boolean or object | true, in fast dev only | Fast Studio in `fast dev`. `false` turns it off. |
 | `studio.path` | string | "/__studio" | Where `fast dev` mounts Studio. |
+| `flows` | boolean or object | true | Load `flows/**/*.flow.ts` and run the flow runner in `fast dev` and `fast start`. `false` turns both off. |
+| `flows.pin` | boolean | true | Run each flow run on the bundled code it started with. `false` runs every run on the latest code. |
+| `flows.pubsub` | object | none | Share flow pages' live updates between processes, such as an `@fast/cache` instance on Redis. Without it they reach the pages one process serves. |
 | `icons` | object | each field's default | Icon components from `~icons/` imports and `.svg?component` files. |
 | `icons.sets` | string[] | every installed @iconify-json set | The Iconify sets `.fast/icons.d.ts` types. Needed to type sets from the full `@iconify/json`. |
 | `icons.scale` | number | 1 | Multiplies an icon's default size of `1em`. |
 | `icons.defaultClass` | string | none | A class every icon carries, before the class it is given. |
-| `security` | object | each field's default | Security headers and the Content-Security-Policy. |
+| `security` | object | each field's default | Security headers, the Content-Security-Policy and the request boundary. |
 | `security.csp` | object or false | Fast's strict policy | The Content-Security-Policy on HTML responses. `false` turns it off. |
 | `security.csp.defaultSrc` | string[] | [] | Sources added to `default-src`: the fallback for directives not set on their own. |
 | `security.csp.scriptSrc` | string[] | [] | Sources added to `script-src`: scripts; host sources matter only to browsers without 'strict-dynamic'. |
@@ -73,6 +76,15 @@ Every key Fast reads:
 | `security.headers.permissionsPolicy` | object or false | camera, microphone, geolocation and payment denied | `Permissions-Policy` by feature, merged over the default. `[]` denies a feature. |
 | `security.headers.crossOriginOpenerPolicy` | string or false | "same-origin" | `Cross-Origin-Opener-Policy`. |
 | `security.headers.crossOriginResourcePolicy` | string or false | "same-origin" | `Cross-Origin-Resource-Policy`. |
+| `security.bodyLimit` | number or false | 1048576 | The most bytes a request body may have; a larger one is a 413 before it is read. |
+| `security.json` | object | each field's default | Limits on every JSON body, checked before any schema or handler; a body over one is a 400. |
+| `security.json.maxDepth` | number or false | 64 | How deep objects and arrays may nest. `false`: no limit. |
+| `security.json.maxKeys` | number or false | 1000 | The most keys one object may have. `false`: no limit. |
+| `security.json.maxStringLength` | number or false | 1048576 | The most characters a string or key may have. `false`: no limit. |
+| `security.hideErrors` | boolean | true, in fast start only | An unexpected server error answers a generic body with a request id; the log has the rest. |
+| `security.csrf` | boolean | true | An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403. |
+| `validation` | string, false or object | "required" | `"required"`: `fast build` fails for each endpoint that takes input without a schema. `"optional"` requires none; `false` ignores every schema and stops response stripping, so an undeclared field such as `passwordHash` is sent. |
+| `validation.responses` | boolean | true | Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. `false` sends what a handler or server function returns as it is. |
 | `preferences` | object | none | Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
@@ -130,6 +142,9 @@ Caveats:
 - `lang: false` and `viewport: false` drop the attribute and the tag entirely, for an app that writes its own. There is no per-page `lang`.
 - The config is read when a command starts. Editing it under a running `fast dev` takes a restart.
 - A layout `titleTemplate` and the config's both apply, inner to outer. Set one or the other unless you want titles wrapped twice.
+- The `security.json` limits only loosen or tighten the body guard. Its prototype-key check cannot be turned off: a JSON body, `rpc()` argument or socket message with a `__proto__`, `constructor` or `prototype` key at any depth is refused, so a payload with a real `constructor` field needs the field renamed.
+- The `security.json` limits are process-wide: one setting for every route, `rpc()` and socket in the app, not per endpoint. For `rpc()` they apply to each argument, not the call's envelope.
+- Under `validation: "required"`, a route handler takes input when it reads `body`, `query`, `params` or `headers` from its context, or reads the body off the request (`request.json()`, `.text()`, `.formData()`, `.arrayBuffer()`, `.blob()`, `.bytes()`, `request.body`). Reading `request.headers` or the URL (`url.searchParams`, `new URL(request.url)`) does not count: auth headers and tracking parameters would flag nearly every handler. A handler that passes its context on whole cannot be read, so it is named too. The full rules, the `rpc()` cases and the accepted gaps are in [validation](../server/validation.mdx).
 
 ## Compared with
 
@@ -181,6 +196,8 @@ dev.fastUpdateNotice                        true                                
 routes.warnUnknownExports                   true                                                         default
 routes.ariaCurrent                          true                                                         default
 studio.path                                 "/__studio"                                                  default
+flows.pin                                   true                                                         default
+flows.pubsub                                none                                                         default
 icons.sets                                  every installed @iconify-json set                            default
 icons.scale                                 1                                                            default
 icons.defaultClass                          none                                                         default

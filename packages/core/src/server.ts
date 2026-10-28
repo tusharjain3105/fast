@@ -39,6 +39,7 @@ export {
   createElysiaCookieAPI,
   parseCookieHeader,
 } from "./server/cookie";
+export { CSRF_COOKIE, CSRF_FIELD, csrfToken } from "./server/csrf";
 export { deriveLocale, deriveUser } from "./server/derive";
 export type { ElysiaResponseSet } from "./server/headers";
 export { getHeader, setHeader } from "./server/headers";
@@ -56,3 +57,11 @@ export {
 } from "./socket/define";
 export { publish } from "./socket/publish";
 export type { StandardSchemaV1 } from "./socket/standard-schema";
+export { isValidationError, type ValidationError, type ValidationIssue } from "./validation/error";
+export { isResponseValidationError, type ResponseValidationError } from "./validation/response";
+export {
+  route,
+  type RouteInput,
+  type RouteSchemas,
+  type ValidatedRouteHandler,
+} from "./validation/route";

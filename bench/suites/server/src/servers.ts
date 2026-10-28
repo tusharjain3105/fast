@@ -22,6 +22,8 @@ export interface ServerTarget {
    * error handler on every request: loaded with the session cookie, plus a /me route.
    */
   batteries?: boolean;
+  /** Serves /ws-echo and /ws-broadcast; only these targets get the ws scenarios. */
+  sockets?: boolean;
 }
 
 export interface RunningServer {
@@ -80,6 +82,7 @@ export const SERVER_TARGETS: ServerTarget[] = [
     // A production build of the current source, served by `fast start` as users run it.
     prepare: () => run([process.execPath, fastCli, "build", fastApp], repoRoot, "fast build"),
     command: (port) => [process.execPath, fastCli, "start", fastApp, "--port", String(port)],
+    sockets: true,
   },
   {
     id: "elysia",
@@ -88,6 +91,7 @@ export const SERVER_TARGETS: ServerTarget[] = [
     cwd: join(appsDir, "elysia"),
     prepare: installApp("elysia"),
     command: () => [process.execPath, "server.tsx"],
+    sockets: true,
   },
   {
     id: "hono",

@@ -206,7 +206,7 @@ export const GROUPS: Group[] = [
         label: "Typed server functions, no endpoint to write",
         fast: {
           value: "yes",
-          note: "rpc() in a .server.ts file, types kept",
+          note: "rpc() in a .server.ts file, types kept, arguments checked by a schema",
           href: "docs/server/server-functions.mdx",
         },
         others: {

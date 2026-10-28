@@ -147,8 +147,15 @@ export function trackRequestReads(
         record(`cookie "${name}"`);
         return real.cookies.get(name);
       },
-      set: (name, value, options) => real.cookies.set(name, value, options),
-      delete: (name) => real.cookies.delete(name),
+      // A write is per visitor too: a cached page would hand one visitor's cookie to all.
+      set(name, value, options) {
+        record(`cookie write "${name}"`);
+        real.cookies.set(name, value, options);
+      },
+      delete(name) {
+        record(`cookie write "${name}"`);
+        real.cookies.delete(name);
+      },
     };
     function recordHeader(key: PropertyKey): void {
       if (typeof key === "string") record(`header "${key.toLowerCase()}"`);

@@ -28,7 +28,12 @@ if (typeof window !== "undefined") {
 
     // Wire logout imperatively (layout events don't hydrate yet).
     document.querySelector('[data-testid="logout-btn"]')?.addEventListener("click", async () => {
-      await fetch("/api/auth/logout", { method: "POST" });
+      // A JSON body: a bodyless post would need the CSRF token (PRD-78), JSON never does.
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
       window.location.href = "/";
     });
   };

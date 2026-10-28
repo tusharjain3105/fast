@@ -48,7 +48,8 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 4b. PRD-100 @fast/auth on Fast's server and in the browser (after PRD-68 and PRD-88), then PRD-98 create-fast's auth option.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
-7. PRD-138 e2e suites from different checkouts do not collide on a port (Draft, decisions pending; hit during PRD-136, 2026-10-20). A small dev-tooling fix that can run any time.
+7. PRD-138 e2e suites from different checkouts do not collide on a port (Shipped 2026-10-25; hit during PRD-136, 2026-10-20). A small dev-tooling fix that can run any time.
+8. Flows, the USP (approved 2026-10-25; started now on the user's word, ahead of the post-beta slot in PRD-149's Q9): PRD-149 the engine (no unbuilt dependencies), then PRD-150 the page side (after PRD-149, PRD-78 and PRD-145), then PRD-151 Studio and `fast flows` (after PRD-149).
 
 ### Decisions taken by the PM on the user's delegation (2026-10-11), for later review
 
@@ -337,6 +338,10 @@ which is done.
 |---|---|---|
 | PRD-77 | Headers and strict CSP, nonce or hash per render mode, with no configuration | Large |
 | PRD-78 | The request boundary: CSRF for non-JSON posts, hardened cookie defaults, no leaked error messages, body-size cap | Medium |
+| PRD-145 | Runtime validation: `route()` and `rpc(schema, fn)` with any Standard Schema library, `validation: "required"` by default, 422/400 problem+json, response schemas that never leak an undeclared field, JSON body guard. After PRD-78 | Large |
+| PRD-146 | `rateLimit()` middleware and the real client IP behind a proxy (`server.trustProxy`). After PRD-78 | Medium |
+| PRD-147 | Request timeout, access log, host allowlist. After PRD-146 | Small |
+| PRD-148 | `sanitizeHtml()` and a raw-HTML prop that accepts only its output. Any time | Small |
 
 The security roadmap's four open questions are answered before PRD-77 starts. This roadmap answers
 one of them: the apps in `apps/` migrate **during** the work, because they are the only evidence the

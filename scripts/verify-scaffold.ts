@@ -190,6 +190,27 @@ async function browserFlow(app: string, label: string, base: string, combo: Comb
         page.url().includes("/articles/") && title.trim() !== "",
         page.url(),
       );
+      // Under fast start no mail transport is set, so the seeded password alone signs in
+      // (the login flow offers no code path without mail).
+      if (label === "start") {
+        await page.goto(`${base}/login`);
+        await page.getByTestId("login-email").fill("demo@fast.dev");
+        await page.getByTestId("login-continue").click();
+        await page.getByTestId("login-password").fill("password123");
+        await page.getByTestId("login-signin").click();
+        const user = page.getByTestId("nav-user");
+        await user
+          .filter({ hasText: "demo@fast.dev" })
+          .waitFor({ timeout: 10_000 })
+          .catch(() => {});
+        record(
+          app,
+          step("login signs in with the seeded password"),
+          ((await user.textContent()) ?? "") === "demo@fast.dev" &&
+            new URL(page.url()).pathname === "/",
+          `${page.url()} ${(await user.textContent()) ?? ""}`,
+        );
+      }
       record(app, step("no console errors"), errors.length === 0, errors[0] ?? "");
       return;
     }
@@ -360,7 +381,18 @@ async function checkConfig(
     "fast.config.ts uses defineConfig",
     source.includes('import { defineConfig } from "@fast/core/config";'),
   );
-  const listed = await sh(["bun", "x", "tsc", "--noEmit", "-p", ".", "--listFilesOnly"], appDir, env);
+  // PRD-145: the scaffold builds under the default validation: "required", never an opt-out.
+  record(
+    app,
+    "fast.config.ts keeps validation required",
+    !/^\s*validation\s*:/m.test(source),
+    source.match(/^\s*validation\s*:.*$/m)?.[0]?.trim() ?? "",
+  );
+  const listed = await sh(
+    ["bun", "x", "tsc", "--noEmit", "-p", ".", "--listFilesOnly"],
+    appDir,
+    env,
+  );
   record(app, "type-check covers fast.config.ts", listed.output.includes("/fast.config.ts"));
 
   // PRD-77: the scaffold's commented security example, uncommented, type-checks.
@@ -410,7 +442,9 @@ async function checkConfig(
     app,
     "fast config resolves the title and lang",
     resolved.code === 0 && parsed.title === title && parsed.lang === "en",
-    resolved.code === 0 ? JSON.stringify({ title: parsed.title, lang: parsed.lang }) : resolved.output.trim(),
+    resolved.code === 0
+      ? JSON.stringify({ title: parsed.title, lang: parsed.lang })
+      : resolved.output.trim(),
   );
 }
 

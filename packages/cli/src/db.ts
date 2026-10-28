@@ -24,6 +24,16 @@ export class CLIError extends Error {
 // Schema helpers — generate SQL DDL from TableDef, apply to SQLite
 // ---------------------------------------------------------------------------
 
+function defaultSQL(value: string | number | null): string {
+  if (value === null) return "NULL";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new CLIError(`A column default must be a finite number, got ${value}`);
+    return String(value);
+  }
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
 function buildColumnSQL(name: string, def: ColumnDef): string {
   let sql = `"${name}" ${def.type.toUpperCase()}`;
   if (def.primaryKey) sql += " PRIMARY KEY";
@@ -31,6 +41,7 @@ function buildColumnSQL(name: string, def: ColumnDef): string {
   if (def.autoIncrement && def.primaryKey) sql += " AUTOINCREMENT";
   if (def.notNull && !def.primaryKey) sql += " NOT NULL";
   if (def.unique && !def.primaryKey) sql += " UNIQUE";
+  if (def.default !== undefined) sql += ` DEFAULT ${defaultSQL(def.default)}`;
   return sql;
 }
 

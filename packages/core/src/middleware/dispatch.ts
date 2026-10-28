@@ -16,7 +16,9 @@ export interface MiddlewareDispatchOptions {
   entries: () => readonly MiddlewareEntry[];
   /** Framework-owned paths that never run user middleware. */
   reservedPrefixes: readonly string[];
-  onError?: (describe: string, error: unknown) => void;
+  onError?: (describe: string, error: unknown, requestId?: string) => void;
+  /** Passed to the chain: a middleware's own throw answers generically. */
+  hideErrors?: boolean;
 }
 
 export type MiddlewareDispatch = (
@@ -56,7 +58,10 @@ export function createMiddlewareDispatch(options: MiddlewareDispatchOptions): Mi
     const response = await withRequestContext(request, async () => {
       const ctx = serverStorage.getStore();
       if (ctx === undefined) return handler();
-      return runChain(chain, Object.assign(ctx, { url }), handler, { onError: options.onError });
+      return runChain(chain, Object.assign(ctx, { url }), handler, {
+        onError: options.onError,
+        hideErrors: options.hideErrors,
+      });
     });
 
     // A Fast navigation cannot act on a 302: fetch() follows it and hands back

@@ -208,6 +208,17 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   pprPatchDelay?: number;
 
   /**
+   * `false`: this route's POST, PUT, PATCH and DELETE handlers take a form, text/plain or
+   * untyped request without the visitor's CSRF token. For a webhook, whose sender has no
+   * token; anything a browser posts should keep the check. Must be the literal `false`.
+   *
+   * Default: checked, a form or untyped request needs the visitor's token
+   *
+   * @example export const csrf = false;
+   */
+  csrf?: false;
+
+  /**
    * `false`: the page is sent with no client script, so nothing in it is interactive.
    *
    * Default: `true`, the page boots the client and hydrates

@@ -21,6 +21,12 @@ export interface ConfigKeyInfo {
 
 export const DEFAULT_LANG = "en";
 export const DEFAULT_VIEWPORT = "width=device-width, initial-scale=1";
+/** The largest request body the server takes by default: 1 MiB. */
+export const DEFAULT_BODY_LIMIT = 1_048_576;
+/** The body guard's defaults: how deep a JSON body may nest, keys per object, string length. */
+export const DEFAULT_JSON_MAX_DEPTH = 64;
+export const DEFAULT_JSON_MAX_KEYS = 1000;
+export const DEFAULT_JSON_MAX_STRING_LENGTH = 1_048_576;
 
 const BLOCK_DEFAULT = "each field's default";
 
@@ -302,6 +308,32 @@ export const CONFIG_KEYS = [
     summary: "Where `fast dev` mounts Studio.",
   },
   {
+    path: "flows",
+    type: "boolean or object",
+    accepts: ["boolean", "object"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "Load `flows/**/*.flow.ts` and run the flow runner in `fast dev` and `fast start`. `false` turns both off.",
+  },
+  {
+    path: "flows.pin",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "Run each flow run on the bundled code it started with. `false` runs every run on the latest code.",
+  },
+  {
+    path: "flows.pubsub",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none",
+    summary:
+      "Share flow pages' live updates between processes, such as an `@fast/cache` instance on Redis. Without it they reach the pages one process serves.",
+  },
+  {
     path: "icons",
     type: "object",
     accepts: ["object"],
@@ -336,7 +368,7 @@ export const CONFIG_KEYS = [
     type: "object",
     accepts: ["object"],
     defaultText: BLOCK_DEFAULT,
-    summary: "Security headers and the Content-Security-Policy.",
+    summary: "Security headers, the Content-Security-Policy and the request boundary.",
   },
   {
     path: "security.csp",
@@ -449,6 +481,86 @@ export const CONFIG_KEYS = [
     defaultValue: "same-origin",
     defaultText: '"same-origin"',
     summary: "`Cross-Origin-Resource-Policy`.",
+  },
+  {
+    path: "security.bodyLimit",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_BODY_LIMIT,
+    defaultText: String(DEFAULT_BODY_LIMIT),
+    summary: "The most bytes a request body may have; a larger one is a 413 before it is read.",
+  },
+  {
+    path: "security.json",
+    type: "object",
+    accepts: ["object"],
+    defaultText: BLOCK_DEFAULT,
+    summary:
+      "Limits on every JSON body, checked before any schema or handler; a body over one is a 400.",
+  },
+  {
+    path: "security.json.maxDepth",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_JSON_MAX_DEPTH,
+    defaultText: String(DEFAULT_JSON_MAX_DEPTH),
+    summary: "How deep objects and arrays may nest. `false`: no limit.",
+  },
+  {
+    path: "security.json.maxKeys",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_JSON_MAX_KEYS,
+    defaultText: String(DEFAULT_JSON_MAX_KEYS),
+    summary: "The most keys one object may have. `false`: no limit.",
+  },
+  {
+    path: "security.json.maxStringLength",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultValue: DEFAULT_JSON_MAX_STRING_LENGTH,
+    defaultText: String(DEFAULT_JSON_MAX_STRING_LENGTH),
+    summary: "The most characters a string or key may have. `false`: no limit.",
+  },
+  {
+    path: "security.hideErrors",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true, in fast start only",
+    summary:
+      "An unexpected server error answers a generic body with a request id; the log has the rest.",
+  },
+  {
+    path: "security.csrf",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403.",
+  },
+  {
+    path: "validation",
+    type: "string, false or object",
+    accepts: ["string", "false", "object"],
+    oneOf: ["required", "optional"],
+    defaultValue: "required",
+    defaultText: '"required"',
+    summary:
+      '`"required"`: `fast build` fails for each endpoint that takes input without a schema. ' +
+      '`"optional"` requires none; `false` ignores every schema and stops response ' +
+      "stripping, so an undeclared field such as `passwordHash` is sent.",
+  },
+  {
+    path: "validation.responses",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. " +
+      "`false` sends what a handler or server function returns as it is.",
   },
   {
     path: "preferences",

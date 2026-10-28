@@ -10,6 +10,14 @@ export default async function seed(db: Database): Promise<void> {
     await Bun.password.hash("password123"),
     now,
   ]);
+  // These sign in with an emailed code instead of the password (in dev, read it in .fast/outbox)
+  for (const email of ["codes@fast.dev", "otp@fast.dev"]) {
+    db.run("INSERT INTO users (email, passwordHash, createdAt, prefersCode) VALUES (?, ?, ?, 1)", [
+      email,
+      await Bun.password.hash("password123"),
+      now,
+    ]);
+  }
   const article = (
     slug: string,
     title: string,

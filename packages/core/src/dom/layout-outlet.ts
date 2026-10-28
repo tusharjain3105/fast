@@ -264,11 +264,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     route: RouteConfig,
     params: RouteParams,
     token: number,
+    viaStep = false,
   ): Promise<void> {
     const page = route.page as AnyComponent;
     const hasLoader = route.loader === true;
     if (!start.parentNode) return;
-    const covered = isCoveredByMiddleware(url.pathname);
+    // A flow step path (PRD-150 urls) the server may refuse: only its answer will do.
+    const covered = isCoveredByMiddleware(url.pathname) || viaStep;
     try {
       const res = await fetch(navigationUrl(href, "nav"));
       // A middleware refusal carries no partial. For a covered path the
@@ -431,7 +433,13 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       const token = ++renderToken;
       setActivePattern(match.route.path);
       setPageInFlight(true);
-      void applyServerNav(href, match.route, match.params as RouteParams, token);
+      void applyServerNav(
+        href,
+        match.route,
+        match.params as RouteParams,
+        token,
+        match.step !== undefined,
+      );
       return;
     }
 

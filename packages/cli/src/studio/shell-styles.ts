@@ -372,6 +372,68 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .check { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .check input { width: 18px; height: 18px; accent-color: var(--sig); }
 .toast { font-size: 12px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- flows (PRD-151) */
+.fg-wrap { max-height: none; }
+.fg { display: block; font-family: "Geist Mono", ui-monospace, monospace; }
+.fg-state { cursor: pointer; }
+.fg-state > rect:first-child { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.fg-state:hover > rect:first-child { stroke: var(--muted); }
+.fg-state.final > rect:first-child { stroke: var(--ink); }
+.fg-state.built-in > rect:first-child { fill: var(--sunk); stroke: var(--muted); stroke-dasharray: 5 4; }
+.fg-state.selected > rect:first-child { fill: var(--srv-soft); stroke: var(--srv); stroke-width: 2; }
+.fg-state:focus { outline: none; }
+.fg-state:focus-visible > rect:first-child { stroke: var(--srv); stroke-width: 2.5; }
+.fg-inner { fill: none; stroke: var(--line); stroke-width: 1; }
+.fg-state.final .fg-inner { stroke: var(--ink); opacity: 0.35; }
+.fg-name { fill: var(--ink); font-size: 13px; font-weight: 500; }
+.fg-state.built-in .fg-name { fill: var(--muted); }
+.fg-line { fill: var(--muted); font-size: 11px; }
+.fg-count { fill: var(--sunk); }
+.fg-count.live { fill: var(--srv); }
+.fg-count-text { font-size: 11px; text-anchor: middle; fill: var(--muted); }
+.fg-count.live + .fg-count-text { fill: #FFFFFF; font-weight: 600; }
+.fg-start { fill: var(--ink); }
+.fg-arc { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.fg-arc.timer { stroke: var(--sig); stroke-dasharray: 5 4; }
+.fg-arrowhead { fill: var(--muted); }
+.fg-label { fill: var(--ink); font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: var(--sunk); stroke-width: 5px; stroke-linejoin: round; }
+.fg-label.timer { fill: var(--sig-ink); }
+.fg-swatch-event { background: var(--muted); }
+.fg-swatch-timer { background: var(--sig); }
+.flow-item { grid-template-columns: minmax(0, 1fr) auto; }
+.run-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; row-gap: 2px; padding: 8px 10px; }
+.run-item .meta { grid-column: 1 / -1; }
+.rail .section { margin-top: 18px; }
+.tl-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.tl-title .label { overflow-wrap: anywhere; }
+.tl-key { font-size: 12px; overflow-wrap: anywhere; }
+.tl-actions { border-bottom: 1px solid var(--line); }
+.advance { flex: 0 0 88px; }
+.advance .input, .send-input .input { min-height: 40px; font-size: 13px; }
+.send-input { flex: 1 1 220px; min-width: 0; }
+.field-inline .select { min-width: 120px; }
+.tl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.tl-row { display: grid; grid-template-columns: 72px 14px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: start; }
+.tl-row:last-child { border-bottom: 0; }
+.tl-time { font-size: 11px; color: var(--muted); padding-top: 2px; }
+.tl-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; background: var(--srv); }
+.tl-dot.refused { background: var(--muted); }
+.tl-dot.fx { border-radius: 3px; background: var(--sig); }
+.tl-dot.fx.done { background: var(--ok); }
+.tl-dot.fx.failed { background: var(--err); }
+.tl-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.tl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tl-name { font-size: 12px; font-weight: 500; }
+.tl-who { font-size: 12px; }
+.tl-input { font-size: 11px; color: var(--muted); background: var(--sunk); padding: 4px 8px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.tl-error { font-size: 12px; color: var(--err); overflow-wrap: anywhere; }
+.mail-item { grid-template-columns: minmax(0, 1fr); row-gap: 2px; padding: 8px 10px; }
+.mail-subject { font-family: Geist, sans-serif; font-size: 13px; }
+.mail-clear { margin-top: 12px; align-self: flex-start; }
+.mail-text { margin: 0; max-height: 520px; overflow: auto; }
+.mail-html { width: 100%; min-height: 360px; border: 1px solid var(--line); border-radius: 10px; background: #FFFFFF; }
+.tl-timers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 `;
 
 function darkTokens(selector: string): string {

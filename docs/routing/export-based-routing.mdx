@@ -6,13 +6,16 @@ One file can serve an HTML page and a JSON API at the same URL. The request deci
 
 ```ts
 // routes/users/[id].tsx
-import type { Ctx, RouteHandlerContext } from "@fast/core";
+import { route } from "@fast/core/server";
+import { z } from "zod";
 
 export default function Page() {}   // the page: a default export
 export const title = "…";           // the document title, on every load
 
-export async function GET({ params }: Ctx<"/users/[id]">) {}   // params.id: string
-export async function POST(ctx: RouteHandlerContext) {}
+const Params = z.object({ id: z.string() });
+export const GET = route({ params: Params }, ({ params }) => findUser(params.id)); // params.id: string
+export const POST = route({ params: Params, body: z.object({ name: z.string() }) }, ({ params, body }) =>
+  renameUser(params.id, body.name));
 // PUT, PATCH, DELETE, HEAD, OPTIONS likewise
 
 export const path = "/u/:id";      // optional: serve this file at another URL
@@ -67,6 +70,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
 | `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`. |
 | `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
+| `csrf` | `false` | checked, a form or untyped request needs the visitor's token | `false`: this route's handlers take unsafe requests without a CSRF token, for a webhook whose sender has none. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
 
 A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. It runs once per request, under `fast dev` and `fast start` alike, with that request's `url`. See [server and shared state](../reactivity/server-and-shared-state.mdx). Any other export is the file's own helper.
@@ -78,10 +82,10 @@ import type { Route } from "@fast/core";
 
 export const renderMode: Route["renderMode"] = "isr";
 export const revalidate: Route["revalidate"] = 300;
-export const GET: Route<"/users/[id]">["GET"] = ({ params }) => findUser(params.id);
+export const HEAD: Route<"/users/[id]">["HEAD"] = () => new Response(null, { status: 204 });
 ```
 
-`Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do.
+`Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do. Under the default `validation: "required"`, a handler that reads `params`, `query`, `headers` or `body` is written with [`route()`](../server/validation.mdx) instead, and its input is typed from the schema; `Route<P>` and `Ctx<P>` type the handlers that read none, and every handler under `validation: "optional"`.
 
 Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs<"/users/[id]">)`.
 
@@ -155,10 +159,13 @@ export async function GET() {
   return json(await listHashtags(db));
 }
 
-export async function POST({ body, request }: RouteHandlerContext) {
-  const user = await requireUser(request);
-  return json(await followHashtag(db, user, body.tag), 201);
-}
+export const POST = route(
+  { body: z.object({ tag: z.string().trim().toLowerCase().min(1).max(50) }) },
+  async ({ body, request }) => {
+    const user = await requireUser(request);
+    return json(await followHashtag(db, user, body.tag), 201);
+  },
+);
 ```
 
 Now `/hashtags` serves the page to a browser and JSON to a `fetch`, `POST /hashtags` follows a tag, and `PUT /hashtags` is a 405.
@@ -182,9 +189,9 @@ Give an old URL to a file without moving it:
 // routes/legacy-profile.tsx serves /u/:id
 export const path = "/u/:id";
 
-export async function GET({ params }: Ctx<"/u/:id">) {
-  return findUser(params.id);
-}
+export const GET = route({ params: z.object({ id: z.string() }) }, ({ params }) =>
+  findUser(params.id),
+);
 ```
 
 ## Compared with
@@ -210,27 +217,32 @@ A resource that is browsed and consumed:
 // routes/riff/[id].tsx
 export default function RiffPage() { ... }
 
-export async function GET({ params }: RouteHandlerContext) {
-  return json(await findRiff(db, Number(params.id)));
-}
+const Params = z.object({ id: z.coerce.number().int() });
 
-export async function DELETE({ params, request }: RouteHandlerContext) {
+export const GET = route({ params: Params }, async ({ params }) =>
+  json(await findRiff(db, params.id)),
+);
+
+export const DELETE = route({ params: Params }, async ({ params, request }) => {
   const user = await requireUser(request);
-  await deleteRiff(db, user, Number(params.id));
+  await deleteRiff(db, user, params.id);
   return new Response(null, { status: 204 });
-}
+});
 ```
 
 An API-only route, which is just a file with no default export:
 
 ```ts
 // routes/api/auth/login.ts
-export async function POST({ body }: RouteHandlerContext) {
-  const user = await signIn(db, body);
-  const response = json({ user });
-  await session.set(response, { userId: user.id });
-  return response;
-}
+export const POST = route(
+  { body: z.object({ email: z.string().trim().toLowerCase(), password: z.string().min(1) }) },
+  async ({ body }) => {
+    const user = await signIn(db, body);
+    const response = json({ user: { id: user.id, name: user.name } });
+    await session.set(response, { userId: user.id });
+    return response;
+  },
+);
 ```
 
 A page-only route, which is a file with no method exports:

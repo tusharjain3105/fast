@@ -44,6 +44,32 @@ describe("renderToString: basic rendering", () => {
     expect(html).not.toContain("[object Object]");
   });
 
+  it("a boolean attribute that is false is left out; true is written bare", async () => {
+    const pending = state(false);
+    const forwarded = compute(() => compute(() => pending.value)); // through a component
+    const html = await renderToString(
+      () =>
+        h(
+          "form",
+          null,
+          h("button", { disabled: false, "data-a": "1" }) as Node,
+          h("button", { disabled: forwarded, "data-b": "1" }) as Node,
+          h("input", { checked: true, readonly: false, required: true }) as Node,
+          h("button", { disabled: undefined, hidden: null, "data-c": "1" }) as Node,
+          h("div", { "aria-hidden": false, draggable: false }) as Node,
+        ) as Node,
+    );
+    expect(html).not.toContain('disabled="false"');
+    expect(html).not.toMatch(/<button[^>]*disabled/);
+    expect(html).toMatch(/<input[^>]* checked[ >]/);
+    expect(html).toMatch(/<input[^>]* required[ >]/);
+    expect(html).not.toContain("readonly");
+    expect(html).not.toContain(" hidden");
+    // Not boolean attributes: "false" is their value.
+    expect(html).toContain('aria-hidden="false"');
+    expect(html).toContain('draggable="false"');
+  });
+
   it("renders nested elements correctly", async () => {
     const html = await renderToString(
       () => h("div", null, h("span", null, "child") as Node) as Node,

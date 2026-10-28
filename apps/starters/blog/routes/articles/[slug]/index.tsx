@@ -63,7 +63,12 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
   const posting = state(false);
 
   async function like(): Promise<void> {
-    await fetch(`/api/articles/${slug}/like`, { method: "POST" });
+    // A JSON body: a bodyless post would need the CSRF token (PRD-78), JSON never does.
+    await fetch(`/api/articles/${slug}/like`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
     await refresh();
     // Home shows like counts from its own query, which nothing else refreshes.
     articlesQuery.refetch();

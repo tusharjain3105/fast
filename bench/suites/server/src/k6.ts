@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SCRIPT = join(import.meta.dir, "..", "k6", "load.js");
+const SOCKET_SCRIPT = join(import.meta.dir, "..", "k6", "ws.js");
 
 export interface LoadSpec {
   url: string;
@@ -22,6 +23,19 @@ export interface LoadResult {
   p99: number;
   /** Failed requests (network errors and non-2xx/3xx) over all requests. */
   errorRate: number;
+}
+
+export interface SocketLoadSpec {
+  /** ws:// URL of the route. */
+  url: string;
+  /** echo: every VU waits for its own reply. broadcast: VU 1 sends to a room of every VU. */
+  scenario: "echo" | "broadcast";
+  /** k6 virtual users, each one WebSocket connection. */
+  connections: number;
+  /** Seconds of the measured window; the rate is messages over this window. */
+  seconds: number;
+  /** Broadcast only: milliseconds for every client to join before VU 1 starts sending. */
+  settleMs?: number;
 }
 
 function k6Binary(): string {
@@ -47,6 +61,26 @@ export function k6Args(spec: LoadSpec, summaryPath: string): string[] {
     summaryPath,
     ...Object.entries(env).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
     SCRIPT,
+  ];
+}
+
+export function k6SocketArgs(spec: SocketLoadSpec, summaryPath: string): string[] {
+  const env = {
+    URL: spec.url,
+    SCENARIO: spec.scenario,
+    VUS: String(spec.connections),
+    DURATION_MS: String(Math.round(spec.seconds * 1000)),
+    SETTLE_MS: String(spec.settleMs ?? 0),
+  };
+  return [
+    "run",
+    "--quiet",
+    "--no-color",
+    "--log-output=none",
+    "--summary-export",
+    summaryPath,
+    ...Object.entries(env).flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+    SOCKET_SCRIPT,
   ];
 }
 
@@ -90,11 +124,39 @@ export function parseK6Summary(summary: unknown): LoadResult {
   };
 }
 
-export async function runK6(spec: LoadSpec): Promise<LoadResult> {
+/**
+ * The socket script's own metrics: messages are successful round trips or deliveries,
+ * counted over the measured window rather than k6's whole run, which includes connecting
+ * and, for broadcast, the time the room takes to fill.
+ */
+export function parseK6SocketSummary(summary: unknown, seconds: number): LoadResult {
+  const metrics = record(record(summary, "summary").metrics, "metrics");
+  const errors = record(metrics.ws_errors, "ws_errors");
+  const errorRate = number(errors.value, "ws_errors.value");
+  // Nothing came back within the window, so the latency is at least the window: 0 would
+  // read as the best result. (The HTTP parser has failed requests' latency to fall back on.)
+  if (metrics.ws_messages === undefined) {
+    const window = seconds * 1000;
+    return { rps: 0, p50: window, p99: window, errorRate };
+  }
+  const count = number(record(metrics.ws_messages, "ws_messages").count, "ws_messages.count");
+  const latency = record(metrics.ws_latency, "ws_latency");
+  return {
+    rps: count / seconds,
+    p50: number(latency.med, "ws_latency.med"),
+    p99: number(latency["p(99)"], "ws_latency.p(99)"),
+    errorRate,
+  };
+}
+
+async function runK6Summary(
+  args: (summaryPath: string) => string[],
+  what: string,
+): Promise<unknown> {
   const dir = mkdtempSync(join(tmpdir(), "fast-bench-k6-"));
   const summaryPath = join(dir, "summary.json");
   try {
-    const proc = Bun.spawn([k6Binary(), ...k6Args(spec, summaryPath)], {
+    const proc = Bun.spawn([k6Binary(), ...args(summaryPath)], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -103,9 +165,18 @@ export async function runK6(spec: LoadSpec): Promise<LoadResult> {
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
-    if (code !== 0) throw new Error(`k6 exited ${code} for ${spec.url}:\n${(out + err).trim()}`);
-    return parseK6Summary(JSON.parse(readFileSync(summaryPath, "utf8")));
+    if (code !== 0) throw new Error(`k6 exited ${code} for ${what}:\n${(out + err).trim()}`);
+    return JSON.parse(readFileSync(summaryPath, "utf8"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+export async function runK6(spec: LoadSpec): Promise<LoadResult> {
+  return parseK6Summary(await runK6Summary((path) => k6Args(spec, path), spec.url));
+}
+
+export async function runK6Socket(spec: SocketLoadSpec): Promise<LoadResult> {
+  const summary = await runK6Summary((path) => k6SocketArgs(spec, path), spec.url);
+  return parseK6SocketSummary(summary, spec.seconds);
 }

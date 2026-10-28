@@ -1,3 +1,5 @@
+import { CSRF_FIELD, csrfToken } from "@fast/core/server";
+
 import { Button } from "./_ui/button";
 import { Card, CardBody, CardTitle } from "./_ui/card";
 
@@ -10,9 +12,14 @@ export function POST(): Response {
   });
 }
 
+// Every form post carries the visitor's CSRF token, or the server refuses it (403).
+export function loader(): { csrf: string } {
+  return { csrf: csrfToken() };
+}
+
 export const title = "Sign in";
 
-export default function Login() {
+export default function Login({ data }: { data: { csrf: string } }) {
   return (
     <Card>
       <CardTitle>Log in</CardTitle>
@@ -21,6 +28,7 @@ export default function Login() {
           /admin is guarded by middleware. This demo login sets a cookie.
         </p>
         <form method="post" action="/login">
+          <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
           <Button type="submit">Log in as demo</Button>
         </form>
       </CardBody>

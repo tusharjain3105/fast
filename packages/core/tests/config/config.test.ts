@@ -16,9 +16,12 @@ import {
   type FastRoutesConfig,
   type FastSecurityConfig,
   type FastSecurityHeadersConfig,
+  type FastSecurityJsonConfig,
   type FastServerConfig,
   type FastSsrConfig,
+  type FastFlowsConfig,
   type FastStudioConfig,
+  type FastValidationConfig,
   type PermissionsFeature,
   type ReferrerPolicyValue,
 } from "../../src/config";
@@ -58,10 +61,13 @@ const BLOCK_VARIABLES: Record<string, string> = {
   server: "server",
   ssr: "ssr",
   studio: "studio",
+  flows: "flows",
   security: "security",
   csp: "security.csp",
   headers: "security.headers",
   hsts: "security.headers.hsts",
+  json: "security.json",
+  validation: "validation",
 };
 
 // Every config key the CLI reads: a top-level read through `fastConfig` or a reader's
@@ -143,14 +149,19 @@ describe("FastConfig: one documented member per listed key", () => {
     const ssr: Equal<keyof FastSsrConfig, FieldsOf<"ssr">> = true;
     const routes: Equal<keyof FastRoutesConfig, FieldsOf<"routes">> = true;
     const studio: Equal<keyof FastStudioConfig, FieldsOf<"studio">> = true;
+    const flows: Equal<keyof FastFlowsConfig, FieldsOf<"flows">> = true;
     const memory: Equal<keyof FastPublicMemoryConfig, FieldsOf<"publicMaxMemoryBytes">> = true;
     const icons: Equal<keyof FastIconsConfig, FieldsOf<"icons">> = true;
     const security: Equal<keyof FastSecurityConfig, FieldsOf<"security">> = true;
     const csp: Equal<keyof FastCspConfig, FieldsOf<"security.csp">> = true;
     const headers: Equal<keyof FastSecurityHeadersConfig, FieldsOf<"security.headers">> = true;
     const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
-    expect([top, server, cache, dev, ssr, routes, studio, memory, icons]).not.toContain(false);
-    expect([security, csp, headers, hsts]).not.toContain(false);
+    const json: Equal<keyof FastSecurityJsonConfig, FieldsOf<"security.json">> = true;
+    const validation: Equal<keyof FastValidationConfig, FieldsOf<"validation">> = true;
+    expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
+      false,
+    );
+    expect([security, csp, headers, hsts, json, validation]).not.toContain(false);
   });
 
   it("the literal unions are the values the validator accepts", () => {

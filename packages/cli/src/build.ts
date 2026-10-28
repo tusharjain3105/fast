@@ -25,6 +25,7 @@ import {
   _trustAppScripts,
   type InlineSources,
 } from "../../core/src/ssr/inline-sources";
+import { _runPrebuild } from "../../core/src/ssr/prebuild";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import {
@@ -256,6 +257,12 @@ function fillParams(template: string, params: Record<string, string>): string {
   return template.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => params[name] ?? name);
 }
 
+function isPrebuiltRefusal(failure: unknown): failure is Error {
+  return (
+    failure instanceof Error && Object.is((failure as { code?: unknown }).code, "FLOW_PREBUILT")
+  );
+}
+
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
 // HTML file with its stylesheets and the boot script, written to dist/static/{path}.
 // The output requires no SSR middleware to serve. A route's loader runs once per
@@ -348,18 +355,30 @@ async function prerenderTrusted(
       // A page scope, as a request has: outside one, `url` on the server is the
       // neutral default (PRD-117).
       _setSSRUrl(urlPath, route.path);
-      const content = await runWithServerUrl(new Request(url), route.path, () =>
-        renderToString(
-          () =>
-            _renderOutletSSR({
-              layouts: (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
-              page: route.page as PrerenderComponent,
-              params,
-              data: loaded.data,
-            }),
-          { state },
-        ),
-      );
+      let content: string;
+      try {
+        content = await _runPrebuild(() =>
+          runWithServerUrl(new Request(url), route.path, () =>
+            renderToString(
+              () =>
+                _renderOutletSSR({
+                  layouts:
+                    (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
+                  page: route.page as PrerenderComponent,
+                  params,
+                  data: loaded.data,
+                }),
+              { state },
+            ),
+          ),
+        );
+      } catch (failure) {
+        // A page that renders a flow depends on the visitor: `fast start` renders it per
+        // request instead (PRD-150). Any other render error still fails the build.
+        if (!isPrebuiltRefusal(failure)) throw failure;
+        skip(urlPath, failure.message);
+        continue;
+      }
       const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
       const title = resolveTitle({
         page: { title: route.title },

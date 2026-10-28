@@ -3,10 +3,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { _BOOLEAN_ATTRIBUTES } from "../../core/src/dom/h";
 import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
 import { _ssrOrPlain, transform } from "../src/index";
+import { BOOLEAN_ATTRIBUTES } from "../src/ssr-templates";
 
 // Each case is a module compiled twice, once as today (JSX through jsx()) and
 // once with the SSR target, and rendered through the same pipeline a page
@@ -274,6 +276,10 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<img");
     expect(html).toContain("Error: &lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("folds boolean attributes from the same list the runtime renders them by", () => {
+    expect([...BOOLEAN_ATTRIBUTES].sort()).toEqual([..._BOOLEAN_ATTRIBUTES].sort());
   });
 
   it("renders class, style objects and strings, booleans and odd values like the runtime", async () => {

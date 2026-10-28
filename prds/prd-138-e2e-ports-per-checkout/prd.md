@@ -3,7 +3,7 @@
 **Type:** bug fix (dev tooling)
 **Services:** root `playwright*.config.ts`, `apps/starters/blog/playwright.config.ts`, `tests/e2e/`
 **Depends on:** none
-**Status:** Draft, decisions pending approval
+**Status:** Shipped 2026-10-25
 
 ## Overview
 
@@ -27,10 +27,10 @@ review cycle each time.
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| Port source | **Proposed:** one helper derives each config's port from its base port plus a stable offset taken from a hash of the checkout path, within a fixed range; `FAST_E2E_PORT_OFFSET` overrides it | A random free port per run (breaks configs that print or document the port); a fixed port per known worktree name |
-| Server reuse | **Proposed:** off by default in every config; `FAST_E2E_REUSE=1` turns it on for the fast local loop | Keep reuse on for the dev configs (the current silent failure) |
-| Busy port | **Proposed:** fail with one line naming the port, the config and the checkout path that was expected | Let Playwright's generic "port already used" message stand |
-| Scope | **Proposed:** all four configs; `tests/sweep/playwright.sweep.ts` only if it binds a port | Dev fixture config only |
+| Port source | **Approved 2026-10-23:** one helper derives each config's port from its base port plus a stable offset taken from a hash of the checkout path, within a fixed range; `FAST_E2E_PORT_OFFSET` overrides it | A random free port per run (breaks configs that print or document the port); a fixed port per known worktree name |
+| Server reuse | **Approved 2026-10-23:** off by default in every config; `FAST_E2E_REUSE=1` turns it on for the fast local loop | Keep reuse on for the dev configs (the current silent failure) |
+| Busy port | **Approved 2026-10-23:** fail with one line naming the port, the config and the checkout path that was expected | Let Playwright's generic "port already used" message stand |
+| Scope | **Approved 2026-10-23:** all four configs; `tests/sweep/playwright.sweep.ts` only if it binds a port | Dev fixture config only |
 | Off switch | `FAST_E2E_PORT_OFFSET=0` restores today's ports; `FAST_E2E_REUSE=1` restores reuse | |
 
 ## The shape

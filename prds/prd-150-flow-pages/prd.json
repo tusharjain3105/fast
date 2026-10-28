@@ -1,0 +1,52 @@
+[
+  {
+    "category": "functional",
+    "description": "use() on the server: resolve the run by cookie, session or key plus access(), render the real state, hydration payload and route partials; static and PPR behaviour (FR1)",
+    "steps": [
+      "Step 1: Unit and CLI tests for each first-render row in 02 and the BYPASS case; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test and bun run check"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Client handle and endpoint: typed reactive handle, event ids, resend and offline, per-run queue, 409 stale, CSRF and from checks, visitor cookie, problem+json errors (FR2, FR3)",
+    "steps": [
+      "Step 1: Unit tests and e2e for U2, U4, U16 to U18; see them fail",
+      "Step 2: Implement in core, compiler and the CLI request path",
+      "Step 3: bun run test, bun run check, CI=1 bun run test:e2e"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Forms without JavaScript and live updates over SSE with rev ordering (FR4, FR5)",
+    "steps": [
+      "Step 1: e2e with JavaScript disabled and with two tabs; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test, bun run check, CI=1 bun run test:e2e"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "link() tokens with the confirm page, three otherDevice modes, single use and expiry; urls and screen opt-ins; redirect, focus and announcement on step change (FR6, FR7)",
+    "steps": [
+      "Step 1: Unit tests and e2e for U12, U15 and the opt-ins; see them fail",
+      "Step 2: Implement",
+      "Step 3: bun run test, bun run check, CI=1 bun run test:e2e"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Blog starter login as a flow with OTP, new-device email and onboarding emails; e2e U1 to U18 in tests/e2e and tests/e2e-prod; docs",
+    "steps": [
+      "Step 1: Starter e2e and verify:scaffold; see them fail",
+      "Step 2: Rebuild the login, write the docs",
+      "Step 3: Every suite, verify:scaffold"
+    ],
+    "passes": true
+  }
+]

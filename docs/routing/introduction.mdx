@@ -149,12 +149,12 @@ export default function RiffPage() {
 }
 ```
 
-In an API route the params arrive in the handler context instead:
+In an API route the params arrive in the handler context instead, checked against a schema (see [validation](../server/validation.mdx)):
 
 ```ts
-export async function GET({ params }: RouteHandlerContext) {
-  return json(await findRiff(db, Number(params.id)));
-}
+export const GET = route({ params: z.object({ id: z.coerce.number().int() }) }, async ({ params }) =>
+  json(await findRiff(db, params.id)),
+);
 ```
 
 ## Compared with

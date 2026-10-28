@@ -5,6 +5,8 @@ import type { Elysia } from "elysia";
 import { matchPath, type RouteParams } from "../router/match-path";
 import type { HttpMethod, RouteConfig, RouteHandler, RouteHandlerContext } from "../router/routes";
 import { getRequestType } from "../server/request-type";
+import { checkParsedBody, isJsonContainer, isJsonType } from "../validation/body-guard";
+import { validationProblem } from "../validation/error";
 import { invokeRouteHandler } from "./handler";
 
 // Here rather than on @fast/core/server: the scanner parses with oxc, and the
@@ -72,7 +74,9 @@ export function fastElysiaPlugin(
         if (apiGetHandler) {
           const type = getRequestType(ctx.request);
           if (type === "api") {
-            return invokeRouteHandler(apiGetHandler, toHandlerContext(ctx, params));
+            return (
+              refusedBody(ctx) ?? invokeRouteHandler(apiGetHandler, toHandlerContext(ctx, params))
+            );
           }
           if (type === "nav") {
             const redirect = await runGuard(route, ctx, params);
@@ -99,7 +103,9 @@ export function fastElysiaPlugin(
         (app as any)[verb](toElysiaPath(path), (context: ElysiaContext) => {
           const params = paramsFor(path, context);
           if (params === null) return notFound();
-          return invokeRouteHandler(handler, toHandlerContext(context, params));
+          return (
+            refusedBody(context) ?? invokeRouteHandler(handler, toHandlerContext(context, params))
+          );
         });
       }
     }
@@ -143,6 +149,13 @@ export function fastElysiaPlugin(
           }
         },
         async message(ws, data) {
+          // Elysia parsed a JSON text frame into an object or array; the body guard refuses
+          // it as the Fast server does. Binary frames and plain text pass as they are.
+          const refused = isJsonContainer(data) ? checkParsedBody(data) : undefined;
+          if (refused !== undefined) {
+            ws.send(JSON.stringify({ error: "invalid message", issues: [refused.message] }));
+            return;
+          }
           const handler = await import(wsRoute.filePath);
           if (handler.message) {
             handler.message({
@@ -198,6 +211,18 @@ function paramsFor(pattern: string, context: ElysiaContext): RouteParams | null 
 
 function notFound(): Response {
   return new Response("Not Found", { status: 404 });
+}
+
+/**
+ * The body guard (PRD-145 FR4) on the body Elysia parsed: a 400 like Fast's server
+ * answers, or null when it passes.
+ */
+function refusedBody(context: ElysiaContext): Response | null {
+  // Only a body Elysia parsed as JSON: a binary, text or form body is not the guard's.
+  if (!isJsonType(context.request.headers.get("content-type"))) return null;
+  const issue = checkParsedBody(context.body);
+  if (issue === undefined) return null;
+  return validationProblem(400, [{ path: ["body", ...issue.path], message: issue.message }]);
 }
 
 /**

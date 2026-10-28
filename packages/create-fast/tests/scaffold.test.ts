@@ -105,6 +105,11 @@ function linkWorkspacePackages(appDir: string): void {
     join(REPO_ROOT, "node_modules", "@types", "bun"),
     join(appDir, "node_modules", "@types", "bun"),
   );
+  // The templates' schemas (PRD-145); core installs the same Zod for its own tests.
+  symlinkSync(
+    join(REPO_ROOT, "packages", "core", "node_modules", "zod"),
+    join(appDir, "node_modules", "zod"),
+  );
 }
 
 // A fresh app name under apps/. Hidden, so a run that dies before cleanup leaves
@@ -145,6 +150,11 @@ describe("create-fast: base project", () => {
     }
     expect(existsSync(join(appDir, "routes/global.css"))).toBe(false);
     expect(existsSync(join(appDir, "db/index.ts"))).toBe(false);
+  });
+
+  it("ignores .fast, local databases and .env in git (PRD-151: caught dev mail lives in .fast)", () => {
+    const ignore = readFileSync(join(appDir, ".gitignore"), "utf8").split("\n");
+    for (const line of ["node_modules", ".fast", ".env", "*.db"]) expect(ignore).toContain(line);
   });
 
   it("wires @fast/* workspace deps and dev/build/start scripts inside the repo", async () => {
@@ -648,7 +658,19 @@ describe("create-fast: fast dev serves the db and auth overlays", () => {
       expect(anonymous.status).toBe(302);
       expect(anonymous.headers.get("location")).toBe("/login");
 
-      const login = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      // The login form carries the visitor's CSRF token (PRD-78); a post must too.
+      const form = await fetch(`${base}/login`);
+      const csrfCookie = (form.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
+      const token = /name="_csrf" value="([^"]+)"/.exec(await form.text())?.[1] ?? "";
+      expect(token).not.toBe("");
+      const refused = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
+      expect(refused.status).toBe(403);
+      const login = await fetch(`${base}/login`, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "content-type": "application/x-www-form-urlencoded", cookie: csrfCookie },
+        body: `_csrf=${token}`,
+      });
       expect(login.status).toBe(303);
       const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
       expect(cookie).toContain("user=");
@@ -1208,6 +1230,8 @@ describe("create-fast - blank file lists are unchanged", () => {
 
   const PLAIN = [
     ".env.example",
+    // PRD-151: ignores .fast (build output, flows.db, caught dev mail).
+    ".gitignore",
     ".oxfmtrc.json",
     ".oxlintrc.json",
     "README.md",

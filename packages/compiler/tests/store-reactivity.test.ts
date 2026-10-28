@@ -147,3 +147,55 @@ describe("transform(): store access outside JSX is untouched", () => {
     expect(code).not.toContain("compute(() => n)");
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-150 task 2: a flow's handle is read through its members, like a store
+// ---------------------------------------------------------------------------
+
+describe("transform(): const run = flow.use() from a .flow module", () => {
+  it("member reads of the handle are reactive: {run.state}, attributes and calls", () => {
+    const src = `
+      import { login } from "../flows/login.flow";
+      function Login() {
+        const run = login.use();
+        return (
+          <form action={run.event("submit")}>
+            <p>{run.state}</p>
+            <button disabled={run.pending}>Go</button>
+          </form>
+        );
+      }
+    `;
+    const { code } = transform("login.tsx", src);
+    expect(code).toContain("compute(() => run.state)");
+    expect(code).toContain("compute(() => run.pending)");
+    expect(code).toContain('compute(() => run.event("submit"))');
+    expect(code).not.toContain("run.state.value");
+  });
+
+  it("an event handler calling run.send() is left as a function, not wrapped", () => {
+    const src = `
+      import { login } from "../flows/login.flow";
+      function Login() {
+        const run = login.use();
+        return <button onClick={() => run.send("resend")}>Resend</button>;
+      }
+    `;
+    const { code } = transform("login.tsx", src);
+    expect(code).toContain('() => run.send("resend")');
+    expect(code).not.toContain("compute(() => () =>");
+    expect(code).not.toContain('compute(() => run.send("resend"))');
+  });
+
+  it("a .use() on an import from anywhere else is not a flow handle", () => {
+    const src = `
+      import { router } from "./router";
+      function Page() {
+        const r = router.use();
+        return <p>{r.path}</p>;
+      }
+    `;
+    const { code } = transform("page.tsx", src);
+    expect(code).not.toContain("compute(() => r.path)");
+  });
+});

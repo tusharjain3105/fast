@@ -31,8 +31,15 @@ export default function NewArticle() {
     });
     submitting.value = false;
     if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      error.value = data.error ?? "Failed to create article.";
+      // A 422 from the route's schema lists one issue per bad field.
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        issues?: { message: string }[];
+      };
+      error.value =
+        data.error ??
+        data.issues?.map((issue) => issue.message).join(" ") ??
+        "Failed to create article.";
       return;
     }
     const data = (await res.json()) as { slug: string; status: string };
