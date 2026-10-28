@@ -32,8 +32,32 @@ export {
   type UpgradeOptions,
   type UpgradeReport,
 } from "./engine";
+export { type FlowEndpointOptions, handleFlowEvent } from "./endpoint";
 export { type FlowError, type FlowErrorCode, isFlowError } from "./errors";
+export {
+  type FlowErrors,
+  type FlowHandle,
+  type FlowHandleError,
+  type FlowInputArgs,
+  type FlowSendResult,
+  REQUEST_TIMEOUT_MS,
+  RESEND_DELAYS_MS,
+  SLOW_AFTER_MS,
+  STALE_NOTICE,
+} from "./handle";
 export { isRunId } from "./ids";
+export { pageUserKey, useFlowPage } from "./page";
+export {
+  FLOW_EVENT_PATH,
+  flowCookieName,
+  type FlowEventAnswer,
+  flowEventUrl,
+  flowMessageCookieName,
+  type FlowPage,
+  type FlowPageTimer,
+  flowPayloadKey,
+  parseFlowEventPath,
+} from "./payload-key";
 export { DEFAULT_SECRET_FIELDS, MASKED, maskSecrets } from "./mask";
 export { type FlowResolver, listFlows, lookupFlow, registryFlows } from "./registry";
 export {
@@ -109,10 +133,12 @@ export type {
   FlowDefinition,
   FlowIgnore,
   FlowOptions,
+  FlowPageEvents,
   FlowSender,
   HandleArgs,
   ListQuery,
   NoEffects,
+  PageEventMap,
   PerOption,
   QueueEffect,
   RunDetails,
@@ -122,6 +148,7 @@ export type {
   RunSnapshot,
   RunTimer,
   StartOptions,
+  StatePageEvents,
   StateOptions,
   StepDecision,
   StepItem,

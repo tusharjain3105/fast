@@ -26,6 +26,8 @@ export interface RouteEntry {
   hasLoader: boolean;
   socketFile: string | undefined;
   navigation: string | undefined;
+  /** PRD-150: the steps of the page's `urls` flows, served at `<path>/<step>`. */
+  flowSteps?: string[];
   /** Method name to the file that exports it. */
   methods: Partial<Record<HttpMethod, string>>;
 }
@@ -46,6 +48,7 @@ export interface RouteManifestEntry {
   hasLoader: boolean;
   socketFile?: string;
   navigation?: string;
+  flowSteps?: string[];
   methods: Partial<Record<HttpMethod, string>>;
 }
 
@@ -73,6 +76,7 @@ export function tableFromEntries(entries: ScannedRouteEntry[]): RouteTable {
       hasLoader: entry.hasLoader,
       socketFile: entry.socketFile,
       navigation: entry.navigation,
+      ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
       methods: entry.methods,
     })),
   };
@@ -100,6 +104,7 @@ export function manifestFor(table: RouteTable, projectRoot: string): RouteManife
         hasLoader: route.hasLoader,
         ...(route.socketFile === undefined ? {} : { socketFile: rel(route.socketFile) }),
         ...(route.navigation === undefined ? {} : { navigation: route.navigation }),
+        ...(route.flowSteps === undefined ? {} : { flowSteps: route.flowSteps }),
         methods,
       };
     }),
@@ -136,6 +141,7 @@ export function fromManifest(manifest: RouteManifest): RouteTable {
       hasLoader: entry.hasLoader,
       socketFile: entry.socketFile,
       navigation: entry.navigation,
+      ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
       methods: entry.methods,
     };
   });

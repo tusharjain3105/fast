@@ -198,7 +198,7 @@ What the types give you:
 - `run.errors.code` exists because `verify`'s schema has `code`.
 - `run.view` is exactly what `view()` returns. `data` never reaches the browser.
 
-## What `run.state` is before anything happens (Proposed)
+## What `run.state` is before anything happens (approved in PRD-150)
 
 `run.state` is never `undefined` and there is no `"loading"` state. The route is server-rendered, so the page always starts with the real state.
 
@@ -239,7 +239,7 @@ export default function Login() {
 }
 ```
 
-## Slow or flaky network (Proposed)
+## Slow or flaky network (approved in PRD-150)
 
 The server decides every step, so the page never guesses the next state. What it does while waiting:
 

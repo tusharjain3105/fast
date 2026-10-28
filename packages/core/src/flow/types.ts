@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 
 import type { StandardSchemaV1 } from "../socket/standard-schema";
 import type { Duration } from "./duration";
+import type { FlowHandle } from "./handle";
 
 export type FlowData = Record<string, unknown>;
 
@@ -81,6 +82,20 @@ export interface EnterArgs<S extends string, D, EF = NoEffects> {
    * a refused or rolled-back step, and a no-op when that key already has a live run.
    */
   start(other: AnyFlow, input?: FlowData, options?: StartOptions): Promise<void>;
+  /**
+   * A single-use link that applies `event` (a server-only event) to this run, for an
+   * email. Absolute; the token is saved with this step, hashed, and holds no run id.
+   */
+  link(event: string, options: LinkOptions): string;
+}
+
+/** What a link does when it is opened in a browser other than the run's (PRD-150 FR6). */
+export type LinkOtherDevice = "continue-here" | "code" | "approve";
+
+export interface LinkOptions {
+  /** How long the link works. Default `"15m"`. */
+  readonly expires?: Duration;
+  readonly otherDevice: LinkOtherDevice;
 }
 
 export interface HandleArgs<S extends string, D, I, EF = NoEffects> extends EnterArgs<S, D, EF> {
@@ -137,12 +152,21 @@ export interface StateOptions<S extends string, D, E, EF = NoEffects> {
   readonly enter?: EnterFunction<S, D, EF>;
   readonly after?: { readonly [key: Duration]: S | TimerEffect };
   readonly final?: boolean;
+  /** On a final state: where the page goes when the run reaches it. */
   readonly redirect?: string;
+  /** The page title and the announcement when the page moves to this step. */
   readonly title?: string;
+  /**
+   * The component `run.Screen` renders for this step, given `{ run }`. Imported from
+   * another file: the flow file stays on the server, and the browser imports the screen.
+   */
+  readonly screen?: (props: { readonly run: never }) => unknown;
 }
 
 export interface ViewArgs<D> {
   readonly data: Readonly<D>;
+  /** The run's current state; the flow's `initial` before the run exists. */
+  readonly state: string;
   readonly [extra: string]: unknown;
 }
 
@@ -151,8 +175,17 @@ export interface AccessArgs<D> {
   readonly session: unknown;
 }
 
-/** Options shared by `flow()` and `flow.steps()`. */
-export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
+/** Options shared by `flow()` and `flow.steps()`. `PO` and `F` only carry types for pages. */
+export interface FlowBaseOptions<
+  S extends string,
+  D,
+  DI,
+  FE,
+  EF = NoEffects,
+  V = null,
+  PO = unknown,
+  F extends FlowSender = FlowSender,
+> {
   readonly data?: StandardSchemaV1<DI, D>;
   /** Outside calls, named once; queued with `effect(name, args)` and run after the step commits. */
   readonly effects?: EffectsOption<EF>;
@@ -164,11 +197,16 @@ export interface FlowBaseOptions<S extends string, D, DI, FE, EF = NoEffects> {
   readonly userKey?: NoInfer<keyof D & string>;
   /** False runs every run on the latest code instead of the version it started on. */
   readonly pin?: boolean;
-  readonly from?: FlowSender;
+  readonly from?: F;
   readonly idle?: Duration;
-  readonly view?: (args: ViewArgs<D>) => unknown;
+  /** What a page may see of the run. Nothing else of `data` reaches the browser. */
+  readonly view?: (args: ViewArgs<D>) => V;
+  /** Each state gets a path under the page (`/login/otp`); a request for another step redirects. */
+  readonly urls?: boolean;
+  /** The page the flow lives on, where a link lands; default: the page that sent the event. */
+  readonly page?: string;
   readonly access?: (args: AccessArgs<D>) => boolean | Promise<boolean>;
-  readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K], EF> };
+  readonly on?: { readonly [K in keyof FE]: EventSpec<S, D, FE[K], EF> } & PO;
   readonly external?: readonly string[];
   readonly migrate?: Readonly<Record<string, S>>;
   /** How long an ended run keeps its history before only a stub is left. Default 30 days. */
@@ -187,25 +225,65 @@ export interface FlowOptions<
   DI,
   FE,
   EF = NoEffects,
-> extends FlowBaseOptions<S, D, DI, FE, EF> {
+  V = null,
+  P = unknown,
+  PO = unknown,
+  F extends FlowSender = FlowSender,
+> extends FlowBaseOptions<S, D, DI, FE, EF, V, PO, F> {
   readonly initial: NoInfer<S>;
   // State names (S) come from the keys alone and event inputs (T) from each state's
   // events. Split so a flow whose every state has inline handlers still infers S:
   // TypeScript cannot read keys out of the reverse-mapped T before typing those handlers.
+  // P reads each event's spec as written, for its `from` (PRD-150 page events).
   readonly states: { readonly [K in S]: unknown } & {
     readonly [K in keyof T]: StateOptions<S, D, T[K], EF>;
-  };
+  } & { readonly [K in keyof P]: { readonly on?: P[K]; readonly [option: string]: unknown } };
 }
+
+// ---------------------------------------------------------------------------
+// The events a page may send (PRD-150): marked from "page", or the flow's from
+// ---------------------------------------------------------------------------
+
+type SenderOf<X, F> = X extends FlowIgnore
+  ? "ignore"
+  : X extends { readonly from: infer G }
+    ? G
+    : F;
+
+// Read from the spec as written: its schema's output, or unknown with no schema.
+type SpecInput<X> = X extends { readonly input: StandardSchemaV1<infer _In, infer Out> }
+  ? Out
+  : unknown;
+
+type PagePair<X, E, F> =
+  SenderOf<X, F> extends "page" ? { readonly name: E; readonly input: SpecInput<X> } : never;
+
+/** `{ name, input }` for each page event of each state, read from the specs as written. */
+export type StatePageEvents<P, F> = {
+  [K in keyof P]: { [E in keyof P[K]]: PagePair<P[K][E], E, F> }[keyof P[K]];
+}[keyof P];
+
+/** `{ name, input }` for each page event of the flow-level `on`. */
+export type FlowPageEvents<PO, F> = { [E in keyof PO]: PagePair<PO[E], E, F> }[keyof PO];
+
+type InputOf<Pairs, N> = Pairs extends { readonly name: N; readonly input: infer I } ? I : never;
+
+/** Event name to input, for every page event; one name in several states takes any of their inputs. */
+export type PageEventMap<Pairs> = {
+  [N in Pairs extends { readonly name: infer X } ? X & string : never]: InputOf<Pairs, N>;
+};
 
 export type StepItem<D, EF = NoEffects> = EnterFunction<string, D, EF> | Duration;
 
-export interface StepsOptions<D, DI, FE, EF = NoEffects> extends FlowBaseOptions<
-  string,
+export interface StepsOptions<
   D,
   DI,
   FE,
-  EF
-> {
+  EF = NoEffects,
+  V = null,
+  PO = unknown,
+  F extends FlowSender = FlowSender,
+> extends FlowBaseOptions<string, D, DI, FE, EF, V, PO, F> {
   /** An event that ends the run from any step. */
   readonly until?: string;
 }
@@ -246,6 +324,9 @@ export interface CompiledState {
   readonly timers: readonly CompiledTimer[];
   readonly redirect: string | undefined;
   readonly title: string;
+  /** The title the flow set, null when it is the state's name. */
+  readonly pageTitle: string | null;
+  readonly screen: ((props: never) => unknown) | undefined;
 }
 
 export interface CompiledFlow {
@@ -271,6 +352,8 @@ export interface CompiledFlow {
   readonly secret: ReadonlySet<string>;
   /** Where the flow was defined, so a second file reusing the name is caught. */
   readonly site: string | null;
+  readonly urls: boolean;
+  readonly page: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +418,8 @@ export interface SendOptions {
   readonly sender?: EventSenderKind;
   readonly request?: Request;
   readonly session?: unknown;
+  /** The page the event was sent from, where a link made in this step lands. */
+  readonly page?: string;
 }
 
 /** One entry of a run's history. Inputs are as the step saved them. */
@@ -411,7 +496,13 @@ export interface StartOptions {
  */
 export type BuiltInState = "expired" | "cancelled";
 
-export interface FlowDefinition<S extends string = string, D = FlowData, DI = FlowData> {
+export interface FlowDefinition<
+  S extends string = string,
+  D = FlowData,
+  DI = FlowData,
+  V = unknown,
+  PE = Readonly<Record<string, unknown>>,
+> {
   readonly name: string;
   readonly initial: S;
   readonly _compiled: CompiledFlow;
@@ -427,6 +518,14 @@ export interface FlowDefinition<S extends string = string, D = FlowData, DI = Fl
    * every run (live or ended) of a key, keeping a stub `{ id, flow, erasedAt }` for each.
    */
   erase(ref: RunRef): Promise<ErasedRun[]>;
+  /**
+   * A page's handle to the run this visitor sees. In the server render it is read
+   * synchronously: no key reads the visitor cookie (`per: "visitor"`) or the signed-in
+   * user (`per: "user"`); with no run yet it is `initial` and nothing is created. A key or
+   * `{ id }` opens that run only when `access()` allows it, else the page answers 404.
+   * In the browser it is reactive and sends the page's events (`PE`) to the endpoint.
+   */
+  use(key?: RunRef): FlowHandle<S | BuiltInState, V, PE>;
 }
 
 // Accepts any definition regardless of its state and data types.

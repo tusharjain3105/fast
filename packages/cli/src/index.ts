@@ -5,8 +5,12 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import { FLOW_LINK_PATH } from "../../core/src/flow/link";
+import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
+import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
 import { _setMiddlewarePrefixes, middlewarePrefixes } from "../../core/src/middleware/prefixes";
+import { redirectResponse, toNavRedirect } from "../../core/src/middleware/redirect";
 import { coveredPrefixes, isCoveredPath, resolveChain } from "../../core/src/middleware/resolve";
 import {
   loadMiddlewareEntries,
@@ -36,7 +40,13 @@ import {
   GENERIC_ERROR_MESSAGE,
   newRequestId,
 } from "../../core/src/server/hidden-error";
-import { httpErrorJson, httpErrorPage, isHttpError } from "../../core/src/server/http-error";
+import {
+  type HttpError,
+  httpErrorJson,
+  httpErrorPage,
+  isHttpError,
+  isRedirectError,
+} from "../../core/src/server/http-error";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
@@ -57,6 +67,7 @@ import {
   fastUpdateNoticeScript,
   watchFastUpdates,
 } from "./fast-update-notice";
+import { buildFlowModuleStub, isFlowModuleSpecifier } from "./flow-modules";
 import {
   clientScript as hmrClientScript,
   encode as encodeHmr,
@@ -99,6 +110,19 @@ const pkgCliDir = resolve(import.meta.dir, "..");
 const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
+
+/** A client route registration's `flowSteps` field, empty for a page without step paths. */
+function flowStepsField(steps: readonly string[] | undefined): string {
+  return steps === undefined ? "" : `, flowSteps: ${JSON.stringify(steps)}`;
+}
+
+/** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
+const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
+
+/** An error(4xx) a page render threw on purpose: answered with its status, not logged. */
+function isClientHttpError(error: unknown): error is HttpError {
+  return isHttpError(error) && error.status < 500;
+}
 
 const { positionals, values: globalValues } = parseArgs({
   args: process.argv.slice(2),
@@ -734,7 +758,7 @@ export default function Page() {
     }
     const { watch } = await import("node:fs");
     const { resolve: pathResolve } = await import("node:path");
-    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const {
       privateIfCookie,
       readCacheConfig,
@@ -965,6 +989,8 @@ export default function Page() {
       routes: LoadableRoute[];
       /** Each layout file, project-relative, to its module (PRD-110). */
       layouts?: Record<string, { filePath: string; load: () => PageModule | Promise<PageModule> }>;
+      /** `routes/_flow-link.tsx`, the app's own email link page (PRD-150), when it has one. */
+      flowLinkPage?: { filePath: string; load: () => PageModule | Promise<PageModule> } | null;
     }
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
       | FastManifest
@@ -1029,9 +1055,17 @@ export default function Page() {
       return null;
     }
 
+    // `fast dev` names each route shadowing a urls flow's step once; `fast build` fails on it.
+    const stepCollisionsShown = new Set<string>();
     function pageRoutesFrom(
       entries: import("../../core/src/router/scanner").ScannedRouteEntry[],
     ): LoadableRoute[] {
+      const stepProblems = entries.flatMap((entry) => entry.flowStepProblems ?? []);
+      for (const line of [...flowStepCollisions(entries), ...stepProblems]) {
+        if (stepCollisionsShown.has(line)) continue;
+        stepCollisionsShown.add(line);
+        console.warn(kleur.yellow(`[flows] ${line}`));
+      }
       return entries
         .filter((entry) => entry.hasPage)
         .map((entry) => ({
@@ -1040,6 +1074,7 @@ export default function Page() {
           page: placeholderPage as unknown as LoadableRoute["page"],
           serverNav: entry.navigation === "server",
           loader: entry.hasLoader,
+          ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
         }));
     }
 
@@ -1558,6 +1593,32 @@ export default function Page() {
       return entry === undefined ? { found: false } : { found: true, data: entry.data };
     }
 
+    const warnedFlowRoutes = new Set<string>();
+    /**
+     * Once per page, `fast dev`: the render used a flow on a route the client navigates
+     * to without a server partial (the flow came through a layout or an imported
+     * component), so a client navigation could not bring the visitor's run (PRD-150).
+     */
+    function warnFlowWithoutServerNav(file: string, html: string): void {
+      if (warnedFlowRoutes.has(file)) return;
+      const names = new Set<string>();
+      for (const script of html.matchAll(
+        /<script[^>]*id="fast-(?:flow-)?state"[^>]*>([\s\S]*?)<\/script>/g,
+      )) {
+        for (const key of script[1].matchAll(/"flow:([A-Za-z][\w-]*)/g)) names.add(key[1]);
+      }
+      if (Object.is(names.size, 0)) return;
+      warnedFlowRoutes.add(file);
+      const flows = [...names].map((name) => `"${name}"`).join(", ");
+      console.warn(
+        kleur.yellow(
+          `[flows] ${file} renders flow ${flows} through a layout or an imported component, ` +
+            `so a client navigation to it cannot bring the visitor's run. ` +
+            `Add export const navigation = "server" to ${file}.`,
+        ),
+      );
+    }
+
     const warnedRequestReads = new Set<string>();
     /** Once per page: a cache fill read the request, so it was not cached. */
     function warnRequestRead(
@@ -1869,8 +1930,11 @@ export default function Page() {
       params: RouteParams,
       data: unknown,
     ): string | undefined {
+      // A flow step's own title (PRD-150) stands in for the page's, under the same templates.
+      const request = serverStorage.getStore()?.request;
+      const stepTitle = request === undefined ? undefined : _flowPageTitle(request);
       return resolveTitle({
-        page: { title: pageModule.title },
+        page: { title: stepTitle ?? pageModule.title },
         layouts: layoutModules.map((layoutModule, i) => ({
           title: layoutModule.title,
           titleTemplate: layoutModule.titleTemplate,
@@ -1974,7 +2038,16 @@ export default function Page() {
      * A 500: the dev error page, sealed like a page; in production a terse page, naming the
      * request id the log line carries when errors are hidden.
      */
-    function errorResponse(error: unknown): Response {
+    function errorResponse(error: unknown, req?: Request): Response {
+      // A flow page with urls sending the visitor to the current step (PRD-150). A client
+      // navigation cannot act on a 302 (fetch follows it), so it gets the redirect as JSON.
+      if (isRedirectError(error)) {
+        const redirect = redirectResponse(error.location, error.status);
+        return req !== undefined && isNavigationFetch(req) ? toNavRedirect(redirect) : redirect;
+      }
+      // error(404) thrown while a page renders, such as a flow's use() refusing a run. A 5xx
+      // keeps the generic answer below: its message may hold internals.
+      if (isClientHttpError(error)) return httpErrorPage(error);
       const init = { status: 500, headers: { "Content-Type": "text/html; charset=utf-8" } };
       if (isDev) return sealedPage(renderErrorPage(error), "ssr", init);
       if (!hideErrors) return new Response(GENERIC_ERROR_MESSAGE, init);
@@ -2320,7 +2393,11 @@ export default function Page() {
       clientFile: string | null;
       /** The pre-rendered page this pathname names, when there is one. */
       staticHtml: string | null;
-      page: { route: LoadableRoute; params: RouteParams } | null;
+      page: {
+        route: LoadableRoute;
+        params: RouteParams;
+        step?: { readonly base: string; readonly name: string };
+      } | null;
     };
 
     function prodPlanFor(pathname: string): ProdPlan {
@@ -2336,7 +2413,11 @@ export default function Page() {
         page:
           match === null
             ? null
-            : { route: match.route as LoadableRoute, params: match.params as RouteParams },
+            : {
+                route: match.route as LoadableRoute,
+                params: match.params as RouteParams,
+                step: match.step,
+              },
       };
     }
 
@@ -2372,10 +2453,10 @@ export default function Page() {
         );
       }
       if (plan.page !== null) {
-        const { route } = plan.page;
+        const { route, step } = plan.page;
         const params = freshParams(plan.page.params);
         // After the chain: a middleware may have set a cookie on a cacheable page.
-        return afterChain(withMiddleware(req, () => renderPage(req, url, route, params)));
+        return afterChain(withMiddleware(req, () => renderMatched(req, url, route, params, step)));
       }
       // Paths no route claims still run their chain: a middleware adding
       // security headers or refusing a caller has to cover the 404 too.
@@ -2405,6 +2486,12 @@ export default function Page() {
           ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
           : filePath;
         return buildServerModuleStub(shown, raw, "/@fast/core/stubs/server-module.ts");
+      }
+      if (isFlowModuleSpecifier(filePath)) {
+        const shown = filePath.startsWith(projectPath)
+          ? filePath.slice(projectPath.length).replace(/^[/\\]/, "")
+          : filePath;
+        return buildFlowModuleStub(shown, raw, "/@fast/core/flow/client-handle.ts");
       }
       if (!filePath.startsWith(routesDir)) return raw;
       if (process.env.FAST_NO_STRIP === "1") return raw;
@@ -2711,7 +2798,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const coveredByMiddleware = isCoveredPath(middlewarePrefixes(), url.pathname);
           if (
             req.headers.get("x-fast-nav") === "1" &&
-            (metaModule.navigation === "server" || coveredByMiddleware)
+            // A page that renders a flow is server-nav whatever it exports: the route
+            // table marks it, and only the partial carries the visitor's run (PRD-150).
+            (metaModule.navigation === "server" ||
+              Object.is(route.serverNav, true) ||
+              coveredByMiddleware)
           ) {
             const Page = metaModule.default;
             if (Page) {
@@ -2913,6 +3004,14 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             : await render();
           if (rendered.answer !== undefined) return rendered.answer;
           const ssrContent = rendered.content;
+          if (
+            isDev &&
+            !Object.is(route.serverNav, true) &&
+            !Object.is(metaModule.navigation, "server") &&
+            !coveredByMiddleware
+          ) {
+            warnFlowWithoutServerNav(pageFile, ssrContent);
+          }
           const tSsr = performance.now() - tSsrStart - tCompile;
 
           // Generate client-side route registration code.
@@ -2932,7 +3031,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true} }`,
+              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
             );
           }
 
@@ -3112,20 +3211,76 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           });
         } catch (err) {
           // Hidden, errorResponse logs it under the request id it answers with.
-          if (!hideErrors) console.error(err);
+          if (!hideErrors && !isClientHttpError(err) && !isRedirectError(err)) console.error(err);
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
           // Dev: return a styled error page with message + source-mapped stack.
           // Production: a terse 500 (no internals leaked).
-          return errorResponse(err);
+          return errorResponse(err, req);
         }
       });
+    }
+
+    /**
+     * The app's own link page, `routes/_flow-link.tsx` (PRD-150, 12a): its default export,
+     * given the page's props, rendered on the server alone. Null when the app has none.
+     */
+    function flowLinkPage():
+      | ((props: import("../../core/src/flow/link-endpoint").FlowLinkPageProps) => Promise<string>)
+      | undefined {
+      // A built server reads it from the manifest, which a binary without sources carries.
+      const built = isDev ? undefined : (manifest?.flowLinkPage ?? undefined);
+      const file =
+        built?.filePath ??
+        FLOW_LINK_PAGE_EXTENSIONS.map((ext) => join(routesDir, `_flow-link.${ext}`)).find(
+          (candidate) => existsSync(candidate),
+        );
+      if (file === undefined) return undefined;
+      return async (props) => {
+        if (isDev) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+        const module = (await (built
+          ? built.load()
+          : import(isDev ? `${file}?update=${Date.now()}` : file))) as { default?: unknown };
+        if (typeof module.default !== "function") {
+          throw new Error(`${file} has no default export to render.`);
+        }
+        const { h } = await import("../../core/src/dom/h");
+        const Component = module.default as (props: unknown) => Node;
+        const html = await renderToString(() => h(Component as never, props as never) as Node);
+        return html.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+      };
+    }
+
+    /**
+     * renderPage for a match, which may have come through a flow step (PRD-150 urls):
+     * `<page>/<step>` renders the page, and is a 404 unless a flow on it took the step.
+     */
+    async function renderMatched(
+      req: Request,
+      url: URL,
+      route: LoadableRoute,
+      params: RouteParams,
+      step: { readonly base: string; readonly name: string } | undefined,
+    ): Promise<Response> {
+      if (step === undefined) return renderPage(req, url, route, params);
+      _markFlowStep(req, step.base, step.name);
+      const response = await renderPage(req, url, route, params);
+      if (_flowStepClaimed(req)) return response;
+      return new Response("Not Found", { status: 404 });
     }
 
     // Settles once every .server module is registered. The server listens before the
     // modules finish importing, and a call in that gap would find no function: a 400.
     let rpcModulesReady: Promise<unknown> = Promise.resolve();
+
+    // PRD-150: the flow event endpoint, set once flows have started; an app with no flow
+    // has no such route, so the path falls through to the app like any other.
+    let flowEvents: ((req: Request) => Promise<Response>) | null = null;
+    // The email links a flow's link() makes land under /_fast/link/ (PRD-150 FR6).
+    const isFlowEventPath = (pathname: string): boolean =>
+      flowEvents !== null &&
+      (pathname.startsWith(`${FLOW_EVENT_PATH}/`) || pathname.startsWith(`${FLOW_LINK_PATH}/`));
 
     // Studio's own paths and HMR are skipped so traces show only what the app answered.
     const untracedPrefixes = [studioCfg.mountPath, HMR_PATH, CSP_REPORT_PATH];
@@ -3231,6 +3386,15 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               hideErrors,
             }),
           );
+        }
+
+        // PRD-150: a page's flow events, checked for CSRF, from, access() and input, and
+        // GET /_fast/flow/<name>, the live stream of its run.
+        if (isFlowEventPath(url.pathname)) {
+          if (middlewareLoadError !== null) {
+            return Response.json({ ok: false, error: "Internal Server Error" }, { status: 500 });
+          }
+          return (flowEvents as (req: Request) => Promise<Response>)(req);
         }
 
         // WebSocket upgrade for live reload
@@ -3653,7 +3817,7 @@ export default undefined;
         if (route) {
           const routeParams = (match?.params ?? {}) as RouteParams;
           const pageResponse = await withMiddleware(req, () =>
-            renderPage(req, url, route, routeParams),
+            renderMatched(req, url, route, routeParams, match?.step),
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
           return privateIfCookie(pageResponse);
@@ -3769,6 +3933,7 @@ export default undefined;
       return (
         isStudioPath(pathname, studioCfg.mountPath) ||
         pathname === RPC_PATH ||
+        isFlowEventPath(pathname) ||
         isNavigationPath(pathname) ||
         pathname === HMR_PATH
       );
@@ -3907,6 +4072,8 @@ export default undefined;
           return null;
         }
         const { route, params } = plan.page;
+        // A flow page's title and redirects depend on its run (PRD-150): the general path.
+        if (Object.is(route.serverNav, true)) return null;
         const pageModule = loadedNow(route.load?.());
         if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
         const layouts: LayoutComponent[] = [];
@@ -3941,7 +4108,7 @@ export default undefined;
           });
         }
         function renderFailed(err: unknown): Response {
-          if (!hideErrors) console.error(err);
+          if (!hideErrors && !isClientHttpError(err)) console.error(err);
           return errorResponse(err);
         }
         function render(
@@ -4170,6 +4337,8 @@ export default undefined;
     // its path is exempt only while it is served, never a user route at that path.
     function csrfExempt(pathname: string): boolean {
       if (Object.is(pathname, RPC_PATH)) return true;
+      // The flow endpoint checks the token itself, first, before any other refusal.
+      if (isFlowEventPath(pathname)) return true;
       if (isDev && Object.is(pathname, CSP_REPORT_PATH)) return true;
       return studioCfg.enabled && isStudioPath(pathname, studioCfg.mountPath);
     }
@@ -4269,6 +4438,14 @@ export default undefined;
           console.error(kleur.red(`[flows] could not load ${file}:`), error);
         },
         onNotice: (line) => console.warn(kleur.yellow(`[flows] ${line}`)),
+        // A page's step paths are read from the flow files it imports: re-read them.
+        onReload: () => {
+          try {
+            routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+          } catch (e) {
+            console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+          }
+        },
       });
     } catch (error) {
       if (!isFlowsRefusal(error)) throw error;
@@ -4295,6 +4472,35 @@ export default undefined;
       });
     }
     if (flowsRuntime !== null) {
+      const { handleFlowEvent } = await import("../../core/src/flow/endpoint");
+      const { handleFlowLive } = await import("../../core/src/flow/live");
+      const { parseFlowLivePath } = await import("../../core/src/flow/payload-key");
+      const flowEventOptions = {
+        withContext: withRequestContext,
+        // A flow's file selects its chain as an rpc() module's does: the root chain for flows/.
+        middleware: {
+          get entries() {
+            return middlewareEntries;
+          },
+          routesDir,
+        },
+        csrf,
+        hideErrors,
+        onError: (describe: string, error: unknown, requestId?: string) =>
+          logFailure(`[flows] ${describe} threw`, error, requestId),
+      };
+      const { handleFlowLink } = await import("../../core/src/flow/link-endpoint");
+      const { _setFlowLinkOrigin } = await import("../../core/src/flow/link");
+      // link() builds absolute URLs on server.origin; fast start will not use the Host header.
+      _setFlowLinkOrigin(fillOrigin, { required: !isDev });
+      const flowLinkOptions = { ...flowEventOptions, renderPage: flowLinkPage() };
+      flowEvents = (req) => {
+        const pathname = new URL(req.url).pathname;
+        if (pathname.startsWith(`${FLOW_LINK_PATH}/`)) return handleFlowLink(req, flowLinkOptions);
+        return parseFlowLivePath(pathname) === null
+          ? handleFlowEvent(req, flowEventOptions)
+          : handleFlowLive(req, flowEventOptions);
+      };
       const names = flowsRuntime.flows;
       const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
       console.log(
@@ -4591,7 +4797,7 @@ export default undefined;
 
     // Discover routes
     const scannedRoutes = await scanRoutes(routesDir, routesName);
-    const { createRouteIndex } = await import("../../core/src/router/scanner");
+    const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
     const routeIndex = createRouteIndex(routesDir, routesName);
     writeRouteMap(projectPath, routeIndex.files());
@@ -4630,13 +4836,25 @@ export default undefined;
         filePath: entry.filePath,
         loader: entry.hasLoader,
         serverNav: entry.navigation === "server",
+        flowSteps: entry.flowSteps,
       }));
+    // PRD-150: a route at a urls flow's step path would shadow that step.
+    for (const entry of scannedRoutes) {
+      for (const line of entry.flowStepProblems ?? [])
+        console.warn(kleur.yellow(`[flows] ${line}`));
+    }
+    const stepCollisions = flowStepCollisions(scannedRoutes);
+    if (stepCollisions.length > 0) {
+      for (const line of stepCollisions) console.error(kleur.red(`✖ ${line}`));
+      process.exit(1);
+    }
 
     const entrypoints = routes.map((r) => r.filePath);
 
     // Every layout is an entrypoint, so its CSS is a chunk of its own (build.ts layoutIdentities).
     const layoutFiles = routeIndex.layoutFiles().sort();
     entrypoints.push(...layoutFiles);
+
     const knownLayouts = new Set(layoutFiles);
     const layoutChains = routes.map((r) =>
       layoutChain(routesDir, r.filePath, (file) => knownLayouts.has(file)),
@@ -4663,7 +4881,7 @@ export default undefined;
           : `import Route${i} from ${JSON.stringify(r.filePath)};`,
       );
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader} }`,
+        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
       );
     }
 
@@ -4768,7 +4986,10 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
         (route.socketFile === undefined
           ? ""
           : `, socketFile: ${JSON.stringify(route.socketFile)}`) +
-        (route.navigation === undefined ? "" : `, navigation: ${JSON.stringify(route.navigation)}`);
+        (route.navigation === undefined
+          ? ""
+          : `, navigation: ${JSON.stringify(route.navigation)}`) +
+        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`);
       return (
         `{ path: ${JSON.stringify(route.path)}, file: ${JSON.stringify(route.file)}, ` +
         `hasPage: ${route.hasPage}, hasLoader: ${route.hasLoader}${optional}, ` +
@@ -4800,6 +5021,15 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
       return `${JSON.stringify(rel)}: { filePath: ${JSON.stringify(rel)}, load: () => ${idFor(rel)} }`;
     });
 
+    // The app's own email link page (PRD-150): fast start renders it on the server only.
+    const flowLinkFile = FLOW_LINK_PAGE_EXTENSIONS.map((ext) =>
+      join(routesDir, `_flow-link.${ext}`),
+    ).find((candidate) => existsSync(candidate));
+    const flowLinkEntry =
+      flowLinkFile === undefined
+        ? "null"
+        : `{ filePath: ${JSON.stringify(relative(projectPath, flowLinkFile))}, load: () => ${idFor(relative(projectPath, flowLinkFile))} }`;
+
     const manifestSource = `
 // Auto-generated route manifest. Do not edit.
 //
@@ -4821,6 +5051,8 @@ export const middleware = [
 export const layouts = {
   ${manifestLayoutEntries.join(",\n  ")}
 };
+
+export const flowLinkPage = ${flowLinkEntry};
 `;
     await Bun.write(manifestPath, manifestSource);
 
@@ -4875,6 +5107,15 @@ export const layouts = {
             contents: buildServerModuleStub(shown, source),
             loader: "ts" as const,
           };
+        });
+
+        // A flow file is server code too (PRD-150): the browser gets a handle per flow.
+        build.onLoad({ filter: /\.flow\.(tsx|ts|jsx|js)$/ }, async (args) => {
+          const source = await Bun.file(args.path).text();
+          const shown = args.path.startsWith(projectPath)
+            ? args.path.slice(projectPath.length).replace(/^[/\\]/, "")
+            : args.path;
+          return { contents: buildFlowModuleStub(shown, source), loader: "ts" as const };
         });
 
         // The HMR registry is imported unconditionally by h.ts and state.ts and

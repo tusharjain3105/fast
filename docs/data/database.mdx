@@ -19,7 +19,7 @@ The schema DSL:
 |---|---|
 | `table(name, columns)` | a `TableDef` |
 | `column.integer()`, `column.text()`, `column.real()`, `column.blob()` | a column builder |
-| `.primaryKey()`, `.autoIncrement()`, `.notNull()`, `.unique()` | modifiers, chained |
+| `.primaryKey()`, `.autoIncrement()`, `.notNull()`, `.unique()`, `.default(value)` | modifiers, chained; `default` takes a string, number or `null`, and `db:push` writes it as the column's `DEFAULT` |
 
 The CLI reads the default export of `db/index.ts`:
 

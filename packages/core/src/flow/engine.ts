@@ -8,6 +8,7 @@ import { parseDuration } from "./duration";
 import { flowError } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
+import { flowRunChanged } from "./live-bus";
 import { maskSecrets } from "./mask";
 import { registryFlows } from "./registry";
 import type { FlowResolver } from "./registry";
@@ -83,6 +84,8 @@ export type EventRunDraft =
 export interface FlowEngine {
   now(): number;
   store(): Promise<FlowStore>;
+  /** The store once it is open, for a server render, which cannot await; null before. */
+  openedStore(): FlowStore | null;
   start(flow: AnyFlow, input?: unknown, options?: StartOptions): Promise<RunRecord>;
   /** A read: never creates a run. */
   find(flow: AnyFlow, ref: RunRef): Promise<RunRecord | null>;
@@ -218,7 +221,7 @@ async function validateData(flow: CompiledFlow, value: unknown): Promise<FlowDat
   return data as FlowData;
 }
 
-function isIdle(run: RunRecord, now: number): boolean {
+export function isIdle(run: RunRecord, now: number): boolean {
   return run.idleAt !== null && run.idleAt <= now;
 }
 
@@ -242,7 +245,7 @@ function newRun(flow: AnyFlow, key: string, data: FlowData, now: number, rev: nu
 
 // Call inside a store transaction. `expired` is final, so the run ends and its key is
 // free for a new run.
-function expireRun(store: FlowStore, run: RunRecord, now: number): RunRecord | null {
+export function expireRun(store: FlowStore, run: RunRecord, now: number): RunRecord | null {
   const next: RunRecord = {
     ...run,
     state: EXPIRED_STATE,
@@ -252,6 +255,7 @@ function expireRun(store: FlowStore, run: RunRecord, now: number): RunRecord | n
     endedAt: now,
   };
   if (!store.updateRun(next, run.rev)) return null;
+  flowRunChanged(next);
   store.deleteTimers(run.id);
   store.insertEvent({
     runId: run.id,
@@ -302,14 +306,25 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   const clock = options.now ?? Date.now;
   const flows = options.flows ?? registryFlows;
   let storePromise: Promise<FlowStore> | null = null;
+  let opened: FlowStore | null = typeof options.store === "function" ? null : options.store;
+
+  function committed(commit: StepCommit): void {
+    options.onCommit?.(commit);
+    flowRunChanged(commit.run);
+  }
 
   function getStore(): Promise<FlowStore> {
     const source = options.store;
     storePromise ??= typeof source === "function" ? source() : Promise.resolve(source);
     // A failed open is retried on the next call rather than cached.
-    storePromise.catch(() => {
-      storePromise = null;
-    });
+    storePromise.then(
+      (store) => {
+        opened = store;
+      },
+      () => {
+        storePromise = null;
+      },
+    );
     return storePromise;
   }
 
@@ -365,6 +380,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: run.state,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
     };
     return { kind: "new", flow, run, plan, nested };
   }
@@ -423,7 +439,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   }
 
   function notify(commits: readonly StepCommit[]): void {
-    for (const commit of commits) options.onCommit?.(commit);
+    for (const commit of commits) committed(commit);
   }
 
   async function start(
@@ -559,6 +575,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       actor: sendOptions.actor,
       request: sendOptions.request,
       session: sendOptions.session,
+      page: sendOptions.page,
     };
     const collector = createStepCollector(compiled);
     const created: RunRecord | null = isNew ? { ...run, rev: 1 } : null;
@@ -627,6 +644,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: decision.kind === "to" ? state : created === null ? null : created.state,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
     };
     const commits: StepCommit[] = [];
     const saved = store.transaction((): RunRecord | null => {
@@ -747,6 +765,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: "state" in target ? state : null,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
       firedTimer: "state" in target ? undefined : timer.id,
     };
     const commits: StepCommit[] = [];
@@ -958,7 +977,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       return committed;
     });
     if (saved === null) return unfitRun("it changed while upgrading; run the upgrade again");
-    options.onCommit?.({ run: saved, effects: [] });
+    committed({ run: saved, effects: [] });
     return {
       id: run.id,
       key: run.key,
@@ -1071,7 +1090,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       );
       const saved = recordOperation(store, run, next, event, () => store.deleteTimers(run.id));
       if (saved === null) return null;
-      options.onCommit?.({ run: saved, effects: [] });
+      committed({ run: saved, effects: [] });
       return { applied: true, runId: run.id, state: CANCELLED_STATE };
     });
   }
@@ -1119,6 +1138,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       enter: CANCELLED_STATE,
       effects: collector.effects,
       writes: collector.writes,
+      links: collector.links,
     };
     const commits: StepCommit[] = [];
     const saved = store.transaction((): RunRecord | null => {
@@ -1177,7 +1197,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       if (saved === null) return null;
       const queued = ids.map((id) => store.getEffect(id)).filter((row) => row !== null);
       // Effects in the commit wake the runner at once.
-      options.onCommit?.({ run: saved, effects: queued });
+      committed({ run: saved, effects: queued });
       return { applied: true, runId: run.id, state: run.state, effects: ids };
     });
   }
@@ -1236,7 +1256,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
       });
       if (saved === null) return null;
       // No effects: the runner looks again for what is due now.
-      options.onCommit?.({ run: saved, effects: [] });
+      committed({ run: saved, effects: [] });
       return { applied: true, runId: run.id, state: run.state, timers: moved };
     });
   }
@@ -1244,6 +1264,7 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
   return {
     now: clock,
     store: getStore,
+    openedStore: () => opened,
     start,
     find,
     draftForEvent,

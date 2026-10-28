@@ -45,4 +45,25 @@ describe("@fast/core/flow: public exports", () => {
       expect(reached).toEqual([]);
     });
   }
+
+  for (const entry of ["index.ts", "client.ts"]) {
+    it(`@fast/core ${entry} ships no step focus code; a flow handle brings it`, () => {
+      const focus = join(SRC, "dom/step-focus.ts");
+      expect(moduleGraph(join(SRC, entry)).has(focus)).toBe(false);
+      expect(moduleGraph(join(SRC, "flow/client-handle.ts")).has(focus)).toBe(true);
+    });
+  }
+
+  it("the browser's flow handle reaches no engine module (PRD-150)", () => {
+    const reached = [...moduleGraph(join(SRC, "flow/client-handle.ts"))]
+      .filter((file) => file.includes("/flow/"))
+      .map((file) => file.slice(SRC.length + 1))
+      .sort();
+    expect(reached).toEqual([
+      "flow/client-handle.ts",
+      "flow/handle.ts",
+      "flow/ids.ts",
+      "flow/payload-key.ts",
+    ]);
+  });
 });

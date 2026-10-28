@@ -49,6 +49,18 @@ export async function renderPPRHoles(
   factory: () => Node | Promise<Node>,
   ctx?: Parameters<typeof renderToString>[1],
 ): Promise<Map<string, string>> {
+  return (await _renderPPRHolesAndState(factory, ctx)).holes;
+}
+
+/**
+ * renderPPRHoles, plus the holes render's hydration state. Holes hydrate without the
+ * shell's state, so per-request values they need (a flow's run, PRD-150) ship apart.
+ * Internal.
+ */
+export async function _renderPPRHolesAndState(
+  factory: () => Node | Promise<Node>,
+  ctx?: Parameters<typeof renderToString>[1],
+): Promise<{ holes: Map<string, string>; state: Record<string, unknown> }> {
   _resetDynamicIds();
   _setPPRHolesCaptureMode(true);
   let rendering: Promise<string>;
@@ -67,7 +79,11 @@ export async function renderPPRHoles(
     holes.set(match[1], match[2]);
     match = pattern.exec(fullHtml);
   }
-  return holes;
+  const stateJson = /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/.exec(
+    fullHtml,
+  )?.[1];
+  const state = !stateJson ? {} : (JSON.parse(stateJson) as Record<string, unknown>);
+  return { holes, state };
 }
 
 // ---------------------------------------------------------------------------

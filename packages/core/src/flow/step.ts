@@ -5,8 +5,9 @@ import type { Database } from "bun:sqlite";
 
 import { flowError } from "./errors";
 import { randomBase62 } from "./ids";
+import { createLink } from "./link";
 import { assertSynchronous } from "./store";
-import type { EffectRecord, EventRecord, FlowStore, RunRecord } from "./store";
+import type { EffectRecord, EventRecord, FlowStore, LinkRecord, RunRecord } from "./store";
 import type {
   AnyFlow,
   CompiledFlow,
@@ -15,6 +16,7 @@ import type {
   FlowData,
   FlowDbAccess,
   HandleArgs,
+  LinkOptions,
   RunRef,
   StartOptions,
   StepDecision,
@@ -69,6 +71,8 @@ export interface StepCaller {
   readonly actor: string | undefined;
   readonly request: Request | undefined;
   readonly session: unknown;
+  /** The page the event came from, where a link made in this step lands. */
+  readonly page?: string;
 }
 
 /** A `start(otherFlow, input)` call made inside a step, saved with the step's commit. */
@@ -83,9 +87,15 @@ export interface StepCollector {
   readonly effects: EffectRecord[];
   readonly writes: ((tx: Database) => void)[];
   readonly starts: QueuedStart[];
+  readonly links: LinkRecord[];
   queueStart(other: unknown, input: unknown, options: StartOptions | undefined): void;
   readonly db: FlowDbAccess;
   effectsFor(runId: string, step: number, now: number): (name: string, args?: unknown) => void;
+  linksFor(
+    runId: string,
+    now: number,
+    caller: StepCaller,
+  ): (event: string, options: LinkOptions) => string;
   /** After the commit: later `effect()` or `db.write()` calls would be lost, so they throw. */
   close(): void;
 }
@@ -97,6 +107,7 @@ export function createStepCollector(flow: CompiledFlow): StepCollector {
   const queuedCounts = new Map<string, number>();
   const writes: ((tx: Database) => void)[] = [];
   const starts: QueuedStart[] = [];
+  const links: LinkRecord[] = [];
   let closed = false;
 
   function ensureOpen(what: string): void {
@@ -112,6 +123,19 @@ export function createStepCollector(flow: CompiledFlow): StepCollector {
     effects,
     writes,
     starts,
+    links,
+    linksFor(runId, now, caller) {
+      return (event, options) => {
+        ensureOpen("link()");
+        const made = createLink(
+          { flow, runId, now, request: caller.request, page: caller.page },
+          event,
+          options,
+        );
+        links.push(made.record);
+        return made.url;
+      };
+    },
     queueStart(other, input, options) {
       ensureOpen("start()");
       const target = other as Partial<AnyFlow> | null;
@@ -204,6 +228,7 @@ function enterArgs(context: EnterContext): EnterArgs<string, FlowData, EffectArg
     start: async (other: AnyFlow, input?: FlowData, options?: StartOptions): Promise<void> => {
       collector.queueStart(other, input, options);
     },
+    link: collector.linksFor(run.id, context.now, caller),
   };
 }
 
@@ -275,6 +300,8 @@ export interface StepPlan {
   readonly effects: readonly EffectRecord[];
   readonly writes: readonly ((tx: Database) => void)[];
   readonly firedTimer?: string;
+  /** Links the step's hooks made, saved with it. */
+  readonly links?: readonly LinkRecord[];
 }
 
 /**
@@ -329,6 +356,7 @@ export function commitStep(
   }
   if (plan.firedTimer !== undefined) store.markTimerFired(plan.firedTimer, now);
   for (const effect of plan.effects) store.insertEffect(effect);
+  for (const link of plan.links ?? []) store.insertLink(link);
   for (const write of plan.writes) {
     // A void-typed callback can still be async; its writes would land after the commit.
     assertSynchronous(write(store.database) as unknown, "A db.write() callback");

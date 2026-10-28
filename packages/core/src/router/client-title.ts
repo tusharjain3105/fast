@@ -2,7 +2,7 @@
 // with the same resolveTitle() the server uses, from the modules the client entry registered.
 
 import type { RouteParams } from "./match-path";
-import type { RouteConfig } from "./routes";
+import { matchRoute, type RouteConfig } from "./routes";
 import { DEFAULT_TITLE, resolveTitle, type TitleConfig } from "./title";
 
 let titleConfig: TitleConfig = {};
@@ -33,4 +33,26 @@ export function applyRouteTitle(route: RouteConfig, params: RouteParams, data: u
     return;
   }
   document.title = title ?? DEFAULT_TITLE;
+}
+
+/**
+ * A flow step with its own title (PRD-150 FR7): the document title becomes it, through
+ * the layouts' templates, as the server renders it for that step.
+ */
+export function applyStepTitle(title: string): void {
+  if (typeof document === "undefined" || typeof location === "undefined") return;
+  const match = matchRoute(location.pathname);
+  try {
+    document.title =
+      resolveTitle({
+        page: { title },
+        layouts: match?.route.layoutTitles ?? [],
+        params: (match?.params ?? {}) as RouteParams,
+        data: undefined,
+        config: titleConfig,
+      }) ?? title;
+  } catch (error) {
+    console.error("[fast] the page title could not be resolved", error);
+    document.title = title;
+  }
 }

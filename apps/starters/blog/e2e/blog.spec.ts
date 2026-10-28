@@ -1,12 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
-// Sign in as the seeded demo user (re-created fresh by the global setup each run).
-async function signInDemo(page: Page): Promise<void> {
-  await page.goto("/login");
-  await page.getByPlaceholder("you@example.com").fill("demo@fast.dev");
-  await page.getByPlaceholder("Password (6+ chars)").fill("password123");
-  await page.getByTestId("login-btn").click();
-  await expect(page.getByTestId("nav-user")).toHaveText("demo@fast.dev");
+import { signUp } from "./mailbox";
+
+async function signInAuthor(page: Page): Promise<string> {
+  return signUp(page);
 }
 
 test.describe("Fast Blog - reading", () => {
@@ -87,30 +84,8 @@ test.describe("Fast Blog - input value binding", () => {
 });
 
 test.describe("Fast Blog - auth", () => {
-  test("sign up logs you in and reveals the authoring nav", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByPlaceholder("you@example.com").fill("newbie@fast.dev");
-    await page.getByPlaceholder("Password (6+ chars)").fill("hunter2x");
-    await page.getByTestId("signup-btn").click();
-
-    await expect(page.getByTestId("nav-user")).toHaveText("newbie@fast.dev");
-    await expect(page.getByTestId("nav-new")).toBeVisible();
-  });
-
-  test("sign up with bad input shows the schema's messages (PRD-145)", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByPlaceholder("you@example.com").fill("not-an-email");
-    await page.getByPlaceholder("Password (6+ chars)").fill("abc");
-    await page.getByTestId("signup-btn").click();
-
-    await expect(page.getByTestId("auth-error")).toHaveText(
-      "Enter a valid email address. A password needs 6 or more characters.",
-    );
-    await expect(page.getByTestId("nav-login")).toBeVisible();
-  });
-
   test("logout returns to the signed-out nav", async ({ page }) => {
-    await signInDemo(page);
+    await signInAuthor(page);
     await page.getByTestId("logout-btn").click();
     await expect(page.getByTestId("nav-login")).toBeVisible();
     await expect(page.getByTestId("nav-new")).toBeHidden();
@@ -129,7 +104,7 @@ test.describe("Fast Blog - authoring (signed in)", () => {
   test("publishing redirects to the article, attributed to the author, and lists it", async ({
     page,
   }) => {
-    await signInDemo(page);
+    const author = await signInAuthor(page);
 
     await page.goto("/new");
     await page.getByPlaceholder("Title").fill("My E2E Post");
@@ -138,14 +113,14 @@ test.describe("Fast Blog - authoring (signed in)", () => {
 
     await expect(page).toHaveURL(/\/articles\/my-e2e-post-/);
     await expect(page.getByTestId("article-title")).toHaveText("My E2E Post");
-    await expect(page.getByText("by demo@fast.dev")).toBeVisible();
+    await expect(page.getByText(`by ${author}`)).toBeVisible();
 
     await page.goto("/");
     await expect(page.getByText("My E2E Post")).toBeVisible();
   });
 
   test("saving a draft puts it under /drafts, not on home", async ({ page }) => {
-    await signInDemo(page);
+    await signInAuthor(page);
 
     await page.goto("/new");
     await page.getByPlaceholder("Title").fill("A Secret Draft");

@@ -36,5 +36,7 @@ export default defineConfig({
     port: PORT,
     timeout: 120_000,
     reuseExistingServer: false,
+    // fast start builds email links on server.origin only (PRD-150).
+    env: { FAST_E2E_ORIGIN: `http://localhost:${PORT}` },
   },
 });

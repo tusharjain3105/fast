@@ -9,6 +9,7 @@ import {
   maskSecrets,
 } from "../../src/flow";
 import type { FlowEngine, FlowRunner, FlowStore } from "../../src/flow";
+import { _setFlowLinkOrigin } from "../../src/flow/link";
 import { _resetFlowRegistry } from "../../src/flow/registry";
 import { testFlow } from "../../src/testing";
 import { isAny, isString, shape } from "./helpers";
@@ -306,5 +307,42 @@ describe("flow history: retention", () => {
     const id = t.run.id;
     await t.advance("25h");
     expect(await t.server.get({ id })).toMatchObject({ erased: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-150 task 4: link tokens go a day after they were used or expired
+// ---------------------------------------------------------------------------
+
+describe("flow links: retention", () => {
+  it("an expired link is purged a day after its expiry, by the runner's sweep", async () => {
+    const tokens: string[] = [];
+    const login = flow("login", {
+      initial: "a",
+      states: {
+        a: {
+          enter: ({ link }) => {
+            tokens.push(link("go", { otherDevice: "code", expires: "1m" }));
+          },
+          on: { go: "a" },
+        },
+      },
+    });
+    _setFlowLinkOrigin("https://example.com");
+    try {
+      await engine.start(login, {}, { key: visitor });
+      const count = (): unknown =>
+        store.database.query("SELECT COUNT(*) AS n FROM fast_flow_links").get();
+      expect(count()).toEqual({ n: 1 });
+      clock += DAY;
+      await runner.tick();
+      expect(count()).toEqual({ n: 1 });
+      clock += 2 * 60_000 + 3_600_000;
+      await runner.tick();
+      expect(count()).toEqual({ n: 0 });
+      expect(tokens).toHaveLength(1);
+    } finally {
+      _setFlowLinkOrigin(null);
+    }
   });
 });

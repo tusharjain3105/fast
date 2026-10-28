@@ -326,6 +326,14 @@ export const CONFIG_KEYS = [
       "Run each flow run on the bundled code it started with. `false` runs every run on the latest code.",
   },
   {
+    path: "flows.pubsub",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none",
+    summary:
+      "Share flow pages' live updates between processes, such as an `@fast/cache` instance on Redis. Without it they reach the pages one process serves.",
+  },
+  {
     path: "icons",
     type: "object",
     accepts: ["object"],

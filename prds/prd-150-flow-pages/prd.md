@@ -13,7 +13,7 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| The handle | `const run = login.use(key?)`: `state`, `view`, `errors`, `event()`, `send()`, `can()`, `pending`, `slow`, `error`, `retry()`, `notice`, `cooldown()`, `timeLeft`, `id`, `Screen` (property reference on the API options page) | Hooks per field |
+| The handle | `const run = login.use(key?)`: `state`, `view`, `errors`, `event()`, `send()`, `can()`, `pending`, `isPending(event)`, `slow`, `error`, `retry()`, `notice`, `cooldown()`, `timeLeft`, `id`, `Screen` (property reference on the API options page) | Hooks per field |
 | First render | `state` is real on the first render, with no loading value; no run yet means `initial` and no row (02 table) | Client fetch after load |
 | Run key on a page | `per: "visitor"`: HttpOnly, SameSite=Lax cookie `fast-flow-<name>` holding the run id, set when the first event creates the run. `per: "user"`: the session's user id. A function: the page passes the key and `access({ data, session })` must allow it, else 404. `use({ id })` is accepted only when the id passes the same check (run ids grant nothing alone) | Run id in the URL |
 | Event path | `POST /_fast/flow/<name>/<event>` with the event id; CSRF (PRD-78) and input errors as problem+json (PRD-145); refuses events not marked `from: "page"`; 409 with the current state and view when the tab is stale | rpc() per event |
@@ -61,3 +61,21 @@ PRD-149 makes runs durable on the server. People reach them through pages, and e
 
 - Studio and `fast flows` (PRD-151).
 - A general forms layer (PRD-49 stays its own PRD).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-10-27 | For a `per: "visitor"` run the run id is the only credential, held in an HttpOnly cookie; FR1 also put it in the page payload where any script can read it | `run.id` is `null` for visitor runs; events find the run through the cookie (user: 9a) | FR1, FR3, "The handle" |
+| 2026-10-27 | A `per: "user"` page opened while signed out threw a 500 | It renders `initial` with no run; the first event answers 401 until the visitor signs in (user: 10a) | FR1, FR3 |
+| 2026-10-27 | The design shows `run.pending("verify")` for a per-button spinner, but `pending` is a boolean | Keep `pending` as a boolean and add `run.isPending(event)` (user) | "The handle" |
+| 2026-10-27 | FR4: errors are not stored on the run, so after the 303 a JavaScript-off page lost its field errors | Errors ride in a one-time HttpOnly cookie the next render reads and clears; typed values are not refilled (PRD-49) (user: 11a) | FR4 |
+| 2026-10-27 | FR6 did not say whose page the link confirm, used and expired pages are | Fast's plain default, replaceable by one app route file (user: 12a) | FR6 |
+| 2026-10-27 | The approve email's place ("Pune") needs an IP lookup Fast lacks | Fast gives device and time; the flow's `view()` may add a place from the app's own lookup (user: 13a) | FR6 |
+| 2026-10-27 | Approve links have two answers but `link()` names one event | One event with input `{ approved: boolean }`; the handler branches (user: 14b) | FR6 |
+| 2026-10-27 | Approve link opened in the starting browser | Applies directly as Yes (user: 15b) | FR6 |
+| 2026-10-27 | `otherDevice: "code"`: where the code is typed | The step's existing 6-digit `code` field accepts it; 5 wrong codes use the link up (user: 16a) | FR6 |
+| 2026-10-27 | A link's event could be sent by any page | `link()` needs a server-only event (user: 17a) | FR6 |
+| 2026-10-27 | Identifier on start-again, place on approve | `view().identifier` and `view().place` (user: 18a) | FR6 |
+| 2026-10-27 | `urls: true` first step and Back | Every step has a path, bare page redirects to the current step; one history entry per step, Back shows the current step and fixes the URL (user: 19a, 20a) | FR7 |
+| 2026-10-27 | State without `title` | Only explicit titles set the page title and are announced; otherwise the first heading is announced (user: 21a) | FR7 |

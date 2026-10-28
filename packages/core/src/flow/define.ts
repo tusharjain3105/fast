@@ -6,7 +6,9 @@ import type { StandardSchemaV1 } from "../socket/standard-schema";
 import { parseDuration } from "./duration";
 import { CANCELLED_STATE, defaultFlowEngine, EXPIRED_STATE } from "./engine";
 import { flowError } from "./errors";
+import type { FlowHandle } from "./handle";
 import { secretFields } from "./mask";
+import { useFlowPage } from "./page";
 import { lookupFlow, registerFlow } from "./registry";
 import type {
   AnyFlow,
@@ -24,10 +26,13 @@ import type {
   FlowDefinition,
   FlowIgnore,
   FlowOptions,
+  FlowPageEvents,
   FlowSender,
   NoEffects,
+  PageEventMap,
   PerOption,
   RunSnapshot,
+  StatePageEvents,
   StepItem,
   StepsOptions,
 } from "./types";
@@ -57,6 +62,8 @@ interface RawFlowOptions {
   readonly secret?: unknown;
   readonly initial?: unknown;
   readonly states?: unknown;
+  readonly urls?: unknown;
+  readonly page?: unknown;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -275,6 +282,9 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
       fail(where, "redirect must be a path");
     }
     if (raw.title !== undefined && typeof raw.title !== "string") fail(where, "title must be text");
+    if (raw.screen !== undefined && typeof raw.screen !== "function") {
+      fail(where, "screen must be a component");
+    }
     states[stateName] = {
       name: stateName,
       final: Object.is(raw.final, true),
@@ -284,6 +294,8 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
       timers: compileTimers(where, raw.after),
       redirect: raw.redirect as string | undefined,
       title: (raw.title as string | undefined) ?? stateName,
+      pageTitle: (raw.title as string | undefined) ?? null,
+      screen: raw.screen as CompiledState["screen"],
     };
   }
   if (idleMs !== null) states[EXPIRED_STATE] = builtInState(EXPIRED_STATE);
@@ -308,6 +320,18 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
         );
       }
     }
+  }
+
+  if (options.urls !== undefined && typeof options.urls !== "boolean") {
+    fail("", "urls must be true or false");
+  }
+  if (
+    options.page !== undefined &&
+    (typeof options.page !== "string" ||
+      !options.page.startsWith("/") ||
+      options.page.startsWith("//"))
+  ) {
+    fail("", 'page must be a path on this site, such as "/login"');
   }
 
   const migrate = options.migrate ?? {};
@@ -336,6 +360,8 @@ function compileFlow(name: string, options: RawFlowOptions, site: string | null)
     states,
     secret: flowSecretFields,
     site,
+    urls: options.urls === true,
+    page: (options.page as string | undefined) ?? null,
   };
 }
 
@@ -349,14 +375,16 @@ function builtInState(name: string): CompiledState {
     timers: [],
     redirect: undefined,
     title: name,
+    pageTitle: null,
+    screen: undefined,
   };
 }
 
-function defineFlow<S extends string, D, DI>(
+function defineFlow<S extends string, D, DI, V, PE>(
   name: string,
   options: RawFlowOptions,
   site: string | null,
-): FlowDefinition<S, D, DI> {
+): FlowDefinition<S, D, DI, V, PE> {
   const compiled = compileFlow(name, options, site);
   // The definition registered under this name now: `fast dev` re-imports an edited flow
   // file, so a route holding the first copy must reach the new one, and a pinned
@@ -364,7 +392,7 @@ function defineFlow<S extends string, D, DI>(
   function latest(): AnyFlow {
     return lookupFlow(compiled.name) ?? definition;
   }
-  const definition: FlowDefinition<S, D, DI> = {
+  const definition: FlowDefinition<S, D, DI, V, PE> = {
     name: compiled.name,
     initial: compiled.initial as S,
     _compiled: compiled,
@@ -390,6 +418,9 @@ function defineFlow<S extends string, D, DI>(
     erase(ref) {
       return defaultFlowEngine().erase(latest(), ref);
     },
+    use(key) {
+      return useFlowPage(latest(), key) as unknown as FlowHandle<S | BuiltInState, V, PE>;
+    },
   };
   registerFlow(definition);
   return definition;
@@ -403,7 +434,14 @@ export function flow<
   DI = FlowData,
   FE = Record<string, never>,
   EF = NoEffects,
->(name: string, options: FlowOptions<S, T, D, DI, FE, EF>): FlowDefinition<S, D, DI> {
+  V = null,
+  P = unknown,
+  PO = unknown,
+  F extends FlowSender = "server",
+>(
+  name: string,
+  options: FlowOptions<S, T, D, DI, FE, EF, V, P, PO, F>,
+): FlowDefinition<S, D, DI, V, PageEventMap<StatePageEvents<P, F> | FlowPageEvents<PO, F>>> {
   return defineFlow(name, options as RawFlowOptions, definingSite());
 }
 
@@ -413,11 +451,19 @@ export function flow<
  * duration moves to the next state. The last step is final, or a trailing duration
  * leads to a final `done`, which `until` also reaches from any step.
  */
-function steps<D = FlowData, DI = FlowData, FE = Record<string, never>, EF = NoEffects>(
+function steps<
+  D = FlowData,
+  DI = FlowData,
+  FE = Record<string, never>,
+  EF = NoEffects,
+  V = null,
+  PO = unknown,
+  F extends FlowSender = "server",
+>(
   name: string,
-  options: StepsOptions<D, DI, FE, EF>,
+  options: StepsOptions<D, DI, FE, EF, V, PO, F>,
   list: readonly StepItem<D, EF>[],
-): FlowDefinition<string, D, DI> {
+): FlowDefinition<string, D, DI, V, PageEventMap<FlowPageEvents<PO, F>>> {
   const raw = options as RawFlowOptions & { readonly until?: unknown };
   function fail(message: string): never {
     throw flowError("FLOW_DEFINITION", String(name), `flow "${String(name)}": ${message}`);

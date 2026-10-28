@@ -13,6 +13,7 @@ export function Button(props: {
   variant?: Variant;
   className?: string;
   type?: "button" | "submit";
+  disabled?: JSX.MaybeReactive<boolean>;
   onClick?: (e: Event) => void;
   "data-testid"?: string;
 }): Node {
@@ -20,9 +21,10 @@ export function Button(props: {
   return (
     <button
       type={props.type ?? "button"}
+      disabled={props.disabled}
       onClick={props.onClick}
       data-testid={props["data-testid"]}
-      className={`inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 ${VARIANTS[variant]} ${props.className ?? ""}`}
+      className={`inline-flex items-center justify-center rounded-md px-4 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 ${VARIANTS[variant]} ${props.className ?? ""}`}
     >
       {props.children}
     </button>

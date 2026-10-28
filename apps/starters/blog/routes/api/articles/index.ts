@@ -3,6 +3,8 @@ import { route } from "@fast/core/server";
 import { z } from "zod";
 
 import db from "../../../db";
+import { onboarding } from "../../../flows/onboarding.flow";
+import { userIdFor } from "../../../lib/accounts.server";
 import { session } from "../../../session";
 
 const Status = z.enum(["published", "draft"]);
@@ -69,5 +71,12 @@ export const POST = route({ body: CreateArticle }, async ({ request, body }) => 
     "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
     [slug, title, content, status, author, 0, new Date().toISOString()],
   );
+  // A first article ends onboarding: its nudge and follow-up emails are cancelled.
+  const userId = user.id ?? userIdFor(user.email);
+  if (status === "published" && userId !== null) {
+    const ref = { user: String(userId) };
+    // send() to a key with no run would start one; only a live run is told.
+    if ((await onboarding.get(ref)) !== null) await onboarding.send(ref, "finished");
+  }
   return { ok: true, slug, status };
 });

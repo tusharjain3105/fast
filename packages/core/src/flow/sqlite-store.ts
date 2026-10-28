@@ -10,6 +10,9 @@ import type {
   EventSenderKind,
   FailingEffect,
   FlowStore,
+  LinkRecord,
+  LinkResult,
+  LinkUse,
   LiveRunGroup,
   RunRecord,
   RunSearch,
@@ -93,6 +96,32 @@ CREATE INDEX IF NOT EXISTS fast_flow_effects_due ON fast_flow_effects (next_at)
   WHERE status = 'queued' AND lease_until IS NULL;
 CREATE INDEX IF NOT EXISTS fast_flow_effects_leased ON fast_flow_effects (lease_until)
   WHERE status = 'queued' AND lease_until IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS fast_flow_links (
+  hash TEXT PRIMARY KEY,
+  flow TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  page TEXT NOT NULL,
+  device TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  code_hash TEXT,
+  code_tries INTEGER NOT NULL DEFAULT 0,
+  used_at INTEGER,
+  used_by TEXT,
+  result TEXT
+);
+CREATE INDEX IF NOT EXISTS fast_flow_links_run ON fast_flow_links (run_id);
+CREATE INDEX IF NOT EXISTS fast_flow_links_expires ON fast_flow_links (expires_at);
+
+CREATE TABLE IF NOT EXISTS fast_flow_handoffs (
+  run_id TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (run_id, secret_hash)
+);
 
 CREATE TABLE IF NOT EXISTS fast_flow_versions (
   flow TEXT NOT NULL,
@@ -368,7 +397,60 @@ const REQUIRED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
     "first_attempt_at",
   ],
   fast_flow_versions: ["flow", "version", "code", "created_at", "retired_at"],
+  fast_flow_links: [
+    "hash",
+    "flow",
+    "run_id",
+    "event",
+    "mode",
+    "page",
+    "device",
+    "created_at",
+    "expires_at",
+    "code_hash",
+    "code_tries",
+    "used_at",
+    "used_by",
+    "result",
+  ],
+  fast_flow_handoffs: ["run_id", "secret_hash", "at"],
 };
+
+interface LinkRow {
+  hash: string;
+  flow: string;
+  run_id: string;
+  event: string;
+  mode: string;
+  page: string;
+  device: string | null;
+  created_at: number;
+  expires_at: number;
+  code_hash: string | null;
+  code_tries: number;
+  used_at: number | null;
+  used_by: string | null;
+  result: string | null;
+}
+
+function toLink(row: LinkRow): LinkRecord {
+  return {
+    hash: row.hash,
+    flow: row.flow,
+    runId: row.run_id,
+    event: row.event,
+    mode: row.mode as LinkRecord["mode"],
+    page: row.page,
+    device: row.device,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    codeHash: row.code_hash,
+    codeTries: row.code_tries,
+    usedAt: row.used_at,
+    usedBy: row.used_by as LinkUse | null,
+    result: row.result === null ? null : (JSON.parse(row.result) as LinkResult),
+  };
+}
 
 /** Why `db`'s flow tables are not what this engine reads and writes, or null when they are. */
 export function flowSchemaProblem(db: Database): string | null {
@@ -595,7 +677,111 @@ export function createSqliteFlowStore(
     db.query("DELETE FROM fast_flow_events WHERE run_id = ?").run(id);
     db.query("DELETE FROM fast_flow_timers WHERE run_id = ?").run(id);
     db.query("DELETE FROM fast_flow_effects WHERE run_id = ?").run(id);
+    db.query("DELETE FROM fast_flow_links WHERE run_id = ?").run(id);
+    db.query("DELETE FROM fast_flow_handoffs WHERE run_id = ?").run(id);
     return true;
+  }
+
+  function insertLink(link: LinkRecord): void {
+    db.query(
+      `INSERT INTO fast_flow_links (hash, flow, run_id, event, mode, page, device, created_at,
+          expires_at, code_hash, code_tries, used_at, used_by, result)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      link.hash,
+      link.flow,
+      link.runId,
+      link.event,
+      link.mode,
+      link.page,
+      link.device,
+      link.createdAt,
+      link.expiresAt,
+      link.codeHash,
+      link.codeTries,
+      link.usedAt,
+      link.usedBy,
+      link.result === null ? null : JSON.stringify(link.result),
+    );
+  }
+
+  function getLink(hash: string): LinkRecord | null {
+    const row = db
+      .query("SELECT * FROM fast_flow_links WHERE hash = ?")
+      .get(hash) as LinkRow | null;
+    return row === null ? null : toLink(row);
+  }
+
+  function useLink(hash: string, at: number, by: LinkUse, result: LinkResult | null): boolean {
+    return (
+      db
+        .query(
+          `UPDATE fast_flow_links SET used_at = ?1, used_by = ?2, result = ?3
+            WHERE hash = ?4 AND used_at IS NULL`,
+        )
+        .run(at, by, result === null ? null : JSON.stringify(result), hash).changes > 0
+    );
+  }
+
+  function setLinkResult(hash: string, result: LinkResult): void {
+    db.query("UPDATE fast_flow_links SET result = ? WHERE hash = ?").run(
+      JSON.stringify(result),
+      hash,
+    );
+  }
+
+  function liveCodeLinks(runId: string, now: number): LinkRecord[] {
+    const rows = db
+      .query(
+        `SELECT * FROM fast_flow_links
+          WHERE run_id = ?1 AND mode = 'code' AND used_at IS NULL AND expires_at > ?2
+          ORDER BY created_at`,
+      )
+      .all(runId, now) as LinkRow[];
+    return rows.map(toLink);
+  }
+
+  function missLinkCode(hash: string, max: number, now: number): number {
+    return transaction((): number => {
+      db.query(
+        "UPDATE fast_flow_links SET code_tries = code_tries + 1 WHERE hash = ? AND used_at IS NULL",
+      ).run(hash);
+      const row = db.query("SELECT code_tries FROM fast_flow_links WHERE hash = ?").get(hash) as {
+        code_tries: number;
+      } | null;
+      const tries = row?.code_tries ?? 0;
+      if (tries >= max) useLink(hash, now, "burned", null);
+      return tries;
+    });
+  }
+
+  function purgeLinks(before: number): number {
+    return db
+      .query(
+        `DELETE FROM fast_flow_links
+          WHERE (used_at IS NOT NULL AND used_at < ?1) OR expires_at < ?1`,
+      )
+      .run(before).changes;
+  }
+
+  function addHandoff(runId: string, secretHash: string, at: number): void {
+    db.query(
+      "INSERT OR IGNORE INTO fast_flow_handoffs (run_id, secret_hash, at) VALUES (?, ?, ?)",
+    ).run(runId, secretHash, at);
+  }
+
+  function listHandoffs(runId: string): string[] {
+    const rows = db
+      .query("SELECT secret_hash FROM fast_flow_handoffs WHERE run_id = ? ORDER BY at")
+      .all(runId) as { secret_hash: string }[];
+    return rows.map((row) => row.secret_hash);
+  }
+
+  function removeHandoff(runId: string, secretHash: string): void {
+    db.query("DELETE FROM fast_flow_handoffs WHERE run_id = ? AND secret_hash = ?").run(
+      runId,
+      secretHash,
+    );
   }
 
   function purgeEndedRuns(flow: string, endedBefore: number, now: number, limit: number): number {
@@ -1050,6 +1236,16 @@ export function createSqliteFlowStore(
     releaseLease,
     renewLease,
     nextDueAt,
+    insertLink,
+    getLink,
+    useLink,
+    setLinkResult,
+    liveCodeLinks,
+    missLinkCode,
+    purgeLinks,
+    addHandoff,
+    listHandoffs,
+    removeHandoff,
     close: () => {
       if (ownsDatabase) db.close();
     },

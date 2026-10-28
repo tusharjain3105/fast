@@ -46,6 +46,8 @@ describe("createSqliteFlowStore(): tables", () => {
     expect(tableNames(db)).toEqual([
       "fast_flow_effects",
       "fast_flow_events",
+      "fast_flow_handoffs",
+      "fast_flow_links",
       "fast_flow_runs",
       "fast_flow_timers",
       "fast_flow_versions",

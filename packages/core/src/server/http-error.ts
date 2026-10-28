@@ -44,3 +44,22 @@ export function httpErrorPage(failure: HttpError): Response {
     { status: failure.status, headers: { "Content-Type": "text/html; charset=utf-8" } },
   );
 }
+
+/** A redirect thrown while a page renders, such as a flow page sending a visitor to its current step. */
+export interface RedirectError extends HttpError {
+  readonly location: string;
+}
+
+/** `throw redirectError("/login/otp")` in a render answers 302 to that path. */
+export function redirectError(location: string, status = 302): RedirectError {
+  return Object.assign(error(status, "Found"), { location });
+}
+
+export function isRedirectError(value: unknown): value is RedirectError {
+  return (
+    isHttpError(value) &&
+    value.status >= 300 &&
+    value.status < 400 &&
+    typeof (value as { location?: unknown }).location === "string"
+  );
+}

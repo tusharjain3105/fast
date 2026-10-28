@@ -1,8 +1,10 @@
 import fs from "node:fs";
-import { basename, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import { readFlowSteps } from "../../../compiler/src/flow-screens";
 import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
 import { LAYOUT_FILE } from "./layout-chain";
+import { matchPath } from "./match-path";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
 import { convertSegment, isGroupSegment } from "./segments";
 import { isTitleTemplate } from "./title";
@@ -99,6 +101,13 @@ export interface ScannedRouteEntry {
   methods: Partial<Record<HttpMethod, string>>;
   /** The page file's `navigation` string literal, read without importing it. */
   navigation: string | undefined;
+  /**
+   * PRD-150 `urls: true`: the steps of the flows the page imports, each served at
+   * `<page>/<step>`. Absent for a page with no such flow.
+   */
+  flowSteps?: string[];
+  /** `.flow` imports whose step paths could not be read statically, each naming the file. */
+  flowStepProblems?: string[];
 }
 
 export interface RouteIndex {
@@ -157,6 +166,84 @@ function groupOf(dir: string, filePath: string): string {
   return parts.slice(0, last + 1).join("/");
 }
 
+// A page that renders a flow navigates by server partial, which carries the run's
+// state (PRD-150): the browser cannot read the visitor's run itself.
+function pageNavigation(exports: RouteExports): string | undefined {
+  return exports.importsFlow ? "server" : exports.literals.navigation;
+}
+
+function stepsOf(info: RouteFileInfo): { flowSteps?: string[]; flowStepProblems?: string[] } {
+  if (!info.exports.importsFlow) return {};
+  const read = pageFlowSteps(info.filePath, info.exports);
+  return {
+    ...(read.steps.length === 0 ? {} : { flowSteps: read.steps }),
+    ...(read.problems.length === 0 ? {} : { flowStepProblems: read.problems }),
+  };
+}
+
+const FLOW_EXTENSIONS = ["", ".ts", ".tsx", ".js", ".jsx"];
+
+// The step paths a page gets from the `.flow` files it imports, read without running them,
+// and the imports that could not be read, so a missing step path is never silent.
+function pageFlowSteps(
+  filePath: string,
+  exports: RouteExports,
+): { steps: string[]; problems: string[] } {
+  const steps = new Set<string>();
+  const problems: string[] = [];
+  for (const specifier of exports.flowImports ?? []) {
+    const base = specifier.startsWith(".") ? resolve(dirname(filePath), specifier) : null;
+    const file =
+      base === null
+        ? undefined
+        : FLOW_EXTENSIONS.map((ext) => base + ext).find((candidate) => {
+            try {
+              return fs.statSync(candidate).isFile();
+            } catch {
+              return false;
+            }
+          });
+    if (file === undefined) {
+      problems.push(
+        `${filePath} imports ${specifier}, which the route scan cannot resolve: if a flow ` +
+          "there sets urls: true, its step paths are off. Import it by a relative path.",
+      );
+      continue;
+    }
+    const read = readFlowSteps(file, fs.readFileSync(file, "utf8"));
+    if (read.problem !== null) {
+      problems.push(
+        `${file}: the route scan cannot read its step paths (${read.problem}), so ${filePath} ` +
+          "has none. Write a urls flow's states as an object literal in flow(...).",
+      );
+    }
+    for (const step of read.steps) steps.add(step);
+  }
+  return { steps: [...steps], problems };
+}
+
+/**
+ * Real routes that sit at a step path of a `urls` flow page (`/login/otp`), which would
+ * shadow that step. Each line names both.
+ */
+export function flowStepCollisions(entries: readonly ScannedRouteEntry[]): string[] {
+  const found: string[] = [];
+  for (const entry of entries) {
+    for (const step of entry.flowSteps ?? []) {
+      const path = `${entry.path.replace(/\/+$/, "")}/${step}`;
+      const other = entries.find(
+        (candidate) => candidate !== entry && matchPath(candidate.path, path) !== null,
+      );
+      if (other === undefined) continue;
+      found.push(
+        `${other.filePath} serves ${path}, which is the step "${step}" of the urls flow on ` +
+          `${entry.filePath}. Move the route, or rename the state.`,
+      );
+    }
+  }
+  return found;
+}
+
 function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry[] {
   const byPath = new Map<string, ScannedRouteEntry>();
   const groupByPath = new Map<string, string>();
@@ -184,7 +271,8 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
         hasLoader,
         socketFile: hasSocket ? info.filePath : undefined,
         methods,
-        navigation: hasPage ? info.exports.literals.navigation : undefined,
+        navigation: hasPage ? pageNavigation(info.exports) : undefined,
+        ...(hasPage ? stepsOf(info) : {}),
       });
       continue;
     }
@@ -231,7 +319,8 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
       existing.id = info.id;
       // The page module is the one the client bundle needs.
       existing.filePath = info.filePath;
-      existing.navigation = info.exports.literals.navigation;
+      existing.navigation = pageNavigation(info.exports);
+      Object.assign(existing, stepsOf(info));
     }
   }
 

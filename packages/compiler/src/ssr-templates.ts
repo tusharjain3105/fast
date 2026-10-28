@@ -96,7 +96,37 @@ interface ElementPlan {
   shape: string;
 }
 
+// The runtime's HTML boolean attributes: true is written bare. A copy of core's
+// _BOOLEAN_ATTRIBUTES (h.ts), since the compiler does not depend on core; a test keeps them equal.
+export const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "allowfullscreen",
+  "async",
+  "autofocus",
+  "autoplay",
+  "checked",
+  "controls",
+  "default",
+  "defer",
+  "disabled",
+  "formnovalidate",
+  "hidden",
+  "inert",
+  "ismap",
+  "loop",
+  "multiple",
+  "muted",
+  "nomodule",
+  "novalidate",
+  "open",
+  "playsinline",
+  "readonly",
+  "required",
+  "reversed",
+  "selected",
+]);
+
 function staticAttribute(name: string, value: string | true): string {
+  if (value === true && BOOLEAN_ATTRIBUTES.has(name.toLowerCase())) return ` ${name}`;
   // className is the class attribute.
   return ` ${name === "className" ? "class" : name}="${escapeAttr(String(value))}"`;
 }

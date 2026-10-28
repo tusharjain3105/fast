@@ -39,6 +39,22 @@ const APPS: GoldenApp[] = [
         "binds a multiple <select> to a string signal, which the binding e2e expects to throw",
       "routes/csrf/index.tsx":
         "its loader calls csrfToken(), which sets a cookie and so needs a request; the harness has none",
+      "routes/flow-page/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-page/user.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-page/forms.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-page/indirect.tsx":
+        "its component calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-signin/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-steps/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-ux/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+      "routes/flow-ux/expiry.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
     },
   },
   {
@@ -46,7 +62,10 @@ const APPS: GoldenApp[] = [
     // article with comments, and a signed-in author's drafts all render.
     dir: "apps/starters/blog",
     fixture: { memoryDb: true, sessionEmail: "Ada", params: { slug: "hello-fast" } },
-    expectedThrows: {},
+    expectedThrows: {
+      "routes/login/index.tsx":
+        "it calls a flow's use(), which reads the flow store fast dev opens; the harness has none",
+    },
   },
   {
     dir: "apps/website",

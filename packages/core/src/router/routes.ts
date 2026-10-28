@@ -43,6 +43,8 @@ export interface RouteConfig<P extends string = string> {
   serverNav?: boolean;
   // The page exports a loader (PRD-74): client navigation fetches its data before rendering.
   loader?: boolean;
+  // PRD-150 `urls: true`: the steps of its flow, each served at `<path>/<step>`.
+  flowSteps?: readonly string[];
   // The page's `title` export (PRD-125), resolved on client navigation.
   title?: unknown;
   // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`.
@@ -90,6 +92,7 @@ export interface CompiledRoute {
   revalidate?: number;
   serverNav?: boolean;
   loader?: boolean;
+  flowSteps?: readonly string[];
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
   _regex: RegExp;
   _paramNames: string[];
@@ -159,6 +162,11 @@ export function registerRoutes<const T extends readonly RouteConfig<any>[]>(rout
 export interface RouteMatchResult<P extends string = string> {
   route: RouteConfig<P>;
   params: ExtractParams<P>;
+  /**
+   * Matched through a flow step (PRD-150 `urls: true`): `<page>/<step>` renders the page,
+   * and the flow on it decides whether `step` is its current one.
+   */
+  step?: { readonly base: string; readonly name: string };
 }
 
 /**
@@ -171,6 +179,31 @@ export function matchRoute(pathname: string): RouteMatchResult | null {
     if (params === null) continue;
     // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
     return { route: route as any, params: params as any };
+  }
+  return matchFlowStep(pathname);
+}
+
+// A page whose flow has `urls: true` stands for `<page>/<step>`, for that flow's states
+// only (read from its files at scan time); its use() redirects to the current step.
+function matchFlowStep(pathname: string): RouteMatchResult | null {
+  const trimmed = pathname.replace(/\/+$/, "");
+  const cut = trimmed.lastIndexOf("/");
+  if (cut < 0) return null;
+  const segment = trimmed.slice(cut + 1);
+  if (Object.is(segment, "")) return null;
+  let name: string;
+  try {
+    name = decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+  const base = trimmed.slice(0, cut) || "/";
+  for (const route of _routes) {
+    if (!route.flowSteps?.includes(name)) continue;
+    const params = matchPath(route.path, base);
+    if (params === null) continue;
+    // oxlint-disable-next-line typescript/no-explicit-any -- cast to generic result
+    return { route: route as any, params: params as any, step: { base, name } };
   }
   return null;
 }
