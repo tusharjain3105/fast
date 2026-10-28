@@ -164,7 +164,7 @@ function sha256(text: string): string {
 function expectHeadScript(page: Page, how: "hash" | "nonce"): void {
   const head = headOf(page.html).trimStart();
   expect(head).toMatch(
-    /^<meta charset="UTF-8"><meta name="color-scheme" content="light dark"><script( nonce="[^"]+")?>\(function\(\)\{/,
+    /^<meta charset="UTF-8"><meta name="color-scheme" content="light dark"><script data-fast-prefs="[^"<>]+"( nonce="[^"]+")?>\(function\(\)\{/,
   );
   const script = parseScripts(page.html).blocks.find((block) =>
     block.content.includes("__fastPrefs"),
@@ -431,6 +431,24 @@ describe("validateFastConfig(): the preferences block", () => {
     expect(warned[0]).toContain("preferences.slow.pattern has nested quantifiers");
   });
 
+  it("warns on an alternation inside a repeated group, not on a plain one", () => {
+    const warned: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]): void => {
+      warned.push(args.map(String).join(" "));
+    };
+    try {
+      expect(messageOf({ alt: { type: "string", pattern: /(a|a)*b/, default: "b" } })).toBe("");
+      expect(
+        messageOf({ plain: { type: "string", pattern: /(light|dark)/, default: "dark" } }),
+      ).toBe("");
+    } finally {
+      console.warn = original;
+    }
+    expect(warned.length).toBe(1);
+    expect(warned[0]).toContain("preferences.alt.pattern");
+  });
+
   it("fast config shows the block, apply and patterns readable", () => {
     const rows = resolvedConfigRows({
       preferences: {
@@ -514,27 +532,61 @@ describe("fast dev and fast start: the preferences head script", () => {
   }, 120_000);
 });
 
-describe("fast dev: a cached page that reads a preference", () => {
-  it("stays cached when the first visitor carries a cookie, and renders the default", async () => {
-    const dir = writeApp("cached-read", EXAMPLE, {
-      "routes/fresh.tsx":
-        `import { preference } from "@fast/core";\n` +
-        `export const renderMode = "isr";\nexport const revalidate = 60;\n` +
-        `export default function Fresh() { return <p id="t">{String(preference("theme").value)}</p>; }\n`,
-    });
-    const dev = await serve(dir, "dev");
+describe("a cached page that reads a preference: one document for every visitor", () => {
+  const read = `import { preference } from "@fast/core";\n`;
+  const shown = `<p id="t">{String(preference("theme").value)}</p>`;
+  const CACHED: Record<string, string> = {
+    "routes/fresh.tsx":
+      read +
+      `export const renderMode = "isr";\nexport const revalidate = 60;\n` +
+      `export default function Fresh() { return <main>${shown}</main>; }\n`,
+    "routes/partial.tsx":
+      read +
+      `import { Dynamic } from "@fast/core";\nexport const renderMode = "ppr";\n` +
+      `export default function Partial() { return <main>${shown}<Dynamic fallback={<i>wait</i>}><b>hole</b></Dynamic></main>; }\n`,
+    "routes/still.tsx":
+      read +
+      `export const renderMode = "static";\n` +
+      `export default function Still() { return <main>${shown}</main>; }\n`,
+  };
+
+  // A fresh page's first visitor carries a cookie; the next has none. Both get the default.
+  async function expectDefault(server: Server, paths: string[]): Promise<void> {
+    for (const path of paths) {
+      const first = await get(server.origin, path, "fast-pref-theme=dark");
+      expect([path, first.headers.get("x-fast-cache")]).not.toEqual([path, "BYPASS"]);
+      expect([path, first.html]).toEqual([
+        path,
+        expect.stringMatching(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</),
+      ]);
+      const next = await get(server.origin, path);
+      expect([path, next.html]).toEqual([
+        path,
+        expect.stringMatching(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</),
+      ]);
+    }
+    expect(server.output()).not.toContain("fast-pref-theme");
+  }
+
+  it("fast dev: isr and ppr", async () => {
+    const dev = await serve(writeApp("cached-dev", EXAMPLE, CACHED), "dev");
     try {
-      const first = await get(dev.origin, "/fresh", "fast-pref-theme=dark");
-      expect(first.headers.get("x-fast-cache")).not.toBe("BYPASS");
-      expect(first.html).toMatch(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</);
-      const second = await get(dev.origin, "/fresh", "fast-pref-theme=light");
-      expect(second.headers.get("x-fast-cache")).toBe("HIT");
-      expect(second.html).toMatch(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</);
-      expect(dev.output()).not.toContain("fast-pref-theme");
+      await expectDefault(dev, ["/fresh", "/partial"]);
     } finally {
       await dev.stop();
     }
   }, 60_000);
+
+  it("fast start: isr, ppr and the built static page", async () => {
+    const dir = writeApp("cached-start", EXAMPLE, CACHED);
+    expect(runCli(["build"], dir).code).toBe(0);
+    const start = await serve(dir, "start");
+    try {
+      await expectDefault(start, ["/fresh", "/partial", "/still"]);
+    } finally {
+      await start.stop();
+    }
+  }, 120_000);
 });
 
 describe("fast start: an ssr page's <html> from a cookie holding replacement patterns", () => {

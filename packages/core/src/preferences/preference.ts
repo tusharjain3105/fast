@@ -6,7 +6,13 @@ import type { FastRegister } from "../index";
 import { type Computed, compute } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
 import { type State, state } from "../reactivity/state";
-import { PREFERENCE_COOKIE_MAX_AGE, PREFERENCE_COOKIE_PREFIX, type PreferenceValue } from "./spec";
+import {
+  PREFERENCE_COOKIE_MAX_AGE,
+  PREFERENCE_COOKIE_PREFIX,
+  PREFERENCE_FALLBACK_ATTRIBUTE,
+  type PreferenceFallback,
+  type PreferenceValue,
+} from "./spec";
 
 type RegisteredPreferences = FastRegister extends { config: infer C }
   ? C extends { preferences?: infer P }
@@ -150,14 +156,63 @@ function resolvedState(
   );
 }
 
+function fallbackEntry(name: string): PreferenceFallback | undefined {
+  const text = document
+    .querySelector(`script[${PREFERENCE_FALLBACK_ATTRIBUTE}]`)
+    ?.getAttribute(PREFERENCE_FALLBACK_ATTRIBUTE);
+  if (text === null || text === undefined) return undefined;
+  try {
+    const entries = JSON.parse(text) as Record<string, PreferenceFallback>;
+    return Object.hasOwn(entries, name) ? entries[name] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The head script did not run (a policy or an extension blocked it): the configured
+// default, a write stored in the cookie for the next page load, which validates it.
+function fallbackPreference(name: string): Preference<PreferenceValue> {
+  const entry = fallbackEntry(name);
+  if (entry === undefined) throw _undeclaredPreference(name);
+  const choice = state<PreferenceValue>(entry.d);
+  const query = entry.q;
+  const list = query === undefined ? undefined : matchMedia(query);
+  const matches = state(list?.matches ?? false);
+  list?.addEventListener("change", () => {
+    matches.value = list.matches;
+  });
+  const resolved = compute(() =>
+    Object.is(choice.value, "system") && query !== undefined
+      ? ((matches.value ? entry.m : entry.e) ?? choice.value)
+      : choice.value,
+  );
+  const handle: Preference<PreferenceValue> = {
+    get value(): PreferenceValue {
+      return choice.value;
+    },
+    get applied(): PreferenceValue {
+      return resolved.value;
+    },
+    set value(next: PreferenceValue) {
+      writeCookie(name, next);
+      choice.value = next;
+    },
+    peek: () => choice.peek(),
+    subscribe: (cb) => choice.subscribe(cb),
+  };
+  clientEntries.set(name, { choice, applied: resolved, handle });
+  return handle;
+}
+
 function clientPreference(name: string): Preference<PreferenceValue> {
   const existing = clientEntries.get(name);
   if (existing !== undefined) return existing.handle;
   const api = headScript();
+  if (api === undefined) return fallbackPreference(name);
   // What the head script applied before the body painted: starting from it, hydration
   // leaves <html> as it is.
-  const applied = api === undefined ? undefined : appliedChoice(api, name);
-  if (api === undefined || applied === undefined) throw _undeclaredPreference(name);
+  const applied = appliedChoice(api, name);
+  if (applied === undefined) throw _undeclaredPreference(name);
   const choice = state<PreferenceValue>(applied);
   const resolved = resolvedState(api, name, choice);
   const handle: Preference<PreferenceValue> = {

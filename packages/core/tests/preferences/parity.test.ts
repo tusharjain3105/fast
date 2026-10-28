@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 
 import { preferenceScript } from "../../src/preferences/head";
 import { readPreferenceSpecs, validPreference } from "../../src/preferences/spec";
+import { parseCookieHeader } from "../../src/server/cookie";
 
 const SPECS = readPreferenceSpecs({
   theme: {
@@ -19,10 +20,10 @@ const SPECS = readPreferenceSpecs({
   font: { type: "string", pattern: /.*/, default: "serif", target: { cssVar: "--font" } },
 });
 
-type Api = { s(name: string, value: unknown): boolean };
+type Api = { c: Record<string, unknown>; s(name: string, value: unknown): boolean };
 
 // The script with nothing but the globals it reads.
-function sandboxedScript(): Api {
+function sandboxedScript(cookie = ""): Api {
   const html = {
     setAttribute(): void {},
     style: { setProperty(): void {} },
@@ -31,7 +32,7 @@ function sandboxedScript(): Api {
   const window: { __fastPrefs?: Api } = {};
   runInNewContext(preferenceScript(SPECS), {
     window,
-    document: { cookie: "", documentElement: html },
+    document: { cookie, documentElement: html },
     matchMedia: () => ({ matches: false, addEventListener(): void {} }),
   });
   if (window.__fastPrefs === undefined) throw new Error("the script set no API");
@@ -73,6 +74,10 @@ const TABLE: [name: string, stored: string][] = [
   ["font", "a{"],
   ["font", "a}"],
   ["font", "a\\9"],
+  ["font", '"Georgia, serif'],
+  ["font", "Georgia'"],
+  ["font", "url(x)"],
+  ["font", "a)"],
 ];
 
 // ---------------------------------------------------------------------------
@@ -101,11 +106,14 @@ describe("the head script: names that are not preferences", () => {
 });
 
 describe("a CSS variable's value: nothing that ends the declaration or opens a comment", () => {
-  it("both refuse /*, */, ;, {, } and a backslash", () => {
+  it("both refuse /*, */, ;, {, }, a backslash, quotes and parentheses", () => {
     const script = sandboxedScript();
     const font = SPECS.find((spec) => spec.name === "font");
     if (font === undefined) throw new Error("font");
-    for (const stored of ["a;color:red", "a/*x", "x*/b", "a{", "a}", "a\\9"]) {
+    const refused = ["a;color:red", "a/*x", "x*/b", "a{", "a}", "a\\9"];
+    // An unbalanced quote or parenthesis would swallow the rest of a style attribute.
+    refused.push('"Georgia, serif', "Georgia'", "url(x)", "a)");
+    for (const stored of refused) {
       expect([stored, validPreference(font, stored), script.s("font", stored)]).toEqual([
         stored,
         undefined,
@@ -140,5 +148,13 @@ describe("a pattern's m flag: still a whole-value match", () => {
       );
     }
     expect(validPreference(spec, "ok")).toBe("ok");
+  });
+});
+
+describe("a cookie sent twice: the server and the script keep the same one", () => {
+  it("both keep the first, as a browser sends the most specific path first", () => {
+    const header = "fast-pref-theme=dark; fast-pref-theme=light";
+    expect(sandboxedScript(header).c.theme).toBe("dark");
+    expect(parseCookieHeader(header)["fast-pref-theme"]).toBe("dark");
   });
 });

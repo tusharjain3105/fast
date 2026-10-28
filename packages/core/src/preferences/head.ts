@@ -8,6 +8,8 @@ import { escapeAttr } from "../dom/escape";
 import {
   CSS_VAR_UNSAFE,
   NUMBER_TEXT,
+  PREFERENCE_FALLBACK_ATTRIBUTE,
+  type PreferenceFallback,
   type PreferenceSpec,
   resolvedPreference,
   validPreference,
@@ -127,17 +129,32 @@ export function preferenceScript(specs: readonly PreferenceSpec[]): string {
   );
 }
 
+function fallbackOf(specs: readonly PreferenceSpec[]): string {
+  const entries: Record<string, PreferenceFallback> = {};
+  for (const spec of specs) {
+    const system = spec.system;
+    entries[spec.name] =
+      system === undefined
+        ? { d: spec.default }
+        : { d: spec.default, q: system.query, m: system.match, e: system.else };
+  }
+  // No "<" or ">": the inline-source sealing reads a tag up to its first ">".
+  return escapeAttr(JSON.stringify(entries).replace(/</g, "\\u003c").replace(/>/g, "\\u003e"));
+}
+
 /**
  * The tags that go first in <head>: `<meta name="color-scheme">` when a preference follows
  * `prefers-color-scheme`, then the script, marked with `mark` (Fast's inline mark) so it is
- * hashed on cached pages and nonced on ssr pages. Empty without preferences.
+ * hashed on cached pages and nonced on ssr pages. Its attribute holds the defaults, which a
+ * CSP hash does not cover. Empty without preferences.
  */
 export function preferenceHead(specs: readonly PreferenceSpec[], mark: string): string {
   if (specs.length === 0) return "";
   const meta = specs.some((spec) => spec.colorScheme !== undefined)
     ? `<meta name="color-scheme" content="light dark">`
     : "";
-  return `${meta}<script${mark}>${preferenceScript(specs)}</script>`;
+  const fallback = ` ${PREFERENCE_FALLBACK_ATTRIBUTE}="${fallbackOf(specs)}"`;
+  return `${meta}<script${fallback}${mark}>${preferenceScript(specs)}</script>`;
 }
 
 export interface HtmlAttributeOptions {

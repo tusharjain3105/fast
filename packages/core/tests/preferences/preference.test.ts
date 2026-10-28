@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { h } from "../../src/dom/h";
 import { _renderOutletSSR } from "../../src/dom/layout-outlet";
-import { preferenceScript } from "../../src/preferences/head";
+import { preferenceHead, preferenceScript } from "../../src/preferences/head";
 import { _resetPreferences, preference } from "../../src/preferences/preference";
 import { _setPreferenceSpecs } from "../../src/preferences/server";
 import { readPreferenceSpecs } from "../../src/preferences/spec";
@@ -56,6 +56,7 @@ function clearDocument(): void {
   }
   const html = document.documentElement;
   for (const name of html.getAttributeNames()) html.removeAttribute(name);
+  document.head.innerHTML = "";
   delete happy.__fastPrefs;
 }
 
@@ -133,6 +134,27 @@ describe("preference(): in the browser", () => {
     expect(document.documentElement.outerHTML).toBe(before);
     expect(document.cookie).not.toContain("fast-pref-theme");
     expect(theme.value).toBe("system");
+  });
+
+  it("the head script blocked: the configured defaults, and a write still stores the choice", () => {
+    // In the page but never run, as when a policy or an extension blocks it.
+    document.head.innerHTML = preferenceHead(SPECS, "");
+    expect(happy.__fastPrefs).toBeUndefined();
+    happy.happyDOM.settings.device.prefersColorScheme = "dark";
+    const theme = preference("theme");
+    expect(theme.value).toBe("system");
+    expect(theme.applied).toBe("dark");
+    expect(preference("fontScale").value).toBe(1);
+    const seen: unknown[] = [];
+    const effect = (): void => {
+      withTracking(effect, () => seen.push(theme.value));
+    };
+    effect();
+    theme.value = "light";
+    expect(seen).toEqual(["system", "light"]);
+    expect(theme.applied).toBe("light");
+    expect(document.cookie).toContain("fast-pref-theme=light");
+    expect(() => preference("nope")).toThrow('declares no preference named "nope"');
   });
 
   it("an undeclared name throws", () => {

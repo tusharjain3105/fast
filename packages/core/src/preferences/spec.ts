@@ -30,6 +30,17 @@ export interface PreferenceSpec {
 
 export const PREFERENCE_COOKIE_PREFIX = "fast-pref-";
 
+/** What preference() needs when the head script did not run: each default and system query. */
+export interface PreferenceFallback {
+  d: PreferenceValue;
+  q?: string;
+  m?: PreferenceValue;
+  e?: PreferenceValue;
+}
+
+/** The head script's attribute holding each PreferenceFallback, read when the script is blocked. */
+export const PREFERENCE_FALLBACK_ATTRIBUTE = "data-fast-prefs";
+
 /** One year, in seconds. */
 export const PREFERENCE_COOKIE_MAX_AGE = 31536000;
 
@@ -38,10 +49,11 @@ export const PREFERENCE_COOKIE_MAX_AGE = 31536000;
 export const MAX_STRING_LENGTH = 256;
 
 /**
- * What a CSS variable's value may not hold: a declaration end, a block, a comment or an
- * escape. The head script is generated with this same pattern.
+ * What a CSS variable's value may not hold: a declaration end, a block, a comment, an
+ * escape, or a quote or parenthesis left open. The head script is generated with this
+ * same pattern.
  */
-export const CSS_VAR_UNSAFE = /\/\*|\*\/|[;{}\\]/;
+export const CSS_VAR_UNSAFE = /\/\*|\*\/|[;{}\\"'()]/;
 
 /** A stored number: the head script is generated with this same pattern. */
 export const NUMBER_TEXT = /^-?\d{1,15}(?:\.\d{1,15})?$/;

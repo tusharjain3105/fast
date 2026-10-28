@@ -73,7 +73,8 @@ list is a type error. Write the config with `defineConfig` to keep the literal v
 Every `preferences.` key is checked when `fast dev`, `fast build` or `fast start` loads the
 file, with the key path in the message: an unknown field, a default the preference does not
 allow, two preferences writing the same attribute or variable, an `apply` that is not
-self-contained. A pattern with nested quantifiers such as `(a+)+` loads with a warning.
+self-contained. A pattern with nested quantifiers such as `(a+)+`, or an alternation in a
+repeated group such as `(a|b)*`, loads with a warning.
 `fast config` prints the block, with `apply` as its source. The row is in the
 [fast.config.ts reference](../tooling/config.mdx#api).
 
@@ -144,8 +145,19 @@ script reads it; this is by design, and the reason a preference must never hold 
 **Security.** A cookie is input anyone can edit. The head script and the server apply only
 values that pass the declared list, range and step, or pattern; anything else is ignored and
 the default applies, as it does for a deleted cookie. A CSS variable's value cannot hold
-`/*`, `*/`, `;`, `{`, `}` or a backslash. The script uses only `setAttribute`, `classList`
+`/*`, `*/`, `;`, `{`, `}`, a backslash, a quote or a parenthesis. A cookie name sent twice
+(two paths) reads as the first, the most specific path, in the script and on the server alike. The script uses only `setAttribute`, `classList`
 and `style.setProperty`: no `innerHTML`, no `eval`.
+
+**Other tabs.** A write reaches every other open tab of the site whose page has called
+`preference(name)`; that call starts the listening. A tab whose page never calls it picks
+the choice up from the cookie on its next load.
+
+**Without the head script.** Fast's bare error pages (a 404 or 500 Fast answers itself) do
+not carry the script, so they show the defaults. If a policy or an extension blocks the
+script, `preference(name)` starts from the configured default, read from the script tag's
+`data-fast-prefs` attribute; a write still stores the cookie, which the next page load
+validates and applies.
 
 **Size.** The script carries only the code the declared kinds need. It is under 1 KB for a
 theme, plus about 250 bytes for each further preference (an `apply` adds its own source),

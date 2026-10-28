@@ -300,8 +300,9 @@ function quantifierAt(source: string, at: number): boolean {
 }
 
 /**
- * Whether a pattern repeats a group that itself repeats, such as (a+)+: the shape that
- * backtracks for a very long time on a crafted input.
+ * Whether a pattern repeats a group that itself repeats or alternates, such as (a+)+ or
+ * (a|a)*: the shapes that backtrack for a very long time on a crafted input. Any
+ * alternation counts, as telling overlapping alternatives apart is beyond a quick check.
  */
 export function hasNestedQuantifier(source: string): boolean {
   const groups: boolean[] = [];
@@ -319,6 +320,10 @@ export function hasNestedQuantifier(source: string): boolean {
     }
     if (Object.is(char, "(")) {
       groups.push(false);
+      continue;
+    }
+    if (Object.is(char, "|") && groups.length > 0) {
+      groups[groups.length - 1] = true;
       continue;
     }
     if (Object.is(char, ")")) {
@@ -370,7 +375,7 @@ export function checkPreferences(preferences: unknown): void {
     if (key !== undefined) targets.set(key, path);
     if (entry.pattern instanceof RegExp && hasNestedQuantifier(entry.pattern.source)) {
       console.warn(
-        `fast.config.ts: ${path}.pattern has nested quantifiers (${String(entry.pattern)}), which can take very long on a crafted cookie value. Stored values are capped at 256 characters; a pattern without a repeated repeat is safer.`,
+        `fast.config.ts: ${path}.pattern has nested quantifiers or a repeated alternation (${String(entry.pattern)}), which can take very long on a crafted cookie value. Stored values are capped at 256 characters; a pattern without a repeated repeat is safer.`,
       );
     }
     const query = (entry.system as { query?: string } | undefined)?.query;

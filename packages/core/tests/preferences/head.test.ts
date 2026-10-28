@@ -174,11 +174,29 @@ describe("preferenceHead(): the tags first in <head>", () => {
 
   it("the colour-scheme meta when a preference follows prefers-color-scheme, then the marked script", () => {
     const head = preferenceHead(readPreferenceSpecs(example()), _INLINE_MARK);
-    expect(
-      head.startsWith(`<meta name="color-scheme" content="light dark"><script${_INLINE_MARK}>`),
-    ).toBe(true);
+    expect(head).toStartWith(
+      `<meta name="color-scheme" content="light dark"><script data-fast-prefs="`,
+    );
+    expect(head).toContain(`${_INLINE_MARK}>`);
     const plain = preferenceHead(readPreferenceSpecs({ density: example().density }), _INLINE_MARK);
-    expect(plain.startsWith(`<script${_INLINE_MARK}>`)).toBe(true);
+    expect(plain).toStartWith(
+      `<script data-fast-prefs="{&quot;density&quot;:{&quot;d&quot;:&quot;comfortable&quot;}}"${_INLINE_MARK}>`,
+    );
+  });
+
+  it("the defaults attribute holds no < or >, so a range query still seals", () => {
+    const specs = readPreferenceSpecs({
+      layout: {
+        values: ["wide", "narrow"],
+        default: "system",
+        system: { query: "(width > 40em)", match: "wide", else: "narrow" },
+      },
+    });
+    const head = preferenceHead(specs, _INLINE_MARK);
+    const attribute = /data-fast-prefs="([^"]*)"/.exec(head)?.[1] ?? "";
+    expect(attribute).not.toMatch(/[<>]/);
+    expect(JSON.parse(attribute.replaceAll("&quot;", '"')).layout.q).toBe("(width > 40em)");
+    expect(_sealInline(head, "hash").sources.scriptSrc.length).toBe(1);
   });
 
   it("is hashed on a cached page and nonced on an ssr page", () => {
@@ -187,7 +205,7 @@ describe("preferenceHead(): the tags first in <head>", () => {
     const hashed = _sealInline(html, "hash");
     const digest = createHash("sha256").update(script).digest("base64");
     expect(hashed.sources.scriptSrc).toEqual([`'sha256-${digest}'`]);
-    expect(hashed.html).toContain(`<script>${script}</script>`);
+    expect(hashed.html).toContain(`>${script}</script>`);
     const nonced = _sealInline(html, "nonce");
     const nonce = /nonce="([^"]+)"/.exec(nonced.html)?.[1];
     expect(nonced.sources.scriptSrc).toEqual([`'nonce-${nonce}'`]);

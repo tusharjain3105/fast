@@ -91,7 +91,8 @@ export function parseCookieHeader(header: string): Record<string, string> {
     if (idx === -1) continue;
     const key = pair.slice(0, idx).trim();
     const value = pair.slice(idx + 1).trim();
-    if (key) result[key] = decoded(value);
+    // The first of a name sent twice wins: a browser sends the most specific path first.
+    if (key && !Object.hasOwn(result, key)) result[key] = decoded(value);
   }
   return result;
 }
