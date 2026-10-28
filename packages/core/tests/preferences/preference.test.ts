@@ -330,6 +330,17 @@ describe("preference(): on the server", () => {
     expect(tracked.reads()).toEqual([]);
   });
 
+  it("SSR mode: a page rendered inside a cache fill reads the default and records no read", async () => {
+    _setSSR(true);
+    const context = contextWith("fast-pref-theme=dark");
+    const tracked = trackRequestReads(context.request, context);
+    const html = await serverStorage.run(tracked.context as never, () =>
+      renderToString(() => h("p", null, String(preference("theme").value))),
+    );
+    expect(html).toContain("system");
+    expect(tracked.reads()).toEqual([]);
+  });
+
   it("SSR mode: .applied resolves system to the value when the query does not match", () => {
     _setSSR(true);
     serverStorage.run(contextWith(null), () => {

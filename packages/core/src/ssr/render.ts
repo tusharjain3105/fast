@@ -34,7 +34,7 @@ import type { FastServerContext } from "../server/context";
 import { serverStorage } from "../server/context";
 import type { CookieAPI } from "../server/cookie";
 import { createCookieAPI } from "../server/cookie";
-import { isTrackedFill } from "./request-reads";
+import { _markTrackedFill, isTrackedFill } from "./request-reads";
 import { _isPageScope } from "./server-url";
 
 // Re-export so consumers can import FastServerContext from this module path.
@@ -174,7 +174,7 @@ function lazyFillContext(
   let session = boxed(ctx?.session);
   let user = boxed(ctx?.user);
   let locale = boxed(ctx?.locale);
-  return {
+  return _markTrackedFill({
     ...shared,
     get session(): unknown {
       return session === null ? (scope.session ?? null) : session.value;
@@ -194,7 +194,7 @@ function lazyFillContext(
     set locale(value: string) {
       locale = { value };
     },
-  };
+  });
 }
 
 // The render's own context: the caller's options over what the scope holds.

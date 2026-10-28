@@ -514,6 +514,29 @@ describe("fast dev and fast start: the preferences head script", () => {
   }, 120_000);
 });
 
+describe("fast dev: a cached page that reads a preference", () => {
+  it("stays cached when the first visitor carries a cookie, and renders the default", async () => {
+    const dir = writeApp("cached-read", EXAMPLE, {
+      "routes/fresh.tsx":
+        `import { preference } from "@fast/core";\n` +
+        `export const renderMode = "isr";\nexport const revalidate = 60;\n` +
+        `export default function Fresh() { return <p id="t">{String(preference("theme").value)}</p>; }\n`,
+    });
+    const dev = await serve(dir, "dev");
+    try {
+      const first = await get(dev.origin, "/fresh", "fast-pref-theme=dark");
+      expect(first.headers.get("x-fast-cache")).not.toBe("BYPASS");
+      expect(first.html).toMatch(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</);
+      const second = await get(dev.origin, "/fresh", "fast-pref-theme=light");
+      expect(second.headers.get("x-fast-cache")).toBe("HIT");
+      expect(second.html).toMatch(/<p id="t"[^>]*>(?:<!--[^>]*-->)?system</);
+      expect(dev.output()).not.toContain("fast-pref-theme");
+    } finally {
+      await dev.stop();
+    }
+  }, 60_000);
+});
+
 describe("fast start: an ssr page's <html> from a cookie holding replacement patterns", () => {
   it("writes $', $`, $& and $$ as they are, and leaves the head intact", async () => {
     const config = `export default { preferences: { nick: { type: "string", pattern: /.*/, default: "x" } } };\n`;
