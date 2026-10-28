@@ -142,6 +142,8 @@ is caught and becomes a 500 with the error logged and not exposed.
 
 ### PRD-49 Form progressive enhancement
 
+**Written up as [prd-49-form-progressive-enhancement](./prd-49-form-progressive-enhancement/prd.md)** (approved 2026-10-23); the sketch below is kept as history.
+
 **The gap.** A Fast form needs JavaScript to submit. A slow connection, a failed chunk, or a
 browser extension breaking a script means the form does nothing.
 
