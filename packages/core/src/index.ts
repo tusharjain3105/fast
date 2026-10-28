@@ -12,6 +12,13 @@
  */
 export interface RouteMap {}
 
+/**
+ * The app's own types. `fast dev` and `fast build` augment it from `.fast/routes.d.ts` with
+ * `config`, the type of fast.config.ts's default export, so `preference(name)` is typed
+ * from the `preferences` it declares; while it is empty, any name is accepted.
+ */
+export interface FastRegister {}
+
 export type { Ctx, LoaderArgs, ParamsOf, RoutePath } from "./router/route-types";
 export type { _RouteModule, LayoutTitleExports, Route, TitleContext } from "./router/route-type";
 export type { TitleTemplateFor } from "./router/title";
@@ -130,6 +137,8 @@ export type {
   SearchParamWriteOptions,
 } from "./router/search-param";
 export { searchParam } from "./router/search-param";
+export type { Preference, PreferenceName, PreferenceValueOf } from "./preferences/preference";
+export { preference } from "./preferences/preference";
 export { Fast } from "./server/context";
 export { getRequestType, type RequestType } from "./server/request-type";
 export { hydrate } from "./ssr/hydrate";

@@ -562,6 +562,14 @@ export const CONFIG_KEYS = [
       "Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. " +
       "`false` sends what a handler or server function returns as it is.",
   },
+  {
+    path: "preferences",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none",
+    summary:
+      "Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];

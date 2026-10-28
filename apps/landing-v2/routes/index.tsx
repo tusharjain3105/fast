@@ -1,4 +1,4 @@
-import { type LoaderArgs, type PageProps, type State, state } from "@fast/core";
+import { preference } from "@fast/core";
 
 import { NAME } from "../data/brand";
 import { CHECKED } from "../data/comparison";
@@ -6,67 +6,21 @@ import { Demo } from "./_parts/demo";
 import { Matrix } from "./_parts/matrix";
 import { Features, GetStarted, Numbers, Others, Soon } from "./_parts/sections";
 
-// Rendered per request: the theme comes from the request's cookie, so the first byte already
-// carries it. A static page is one copy for everyone and would paint the default first.
-export const renderMode = "ssr";
+// Built once and served to everyone, so its CSP seals Fast's inline blocks with hashes. The
+// theme is a preference (fast.config.ts): Fast's head script puts it on <html> before the
+// first paint.
+export const renderMode = "static";
 
 export const title = `${NAME}: change one value, write one node`;
 
-type Theme = "light" | "dark";
-
-const THEME_COOKIE = "theme";
-// Where the theme lived before the cookie; read once to move an old choice over.
-const LEGACY_THEME_KEY = "landing-v2-theme";
-const ONE_YEAR = 60 * 60 * 24 * 365;
-
-function readTheme(value: string | null | undefined): Theme {
-  return value === "dark" ? "dark" : "light";
-}
-
-/** The theme cookie's value from a Cookie header or `document.cookie`, if it is set. */
-function themeCookie(cookies: string): string | undefined {
-  const prefix = `${THEME_COOKIE}=`;
-  return cookies
-    .split(";")
-    .map((pair) => pair.trim())
-    .find((pair) => pair.startsWith(prefix))
-    ?.slice(prefix.length);
-}
-
-export function loader({ request }: LoaderArgs): { theme: Theme } {
-  return { theme: readTheme(themeCookie(request.headers.get("cookie") ?? "")) };
-}
-
-function writeThemeCookie(theme: Theme): void {
-  document.cookie = `${THEME_COOKIE}=${theme}; Path=/; Max-Age=${ONE_YEAR}; SameSite=Lax`;
-}
-
-// A choice saved before the cookie existed: no cookie yet, so the server painted light. Move it
-// to the cookie; a stored dark flips once, on this one load.
-function migrateLegacyTheme(theme: State<Theme>): void {
-  if (themeCookie(document.cookie) !== undefined) return;
-  let stored: string | null = null;
-  try {
-    stored = localStorage.getItem(LEGACY_THEME_KEY);
-    localStorage.removeItem(LEGACY_THEME_KEY);
-  } catch {
-    // Storage can be blocked; light is the default either way.
-  }
-  if (stored === null) return;
-  const legacy = readTheme(stored);
-  writeThemeCookie(legacy);
-  theme.value = legacy;
-}
-
-export default function Home({ data }: PageProps<typeof loader>) {
-  const theme = state<Theme>(data?.theme ?? "light");
+export default function Home() {
+  const theme = preference("theme");
   const toggleTheme = (): void => {
     theme.value = theme.value === "light" ? "dark" : "light";
-    writeThemeCookie(theme.value);
   };
 
   return (
-    <div class="page" data-theme={theme.value} onMount={() => migrateLegacyTheme(theme)}>
+    <div class="page">
       <a class="skip" href="#main">
         Skip to content
       </a>
@@ -157,7 +111,7 @@ export default function Home({ data }: PageProps<typeof loader>) {
 
       <footer class="foot">
         <p>
-          This page is a {NAME} app: rendered per request, the default strict CSP, no font files, no
+          This page is a {NAME} app: static render mode, the default strict CSP, no font files, no
           analytics. Comparison checked {CHECKED}; sources are in{" "}
           <code>apps/landing-v2/data/comparison.ts</code>. Links into the repository stand in for
           the public docs until their URL is decided.

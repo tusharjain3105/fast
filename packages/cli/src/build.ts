@@ -234,7 +234,7 @@ function wrapDocument(
   return `<!DOCTYPE html>
 ${htmlOpenTag(document)}
 <head>
-    <meta charset="UTF-8">
+    <meta charset="UTF-8">${document.preferenceHead}
     ${viewportTag(document)}
     ${titleTag(title)}
 </head>

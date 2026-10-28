@@ -6,8 +6,8 @@
  */
 
 /*
- * Light is the default. The server writes the visitor's theme on .page from a cookie, and :has()
- * carries it up to the root, so html and body paint right before any script runs.
+ * Light is the default. Fast's head script writes the visitor's theme on <html> from the
+ * fast-pref-theme cookie before the first paint (the `theme` preference in fast.config.ts).
  */
 :root {
   --bg: #ffffff;
@@ -25,7 +25,7 @@
   color-scheme: light;
 }
 
-:root:has(.page[data-theme="dark"]) {
+:root[data-theme="dark"] {
   --bg: #101214;
   --panel: #171a1d;
   --panel-2: #1d2125;
@@ -162,11 +162,11 @@ pre {
   display: none;
 }
 
-.page[data-theme="dark"] .theme-dark-label {
+:root[data-theme="dark"] .theme-dark-label {
   display: inline;
 }
 
-.page[data-theme="dark"] .theme-light-label {
+:root[data-theme="dark"] .theme-light-label {
   display: none;
 }
 

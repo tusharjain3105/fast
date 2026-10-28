@@ -85,6 +85,7 @@ Every key Fast reads:
 | `security.csrf` | boolean | true | An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403. |
 | `validation` | string, false or object | "required" | `"required"`: `fast build` fails for each endpoint that takes input without a schema. `"optional"` requires none; `false` ignores every schema and stops response stripping, so an undeclared field such as `passwordHash` is sent. |
 | `validation.responses` | boolean | true | Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. `false` sends what a handler or server function returns as it is. |
+| `preferences` | object | none | Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 
@@ -126,6 +127,7 @@ export default defineConfig({
 ```
 
 The `security` keys are explained in [security headers and CSP](../server/security-headers.mdx).
+The `preferences` block is explained in [preferences](../rendering/preferences.mdx).
 
 An unknown key, at any depth, stops the command:
 

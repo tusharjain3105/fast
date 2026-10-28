@@ -22,7 +22,7 @@ for (const [name, viewport] of [
       viewport,
       deviceScaleFactor: name === "mobile" ? 2 : 1,
     });
-    await context.addCookies([{ name: "theme", value: theme, url }]);
+    await context.addCookies([{ name: "fast-pref-theme", value: theme, url }]);
     const page = await context.newPage();
     page.on("console", (m) => {
       if (m.type() === "error") errors.push(`${name}/${theme}: ${m.text()}`);
@@ -32,9 +32,7 @@ for (const [name, viewport] of [
     // A click proves hydration; the toggle is pressed twice to come back to the chosen theme.
     for (let i = 0; i < 40; i++) {
       await page.getByTestId("theme-toggle").click();
-      const now = await page.evaluate(
-        () => document.querySelector<HTMLElement>(".page")?.dataset.theme,
-      );
+      const now = await page.evaluate(() => document.documentElement.dataset.theme);
       if (now !== theme) break;
       await page.waitForTimeout(250);
     }

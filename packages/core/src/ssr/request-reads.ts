@@ -67,6 +67,15 @@ export function isTrackedFill(context: unknown): boolean {
 }
 
 /**
+ * Marks a context derived from a tracked fill's (a render's own copy) as part of that
+ * fill, so code reading the ambient scope inside the render still sees a fill.
+ */
+export function _markTrackedFill<T extends object>(context: T): T {
+  Object.defineProperty(context, TRACKED_FILL, { value: true });
+  return context;
+}
+
+/**
  * Wraps `request` (the fill's request: for a static page, one without its query)
  * and `context` so every read of per-request data is recorded. A context key
  * counts as a read unless it is on the safe list, so a field a middleware added
