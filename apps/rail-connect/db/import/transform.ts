@@ -122,12 +122,16 @@ function minutes(time: string): number | null {
   return match === null ? null : Number(match[1]) * 60 + Number(match[2]);
 }
 
-export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+export function haversineKm(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
   const rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad;
   const dLng = (b.lng - a.lng) * rad;
   const h =
-    Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
@@ -166,7 +170,11 @@ export function parseStops(
     const known = rows.filter((row) => stations.has(row.station_code));
     const halts = known.filter((row, index) => {
       if (index === 0 || index === known.length - 1) return true;
-      return minutes(row.arrival) !== null && minutes(row.departure) !== null && row.arrival !== row.departure;
+      return (
+        minutes(row.arrival) !== null &&
+        minutes(row.departure) !== null &&
+        row.arrival !== row.departure
+      );
     });
     if (halts.length < 2) continue;
     // A train we cannot time at either end cannot be searched or booked.
@@ -194,7 +202,8 @@ export function parseStops(
         arrMin: seq === 0 ? null : minutes(row.arrival),
         depMin: seq === last ? null : minutes(row.departure),
         dayOffset: dayOf(halts, seq),
-        distanceKm: seq === last && train.distanceKm > 0 ? train.distanceKm : Math.round(along * scale),
+        distanceKm:
+          seq === last && train.distanceKm > 0 ? train.distanceKm : Math.round(along * scale),
       });
     });
   }
@@ -204,7 +213,8 @@ export function parseStops(
 /** Station pairs within maxKm of each other, both directions, using a 0.1 degree grid. */
 export function neighbours(stations: StationRow[], maxKm: number): NeighbourRow[] {
   const cell = 0.1;
-  const key = (lat: number, lng: number): string => `${Math.floor(lat / cell)}:${Math.floor(lng / cell)}`;
+  const key = (lat: number, lng: number): string =>
+    `${Math.floor(lat / cell)}:${Math.floor(lng / cell)}`;
   const grid = new Map<string, StationRow[]>();
   for (const station of stations) {
     const k = key(station.lat, station.lng);

@@ -1,13 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 
-import {
-  neighbours,
-  parseStations,
-  parseStops,
-  parseTrains,
-  type ScheduleRow,
-} from "./transform";
+import { neighbours, parseStations, parseStops, parseTrains, type ScheduleRow } from "./transform";
 
 export const TRANSFER_KM = 5;
 
@@ -43,12 +37,23 @@ export async function loadNetwork(db: Database, dir: string): Promise<ImportRepo
       "INSERT INTO trains (number, name, type, zone, from_code, to_code, distance_km, class_flags, return_train) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
     for (const t of trains) {
-      train.run(t.number, t.name, t.type, t.zone, t.fromCode, t.toCode, t.distanceKm, t.classFlags, t.returnTrain);
+      train.run(
+        t.number,
+        t.name,
+        t.type,
+        t.zone,
+        t.fromCode,
+        t.toCode,
+        t.distanceKm,
+        t.classFlags,
+        t.returnTrain,
+      );
     }
     const stop = db.prepare(
       "INSERT INTO train_stops (train, seq, station, arr_min, dep_min, day_offset, distance_km) VALUES (?, ?, ?, ?, ?, ?, ?)",
     );
-    for (const s of stops) stop.run(s.train, s.seq, s.station, s.arrMin, s.depMin, s.dayOffset, s.distanceKm);
+    for (const s of stops)
+      stop.run(s.train, s.seq, s.station, s.arrMin, s.depMin, s.dayOffset, s.distanceKm);
     const pair = db.prepare("INSERT INTO station_neighbours (a, b, km) VALUES (?, ?, ?)");
     for (const p of pairs) pair.run(p.a, p.b, p.km);
     db.run(
