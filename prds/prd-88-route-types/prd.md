@@ -21,11 +21,11 @@ names.
 startup error shows the bracket form to use.
 
 **FR2 Generated `./$types`.** `fast dev` and `fast build` write a types file per
-route under `.fast/types/`, mirrored to `pages/` through tsconfig `rootDirs`, so
+route under `.fast/types/`, mirrored to `routes/` through tsconfig `rootDirs`, so
 a route imports its own types with no path:
 
 ```tsx
-// pages/users/[id].tsx
+// routes/users/[id].tsx
 import type { Ctx, LoaderArgs, PageProps } from "./$types";
 
 export async function GET({ params }: Ctx) {}            // params.id: string

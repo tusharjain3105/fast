@@ -1,7 +1,7 @@
 [
   {
     "category": "functional",
-    "description": "Design for approval: entries(), build-time loaders under static/ISR/PPR, and loaders that return a query",
+    "description": "Design for approval: params(), build-time loaders under static/ISR/PPR, and loaders that return a query",
     "steps": [
       "Step 1: Write the design with snippets into prd.md, covering SSR await vs stream, hydration and PRD-80",
       "Step 2: Present it and record the decisions in the Review log"
@@ -10,7 +10,7 @@
   },
   {
     "category": "functional",
-    "description": "renderMode static with a loader prerenders each entries() param set",
+    "description": "renderMode static with a loader prerenders each params() param set",
     "steps": [
       "Step 1: Build tests for HTML and data files per entry and the two build errors",
       "Step 2: Implement in fast build and serve the data files on client navigation"

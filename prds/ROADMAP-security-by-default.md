@@ -304,6 +304,7 @@ PRD-60 production preflight   (after 77 and 78; merge with 56)
    `security` block showing how to extend the policy, or include nothing on the
    grounds that nothing needs configuring. The second is more in keeping with
    "secure because you used it".
+   *Answered in [PRD-77](./prd-77-headers-and-csp/prd.md) (PM, 2026-10-18): the scaffold writes a commented `security` example.*
 3. **Should a CSP violation in development be fatal?** Reporting it visibly is
    agreed. Halting the render on one would catch mistakes immediately and would
    also be intensely annoying.

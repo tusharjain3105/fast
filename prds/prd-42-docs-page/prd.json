@@ -18,7 +18,7 @@
       "Step 2: Below md, replace the fixed sidebar with a collapsible bar above the content; keep code blocks scrolling inside their own box",
       "Step 3: Run the website e2e suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

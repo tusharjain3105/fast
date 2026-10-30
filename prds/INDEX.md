@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**108 of 136 PRDs complete**, 432 of 515 tasks ticked.
+**108 of 136 PRDs complete**, 434 of 515 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -26,11 +26,11 @@ its own commits and solution note saying the old number.
 |---|-----|-------|--------|
 | 40 | [website-setup](./prd-40-website-setup/) | Website app, root layout and site search shell | Not started |
 | 41 | [landing-page](./prd-41-landing-page/) | Website landing page | Not started |
-| 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (1/5) |
+| 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (2/5) |
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
 | 49 | [form-progressive-enhancement](./prd-49-form-progressive-enhancement/) | A `form()` submits, validates and shows its errors with JavaScript off | Not started |
-| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | Not started |
+| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | In progress (1/5) |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |

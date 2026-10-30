@@ -3,6 +3,7 @@
 **Type:** feature
 **Services:** `@fast/core`, `@fast/cli`, `@fast/session`, docs
 **Depends on:** PRD-48 (middleware, done), PRD-126 (`FastConfig`). Must land before PRD-49.
+**Decided 2026-10-30 (PM, not asked):** the request id in the generic 500 body comes from PRD-70 FR7. PRD-78 lands first, so until PRD-70 ships the body omits the id; PRD-78 adds no id of its own.
 **Approved:** 2026-10-18 (the user asked for the body-size cap in new-app defaults; this promotes the design in [ROADMAP-security-by-default.md](../ROADMAP-security-by-default.md) "PRD-78", adopted by the PM under the 2026-10-11 delegation)
 
 ## Overview

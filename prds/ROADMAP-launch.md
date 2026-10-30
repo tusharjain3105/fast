@@ -27,7 +27,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-11-
 | PRD-86: a compute shown in two places updates in both | merged `59054dc` | Done: unit 2222, e2e 102 + 15 + 18 + 21 + 8 | |
 | PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Done: unit 2210, e2e 102 + 15 + 18 + 21 | Task 2 queued |
 | PRD-40 search modal fix | merged `c449e14` | Done: 8 of 8 | Follow-ups in PRD-40 task 4 |
-| PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 done (`e13a6fb`); tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
+| PRD-85 (no folder on `main` yet): Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 done (`e13a6fb`); tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
 
 ### Next, in order
 
@@ -140,8 +140,7 @@ PRD order:
 
 PRD-103 (static, ISR and PPR pages hydrate, `export const hydrate = false` opts out), `main`
 fast-forwarded to `693608d` and pushed on 2026-10-15 with the user's yes.
-PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row), PRD-69 task 2
-(blog drafts, app since removed), the `create-fast` git isolation fix, the 0.x release renumbering.
+PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row), PRD-69 (blog drafts, app since removed; the task is gone from `prd.json`), the `create-fast` git isolation fix, the 0.x release renumbering.
 
 ### Loose ends with no owner yet
 
@@ -234,7 +233,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   100k writes to one state -> compute pair did not finish in two minutes). Owned by PRD-91.
 - `{cond.value && <X/>}` remounts X on every write to X's own dependencies, resetting X's local state
   (the outer compute tracks X's inner compute; found in PRD-95's final review). Needs its own PRD.
-- Unkeyed `<For>` after hydration: replacing `["x","y"]` with `["p","q","r"]` renders "xyr" (PRD-94).
+- Unkeyed `<For>` after hydration: replacing `["x","y"]` with `["p","q","r"]` renders "xyr". PRD-94 does not fix it (its FR3 keeps unkeyed matching as is); it needs its own PRD.
 - The built server bundle `.fast/dist/server/index.js` crashes on boot (ENOENT `.fast/dist/package.json`);
   `fast start` does not use it (PRD-92).
 - `ctx.cookies.set()` stores the value but nothing writes a `Set-Cookie` header, although
@@ -242,7 +241,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 - A 500 response carries the error message in production too (`routeFailed`, `invokeRouteHandler`),
   although the docs say it is not exposed (PRD-78 owns hiding it).
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
-  hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
+  hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (no PRD owns this yet; PRD-96 does not cover it).
 
 - Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide); also `docs/routing/export-based-routing.mdx` says `export const Page` works as a page, but the scanner only accepts `default` (found by the changelog work): ISR
   (`handleISRRequest(cacheKey, revalidateSeconds, renderFn)`, apps use `renderMode = "isr"` plus
@@ -268,7 +267,7 @@ Established on 2026-10-09 by running and reading, not by memory.
 | No CI at all | No `.github/`. Releases are local tarballs from `bun run release`; nothing outside this machine runs a test |
 | Local tags already say v1 | `v1.0.0`, `v1.0.1`, and every `package.json` reads `1.0.1`. Never published, so nothing depends on them |
 | The remote repository is not reachable from the active GitHub account | `origin` is `tusharjain3105/fast`; `gh repo view` from `tushar-tequity` cannot resolve it |
-| The website is built but its PRDs are not ticked | `apps/website/pages` has landing, docs, compare and eight examples; PRDs 40 to 44 read 0 tasks passing |
+| The website is built but its PRDs are not ticked | `apps/website/routes` has landing, docs, compare and eight examples; PRDs 40 to 44 read 2 of 24 tasks passing (PRD-42 tasks 1 and 2) |
 | Security PRD numbers collide | `ROADMAP-security-by-default.md` drafts PRD-58 and PRD-59. 58 is reserved by gap closure, and 59 is the shipped binding PRD. Renumbered below to PRD-77 and PRD-78 |
 
 ## The critical path
@@ -362,7 +361,7 @@ route and server surface that PRD-56's hygiene pass then freezes.
 | PRD-79 tasks 1 to 3 | The `bench/` harness, the `self` suite (PRD-55), and the client and `server` suites, which PRD-68's gate reads | Medium |
 | PRD-68 | Fast's own server: Elysia removed from every package, proven faster | Medium, breaking |
 | PRD-70 | Server parity: context, body parsing, response helpers, errors, crash safety, request id and timeline | Large |
-| PRD-54 | One database layer: `@fast/core/server` stays, `@fast/db` goes, plus `db:new` and typed rows | Small, breaking |
+| PRD-54 | One database layer: `@fast/core/server` stays (`@fast/db` already removed by PRD-108), plus `db:new` and typed rows | Small, breaking |
 | PRD-80 | Fresh data after a change: route data reloads on navigation, `invalidate(key)` | Medium, after the route loader |
 | PRD-92 | The production server bundle ships no compiler, dev server, HMR or Studio code | Small |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |

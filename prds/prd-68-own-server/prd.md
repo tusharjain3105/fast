@@ -135,7 +135,7 @@ no `packages/*/package.json` lists `elysia` or `@elysiajs/*`. The
 
 **FR2 Auth as a request handler.** `auth.plugin` is replaced by
 `auth.handler(request: Request): Promise<Response>`, mounted from a catch-all route
-file (`pages/api/auth/[...all].ts` exporting `GET` and `POST`). The auth tables migrate on first use as they do
+file (`routes/api/auth/[...all].ts` exporting `GET` and `POST`). The auth tables migrate on first use as they do
 on plugin mount today.
 
 **FR3 Session without derive.** `deriveSession` is deleted. Handlers use
@@ -146,11 +146,11 @@ bound to the request so a handler calls `session.get()` with no arguments.
 
 **FR4 Bench harness.** Moved to PRD-79 (2026-10-10): its `server` suite holds
 these five scenarios with Elysia, Hono and Express. `bun run bench server`
-reports per scenario requests per second, p50, p99 and error rate at 50, 200
-and 1000 connections; this PRD's FR5 gate reads those numbers.
+reports per scenario requests per second, p50, p99 and error rate at 50 and 200
+connections (1000 is dropped locally, see PRD-79 Decisions); this PRD's FR5 gate reads those numbers.
 
-**FR5 Faster on every scenario.** For each of the 5 scenarios at each of the 3
-concurrency levels, Fast's median-of-3 requests per second is at least
+**FR5 Faster on every scenario.** For each of the 5 scenarios at each of the
+concurrency levels (50 and 200 locally; a machine with a raised backlog may add 1000), Fast's median-of-3 requests per second is at least
 Elysia's, and its p99 is no worse than Elysia's by more than 5%.
 
 **FR6 Soak.** 10 minutes at 200 connections on the JSON and SSR scenarios:
