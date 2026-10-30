@@ -1,8 +1,10 @@
-import type { ClassCode, TrainType } from "../../configs/rail.config";
+import type { ClassCode, QuotaCode, TrainType } from "../../configs/rail.config";
 import db from "../../db";
 import { normaliseCode } from "../repo/stations.server";
 import { classesOf } from "../repo/trains.server";
 import { addDays, parseDay } from "./dates";
+import { fareFor } from "./fares";
+import { type Availability, availability } from "./inventory.server";
 
 export interface TrainOption {
   number: string;
@@ -77,4 +79,51 @@ export function trainsBetween(from: string, to: string, date: string): TrainOpti
     });
   }
   return options.sort((a, b) => a.dep.min - b.dep.min || a.number.localeCompare(b.number));
+}
+
+export interface ClassSeats {
+  cls: ClassCode;
+  status: Availability;
+  /** Per passenger, paise. */
+  fare: number;
+}
+
+export interface BookableOption extends TrainOption {
+  /** The day the train leaves its origin: the run a booking goes to. */
+  runDate: string;
+  seats: ClassSeats[];
+}
+
+/** Direct trains with live availability and the fare per class, for one quota. */
+export function searchWithSeats(
+  from: string,
+  to: string,
+  date: string,
+  quota: QuotaCode,
+): BookableOption[] {
+  return trainsBetween(from, to, date).map((option) => {
+    const runDate = addDays(date, 1 - option.dep.day);
+    return {
+      ...option,
+      runDate,
+      seats: option.classes.map((cls) => ({
+        cls,
+        status: availability({
+          train: option.number,
+          date: runDate,
+          cls,
+          quota,
+          fromSeq: option.fromSeq,
+          toSeq: option.toSeq,
+        }),
+        fare: fareFor({
+          distanceKm: option.distanceKm,
+          cls,
+          quota,
+          trainType: option.type,
+          passengers: 1,
+        }).perPassenger,
+      })),
+    };
+  });
 }

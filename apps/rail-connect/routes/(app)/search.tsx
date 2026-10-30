@@ -1,20 +1,21 @@
 import { compute, For, type LoaderArgs, type PageProps, searchParam, Show } from "@fast/core";
 
-import { type ClassCode, railConfig } from "../../configs/rail.config";
+import { type ClassCode, type QuotaCode, railConfig } from "../../configs/rail.config";
 import { addDays, todayInIndia, validateJourneyDate } from "../../server/domain/dates";
 import { resolveStation } from "../../server/domain/resolve.server";
-import { type TrainOption, trainsBetween } from "../../server/domain/search.server";
+import { type BookableOption, searchWithSeats } from "../../server/domain/search.server";
 import { formatDate } from "../../ui/format";
 import { Card } from "../../ui/primitives";
 import { inputClass, Label } from "../../ui/primitives/field";
 import { SearchForm } from "../../ui/rail/search-form";
 import { TrainCard } from "../../ui/rail/train-card";
 
-// The cache key is the path plus the sorted query, so each search is cached on its own.
-export const renderMode = "isr";
-export const revalidate = 3600;
+// Seat counts change with every booking, so search renders per request (see docs/gaps.md:
+// a <Dynamic> hole cannot load server data).
+export const renderMode = "ssr";
 
 const CLASSES = ["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;
+const QUOTAS = ["GN", "TQ", "PT", "LD", "SS"] as const;
 const SORTS = ["dep", "dur", "arr"] as const;
 const WINDOWS = ["all", "morning", "afternoon", "evening", "night"] as const;
 type Window = (typeof WINDOWS)[number];
@@ -25,9 +26,10 @@ interface SearchData {
   fromText: string;
   toText: string;
   date: string;
+  quota: QuotaCode;
   today: string;
   error: string | null;
-  options: TrainOption[];
+  options: BookableOption[];
 }
 
 export function loader({ query }: LoaderArgs<"/search">): SearchData {
@@ -35,6 +37,9 @@ export function loader({ query }: LoaderArgs<"/search">): SearchData {
   const fromText = query.from ?? "";
   const toText = query.to ?? "";
   const date = query.date ?? addDays(today, 1);
+  const quota: QuotaCode = (QUOTAS as readonly string[]).includes(query.quota ?? "")
+    ? (query.quota as QuotaCode)
+    : "GN";
   const from = resolveStation(fromText);
   const to = resolveStation(toText);
   const base = {
@@ -43,8 +48,9 @@ export function loader({ query }: LoaderArgs<"/search">): SearchData {
     fromText,
     toText,
     date,
+    quota,
     today,
-    options: [] as TrainOption[],
+    options: [] as BookableOption[],
   };
   if (from === null) return { ...base, error: `We could not find a station called "${fromText}".` };
   if (to === null) return { ...base, error: `We could not find a station called "${toText}".` };
@@ -58,7 +64,7 @@ export function loader({ query }: LoaderArgs<"/search">): SearchData {
     };
     return { ...base, error: reasons[check.reason] };
   }
-  return { ...base, error: null, options: trainsBetween(from.code, to.code, date) };
+  return { ...base, error: null, options: searchWithSeats(from.code, to.code, date, quota) };
 }
 
 export function title(_params: unknown, { data }: { data: SearchData }): string {
@@ -80,6 +86,8 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
   const cls = searchParam("cls", { ...searchParam.oneOf(["", ...CLASSES] as const), default: "" });
   const sort = searchParam("sort", { ...searchParam.oneOf(SORTS), default: "dep" });
   const window = searchParam("window", { ...searchParam.oneOf(WINDOWS), default: "all" });
+  // Availability is per quota: a change re-runs the loader.
+  const quota = searchParam("quota", { ...searchParam.oneOf(QUOTAS), default: "GN", reload: true });
 
   const shown = compute(() => {
     const wanted = cls.value;
@@ -88,18 +96,18 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
         (wanted === "" || option.classes.includes(wanted as ClassCode)) &&
         inWindow(option.dep.min, window.value),
     );
-    const arrival = (option: TrainOption): number =>
+    const arrival = (option: BookableOption): number =>
       (option.arr.day - option.dep.day) * 1440 + option.arr.min;
     const key = {
-      dep: (option: TrainOption) => option.dep.min,
-      dur: (option: TrainOption) => option.durationMin,
+      dep: (option: BookableOption) => option.dep.min,
+      dur: (option: BookableOption) => option.durationMin,
       arr: arrival,
     }[sort.value];
     return [...list].sort((a, b) => key(a) - key(b));
   });
 
   return (
-    <div className="grid gap-5">
+    <div className="grid min-w-0 gap-5">
       <section className="grid gap-1">
         <h1 className="font-display text-3xl font-bold md:text-4xl">
           {data.from?.code ?? data.fromText} <span className="text-muted">→</span>{" "}
@@ -134,7 +142,17 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
       </Show>
 
       <Show when={data.error === null}>
-        <div className="grid grid-cols-3 gap-2 md:gap-3">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
+          <div className="grid gap-1">
+            <Label for="filter-quota">Quota</Label>
+            <select id="filter-quota" className={inputClass} bind:value={quota}>
+              <option value="GN">General</option>
+              <option value="TQ">Tatkal</option>
+              <option value="PT">Premium Tatkal</option>
+              <option value="LD">Ladies</option>
+              <option value="SS">Senior citizen</option>
+            </select>
+          </div>
           <div className="grid gap-1">
             <Label for="filter-cls">Class</Label>
             <select id="filter-cls" className={inputClass} bind:value={cls}>
@@ -180,14 +198,16 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
             </Card>
           }
         >
-          <div className="grid gap-3">
+          <div className="grid min-w-0 gap-3">
             <For each={shown}>
-              {(option: TrainOption) => (
+              {(option: BookableOption) => (
                 <TrainCard
                   key={option.number}
                   option={option}
                   fromCode={data.from?.code ?? ""}
                   toCode={data.to?.code ?? ""}
+                  date={data.date}
+                  quota={data.quota}
                 />
               )}
             </For>

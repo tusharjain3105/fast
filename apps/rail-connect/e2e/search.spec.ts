@@ -121,3 +121,40 @@ test.describe("search results", () => {
     await expect(page.getByTestId("no-trains")).toBeVisible();
   });
 });
+
+test.describe("availability and fares", () => {
+  test("each class shows live availability and a rupee fare", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(5)}`);
+    const tile = page.getByTestId("train-12952").getByTestId("class-3A");
+    await expect(tile).toContainText(/AVL \d+/);
+    await expect(tile).toContainText(/₹[\d,]+/);
+    await expect(tile).toHaveAttribute("href", /\/book\/12952\?/);
+  });
+
+  test("changing the quota reloads availability for that quota", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(5)}`);
+    const tile = page.getByTestId("train-12952").getByTestId("class-3A");
+    const general = await tile.textContent();
+    await page.getByLabel("Quota").selectOption("TQ");
+    await expect(page).toHaveURL(/quota=TQ/);
+    await expect(tile).not.toHaveText(general ?? "");
+  });
+
+  test("search is rendered per request, never cached", async ({ request }) => {
+    const url = `/search?from=NDLS&to=BCT&date=${inDays(5)}`;
+    await request.get(url);
+    const again = await request.get(url);
+    expect(again.headers()["x-fast-cache"] ?? "none").not.toBe("HIT");
+  });
+});
+
+test("results never scroll the page sideways on a phone", async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+  await page.goto(`/search?from=NDLS&to=HWH&date=${inDays(5)}`);
+  await expect(page.getByTestId("train-12302")).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+  await page.close();
+});

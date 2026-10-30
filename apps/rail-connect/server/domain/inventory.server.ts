@@ -155,6 +155,17 @@ function plannedComposition(shape: TrainShape): Coach[] {
   return coachesFor(shape.type, JSON.parse(shape.classFlags) as ClassFlags);
 }
 
+// A train's planned places depend only on its composition, which the timetable import fixes.
+const plannedCache = new Map<string, PlannedPlace[]>();
+
+function plannedPlaces(train: string, shape: TrainShape): PlannedPlace[] {
+  const cached = plannedCache.get(train);
+  if (cached !== undefined) return cached;
+  const places = planPlaces(plannedComposition(shape));
+  plannedCache.set(train, places);
+  return places;
+}
+
 const RUN_COLUMNS =
   "id, train, date, status, segments, departs_at AS departsAt, charts_at AS chartsAt";
 
@@ -262,7 +273,7 @@ export function availability(query: {
   if (run === null) {
     const shape = trainShape(query.train);
     if (shape === null) return { kind: "REGRET" };
-    const planned = planPlaces(plannedComposition(shape)).filter((place) => place.cls === cls);
+    const planned = plannedPlaces(query.train, shape).filter((place) => place.cls === cls);
     if (planned.length === 0) return { kind: "REGRET" };
     const count = planned.filter((place) => place.quota === quota).length;
     if (count > 0) return { kind: "AVAILABLE", count };
