@@ -16,3 +16,35 @@ test.describe("rail-connect shell", () => {
     expect(html).toMatch(/<html[^>]*data-theme="dark"/);
   });
 });
+
+test.describe("rail-connect identity", () => {
+  test("dark theme cookie paints a dark page on first load", async ({ browser }) => {
+    const background = async (theme: string): Promise<string> => {
+      const context = await browser.newContext();
+      await context.addCookies([
+        { name: "fast-pref-theme", value: theme, url: test.info().project.use.baseURL ?? "" },
+      ]);
+      const page = await context.newPage();
+      await page.goto("/");
+      const color = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      await context.close();
+      return color;
+    };
+    const light = await background("light");
+    const dark = await background("dark");
+    expect(light).not.toBe(dark);
+    expect(dark).toBe("rgb(10, 15, 26)");
+  });
+
+  test("fonts are self-hosted", async ({ page }) => {
+    const external: string[] = [];
+    page.on("request", (req) => {
+      if (!req.url().startsWith(test.info().project.use.baseURL ?? "")) external.push(req.url());
+    });
+    await page.goto("/");
+    await page.evaluate(() => document.fonts.ready);
+    expect(external).toEqual([]);
+    const family = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+    expect(family).toContain("Hind");
+  });
+});
