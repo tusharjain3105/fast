@@ -330,6 +330,18 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - User-specific layout chrome in `<Dynamic>` holes; no cookie for anonymous visitors.
 - PRD-140 built as framework work in M0; if it slips, M1 ships without persisted recents.
 
+### Calls made during M0 and M1 (Claude, owner away)
+
+- Visual direction A, "departure board" (`docs/identity.md`; both directions: https://claude.ai/artifact/665EW37eArVqTMe9ngkPrt).
+- In dark theme, action buttons are amber: the navy band is too close to the dark surface.
+- Every module that runs SQL is `*.server.ts`, so Fast's bundle audit proves no SQL reaches the browser.
+- Runs daily for every train (datameet has no running days); trains untimed at either end are dropped (69).
+- Inventory is materialised lazily per run on first booking, not as a 120-day window (about 400M rows otherwise).
+- Home and search are ISR until M2 adds per-request availability holes (then PPR).
+- PRD-140 `persist` deferred past M1; recent searches wait for it.
+- Station picker suggests exact code first ("ndl" is Nandyal), then name prefix, then busiest.
+- Station pages show the first 25 departures with the rest behind "Show all".
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.

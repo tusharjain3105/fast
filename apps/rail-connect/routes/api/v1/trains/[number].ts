@@ -7,7 +7,15 @@ import { TrainJson } from "../../../../server/schemas/api";
 import { formatMinutes } from "../../../../ui/format";
 
 export const GET = route(
-  { params: z.object({ number: z.string().trim().regex(/^\d{4,5}$/) }), response: TrainJson },
+  {
+    params: z.object({
+      number: z
+        .string()
+        .trim()
+        .regex(/^\d{4,5}$/),
+    }),
+    response: TrainJson,
+  },
   ({ params }) => {
     const train = trainByNumber(params.number);
     if (train === null) throw error(404, "No such train");

@@ -36,7 +36,8 @@ export default function TrainPage({ data }: PageProps<typeof loader>): Node {
           </h1>
           <p className="text-muted">
             {data.fromCode} to {data.toCode}, {data.distanceKm} km
-            {runMinutes === null ? "" : `, ${formatDuration(runMinutes)}`}, {data.stops.length} halts
+            {runMinutes === null ? "" : `, ${formatDuration(runMinutes)}`}, {data.stops.length}{" "}
+            halts
           </p>
         </div>
         <Card className="p-4">
@@ -54,7 +55,10 @@ export default function TrainPage({ data }: PageProps<typeof loader>): Node {
           <p className="text-xs text-muted">Runs daily (the 2016 dataset has no running days).</p>
         </Card>
         {data.returnTrain === null ? null : (
-          <a href={`/trains/${data.returnTrain}`} className="rounded-lg border border-line bg-surface px-4 py-3 text-sm hover:border-primary">
+          <a
+            href={`/trains/${data.returnTrain}`}
+            className="rounded-lg border border-line bg-surface px-4 py-3 text-sm hover:border-primary"
+          >
             Return train <span className="font-mono">{data.returnTrain}</span>
           </a>
         )}

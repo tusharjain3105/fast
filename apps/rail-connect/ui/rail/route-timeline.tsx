@@ -6,7 +6,10 @@ export function RouteTimeline({ stops }: { stops: Stop[] }): Node {
   return (
     <ol className="grid">
       {stops.map((stop, index) => {
-        const halt = stop.arrMin !== null && stop.depMin !== null ? (stop.depMin - stop.arrMin + 1440) % 1440 : null;
+        const halt =
+          stop.arrMin !== null && stop.depMin !== null
+            ? (stop.depMin - stop.arrMin + 1440) % 1440
+            : null;
         const day = dayLabel(stop.dayOffset - first + 1);
         const edge = index === 0 || index === stops.length - 1;
         return (
@@ -15,12 +18,19 @@ export function RouteTimeline({ stops }: { stops: Stop[] }): Node {
               {formatMinutes(stop.depMin ?? stop.arrMin ?? 0)}
             </span>
             <span className="relative flex justify-center" aria-hidden="true">
-              <span className={`absolute inset-y-0 w-0.5 bg-line ${index === 0 ? "top-1/2" : ""} ${index === stops.length - 1 ? "bottom-1/2" : ""}`} />
-              <span className={`relative mt-4 size-3 rounded-full border-2 ${edge ? "border-accent bg-accent" : "border-primary bg-surface"}`} />
+              <span
+                className={`absolute inset-y-0 w-0.5 bg-line ${index === 0 ? "top-1/2" : ""} ${index === stops.length - 1 ? "bottom-1/2" : ""}`}
+              />
+              <span
+                className={`relative mt-4 size-3 rounded-full border-2 ${edge ? "border-accent bg-accent" : "border-primary bg-surface"}`}
+              />
             </span>
             <span className="grid py-2">
               <span>
-                <a href={`/stations/${stop.station}`} className="font-display text-lg font-semibold hover:underline">
+                <a
+                  href={`/stations/${stop.station}`}
+                  className="font-display text-lg font-semibold hover:underline"
+                >
                   {stop.station}
                 </a>{" "}
                 <span className="text-muted">{stop.stationName}</span>

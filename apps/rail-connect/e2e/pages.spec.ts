@@ -44,7 +44,9 @@ test("about ships no client script", async ({ request }) => {
 
 test.describe("public API", () => {
   test("GET /api/v1/trains/:number: schema-shaped JSON, open CORS", async ({ request }) => {
-    const response = await request.get("/api/v1/trains/12951", { headers: { origin: "https://example.com" } });
+    const response = await request.get("/api/v1/trains/12951", {
+      headers: { origin: "https://example.com" },
+    });
     expect(response.status()).toBe(200);
     expect(response.headers()["access-control-allow-origin"]).toBe("*");
     const body = await response.json();
