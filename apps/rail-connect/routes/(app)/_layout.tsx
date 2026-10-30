@@ -1,6 +1,7 @@
 import type { LayoutProps } from "@fast/core";
 
 import { appConfig } from "../../configs/app.config";
+import { AccountMenu } from "../../ui/rail/account-menu";
 import { ThemeToggle } from "../../ui/rail/theme-toggle";
 
 export default function AppLayout({ children }: LayoutProps): Node {
@@ -22,7 +23,8 @@ export default function AppLayout({ children }: LayoutProps): Node {
               </a>
             ))}
           </nav>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-1">
+            <AccountMenu />
             <ThemeToggle />
           </div>
         </div>

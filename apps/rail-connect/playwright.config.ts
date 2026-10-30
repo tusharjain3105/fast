@@ -11,6 +11,7 @@ export default defineConfig({
   timeout: 30_000,
   retries: 1,
   workers: 1,
+  globalSetup: "./e2e/global-setup.ts",
   use: {
     baseURL: `http://localhost:${PORT}`,
     headless: true,

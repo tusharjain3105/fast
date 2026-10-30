@@ -105,7 +105,9 @@ export function signInLimits(database: Database, now: () => number = Date.now): 
     },
     failTry,
     clearFailures(identifier) {
-      database.run("DELETE FROM sign_in_events WHERE identifier = ? AND kind = 'failure'", [identifier]);
+      database.run("DELETE FROM sign_in_events WHERE identifier = ? AND kind = 'failure'", [
+        identifier,
+      ]);
     },
     claimCode(identifier) {
       return claimRow.immediate(identifier, "code", now()) !== null;

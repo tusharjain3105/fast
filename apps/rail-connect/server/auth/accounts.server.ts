@@ -12,17 +12,17 @@ export interface Account {
   sessionsValidAfter: number;
 }
 
-const COLUMNS =
-  "id, mobile, email, name, role, zone, sessions_valid_after AS sessionsValidAfter";
+const COLUMNS = "id, mobile, email, name, role, zone, sessions_valid_after AS sessionsValidAfter";
 
 /** "+91XXXXXXXXXX" for an Indian mobile number in any common spelling, else null. */
 export function normaliseMobile(input: string): string | null {
   const digits = input.replace(/[^\d]/g, "");
-  const local = digits.length === 12 && digits.startsWith("91")
-    ? digits.slice(2)
-    : digits.length === 11 && digits.startsWith("0")
-      ? digits.slice(1)
-      : digits;
+  const local =
+    digits.length === 12 && digits.startsWith("91")
+      ? digits.slice(2)
+      : digits.length === 11 && digits.startsWith("0")
+        ? digits.slice(1)
+        : digits;
   return /^[6-9]\d{9}$/.test(local) ? `+91${local}` : null;
 }
 
@@ -66,7 +66,15 @@ export async function createAccount(input: {
         `INSERT INTO users (mobile, email, name, password_hash, role, zone, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       )
-      .get(mobile, email, input.name.trim(), hash, input.role ?? "passenger", input.zone ?? null, new Date().toISOString()) as {
+      .get(
+        mobile,
+        email,
+        input.name.trim(),
+        hash,
+        input.role ?? "passenger",
+        input.zone ?? null,
+        new Date().toISOString(),
+      ) as {
       id: number;
     };
     return accountById(row.id);

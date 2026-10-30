@@ -1,8 +1,7 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
 
-import { db } from "../helpers/db";
+import { notify } from "../../server/adapters/notify/index.server";
 import {
   accountById,
   checkPassword,
@@ -11,7 +10,7 @@ import {
   normaliseMobile,
 } from "../../server/auth/accounts.server";
 import { signInLimits } from "../../server/auth/limits.server";
-import { notify } from "../../server/adapters/notify/index.server";
+import { db } from "../helpers/db";
 
 describe("normaliseMobile()", () => {
   it("accepts the common Indian ways of writing a mobile number", () => {
@@ -30,7 +29,12 @@ describe("normaliseMobile()", () => {
 
 describe("accounts", () => {
   it("creates an account and finds it by mobile or email", async () => {
-    const account = await createAccount({ mobile: "9811111111", name: "Asha", email: "Asha@Example.com", password: "secret12" });
+    const account = await createAccount({
+      mobile: "9811111111",
+      name: "Asha",
+      email: "Asha@Example.com",
+      password: "secret12",
+    });
     expect(account?.mobile).toBe("+919811111111");
     expect(account?.role).toBe("passenger");
     expect(findAccount("98111 11111")?.id).toBe(account?.id);
@@ -41,7 +45,9 @@ describe("accounts", () => {
 
   it("refuses a second account on the same mobile", async () => {
     await createAccount({ mobile: "9822222222", name: "B", password: "secret12" });
-    expect(await createAccount({ mobile: "+91 98222 22222", name: "C", password: "secret12" })).toBeNull();
+    expect(
+      await createAccount({ mobile: "+91 98222 22222", name: "C", password: "secret12" }),
+    ).toBeNull();
   });
 
   it("checks passwords against the hash", async () => {
@@ -77,7 +83,11 @@ describe("notify outbox", () => {
   it("writes one row per key, however often an effect retries", async () => {
     await notify.sms("+919866666666", "Your code is 123456", { key: "run:abc:1:sendCode" });
     await notify.sms("+919866666666", "Your code is 123456", { key: "run:abc:1:sendCode" });
-    const rows = db._db.query("SELECT channel, recipient, body FROM outbox WHERE recipient = ?").all("+919866666666");
-    expect(rows).toEqual([{ channel: "sms", recipient: "+919866666666", body: "Your code is 123456" }]);
+    const rows = db._db
+      .query("SELECT channel, recipient, body FROM outbox WHERE recipient = ?")
+      .all("+919866666666");
+    expect(rows).toEqual([
+      { channel: "sms", recipient: "+919866666666", body: "Your code is 123456" },
+    ]);
   });
 });

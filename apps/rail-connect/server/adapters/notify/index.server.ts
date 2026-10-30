@@ -8,7 +8,13 @@ export interface SendOptions {
   key: string;
 }
 
-function write(channel: "sms" | "email", recipient: string, subject: string | null, body: string, key: string): void {
+function write(
+  channel: "sms" | "email",
+  recipient: string,
+  subject: string | null,
+  body: string,
+  key: string,
+): void {
   db._db.run(
     `INSERT INTO outbox (channel, recipient, subject, body, key, created_at)
      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING`,
