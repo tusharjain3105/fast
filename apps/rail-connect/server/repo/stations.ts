@@ -23,7 +23,9 @@ export function normaliseCode(code: string): string {
 }
 
 export function stationByCode(code: string): Station | null {
-  return db._db.query(`SELECT ${COLUMNS} FROM stations WHERE code = ?`).get(normaliseCode(code)) as Station | null;
+  return db._db
+    .query(`SELECT ${COLUMNS} FROM stations WHERE code = ?`)
+    .get(normaliseCode(code)) as Station | null;
 }
 
 /** Autocomplete: code prefix first, then name prefix, then name contains; busy stations first. */
@@ -49,7 +51,9 @@ export function suggestStations(query: string, limit = 8): Station[] {
 
 export function topStations(limit: number): string[] {
   return (
-    db._db.query("SELECT code FROM stations ORDER BY train_count DESC, code LIMIT ?").all(limit) as {
+    db._db
+      .query("SELECT code FROM stations ORDER BY train_count DESC, code LIMIT ?")
+      .all(limit) as {
       code: string;
     }[]
   ).map((row) => row.code);

@@ -1,10 +1,14 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
 
 import { validateJourneyDate } from "../../server/domain/dates";
 import { trainsBetween } from "../../server/domain/search";
-import { nearbyStations, stationByCode, suggestStations, topStations } from "../../server/repo/stations";
+import {
+  nearbyStations,
+  stationByCode,
+  suggestStations,
+  topStations,
+} from "../../server/repo/stations";
 import { departuresFrom, trainByNumber } from "../../server/repo/trains";
 
 describe("stations repo", () => {
@@ -36,7 +40,14 @@ describe("trains repo", () => {
   it("trainByNumber: train with ordered stops and station names", () => {
     const train = trainByNumber("12951");
     expect(train?.name).toContain("Rajdhani");
-    expect(train?.stops.map((stop) => stop.station)).toEqual(["BCT", "ST", "BRC", "RTM", "KOTA", "NDLS"]);
+    expect(train?.stops.map((stop) => stop.station)).toEqual([
+      "BCT",
+      "ST",
+      "BRC",
+      "RTM",
+      "KOTA",
+      "NDLS",
+    ]);
     expect(train?.stops[5]?.stationName).toBe("New Delhi");
     expect(train?.classes).toEqual(["1A", "2A", "3A"]);
     expect(trainByNumber("99999")).toBeNull();
@@ -63,7 +74,9 @@ describe("trainsBetween()", () => {
   });
 
   it("direction matters", () => {
-    expect(trainsBetween("NDLS", "BCT", "2026-11-06").map((option) => option.number)).toEqual(["12952"]);
+    expect(trainsBetween("NDLS", "BCT", "2026-11-06").map((option) => option.number)).toEqual([
+      "12952",
+    ]);
   });
 
   it("intermediate pair: distance is the difference along the route", () => {
@@ -83,9 +96,15 @@ describe("validateJourneyDate()", () => {
   it("accepts today and the last ARP day, refuses the rest", () => {
     expect(validateJourneyDate("2026-10-30", "2026-10-30")).toEqual({ ok: true });
     expect(validateJourneyDate("2027-02-27", "2026-10-30")).toEqual({ ok: true });
-    expect(validateJourneyDate("2027-02-28", "2026-10-30")).toEqual({ ok: false, reason: "beyond-arp" });
+    expect(validateJourneyDate("2027-02-28", "2026-10-30")).toEqual({
+      ok: false,
+      reason: "beyond-arp",
+    });
     expect(validateJourneyDate("2026-10-29", "2026-10-30")).toEqual({ ok: false, reason: "past" });
-    expect(validateJourneyDate("2026-02-30", "2026-10-30")).toEqual({ ok: false, reason: "invalid" });
+    expect(validateJourneyDate("2026-02-30", "2026-10-30")).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
     expect(validateJourneyDate("tomorrow", "2026-10-30")).toEqual({ ok: false, reason: "invalid" });
   });
 });

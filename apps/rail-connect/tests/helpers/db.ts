@@ -9,7 +9,9 @@ const { default: db } = await import("../../db/index");
 const { loadNetwork } = await import("../../db/import/load");
 
 const migrations = join(import.meta.dir, "..", "..", "db", "migrations");
-for (const file of readdirSync(migrations).filter((name) => /^\d+_.*(?<!\.down)\.sql$/.test(name)).sort()) {
+for (const file of readdirSync(migrations)
+  .filter((name) => /^\d+_.*(?<!\.down)\.sql$/.test(name))
+  .sort()) {
   db._db.exec(await Bun.file(join(migrations, file)).text());
 }
 await loadNetwork(db._db, join(import.meta.dir, "..", "fixtures", "datameet"));

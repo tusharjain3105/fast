@@ -97,6 +97,8 @@
   --color-primary: #13294b;
   --color-primary-ink: #ffffff;
   --color-accent: #f5a524;
+  --color-action: #13294b;
+  --color-action-ink: #ffffff;
   --color-focus: #2563eb;
 
   --color-cnf: #15803d;
@@ -126,6 +128,9 @@ html[data-theme="dark"] {
   --color-primary: #0d1b33;
   --color-primary-ink: #ffffff;
   --color-accent: #ffb627;
+  /* The navy band is too close to the dark surface for a button, so actions turn amber. */
+  --color-action: #ffb627;
+  --color-action-ink: #111827;
   --color-focus: #60a5fa;
 
   --color-cnf: #4ade80;
@@ -178,4 +183,9 @@ body {
   html:not([data-theme]) {
     color-scheme: dark;
   }
+}
+
+html[data-theme="dark"] .theme-light-only,
+html:not([data-theme="dark"]) .theme-dark-only {
+  display: none;
 }

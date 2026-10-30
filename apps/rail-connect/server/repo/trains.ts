@@ -1,5 +1,10 @@
+import {
+  type ClassCode,
+  type ClassFlags,
+  coachesFor,
+  type TrainType,
+} from "../../configs/rail.config";
 import db from "../../db";
-import { type ClassCode, type ClassFlags, coachesFor, type TrainType } from "../../configs/rail.config";
 import { normaliseCode } from "./stations";
 
 export interface Stop {
@@ -50,7 +55,9 @@ interface TrainRecord {
 /** The classes a train carries, in fare order, from its coach composition. */
 export function classesOf(type: TrainType, classFlags: string): ClassCode[] {
   const order: ClassCode[] = ["1A", "EC", "2A", "3A", "3E", "CC", "SL", "2S"];
-  const present = new Set(coachesFor(type, JSON.parse(classFlags) as ClassFlags).map((coach) => coach.cls));
+  const present = new Set(
+    coachesFor(type, JSON.parse(classFlags) as ClassFlags).map((coach) => coach.cls),
+  );
   return order.filter((cls) => present.has(cls));
 }
 

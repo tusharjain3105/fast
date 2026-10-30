@@ -14,7 +14,9 @@ export function ThemeToggle(): Node {
         theme.value = isDark.value ? "light" : "dark";
       }}
     >
-      {compute(() => (isDark.value ? <Sun className="size-5" /> : <Moon className="size-5" />))}
+      {/* Both icons ship; CSS on html[data-theme] picks one, so a cached page never shows the wrong one. */}
+      <Sun className="theme-dark-only size-5" />
+      <Moon className="theme-light-only size-5" />
     </button>
   ) as Node;
 }

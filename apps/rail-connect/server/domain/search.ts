@@ -1,5 +1,5 @@
-import db from "../../db";
 import type { ClassCode, TrainType } from "../../configs/rail.config";
+import db from "../../db";
 import { normaliseCode } from "../repo/stations";
 import { classesOf } from "../repo/trains";
 import { addDays, parseDay } from "./dates";

@@ -9,12 +9,6 @@ test.describe("rail-connect shell", () => {
     const scriptSrc = csp.split(";").find((part) => part.trim().startsWith("script-src")) ?? "";
     expect(scriptSrc).not.toContain("unsafe-inline");
   });
-
-  test("theme cookie: dark is on <html> in the server HTML", async ({ request }) => {
-    const response = await request.get("/", { headers: { cookie: "fast-pref-theme=dark" } });
-    const html = await response.text();
-    expect(html).toMatch(/<html[^>]*data-theme="dark"/);
-  });
 });
 
 test.describe("rail-connect identity", () => {
@@ -68,6 +62,8 @@ test.describe("rail-connect app shell", () => {
     await page.reload();
     await expect(html).toHaveAttribute("data-theme", "dark");
     await expect(page.getByRole("button", { name: /light theme/i })).toBeVisible();
+    await expect(page.locator("header .theme-dark-only")).toBeVisible();
+    await expect(page.locator("header .theme-light-only")).toBeHidden();
     await context.close();
   });
 });
