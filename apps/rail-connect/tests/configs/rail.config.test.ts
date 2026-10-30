@@ -21,13 +21,17 @@ describe("railConfig: rules", () => {
 
 describe("coachesFor(): composition", () => {
   it("Rajdhani has AC classes only", () => {
-    const classes = new Set(coachesFor("Raj", { ...NONE, first_ac: 1, second_ac: 1, third_ac: 1 }).map((c) => c.cls));
+    const classes = new Set(
+      coachesFor("Raj", { ...NONE, first_ac: 1, second_ac: 1, third_ac: 1 }).map((c) => c.cls),
+    );
     expect(classes.has("SL")).toBe(false);
     expect(classes.has("3A")).toBe(true);
   });
 
   it("filters a superfast train by its class flags", () => {
-    const codes = coachesFor("SF", { ...NONE, sleeper: 1, third_ac: 1, second_ac: 1 }).map((c) => c.code);
+    const codes = coachesFor("SF", { ...NONE, sleeper: 1, third_ac: 1, second_ac: 1 }).map(
+      (c) => c.code,
+    );
     expect(codes).toContain("S1");
     expect(codes).toContain("B1");
     expect(codes).toContain("A1");
@@ -39,7 +43,17 @@ describe("coachesFor(): composition", () => {
   });
 
   it("coach codes are unique within a train", () => {
-    for (const type of ["Raj", "Shtb", "JShtb", "Drnt", "GR", "SF", "Exp", "Mail", "SKr"] as const) {
+    for (const type of [
+      "Raj",
+      "Shtb",
+      "JShtb",
+      "Drnt",
+      "GR",
+      "SF",
+      "Exp",
+      "Mail",
+      "SKr",
+    ] as const) {
       const codes = coachesFor(type, NONE).map((c) => c.code);
       expect(new Set(codes).size).toBe(codes.length);
     }
