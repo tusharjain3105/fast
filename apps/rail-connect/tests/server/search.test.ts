@@ -108,3 +108,14 @@ describe("validateJourneyDate()", () => {
     expect(validateJourneyDate("tomorrow", "2026-10-30")).toEqual({ ok: false, reason: "invalid" });
   });
 });
+
+describe("resolveStation()", () => {
+  it("reads the picker's text, a bare code, or a name", async () => {
+    const { resolveStation } = await import("../../server/domain/resolve");
+    expect(resolveStation("NDLS · New Delhi")?.code).toBe("NDLS");
+    expect(resolveStation(" bct ")?.code).toBe("BCT");
+    expect(resolveStation("new delhi")?.code).toBe("NDLS");
+    expect(resolveStation("")).toBeNull();
+    expect(resolveStation("ZZZZQ")).toBeNull();
+  });
+});

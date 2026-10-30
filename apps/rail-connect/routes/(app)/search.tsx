@@ -1,0 +1,187 @@
+import { compute, For, type LoaderArgs, type PageProps, searchParam, Show } from "@fast/core";
+
+import { type ClassCode, railConfig } from "../../configs/rail.config";
+import { addDays, todayInIndia, validateJourneyDate } from "../../server/domain/dates";
+import { resolveStation } from "../../server/domain/resolve";
+import { type TrainOption, trainsBetween } from "../../server/domain/search";
+import { formatDate } from "../../ui/format";
+import { Card } from "../../ui/primitives";
+import { inputClass, Label } from "../../ui/primitives/field";
+import { SearchForm } from "../../ui/rail/search-form";
+import { TrainCard } from "../../ui/rail/train-card";
+
+// The cache key is the path plus the sorted query, so each search is cached on its own.
+export const renderMode = "isr";
+export const revalidate = 3600;
+
+const CLASSES = ["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"] as const;
+const SORTS = ["dep", "dur", "arr"] as const;
+const WINDOWS = ["all", "morning", "afternoon", "evening", "night"] as const;
+type Window = (typeof WINDOWS)[number];
+
+interface SearchData {
+  from: { code: string; name: string } | null;
+  to: { code: string; name: string } | null;
+  fromText: string;
+  toText: string;
+  date: string;
+  today: string;
+  error: string | null;
+  options: TrainOption[];
+}
+
+export function loader({ query }: LoaderArgs<"/search">): SearchData {
+  const today = todayInIndia();
+  const fromText = query.from ?? "";
+  const toText = query.to ?? "";
+  const date = query.date ?? addDays(today, 1);
+  const from = resolveStation(fromText);
+  const to = resolveStation(toText);
+  const base = {
+    from: from === null ? null : { code: from.code, name: from.name },
+    to: to === null ? null : { code: to.code, name: to.name },
+    fromText,
+    toText,
+    date,
+    today,
+    options: [] as TrainOption[],
+  };
+  if (from === null) return { ...base, error: `We could not find a station called "${fromText}".` };
+  if (to === null) return { ...base, error: `We could not find a station called "${toText}".` };
+  if (from.code === to.code) return { ...base, error: "From and To are the same station." };
+  const check = validateJourneyDate(date, today);
+  if (!check.ok) {
+    const reasons = {
+      past: "That date has passed. Pick a date from today onwards.",
+      "beyond-arp": `Bookings open ${railConfig.arpDays} days ahead. Pick an earlier date.`,
+      invalid: "That is not a valid date.",
+    };
+    return { ...base, error: reasons[check.reason] };
+  }
+  return { ...base, error: null, options: trainsBetween(from.code, to.code, date) };
+}
+
+export function title(_params: unknown, { data }: { data: SearchData }): string {
+  return data.from !== null && data.to !== null ? `${data.from.code} to ${data.to.code}` : "Search trains";
+}
+
+function inWindow(minutes: number, window: Window): boolean {
+  const hour = Math.floor(minutes / 60);
+  if (window === "morning") return hour >= 4 && hour < 12;
+  if (window === "afternoon") return hour >= 12 && hour < 16;
+  if (window === "evening") return hour >= 16 && hour < 20;
+  if (window === "night") return hour >= 20 || hour < 4;
+  return true;
+}
+
+export default function Search({ data }: PageProps<typeof loader>): Node {
+  const cls = searchParam("cls", { ...searchParam.oneOf(["", ...CLASSES] as const), default: "" });
+  const sort = searchParam("sort", { ...searchParam.oneOf(SORTS), default: "dep" });
+  const window = searchParam("window", { ...searchParam.oneOf(WINDOWS), default: "all" });
+
+  const shown = compute(() => {
+    const wanted = cls.value;
+    const list = data.options.filter(
+      (option) =>
+        (wanted === "" || option.classes.includes(wanted as ClassCode)) &&
+        inWindow(option.dep.min, window.value),
+    );
+    const arrival = (option: TrainOption): number => (option.arr.day - option.dep.day) * 1440 + option.arr.min;
+    const key = {
+      dep: (option: TrainOption) => option.dep.min,
+      dur: (option: TrainOption) => option.durationMin,
+      arr: arrival,
+    }[sort.value];
+    return [...list].sort((a, b) => key(a) - key(b));
+  });
+
+  return (
+    <div className="grid gap-5">
+      <section className="grid gap-1">
+        <h1 className="font-display text-3xl font-bold md:text-4xl">
+          {data.from?.code ?? data.fromText} <span className="text-muted">→</span> {data.to?.code ?? data.toText}
+        </h1>
+        <p className="text-muted">
+          {data.from !== null && data.to !== null ? `${data.from.name} to ${data.to.name}, ` : ""}
+          {data.error === null ? formatDate(data.date) : ""}
+        </p>
+      </section>
+
+      <details className="group rounded-[var(--radius-card)] border border-line bg-surface" open={data.error !== null || undefined}>
+        <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Change search</summary>
+        <div className="border-t border-line p-4">
+          <SearchForm
+            from={data.from === null ? data.fromText : `${data.from.code} · ${data.from.name}`}
+            to={data.to === null ? data.toText : `${data.to.code} · ${data.to.name}`}
+            date={data.date}
+            minDate={data.today}
+            maxDate={addDays(data.today, railConfig.arpDays)}
+          />
+        </div>
+      </details>
+
+      <Show when={data.error !== null}>
+        <p role="alert" className="rounded-lg border border-wl/40 bg-wl/10 px-4 py-3 text-sm">
+          {data.error}
+        </p>
+      </Show>
+
+      <Show when={data.error === null}>
+        <div className="grid grid-cols-3 gap-2 md:gap-3">
+          <div className="grid gap-1">
+            <Label for="filter-cls">Class</Label>
+            <select id="filter-cls" className={inputClass} bind:value={cls}>
+              <option value="">All classes</option>
+              {CLASSES.map((code) => (
+                <option value={code}>{code}</option>
+              ))}
+            </select>
+          </div>
+          <div className="grid gap-1">
+            <Label for="filter-window">Departure</Label>
+            <select id="filter-window" className={inputClass} bind:value={window}>
+              <option value="all">Any time</option>
+              <option value="morning">Morning (04 to 12)</option>
+              <option value="afternoon">Afternoon (12 to 16)</option>
+              <option value="evening">Evening (16 to 20)</option>
+              <option value="night">Night (20 to 04)</option>
+            </select>
+          </div>
+          <div className="grid gap-1">
+            <Label for="filter-sort">Sort by</Label>
+            <select id="filter-sort" className={inputClass} bind:value={sort}>
+              <option value="dep">Departure</option>
+              <option value="dur">Duration</option>
+              <option value="arr">Arrival</option>
+            </select>
+          </div>
+        </div>
+
+        <p className="text-sm text-muted" aria-live="polite">
+          {compute(() => `${shown.value.length} of ${data.options.length} trains`)}
+        </p>
+
+        <Show
+          when={compute(() => shown.value.length > 0)}
+          fallback={
+            <Card className="grid gap-1 p-6 text-center" data-testid="no-trains">
+              <p className="font-semibold">No direct trains for this search.</p>
+              <p className="text-sm text-muted">
+                Try another date or class. The trip planner, which finds connections and split
+                journeys, is coming soon.
+              </p>
+            </Card>
+          }
+        >
+          <div className="grid gap-3">
+            <For each={shown}>
+              {(option: TrainOption) => (
+                <TrainCard key={option.number} option={option} fromCode={data.from?.code ?? ""} toCode={data.to?.code ?? ""} />
+              )}
+            </For>
+          </div>
+        </Show>
+      </Show>
+    </div>
+  );
+}

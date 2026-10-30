@@ -56,3 +56,68 @@ test("class select keeps 'All classes' after the page hydrates", async ({ page }
   await page.waitForTimeout(300);
   await expect(page.getByLabel("Class")).toHaveValue("");
 });
+
+function inDays(days: number): string {
+  const date = new Date(Date.now() + days * 86_400_000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(date);
+}
+
+test.describe("search results", () => {
+  test("NDLS to BCT lists the Rajdhani with times and duration", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(3)}`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("NDLS");
+    const card = page.getByTestId("train-12952");
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("16:30");
+    await expect(card).toContainText("+1 day");
+    await expect(card.getByTestId("dep-time")).toHaveCSS("font-variant-numeric", "tabular-nums");
+  });
+
+  test("picker text 'NDLS · New Delhi' and lower-case codes resolve", async ({ page }) => {
+    await page.goto(
+      `/search?from=${encodeURIComponent("NDLS · New Delhi")}&to=bct&date=${inDays(3)}`,
+    );
+    await expect(page.getByTestId("train-12952")).toBeVisible();
+  });
+
+  test("sorting by duration reorders in place and writes the URL", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=HWH&date=${inDays(3)}`);
+    const numbers = (): Promise<string[]> =>
+      page
+        .locator("[data-testid^='train-']")
+        .evaluateAll((cards) => cards.map((c) => c.getAttribute("data-testid") ?? ""));
+    const before = await numbers();
+    expect(before.length).toBeGreaterThan(2);
+    await page.getByLabel("Sort by").selectOption("dur");
+    await expect(page).toHaveURL(/sort=dur/);
+    const durations = await page
+      .locator("[data-testid='duration']")
+      .evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-minutes"))));
+    expect(durations).toEqual([...durations].sort((a, b) => a - b));
+  });
+
+  test("class filter hides trains without that class", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(3)}&cls=SL`);
+    await expect(page.getByTestId("train-12952")).toBeHidden();
+  });
+
+  test("a past date asks for a date from today", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(-2)}`);
+    await expect(page.getByRole("alert")).toContainText("from today");
+  });
+
+  test("a date beyond 120 days explains the booking window", async ({ page }) => {
+    await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(130)}`);
+    await expect(page.getByRole("alert")).toContainText("120 days");
+  });
+
+  test("an unknown station says so", async ({ page }) => {
+    await page.goto(`/search?from=ZZZZQ&to=BCT&date=${inDays(3)}`);
+    await expect(page.getByRole("alert")).toContainText("ZZZZQ");
+  });
+
+  test("no direct train: an empty state, not a blank page", async ({ page }) => {
+    await page.goto(`/search?from=BCT&to=HWH&date=${inDays(3)}`);
+    await expect(page.getByTestId("no-trains")).toBeVisible();
+  });
+});

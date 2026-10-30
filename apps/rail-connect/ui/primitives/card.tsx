@@ -1,8 +1,13 @@
 import { cx } from "../cx";
 
-export function Card(props: { children?: JSX.Children; className?: string }): Node {
+export function Card(props: {
+  children?: JSX.Children;
+  className?: string;
+  "data-testid"?: string;
+}): Node {
   return (
     <div
+      data-testid={props["data-testid"]}
       className={cx("rounded-[var(--radius-card)] border border-line bg-surface", props.className)}
     >
       {props.children}
