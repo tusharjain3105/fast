@@ -64,7 +64,10 @@ function isReloadOnly(module: string): boolean {
   return (
     /\.server\.[jt]sx?$/.test(module) ||
     /(^|\/)route\.[jt]sx?$/.test(module) ||
-    /(^|\/)ws\.[jt]sx?$/.test(module)
+    /(^|\/)ws\.[jt]sx?$/.test(module) ||
+    // No layout instance is recorded, so a swap reaching one would rebuild the
+    // page under a layout still bound to the old copy of a shared module.
+    /(^|\/)_layout\.[jt]sx?$/.test(module)
   );
 }
 
@@ -111,6 +114,11 @@ export class ImportGraph {
       }
     }
     return Array.from(visited);
+  }
+
+  /** True when the browser has requested `module` or a module that imports it. */
+  has(module: string): boolean {
+    return this.#imports.has(module) || this.#importers.has(module);
   }
 
   /**

@@ -109,6 +109,25 @@ describe("modules that must not be swapped", () => {
     expect(g.reloadOnly("routes/api/riffs/route.ts")).toBe(true);
     expect(g.reloadOnly("routes/live/ws.ts")).toBe(true);
   });
+
+  it("treats a layout as reload-only, since no layout instance is recorded to swap", () => {
+    // Swapping only the page under a layout splits a shared module in two: the
+    // page binds to the fresh copy while the layout keeps the old one.
+    const g = new ImportGraph();
+    expect(g.reloadOnly("routes/_layout.tsx")).toBe(true);
+    expect(g.reloadOnly("routes/(app)/_layout.tsx")).toBe(true);
+    expect(g.reloadOnly("routes/layout.tsx")).toBe(false);
+  });
+});
+
+describe("ImportGraph.has", () => {
+  it("knows a module the browser requested and the modules it imports", () => {
+    const g = new ImportGraph();
+    g.record("routes/page.tsx", ["components/badge.tsx"]);
+    expect(g.has("routes/page.tsx")).toBe(true);
+    expect(g.has("components/badge.tsx")).toBe(true);
+    expect(g.has("e2e/home.spec.ts")).toBe(false);
+  });
 });
 
 // --- Reading edges out of served module code ---
