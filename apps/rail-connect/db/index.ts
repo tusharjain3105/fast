@@ -43,6 +43,32 @@ const db = createDb({
       b: column.text().notNull(),
       km: column.real().notNull(),
     }),
+    users: table("users", {
+      id: column.integer().primaryKey().autoIncrement(),
+      mobile: column.text().notNull().unique(),
+      email: column.text().unique(),
+      name: column.text().notNull(),
+      password_hash: column.text().notNull(),
+      role: column.text().notNull().default("passenger"),
+      zone: column.text(),
+      created_at: column.text().notNull(),
+      sessions_valid_after: column.integer().notNull().default(0),
+    }),
+    sign_in_events: table("sign_in_events", {
+      identifier: column.text().notNull(),
+      kind: column.text().notNull(),
+      at: column.integer().notNull(),
+      pending: column.integer().notNull().default(0),
+    }),
+    outbox: table("outbox", {
+      id: column.integer().primaryKey().autoIncrement(),
+      channel: column.text().notNull(),
+      recipient: column.text().notNull(),
+      subject: column.text(),
+      body: column.text().notNull(),
+      key: column.text().notNull().unique(),
+      created_at: column.integer().notNull(),
+    }),
   },
 });
 

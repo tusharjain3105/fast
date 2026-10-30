@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS outbox;
+DROP TABLE IF EXISTS sign_in_events;
+DROP TABLE IF EXISTS users;
