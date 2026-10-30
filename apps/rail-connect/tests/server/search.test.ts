@@ -118,4 +118,20 @@ describe("resolveStation()", () => {
     expect(resolveStation("")).toBeNull();
     expect(resolveStation("ZZZZQ")).toBeNull();
   });
+
+  it("a typed name whose first word is also a code resolves by name", async () => {
+    const { resolveStation } = await import("../../server/domain/resolve.server");
+    // "ST" is Surat's code; "st ..." typed as a name must not jump to Surat.
+    expect(resolveStation("new delhi")?.code).toBe("NDLS");
+    expect(resolveStation("st x unknown place")?.code).not.toBe("ST");
+    expect(resolveStation("ST")?.code).toBe("ST");
+    expect(resolveStation("ST · Surat")?.code).toBe("ST");
+  });
+
+  it("LIKE wildcards match nothing", async () => {
+    const { resolveStation } = await import("../../server/domain/resolve.server");
+    expect(resolveStation("%")).toBeNull();
+    expect(resolveStation("_")).toBeNull();
+    expect(suggestStations("%%")).toEqual([]);
+  });
 });

@@ -7,6 +7,9 @@ import { loadNetwork } from "./import/load";
 export default async function seed(db: Database): Promise<void> {
   const report = await loadNetwork(db, await fetchDatameet());
   console.log(
-    `rail network: ${report.stations} stations (${report.stationsSkipped} skipped), ${report.trains} trains, ${report.stops} stops, ${report.neighbours} transfer pairs`,
+    `rail network: ${report.stations} stations (${report.stationsSkipped} skipped), ` +
+      `${report.trains} trains (${report.trainsSkipped} not reservable; dropped: ` +
+      `${report.trainsDropped.untimed} untimed, ${report.trainsDropped.unknownEndpoint} unknown endpoint, ` +
+      `${report.trainsDropped.tooFewHalts} too few halts), ${report.stops} stops, ${report.neighbours} transfer pairs`,
   );
 }

@@ -28,9 +28,14 @@ export function stationByCode(code: string): Station | null {
     .get(normaliseCode(code)) as Station | null;
 }
 
+// LIKE treats % and _ as wildcards; a user's "%" must match a literal percent sign.
+function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
 /** Autocomplete: code prefix first, then name prefix, then name contains; busy stations first. */
 export function suggestStations(query: string, limit = 8): Station[] {
-  const q = query.trim();
+  const q = escapeLike(query.trim());
   if (q === "") return [];
   const upper = q.toUpperCase();
   return db._db
@@ -38,7 +43,7 @@ export function suggestStations(query: string, limit = 8): Station[] {
       `SELECT ${COLUMNS},
          CASE WHEN code = ?1 THEN 0 WHEN code LIKE ?2 THEN 1 WHEN name LIKE ?3 THEN 2 ELSE 3 END AS rank
        FROM stations
-       WHERE code LIKE ?2 OR name LIKE ?3 OR name LIKE ?4
+       WHERE code LIKE ?2 ESCAPE '\\' OR name LIKE ?3 ESCAPE '\\' OR name LIKE ?4 ESCAPE '\\'
        ORDER BY rank, train_count DESC, name
        LIMIT ?5`,
     )

@@ -47,7 +47,7 @@ export function trainsBetween(from: string, to: string, date: string): TrainOpti
   const rows = db._db
     .query(
       `SELECT tr.number, tr.name, tr.type, tr.class_flags AS classFlags, tr.runs_on AS runsOn,
-         a.seq AS fromSeq, b.seq AS toSeq, a.dep_min AS depMin, a.day_offset AS depDay,
+         a.seq AS fromSeq, b.seq AS toSeq, a.dep_min AS depMin, a.dep_day_offset AS depDay,
          b.arr_min AS arrMin, b.day_offset AS arrDay, a.distance_km AS fromKm, b.distance_km AS toKm
        FROM train_stops a
        JOIN train_stops b ON b.train = a.train AND b.seq > a.seq

@@ -35,6 +35,7 @@ const db = createDb({
       arr_min: column.integer(),
       dep_min: column.integer(),
       day_offset: column.integer().notNull(),
+      dep_day_offset: column.integer().notNull(),
       distance_km: column.integer().notNull(),
     }),
     station_neighbours: table("station_neighbours", {

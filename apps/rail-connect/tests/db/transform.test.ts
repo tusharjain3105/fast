@@ -21,7 +21,7 @@ async function load(): Promise<{
   const { rows } = parseStations(await fixture("stations"));
   return {
     stations: rows,
-    trains: parseTrains(await fixture("trains")),
+    trains: parseTrains(await fixture("trains")).rows,
     schedule: (await fixture("schedules")) as ScheduleRow[],
   };
 }
@@ -56,13 +56,15 @@ describe("parseStations()", () => {
 
 describe("parseTrains()", () => {
   it("keeps reservable types and drops passenger trains", async () => {
-    const numbers = parseTrains(await fixture("trains")).map((train) => train.number);
+    const numbers = parseTrains(await fixture("trains")).rows.map((train) => train.number);
     expect(numbers).toContain("12951");
     expect(numbers).not.toContain("59441");
   });
 
   it("carries type, endpoints, distance and class flags", async () => {
-    const rajdhani = parseTrains(await fixture("trains")).find((train) => train.number === "12951");
+    const rajdhani = parseTrains(await fixture("trains")).rows.find(
+      (train) => train.number === "12951",
+    );
     expect(rajdhani).toMatchObject({
       type: "Raj",
       fromCode: "BCT",
@@ -80,7 +82,7 @@ describe("parseStops()", () => {
       data.schedule,
       new Map(data.trains.map((t) => [t.number, t])),
       byCode(data.stations),
-    );
+    ).rows;
     const rajdhani = stops.filter((stop) => stop.train === "12951");
     expect(rajdhani.map((stop) => stop.station)).toEqual([
       "BCT",
@@ -99,7 +101,7 @@ describe("parseStops()", () => {
       data.schedule,
       new Map(data.trains.map((t) => [t.number, t])),
       byCode(data.stations),
-    );
+    ).rows;
     const rajdhani = stops.filter((stop) => stop.train === "12951");
     expect(rajdhani[0]).toMatchObject({ arrMin: null, depMin: 1000, dayOffset: 1, distanceKm: 0 });
     expect(rajdhani.at(-1)).toMatchObject({
@@ -116,7 +118,7 @@ describe("parseStops()", () => {
       data.schedule,
       new Map(data.trains.map((t) => [t.number, t])),
       byCode(data.stations),
-    );
+    ).rows;
     const distances = stops.filter((stop) => stop.train === "12952").map((stop) => stop.distanceKm);
     for (let index = 1; index < distances.length; index++) {
       expect(distances[index]).toBeGreaterThan(distances[index - 1] ?? 0);
@@ -161,7 +163,7 @@ describe("parseStops()", () => {
       ["11111", train("11111")],
       ["22222", train("22222")],
     ]);
-    const kept = new Set(parseStops(schedule, trains, stations).map((stop) => stop.train));
+    const kept = new Set(parseStops(schedule, trains, stations).rows.map((stop) => stop.train));
     expect(kept).toEqual(new Set(["11111"]));
   });
 });
@@ -212,7 +214,9 @@ describe("parseStops(): missing days", () => {
         day: null,
       },
     ] as unknown as ScheduleRow[];
-    expect(parseStops(schedule, trains, stations).map((stop) => stop.dayOffset)).toEqual([1, 2, 2]);
+    expect(parseStops(schedule, trains, stations).rows.map((stop) => stop.dayOffset)).toEqual([
+      1, 2, 2,
+    ]);
   });
 });
 
@@ -257,7 +261,7 @@ describe("parseStops(): untimed points", () => {
         day: 1,
       },
     ];
-    expect(parseStops(schedule, trains, stations).map((stop) => stop.station)).toEqual([
+    expect(parseStops(schedule, trains, stations).rows.map((stop) => stop.station)).toEqual([
       "AAA",
       "CCC",
     ]);
@@ -298,7 +302,133 @@ describe("parseStops(): untimed endpoints", () => {
         day: 1,
       },
     ];
-    expect(parseStops(schedule, trains, stations)).toEqual([]);
+    expect(parseStops(schedule, trains, stations).rows).toEqual([]);
+  });
+});
+
+describe("parseStops(): halts across midnight", () => {
+  it("a halt that arrives before midnight and leaves after it departs on the next day", () => {
+    const stations = new Map<string, StationRow>(
+      ["AAA", "BBB", "CCC"].map((code, index) => [
+        code,
+        { code, name: code, state: null, zone: null, lat: 28 + index, lng: 77 },
+      ]),
+    );
+    const trains = new Map<string, TrainRow>([
+      [
+        "66666",
+        {
+          number: "66666",
+          name: "T",
+          type: "Exp",
+          zone: null,
+          fromCode: "AAA",
+          toCode: "CCC",
+          distanceKm: 0,
+          classFlags: "{}",
+          returnTrain: null,
+        },
+      ],
+    ]);
+    const schedule: ScheduleRow[] = [
+      {
+        train_number: "66666",
+        station_code: "AAA",
+        arrival: "None",
+        departure: "20:00:00",
+        day: 1,
+      },
+      {
+        train_number: "66666",
+        station_code: "BBB",
+        arrival: "23:50:00",
+        departure: "00:05:00",
+        day: 1,
+      },
+      {
+        train_number: "66666",
+        station_code: "CCC",
+        arrival: "02:00:00",
+        departure: "None",
+        day: 2,
+      },
+    ];
+    const stops = parseStops(schedule, trains, stations).rows;
+    expect(stops.map((stop) => [stop.dayOffset, stop.depDayOffset])).toEqual([
+      [1, 1],
+      [1, 2],
+      [2, 2],
+    ]);
+  });
+});
+
+describe("import report", () => {
+  it("counts every train it drops, by reason", () => {
+    const stations = new Map<string, StationRow>(
+      ["AAA", "BBB"].map((code, index) => [
+        code,
+        { code, name: code, state: null, zone: null, lat: 28 + index, lng: 77 },
+      ]),
+    );
+    const make = (number: string): TrainRow => ({
+      number,
+      name: "T",
+      type: "Exp",
+      zone: null,
+      fromCode: "AAA",
+      toCode: "BBB",
+      distanceKm: 0,
+      classFlags: "{}",
+      returnTrain: null,
+    });
+    const trains = new Map(["1", "2", "3", "4"].map((n) => [n, make(n)]));
+    const schedule: ScheduleRow[] = [
+      // 1: fine
+      { train_number: "1", station_code: "AAA", arrival: "None", departure: "08:00:00", day: 1 },
+      { train_number: "1", station_code: "BBB", arrival: "09:00:00", departure: "None", day: 1 },
+      // 2: untimed at the start
+      { train_number: "2", station_code: "AAA", arrival: "None", departure: "None", day: 1 },
+      { train_number: "2", station_code: "BBB", arrival: "09:00:00", departure: "None", day: 1 },
+      // 3: origin station unknown (skipped by parseStations)
+      { train_number: "3", station_code: "ZZZ", arrival: "None", departure: "07:00:00", day: 1 },
+      {
+        train_number: "3",
+        station_code: "AAA",
+        arrival: "08:00:00",
+        departure: "08:05:00",
+        day: 1,
+      },
+      { train_number: "3", station_code: "BBB", arrival: "09:00:00", departure: "None", day: 1 },
+      // 4: one halt only
+      { train_number: "4", station_code: "AAA", arrival: "None", departure: "08:00:00", day: 1 },
+    ];
+    const { rows, dropped } = parseStops(schedule, trains, stations);
+    expect(new Set(rows.map((stop) => stop.train))).toEqual(new Set(["1"]));
+    expect(dropped).toEqual({ untimed: 1, unknownEndpoint: 1, tooFewHalts: 1 });
+  });
+
+  it("parseTrains counts trains it skips; parseStations rejects 0,0 coordinates", () => {
+    const trains = parseTrains({
+      features: [
+        {
+          geometry: null,
+          properties: { number: "1", type: "Pass", from_station_code: "A", to_station_code: "B" },
+        },
+        {
+          geometry: null,
+          properties: { number: "2", type: "Exp", from_station_code: "A", to_station_code: "B" },
+        },
+      ],
+    });
+    expect(trains.rows).toHaveLength(1);
+    expect(trains.skipped).toBe(1);
+    const stations = parseStations({
+      features: [
+        { geometry: { coordinates: [0, 0] }, properties: { code: "NUL", name: "Null Island" } },
+      ],
+    });
+    expect(stations.rows).toEqual([]);
+    expect(stations.skipped).toBe(1);
   });
 });
 

@@ -37,7 +37,10 @@ export interface StopRow {
   station: string;
   arrMin: number | null;
   depMin: number | null;
+  /** Day of arrival (datameet's day). */
   dayOffset: number;
+  /** Day of departure: the next day when a halt arrives before midnight and leaves after it. */
+  depDayOffset: number;
   distanceKm: number;
 }
 
@@ -74,11 +77,17 @@ export function parseStations(geo: unknown): { rows: StationRow[]; skipped: numb
   for (const feature of features(geo)) {
     const code = text(feature.properties.code);
     const coordinates = feature.geometry?.coordinates;
-    if (code === null || PLACEHOLDER_CODE.test(code) || !Array.isArray(coordinates)) {
+    const [lng, lat] = Array.isArray(coordinates) ? (coordinates as unknown[]) : [];
+    const located =
+      typeof lat === "number" &&
+      typeof lng === "number" &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      !(lat === 0 && lng === 0);
+    if (code === null || PLACEHOLDER_CODE.test(code) || !located) {
       skipped++;
       continue;
     }
-    const [lng, lat] = coordinates as [number, number];
     rows.push({
       code,
       name: titleCase(text(feature.properties.name) ?? code),
@@ -91,14 +100,16 @@ export function parseStations(geo: unknown): { rows: StationRow[]; skipped: numb
   return { rows, skipped };
 }
 
-export function parseTrains(geo: unknown): TrainRow[] {
+export function parseTrains(geo: unknown): { rows: TrainRow[]; skipped: number } {
   const rows: TrainRow[] = [];
+  let skipped = 0;
   for (const { properties: p } of features(geo)) {
     const type = p.type as TrainType;
     const number = text(p.number);
     const fromCode = text(p.from_station_code);
     const toCode = text(p.to_station_code);
     if (!TRAIN_TYPES.includes(type) || number === null || fromCode === null || toCode === null) {
+      skipped++;
       continue;
     }
     const flags = Object.fromEntries(FLAG_KEYS.map((key) => [key, p[key] === 1 ? 1 : 0]));
@@ -114,7 +125,7 @@ export function parseTrains(geo: unknown): TrainRow[] {
       returnTrain: text(p.return_train),
     });
   }
-  return rows;
+  return { rows, skipped };
 }
 
 function minutes(time: string): number | null {
@@ -150,11 +161,20 @@ function dayOf(halts: ScheduleRow[], index: number): number {
  * datameet has no per-stop distance: it is the straight-line distance between stops,
  * accumulated and scaled so the last stop matches the train's published distance.
  */
+export interface DroppedTrains {
+  /** No departure time at the first halt or no arrival at the last. */
+  untimed: number;
+  /** The first or last station of the schedule is not a known station. */
+  unknownEndpoint: number;
+  tooFewHalts: number;
+}
+
 export function parseStops(
   schedule: ScheduleRow[],
   trains: Map<string, TrainRow>,
   stations: Map<string, StationRow>,
-): StopRow[] {
+): { rows: StopRow[]; dropped: DroppedTrains } {
+  const dropped: DroppedTrains = { untimed: 0, unknownEndpoint: 0, tooFewHalts: 0 };
   const byTrain = new Map<string, ScheduleRow[]>();
   for (const row of schedule) {
     if (!trains.has(row.train_number)) continue;
@@ -167,6 +187,14 @@ export function parseStops(
   for (const [number, rows] of byTrain) {
     const train = trains.get(number);
     if (train === undefined) continue;
+    // Starting the train at its second halt would give wrong distances and times.
+    const firstRow = rows[0];
+    const lastRow = rows.at(-1);
+    if (firstRow === undefined || lastRow === undefined) continue;
+    if (!stations.has(firstRow.station_code) || !stations.has(lastRow.station_code)) {
+      dropped.unknownEndpoint++;
+      continue;
+    }
     const known = rows.filter((row) => stations.has(row.station_code));
     const halts = known.filter((row, index) => {
       if (index === 0 || index === known.length - 1) return true;
@@ -176,10 +204,18 @@ export function parseStops(
         row.arrival !== row.departure
       );
     });
-    if (halts.length < 2) continue;
+    if (halts.length < 2) {
+      dropped.tooFewHalts++;
+      continue;
+    }
     // A train we cannot time at either end cannot be searched or booked.
-    if (minutes(halts[0]?.departure ?? "") === null) continue;
-    if (minutes(halts.at(-1)?.arrival ?? "") === null) continue;
+    if (
+      minutes(halts[0]?.departure ?? "") === null ||
+      minutes(halts.at(-1)?.arrival ?? "") === null
+    ) {
+      dropped.untimed++;
+      continue;
+    }
 
     let travelled = 0;
     const raw = halts.map((row, index) => {
@@ -195,19 +231,24 @@ export function parseStops(
     const last = halts.length - 1;
 
     raw.forEach(({ row, travelled: along }, seq) => {
+      const arrMin = seq === 0 ? null : minutes(row.arrival);
+      const depMin = seq === last ? null : minutes(row.departure);
+      const dayOffset = dayOf(halts, seq);
       out.push({
         train: number,
         seq,
         station: row.station_code,
-        arrMin: seq === 0 ? null : minutes(row.arrival),
-        depMin: seq === last ? null : minutes(row.departure),
-        dayOffset: dayOf(halts, seq),
+        arrMin,
+        depMin,
+        dayOffset,
+        depDayOffset:
+          arrMin !== null && depMin !== null && depMin < arrMin ? dayOffset + 1 : dayOffset,
         distanceKm:
           seq === last && train.distanceKm > 0 ? train.distanceKm : Math.round(along * scale),
       });
     });
   }
-  return out;
+  return { rows: out, dropped };
 }
 
 /** Station pairs within maxKm of each other, both directions, using a 0.1 degree grid. */

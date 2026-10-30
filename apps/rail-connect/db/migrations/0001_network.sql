@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS train_stops (
   arr_min INTEGER,
   dep_min INTEGER,
   day_offset INTEGER NOT NULL,
+  dep_day_offset INTEGER NOT NULL,
   distance_km INTEGER NOT NULL,
   PRIMARY KEY (train, seq)
 );
