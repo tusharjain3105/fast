@@ -172,3 +172,10 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* No stored choice and JavaScript off: follow the OS (the head script sets data-theme otherwise). */
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    color-scheme: dark;
+  }
+}

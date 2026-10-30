@@ -48,3 +48,26 @@ test.describe("rail-connect identity", () => {
     expect(family).toContain("Hind");
   });
 });
+
+test.describe("rail-connect app shell", () => {
+  test("header shows the brand and main navigation", async ({ page }) => {
+    await page.goto("/");
+    const header = page.getByRole("banner");
+    await expect(header.getByRole("link", { name: /rail.connect/i })).toBeVisible();
+    await expect(header.getByRole("link", { name: "PNR status" })).toBeVisible();
+  });
+
+  test("theme toggle flips the theme and a reload keeps it", async ({ browser }) => {
+    const context = await browser.newContext({ colorScheme: "light" });
+    const page = await context.newPage();
+    await page.goto("/");
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "light");
+    await page.getByRole("button", { name: /dark theme/i }).click();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await expect(page.getByRole("button", { name: /light theme/i })).toBeVisible();
+    await context.close();
+  });
+});
