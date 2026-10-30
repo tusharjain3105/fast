@@ -2,14 +2,14 @@ import "../helpers/db";
 import { describe, expect, it } from "bun:test";
 
 import { validateJourneyDate } from "../../server/domain/dates";
-import { trainsBetween } from "../../server/domain/search";
+import { trainsBetween } from "../../server/domain/search.server";
 import {
   nearbyStations,
   stationByCode,
   suggestStations,
   topStations,
-} from "../../server/repo/stations";
-import { departuresFrom, trainByNumber } from "../../server/repo/trains";
+} from "../../server/repo/stations.server";
+import { departuresFrom, trainByNumber } from "../../server/repo/trains.server";
 
 describe("stations repo", () => {
   it("stationByCode: normalises case and spaces", () => {
@@ -111,7 +111,7 @@ describe("validateJourneyDate()", () => {
 
 describe("resolveStation()", () => {
   it("reads the picker's text, a bare code, or a name", async () => {
-    const { resolveStation } = await import("../../server/domain/resolve");
+    const { resolveStation } = await import("../../server/domain/resolve.server");
     expect(resolveStation("NDLS · New Delhi")?.code).toBe("NDLS");
     expect(resolveStation(" bct ")?.code).toBe("BCT");
     expect(resolveStation("new delhi")?.code).toBe("NDLS");

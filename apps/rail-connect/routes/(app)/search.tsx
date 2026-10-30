@@ -2,8 +2,8 @@ import { compute, For, type LoaderArgs, type PageProps, searchParam, Show } from
 
 import { type ClassCode, railConfig } from "../../configs/rail.config";
 import { addDays, todayInIndia, validateJourneyDate } from "../../server/domain/dates";
-import { resolveStation } from "../../server/domain/resolve";
-import { type TrainOption, trainsBetween } from "../../server/domain/search";
+import { resolveStation } from "../../server/domain/resolve.server";
+import { type TrainOption, trainsBetween } from "../../server/domain/search.server";
 import { formatDate } from "../../ui/format";
 import { Card } from "../../ui/primitives";
 import { inputClass, Label } from "../../ui/primitives/field";
@@ -62,7 +62,9 @@ export function loader({ query }: LoaderArgs<"/search">): SearchData {
 }
 
 export function title(_params: unknown, { data }: { data: SearchData }): string {
-  return data.from !== null && data.to !== null ? `${data.from.code} to ${data.to.code}` : "Search trains";
+  return data.from !== null && data.to !== null
+    ? `${data.from.code} to ${data.to.code}`
+    : "Search trains";
 }
 
 function inWindow(minutes: number, window: Window): boolean {
@@ -86,7 +88,8 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
         (wanted === "" || option.classes.includes(wanted as ClassCode)) &&
         inWindow(option.dep.min, window.value),
     );
-    const arrival = (option: TrainOption): number => (option.arr.day - option.dep.day) * 1440 + option.arr.min;
+    const arrival = (option: TrainOption): number =>
+      (option.arr.day - option.dep.day) * 1440 + option.arr.min;
     const key = {
       dep: (option: TrainOption) => option.dep.min,
       dur: (option: TrainOption) => option.durationMin,
@@ -99,7 +102,8 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
     <div className="grid gap-5">
       <section className="grid gap-1">
         <h1 className="font-display text-3xl font-bold md:text-4xl">
-          {data.from?.code ?? data.fromText} <span className="text-muted">→</span> {data.to?.code ?? data.toText}
+          {data.from?.code ?? data.fromText} <span className="text-muted">→</span>{" "}
+          {data.to?.code ?? data.toText}
         </h1>
         <p className="text-muted">
           {data.from !== null && data.to !== null ? `${data.from.name} to ${data.to.name}, ` : ""}
@@ -107,7 +111,10 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
         </p>
       </section>
 
-      <details className="group rounded-[var(--radius-card)] border border-line bg-surface" open={data.error !== null || undefined}>
+      <details
+        className="group rounded-[var(--radius-card)] border border-line bg-surface"
+        open={data.error !== null || undefined}
+      >
         <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Change search</summary>
         <div className="border-t border-line p-4">
           <SearchForm
@@ -176,7 +183,12 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
           <div className="grid gap-3">
             <For each={shown}>
               {(option: TrainOption) => (
-                <TrainCard key={option.number} option={option} fromCode={data.from?.code ?? ""} toCode={data.to?.code ?? ""} />
+                <TrainCard
+                  key={option.number}
+                  option={option}
+                  fromCode={data.from?.code ?? ""}
+                  toCode={data.to?.code ?? ""}
+                />
               )}
             </For>
           </div>

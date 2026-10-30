@@ -1,4 +1,4 @@
-import type { TrainOption } from "../../server/domain/search";
+import type { TrainOption } from "../../server/domain/search.server";
 import { dayLabel, formatDuration, formatMinutes } from "../format";
 import { ClassChip } from "./class-chip";
 
@@ -35,11 +35,16 @@ export function TrainCard({ option, fromCode, toCode }: TrainCardProps): Node {
             {option.name}
           </a>
         </div>
-        <span className="text-xs uppercase tracking-wide text-muted">{TYPE_LABELS[option.type] ?? option.type}</span>
+        <span className="text-xs uppercase tracking-wide text-muted">
+          {TYPE_LABELS[option.type] ?? option.type}
+        </span>
       </header>
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-3 md:max-w-xl">
         <div className="grid">
-          <span data-testid="dep-time" className="tabular font-display text-3xl font-semibold leading-none">
+          <span
+            data-testid="dep-time"
+            className="tabular font-display text-3xl font-semibold leading-none"
+          >
             {formatMinutes(option.dep.min)}
           </span>
           <span className="font-display text-sm text-muted">{fromCode}</span>
@@ -52,7 +57,10 @@ export function TrainCard({ option, fromCode, toCode }: TrainCardProps): Node {
           >
             {formatDuration(option.durationMin)}
           </span>
-          <span aria-hidden="true" className="h-0.5 w-full bg-[repeating-linear-gradient(90deg,var(--color-line)_0_6px,transparent_6px_10px)]" />
+          <span
+            aria-hidden="true"
+            className="h-0.5 w-full bg-[repeating-linear-gradient(90deg,var(--color-line)_0_6px,transparent_6px_10px)]"
+          />
           <span className="tabular text-xs text-muted">{option.distanceKm} km</span>
         </div>
         <div className="grid justify-items-end">

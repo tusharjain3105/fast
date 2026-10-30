@@ -91,7 +91,7 @@ apps/rail-connect/
 Admin pages live under `(admin)/admin/` because a group adds no URL segment. A `_middleware.ts` inside a group covers the routes filed under that group.
 
 Layer rules:
-- `routes/` never imports `db/` or `server/repo`. Loaders call `server/domain`; components call `rpc()` functions or a flow's `use()`.
+- `routes/` never imports `db/` directly. Every module that runs SQL is named `*.server.ts` (`server/repo/*.server.ts`, server-only domain modules), so Fast's client build stubs it and its bundle audit proves no SQL reaches the browser. Loaders call them; components call `rpc()` functions or a flow's `use()`.
 - `flows/` holds Fast flow definitions only. Business rules they call live in `server/domain`; flow `screen` components live in `ui/screens` (a screen defined in the flow file fails the build).
 - `stores/` is browser state only. Per-request data comes from loaders, `query()`, flow `use()` or props.
 - `ui/` never fetches.

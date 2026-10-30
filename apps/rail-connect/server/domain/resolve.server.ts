@@ -1,4 +1,4 @@
-import { type Station, stationByCode, suggestStations } from "../repo/stations";
+import { type Station, stationByCode, suggestStations } from "../repo/stations.server";
 
 /**
  * A station from what a search form sent: "NDLS · New Delhi" (the picker), "ndls" (typed

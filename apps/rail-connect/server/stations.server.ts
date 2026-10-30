@@ -1,7 +1,7 @@
 import { rpc } from "@fast/core/server";
 import { z } from "zod";
 
-import { suggestStations } from "./repo/stations";
+import { suggestStations } from "./repo/stations.server";
 
 const Suggestion = z.object({ code: z.string(), name: z.string() });
 

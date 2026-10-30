@@ -5,7 +5,7 @@ import {
   type TrainType,
 } from "../../configs/rail.config";
 import db from "../../db";
-import { normaliseCode } from "./stations";
+import { normaliseCode } from "./stations.server";
 
 export interface Stop {
   seq: number;
