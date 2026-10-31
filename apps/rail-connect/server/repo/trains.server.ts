@@ -14,6 +14,7 @@ export interface Stop {
   arrMin: number | null;
   depMin: number | null;
   dayOffset: number;
+  depDayOffset: number;
   distanceKm: number;
 }
 
@@ -73,7 +74,7 @@ export function trainByNumber(number: string): TrainWithStops | null {
   const stops = db._db
     .query(
       `SELECT t.seq, t.station, s.name AS stationName, t.arr_min AS arrMin, t.dep_min AS depMin,
-         t.day_offset AS dayOffset, t.distance_km AS distanceKm
+         t.day_offset AS dayOffset, t.dep_day_offset AS depDayOffset, t.distance_km AS distanceKm
        FROM train_stops t JOIN stations s ON s.code = t.station
        WHERE t.train = ? ORDER BY t.seq`,
     )
