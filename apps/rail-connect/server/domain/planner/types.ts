@@ -23,7 +23,12 @@ export interface Leg {
   fare: number;
 }
 
-export type Risk = "tight-connection" | "waitlisted-leg" | "rac-leg" | "overnight-wait" | "road-transfer";
+export type Risk =
+  | "tight-connection"
+  | "waitlisted-leg"
+  | "rac-leg"
+  | "overnight-wait"
+  | "road-transfer";
 
 export interface Transfer {
   fromCode: string;
@@ -52,7 +57,11 @@ export function risksOf(legs: readonly Leg[]): Risk[] {
   return risks;
 }
 
-export function itinerary(kind: Itinerary["kind"], legs: Leg[], extra: Partial<Itinerary> = {}): Itinerary {
+export function itinerary(
+  kind: Itinerary["kind"],
+  legs: Leg[],
+  extra: Partial<Itinerary> = {},
+): Itinerary {
   const first = legs[0];
   const last = legs.at(-1);
   const departs = first?.departs ?? 0;

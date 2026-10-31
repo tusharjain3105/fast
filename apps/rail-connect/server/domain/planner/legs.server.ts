@@ -16,7 +16,8 @@ export function legOf(
 ): Leg | null {
   const from = train.stops[fromSeq];
   const to = train.stops[toSeq];
-  if (from === undefined || to === undefined || from.depMin === null || to.arrMin === null) return null;
+  if (from === undefined || to === undefined || from.depMin === null || to.arrMin === null)
+    return null;
   const boardDate = addDays(runDate, from.depDayOffset - 1);
   const departs = boardingTime(boardDate, from.depMin);
   const arrives = boardingTime(addDays(runDate, to.dayOffset - 1), to.arrMin);

@@ -1,11 +1,10 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
 
-import { db } from "../helpers/db";
 import { ensureRun } from "../../server/domain/inventory.server";
 import { splitOptions } from "../../server/domain/planner/split.server";
 import { emptyMask, occupy } from "../../server/domain/segments";
+import { db } from "../helpers/db";
 
 const tx = db._db;
 
@@ -15,14 +14,24 @@ const tx = db._db;
  */
 function splitAtBrc(date: string): void {
   const run = ensureRun(tx, "12951", date);
-  const rows = tx.query("SELECT coach, berth_no AS berthNo, half FROM berths WHERE run = ? AND cls = '3A'").all(run.id) as {
+  const rows = tx
+    .query("SELECT coach, berth_no AS berthNo, half FROM berths WHERE run = ? AND cls = '3A'")
+    .all(run.id) as {
     coach: string;
     berthNo: number;
     half: number;
   }[];
   rows.forEach((row, index) => {
-    const mask = row.half > 0 ? occupy(emptyMask(5), 0, 5) : index % 2 === 0 ? occupy(emptyMask(5), 0, 2) : occupy(emptyMask(5), 2, 5);
-    tx.run("UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?", [mask, run.id, row.coach, row.berthNo, row.half]);
+    const mask =
+      row.half > 0
+        ? occupy(emptyMask(5), 0, 5)
+        : index % 2 === 0
+          ? occupy(emptyMask(5), 0, 2)
+          : occupy(emptyMask(5), 2, 5);
+    tx.run(
+      "UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?",
+      [mask, run.id, row.coach, row.berthNo, row.half],
+    );
   });
 }
 

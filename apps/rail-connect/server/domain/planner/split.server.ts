@@ -10,7 +10,13 @@ function seatsLeft(leg: Leg): number {
   return leg.seats.kind === "AVAILABLE" ? leg.seats.count : 0;
 }
 
-export function splitOptions(from: string, to: string, date: string, cls: ClassCode, quota: QuotaCode): Itinerary[] {
+export function splitOptions(
+  from: string,
+  to: string,
+  date: string,
+  cls: ClassCode,
+  quota: QuotaCode,
+): Itinerary[] {
   const train = trainCache();
   const options: Itinerary[] = [];
   for (const direct of trainsBetween(from, to, date)) {
@@ -29,7 +35,11 @@ export function splitOptions(from: string, to: string, date: string, cls: ClassC
       const second = legOf(found, at, direct.toSeq, runDate, cls, quota);
       if (first === null || second === null || first.seats.kind !== "AVAILABLE") continue;
       const score =
-        second.seats.kind === "AVAILABLE" ? Math.min(seatsLeft(first), seatsLeft(second)) : second.seats.kind === "RAC" ? 0 : -1;
+        second.seats.kind === "AVAILABLE"
+          ? Math.min(seatsLeft(first), seatsLeft(second))
+          : second.seats.kind === "RAC"
+            ? 0
+            : -1;
       if (score < 0 || (best !== null && best.score >= score)) continue;
       best = { legs: [first, second], score };
     }
