@@ -385,6 +385,15 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - Connections are priced earliest-arrival first, at most 20.
 - A trip's payment carries the trip id; a leg that lapses before the money lands gets its share refunded.
 
+### Calls made during M6 (Claude, owner away)
+
+- "Prepare chart now" is offered in the 24 hours before departure (the scheduled chart already runs at 4 hours).
+- A dispute is a flow per dispute id. The 24-hour operator SLA applies on every entry into the operator's turn, not only before the first reply; escalation emails the admins once.
+- Resolved and rejected disputes can be reopened for 7 days, then close (a timer, since flow handlers have no clock). One open dispute per booking.
+- Chat messages go through rpcs (stored, then announced on the socket topic); the socket carries typing. One socket at `/disputes/[id]`, which the console page dials too. Strangers and other zones are refused at the upgrade.
+- Refund approval uses one event id per refund and decision, so a double click is a duplicate. Admin decisions and role changes are audited in the same transaction as the write.
+- An admin cannot change their own role; an operator's zone must run trains.
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.
