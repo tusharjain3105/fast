@@ -241,6 +241,12 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
             <span className="text-muted">Total fare</span>
             <span className="tabular font-semibold">{formatRupees(data.fare)}</span>
           </div>
+          <a
+            href={`/disputes/new?pnr=${data.pnr}`}
+            className="border-t border-line pt-2 text-action underline-offset-2 hover:underline"
+          >
+            Report a problem with this booking
+          </a>
         </Card>
       </aside>
     </div>

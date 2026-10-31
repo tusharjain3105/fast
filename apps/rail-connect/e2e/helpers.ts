@@ -50,3 +50,12 @@ export async function bookOne(
   await expect(page.getByTestId("booking-status")).toHaveText("CONFIRMED");
   return page.url().split("/").at(-1) ?? "";
 }
+
+/** Runs a navigation and waits until the new page hydrates; Fast marks it only in the console. */
+export async function untilHydrated(page: Page, navigation: () => Promise<unknown>): Promise<void> {
+  const hydrated = page.waitForEvent("console", (message) =>
+    message.text().includes("Fast: Hydrated"),
+  );
+  await navigation();
+  await hydrated;
+}

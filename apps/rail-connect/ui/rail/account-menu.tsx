@@ -59,6 +59,9 @@ export function AccountMenu(): Node {
             <a role="menuitem" href="/bookings" className="px-3 py-2 hover:bg-sunken">
               My bookings
             </a>
+            <a role="menuitem" href="/disputes" className="px-3 py-2 hover:bg-sunken">
+              My disputes
+            </a>
             <Show when={compute(() => me.value?.role !== "passenger")}>
               <a role="menuitem" href="/admin" className="px-3 py-2 hover:bg-sunken">
                 Operations console

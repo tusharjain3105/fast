@@ -7,18 +7,49 @@ import { Card, inputClass, Label } from "../../../../ui/primitives";
 
 export const title = "Bookings";
 
-const STATUSES = ["", "CONFIRMED", "RAC", "WAITLISTED", "HELD", "PAYING", "CANCELLED", "LAPSED", "FAILED"] as const;
+const STATUSES = [
+  "",
+  "CONFIRMED",
+  "RAC",
+  "WAITLISTED",
+  "HELD",
+  "PAYING",
+  "CANCELLED",
+  "LAPSED",
+  "FAILED",
+] as const;
 
-export function loader({ query }: LoaderArgs<"/admin/bookings">): { rows: AdminBooking[]; more: boolean; page: number } {
+export function loader({ query }: LoaderArgs<"/admin/bookings">): {
+  rows: AdminBooking[];
+  more: boolean;
+  page: number;
+} {
   const page = Math.max(1, Number(query.page) || 1);
-  return { ...listBookings(requireStaff(), { status: query.status, train: query.train, date: query.date, page }), page };
+  return {
+    ...listBookings(requireStaff(), {
+      status: query.status,
+      train: query.train,
+      date: query.date,
+      page,
+    }),
+    page,
+  };
 }
 
 export default function AdminBookings({ data }: PageProps<typeof loader>): Node {
   // Filters live in the URL: shareable, and a change re-runs the loader.
-  const status = searchParam("status", { ...searchParam.oneOf(STATUSES), default: "", reload: true });
+  const status = searchParam("status", {
+    ...searchParam.oneOf(STATUSES),
+    default: "",
+    reload: true,
+  });
   const train = searchParam("train", { default: "", reload: true });
-  const page = searchParam("page", { ...searchParam.int, default: 1, reload: true, history: "push" });
+  const page = searchParam("page", {
+    ...searchParam.int,
+    default: 1,
+    reload: true,
+    history: "push",
+  });
   return (
     <div className="grid gap-4">
       <h1 className="font-display text-3xl font-bold">Bookings</h1>
@@ -36,7 +67,9 @@ export default function AdminBookings({ data }: PageProps<typeof loader>): Node 
           <input id="f-train" inputmode="numeric" className={inputClass} bind:value={train} />
         </div>
       </div>
-      {data.rows.length === 0 ? <p className="text-muted">No bookings match these filters.</p> : null}
+      {data.rows.length === 0 ? (
+        <p className="text-muted">No bookings match these filters.</p>
+      ) : null}
       <Card className="overflow-x-auto">
         <table className="w-full min-w-[40rem] text-sm">
           <thead>
@@ -54,7 +87,8 @@ export default function AdminBookings({ data }: PageProps<typeof loader>): Node 
               <tr data-testid="admin-booking">
                 <td className="tabular px-3 py-2 font-mono">{row.pnr}</td>
                 <td className="px-3 py-2">
-                  <span className="font-mono">{row.train}</span> <span className="text-muted">{row.zone}</span>
+                  <span className="font-mono">{row.train}</span>{" "}
+                  <span className="text-muted">{row.zone}</span>
                 </td>
                 <td className="px-3 py-2">
                   {row.fromCode} → {row.toCode}, {formatDate(row.journeyDate)}
@@ -68,10 +102,18 @@ export default function AdminBookings({ data }: PageProps<typeof loader>): Node 
         </table>
       </Card>
       <div className="flex gap-2">
-        <a href={page.href(Math.max(1, data.page - 1))} className="rounded border border-line px-3 py-1 text-sm" aria-disabled={data.page === 1 ? "true" : undefined}>
+        <a
+          href={page.href(Math.max(1, data.page - 1))}
+          className="rounded border border-line px-3 py-1 text-sm"
+          aria-disabled={data.page === 1 ? "true" : undefined}
+        >
           Previous
         </a>
-        <a href={page.href(data.page + 1)} className="rounded border border-line px-3 py-1 text-sm" aria-disabled={data.more ? undefined : "true"}>
+        <a
+          href={page.href(data.page + 1)}
+          className="rounded border border-line px-3 py-1 text-sm"
+          aria-disabled={data.more ? undefined : "true"}
+        >
           Next
         </a>
       </div>

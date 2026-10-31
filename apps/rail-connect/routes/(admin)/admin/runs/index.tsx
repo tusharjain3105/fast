@@ -10,7 +10,8 @@ import { expectedLabel } from "../../../../ui/rail/live-line";
 export const title = "Runs";
 
 export function loader({ query }: LoaderArgs<"/admin/runs">): { runs: AdminRun[]; date: string } {
-  const date = query.date !== undefined && parseDay(query.date) !== null ? query.date : todayInIndia();
+  const date =
+    query.date !== undefined && parseDay(query.date) !== null ? query.date : todayInIndia();
   return { runs: listRuns(requireStaff(), date), date };
 }
 
@@ -26,13 +27,18 @@ function RunRow({ run }: { run: AdminRun }): Node {
     <Card className="grid gap-2 p-4" data-testid={`run-${run.train}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span>
-          <span className="font-mono text-muted">{run.train}</span> <span className="font-semibold">{run.trainName}</span>
+          <span className="font-mono text-muted">{run.train}</span>{" "}
+          <span className="font-semibold">{run.trainName}</span>
         </span>
         <span className="text-sm text-muted">Leaves {expectedLabel(run.departsAt)}</span>
-        <span className="font-semibold">{compute(() => (status.value === "charted" ? "Charted" : "Scheduled"))}</span>
+        <span className="font-semibold">
+          {compute(() => (status.value === "charted" ? "Charted" : "Scheduled"))}
+        </span>
       </div>
       <p className="tabular font-mono text-xs text-muted">
-        {run.sold.map((row) => `${row.cls}: ${row.cnf} CNF ${row.rac} RAC ${row.wl} WL`).join("   ") || "No tickets yet"}
+        {run.sold
+          .map((row) => `${row.cls}: ${row.cnf} CNF ${row.rac} RAC ${row.wl} WL`)
+          .join("   ") || "No tickets yet"}
       </p>
       {run.chartable ? (
         <Button
@@ -58,7 +64,9 @@ export default function AdminRuns({ data }: PageProps<typeof loader>): Node {
         <Label for="run-date">Date the train leaves its origin</Label>
         <input id="run-date" type="date" className={inputClass} bind:value={date} />
       </div>
-      {data.runs.length === 0 ? <p className="text-muted">No runs with bookings on this date.</p> : null}
+      {data.runs.length === 0 ? (
+        <p className="text-muted">No runs with bookings on this date.</p>
+      ) : null}
       <For each={data.runs}>{(run: AdminRun) => <RunRow key={String(run.id)} run={run} />}</For>
     </div>
   );

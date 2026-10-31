@@ -82,7 +82,8 @@ export function listRuns(staff: Staff, date: string, now: number = Date.now()): 
          FROM allocations WHERE run = ? GROUP BY cls ORDER BY cls`,
       )
       .all(run.id) as AdminRun["sold"],
-    chartable: run.status === "scheduled" && run.departsAt > now && run.departsAt - now <= CHART_EARLY_MS,
+    chartable:
+      run.status === "scheduled" && run.departsAt > now && run.departsAt - now <= CHART_EARLY_MS,
   }));
 }
 
@@ -91,7 +92,9 @@ export const chartNow = rpc(
   async (runId) => {
     const staff = requireStaff();
     const run = db._db
-      .query("SELECT r.status, r.departs_at AS departsAt, t.zone FROM runs r JOIN trains t ON t.number = r.train WHERE r.id = ?")
+      .query(
+        "SELECT r.status, r.departs_at AS departsAt, t.zone FROM runs r JOIN trains t ON t.number = r.train WHERE r.id = ?",
+      )
       .get(runId) as { status: string; departsAt: number; zone: string | null } | null;
     if (run === null || !canSeeZone(staff, run.zone)) throw error(404, "No such run.");
     const now = Date.now();
