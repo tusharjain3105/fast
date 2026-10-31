@@ -4,12 +4,60 @@ import { type SimStop, simulate } from "../../server/domain/running";
 
 // 12951-like: leaves BCT 16:40 day 1, arrives NDLS 08:30 day 2, a halt across midnight.
 const STOPS: SimStop[] = [
-  { seq: 0, station: "BCT", arrMin: null, depMin: 1000, dayOffset: 1, depDayOffset: 1, distanceKm: 0 },
-  { seq: 1, station: "ST", arrMin: 1170, depMin: 1175, dayOffset: 1, depDayOffset: 1, distanceKm: 263 },
-  { seq: 2, station: "BRC", arrMin: 1290, depMin: 1300, dayOffset: 1, depDayOffset: 1, distanceKm: 392 },
-  { seq: 3, station: "RTM", arrMin: 1435, depMin: 3, dayOffset: 1, depDayOffset: 2, distanceKm: 653 },
-  { seq: 4, station: "KOTA", arrMin: 225, depMin: 235, dayOffset: 2, depDayOffset: 2, distanceKm: 918 },
-  { seq: 5, station: "NDLS", arrMin: 510, depMin: null, dayOffset: 2, depDayOffset: 2, distanceKm: 1384 },
+  {
+    seq: 0,
+    station: "BCT",
+    arrMin: null,
+    depMin: 1000,
+    dayOffset: 1,
+    depDayOffset: 1,
+    distanceKm: 0,
+  },
+  {
+    seq: 1,
+    station: "ST",
+    arrMin: 1170,
+    depMin: 1175,
+    dayOffset: 1,
+    depDayOffset: 1,
+    distanceKm: 263,
+  },
+  {
+    seq: 2,
+    station: "BRC",
+    arrMin: 1290,
+    depMin: 1300,
+    dayOffset: 1,
+    depDayOffset: 1,
+    distanceKm: 392,
+  },
+  {
+    seq: 3,
+    station: "RTM",
+    arrMin: 1435,
+    depMin: 3,
+    dayOffset: 1,
+    depDayOffset: 2,
+    distanceKm: 653,
+  },
+  {
+    seq: 4,
+    station: "KOTA",
+    arrMin: 225,
+    depMin: 235,
+    dayOffset: 2,
+    depDayOffset: 2,
+    distanceKm: 918,
+  },
+  {
+    seq: 5,
+    station: "NDLS",
+    arrMin: 510,
+    depMin: null,
+    dayOffset: 2,
+    depDayOffset: 2,
+    distanceKm: 1384,
+  },
 ];
 const at = (local: string): number => Date.parse(`${local}+05:30`);
 const run = (now: number, type = "Raj", date = "2026-12-01", train = "12951") =>
@@ -50,11 +98,20 @@ describe("simulate(): delays", () => {
   it("never shows a train more than 5 minutes early", () => {
     for (let day = 1; day <= 60; day++) {
       const date = `2027-01-${String(((day - 1) % 28) + 1).padStart(2, "0")}`;
-      const status = simulate({ train: `T${day}`, type: "Exp", date, stops: STOPS, now: at("2027-03-01T00:00:00") });
+      const status = simulate({
+        train: `T${day}`,
+        type: "Exp",
+        date,
+        stops: STOPS,
+        now: at("2027-03-01T00:00:00"),
+      });
       status.stops.forEach((stop, index) => {
         const scheduled = STOPS[index];
-        if (stop.expectedArr === null || scheduled?.arrMin === null || scheduled === undefined) return;
-        const base = Date.parse(`${date}T00:00:00+05:30`) + ((scheduled.dayOffset - 1) * 1440 + (scheduled.arrMin ?? 0)) * 60_000;
+        if (stop.expectedArr === null || scheduled?.arrMin === null || scheduled === undefined)
+          return;
+        const base =
+          Date.parse(`${date}T00:00:00+05:30`) +
+          ((scheduled.dayOffset - 1) * 1440 + (scheduled.arrMin ?? 0)) * 60_000;
         expect(stop.expectedArr - base).toBeGreaterThanOrEqual(-5 * 60_000);
       });
     }
@@ -64,7 +121,13 @@ describe("simulate(): delays", () => {
     const mean = (type: string): number => {
       let total = 0;
       for (let i = 0; i < 200; i++) {
-        const status = simulate({ train: `X${i}`, type, date: "2027-02-01", stops: STOPS, now: at("2027-02-05T00:00:00") });
+        const status = simulate({
+          train: `X${i}`,
+          type,
+          date: "2027-02-01",
+          stops: STOPS,
+          now: at("2027-02-05T00:00:00"),
+        });
         total += status.delayMin;
       }
       return total / 200;

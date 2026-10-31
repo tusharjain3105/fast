@@ -25,7 +25,12 @@ export interface RunningStatus {
   progress: number;
   /** Standing at the last halt rather than moving towards the next. */
   atStation: boolean;
-  stops: { seq: number; expectedArr: number | null; expectedDep: number | null; passed: boolean }[];
+  stops: readonly {
+    seq: number;
+    expectedArr: number | null;
+    expectedDep: number | null;
+    passed: boolean;
+  }[];
   asOf: number;
 }
 
@@ -59,7 +64,12 @@ function scheduled(date: string, day: number, minutes: number): number {
 }
 
 /** Each halt's arrival and departure delay (minutes) for one run. */
-function delays(train: string, type: string, date: string, count: number): { arr: number[]; dep: number[] } {
+function delays(
+  train: string,
+  type: string,
+  date: string,
+  count: number,
+): { arr: number[]; dep: number[] } {
   const random = generator(hash(`${train}|${date}`));
   const premium = PREMIUM.has(type);
   const drift = premium ? 1 : 3;
@@ -69,7 +79,10 @@ function delays(train: string, type: string, date: string, count: number): { arr
     // Mostly a few minutes either way per segment, sometimes an incident (signal, crossing).
     const noise = (random() + random() + random() - 1.5) * 6;
     const incident = random() < (premium ? 0.02 : 0.06) ? 20 + random() * 70 : 0;
-    const late = Math.max(EARLIEST_MIN, Math.round((dep[index - 1] ?? 0) + drift + noise + incident));
+    const late = Math.max(
+      EARLIEST_MIN,
+      Math.round((dep[index - 1] ?? 0) + drift + noise + incident),
+    );
     arr.push(late);
     // A halt can absorb a little of the delay; a train never leaves before its time.
     dep.push(Math.max(0, late - Math.round(random() * 3)));
@@ -77,13 +90,25 @@ function delays(train: string, type: string, date: string, count: number): { arr
   return { arr, dep };
 }
 
-export function simulate(input: { train: string; type: string; date: string; stops: readonly SimStop[]; now: number }): RunningStatus {
+export function simulate(input: {
+  train: string;
+  type: string;
+  date: string;
+  stops: readonly SimStop[];
+  now: number;
+}): RunningStatus {
   const { stops, date, now } = input;
   const late = delays(input.train, input.type, date, stops.length);
   const expected = stops.map((stop, index) => ({
     seq: stop.seq,
-    expectedArr: stop.arrMin === null ? null : scheduled(date, stop.dayOffset, stop.arrMin) + (late.arr[index] ?? 0) * MINUTE,
-    expectedDep: stop.depMin === null ? null : scheduled(date, stop.depDayOffset, stop.depMin) + (late.dep[index] ?? 0) * MINUTE,
+    expectedArr:
+      stop.arrMin === null
+        ? null
+        : scheduled(date, stop.dayOffset, stop.arrMin) + (late.arr[index] ?? 0) * MINUTE,
+    expectedDep:
+      stop.depMin === null
+        ? null
+        : scheduled(date, stop.depDayOffset, stop.depMin) + (late.dep[index] ?? 0) * MINUTE,
   }));
   const passedAt = (index: number): number => {
     const stop = expected[index];
@@ -95,7 +120,15 @@ export function simulate(input: { train: string; type: string; date: string; sto
   const last = expected.at(-1);
 
   if (first === undefined || first.expectedDep === null || now < first.expectedDep) {
-    return { ...base, phase: "not-started", delayMin: 0, lastSeq: null, nextSeq: null, progress: 0, atStation: false };
+    return {
+      ...base,
+      phase: "not-started",
+      delayMin: 0,
+      lastSeq: null,
+      nextSeq: null,
+      progress: 0,
+      atStation: false,
+    };
   }
   if (last !== undefined && last.expectedArr !== null && now >= last.expectedArr) {
     return {
@@ -137,5 +170,13 @@ export function simulate(input: { train: string; type: string; date: string; sto
       };
     }
   }
-  return { ...base, phase: "arrived", delayMin: late.arr.at(-1) ?? 0, lastSeq: last?.seq ?? null, nextSeq: null, progress: 0, atStation: true };
+  return {
+    ...base,
+    phase: "arrived",
+    delayMin: late.arr.at(-1) ?? 0,
+    lastSeq: last?.seq ?? null,
+    nextSeq: null,
+    progress: 0,
+    atStation: true,
+  };
 }
