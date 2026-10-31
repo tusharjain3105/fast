@@ -2,7 +2,7 @@
 import type { ClassCode, QuotaCode } from "../../../configs/rail.config";
 import db from "../../../db";
 import { normaliseCode } from "../../repo/stations.server";
-import { addDays, boardingTime } from "../dates";
+import { addDays, boardingTime, istDayOf } from "../dates";
 import { legOf, trainCache } from "./legs.server";
 import { type Itinerary, itinerary, type Risk } from "./types";
 
@@ -57,10 +57,6 @@ export function roadMinutes(km: number): number {
   return Math.ceil((km / ROAD_KMH) * 60 + ROAD_BUFFER_MIN);
 }
 
-function istDay(epoch: number): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(epoch);
-}
-
 export function connectionOptions(
   fromInput: string,
   toInput: string,
@@ -94,7 +90,11 @@ export function connectionOptions(
     )
     .all(to, from) as SecondRow[];
   const byStation = new Map<string, SecondRow[]>();
-  for (const row of seconds) byStation.set(row.y, [...(byStation.get(row.y) ?? []), row]);
+  for (const row of seconds) {
+    const list = byStation.get(row.y);
+    if (list === undefined) byStation.set(row.y, [row]);
+    else list.push(row);
+  }
 
   const near = new Map<string, { b: string; km: number }[]>();
   const neighboursOf = (code: string): { b: string; km: number }[] => {
@@ -124,12 +124,14 @@ export function connectionOptions(
         road: { km: pair.km, minutes: roadMinutes(pair.km) },
       })),
     );
+    // The second train boards the same day as the first arrives, or the next.
+    const arrivalDay = istDayOf(arrives1);
+    const boardDates = [arrivalDay, addDays(arrivalDay, 1)];
     for (const change of changes) {
       const ready = arrives1 + (change.road?.minutes ?? 0) * MINUTE;
       for (const second of byStation.get(change.y) ?? []) {
         if (second.train === first.train) continue;
-        // The second train boards the same day or the next.
-        for (const boardDate of [istDay(arrives1), addDays(istDay(arrives1), 1)]) {
+        for (const boardDate of boardDates) {
           const departs2 = boardingTime(boardDate, second.depMin);
           const layover = (departs2 - ready) / MINUTE;
           if (layover < minLayover || layover > maxLayover) continue;
@@ -186,7 +188,7 @@ export function connectionOptions(
       (secondLeg.departs - firstLeg.arrives) / MINUTE - (candidate.road?.minutes ?? 0);
     const risks: Risk[] = [];
     if (layover < TIGHT_MIN) risks.push("tight-connection");
-    if (istDay(firstLeg.arrives) !== istDay(secondLeg.departs)) risks.push("overnight-wait");
+    if (istDayOf(firstLeg.arrives) !== istDayOf(secondLeg.departs)) risks.push("overnight-wait");
     if (candidate.road !== null) risks.push("road-transfer");
     const transfer =
       candidate.road === null

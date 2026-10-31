@@ -100,6 +100,12 @@ export function overLimit(name: LimitName, request: Request): Response | null {
   );
 }
 
+/** PNR lookups count per address even when signed in: the lookup is public, sweeping is the risk. */
+export function pnrLookupAllowed(request: Request): void {
+  const result = hit(`pnr:addr:${clientAddress(request)}`, limits.pnr);
+  if (!result.allowed) throw error(429, limitMessage(result.retryAfter));
+}
+
 /** For rpcs and loaders: throws a 429 when the caller is over the limit. */
 export function withinLimit(name: LimitName): void {
   const request = Fast.server?.request;

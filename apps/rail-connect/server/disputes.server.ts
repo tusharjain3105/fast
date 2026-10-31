@@ -162,7 +162,7 @@ export const passengerWrite = rpc(
   z.tuple([z.object({ id: DisputeId, text: Text, reopen: z.boolean().default(false) })]),
   async ({ id, text, reopen }) => {
     const user = requireUser();
-    withinLimit("disputeMessage");
+    withinLimit("disputeWrites");
     if (disputeForUser(id, user.id) === null) throw error(404, "No such dispute.");
     const result = outcome(
       await dispute.send(
@@ -185,7 +185,7 @@ export const staffWrite = rpc(
   ]),
   async ({ id, text, action }) => {
     const staff = requireStaff();
-    withinLimit("disputeMessage");
+    withinLimit("disputeWrites");
     if (disputeForStaff(id) === null) throw error(404, "No such dispute.");
     const result = outcome(
       await dispute.send({ disputeId: id }, action, { text }, { actor: `staff:${staff.id}` }),

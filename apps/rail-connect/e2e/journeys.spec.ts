@@ -20,8 +20,11 @@ async function holdOne(page: Page, mobile: string, query: string, name: string):
 
 function istHour(): number {
   return Number(
-    new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hour12: false })
-      .format(new Date()),
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      hour12: false,
+    }).format(new Date()),
   );
 }
 
@@ -62,9 +65,16 @@ test("money that lands after the hold lapsed is refunded, once", async ({ page, 
   advanceRun(runIdOf("booking", sim?.reference ?? ""), "10m");
   advanceRun(runIdOf("payment", intent), "15m");
   await expect
-    .poll(() => sqlRow<{ status: string }>("SELECT status FROM bookings WHERE pnr = ?", sim?.reference ?? "")?.status, {
-      timeout: 20_000,
-    })
+    .poll(
+      () =>
+        sqlRow<{ status: string }>(
+          "SELECT status FROM bookings WHERE pnr = ?",
+          sim?.reference ?? "",
+        )?.status,
+      {
+        timeout: 20_000,
+      },
+    )
     .toBe("LAPSED");
 
   const body = JSON.stringify({
@@ -83,11 +93,19 @@ test("money that lands after the hold lapsed is refunded, once", async ({ page, 
   expect(await (await deliver()).json()).toEqual({ applied: true, duplicate: false });
   expect(await (await deliver()).json()).toEqual({ applied: true, duplicate: true });
   await expect
-    .poll(() => sqlRow<{ status: string }>("SELECT status FROM sim_intents WHERE intent = ?", intent)?.status, {
-      timeout: 20_000,
-    })
+    .poll(
+      () =>
+        sqlRow<{ status: string }>("SELECT status FROM sim_intents WHERE intent = ?", intent)
+          ?.status,
+      {
+        timeout: 20_000,
+      },
+    )
     .toBe("refunded");
-  const booking = sqlRow<{ status: string }>("SELECT status FROM bookings WHERE pnr = ?", sim?.reference ?? "");
+  const booking = sqlRow<{ status: string }>(
+    "SELECT status FROM bookings WHERE pnr = ?",
+    sim?.reference ?? "",
+  );
   expect(booking?.status).toBe("LAPSED");
 });
 
@@ -101,7 +119,9 @@ test("a reload while paying keeps the step and the seats, and paying works witho
     `date=${inDays(42)}&from=NDLS&to=BCT&cls=3A&quota=GN`,
     "Reload Tester",
   );
-  const pnr = sqlRow<{ reference: string }>("SELECT reference FROM sim_intents WHERE intent = ?", intent)?.reference ?? "";
+  const pnr =
+    sqlRow<{ reference: string }>("SELECT reference FROM sim_intents WHERE intent = ?", intent)
+      ?.reference ?? "";
   const seatsBefore = sqlRow<{ s: string }>(
     "SELECT group_concat(current_status) AS s FROM passengers WHERE pnr = ?",
     pnr,
@@ -115,7 +135,10 @@ test("a reload while paying keeps the step and the seats, and paying works witho
   await page.reload();
   await expect(page.getByTestId("booking-status")).toHaveText(/PAYING|HELD/);
   expect(
-    sqlRow<{ s: string }>("SELECT group_concat(current_status) AS s FROM passengers WHERE pnr = ?", pnr)?.s,
+    sqlRow<{ s: string }>(
+      "SELECT group_concat(current_status) AS s FROM passengers WHERE pnr = ?",
+      pnr,
+    )?.s,
   ).toBe(seatsBefore);
 
   // The same signed-in browser, with JavaScript off, finishes the payment.

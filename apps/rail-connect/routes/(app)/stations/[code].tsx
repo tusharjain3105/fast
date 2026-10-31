@@ -12,6 +12,9 @@ import { formatMinutes } from "../../../ui/format";
 import { Card } from "../../../ui/primitives";
 
 export const renderMode = "static";
+// Nothing here is interactive ("show all" is a native <details>), and hydrating would send the
+// departures twice: once as HTML, once as data (about 125 KB at NDLS).
+export const hydrate = false;
 
 const FIRST = 25;
 
@@ -42,6 +45,62 @@ export function title(_params: unknown, { data }: { data: StationData }): string
 
 export default function StationPage({ data }: PageProps<typeof loader>): Node {
   const { station } = data;
+  // Built before the markup: a conditional written inline in JSX is a reactive node, and its
+  // rendered HTML is serialized into the page's state as well (docs/gaps.md).
+  const more =
+    data.departures.length > FIRST ? (
+      <details className="border-t border-line">
+        <summary className="cursor-pointer px-4 py-2 text-sm font-semibold">
+          Show all {data.departures.length} departures
+        </summary>
+        <ul className="divide-y divide-line">
+          {data.departures.slice(FIRST).map((departure) => (
+            <li
+              data-testid="departure"
+              className="grid grid-cols-[4rem_1fr_auto] items-baseline gap-3 px-4 py-2"
+            >
+              <span className="tabular font-display text-xl font-semibold">
+                {formatMinutes(departure.depMin)}
+              </span>
+              <a href={`/trains/${departure.number}`} className="truncate hover:underline">
+                <span className="font-mono text-sm text-muted">{departure.number}</span>{" "}
+                {departure.name}
+              </a>
+              <span className="font-display text-sm text-muted" title={departure.toName}>
+                {departure.toCode}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    ) : null;
+  const departures =
+    data.departures.length === 0 ? (
+      <p className="p-4 text-sm text-muted">No reserved trains depart from here.</p>
+    ) : (
+      <div>
+        <ul className="divide-y divide-line">
+          {data.departures.slice(0, FIRST).map((departure) => (
+            <li
+              data-testid="departure"
+              className="grid grid-cols-[4rem_1fr_auto] items-baseline gap-3 px-4 py-2"
+            >
+              <span className="tabular font-display text-xl font-semibold">
+                {formatMinutes(departure.depMin)}
+              </span>
+              <a href={`/trains/${departure.number}`} className="truncate hover:underline">
+                <span className="font-mono text-sm text-muted">{departure.number}</span>{" "}
+                {departure.name}
+              </a>
+              <span className="font-display text-sm text-muted" title={departure.toName}>
+                {departure.toCode}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {more}
+      </div>
+    );
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_20rem] lg:items-start">
       <section className="grid gap-4">
@@ -63,60 +122,7 @@ export default function StationPage({ data }: PageProps<typeof loader>): Node {
           <h2 className="border-b border-line bg-primary px-4 py-2 font-display text-lg font-semibold tracking-wide text-primary-ink">
             Departures
           </h2>
-          {data.departures.length === 0 ? (
-            <p className="p-4 text-sm text-muted">No reserved trains depart from here.</p>
-          ) : (
-            <div>
-              <ul className="divide-y divide-line">
-                {data.departures.slice(0, FIRST).map((departure) => (
-                  <li
-                    data-testid="departure"
-                    className="grid grid-cols-[4rem_1fr_auto] items-baseline gap-3 px-4 py-2"
-                  >
-                    <span className="tabular font-display text-xl font-semibold">
-                      {formatMinutes(departure.depMin)}
-                    </span>
-                    <a href={`/trains/${departure.number}`} className="truncate hover:underline">
-                      <span className="font-mono text-sm text-muted">{departure.number}</span>{" "}
-                      {departure.name}
-                    </a>
-                    <span className="font-display text-sm text-muted" title={departure.toName}>
-                      {departure.toCode}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {data.departures.length > FIRST ? (
-                <details className="border-t border-line">
-                  <summary className="cursor-pointer px-4 py-2 text-sm font-semibold">
-                    Show all {data.departures.length} departures
-                  </summary>
-                  <ul className="divide-y divide-line">
-                    {data.departures.slice(FIRST).map((departure) => (
-                      <li
-                        data-testid="departure"
-                        className="grid grid-cols-[4rem_1fr_auto] items-baseline gap-3 px-4 py-2"
-                      >
-                        <span className="tabular font-display text-xl font-semibold">
-                          {formatMinutes(departure.depMin)}
-                        </span>
-                        <a
-                          href={`/trains/${departure.number}`}
-                          className="truncate hover:underline"
-                        >
-                          <span className="font-mono text-sm text-muted">{departure.number}</span>{" "}
-                          {departure.name}
-                        </a>
-                        <span className="font-display text-sm text-muted" title={departure.toName}>
-                          {departure.toCode}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-            </div>
-          )}
+          {departures}
         </Card>
       </section>
       <aside>

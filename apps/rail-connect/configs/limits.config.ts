@@ -20,7 +20,7 @@ export const limits = {
   /** New disputes per user. */
   disputeRaise: { limit: 5, windowMs: 24 * 3_600_000 },
   /** Dispute messages per user. */
-  disputeMessage: { limit: 30, windowMs: 10 * 60_000 },
+  disputeWrites: { limit: 30, windowMs: 10 * 60_000 },
 } satisfies Record<string, LimitRule>;
 
 export type LimitName = keyof typeof limits;

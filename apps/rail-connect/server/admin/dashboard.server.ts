@@ -29,8 +29,9 @@ export function dashboardFor(staff: Staff, now: number = Date.now()): Dashboard 
       `SELECT count(*) AS n FROM bookings b JOIN trains t ON t.number = b.train WHERE ${zone.sql} AND b.status IN ('HELD','PAYING')`,
       ...zone.params,
     ),
+    // A range, not LIKE 'WL %': the same rows ("WL 1", "WL 12"), but it can use an index.
     waitlisted: count(
-      `SELECT count(*) AS n FROM passengers p JOIN bookings b ON b.pnr = p.pnr JOIN trains t ON t.number = b.train WHERE ${zone.sql} AND p.current_status LIKE 'WL %'`,
+      `SELECT count(*) AS n FROM passengers p JOIN bookings b ON b.pnr = p.pnr JOIN trains t ON t.number = b.train WHERE ${zone.sql} AND p.current_status >= 'WL ' AND p.current_status < 'WL!'`,
       ...zone.params,
     ),
     openDisputes: count(

@@ -18,9 +18,17 @@ export function addDays(day: string, days: number): string {
   return new Date(time + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+// India has kept one offset, +05:30, with no daylight saving, since 1945.
+const IST_OFFSET_MS = 330 * 60_000;
+
+/** The date in India at `epoch`. Arithmetic, not Intl: the planner calls it in its inner loop. */
+export function istDayOf(epoch: number): string {
+  return new Date(epoch + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 /** Today's date in India, whatever the server's timezone. */
 export function todayInIndia(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+  return istDayOf(now.getTime());
 }
 
 export function validateJourneyDate(date: string, today: string): DateCheck {
