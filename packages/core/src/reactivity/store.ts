@@ -3,7 +3,8 @@ import { getActiveEffect, getActiveOwnerId, noteReactiveRead, noteSource } from 
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, runUnowned } from "./owner";
-import { _persist, type Persist } from "./persist";
+import type { Persist } from "./persist";
+import { _persistHook } from "./persist-hook";
 import { _serverSignalWritten } from "./request-scope";
 import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
@@ -78,7 +79,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions<NoInf
   const persisted =
     options?.persist === undefined
       ? null
-      : _persist(options.persist, initial, sameKind(initial), jsonCopy);
+      : _persistHook(options.persist, initial, sameKind(initial), jsonCopy);
   const root = persisted === null ? initial : persisted.start;
   // Cookie storage on the server: each request reads its own stored object at the root.
   const serverRoot = persisted?.serverValue ?? null;

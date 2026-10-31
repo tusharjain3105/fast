@@ -30,7 +30,7 @@ import {
   _persistedCookiesRead,
   _setPersistCookieProbe,
   PERSISTED_COOKIES_KEY,
-} from "../reactivity/persist";
+} from "../reactivity/persist-hook";
 import { _setRequestKeyProbe } from "../reactivity/request-scope";
 import { _ignoredServerWriteSites, IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { _setRenderScopeProbe } from "../reactivity/shared-state";

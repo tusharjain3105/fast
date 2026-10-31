@@ -12,7 +12,8 @@ import {
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, guardWithOwner, runUnowned } from "./owner";
-import { _persist, type Persist } from "./persist";
+import type { Persist } from "./persist";
+import { _persistHook } from "./persist-hook";
 import { _serverSignalWritten } from "./request-scope";
 import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
@@ -92,7 +93,7 @@ export function state<T>(initial: T, options?: StateOptions<T>): MutableState<T>
   const persisted =
     options?.persist === undefined
       ? null
-      : _persist(
+      : _persistHook(
           options.persist,
           initial,
           () => true,
