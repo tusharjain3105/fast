@@ -1,7 +1,14 @@
 import "../helpers/db";
 import { describe, expect, it } from "bun:test";
 
-import { clientAddress, hit, sweepLimits } from "../../server/limits.server";
+import { limits } from "../../configs/limits.config";
+import {
+  clientAddress,
+  deployProblem,
+  hit,
+  signInCodeRefusal,
+  sweepLimits,
+} from "../../server/limits.server";
 import { db } from "../helpers/db";
 
 const minute = { limit: 3, windowMs: 60_000 };
@@ -63,5 +70,32 @@ describe("clientAddress()", () => {
     expect(clientAddress(request("6.6.6.6, 203.0.113.9"), env)).toBe("203.0.113.9");
     expect(clientAddress(request("203.0.113.9"), env)).toBe("203.0.113.9");
     expect(clientAddress(request(), env)).toBe("direct");
+  });
+});
+
+describe("signInCodeRefusal()", () => {
+  const env = { RAIL_TRUSTED_PROXY_HOPS: "1" };
+  const from = (address: string): Request =>
+    new Request("http://localhost/login", { headers: { "x-forwarded-for": address } });
+
+  it("caps codes per address, whatever numbers they go to; another address is unaffected", () => {
+    const t0 = 50_000_000;
+    for (let i = 0; i < limits.signInCodes.limit; i++) {
+      expect(signInCodeRefusal(from("192.0.2.1"), env, t0 + i)).toBeNull();
+    }
+    expect(signInCodeRefusal(from("192.0.2.1"), env, t0 + 100)).toMatch(/^Too many sign-in codes/);
+    expect(signInCodeRefusal(from("192.0.2.2"), env, t0 + 100)).toBeNull();
+  });
+});
+
+describe("deployProblem()", () => {
+  it("in production, asks for RAIL_TRUSTED_PROXY_HOPS to be set, 0 included", () => {
+    expect(deployProblem({ NODE_ENV: "production" })).toContain("RAIL_TRUSTED_PROXY_HOPS");
+    expect(deployProblem({ NODE_ENV: "production", RAIL_TRUSTED_PROXY_HOPS: "0" })).toBeNull();
+    expect(deployProblem({ NODE_ENV: "production", RAIL_TRUSTED_PROXY_HOPS: "1" })).toBeNull();
+    expect(deployProblem({ NODE_ENV: "production", RAIL_TRUSTED_PROXY_HOPS: "two" })).toContain(
+      "RAIL_TRUSTED_PROXY_HOPS",
+    );
+    expect(deployProblem({})).toBeNull();
   });
 });

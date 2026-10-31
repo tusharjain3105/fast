@@ -11,7 +11,9 @@ export function schemaProblem(database: Database, url: string): string | null {
   if (hasTable === null) {
     return `The database at ${url} has no schema. Run \`fast db:migrate\` (and \`fast db:seed\` for the timetable) before starting.`;
   }
-  const applied = database.query("SELECT 1 FROM _migrations WHERE filename = ?").get(LATEST_MIGRATION);
+  const applied = database
+    .query("SELECT 1 FROM _migrations WHERE filename = ?")
+    .get(LATEST_MIGRATION);
   if (applied === null) {
     return `The database at ${url} is behind this build (it lacks ${LATEST_MIGRATION}). Run \`fast db:migrate\` before starting.`;
   }

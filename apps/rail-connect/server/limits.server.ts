@@ -45,19 +45,6 @@ export function sweepLimits(now: number = Date.now(), database = db._db): void {
   database.run("DELETE FROM rate_hits WHERE at <= ?", [now - LONGEST_WINDOW_MS]);
 }
 
-let warned = false;
-
-// Without a trusted proxy every anonymous caller shares one bucket: fine on a laptop, wrong in
-// production, where one busy visitor would slow everyone's planner.
-function warnSharedBucket(env: Record<string, string | undefined>): void {
-  if (warned || env.NODE_ENV !== "production") return;
-  warned = true;
-  console.warn(
-    "[limits] RAIL_TRUSTED_PROXY_HOPS is not set: anonymous visitors share one rate-limit bucket. " +
-      "Set it to the number of proxies in front of the app.",
-  );
-}
-
 /**
  * The client's address. Fast does not expose the socket's address (docs/gaps.md), and
  * X-Forwarded-For is whatever the client wrote unless a proxy we run appended to it, so it is
@@ -69,10 +56,7 @@ export function clientAddress(
   env: Record<string, string | undefined> = process.env,
 ): string {
   const hops = Number(env.RAIL_TRUSTED_PROXY_HOPS ?? 0);
-  if (!Number.isInteger(hops) || hops < 1) {
-    warnSharedBucket(env);
-    return "direct";
-  }
+  if (!Number.isInteger(hops) || hops < 1) return "direct";
   const chain = (request.headers.get("x-forwarded-for") ?? "")
     .split(",")
     .map((entry) => entry.trim())
@@ -112,4 +96,31 @@ export function withinLimit(name: LimitName): void {
   if (request === undefined) return;
   const result = hit(`${name}:${callerKey(request)}`, limits[name]);
   if (!result.allowed) throw error(429, limitMessage(result.retryAfter));
+}
+
+/**
+ * Why this deploy cannot serve, or null. Without RAIL_TRUSTED_PROXY_HOPS every anonymous visitor
+ * shares one bucket, so one busy client would lock everyone out of PNR and the planner: production
+ * must say how many proxies are in front, 0 to accept the shared bucket on purpose.
+ */
+export function deployProblem(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  if (env.NODE_ENV !== "production") return null;
+  const hops = env.RAIL_TRUSTED_PROXY_HOPS;
+  if (hops !== undefined && /^\d+$/.test(hops)) return null;
+  return "Set RAIL_TRUSTED_PROXY_HOPS to the number of proxies in front of the app (0 if none) before starting.";
+}
+
+/** A refusal when this address has asked for too many sign-in codes, else null (and counted). */
+export function signInCodeRefusal(
+  request: Request | undefined,
+  env: Record<string, string | undefined> = process.env,
+  now: number = Date.now(),
+): string | null {
+  if (request === undefined) return null;
+  const result = hit(`signInCodes:addr:${clientAddress(request, env)}`, limits.signInCodes, now);
+  if (result.allowed) return null;
+  const minutes = Math.ceil(result.retryAfter / 60);
+  return `Too many sign-in codes were asked for from this network. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
 }

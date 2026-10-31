@@ -11,12 +11,14 @@ export interface LimitRule {
 export const limits = {
   /** The public read API (`/api/v1`), per address. */
   publicApi: { limit: 120, windowMs: 60_000 },
-  /** Planner batches; each prices up to 80 options. */
-  planner: { limit: 30, windowMs: 60_000 },
+  /** Planner batches; each prices up to 80 options, and one plan is three batches. */
+  planner: { limit: 90, windowMs: 60_000 },
   /** Station suggestions, about one per keystroke. */
   suggest: { limit: 240, windowMs: 60_000 },
   /** Public PNR lookups: PNRs are 10 digits, so they must not be cheap to sweep. */
   pnr: { limit: 30, windowMs: 10 * 60_000 },
+  /** Sign-in and sign-up codes sent from one address, to any numbers: SMS costs money. */
+  signInCodes: { limit: 10, windowMs: 15 * 60_000 },
   /** New disputes per user. */
   disputeRaise: { limit: 5, windowMs: 24 * 3_600_000 },
   /** Dispute messages per user. */

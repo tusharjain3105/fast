@@ -22,6 +22,7 @@ import {
 import { codeMatches, newCodeNonce, signInCode } from "../server/auth/codes.server";
 import { MAX_FAILURES, signInLimits } from "../server/auth/limits.server";
 import { signIn } from "../server/auth/session.server";
+import { signInCodeRefusal } from "../server/limits.server";
 
 const limits = signInLimits(db._db);
 const TOO_MANY_CODES = "Too many codes were sent to this number. Try again in 15 minutes.";
@@ -113,10 +114,12 @@ export const login = flow("login", {
             name: z.string().trim().min(2, "Enter your name as on your ID.").max(60),
             password: z.string().min(6, "A password needs 6 or more characters.").max(200),
           }),
-          async handle({ input, data, to, fail }) {
+          async handle({ input, data, request, to, fail }) {
             if (findAccount(data.identifier) !== null) {
               return fail({ name: "That number was just registered. Sign in instead." });
             }
+            const refused = signInCodeRefusal(request);
+            if (refused !== null) return fail({ name: refused });
             if (!limits.claimCode(data.identifier)) return fail({ name: TOO_MANY_CODES });
             return to("otp", {
               name: input.name,
@@ -152,7 +155,9 @@ export const login = flow("login", {
           },
         },
         useOtp: {
-          handle({ data, to, fail }) {
+          handle({ data, request, to, fail }) {
+            const refused = signInCodeRefusal(request);
+            if (refused !== null) return fail({ password: refused });
             if (!limits.claimCode(data.identifier)) return fail({ password: TOO_MANY_CODES });
             return to("otp", { codeNonce: newCodeNonce() });
           },
@@ -200,7 +205,9 @@ export const login = flow("login", {
         },
         resend: {
           cooldown: "30s",
-          handle({ data, to, fail }) {
+          handle({ data, request, to, fail }) {
+            const refused = signInCodeRefusal(request);
+            if (refused !== null) return fail({ code: refused });
             if (!limits.claimCode(data.identifier)) return fail({ code: TOO_MANY_CODES });
             return to("otp", { codeNonce: newCodeNonce() });
           },
