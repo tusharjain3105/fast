@@ -280,6 +280,8 @@ export function availability(query: {
       ? { kind: "RAC", position: 1 }
       : { kind: "WL", position: 1 };
   }
+  // After the chart is prepared the run takes no new bookings.
+  if (run.status !== "scheduled") return { kind: "REGRET" };
   const tx = db._db;
   const all = tx
     .query("SELECT count(*) AS n FROM berths WHERE run = ? AND cls = ?")

@@ -3,6 +3,7 @@ import { route } from "@fast/core/server";
 import { z } from "zod";
 
 import db from "../../../db";
+import { devToolsEnabled } from "../../../server/dev";
 import { ensureRun } from "../../../server/domain/inventory.server";
 import { emptyMask, occupy } from "../../../server/domain/segments";
 
@@ -19,21 +20,25 @@ export const POST = route(
     response: z.object({ run: z.number() }),
   },
   ({ body }) => {
-    if (process.env.NODE_ENV === "production") throw error(404, "Not found");
+    if (!devToolsEnabled()) throw error(404, "Not found");
     const database = db._db;
     const run = ensureRun(database, body.train, body.date);
     const full = occupy(emptyMask(run.segments), 0, run.segments);
-    database.run("UPDATE berths SET occupied = ? WHERE run = ? AND cls = ?", [full, run.id, body.cls]);
+    database.run("UPDATE berths SET occupied = ? WHERE run = ? AND cls = ?", [
+      full,
+      run.id,
+      body.cls,
+    ]);
     const left = database
-      .query("SELECT coach, berth_no AS berthNo FROM berths WHERE run = ? AND cls = ? AND quota = 'GN' ORDER BY coach, berth_no LIMIT ?")
+      .query(
+        "SELECT coach, berth_no AS berthNo FROM berths WHERE run = ? AND cls = ? AND quota = 'GN' ORDER BY coach, berth_no LIMIT ?",
+      )
       .all(run.id, body.cls, body.leave) as { coach: string; berthNo: number }[];
     for (const place of left) {
-      database.run("UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = 0", [
-        emptyMask(run.segments),
-        run.id,
-        place.coach,
-        place.berthNo,
-      ]);
+      database.run(
+        "UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = 0",
+        [emptyMask(run.segments), run.id, place.coach, place.berthNo],
+      );
     }
     return { run: run.id };
   },

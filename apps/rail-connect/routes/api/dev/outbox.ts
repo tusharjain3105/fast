@@ -3,6 +3,7 @@ import { route } from "@fast/core/server";
 import { z } from "zod";
 
 import db from "../../../db";
+import { devToolsEnabled } from "../../../server/dev";
 
 // Development only: read the messages the app "sent". The e2e reads sign-in codes here.
 export const GET = route(
@@ -18,7 +19,7 @@ export const GET = route(
     ),
   },
   ({ query }) => {
-    if (process.env.NODE_ENV === "production") throw error(404, "Not found");
+    if (!devToolsEnabled()) throw error(404, "Not found");
     return db._db
       .query(
         "SELECT channel, subject, body, created_at AS createdAt FROM outbox WHERE recipient = ? ORDER BY id DESC LIMIT 10",

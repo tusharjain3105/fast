@@ -69,6 +69,25 @@ function setStatus(tx: Database, pnr: string, status: string): void {
   tx.run("UPDATE bookings SET status = ? WHERE pnr = ?", [status, pnr]);
 }
 
+/**
+ * A paid booking's headline from its passengers' current statuses, ignoring the cancelled:
+ * promotions and partial cancellations change it. Holds and ended bookings keep theirs.
+ */
+function refreshStatus(tx: Database, pnr: string): void {
+  const booking = tx.query("SELECT status FROM bookings WHERE pnr = ?").get(pnr) as {
+    status: string;
+  } | null;
+  if (booking === null || !["CONFIRMED", "RAC", "WAITLISTED"].includes(booking.status)) return;
+  const live = (
+    tx.query("SELECT current_status AS status FROM passengers WHERE pnr = ?").all(pnr) as {
+      status: string;
+    }[]
+  )
+    .map((row) => row.status)
+    .filter((status) => !status.startsWith("CAN"));
+  setStatus(tx, pnr, live.length === 0 ? "CANCELLED" : overall(live));
+}
+
 /** Writes promoted passengers' new statuses (holders are "<pnr>/<seq>"). */
 export function applyPromotions(tx: Database, changes: readonly Promotion[]): void {
   const update = tx.prepare("UPDATE passengers SET current_status = ? WHERE pnr = ? AND seq = ?");
@@ -80,7 +99,10 @@ export function applyPromotions(tx: Database, changes: readonly Promotion[]): vo
     changed.add(pnr);
   }
   const note = tx.prepare("INSERT INTO booking_updates (pnr) VALUES (?)");
-  for (const pnr of changed) note.run(pnr);
+  for (const pnr of changed) {
+    refreshStatus(tx, pnr);
+    note.run(pnr);
+  }
 }
 
 /** Tells every booking a step promoted, so its open page refreshes; each note is sent once. */
@@ -174,10 +196,9 @@ function holdSeats(tx: Database, data: z.output<typeof BookingSchema>): void {
 }
 
 function settlePaid(tx: Database, pnr: string): void {
-  const rows = tx
-    .query("SELECT booking_status AS status FROM passengers WHERE pnr = ?")
-    .all(pnr) as { status: string }[];
-  setStatus(tx, pnr, overall(rows.map((row) => row.status)));
+  // Statuses as they are now: a promotion may have moved them while the passenger paid.
+  setStatus(tx, pnr, "CONFIRMED");
+  refreshStatus(tx, pnr);
 }
 
 const PaidInput = z.object({ intent: z.string() });
@@ -207,12 +228,16 @@ function cancelPassengers(
   const perPassenger = Math.floor(data.fare / data.passengers.length);
   let total = 0;
   const reasons = new Set<string>();
+  const live: number[] = [];
   for (const seq of seqs) {
     const row = tx
       .query("SELECT current_status AS status FROM passengers WHERE pnr = ? AND seq = ?")
       .get(data.pnr, seq) as {
       status: string;
     } | null;
+    // The database decides, not the run's memory: the chart may have dropped them already.
+    if (row === null || row.status.startsWith("CAN")) continue;
+    live.push(seq);
     const status = row?.status.startsWith("CNF")
       ? "CNF"
       : row?.status.startsWith("RAC")
@@ -238,15 +263,18 @@ function cancelPassengers(
     releaseHolders(
       tx,
       run.id,
-      seqs.map((seq) => `${data.pnr}/${seq}`),
+      live.map((seq) => `${data.pnr}/${seq}`),
     );
     applyPromotions(tx, promote(tx, run.id, data.cls as ClassCode, data.quota as QuotaCode));
   }
-  tx.run(
-    "INSERT INTO refunds (id, pnr, intent, amount, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [refundId, data.pnr, data.intent ?? null, total, [...reasons].join("; "), now],
-  );
+  if (live.length > 0) {
+    tx.run(
+      "INSERT INTO refunds (id, pnr, intent, amount, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      [refundId, data.pnr, data.intent ?? null, total, [...reasons].join("; "), now],
+    );
+  }
   if (everyone) setStatus(tx, data.pnr, "CANCELLED");
+  else refreshStatus(tx, data.pnr);
 }
 
 export const booking = flow("booking", {
@@ -310,6 +338,8 @@ export const booking = flow("booking", {
           },
         },
         cancel: { from: "page", handle: "abandoned" },
+        // The chart dropped waitlisted passengers of an unpaid booking: it cannot go on.
+        dropped: "lapsed",
         paid: ignore,
         payment_failed: ignore,
       },
@@ -319,6 +349,7 @@ export const booking = flow("booking", {
       title: "Waiting for payment",
       after: { "10m": "lapsed" },
       on: {
+        dropped: "lapsed",
         paid: {
           input: PaidInput,
           handle({ input, data, db, to, ignore: skip }) {

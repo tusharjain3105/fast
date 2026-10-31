@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "fast dev",
+    "dev": "RAIL_DEV_TOOLS=1 fast dev",
     "build": "fast build",
     "start": "fast start",
     "db:migrate": "fast db:migrate",

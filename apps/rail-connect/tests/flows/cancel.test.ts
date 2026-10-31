@@ -148,3 +148,30 @@ describe("booking flow: promotions are announced", () => {
     expect(t.state).toBe("booked");
   });
 });
+
+describe("booking flow: cancel trusts the database, not the run's memory", () => {
+  it("a passenger the chart already dropped is not refunded again", async () => {
+    const { t, data } = await booked(2);
+    t.database.run("UPDATE passengers SET current_status = 'CAN/WL' WHERE pnr = ? AND seq = 2", [
+      data.pnr,
+    ]);
+    await t.send("cancel", { passengers: [2] }, { eventId: "c-dropped" });
+    const refunds = t.database.query("SELECT amount FROM refunds WHERE pnr = ?").all(data.pnr) as {
+      amount: number;
+    }[];
+    expect(refunds.reduce((sum, row) => sum + row.amount, 0)).toBe(0);
+  });
+
+  it("the headline status follows promotions and cancellations", async () => {
+    const { t, data } = await booked(2);
+    t.database.run("UPDATE passengers SET current_status = 'WL 3' WHERE pnr = ? AND seq = 2", [
+      data.pnr,
+    ]);
+    t.database.run("UPDATE bookings SET status = 'WAITLISTED' WHERE pnr = ?", [data.pnr]);
+    await t.send("cancel", { passengers: [2] }, { eventId: "c-head" });
+    const row = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as {
+      status: string;
+    };
+    expect(row.status).toBe("CONFIRMED");
+  });
+});

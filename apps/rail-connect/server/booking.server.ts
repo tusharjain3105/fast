@@ -278,7 +278,7 @@ export const refundPreview = rpc(
       const passenger = db._db
         .query("SELECT current_status AS status FROM passengers WHERE pnr = ? AND seq = ?")
         .get(pnr, seq) as { status: string } | null;
-      if (passenger === null || passenger.status === "CAN") continue;
+      if (passenger === null || passenger.status.startsWith("CAN")) continue;
       const result = refundFor({
         status: passenger.status.startsWith("CNF")
           ? "CNF"

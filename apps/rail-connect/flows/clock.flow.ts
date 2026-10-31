@@ -5,27 +5,35 @@
 import { type AnyFlow, flow, type FlowData } from "@fast/core/flow";
 import { z } from "zod";
 
-import { chartDueRuns } from "../server/domain/charting.server";
+import {
+  chartDueRuns,
+  dropDelivered,
+  pendingDrops,
+  requestedRefunds,
+} from "../server/domain/charting.server";
 import { booking } from "./booking.flow";
 import { startRefund } from "./refund.flow";
 
 export const TICKS_PER_RUN = 60;
 
-/** The work of one tick: chart due runs, tell each booking who was dropped, start refunds. */
+/**
+ * The work of one tick: chart due runs, then deliver what charting left in its outbox and start
+ * any refund still waiting. Both hand-offs are read back from tables, so a tick that fails
+ * half-way is finished by the next one.
+ */
 export async function clockWork(now: number): Promise<void> {
-  for (const charted of chartDueRuns(now)) {
-    for (const dropped of charted.dropped) {
-      await booking.send(
-        { pnr: dropped.pnr },
-        "dropped",
-        { passengers: dropped.passengers },
-        {
-          eventId: `drop:${dropped.pnr}:${charted.runId}`,
-        },
-      );
-      await startRefund(dropped.refundId);
-    }
+  chartDueRuns(now);
+  for (const drop of pendingDrops()) {
+    const result = await booking.send(
+      { pnr: drop.pnr },
+      "dropped",
+      { passengers: drop.passengers },
+      { eventId: `drop:${drop.pnr}:${drop.run}` },
+    );
+    // A conflict (the passenger was mid-step) is retried next tick; anything else is final.
+    if (result.reason !== "conflict") dropDelivered(drop.id);
   }
+  for (const refundId of requestedRefunds(now)) await startRefund(refundId);
 }
 
 type Step = (args: { effect: (name: "tick", args: Record<string, never>) => void }) => void;
@@ -58,7 +66,9 @@ export const clock = flow.steps(
 
 nextClock = clock;
 
-/** The clock run for the current hour; starting it again is a no-op while it runs. */
+/** Starts the clock unless one is already running, so restarts never add a second chain. */
 export async function startClock(now: number = Date.now()): Promise<void> {
+  const live = await clock.list({ live: true, limit: 1 });
+  if (live.length > 0) return;
   await clock.start({ slot: Math.floor(now / 3_600_000) });
 }

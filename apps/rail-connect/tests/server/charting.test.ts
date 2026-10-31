@@ -9,16 +9,20 @@ const tx = db._db;
 let day = 0;
 
 /** A run of one 3A coach (6 GN berths, 2 RAC halves) with 6 + 2 + 2 passengers booked. */
-function fullRun(): { runId: number; chartsAt: number; waitlisted: string } {
+function fullRun(lastStatus = "CONFIRMED"): {
+  runId: number;
+  chartsAt: number;
+  waitlisted: string;
+} {
   day++;
   const date = `2027-09-${String(day).padStart(2, "0")}`;
   const run = ensureRun(tx, "12951", date, { coaches: [{ code: "B1", cls: "3A", berths: 8 }] });
   const pnr = (n: number): string => String(8_000_000_000 + day * 100 + n);
-  const book = (bookingPnr: string, count: number): void => {
+  const book = (bookingPnr: string, count: number, status = "CONFIRMED"): void => {
     tx.run(
       `INSERT INTO bookings (pnr, user_id, train, run_date, journey_date, from_code, to_code, from_seq, to_seq, cls, quota, fare_paise, status, created_at)
-       VALUES (?, 1, '12951', ?, ?, 'BCT', 'NDLS', 0, 5, '3A', 'GN', ?, 'CONFIRMED', 0)`,
-      [bookingPnr, date, date, 224_500 * count],
+       VALUES (?, 1, '12951', ?, ?, 'BCT', 'NDLS', 0, 5, '3A', 'GN', ?, ?, 0)`,
+      [bookingPnr, date, date, 224_500 * count, status],
     );
     const allocations = allocate(tx, {
       runId: run.id,
@@ -41,7 +45,7 @@ function fullRun(): { runId: number; chartsAt: number; waitlisted: string } {
   };
   book(pnr(1), 6);
   book(pnr(2), 2);
-  book(pnr(3), 2);
+  book(pnr(3), 2, lastStatus);
   return { runId: run.id, chartsAt: run.chartsAt, waitlisted: pnr(3) };
 }
 
@@ -77,5 +81,48 @@ describe("chartDueRuns()", () => {
       .query("SELECT count(*) AS n FROM allocations WHERE run = ? AND kind = 'WL'")
       .get(runId) as { n: number };
     expect(left.n).toBe(0);
+  });
+});
+
+describe("chartDueRuns(): hand-off and closing", () => {
+  it("records who was dropped in an outbox, inside the charting transaction", () => {
+    const { runId, chartsAt, waitlisted } = fullRun();
+    chartDueRuns(chartsAt);
+    const notes = tx.query("SELECT pnr, passengers FROM chart_drops WHERE run = ?").all(runId) as {
+      pnr: string;
+      passengers: string;
+    }[];
+    expect(notes).toEqual([{ pnr: waitlisted, passengers: "[1,2]" }]);
+  });
+
+  it("an unpaid booking's dropped passengers get no refund", () => {
+    const { chartsAt, waitlisted } = fullRun("PAYING");
+    chartDueRuns(chartsAt);
+    const refunds = tx.query("SELECT count(*) AS n FROM refunds WHERE pnr = ?").get(waitlisted) as {
+      n: number;
+    };
+    expect(refunds.n).toBe(0);
+    const statuses = tx
+      .query("SELECT current_status AS s FROM passengers WHERE pnr = ?")
+      .all(waitlisted) as { s: string }[];
+    expect(statuses.every((row) => row.s === "CAN/WL")).toBe(true);
+  });
+
+  it("a charted run takes no more bookings", async () => {
+    const { availability } = await import("../../server/domain/inventory.server");
+    const { chartsAt } = fullRun();
+    chartDueRuns(chartsAt);
+    const date = `2027-09-${String(day).padStart(2, "0")}`;
+    expect(
+      availability({ train: "12951", date, cls: "3A", quota: "GN", fromSeq: 0, toSeq: 5 }),
+    ).toEqual({ kind: "REGRET" });
+  });
+
+  it("refund rows left requested by a failed hand-off are found again", async () => {
+    const { requestedRefunds } = await import("../../server/domain/charting.server");
+    tx.run(
+      "INSERT INTO refunds (id, pnr, intent, amount, reason, status, created_at) VALUES ('rf-stuck', '1', 'pi', 100, 'x', 'requested', 0)",
+    );
+    expect(requestedRefunds(120_000)).toContain("rf-stuck");
   });
 });

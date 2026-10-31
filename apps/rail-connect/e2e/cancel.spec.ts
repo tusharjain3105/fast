@@ -2,7 +2,12 @@ import { expect, test } from "@playwright/test";
 
 import { inDays, signInWithPassword } from "./helpers";
 
-async function bookLastSeat(page: import("@playwright/test").Page, mobile: string, date: string, name: string): Promise<string> {
+async function bookLastSeat(
+  page: import("@playwright/test").Page,
+  mobile: string,
+  date: string,
+  name: string,
+): Promise<string> {
   await signInWithPassword(page, mobile, "/");
   await page.goto(`/book/12952?date=${date}&from=NDLS&to=BCT&cls=2A&quota=GN`);
   await page.getByLabel("Name", { exact: true }).first().fill(name);
@@ -15,10 +20,15 @@ async function bookLastSeat(page: import("@playwright/test").Page, mobile: strin
   return page.url().split("/").at(-1) ?? "";
 }
 
-test("a cancellation promotes the waitlist, and the waiting passenger sees it live", async ({ browser, request }) => {
+test("a cancellation promotes the waitlist, and the waiting passenger sees it live", async ({
+  browser,
+  request,
+}) => {
   const date = inDays(30);
   // Leave one 2A berth on 12952 and no RAC halves, so the next two bookings get CNF then WL.
-  const filled = await request.post("/api/dev/fill-run", { data: { train: "12952", date, cls: "2A", leave: 1 } });
+  const filled = await request.post("/api/dev/fill-run", {
+    data: { train: "12952", date, cls: "2A", leave: 1 },
+  });
   expect(filled.status()).toBe(200);
 
   const a = await (await browser.newContext()).newPage();
@@ -37,5 +47,7 @@ test("a cancellation promotes the waitlist, and the waiting passenger sees it li
   await expect(a.getByTestId("booking-status")).toHaveText("CANCELLED");
 
   // B never reloads: the promotion arrives on B's open page.
-  await expect(b.getByTestId("passenger").first()).toContainText(/CNF\/A\d+\/\d+/, { timeout: 15_000 });
+  await expect(b.getByTestId("passenger").first()).toContainText(/CNF\/A\d+\/\d+/, {
+    timeout: 15_000,
+  });
 });

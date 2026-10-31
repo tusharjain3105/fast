@@ -21,5 +21,6 @@ export default defineConfig({
     port: PORT,
     timeout: 30_000,
     reuseExistingServer: e2eReuse(),
+    env: { RAIL_DEV_TOOLS: "1" },
   },
 });

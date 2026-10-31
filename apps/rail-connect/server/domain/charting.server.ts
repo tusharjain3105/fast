@@ -1,5 +1,6 @@
-// Chart preparation, 4 hours before a train leaves its origin: the run is closed to changes of
-// berth, and whoever is still waitlisted is dropped with a refund of the fare less clerkage.
+// Chart preparation, 4 hours before a train leaves its origin: the run takes no more bookings,
+// and whoever is still waitlisted is dropped, with a refund of the fare less clerkage when the
+// booking was paid for.
 import type { Database } from "bun:sqlite";
 
 import { railConfig } from "../../configs/rail.config";
@@ -10,6 +11,7 @@ export interface Dropped {
   pnr: string;
   /** Passenger numbers dropped from this booking. */
   passengers: number[];
+  /** The refund row written for them; "" when the booking was not paid for. */
   refundId: string;
 }
 
@@ -17,6 +19,8 @@ export interface Charted {
   runId: number;
   dropped: Dropped[];
 }
+
+const PAID = ["CONFIRMED", "RAC", "WAITLISTED"];
 
 function chartOne(database: Database, runId: number): Charted | null {
   return database
@@ -43,41 +47,53 @@ function chartOne(database: Database, runId: number): Charted | null {
         waiting.map((row) => row.holder),
       );
 
+      const mark = database.prepare(
+        "UPDATE passengers SET current_status = 'CAN/WL' WHERE pnr = ? AND seq = ?",
+      );
+      // The booking runs hear about it from this outbox, so a failed hand-off is retried.
+      const note = database.prepare(
+        "INSERT INTO chart_drops (run, pnr, passengers) VALUES (?, ?, ?)",
+      );
       const dropped: Dropped[] = [];
       for (const [pnr, seqs] of byBooking) {
         const booking = database
-          .query("SELECT fare_paise AS fare, payment_intent AS intent FROM bookings WHERE pnr = ?")
-          .get(pnr) as { fare: number; intent: string | null } | null;
-        const count = (
-          database.query("SELECT count(*) AS n FROM passengers WHERE pnr = ?").get(pnr) as {
-            n: number;
-          }
-        ).n;
-        const perPassenger = Math.floor((booking?.fare ?? 0) / Math.max(1, count));
-        const refundId = `rf-${pnr}-chart`;
-        const amount = seqs.length * Math.max(0, perPassenger - railConfig.cancellation.clerkage);
-        const mark = database.prepare(
-          "UPDATE passengers SET current_status = 'CAN/WL' WHERE pnr = ? AND seq = ?",
-        );
-        for (const seq of seqs) mark.run(pnr, seq);
-        database.run(
-          "INSERT OR IGNORE INTO refunds (id, pnr, intent, amount, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-          [
-            refundId,
-            pnr,
-            booking?.intent ?? null,
-            amount,
-            "Waitlisted when the chart was prepared",
-            Date.now(),
-          ],
-        );
-        const left = database
           .query(
-            "SELECT count(*) AS n FROM passengers WHERE pnr = ? AND current_status NOT LIKE 'CAN%'",
+            "SELECT fare_paise AS fare, payment_intent AS intent, status FROM bookings WHERE pnr = ?",
           )
-          .get(pnr) as { n: number };
-        if (left.n === 0)
-          database.run("UPDATE bookings SET status = 'CANCELLED' WHERE pnr = ?", [pnr]);
+          .get(pnr) as { fare: number; intent: string | null; status: string } | null;
+        for (const seq of seqs) mark.run(pnr, seq);
+        note.run(runId, pnr, JSON.stringify(seqs));
+
+        // A booking still held or paying has paid nothing: its run lapses when told, and money
+        // that arrives later is refunded by the payment flow.
+        let refundId = "";
+        if (booking !== null && PAID.includes(booking.status)) {
+          const count = (
+            database.query("SELECT count(*) AS n FROM passengers WHERE pnr = ?").get(pnr) as {
+              n: number;
+            }
+          ).n;
+          const perPassenger = Math.floor(booking.fare / Math.max(1, count));
+          refundId = `rf-${pnr}-chart`;
+          database.run(
+            "INSERT OR IGNORE INTO refunds (id, pnr, intent, amount, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            [
+              refundId,
+              pnr,
+              booking.intent,
+              seqs.length * Math.max(0, perPassenger - railConfig.cancellation.clerkage),
+              "Waitlisted when the chart was prepared",
+              Date.now(),
+            ],
+          );
+          const left = database
+            .query(
+              "SELECT count(*) AS n FROM passengers WHERE pnr = ? AND current_status NOT LIKE 'CAN%'",
+            )
+            .get(pnr) as { n: number };
+          if (left.n === 0)
+            database.run("UPDATE bookings SET status = 'CANCELLED' WHERE pnr = ?", [pnr]);
+        }
         dropped.push({ pnr, passengers: seqs, refundId });
       }
       return { runId, dropped };
@@ -93,4 +109,35 @@ export function chartDueRuns(now: number, database: Database = db._db): Charted[
   return due
     .map((run) => chartOne(database, run.id))
     .filter((charted): charted is Charted => charted !== null);
+}
+
+/** Refund rows still `requested` a minute after they were written: a hand-off that failed. */
+export function requestedRefunds(now: number, database: Database = db._db): string[] {
+  return (
+    database
+      .query("SELECT id FROM refunds WHERE status = 'requested' AND created_at <= ?")
+      .all(now - 60_000) as { id: string }[]
+  ).map((row) => row.id);
+}
+
+export interface ChartDrop {
+  id: number;
+  run: number;
+  pnr: string;
+  passengers: number[];
+}
+
+export function pendingDrops(database: Database = db._db): ChartDrop[] {
+  return (
+    database.query("SELECT id, run, pnr, passengers FROM chart_drops ORDER BY id").all() as {
+      id: number;
+      run: number;
+      pnr: string;
+      passengers: string;
+    }[]
+  ).map((row) => ({ ...row, passengers: JSON.parse(row.passengers) as number[] }));
+}
+
+export function dropDelivered(id: number, database: Database = db._db): void {
+  database.run("DELETE FROM chart_drops WHERE id = ?", [id]);
 }
