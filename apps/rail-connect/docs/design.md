@@ -370,6 +370,13 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - A step that promotes other bookings notes them in `booking_updates`; an effect sends each a `promoted` event so open pages refresh.
 - The cancel dialog is a fixed overlay, not a `<Portal>` (handlers inside portal content do not fire).
 
+### Calls made during M4 (Claude, owner away)
+
+- Running status is a pure, seeded simulation (`server/domain/running.ts`) behind the `rail-data` adapter; no clock ticks are needed, so any process answers the same.
+- The live page is PPR: the schedule shell is cached, the status is a `<Dynamic>` hole computed with the server clock, then an SSE stream (`sse()` / `live()`) moves it every 30 seconds.
+- `?at=` replays the simulation from any moment, open in production (it is a simulation); `?every=` and `?once=` shape the stream for tests.
+- Station pages stay static; no "arriving soon" there.
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.
