@@ -158,3 +158,9 @@ test("results never scroll the page sideways on a phone", async ({ browser }) =>
   expect(overflow).toBeLessThanOrEqual(0);
   await page.close();
 });
+
+test("class tiles link to booking with plain station codes", async ({ page }) => {
+  await page.goto(`/search?from=NDLS&to=BCT&date=${inDays(5)}`);
+  const href = await page.getByTestId("train-12952").getByTestId("class-3A").getAttribute("href");
+  expect(href).toContain("from=NDLS&to=BCT");
+});

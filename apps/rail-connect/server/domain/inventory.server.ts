@@ -378,6 +378,14 @@ export function allocate(tx: Database, request: AllocationRequest): Allocation[]
   });
 }
 
+/** Frees everything a holder was given, on whichever run. */
+export function releaseAll(tx: Database, holder: string): void {
+  const runs = tx.query("SELECT DISTINCT run FROM allocations WHERE holder = ?").all(holder) as {
+    run: number;
+  }[];
+  for (const { run } of runs) releaseHolder(tx, run, holder);
+}
+
 /** Frees everything a holder was given on a run: places, RAC halves and waitlist slots. */
 export function releaseHolder(tx: Database, runId: number, holder: string): void {
   const held = tx

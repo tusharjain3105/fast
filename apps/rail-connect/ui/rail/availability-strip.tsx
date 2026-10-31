@@ -3,6 +3,7 @@ import type { Availability } from "../../server/domain/inventory.server";
 import type { BookableOption } from "../../server/domain/search.server";
 import { cx } from "../cx";
 import { formatRupees } from "../format";
+import { read } from "../read";
 import { ClassChip } from "./class-chip";
 
 export function statusLabel(status: Availability): string {
@@ -27,11 +28,23 @@ export interface AvailabilityStripProps {
   quota: QuotaCode;
 }
 
-export function AvailabilityStrip({ option, fromCode, toCode, date, quota }: AvailabilityStripProps): Node {
+export function AvailabilityStrip({
+  option,
+  fromCode,
+  toCode,
+  date,
+  quota,
+}: AvailabilityStripProps): Node {
   return (
     <ul className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
       {option.seats.map((seat) => {
-        const query = new URLSearchParams({ date, from: fromCode, to: toCode, cls: seat.cls, quota });
+        const query = new URLSearchParams({
+          date: read(date),
+          from: read(fromCode),
+          to: read(toCode),
+          cls: seat.cls,
+          quota: read(quota),
+        });
         const bookable = seat.status.kind !== "REGRET";
         return (
           <li className="shrink-0">

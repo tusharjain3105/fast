@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS sim_intents;
+DROP TABLE IF EXISTS passengers;
+DROP TABLE IF EXISTS bookings;

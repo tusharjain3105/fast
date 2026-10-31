@@ -1,0 +1,202 @@
+import { error } from "@fast/core";
+import { rpc } from "@fast/core/server";
+import { z } from "zod";
+
+import db from "../db";
+import { booking } from "../flows/booking.flow";
+import { payment } from "../flows/payment.flow";
+import { payments } from "./adapters/payments/index.server";
+import { currentUser } from "./auth/session.server";
+import { addDays, todayInIndia, validateJourneyDate } from "./domain/dates";
+import { fareFor } from "./domain/fares";
+import { trainsBetween } from "./domain/search.server";
+import { bookingWindow } from "./domain/tatkal";
+import { railConfig } from "../configs/rail.config";
+
+const ClassCode = z.enum(["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"]);
+const QuotaCode = z.enum(["GN", "TQ", "PT", "LD", "SS"]);
+const BerthPref = z.enum(["any", "LB", "MB", "UB", "SL", "SU", "WS", "MS", "AS"]);
+
+export const PassengerInput = z.object({
+  name: z.string().trim().min(2, "Enter the name as on the ID.").max(60),
+  age: z.coerce.number().int().min(1, "Enter an age.").max(120),
+  gender: z.enum(["M", "F", "T"]),
+  berthPref: BerthPref.default("any"),
+});
+
+export const HoldInput = z.object({
+  train: z.string().regex(/^\d{4,5}$/),
+  date: z.string(),
+  from: z.string().min(1).max(8),
+  to: z.string().min(1).max(8),
+  cls: ClassCode,
+  quota: QuotaCode,
+  passengers: z.array(PassengerInput).min(1).max(railConfig.maxPassengers),
+});
+
+function newPnr(): string {
+  for (;;) {
+    const pnr = String(1_000_000_000 + Math.floor(Math.random() * 9_000_000_000));
+    if (db._db.query("SELECT 1 FROM bookings WHERE pnr = ?").get(pnr) === null) return pnr;
+  }
+}
+
+/** Holds seats for a signed-in passenger and opens a payment: answers where to pay. */
+export const holdBooking = rpc(
+  z.tuple([HoldInput]),
+  async (input) => {
+    const user = currentUser();
+    if (user === null) throw error(401, "Sign in to book.");
+    const check = validateJourneyDate(input.date, todayInIndia());
+    if (!check.ok) throw error(400, "Pick a journey date within the next 120 days.");
+    const option = trainsBetween(input.from, input.to, input.date).find((o) => o.number === input.train);
+    if (option === undefined) throw error(404, "This train does not run between these stations on that date.");
+    if (!option.classes.includes(input.cls)) throw error(400, `Train ${input.train} has no ${input.cls} class.`);
+    const runDate = addDays(input.date, 1 - option.dep.day);
+    const window = bookingWindow({ quota: input.quota, cls: input.cls, originDate: runDate, now: new Date() });
+    if (!window.open) throw error(409, `Tatkal booking for this train opens at ${window.opensAt.slice(11, 16)} IST on ${window.opensAt.slice(0, 10)}.`);
+    const tatkal = input.quota === "TQ" || input.quota === "PT";
+    if (tatkal && input.passengers.length > railConfig.tatkal.maxPassengers) {
+      throw error(400, `Tatkal allows up to ${railConfig.tatkal.maxPassengers} passengers.`);
+    }
+
+    const pnr = newPnr();
+    const fare = fareFor({
+      distanceKm: option.distanceKm,
+      cls: input.cls,
+      quota: input.quota,
+      trainType: option.type,
+      passengers: input.passengers.length,
+    }).total;
+    await booking.start({
+      pnr,
+      userId: user.id,
+      train: option.number,
+      runDate,
+      journeyDate: input.date,
+      fromSeq: option.fromSeq,
+      toSeq: option.toSeq,
+      fromCode: input.from,
+      toCode: input.to,
+      cls: input.cls,
+      quota: input.quota,
+      fare,
+      passengers: input.passengers,
+    });
+    let held: Awaited<ReturnType<typeof booking.send>>;
+    try {
+      held = await booking.send({ pnr }, "hold");
+    } catch {
+      throw error(409, "Those seats were just taken. Search again for current availability.");
+    }
+    if (!held.applied) throw error(409, held.errors?.passengers ?? "Could not hold seats.");
+
+    const { intent } = await payments().createIntent({ reference: pnr, amount: fare });
+    await payment.start({ intent, pnr, amount: fare });
+    await payment.send({ intent }, "open");
+    await booking.send({ pnr }, "pay", { intent });
+    return { pnr, intent };
+  },
+  { response: z.object({ pnr: z.string(), intent: z.string() }) },
+);
+
+export interface PassengerRow {
+  seq: number;
+  name: string;
+  age: number;
+  gender: string;
+  bookingStatus: string;
+  currentStatus: string;
+}
+
+export interface BookingDetails {
+  pnr: string;
+  train: string;
+  trainName: string;
+  journeyDate: string;
+  fromCode: string;
+  toCode: string;
+  cls: string;
+  quota: string;
+  fare: number;
+  status: string;
+  intent: string | null;
+  passengers: PassengerRow[];
+}
+
+/** A booking as its owner sees it, or null when it is not theirs. */
+export function bookingFor(pnr: string, userId: number): BookingDetails | null {
+  const row = db._db
+    .query(
+      `SELECT b.pnr, b.train, t.name AS trainName, b.journey_date AS journeyDate, b.from_code AS fromCode,
+         b.to_code AS toCode, b.cls, b.quota, b.fare_paise AS fare, b.status, b.payment_intent AS intent
+       FROM bookings b JOIN trains t ON t.number = b.train WHERE b.pnr = ? AND b.user_id = ?`,
+    )
+    .get(pnr, userId) as Omit<BookingDetails, "passengers"> | null;
+  if (row === null) return null;
+  const passengers = db._db
+    .query(
+      `SELECT seq, name, age, gender, booking_status AS bookingStatus, current_status AS currentStatus
+       FROM passengers WHERE pnr = ? ORDER BY seq`,
+    )
+    .all(pnr) as PassengerRow[];
+  return { ...row, passengers };
+}
+
+const PassengerJson = z.object({
+  seq: z.number(),
+  name: z.string(),
+  age: z.number(),
+  gender: z.string(),
+  bookingStatus: z.string(),
+  currentStatus: z.string(),
+});
+
+export const BookingJson = z.object({
+  pnr: z.string(),
+  train: z.string(),
+  trainName: z.string(),
+  journeyDate: z.string(),
+  fromCode: z.string(),
+  toCode: z.string(),
+  cls: z.string(),
+  quota: z.string(),
+  fare: z.number(),
+  status: z.string(),
+  intent: z.string().nullable(),
+  passengers: z.array(PassengerJson),
+});
+
+/** Refreshes the booking page after its run moves (payment confirmed, lapsed). */
+export const myBooking = rpc(
+  z.tuple([z.string().regex(/^\d{10}$/)]),
+  async (pnr) => {
+    const user = currentUser();
+    if (user === null) throw error(401, "Sign in to see your booking.");
+    const details = bookingFor(pnr, user.id);
+    if (details === null) throw error(404, "No such booking.");
+    return details;
+  },
+  { response: BookingJson },
+);
+
+export interface BookingSummary {
+  pnr: string;
+  train: string;
+  trainName: string;
+  journeyDate: string;
+  fromCode: string;
+  toCode: string;
+  cls: string;
+  status: string;
+}
+
+export function bookingsOf(userId: number): BookingSummary[] {
+  return db._db
+    .query(
+      `SELECT b.pnr, b.train, t.name AS trainName, b.journey_date AS journeyDate, b.from_code AS fromCode,
+         b.to_code AS toCode, b.cls, b.status
+       FROM bookings b JOIN trains t ON t.number = b.train WHERE b.user_id = ? ORDER BY b.created_at DESC`,
+    )
+    .all(userId) as BookingSummary[];
+}
