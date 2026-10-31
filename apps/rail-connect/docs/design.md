@@ -342,6 +342,21 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - Station picker suggests exact code first ("ndl" is Nandyal), then name prefix, then busiest.
 - Station pages show the first 25 departures with the rest behind "Show all".
 
+### Calls made during M2 (Claude, owner away)
+
+- Session is `@fast/session`'s signed cookie (as the blog starter), not the database adapter; `sessions_valid_after` on the user row gives sign-out-everywhere.
+- The header learns who is signed in after hydration (a `whoAmI()` call), so every page type stays cacheable.
+- Search is `ssr` with availability and fares in its loader: a `<Dynamic>` hole cannot load server data (docs/gaps.md). PPR waits for a page whose hole needs none.
+- Booking URL is `/book/<train>?date&from&to&cls&quota`; runs are created lazily, so there is no run id to link to.
+- One `booked` booking state; per-passenger CNF/RAC/WL lives in `passengers` (db.write runs at commit).
+- The payment run opens with an explicit `open` event (start() does not arm initial timers).
+- SimPay's buttons are plain POST forms on `/gateway/<intent>` so they work before hydration.
+- Fares are rounded up to the next 5 rupees; catering on Rajdhani, Shatabdi and Duronto.
+- RAC is offered on the general quota only. Ladies and senior quotas take lower berths first; Tatkal takes places from the end of the train.
+- A public PNR exists only once ticketed (confirmed, RAC, waitlisted, cancelled).
+- PNR lookups: 30 per 10 minutes per client address (x-forwarded-for until PRD-146).
+- Zod runs `jitless` in the browser to stay inside Fast's default CSP.
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.
