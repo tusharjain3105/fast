@@ -2,6 +2,7 @@ import { appConfig } from "../../configs/app.config";
 import { railConfig } from "../../configs/rail.config";
 import { addDays, todayInIndia } from "../../server/domain/dates";
 import { Card } from "../../ui/primitives";
+import { RecentSearches } from "../../ui/rail/recent-searches";
 import { SearchForm } from "../../ui/rail/search-form";
 
 export const title = "Book Indian train tickets";
@@ -39,6 +40,7 @@ export default function Home(): Node {
             maxDate={addDays(today, railConfig.arpDays)}
           />
         </Card>
+        <RecentSearches />
       </section>
       <section className="grid gap-3" aria-labelledby="popular-heading">
         <h2 id="popular-heading" className="font-display text-xl font-semibold">

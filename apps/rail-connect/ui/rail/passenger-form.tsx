@@ -1,8 +1,10 @@
 import { compute, For, form, isValidationError, Show } from "@fast/core";
 
+import { bookingDraft } from "../../stores/booking-draft";
 import { formatRupees } from "../format";
 import { Card, inputClass, Label } from "../primitives";
 import { Button } from "../primitives/button";
+import { read } from "../read";
 
 export interface PassengerDetails {
   name: string;
@@ -20,6 +22,8 @@ export interface PassengerFormProps {
   blocked: string | null;
   /** Holds the seats and answers the URL to pay at. */
   submit: (passengers: PassengerDetails[]) => Promise<string>;
+  /** The journey this form books (the page's URL): what is typed is kept across a reload. */
+  draftKey?: string;
 }
 
 const required = (label: string) => (value: string) =>
@@ -62,6 +66,8 @@ export function PassengerForm(data: PassengerFormProps): Node {
         const next = await data.submit(
           passengers.map((p) => ({ ...p, age: Number(p.age), berthPref: p.berthPref as "any" })),
         );
+        // Booked: the next form for this journey starts empty.
+        bookingDraft.value = null;
         window.location.assign(next);
       } catch (cause) {
         throw new Error(
@@ -89,9 +95,42 @@ export function PassengerForm(data: PassengerFormProps): Node {
   const indexes = compute(() => Array.from({ length: rows.length }, (_, index) => index));
   const total = compute(() => data.farePerPassenger * rows.length);
 
+  // Every field as typed, for the draft.
+  const typed = compute(() =>
+    indexes.value.map((index) => ({
+      name: rows[index]?.name.value ?? "",
+      age: rows[index]?.age.value ?? "",
+      gender: rows[index]?.gender.value ?? "",
+      berthPref: (rows[index]?.berthPref.value ?? "any") as PassengerDetails["berthPref"],
+    })),
+  );
+
+  function restoreDraft(): void {
+    const journey = read(data.draftKey);
+    if (journey === undefined) return;
+    const draft = bookingDraft.value;
+    if (draft !== null && draft.journey === journey) {
+      draft.passengers.forEach((passenger, index) => {
+        if (index >= rows.length) rows.add({ name: "", age: "", gender: "", berthPref: "any" });
+        const row = rows[index];
+        if (row === undefined) return;
+        row.name.value = passenger.name;
+        row.age.value = passenger.age;
+        row.gender.value = passenger.gender;
+        row.berthPref.value = passenger.berthPref;
+      });
+    }
+    // Saving starts after the restore, so the empty form never overwrites a draft.
+    typed.subscribe(
+      (passengers) => (bookingDraft.value = { journey, passengers: [...passengers] }),
+    );
+  }
+
   return (
     <form
       className="grid gap-4"
+      // The stored draft is applied right after hydration (PRD-140), so read it a tick later.
+      onMount={() => setTimeout(restoreDraft)}
       onSubmit={(event: Event) => {
         event.preventDefault();
         void booking.submit();

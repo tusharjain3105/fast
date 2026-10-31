@@ -25,7 +25,11 @@ const BerthPref = z.enum(["any", "LB", "MB", "UB", "SL", "SU", "WS", "MS", "AS"]
 
 export const PassengerInput = z.object({
   name: z.string().trim().min(2, "Enter the name as on the ID.").max(60),
-  age: z.coerce.number().int().min(1, "Enter an age.").max(120),
+  age: z.coerce
+    .number()
+    .int()
+    .min(1, "Enter an age from 1 to 120.")
+    .max(120, "Enter an age from 1 to 120."),
   gender: z.enum(["M", "F", "T"]),
   berthPref: BerthPref.default("any"),
 });

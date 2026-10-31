@@ -4,6 +4,7 @@ import { type ClassCode, type QuotaCode, railConfig } from "../../configs/rail.c
 import { addDays, todayInIndia, validateJourneyDate } from "../../server/domain/dates";
 import { resolveStation } from "../../server/domain/resolve.server";
 import { type BookableOption, searchWithSeats } from "../../server/domain/search.server";
+import { rememberSearch } from "../../stores/recent-searches";
 import { formatDate } from "../../ui/format";
 import { Card } from "../../ui/primitives";
 import { inputClass, Label } from "../../ui/primitives/field";
@@ -106,8 +107,22 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
     return [...list].sort((a, b) => key(a) - key(b));
   });
 
+  // Remembered in the browser once the page is live: only a search that found its stations.
+  function remember(): void {
+    if (data.error !== null || data.from === null || data.to === null) return;
+    rememberSearch({
+      from: data.from.code,
+      fromName: data.from.name,
+      to: data.to.code,
+      toName: data.to.name,
+      date: data.date,
+    });
+  }
+
   return (
-    <div className="grid min-w-0 gap-5">
+    // A tick after mount: the stored list is applied right after hydration (PRD-140), and a
+    // write before that would be replaced by it.
+    <div className="grid min-w-0 gap-5" onMount={() => setTimeout(remember)}>
       <section className="grid gap-1">
         <h1 className="font-display text-3xl font-bold md:text-4xl">
           {data.from?.code ?? data.fromText} <span className="text-muted">→</span>{" "}

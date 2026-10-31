@@ -126,8 +126,11 @@ async function ask(
     return null;
   }
   const completion = Completion.safeParse(await response.json());
-  const answer = completion.success ? parseContent(completion.data.choices[0]?.message.content ?? "") : null;
-  if (answer === null) console.warn("[planner] model reply was not the JSON asked for; using the rules planner");
+  const answer = completion.success
+    ? parseContent(completion.data.choices[0]?.message.content ?? "")
+    : null;
+  if (answer === null)
+    console.warn("[planner] model reply was not the JSON asked for; using the rules planner");
   return answer;
 }
 
@@ -144,7 +147,9 @@ export function llmPlanner(config: LlmConfig): Planner {
       try {
         answer = await ask(config, itineraries, prefer);
       } catch (cause) {
-        console.warn(`[planner] model unreachable (${cause instanceof Error ? cause.name : "error"}); using the rules planner`);
+        console.warn(
+          `[planner] model unreachable (${cause instanceof Error ? cause.name : "error"}); using the rules planner`,
+        );
         answer = null;
       }
       if (answer === null) return rules;

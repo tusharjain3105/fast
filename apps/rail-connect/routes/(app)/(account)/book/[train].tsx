@@ -126,6 +126,7 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
         </Show>
 
         <PassengerForm
+          draftKey={`/book/${data.train}?date=${data.date}&from=${data.from}&to=${data.to}&cls=${data.cls}&quota=${data.quota}`}
           travellerName={data.travellerName}
           maxPassengers={data.maxPassengers}
           farePerPassenger={data.farePerPassenger}

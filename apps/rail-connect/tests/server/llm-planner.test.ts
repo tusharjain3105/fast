@@ -21,7 +21,11 @@ const server = Bun.serve({
 });
 afterAll(() => server.stop(true));
 
-const config = { baseUrl: `http://localhost:${server.port}/v1`, apiKey: "test-key", model: "some/model" };
+const config = {
+  baseUrl: `http://localhost:${server.port}/v1`,
+  apiKey: "test-key",
+  model: "some/model",
+};
 const says = (content: string) => ({ choices: [{ message: { role: "assistant", content } }] });
 
 beforeEach(() => {
@@ -40,7 +44,9 @@ describe("llmPlanner()", () => {
         ],
       }),
     );
-    const judged = await llmPlanner(config).judge([fast, cheap, waitlisted], { prefer: "cheapest" });
+    const judged = await llmPlanner(config).judge([fast, cheap, waitlisted], {
+      prefer: "cheapest",
+    });
     expect(seen?.url).toBe("/v1/chat/completions");
     expect(seen?.auth).toBe("Bearer test-key");
     expect(seen?.body.model).toBe("some/model");
@@ -52,7 +58,12 @@ describe("llmPlanner()", () => {
   it("never adds an option: unknown ids are dropped, forgotten ones follow in the rules' order", async () => {
     reply.body = says(
       "```json\n" +
-        JSON.stringify({ ranking: [{ id: "made-up", reason: "x", explanation: "y" }, { id: cheap.id, reason: "Cheap", explanation: "Cheap." }] }) +
+        JSON.stringify({
+          ranking: [
+            { id: "made-up", reason: "x", explanation: "y" },
+            { id: cheap.id, reason: "Cheap", explanation: "Cheap." },
+          ],
+        }) +
         "\n```",
     );
     const judged = await llmPlanner(config).judge([fast, cheap, waitlisted], { prefer: "fastest" });
@@ -68,9 +79,12 @@ describe("llmPlanner()", () => {
       { status: 200, body: says("{}"), delayMs: 300 },
     ]) {
       reply = answer;
-      const judged = await llmPlanner({ ...config, timeoutMs: 100 }).judge([fast, cheap, waitlisted], {
-        prefer: "fastest",
-      });
+      const judged = await llmPlanner({ ...config, timeoutMs: 100 }).judge(
+        [fast, cheap, waitlisted],
+        {
+          prefer: "fastest",
+        },
+      );
       expect(judged).toEqual(rules);
     }
   });
@@ -84,7 +98,9 @@ describe("llmPlanner()", () => {
 
 describe("plannerFromEnv()", () => {
   it("uses the model only when base URL, key and model are all set", async () => {
-    reply.body = says(JSON.stringify({ ranking: [{ id: fast.id, reason: "r", explanation: "e" }] }));
+    reply.body = says(
+      JSON.stringify({ ranking: [{ id: fast.id, reason: "r", explanation: "e" }] }),
+    );
     const env = { LLM_BASE_URL: config.baseUrl, LLM_API_KEY: "k", LLM_MODEL: "m" };
     expect((await plannerFromEnv(env).judge([fast], { prefer: "fastest" })).rankedBy).toBe("ai");
     for (const missing of ["LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"] as const) {
