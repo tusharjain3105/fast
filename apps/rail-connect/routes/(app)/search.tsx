@@ -192,9 +192,14 @@ export default function Search({ data }: PageProps<typeof loader>): Node {
             <Card className="grid gap-1 p-6 text-center" data-testid="no-trains">
               <p className="font-semibold">No direct trains for this search.</p>
               <p className="text-sm text-muted">
-                Try another date or class. The trip planner, which finds connections and split
-                journeys, is coming soon.
+                The trip planner finds split tickets on the same train and connections.
               </p>
+              <a
+                href={`/plan?from=${data.from?.code ?? ""}&to=${data.to?.code ?? ""}&date=${data.date}`}
+                className="mx-auto w-fit font-semibold underline"
+              >
+                Plan a trip with a change
+              </a>
             </Card>
           }
         >
