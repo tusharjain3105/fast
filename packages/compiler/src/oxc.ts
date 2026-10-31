@@ -6,7 +6,7 @@ import type * as Oxc from "oxc-parser";
 let loaded: typeof Oxc | null = null;
 
 function load(): typeof Oxc {
-  // oxlint-disable-next-line typescript/no-require-imports -- a require() runs on first call; an import would run at startup
+  // require(), not import: it runs on the first call, an import would run at startup.
   loaded ??= require("oxc-parser") as typeof Oxc;
   return loaded;
 }
