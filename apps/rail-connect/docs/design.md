@@ -394,6 +394,14 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - Refund approval uses one event id per refund and decision, so a double click is a duplicate. Admin decisions and role changes are audited in the same transaction as the write.
 - An admin cannot change their own role; an operator's zone must run trains.
 
+### Calls made during M7 (Claude, owner away)
+
+- Limits per signed-in user, else per address; addresses come from `X-Forwarded-For` only as far as `RAIL_TRUSTED_PROXY_HOPS` says, and production refuses to serve until that is set (0 accepts one shared bucket). Payment webhooks are never limited.
+- Limits: public API 120/min, planner 90 batches/min, suggestions 240/min, PNR 30 per 10 min (always per address), sign-in codes 10 per 15 min per address (on top of 5 per number), disputes 5/day and 30 messages per 10 min.
+- The server refuses a database that is missing its schema or behind the build (503 with the reason).
+- The e2e suite runs against a production build (`bun run test:e2e:prod`). The `--compile` binary does not start yet (Fast gap); `bun run test:e2e:bin` is ready for it.
+- Dev endpoints under production need `RAIL_DEV_TOOLS_IN_PRODUCTION=1` as well; only the production e2e sets it.
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.
