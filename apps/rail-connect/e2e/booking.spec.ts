@@ -87,3 +87,10 @@ test.describe("payment webhook", () => {
     expect(forged.status()).toBe(401);
   });
 });
+
+test("a booking links to its train's running status for the journey", async ({ page }) => {
+  await signInWithPassword(page, "9000000010", "/bookings");
+  await page.getByTestId("booking-row").first().click();
+  const link = page.getByRole("link", { name: "Where is my train" });
+  await expect(link).toHaveAttribute("href", /\/trains\/\d+\/live\?date=\d{4}-\d{2}-\d{2}/);
+});

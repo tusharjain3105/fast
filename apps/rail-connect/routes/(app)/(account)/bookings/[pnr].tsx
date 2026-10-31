@@ -101,6 +101,12 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
             <span className="font-mono">{data.train}</span> {data.trainName},{" "}
             {formatDate(data.journeyDate)}
           </p>
+          <a
+            href={`/trains/${data.train}/live?date=${data.runDate}`}
+            className="w-fit text-sm font-semibold underline"
+          >
+            Where is my train
+          </a>
         </div>
 
         <Card className="grid gap-3 p-4">

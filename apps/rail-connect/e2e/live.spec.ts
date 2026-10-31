@@ -47,3 +47,27 @@ test.describe("running status", () => {
     expect(["HIT", "STALE"]).toContain(again.headers()["x-fast-cache"]);
   });
 });
+
+test.describe("finding a train's running status", () => {
+  test("entering a train number opens its running status", async ({ page }) => {
+    await page.goto("/live");
+    await page.getByLabel("Train number").fill("12951");
+    await page.getByRole("button", { name: "Show running status" }).click();
+    await expect(page).toHaveURL(/\/trains\/12951\/live\?date=\d{4}-\d{2}-\d{2}/);
+  });
+
+  test("works without JavaScript", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto("/live");
+    await page.getByLabel("Train number").fill("12952");
+    await page.getByRole("button", { name: "Show running status" }).click();
+    await expect(page).toHaveURL(/\/trains\/12952\/live/);
+    await context.close();
+  });
+
+  test("an unknown train number says so", async ({ page }) => {
+    await page.goto("/live?train=99999");
+    await expect(page.getByRole("alert")).toContainText("99999");
+  });
+});

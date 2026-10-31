@@ -147,6 +147,8 @@ export interface PassengerRow {
 export interface BookingDetails {
   pnr: string;
   train: string;
+  /** The day the train leaves its origin: the run a running-status link points to. */
+  runDate: string;
   trainName: string;
   journeyDate: string;
   fromCode: string;
@@ -164,7 +166,7 @@ export interface BookingDetails {
 export function bookingFor(pnr: string, userId: number): BookingDetails | null {
   const row = db._db
     .query(
-      `SELECT b.pnr, b.train, t.name AS trainName, b.journey_date AS journeyDate, b.from_code AS fromCode,
+      `SELECT b.pnr, b.train, b.run_date AS runDate, t.name AS trainName, b.journey_date AS journeyDate, b.from_code AS fromCode,
          b.to_code AS toCode, b.cls, b.quota, b.fare_paise AS fare, b.status, b.payment_intent AS intent
        FROM bookings b JOIN trains t ON t.number = b.train WHERE b.pnr = ? AND b.user_id = ?`,
     )
@@ -194,6 +196,7 @@ const PassengerJson = z.object({
 export const BookingJson = z.object({
   pnr: z.string(),
   train: z.string(),
+  runDate: z.string(),
   trainName: z.string(),
   journeyDate: z.string(),
   fromCode: z.string(),
