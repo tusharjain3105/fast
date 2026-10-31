@@ -54,3 +54,10 @@ export function signOut(): void {
 export function currentUser(): Account | null {
   return (Fast.server?.user as Account | null | undefined) ?? null;
 }
+
+/** Test-only: a `Cookie` header value carrying a session for `userId`, as signIn() would set. */
+export async function _sessionCookie(userId: number): Promise<string> {
+  const carrier = new Response(null);
+  await cookieSession.set(carrier, { userId, since: Date.now() });
+  return (carrier.headers.get("Set-Cookie") ?? "").split(";")[0] ?? "";
+}
