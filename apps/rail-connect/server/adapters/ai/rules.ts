@@ -1,6 +1,6 @@
 import { formatDuration, formatRupees } from "../../../ui/format";
 import type { Itinerary } from "../../domain/planner/types";
-import type { Planner, Preference } from "./index.server";
+import type { Judgement, Planner, Preference } from "./index.server";
 
 const MINUTE = 60_000;
 
@@ -40,8 +40,11 @@ function wait(option: Itinerary): string {
   return formatDuration(Math.round((second.departs - first.arrives) / MINUTE));
 }
 
-export const rulesPlanner: Planner = {
-  rank(itineraries, { prefer }) {
+export const rulesRanker = {
+  rank(
+    itineraries: readonly Itinerary[],
+    { prefer }: { prefer: Preference },
+  ): { id: string; reason: string }[] {
     const sorted = [...itineraries].sort((a, b) => score(a, prefer) - score(b, prefer));
     return sorted.map((option, index) => ({
       id: option.id,
@@ -49,7 +52,7 @@ export const rulesPlanner: Planner = {
     }));
   },
 
-  explain(option) {
+  explain(option: Itinerary): string {
     const [first, second] = option.legs;
     const parts: string[] = [];
     if (first === undefined) return "";
@@ -76,5 +79,20 @@ export const rulesPlanner: Planner = {
       parts.push("The change is tight if the first train runs late.");
     if (option.risks.includes("overnight-wait")) parts.push("The wait runs overnight.");
     return parts.join(" ");
+  },
+};
+
+export const rulesPlanner: Planner = {
+  async judge(itineraries, prefs): Promise<Judgement> {
+    const byId = new Map(itineraries.map((option) => [option.id, option]));
+    return {
+      rankedBy: "rules",
+      options: rulesRanker.rank(itineraries, prefs).flatMap(({ id, reason }) => {
+        const option = byId.get(id);
+        return option === undefined
+          ? []
+          : [{ id, reason, explanation: rulesRanker.explain(option) }];
+      }),
+    };
   },
 };

@@ -28,17 +28,22 @@ type Plan = z.output<typeof PlanInput>;
 export interface PlannedOption extends Itinerary {
   reason: string;
   explanation: string;
+  /** Who put the options in this order: the language model, or the rules when it is off or failed. */
+  rankedBy: "ai" | "rules";
 }
 
-function ranked(options: Itinerary[], prefer: Preference): PlannedOption[] {
-  const judge = planner();
+async function ranked(options: Itinerary[], prefer: Preference): Promise<PlannedOption[]> {
+  const judgement = await planner().judge(options, { prefer });
   const byId = new Map(options.map((option) => [option.id, option]));
-  return judge.rank(options, { prefer }).flatMap((entry) => {
-    const option = byId.get(entry.id);
-    return option === undefined
-      ? []
-      : [{ ...option, reason: entry.reason, explanation: judge.explain(option) }];
+  return judgement.options.flatMap((judged) => {
+    const option = byId.get(judged.id);
+    return option === undefined ? [] : [{ ...option, ...judged, rankedBy: judgement.rankedBy }];
   });
+}
+
+/** One key per journey and batch: a model call costs money, so a repeat within a minute is free. */
+function planKey(plan: Plan, batch: string): string {
+  return [batch, plan.from, plan.to, plan.date, plan.cls, plan.quota, plan.prefer].join(":");
 }
 
 /** Every batch is limited, and a dev-tools request can make one fail on purpose. */
@@ -67,18 +72,19 @@ function direct(plan: Plan): Itinerary[] {
 
 export const planDirect = rpc(z.tuple([PlanInput]), async (plan) => {
   failIfAsked(plan, "direct");
-  return ranked(direct(plan), plan.prefer);
+  return cachedPlan(planKey(plan, "direct"), async () => ranked(direct(plan), plan.prefer));
 });
 
 export const planSplit = rpc(z.tuple([PlanInput]), async (plan) => {
   failIfAsked(plan, "split");
-  return ranked(splitOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota), plan.prefer);
+  return cachedPlan(planKey(plan, "split"), async () =>
+    ranked(splitOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota), plan.prefer),
+  );
 });
 
 export const planConnections = rpc(z.tuple([PlanInput]), async (plan) => {
   failIfAsked(plan, "connections");
-  const key = [plan.from, plan.to, plan.date, plan.cls, plan.quota, plan.prefer].join(":");
-  return cachedPlan(`connections:${key}`, async () =>
+  return cachedPlan(planKey(plan, "connections"), async () =>
     ranked(connectionOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota), plan.prefer),
   );
 });

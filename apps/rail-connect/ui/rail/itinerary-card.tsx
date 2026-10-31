@@ -99,7 +99,14 @@ export function ItineraryCard({ option }: { option: PlannedOption }): Node {
           </li>
         ))}
       </ol>
-      <p className="text-sm">{option.explanation}</p>
+      <p className="text-sm">
+        {option.explanation}
+        {option.rankedBy === "ai" ? (
+          <span className="ml-1 text-xs text-muted" data-testid="ranked-by-ai">
+            (AI suggestion)
+          </span>
+        ) : null}
+      </p>
       <footer className="flex flex-wrap items-center gap-2">
         <a
           href={bookingLink(option)}

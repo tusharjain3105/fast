@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { rulesPlanner } from "../../server/adapters/ai/rules";
+import { rulesRanker } from "../../server/adapters/ai/rules";
 import type { Availability } from "../../server/domain/inventory.server";
 import { type Itinerary, itinerary, type Leg } from "../../server/domain/planner/types";
 
@@ -50,7 +50,7 @@ const waitlisted = itinerary("connection", [
 ]);
 
 const order = (list: Itinerary[], prefer: "fastest" | "cheapest" | "fewest-changes"): string[] =>
-  rulesPlanner.rank(list, { prefer }).map((ranked) => ranked.id);
+  rulesRanker.rank(list, { prefer }).map((ranked) => ranked.id);
 
 describe("rules planner: rank()", () => {
   it("cheapest first when asked for the cheapest", () => {
@@ -67,7 +67,7 @@ describe("rules planner: rank()", () => {
 
   it("gives a reason for each", () => {
     expect(
-      rulesPlanner
+      rulesRanker
         .rank([fast, cheap], { prefer: "fastest" })
         .every((ranked) => ranked.reason.length > 0),
     ).toBe(true);
@@ -76,12 +76,12 @@ describe("rules planner: rank()", () => {
 
 describe("rules planner: explain()", () => {
   it("names the change station and the wait", () => {
-    expect(rulesPlanner.explain(fast)).toContain("PB");
-    expect(rulesPlanner.explain(fast)).toContain("1h");
+    expect(rulesRanker.explain(fast)).toContain("PB");
+    expect(rulesRanker.explain(fast)).toContain("1h");
   });
 
   it("says when a leg is waitlisted", () => {
-    expect(rulesPlanner.explain(waitlisted)).toMatch(/waitlist/i);
+    expect(rulesRanker.explain(waitlisted)).toMatch(/waitlist/i);
   });
 });
 
@@ -91,7 +91,7 @@ describe("rules planner: RAC is never presented as a sure seat", () => {
       leg("7", "PA", "PB", T0, T0 + HOUR, 10_000),
       leg("8", "PB", "PC", T0 + 2 * HOUR, T0 + 3 * HOUR, 10_000, { kind: "RAC", position: 2 }),
     ]);
-    const [first] = rulesPlanner.rank([rac], { prefer: "fastest" });
+    const [first] = rulesRanker.rank([rac], { prefer: "fastest" });
     expect(first?.reason).toMatch(/RAC/);
   });
 });

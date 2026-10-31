@@ -48,6 +48,8 @@ export default defineConfig({
       RAIL_TRUSTED_PROXY_HOPS: "1",
       RAIL_DEV_TOOLS: "1",
       RAIL_DEV_TOOLS_IN_PRODUCTION: "1",
+      // Over any .env: the suite runs the rules planner, never a paid model.
+      LLM_API_KEY: "",
     },
   },
 });
