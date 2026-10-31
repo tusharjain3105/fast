@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**104 of 135 PRDs complete**, 421 of 512 tasks ticked.
+**104 of 136 PRDs complete**, 421 of 515 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (31)
+## Open (32)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -55,6 +55,7 @@ its own commits and solution note saying the old number.
 | 146 | [rate-limit-and-client-ip](./prd-146-rate-limit-and-client-ip/) | Login and API routes can be rate limited, keyed on the real client IP behind a proxy | Not started |
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
+| 152 | [compile-binary](./prd-152-compile-binary/) | `fast build --compile` makes a binary that starts, and runs from anywhere | Not started |
 
 ## Complete (104)
 

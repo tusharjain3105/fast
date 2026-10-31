@@ -1,0 +1,5 @@
+[
+  {"category": "functional", "description": "A serve-only entry for --compile: no CLI, compiler or native modules in the binary; build fails loudly when bundling or compiling fails (FR1, FR3 exit code)", "steps": ["Step 1: CLI test builds the fixture with --compile and requests each response kind; see it fail", "Step 2: Implement the serve entry and lazy dev-only imports", "Step 3: Run every suite"], "passes": false},
+  {"category": "functional", "description": "Client bundles, prerendered pages and public/ embedded; the binary runs from another directory with no build path inside (FR2)", "steps": ["Step 1: CLI test runs the binary from a temp dir with the project renamed and greps for the build path; see it fail", "Step 2: Embed the files and resolve them from the binary", "Step 3: Run every suite"], "passes": false},
+  {"category": "non-functional", "description": "tests/e2e-prod runs against the binary; docs updated; rail-connect test:e2e:bin passes (FR3, Migration)", "steps": ["Step 1: Add the binary run to tests/e2e-prod", "Step 2: Update docs/tooling/cli-and-compiler.mdx", "Step 3: Run tests/e2e-prod and rail-connect test:e2e:bin"], "passes": false}
+]
