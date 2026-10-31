@@ -1,11 +1,16 @@
 import { expect, test } from "@playwright/test";
 
-import { inDays } from "./helpers";
+import { inDays, signInWithPassword } from "./helpers";
 
 test.describe("trip planner", () => {
-  test("when a train is full end to end, it offers the same train split at a halt", async ({ page, request }) => {
+  test("when a train is full end to end, it offers the same train split at a halt", async ({
+    page,
+    request,
+  }) => {
     const date = inDays(40);
-    const filled = await request.post("/api/dev/fill-run", { data: { train: "12952", date, cls: "3A", leave: 0, split: true } });
+    const filled = await request.post("/api/dev/fill-run", {
+      data: { train: "12952", date, cls: "3A", leave: 0, split: true },
+    });
     expect(filled.status()).toBe(200);
     await page.goto(`/plan?from=NDLS&to=BCT&date=${date}&cls=3A`);
     const split = page.getByTestId("batch-split").getByTestId("itinerary").first();
@@ -33,4 +38,30 @@ test.describe("trip planner", () => {
     await page.getByRole("link", { name: "Plan a trip with a change" }).click();
     await expect(page).toHaveURL(new RegExp(`/plan\\?from=BCT&to=HWH&date=${date}`));
   });
+});
+
+test("a split trip is booked with one payment and both legs confirmed", async ({
+  page,
+  request,
+}) => {
+  const date = inDays(45);
+  await request.post("/api/dev/fill-run", {
+    data: { train: "12952", date, cls: "3A", leave: 0, split: true },
+  });
+  await signInWithPassword(page, "9000000012", "/");
+  await page.goto(`/plan?from=NDLS&to=BCT&date=${date}&cls=3A`);
+  const split = page.getByTestId("batch-split").getByTestId("itinerary").first();
+  await split.getByRole("link", { name: "Book this trip" }).click();
+  await expect(page).toHaveURL(/\/trip\/book\?/);
+  await page.getByLabel("Name", { exact: true }).first().fill("Meera Shah");
+  await page.getByLabel("Age").first().fill("29");
+  await page.getByLabel("Gender").first().selectOption("F");
+  await page.getByRole("button", { name: /Continue to pay/ }).click();
+  await expect(page).toHaveURL(/\/gateway\/pi_/);
+  await page.getByRole("button", { name: /^Pay/ }).click();
+  await expect(page).toHaveURL(/\/trips\/trip_[a-f0-9]{16}$/, { timeout: 20_000 });
+  const legs = page.getByTestId("trip-leg");
+  await expect(legs).toHaveCount(2);
+  await expect(legs.nth(0)).toContainText("CONFIRMED", { timeout: 15_000 });
+  await expect(legs.nth(1)).toContainText("CONFIRMED", { timeout: 15_000 });
 });

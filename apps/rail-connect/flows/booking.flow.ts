@@ -52,6 +52,8 @@ const BookingSchema = z.object({
   intent: z.string().optional(),
   /** When the train leaves the boarding station, epoch ms: cancellation rules count from it. */
   departsAt: z.number().optional(),
+  /** Set when this booking is one leg of a planned trip paid for at once. */
+  tripId: z.string().optional(),
   /** Passenger numbers (1-based) already cancelled. */
   cancelled: z.array(z.number()).default([]),
 });
@@ -157,9 +159,11 @@ function holdSeats(tx: Database, data: z.output<typeof BookingSchema>): void {
   // The pre-check passed but a parallel booking took the last places: the throw rolls the
   // whole step back, allocations included.
   if (allocations.some((allocation) => allocation.kind === "REGRET")) throw new Error("REGRET");
+  // Written with the booking so a trip's legs are found together.
+  const tripId = data.tripId ?? null;
   tx.run(
-    `INSERT INTO bookings (pnr, user_id, train, run_date, journey_date, from_code, to_code, from_seq, to_seq, cls, quota, fare_paise, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HELD', ?)`,
+    `INSERT INTO bookings (pnr, user_id, train, run_date, journey_date, from_code, to_code, from_seq, to_seq, cls, quota, fare_paise, status, created_at, trip_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HELD', ?, ?)`,
     [
       data.pnr,
       data.userId,
@@ -174,6 +178,7 @@ function holdSeats(tx: Database, data: z.output<typeof BookingSchema>): void {
       data.quota,
       data.fare,
       Date.now(),
+      tripId,
     ],
   );
   const insert = tx.prepare(
@@ -338,6 +343,8 @@ export const booking = flow("booking", {
           },
         },
         cancel: { from: "page", handle: "abandoned" },
+        // Another leg of the same trip could not be held: let this one go at once.
+        release: "abandoned",
         // The chart dropped waitlisted passengers of an unpaid booking: it cannot go on.
         dropped: "lapsed",
         paid: ignore,

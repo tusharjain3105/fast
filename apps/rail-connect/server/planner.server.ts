@@ -4,11 +4,11 @@ import { z } from "zod";
 
 import { type Preference, planner } from "./adapters/ai/index.server";
 import { devToolsEnabled } from "./dev";
+import { addDays } from "./domain/dates";
 import { connectionOptions } from "./domain/planner/connections.server";
 import { legOf, trainCache } from "./domain/planner/legs.server";
 import { splitOptions } from "./domain/planner/split.server";
 import { type Itinerary, itinerary } from "./domain/planner/types";
-import { addDays } from "./domain/dates";
 import { trainsBetween } from "./domain/search.server";
 
 const PlanInput = z.object({
@@ -33,12 +33,15 @@ function ranked(options: Itinerary[], prefer: Preference): PlannedOption[] {
   const byId = new Map(options.map((option) => [option.id, option]));
   return judge.rank(options, { prefer }).flatMap((entry) => {
     const option = byId.get(entry.id);
-    return option === undefined ? [] : [{ ...option, reason: entry.reason, explanation: judge.explain(option) }];
+    return option === undefined
+      ? []
+      : [{ ...option, reason: entry.reason, explanation: judge.explain(option) }];
   });
 }
 
 function failIfAsked(plan: Plan, batch: string): void {
-  if (plan.fail === batch && devToolsEnabled()) throw error(500, `The ${batch} batch failed on purpose.`);
+  if (plan.fail === batch && devToolsEnabled())
+    throw error(500, `The ${batch} batch failed on purpose.`);
 }
 
 function direct(plan: Plan): Itinerary[] {
@@ -46,7 +49,14 @@ function direct(plan: Plan): Itinerary[] {
   return trainsBetween(plan.from, plan.to, plan.date).flatMap((option) => {
     const found = train(option.number);
     if (found === null || !option.classes.includes(plan.cls)) return [];
-    const leg = legOf(found, option.fromSeq, option.toSeq, addDays(plan.date, 1 - option.dep.day), plan.cls, plan.quota);
+    const leg = legOf(
+      found,
+      option.fromSeq,
+      option.toSeq,
+      addDays(plan.date, 1 - option.dep.day),
+      plan.cls,
+      plan.quota,
+    );
     return leg === null ? [] : [itinerary("direct", [leg])];
   });
 }
@@ -63,5 +73,8 @@ export const planSplit = rpc(z.tuple([PlanInput]), async (plan) => {
 
 export const planConnections = rpc(z.tuple([PlanInput]), async (plan) => {
   failIfAsked(plan, "connections");
-  return ranked(connectionOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota), plan.prefer);
+  return ranked(
+    connectionOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota),
+    plan.prefer,
+  );
 });

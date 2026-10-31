@@ -302,3 +302,128 @@ export const refundPreview = rpc(
   },
   { response: z.object({ refund: z.number(), charge: z.number() }) },
 );
+
+const TripLeg = z.object({
+  train: z.string().regex(/^\d{4,5}$/),
+  date: z.string(),
+  from: z.string().min(1).max(8),
+  to: z.string().min(1).max(8),
+});
+
+export const TripInput = z.object({
+  legs: z.array(TripLeg).min(2).max(3),
+  cls: ClassCode,
+  quota: QuotaCode,
+  passengers: z.array(PassengerInput).min(1).max(railConfig.maxPassengers),
+});
+
+/**
+ * Holds every leg of a planned trip under one trip id and opens one payment for them all.
+ * All or nothing: if a leg cannot be held, the legs already held are released at once.
+ */
+export const holdTrip = rpc(
+  z.tuple([TripInput]),
+  async (input) => {
+    const user = currentUser();
+    if (user === null) throw error(401, "Sign in to book.");
+    if (activeHolds(user.id) + input.legs.length > MAX_ACTIVE_HOLDS + 1) {
+      throw error(429, "You already have seats held. Pay for them or let them lapse first.");
+    }
+    const tripId = `trip_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const shares: { pnr: string; amount: number }[] = [];
+    const release = async (): Promise<void> => {
+      for (const share of shares) await booking.send({ pnr: share.pnr }, "release");
+    };
+    for (const leg of input.legs) {
+      const option = trainsBetween(leg.from, leg.to, leg.date).find((o) => o.number === leg.train);
+      if (option === undefined || !option.classes.includes(input.cls)) {
+        await release();
+        throw error(409, `Train ${leg.train} cannot carry this trip any more. Plan again.`);
+      }
+      if (boardingTime(leg.date, option.dep.min) <= Date.now()) {
+        await release();
+        throw error(409, `Train ${leg.train} has already left.`);
+      }
+      const pnr = newPnr();
+      const fare = fareFor({
+        distanceKm: option.distanceKm,
+        cls: input.cls,
+        quota: input.quota,
+        trainType: option.type,
+        passengers: input.passengers.length,
+      }).total;
+      await booking.start({
+        pnr,
+        userId: user.id,
+        tripId,
+        train: option.number,
+        runDate: addDays(leg.date, 1 - option.dep.day),
+        journeyDate: leg.date,
+        departsAt: boardingTime(leg.date, option.dep.min),
+        fromSeq: option.fromSeq,
+        toSeq: option.toSeq,
+        fromCode: leg.from,
+        toCode: leg.to,
+        cls: input.cls,
+        quota: input.quota,
+        fare,
+        passengers: input.passengers,
+      });
+      let held: Awaited<ReturnType<typeof booking.send>> | null = null;
+      try {
+        held = await booking.send({ pnr }, "hold");
+      } catch {
+        held = null;
+      }
+      if (held === null || !held.applied || held.errors !== undefined) {
+        await release();
+        throw error(
+          409,
+          `No seats left on ${leg.train} from ${leg.from} to ${leg.to}. Plan again.`,
+        );
+      }
+      shares.push({ pnr, amount: fare });
+    }
+
+    const total = shares.reduce((sum, share) => sum + share.amount, 0);
+    const { intent } = await payments().createIntent({ reference: tripId, amount: total });
+    await payment.start({ intent, pnr: tripId, amount: total, bookings: shares });
+    await payment.send({ intent }, "open");
+    for (const share of shares) await booking.send({ pnr: share.pnr }, "pay", { intent });
+    return { tripId, intent };
+  },
+  { response: z.object({ tripId: z.string(), intent: z.string() }) },
+);
+
+export interface TripLegSummary extends BookingSummary {
+  passengers: { seq: number; currentStatus: string }[];
+}
+
+/** A trip's legs as its owner sees them, in travel order; null when not theirs. */
+export function tripFor(tripId: string, userId: number): TripLegSummary[] | null {
+  const rows = db._db
+    .query(
+      `SELECT b.pnr, b.train, t.name AS trainName, b.journey_date AS journeyDate, b.from_code AS fromCode,
+         b.to_code AS toCode, b.cls, b.status
+       FROM bookings b JOIN trains t ON t.number = b.train
+       WHERE b.trip_id = ? AND b.user_id = ? ORDER BY b.journey_date, b.created_at`,
+    )
+    .all(tripId, userId) as BookingSummary[];
+  if (rows.length === 0) return null;
+  return rows.map((row) => ({
+    ...row,
+    passengers: db._db
+      .query(
+        "SELECT seq, current_status AS currentStatus FROM passengers WHERE pnr = ? ORDER BY seq",
+      )
+      .all(row.pnr) as { seq: number; currentStatus: string }[],
+  }));
+}
+
+export const myTrip = rpc(z.tuple([z.string().regex(/^trip_[a-f0-9]{16}$/)]), async (tripId) => {
+  const user = currentUser();
+  if (user === null) throw error(401, "Sign in to see your trip.");
+  const legs = tripFor(tripId, user.id);
+  if (legs === null) throw error(404, "No such trip.");
+  return legs;
+});

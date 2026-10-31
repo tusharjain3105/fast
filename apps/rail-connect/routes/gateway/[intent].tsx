@@ -32,7 +32,11 @@ export const POST = route(
     const record = simIntent(params.intent);
     if (record === null) throw error(404, "No such payment");
     await decide(params.intent, body.outcome, new URL(request.url).origin);
-    return Response.redirect(new URL(`/bookings/${record.reference}`, request.url), 303);
+    // A trip's payment carries the trip id; a single booking's, its PNR.
+    const next = record.reference.startsWith("trip_")
+      ? `/trips/${record.reference}`
+      : `/bookings/${record.reference}`;
+    return Response.redirect(new URL(next, request.url), 303);
   },
 );
 

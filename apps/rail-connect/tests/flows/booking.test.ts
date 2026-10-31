@@ -202,3 +202,12 @@ describe("payment flow: resends after the run ended", () => {
     expect(again.duplicate).toBe(true);
   });
 });
+
+describe("booking flow: a trip leg let go", () => {
+  it("release frees a held leg at once, without waiting 10 minutes", async () => {
+    const { t, data } = await held();
+    await t.send("release");
+    expect(t.state).toBe("abandoned");
+    expect(heldPlaces(t, data.pnr)).toBe(0);
+  });
+});

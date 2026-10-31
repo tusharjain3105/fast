@@ -1,5 +1,6 @@
-import type { PlannedOption } from "../../server/planner.server";
+import { encodeLegs } from "../../server/domain/planner/trip-link";
 import type { Risk } from "../../server/domain/planner/types";
+import type { PlannedOption } from "../../server/planner.server";
 import { cx } from "../cx";
 import { formatDuration, formatRupees } from "../format";
 import { statusLabel } from "./availability-strip";
@@ -21,7 +22,11 @@ const RISK: Record<Risk, string> = {
 };
 
 const istDay = (epoch: number): number =>
-  Math.floor(Date.parse(`${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(epoch)}T00:00:00Z`) / 86_400_000);
+  Math.floor(
+    Date.parse(
+      `${new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(epoch)}T00:00:00Z`,
+    ) / 86_400_000,
+  );
 
 /** "08:30" on the trip's first day, "08:30 +1" on the next: long trips cross midnight. */
 function clock(epoch: number, start: number): string {
@@ -35,11 +40,36 @@ function tone(kind: string): string {
   return "text-wl";
 }
 
+function bookingLink(option: PlannedOption): string {
+  const first = option.legs[0];
+  if (option.kind === "direct" && first !== undefined) {
+    const query = new URLSearchParams({
+      date: first.boardDate,
+      from: first.fromCode,
+      to: first.toCode,
+      cls: first.cls,
+      quota: first.quota,
+    });
+    return `/book/${first.train}?${query.toString()}`;
+  }
+  const query = new URLSearchParams({
+    legs: encodeLegs(option.legs),
+    cls: first?.cls ?? "3A",
+    quota: first?.quota ?? "GN",
+  });
+  return `/trip/book?${query.toString()}`;
+}
+
 export function ItineraryCard({ option }: { option: PlannedOption }): Node {
   return (
-    <article data-testid="itinerary" className="grid gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-4">
+    <article
+      data-testid="itinerary"
+      className="grid gap-3 rounded-[var(--radius-card)] border border-line bg-surface p-4"
+    >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted">{KIND[option.kind]}</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+          {KIND[option.kind]}
+        </span>
         <span className="tabular font-display text-lg font-semibold">
           {formatDuration(option.durationMin)} · {formatRupees(option.fare)}
         </span>
@@ -58,7 +88,8 @@ export function ItineraryCard({ option }: { option: PlannedOption }): Node {
               <span>
                 <span className="font-mono text-sm text-muted">{leg.train}</span>{" "}
                 <span className="font-display font-semibold">
-                  {leg.fromCode} {clock(leg.departs, option.departs)} → {leg.toCode} {clock(leg.arrives, option.departs)}
+                  {leg.fromCode} {clock(leg.departs, option.departs)} → {leg.toCode}{" "}
+                  {clock(leg.arrives, option.departs)}
                 </span>
               </span>
               <span className={cx("tabular text-sm font-semibold", tone(leg.seats.kind))}>
@@ -70,6 +101,12 @@ export function ItineraryCard({ option }: { option: PlannedOption }): Node {
       </ol>
       <p className="text-sm">{option.explanation}</p>
       <footer className="flex flex-wrap items-center gap-2">
+        <a
+          href={bookingLink(option)}
+          className="order-last ml-auto rounded-lg bg-action px-3 py-1.5 text-sm font-semibold text-action-ink"
+        >
+          {option.kind === "direct" ? "Book" : "Book this trip"}
+        </a>
         <span className="text-sm font-semibold text-cnf">{option.reason}</span>
         {option.risks.map((risk) => (
           <span className="rounded border border-line px-1.5 text-xs text-muted">{RISK[risk]}</span>

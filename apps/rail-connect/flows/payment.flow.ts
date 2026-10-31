@@ -9,8 +9,48 @@ import { booking } from "./booking.flow";
 
 const Paid = z.object({ amount: z.number(), reference: z.string() });
 
+export interface TripShare {
+  pnr: string;
+  /** What this booking's share of the payment is, paise. */
+  amount: number;
+}
+
+export interface ConfirmDeps {
+  sendPaid(pnr: string): Promise<{ applied: boolean; duplicate?: boolean }>;
+  refund(amount: number, key: string): Promise<void>;
+  refundAll(): Promise<void>;
+}
+
+/**
+ * One payment for one or more bookings (a trip): each booking is told, and money for any
+ * booking that can no longer take it (it lapsed first) goes back; all of it when none can.
+ */
+export async function confirmAll(shares: readonly TripShare[], deps: ConfirmDeps): Promise<void> {
+  const refused: TripShare[] = [];
+  for (const share of shares) {
+    const result = await deps.sendPaid(share.pnr);
+    if (!result.applied && result.duplicate !== true) refused.push(share);
+  }
+  if (refused.length === 0) return;
+  if (refused.length === shares.length) {
+    await deps.refundAll();
+    return;
+  }
+  for (const share of refused) await deps.refund(share.amount, `leg:${share.pnr}`);
+}
+
+function sharesOf(data: { pnr: string; amount: number; bookings: TripShare[] }): TripShare[] {
+  return data.bookings.length > 0 ? data.bookings : [{ pnr: data.pnr, amount: data.amount }];
+}
+
 export const payment = flow("payment", {
-  data: z.object({ intent: z.string(), pnr: z.string(), amount: z.number() }),
+  data: z.object({
+    intent: z.string(),
+    pnr: z.string(),
+    amount: z.number(),
+    /** A trip's bookings and their shares; empty for a single booking. */
+    bookings: z.array(z.object({ pnr: z.string(), amount: z.number() })).default([]),
+  }),
   per: ({ intent }: { intent: string }) => intent,
   from: "server",
   // The run opens with an explicit event once the intent exists at the provider.
@@ -18,15 +58,23 @@ export const payment = flow("payment", {
   external: ["succeeded", "failed"],
 
   effects: {
-    confirmBooking: async ({ pnr, intent }: { pnr: string; intent: string }) => {
-      const result = await booking.send({ pnr }, "paid", { intent }, { eventId: `paid:${intent}` });
-      // The booking lapsed or failed before the money landed: give it back.
-      if (!result.applied && result.duplicate !== true) {
-        await payment.send({ intent }, "refund", undefined, { eventId: `refund:${intent}` });
+    confirmBooking: async ({ intent, shares }: { intent: string; shares: TripShare[] }, { key }) =>
+      confirmAll(shares, {
+        sendPaid: (pnr) => booking.send({ pnr }, "paid", { intent }, { eventId: `paid:${intent}` }),
+        refund: (amount, suffix) => payments().refund({ intent, amount, key: `${key}:${suffix}` }),
+        refundAll: async () => {
+          await payment.send({ intent }, "refund", undefined, { eventId: `refund:${intent}` });
+        },
+      }),
+    failBooking: async ({ intent, shares }: { intent: string; shares: TripShare[] }) => {
+      for (const share of shares) {
+        await booking.send(
+          { pnr: share.pnr },
+          "payment_failed",
+          { intent },
+          { eventId: `failed:${intent}` },
+        );
       }
-    },
-    failBooking: async ({ pnr, intent }: { pnr: string; intent: string }) => {
-      await booking.send({ pnr }, "payment_failed", { intent }, { eventId: `failed:${intent}` });
     },
     refund: ({ intent, amount }: { intent: string; amount: number }, { key }) =>
       payments().refund({ intent, amount, key }),
@@ -54,13 +102,15 @@ export const payment = flow("payment", {
       },
     },
     succeeded: {
-      enter: ({ data, effect }) => effect("confirmBooking", { pnr: data.pnr, intent: data.intent }),
+      enter: ({ data, effect }) =>
+        effect("confirmBooking", { intent: data.intent, shares: sharesOf(data) }),
       on: { refund: "refunded", succeeded: ignore, failed: ignore },
     },
     // Neither state is final: money can still arrive after a decline or a timeout, and it is
     // refunded however late it comes.
     failed: {
-      enter: ({ data, effect }) => effect("failBooking", { pnr: data.pnr, intent: data.intent }),
+      enter: ({ data, effect }) =>
+        effect("failBooking", { intent: data.intent, shares: sharesOf(data) }),
       on: { succeeded: "refunded", failed: ignore },
     },
     timed_out: {
