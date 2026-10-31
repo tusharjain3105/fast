@@ -9,6 +9,7 @@
 // commit, so what it allocates lives in the bookings and passengers tables, not in the run's
 // data (docs/gaps.md). Payment events come from flows/payment.flow.ts, once each by event id.
 import type { Database } from "bun:sqlite";
+
 import { flow, ignore } from "@fast/core/flow";
 import { z } from "zod";
 
@@ -48,8 +49,10 @@ const BookingSchema = z.object({
 export type BookingData = z.input<typeof BookingSchema>;
 
 export function statusText(allocation: Allocation): string {
-  if (allocation.kind === "CNF") return `CNF/${allocation.coach}/${allocation.berthNo}/${allocation.berthType}`;
-  if (allocation.kind === "RAC") return `RAC ${allocation.position}/${allocation.coach}/${allocation.berthNo}`;
+  if (allocation.kind === "CNF")
+    return `CNF/${allocation.coach}/${allocation.berthNo}/${allocation.berthType}`;
+  if (allocation.kind === "RAC")
+    return `RAC ${allocation.position}/${allocation.coach}/${allocation.berthNo}`;
   if (allocation.kind === "WL") return `WL ${allocation.position}`;
   return "REGRET";
 }
@@ -110,12 +113,23 @@ function holdSeats(tx: Database, data: z.output<typeof BookingSchema>): void {
   );
   data.passengers.forEach((passenger, index) => {
     const status = statusText(allocations[index] ?? { kind: "REGRET" });
-    insert.run(data.pnr, index + 1, passenger.name, passenger.age, passenger.gender, passenger.berthPref, status, status);
+    insert.run(
+      data.pnr,
+      index + 1,
+      passenger.name,
+      passenger.age,
+      passenger.gender,
+      passenger.berthPref,
+      status,
+      status,
+    );
   });
 }
 
 function settlePaid(tx: Database, pnr: string): void {
-  const rows = tx.query("SELECT booking_status AS status FROM passengers WHERE pnr = ?").all(pnr) as { status: string }[];
+  const rows = tx
+    .query("SELECT booking_status AS status FROM passengers WHERE pnr = ?")
+    .all(pnr) as { status: string }[];
   setStatus(tx, pnr, overall(rows.map((row) => row.status)));
 }
 
@@ -168,7 +182,10 @@ export const booking = flow("booking", {
           input: PaidInput,
           handle({ input, data, db, to }) {
             db.write((tx) => {
-              tx.run("UPDATE bookings SET status = 'PAYING', payment_intent = ? WHERE pnr = ?", [input.intent, data.pnr]);
+              tx.run("UPDATE bookings SET status = 'PAYING', payment_intent = ? WHERE pnr = ?", [
+                input.intent,
+                data.pnr,
+              ]);
             });
             return to("paying", { intent: input.intent });
           },

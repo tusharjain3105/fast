@@ -12,7 +12,8 @@ const DEV_SECRET = "dev-only-rail-connect-payment-webhook-secret";
 export function webhookSecret(): string {
   const secret = process.env.PAYMENT_WEBHOOK_SECRET;
   if (secret !== undefined && secret !== "") return secret;
-  if (process.env.NODE_ENV === "production") throw new Error("PAYMENT_WEBHOOK_SECRET must be set in production");
+  if (process.env.NODE_ENV === "production")
+    throw new Error("PAYMENT_WEBHOOK_SECRET must be set in production");
   return DEV_SECRET;
 }
 
@@ -34,7 +35,11 @@ export function simIntent(intent: string): SimIntent | null {
 }
 
 /** The gateway's checkout outcome: records it and delivers the signed webhook (twice). */
-export async function decide(intent: string, outcome: "succeeded" | "failed", origin: string): Promise<void> {
+export async function decide(
+  intent: string,
+  outcome: "succeeded" | "failed",
+  origin: string,
+): Promise<void> {
   const record = simIntent(intent);
   if (record === null || record.status !== "open") return;
   db._db.run("UPDATE sim_intents SET status = ? WHERE intent = ?", [outcome, intent]);
@@ -58,12 +63,10 @@ export async function decide(intent: string, outcome: "succeeded" | "failed", or
 export const simulatedGateway: PaymentsAdapter = {
   async createIntent({ reference, amount }) {
     const intent = `pi_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
-    db._db.run("INSERT INTO sim_intents (intent, reference, amount, status, created_at) VALUES (?, ?, ?, 'open', ?)", [
-      intent,
-      reference,
-      amount,
-      Date.now(),
-    ]);
+    db._db.run(
+      "INSERT INTO sim_intents (intent, reference, amount, status, created_at) VALUES (?, ?, ?, 'open', ?)",
+      [intent, reference, amount, Date.now()],
+    );
     return { intent };
   },
   async refund({ intent }) {

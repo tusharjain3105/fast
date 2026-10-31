@@ -1,5 +1,10 @@
 import "./global.css";
 import type { LayoutProps } from "@fast/core";
+import { z } from "zod";
+
+// Zod 4 probes `new Function` to compile faster parsers; Fast's strict CSP refuses eval, and
+// the probe shows up as a violation. Interpreted parsing is all the browser needs.
+z.config({ jitless: true });
 
 export default function RootLayout({ children }: LayoutProps): Node {
   return (

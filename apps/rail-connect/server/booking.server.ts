@@ -2,6 +2,7 @@ import { error } from "@fast/core";
 import { rpc } from "@fast/core/server";
 import { z } from "zod";
 
+import { railConfig } from "../configs/rail.config";
 import db from "../db";
 import { booking } from "../flows/booking.flow";
 import { payment } from "../flows/payment.flow";
@@ -11,7 +12,6 @@ import { addDays, todayInIndia, validateJourneyDate } from "./domain/dates";
 import { fareFor } from "./domain/fares";
 import { trainsBetween } from "./domain/search.server";
 import { bookingWindow } from "./domain/tatkal";
-import { railConfig } from "../configs/rail.config";
 
 const ClassCode = z.enum(["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"]);
 const QuotaCode = z.enum(["GN", "TQ", "PT", "LD", "SS"]);
@@ -49,12 +49,25 @@ export const holdBooking = rpc(
     if (user === null) throw error(401, "Sign in to book.");
     const check = validateJourneyDate(input.date, todayInIndia());
     if (!check.ok) throw error(400, "Pick a journey date within the next 120 days.");
-    const option = trainsBetween(input.from, input.to, input.date).find((o) => o.number === input.train);
-    if (option === undefined) throw error(404, "This train does not run between these stations on that date.");
-    if (!option.classes.includes(input.cls)) throw error(400, `Train ${input.train} has no ${input.cls} class.`);
+    const option = trainsBetween(input.from, input.to, input.date).find(
+      (o) => o.number === input.train,
+    );
+    if (option === undefined)
+      throw error(404, "This train does not run between these stations on that date.");
+    if (!option.classes.includes(input.cls))
+      throw error(400, `Train ${input.train} has no ${input.cls} class.`);
     const runDate = addDays(input.date, 1 - option.dep.day);
-    const window = bookingWindow({ quota: input.quota, cls: input.cls, originDate: runDate, now: new Date() });
-    if (!window.open) throw error(409, `Tatkal booking for this train opens at ${window.opensAt.slice(11, 16)} IST on ${window.opensAt.slice(0, 10)}.`);
+    const window = bookingWindow({
+      quota: input.quota,
+      cls: input.cls,
+      originDate: runDate,
+      now: new Date(),
+    });
+    if (!window.open)
+      throw error(
+        409,
+        `Tatkal booking for this train opens at ${window.opensAt.slice(11, 16)} IST on ${window.opensAt.slice(0, 10)}.`,
+      );
     const tatkal = input.quota === "TQ" || input.quota === "PT";
     if (tatkal && input.passengers.length > railConfig.tatkal.maxPassengers) {
       throw error(400, `Tatkal allows up to ${railConfig.tatkal.maxPassengers} passengers.`);

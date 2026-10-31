@@ -1,6 +1,6 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
+
 import { testFlow } from "@fast/core/testing";
 
 import { booking, type BookingData } from "../../flows/booking.flow";
@@ -39,7 +39,9 @@ async function held(data = draft()) {
 }
 
 function heldPlaces(t: ReturnType<typeof testFlow>, pnr: string): number {
-  const row = t.database.query("SELECT count(*) AS n FROM allocations WHERE holder = ?").get(pnr) as { n: number };
+  const row = t.database
+    .query("SELECT count(*) AS n FROM allocations WHERE holder = ?")
+    .get(pnr) as { n: number };
   return row.n;
 }
 
@@ -48,7 +50,9 @@ describe("booking flow: hold", () => {
     const { t, data } = await held();
     expect(t.state).toBe("held");
     expect(heldPlaces(t, data.pnr)).toBe(2);
-    const row = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as { status: string };
+    const row = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as {
+      status: string;
+    };
     expect(row.status).toBe("HELD");
   });
 
@@ -67,7 +71,9 @@ describe("booking flow: payment", () => {
     expect(t.state).toBe("paying");
     await t.send("paid", { intent: "pi_1" }, { eventId: "evt_paid_1" });
     expect(t.state).toBe("booked");
-    const booked = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as { status: string };
+    const booked = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as {
+      status: string;
+    };
     expect(booked.status).toBe("CONFIRMED");
     const statuses = t.database
       .query("SELECT booking_status AS s FROM passengers WHERE pnr = ? ORDER BY seq")
@@ -104,7 +110,10 @@ describe("booking flow: payment", () => {
 
 describe("payment flow", () => {
   it("a succeeded webhook asks the booking to confirm", async () => {
-    const t = testFlow(payment, { data: { intent: "pi_10", pnr: "4999999999", amount: 100 }, key: { intent: "pi_10" } });
+    const t = testFlow(payment, {
+      data: { intent: "pi_10", pnr: "4999999999", amount: 100 },
+      key: { intent: "pi_10" },
+    });
     await t.send("open");
     await t.send("succeeded", { providerRef: "sim_1" }, { eventId: "w1" });
     expect(t.state).toBe("succeeded");
@@ -112,7 +121,10 @@ describe("payment flow", () => {
   });
 
   it("money after the payment timed out is refunded", async () => {
-    const t = testFlow(payment, { data: { intent: "pi_11", pnr: "4999999998", amount: 100 }, key: { intent: "pi_11" } });
+    const t = testFlow(payment, {
+      data: { intent: "pi_11", pnr: "4999999998", amount: 100 },
+      key: { intent: "pi_11" },
+    });
     await t.send("open");
     await t.advance("15m");
     expect(t.state).toBe("timed_out");
@@ -122,7 +134,10 @@ describe("payment flow", () => {
   });
 
   it("a failed webhook tells the booking", async () => {
-    const t = testFlow(payment, { data: { intent: "pi_12", pnr: "4999999997", amount: 100 }, key: { intent: "pi_12" } });
+    const t = testFlow(payment, {
+      data: { intent: "pi_12", pnr: "4999999997", amount: 100 },
+      key: { intent: "pi_12" },
+    });
     await t.send("open");
     await t.send("failed", { reason: "declined" }, { eventId: "w3" });
     expect(t.state).toBe("failed");
@@ -132,7 +147,10 @@ describe("payment flow", () => {
 
 describe("payment flow: resends after the run ended", () => {
   it("the provider's resend of a failure answers as a duplicate", async () => {
-    const t = testFlow(payment, { data: { intent: "pi_13", pnr: "4999999996", amount: 100 }, key: { intent: "pi_13" } });
+    const t = testFlow(payment, {
+      data: { intent: "pi_13", pnr: "4999999996", amount: 100 },
+      key: { intent: "pi_13" },
+    });
     await t.send("open");
     await t.send("failed", { reason: "declined" }, { eventId: "w4" });
     expect(t.state).toBe("failed");

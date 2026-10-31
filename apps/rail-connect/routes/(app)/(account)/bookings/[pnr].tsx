@@ -2,11 +2,16 @@ import { compute, error, For, type LoaderArgs, type PageProps, query, Show } fro
 
 import { booking } from "../../../../flows/booking.flow";
 import { currentUser } from "../../../../server/auth/session.server";
-import { type BookingDetails, bookingFor, myBooking, type PassengerRow } from "../../../../server/booking.server";
+import {
+  type BookingDetails,
+  bookingFor,
+  myBooking,
+  type PassengerRow,
+} from "../../../../server/booking.server";
+import { cx } from "../../../../ui/cx";
 import { formatDate, formatRupees } from "../../../../ui/format";
 import { Card } from "../../../../ui/primitives";
 import { ClassChip } from "../../../../ui/rail/class-chip";
-import { cx } from "../../../../ui/cx";
 
 export function loader({ params }: LoaderArgs<"/bookings/[pnr]">): BookingDetails {
   const user = currentUser();
@@ -57,7 +62,8 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
             {data.fromCode} <span className="text-muted">→</span> {data.toCode}
           </h1>
           <p className="text-muted">
-            <span className="font-mono">{data.train}</span> {data.trainName}, {formatDate(data.journeyDate)}
+            <span className="font-mono">{data.train}</span> {data.trainName},{" "}
+            {formatDate(data.journeyDate)}
           </p>
         </div>
 
@@ -66,12 +72,21 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
             <span
               data-testid="booking-status"
               aria-live="polite"
-              className={compute(() => cx("font-display text-2xl font-bold", STATUS_TONE[details.value.status] ?? ""))}
+              className={compute(() =>
+                cx("font-display text-2xl font-bold", STATUS_TONE[details.value.status] ?? ""),
+              )}
             >
               {compute(() => details.value.status)}
             </span>
-            <Show when={compute(() => details.value.status === "PAYING" && details.value.intent !== null)}>
-              <a href={compute(() => `/gateway/${details.value.intent ?? ""}`)} className="text-sm font-semibold underline">
+            <Show
+              when={compute(
+                () => details.value.status === "PAYING" && details.value.intent !== null,
+              )}
+            >
+              <a
+                href={compute(() => `/gateway/${details.value.intent ?? ""}`)}
+                className="text-sm font-semibold underline"
+              >
                 Complete payment
               </a>
             </Show>
@@ -79,11 +94,23 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
           <ul className="divide-y divide-line">
             <For each={compute(() => details.value.passengers)}>
               {(passenger: PassengerRow) => (
-                <li key={String(passenger.seq)} data-testid="passenger" className="grid grid-cols-[1fr_auto] gap-2 py-2">
+                <li
+                  key={String(passenger.seq)}
+                  data-testid="passenger"
+                  className="grid grid-cols-[1fr_auto] gap-2 py-2"
+                >
                   <span>
-                    {passenger.name} <span className="text-sm text-muted">{passenger.age} {passenger.gender}</span>
+                    {passenger.name}{" "}
+                    <span className="text-sm text-muted">
+                      {passenger.age} {passenger.gender}
+                    </span>
                   </span>
-                  <span className={cx("tabular font-mono text-sm font-semibold", tone(passenger.currentStatus))}>
+                  <span
+                    className={cx(
+                      "tabular font-mono text-sm font-semibold",
+                      tone(passenger.currentStatus),
+                    )}
+                  >
                     {passenger.currentStatus}
                   </span>
                 </li>

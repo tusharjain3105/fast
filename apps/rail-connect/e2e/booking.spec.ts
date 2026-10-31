@@ -3,7 +3,9 @@ import { expect, test } from "@playwright/test";
 import { signInWithPassword } from "./helpers";
 
 function inDays(days: number): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() + days * 86_400_000));
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+    new Date(Date.now() + days * 86_400_000),
+  );
 }
 
 test.describe("booking", () => {

@@ -61,14 +61,20 @@ export default function Gateway({ data }: PageProps<typeof loader>): Node {
             <form method="post" action={`/gateway/${data.intent}`}>
               <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
               <input type="hidden" name="outcome" value="succeeded" />
-              <button type="submit" className="h-12 w-full rounded-xl bg-[#4338ca] font-semibold text-white">
+              <button
+                type="submit"
+                className="h-12 w-full rounded-xl bg-[#4338ca] font-semibold text-white"
+              >
                 Pay {formatRupees(data.amount)}
               </button>
             </form>
             <form method="post" action={`/gateway/${data.intent}`}>
               <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
               <input type="hidden" name="outcome" value="failed" />
-              <button type="submit" className="h-11 w-full rounded-xl border border-[#d1d5db] font-semibold">
+              <button
+                type="submit"
+                className="h-11 w-full rounded-xl border border-[#d1d5db] font-semibold"
+              >
                 Decline payment
               </button>
             </form>

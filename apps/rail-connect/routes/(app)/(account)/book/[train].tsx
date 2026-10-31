@@ -1,14 +1,29 @@
-import { compute, error, For, form, isValidationError, type LoaderArgs, type PageProps, Show } from "@fast/core";
+import {
+  compute,
+  error,
+  For,
+  form,
+  isValidationError,
+  type LoaderArgs,
+  type PageProps,
+  Show,
+} from "@fast/core";
 
 import { type ClassCode, type QuotaCode, railConfig } from "../../../../configs/rail.config";
-import { holdBooking } from "../../../../server/booking.server";
 import { currentUser } from "../../../../server/auth/session.server";
+import { holdBooking } from "../../../../server/booking.server";
 import { addDays, todayInIndia, validateJourneyDate } from "../../../../server/domain/dates";
 import { fareFor } from "../../../../server/domain/fares";
 import type { Availability } from "../../../../server/domain/inventory.server";
 import { searchWithSeats } from "../../../../server/domain/search.server";
 import { bookingWindow } from "../../../../server/domain/tatkal";
-import { dayLabel, formatDate, formatDuration, formatMinutes, formatRupees } from "../../../../ui/format";
+import {
+  dayLabel,
+  formatDate,
+  formatDuration,
+  formatMinutes,
+  formatRupees,
+} from "../../../../ui/format";
 import { Card, inputClass, Label } from "../../../../ui/primitives";
 import { Button } from "../../../../ui/primitives/button";
 import { statusLabel } from "../../../../ui/rail/availability-strip";
@@ -43,12 +58,21 @@ export function loader({ params, query }: LoaderArgs<"/book/[train]">): BookData
   const date = query.date ?? "";
   const cls = (CLASSES.includes(query.cls ?? "") ? query.cls : "") as ClassCode;
   const quota = (QUOTAS.includes(query.quota ?? "") ? query.quota : "GN") as QuotaCode;
-  if (!validateJourneyDate(date, todayInIndia()).ok || (cls as string) === "") throw error(404, "No such journey");
-  const option = searchWithSeats(query.from ?? "", query.to ?? "", date, quota).find((o) => o.number === params.train);
+  if (!validateJourneyDate(date, todayInIndia()).ok || (cls as string) === "")
+    throw error(404, "No such journey");
+  const option = searchWithSeats(query.from ?? "", query.to ?? "", date, quota).find(
+    (o) => o.number === params.train,
+  );
   const seat = option?.seats.find((s) => s.cls === cls);
-  if (option === undefined || seat === undefined) throw error(404, "This train does not run on that date");
+  if (option === undefined || seat === undefined)
+    throw error(404, "This train does not run on that date");
   const tatkal = quota === "TQ" || quota === "PT";
-  const window = bookingWindow({ quota, cls, originDate: addDays(date, 1 - option.dep.day), now: new Date() });
+  const window = bookingWindow({
+    quota,
+    cls,
+    originDate: addDays(date, 1 - option.dep.day),
+    now: new Date(),
+  });
   return {
     train: option.number,
     trainName: option.name,
@@ -62,14 +86,21 @@ export function loader({ params, query }: LoaderArgs<"/book/[train]">): BookData
     arrivalDay: dayLabel(option.arr.day - option.dep.day + 1),
     durationMin: option.durationMin,
     status: seat.status,
-    farePerPassenger: fareFor({ distanceKm: option.distanceKm, cls, quota, trainType: option.type, passengers: 1 }).perPassenger,
+    farePerPassenger: fareFor({
+      distanceKm: option.distanceKm,
+      cls,
+      quota,
+      trainType: option.type,
+      passengers: 1,
+    }).perPassenger,
     maxPassengers: tatkal ? railConfig.tatkal.maxPassengers : railConfig.maxPassengers,
     travellerName: currentUser()?.name ?? "",
     tatkalOpensAt: window.open ? null : window.opensAt,
   };
 }
 
-const required = (label: string) => (value: string) => (value.trim().length >= 2 ? null : `Enter ${label}.`);
+const required = (label: string) => (value: string) =>
+  value.trim().length >= 2 ? null : `Enter ${label}.`;
 
 export default function Book({ data }: PageProps<typeof loader>): Node {
   const booking = form({
@@ -81,7 +112,10 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
           name: { value: "", validate: required("the name as on the ID") },
           age: {
             value: "",
-            validate: (value: string) => (/^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 120 ? null : "Enter an age."),
+            validate: (value: string) =>
+              /^\d{1,3}$/.test(value) && Number(value) >= 1 && Number(value) <= 120
+                ? null
+                : "Enter an age.",
           },
           gender: { value: "", validate: (value: string) => (value === "" ? "Choose one." : null) },
           berthPref: { value: "any" },
@@ -108,12 +142,20 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
           to: data.to,
           cls: data.cls,
           quota: data.quota,
-          passengers: passengers.map((p) => ({ ...p, age: Number(p.age), berthPref: p.berthPref as "any" })),
+          passengers: passengers.map((p) => ({
+            ...p,
+            age: Number(p.age),
+            berthPref: p.berthPref as "any",
+          })),
         });
         window.location.assign(`/gateway/${intent}`);
       } catch (cause) {
         throw new Error(
-          isValidationError(cause) ? cause.issues.map((issue) => issue.message).join(" ") : cause instanceof Error ? cause.message : "Something went wrong.",
+          isValidationError(cause)
+            ? cause.issues.map((issue) => issue.message).join(" ")
+            : cause instanceof Error
+              ? cause.message
+              : "Something went wrong.",
         );
       }
     },
@@ -123,7 +165,12 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
     length: number;
     add(values?: object): void;
     remove(index: number): void;
-    [index: number]: { name: { value: string; error: string | null }; age: { value: string; error: string | null }; gender: { value: string; error: string | null }; berthPref: { value: string } };
+    [index: number]: {
+      name: { value: string; error: string | null };
+      age: { value: string; error: string | null };
+      gender: { value: string; error: string | null };
+      berthPref: { value: string };
+    };
   };
   const indexes = compute(() => Array.from({ length: rows.length }, (_, index) => index));
   const total = compute(() => data.farePerPassenger * rows.length);
@@ -137,13 +184,15 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
           </h1>
           <p className="text-muted">
             {data.from} {formatMinutes(data.depMin)} to {data.to} {formatMinutes(data.arrMin)}
-            {data.arrivalDay === "" ? "" : ` (${data.arrivalDay})`}, {formatDuration(data.durationMin)}, {formatDate(data.date)}
+            {data.arrivalDay === "" ? "" : ` (${data.arrivalDay})`},{" "}
+            {formatDuration(data.durationMin)}, {formatDate(data.date)}
           </p>
         </div>
 
         <Show when={data.tatkalOpensAt !== null}>
           <p role="alert" className="rounded-lg border border-rac/40 bg-rac/10 px-4 py-3 text-sm">
-            Tatkal for this train opens at {data.tatkalOpensAt?.slice(11, 16)} IST on {data.tatkalOpensAt?.slice(0, 10)}.
+            Tatkal for this train opens at {data.tatkalOpensAt?.slice(11, 16)} IST on{" "}
+            {data.tatkalOpensAt?.slice(0, 10)}.
           </p>
         </Show>
 
@@ -178,7 +227,9 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
                         if (field !== undefined) field.value = el.value;
                       }}
                     />
-                    <p className="min-h-4 text-xs text-wl">{compute(() => rows[index]?.name.error ?? "")}</p>
+                    <p className="min-h-4 text-xs text-wl">
+                      {compute(() => rows[index]?.name.error ?? "")}
+                    </p>
                   </div>
                   <div className="grid gap-1">
                     <Label for={`age-${index}`}>Age</Label>
@@ -192,7 +243,9 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
                         if (field !== undefined) field.value = el.value;
                       }}
                     />
-                    <p className="min-h-4 text-xs text-wl">{compute(() => rows[index]?.age.error ?? "")}</p>
+                    <p className="min-h-4 text-xs text-wl">
+                      {compute(() => rows[index]?.age.error ?? "")}
+                    </p>
                   </div>
                   <div className="grid gap-1">
                     <Label for={`gender-${index}`}>Gender</Label>
@@ -209,7 +262,9 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
                       <option value="M">Male</option>
                       <option value="T">Transgender</option>
                     </select>
-                    <p className="min-h-4 text-xs text-wl">{compute(() => rows[index]?.gender.error ?? "")}</p>
+                    <p className="min-h-4 text-xs text-wl">
+                      {compute(() => rows[index]?.gender.error ?? "")}
+                    </p>
                   </div>
                 </div>
                 <div className="grid gap-1 sm:max-w-xs">
@@ -248,12 +303,22 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
 
           <Show when={compute(() => booking.submitError !== null)}>
             <p role="alert" className="rounded-lg border border-wl/40 bg-wl/10 px-4 py-3 text-sm">
-              {compute(() => (booking.submitError instanceof Error ? booking.submitError.message : ""))}
+              {compute(() =>
+                booking.submitError instanceof Error ? booking.submitError.message : "",
+              )}
             </p>
           </Show>
 
-          <Button type="submit" size="lg" disabled={compute(() => booking.submitting || data.tatkalOpensAt !== null)}>
-            {compute(() => (booking.submitting ? "Holding seats..." : `Continue to pay ${formatRupees(total.value)}`))}
+          <Button
+            type="submit"
+            size="lg"
+            disabled={compute(() => booking.submitting || data.tatkalOpensAt !== null)}
+          >
+            {compute(() =>
+              booking.submitting
+                ? "Holding seats..."
+                : `Continue to pay ${formatRupees(total.value)}`,
+            )}
           </Button>
         </form>
       </section>
@@ -262,7 +327,9 @@ export default function Book({ data }: PageProps<typeof loader>): Node {
         <Card className="grid gap-3 p-4">
           <div className="flex items-center justify-between">
             <ClassChip cls={data.cls} />
-            <span className="text-sm text-muted">{data.quota === "GN" ? "General quota" : `${data.quota} quota`}</span>
+            <span className="text-sm text-muted">
+              {data.quota === "GN" ? "General quota" : `${data.quota} quota`}
+            </span>
           </div>
           <p className="text-sm">
             Now: <span className="font-semibold">{statusLabel(data.status)}</span>
