@@ -3,6 +3,8 @@ import { getActiveEffect, getActiveOwnerId, noteReactiveRead, noteSource } from 
 import { getDevtoolsHooks, nextDevId, takePendingName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, runUnowned } from "./owner";
+import type { Persist } from "./persist";
+import { _persistHook } from "./persist-hook";
 import { _serverSignalWritten } from "./request-scope";
 import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
@@ -19,7 +21,40 @@ function resolvePath(root: object, path: string): unknown {
   return current;
 }
 
-export type StoreOptions = { shallow?: boolean };
+export type StoreOptions<T = unknown> = {
+  shallow?: boolean;
+  /**
+   * Keep the whole store across reloads as one value (PRD-140): a key for localStorage,
+   * or `{ key, storage, version, migrate }`. "cookie" storage is rendered by the server.
+   */
+  persist?: Persist<T>;
+};
+
+// A stored value can stand for a store when it is an object of the same kind.
+function sameKind(initial: object): (value: unknown) => boolean {
+  const array = Array.isArray(initial);
+  return (value) => value !== null && typeof value === "object" && Array.isArray(value) === array;
+}
+
+function jsonCopy<T>(value: T): T {
+  try {
+    return JSON.parse(JSON.stringify(value)) as T;
+  } catch {
+    return value;
+  }
+}
+
+// Replaces every member of `proxy` with `next`'s, through the proxy, so each changed path notifies.
+function replaceMembers(proxy: object, next: object): void {
+  if (Array.isArray(proxy) && Array.isArray(next)) {
+    proxy.length = next.length;
+  } else {
+    for (const key of Object.keys(proxy)) {
+      if (!Object.hasOwn(next, key)) Reflect.deleteProperty(proxy, key);
+    }
+  }
+  for (const key of Object.keys(next)) Reflect.set(proxy, key, Reflect.get(next, key));
+}
 
 // Every store proxy, nested ones included, so bind: on an imported source can
 // tell a store member (safe to write) from a plain object's (not reactive).
@@ -39,8 +74,15 @@ export function isStoreProxy(value: unknown): boolean {
 // Deep by default: nested plain objects and arrays are recursively proxied.
 // Pass { shallow: true } to disable deep proxying for performance-sensitive
 // cases where property-level granularity on nested objects is not needed.
-export function store<T extends object>(initial: T, options?: StoreOptions): T {
+export function store<T extends object>(initial: T, options?: StoreOptions<NoInfer<T>>): T {
   const shallow = options?.shallow ?? false;
+  const persisted =
+    options?.persist === undefined
+      ? null
+      : _persistHook(options.persist, initial, sameKind(initial), jsonCopy);
+  const root = persisted === null ? initial : persisted.start;
+  // Cookie storage on the server: each request reads its own stored object at the root.
+  const serverRoot = persisted?.serverValue ?? null;
   // PRD-117: on the server a store is a constant; only Fast's own stores take writes.
   const serverWritable = _makingServerWritable();
 
@@ -75,7 +117,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
       id: devNodeId(path),
       type: "store",
       name: __storeName ? `${__storeName}.${path}` : undefined,
-      peek: () => resolvePath(initial, path),
+      peek: () => resolvePath(root, path),
     });
   }
 
@@ -148,8 +190,16 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
     const cached = proxyCache.get(target);
     if (cached) return cached as O;
 
-    const proxy = new Proxy(target, {
-      get(obj, key) {
+    // Only the root of a server cookie store reads through to the request's object.
+    const requestRoot = path === "" ? serverRoot : null;
+    function source(obj: O): O {
+      if (requestRoot === null || !isSSR) return obj;
+      return (requestRoot() as O | undefined) ?? obj;
+    }
+
+    const handler: ProxyHandler<O> = {
+      get(target, key) {
+        const obj = source(target);
         const value = Reflect.get(obj, key, obj);
 
         // Skip Symbol keys — they are internal JS machinery (Symbol.iterator,
@@ -185,7 +235,9 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
           ignoredServerWrite("store", memberPath(key));
           return true;
         }
-        return Reflect.deleteProperty(obj, key);
+        const deleted = Reflect.deleteProperty(obj, key);
+        persisted?.written();
+        return deleted;
       },
 
       // Object.defineProperty and Object.setPrototypeOf reach the target past
@@ -211,7 +263,18 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         }
         return Reflect.setPrototypeOf(obj, prototype);
       },
-    });
+    };
+    if (requestRoot !== null) {
+      handler.has = (obj, key) => Reflect.has(source(obj), key);
+      handler.ownKeys = (obj) => Reflect.ownKeys(source(obj));
+      handler.getOwnPropertyDescriptor = (obj, key) => {
+        const descriptor = Reflect.getOwnPropertyDescriptor(source(obj), key);
+        // A member the request's object has and the initial lacks must be reported
+        // configurable, or the Proxy invariants reject it.
+        return descriptor === undefined ? undefined : { ...descriptor, configurable: true };
+      };
+    }
+    const proxy = new Proxy(target, handler);
 
     function memberPath(key: string | symbol): string {
       return path ? `${path}.${String(key)}` : String(key);
@@ -259,6 +322,7 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
         }
       }
 
+      persisted?.written();
       return result;
     }
 
@@ -267,5 +331,10 @@ export function store<T extends object>(initial: T, options?: StoreOptions): T {
     return proxy;
   }
 
-  return createProxy(initial, "");
+  const proxy = createProxy(root, "");
+  persisted?.connect({
+    apply: (value) => replaceMembers(proxy, value),
+    current: () => root,
+  });
+  return proxy;
 }

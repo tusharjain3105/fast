@@ -6,6 +6,9 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 
 import { FLOW_LINK_PATH } from "../../core/src/flow/link";
+// PRD-140: the server renders cookie-persisted state per request, so it has persist's code
+// from the start; a browser page gets it only when the app uses it.
+import "../../core/src/reactivity/persist";
 import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
 import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
@@ -3131,6 +3134,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // registry is off is invisible to the swap, and the update then reports
         // success having replaced nothing.
         import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
+        import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
         ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
@@ -3154,6 +3159,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // registry is off is invisible to the swap, and the update then reports
         // success having replaced nothing.
         import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
+        import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
         ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
@@ -4908,9 +4915,15 @@ export default undefined;
       );
     }
 
+    // PRD-140: persist's code ships only with an app whose source uses it; first, so a
+    // module-level persisted state finds it installed.
+    const { appUsesPersist } = await import("./persist-usage");
+    const persistImport = appUsesPersist(projectPath)
+      ? `import ${JSON.stringify(pathResolve(pkgCoreDir, "src", "reactivity", "persist.ts"))};\n`
+      : "";
     const clientEntrySource = `
 // Auto-generated SPA Boot Script
-import { registerRoutes, Outlet } from "@fast/core";
+${persistImport}import { registerRoutes, Outlet } from "@fast/core";
 import { hydrateApp, initRouter } from "@fast/core/client";
 ${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...ariaCurrentStatements(fastConfig)].join("\n")}
 ${routeImports.join("\n")}

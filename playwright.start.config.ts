@@ -29,6 +29,7 @@ export default defineConfig({
     "csrf.spec.ts",
     "cleanup.spec.ts",
     "preferences.spec.ts",
+    "persisted-state.spec.ts",
     "validation.spec.ts",
   ],
   timeout: 30_000,

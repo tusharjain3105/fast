@@ -51,8 +51,8 @@ export const NUMBERS: MeasuredNumber[] = [
 
 // This page's own client JavaScript under fast start, measured by e2e/landing.spec.ts on every
 // run: the test fails when the page drifts more than 5% from these, so they are re-measured,
-// not guessed. Measured 2026-10-28.
+// not guessed. Measured 2026-11-01 (PRD-140 adds the persist hook every page carries).
 export const PAGE_JS = {
-  rawBytes: 109844,
-  gzipBytes: 36564,
+  rawBytes: 114723,
+  gzipBytes: 38402,
 };

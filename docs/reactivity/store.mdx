@@ -5,9 +5,9 @@ A deeply reactive object, tracked per property.
 ## API
 
 ```ts
-function store<T extends object>(initial: T, options?: StoreOptions): T
+function store<T extends object>(initial: T, options?: StoreOptions<T>): T
 
-type StoreOptions = { shallow?: boolean }
+type StoreOptions<T> = { shallow?: boolean; persist?: Persist<T> }
 ```
 
 Import from `@fast/core` or `@fast/core/client`.
@@ -17,6 +17,7 @@ Returns a Proxy of the same shape as `initial`. There is no `.value`: you read a
 | Option | Default | Behaviour |
 |---|---|---|
 | `shallow` | `false` | When `true`, nested plain objects and arrays are not proxied, so only top-level properties are reactive |
+| `persist` | none | Keeps the whole store across reloads as one value: a `localStorage` key, or `{ key, storage, version, migrate }`. See [Persisting](#persisting) |
 
 | Behaviour | Detail |
 |---|---|
@@ -60,6 +61,34 @@ batch(() => {
 Class instances, `Map`, `Set` and `Date` are not proxied. Store plain objects and arrays, and keep the exotic types behind a `state()` holding an immutable value.
 
 On the server a store is a constant: member writes, nested writes and array mutations (`push`, `splice`, `delete`) are ignored and it keeps its initial value, so one visitor's value never reaches another's page. Writes take effect in the browser; `fast dev` warns at each line that writes one on the server, naming the member. A `Map`, `Set`, `Date` or class instance held in a store is not proxied, so its own mutators (`map.set`, `date.setTime`) are not covered and do change it on the server: keep server-shared data of that kind in plain JavaScript or an external store, as [server and shared state](server-and-shared-state.mdx) describes. See [server and shared state](server-and-shared-state.mdx).
+
+### Persisting
+
+`persist` works as it does on [`state()`](state.mdx#persisting), with the whole store kept as one
+JSON value. A write to any member, nested ones and array mutations included, schedules one save per
+tick:
+
+```ts
+// A draft that survives reloads.
+export const draft = store({ title: "", body: "" }, { persist: "post-draft" });
+
+// The shape changed in version 2.
+export const prefs = store(
+  { density: "comfortable" as "comfortable" | "compact" },
+  {
+    persist: {
+      key: "prefs",
+      version: 2,
+      migrate: (old, from) => (from === 1 ? { density: old.compact ? "compact" : "comfortable" } : old),
+    },
+  },
+);
+```
+
+A restored value, or another tab's write, replaces the store's members one by one, so only readers of
+the members that changed update. A stored value that is not an object of the same kind (an array for
+an array store) reads as the initial value. Persisting only some members is not supported: keep the
+others in a second store.
 
 ### Aliases
 
