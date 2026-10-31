@@ -2,7 +2,11 @@ import { error } from "@fast/core";
 import { rpc } from "@fast/core/server";
 import { z } from "zod";
 
-import { railConfig } from "../configs/rail.config";
+import {
+  type ClassCode as ClassCodeType,
+  type QuotaCode as QuotaCodeType,
+  railConfig,
+} from "../configs/rail.config";
 import db from "../db";
 import { booking } from "../flows/booking.flow";
 import { payment } from "../flows/payment.flow";
@@ -10,6 +14,7 @@ import { payments } from "./adapters/payments/index.server";
 import { currentUser } from "./auth/session.server";
 import { addDays, boardingTime, todayInIndia, validateJourneyDate } from "./domain/dates";
 import { fareFor } from "./domain/fares";
+import { refundFor } from "./domain/refunds";
 import { trainsBetween } from "./domain/search.server";
 import { bookingWindow } from "./domain/tatkal";
 
@@ -103,6 +108,7 @@ export const holdBooking = rpc(
       train: option.number,
       runDate,
       journeyDate: input.date,
+      departsAt: boardingTime(input.date, option.dep.min),
       fromSeq: option.fromSeq,
       toSeq: option.toSeq,
       fromCode: input.from,
@@ -229,3 +235,60 @@ export function bookingsOf(userId: number): BookingSummary[] {
     )
     .all(userId) as BookingSummary[];
 }
+
+/** What cancelling some passengers would give back now, before they confirm. */
+export const refundPreview = rpc(
+  z.tuple([z.string().regex(/^\d{10}$/), z.array(z.number().int().min(1).max(6)).min(1).max(6)]),
+  async (pnr, seqs) => {
+    const user = currentUser();
+    if (user === null) throw error(401, "Sign in to cancel.");
+    const row = db._db
+      .query(
+        `SELECT b.cls, b.quota, b.fare_paise AS fare, b.journey_date AS date, b.run_date AS runDate, b.train,
+           (SELECT count(*) FROM passengers p WHERE p.pnr = b.pnr) AS count,
+           (SELECT dep_min FROM train_stops s WHERE s.train = b.train AND s.seq = b.from_seq) AS depMin
+         FROM bookings b WHERE b.pnr = ? AND b.user_id = ?`,
+      )
+      .get(pnr, user.id) as {
+      cls: ClassCodeType;
+      quota: QuotaCodeType;
+      fare: number;
+      date: string;
+      runDate: string;
+      train: string;
+      count: number;
+      depMin: number;
+    } | null;
+    if (row === null) throw error(404, "No such booking.");
+    const run = db._db
+      .query("SELECT status FROM runs WHERE train = ? AND date = ?")
+      .get(row.train, row.runDate) as {
+      status: string;
+    } | null;
+    let refund = 0;
+    let charge = 0;
+    for (const seq of seqs) {
+      const passenger = db._db
+        .query("SELECT current_status AS status FROM passengers WHERE pnr = ? AND seq = ?")
+        .get(pnr, seq) as { status: string } | null;
+      if (passenger === null || passenger.status === "CAN") continue;
+      const result = refundFor({
+        status: passenger.status.startsWith("CNF")
+          ? "CNF"
+          : passenger.status.startsWith("RAC")
+            ? "RAC"
+            : "WL",
+        cls: row.cls,
+        quota: row.quota,
+        farePaid: Math.floor(row.fare / row.count),
+        departsAt: boardingTime(row.date, row.depMin),
+        now: Date.now(),
+        charted: run?.status === "charted",
+      });
+      refund += result.refund;
+      charge += result.charge;
+    }
+    return { refund, charge };
+  },
+  { response: z.object({ refund: z.number(), charge: z.number() }) },
+);

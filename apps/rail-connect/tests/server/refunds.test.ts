@@ -5,7 +5,13 @@ import { refundFor } from "../../server/domain/refunds";
 const HOUR = 3_600_000;
 const departsAt = Date.parse("2026-12-10T16:00:00+05:30");
 const at = (hoursBefore: number): number => departsAt - hoursBefore * HOUR;
-const base = { cls: "3A" as const, quota: "GN" as const, farePaid: 224_500, departsAt, charted: false };
+const base = {
+  cls: "3A" as const,
+  quota: "GN" as const,
+  farePaid: 224_500,
+  departsAt,
+  charted: false,
+};
 
 describe("refundFor(): confirmed", () => {
   it("more than 48 hours before: the flat class charge plus 5% GST on AC", () => {
@@ -17,7 +23,9 @@ describe("refundFor(): confirmed", () => {
   });
 
   it("no GST on the flat charge for a non-AC class", () => {
-    expect(refundFor({ ...base, cls: "SL", farePaid: 71_500, status: "CNF", now: at(72) }).charge).toBe(12_000);
+    expect(
+      refundFor({ ...base, cls: "SL", farePaid: 71_500, status: "CNF", now: at(72) }).charge,
+    ).toBe(12_000);
   });
 
   it("48 to 12 hours before: 25% of the fare", () => {
@@ -25,7 +33,9 @@ describe("refundFor(): confirmed", () => {
   });
 
   it("the 25% band never charges less than the flat charge", () => {
-    expect(refundFor({ ...base, cls: "SL", farePaid: 20_000, status: "CNF", now: at(24) }).charge).toBe(12_000);
+    expect(
+      refundFor({ ...base, cls: "SL", farePaid: 20_000, status: "CNF", now: at(24) }).charge,
+    ).toBe(12_000);
   });
 
   it("12 to 4 hours before: 50% of the fare", () => {

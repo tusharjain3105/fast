@@ -14,6 +14,7 @@ import { flow, ignore } from "@fast/core/flow";
 import { z } from "zod";
 
 import type { ClassCode, QuotaCode } from "../configs/rail.config";
+import db from "../db";
 import {
   allocate,
   describe,
@@ -22,7 +23,10 @@ import {
   promote,
   type Promotion,
   releaseBooking,
+  releaseHolders,
 } from "../server/domain/inventory.server";
+import { refundFor } from "../server/domain/refunds";
+import { refund } from "./refund.flow";
 
 const Passenger = z.object({
   name: z.string(),
@@ -46,6 +50,10 @@ const BookingSchema = z.object({
   fare: z.number(),
   passengers: z.array(Passenger),
   intent: z.string().optional(),
+  /** When the train leaves the boarding station, epoch ms: cancellation rules count from it. */
+  departsAt: z.number().optional(),
+  /** Passenger numbers (1-based) already cancelled. */
+  cancelled: z.array(z.number()).default([]),
 });
 
 export type BookingData = z.input<typeof BookingSchema>;
@@ -155,9 +163,91 @@ function settlePaid(tx: Database, pnr: string): void {
 
 const PaidInput = z.object({ intent: z.string() });
 
+const CancelInput = z.object({
+  passengers: z.array(z.number().int().min(1).max(6)).min(1).max(6),
+});
+
+/**
+ * Cancels the given passengers inside the step: frees their places, promotes whoever was
+ * waiting, marks them CAN and records one refund for them all.
+ */
+function cancelPassengers(
+  tx: Database,
+  data: z.output<typeof BookingSchema>,
+  seqs: readonly number[],
+  refundId: string,
+  now: number,
+  everyone: boolean,
+): void {
+  const run = tx
+    .query("SELECT id, status FROM runs WHERE train = ? AND date = ?")
+    .get(data.train, data.runDate) as {
+    id: number;
+    status: string;
+  } | null;
+  const perPassenger = Math.floor(data.fare / data.passengers.length);
+  let total = 0;
+  const reasons = new Set<string>();
+  for (const seq of seqs) {
+    const row = tx
+      .query("SELECT current_status AS status FROM passengers WHERE pnr = ? AND seq = ?")
+      .get(data.pnr, seq) as {
+      status: string;
+    } | null;
+    const status = row?.status.startsWith("CNF")
+      ? "CNF"
+      : row?.status.startsWith("RAC")
+        ? "RAC"
+        : "WL";
+    const result = refundFor({
+      status,
+      cls: data.cls as ClassCode,
+      quota: data.quota as QuotaCode,
+      farePaid: perPassenger,
+      departsAt: data.departsAt ?? now,
+      now,
+      charted: run?.status === "charted",
+    });
+    total += result.refund;
+    reasons.add(result.reason);
+    tx.run("UPDATE passengers SET current_status = 'CAN' WHERE pnr = ? AND seq = ?", [
+      data.pnr,
+      seq,
+    ]);
+  }
+  if (run !== null) {
+    releaseHolders(
+      tx,
+      run.id,
+      seqs.map((seq) => `${data.pnr}/${seq}`),
+    );
+    applyPromotions(tx, promote(tx, run.id, data.cls as ClassCode, data.quota as QuotaCode));
+  }
+  tx.run(
+    "INSERT INTO refunds (id, pnr, intent, amount, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [refundId, data.pnr, data.intent ?? null, total, [...reasons].join("; "), now],
+  );
+  if (everyone) setStatus(tx, data.pnr, "CANCELLED");
+}
+
 export const booking = flow("booking", {
   data: BookingSchema,
   per: ({ pnr }: { pnr: string }) => pnr,
+  effects: {
+    // The cancel step recorded the refund row; this starts its run once, however often it retries.
+    requestRefund: async ({ refundId }: { refundId: string }) => {
+      const row = db._db
+        .query("SELECT pnr, intent, amount FROM refunds WHERE id = ?")
+        .get(refundId) as {
+        pnr: string;
+        intent: string | null;
+        amount: number;
+      } | null;
+      if (row === null) return;
+      await refund.start({ refundId, pnr: row.pnr, intent: row.intent ?? "", amount: row.amount });
+      await refund.send({ refundId }, "submit", undefined, { eventId: `submit:${refundId}` });
+    },
+  },
   from: "server",
   initial: "new",
   external: ["paid", "payment_failed"],
@@ -238,7 +328,34 @@ export const booking = flow("booking", {
       },
     },
 
-    booked: { title: "Booked", on: { paid: ignore, payment_failed: ignore } },
+    booked: {
+      title: "Booked",
+      on: {
+        cancel: {
+          from: "page",
+          input: CancelInput,
+          handle({ input, data, db, to, fail, effect }) {
+            const wanted = [...new Set(input.passengers)].sort((a, b) => a - b);
+            const unknown = wanted.some(
+              (seq) => seq > data.passengers.length || data.cancelled.includes(seq),
+            );
+            if (unknown)
+              return fail({ passengers: "Choose passengers who are still on this booking." });
+            const cancelled = [...data.cancelled, ...wanted].sort((a, b) => a - b);
+            const everyone = cancelled.length === data.passengers.length;
+            const refundId = `rf-${data.pnr}-${wanted.join("-")}`;
+            // Handlers get no engine clock (docs/gaps.md), so the cancellation is timed here.
+            const now = Date.now();
+            db.write((tx) => cancelPassengers(tx, data, wanted, refundId, now, everyone));
+            effect("requestRefund", { refundId });
+            return everyone ? to("cancelled", { cancelled }) : to("booked", { cancelled });
+          },
+        },
+        paid: ignore,
+        payment_failed: ignore,
+      },
+    },
+    cancelled: { final: true, title: "Booking cancelled" },
 
     lapsed: {
       final: true,

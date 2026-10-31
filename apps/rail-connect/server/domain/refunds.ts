@@ -38,19 +38,36 @@ export function refundFor(input: RefundInput): Refund {
     return settle(input.farePaid, input.farePaid, "No refund on a confirmed Tatkal ticket");
   }
   if (input.charted) {
-    return settle(input.farePaid, input.farePaid, "No refund on a confirmed ticket after the chart is prepared");
+    return settle(
+      input.farePaid,
+      input.farePaid,
+      "No refund on a confirmed ticket after the chart is prepared",
+    );
   }
-  const flat = rules.flatCharge[input.cls] * (railConfig.classes[input.cls].ac ? 1 + rules.gstOnCharge : 1);
+  const flat =
+    rules.flatCharge[input.cls] * (railConfig.classes[input.cls].ac ? 1 + rules.gstOnCharge : 1);
   const hoursLeft = minutesLeft / 60;
   const [first, second] = rules.bands;
   if (first !== undefined && hoursLeft > first.hoursBefore) {
     return settle(input.farePaid, flat, "Cancelled more than 48 hours before departure");
   }
   if (first !== undefined && second !== undefined && hoursLeft > second.hoursBefore) {
-    return settle(input.farePaid, Math.max(flat, input.farePaid * first.share), "Cancelled 48 to 12 hours before departure");
+    return settle(
+      input.farePaid,
+      Math.max(flat, input.farePaid * first.share),
+      "Cancelled 48 to 12 hours before departure",
+    );
   }
   if (second !== undefined && hoursLeft > railConfig.chartingHoursBefore) {
-    return settle(input.farePaid, Math.max(flat, input.farePaid * second.share), "Cancelled 12 to 4 hours before departure");
+    return settle(
+      input.farePaid,
+      Math.max(flat, input.farePaid * second.share),
+      "Cancelled 12 to 4 hours before departure",
+    );
   }
-  return settle(input.farePaid, input.farePaid, "No refund on a confirmed ticket after the chart is prepared");
+  return settle(
+    input.farePaid,
+    input.farePaid,
+    "No refund on a confirmed ticket after the chart is prepared",
+  );
 }
