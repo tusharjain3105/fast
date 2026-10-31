@@ -7,6 +7,7 @@ import db from "../db";
 import { dispute } from "../flows/dispute.flow";
 import { canSeeZone, requireStaff } from "./admin/access.server";
 import { currentUser } from "./auth/session.server";
+import { announce } from "./dispute-chat.server";
 
 const OPEN_STATUSES = ["opened", "awaiting_operator", "awaiting_passenger", "escalated"];
 const CATEGORY_KEYS = Object.keys(DISPUTE_CATEGORIES) as [DisputeCategory, ...DisputeCategory[]];
@@ -154,7 +155,7 @@ export const passengerWrite = rpc(
   async ({ id, text, reopen }) => {
     const user = requireUser();
     if (disputeForUser(id, user.id) === null) throw error(404, "No such dispute.");
-    return outcome(
+    const result = outcome(
       await dispute.send(
         { disputeId: id },
         reopen ? "reopen" : "reply",
@@ -162,6 +163,8 @@ export const passengerWrite = rpc(
         { actor: `user:${user.id}` },
       ),
     );
+    if (result.ok) announce(id);
+    return result;
   },
   { response: SendResult },
 );
@@ -174,9 +177,11 @@ export const staffWrite = rpc(
   async ({ id, text, action }) => {
     const staff = requireStaff();
     if (disputeForStaff(id) === null) throw error(404, "No such dispute.");
-    return outcome(
+    const result = outcome(
       await dispute.send({ disputeId: id }, action, { text }, { actor: `staff:${staff.id}` }),
     );
+    if (result.ok) announce(id);
+    return result;
   },
   { response: SendResult },
 );

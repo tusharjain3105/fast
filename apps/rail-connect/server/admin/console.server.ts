@@ -107,3 +107,36 @@ export const chartNow = rpc(
   },
   { response: z.object({ status: z.string() }) },
 );
+
+export interface AdminDispute {
+  id: string;
+  pnr: string;
+  train: string;
+  zone: string | null;
+  category: string;
+  status: string;
+  updatedAt: number;
+}
+
+const DISPUTE_ORDER = `CASE d.status WHEN 'escalated' THEN 0 WHEN 'awaiting_operator' THEN 1
+  WHEN 'awaiting_passenger' THEN 2 ELSE 3 END`;
+
+/** The zone's disputes, the ones waiting on staff first. */
+export function listDisputes(staff: Staff, status: string): AdminDispute[] {
+  const zone = zoneCondition(staff, "d");
+  const where = [zone.sql];
+  const params: string[] = [...zone.params];
+  if (status === "open") {
+    where.push("d.status IN ('opened', 'awaiting_operator', 'awaiting_passenger', 'escalated')");
+  } else if (status !== "") {
+    where.push("d.status = ?");
+    params.push(status);
+  }
+  return db._db
+    .query(
+      `SELECT d.id, d.pnr, b.train, d.zone, d.category, d.status, d.updated_at AS updatedAt
+       FROM disputes d JOIN bookings b ON b.pnr = d.pnr
+       WHERE ${where.join(" AND ")} ORDER BY ${DISPUTE_ORDER}, d.updated_at DESC LIMIT 100`,
+    )
+    .all(...params) as AdminDispute[];
+}

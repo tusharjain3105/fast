@@ -69,6 +69,7 @@ export function Composer(props: {
   placeholder: string;
   action: string;
   send: (text: string) => Promise<string | null>;
+  typed?: () => void;
 }): Node {
   const text = state("");
   const busy = state(false);
@@ -100,6 +101,7 @@ export function Composer(props: {
         placeholder={read(props.placeholder)}
         className={inputClass}
         bind:value={text}
+        onInput={() => props.typed?.()}
       />
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-wl" role="alert">
@@ -114,5 +116,40 @@ export function Composer(props: {
         </Button>
       </div>
     </form>
+  ) as Node;
+}
+
+/** Adds a message the chat announced, once: the sender's own rpc and the socket both report it. */
+export function withMessage<T extends { messages: readonly ThreadMessage[]; status: string }>(
+  thread: T,
+  message: ThreadMessage,
+  status: string,
+): T {
+  const known = thread.messages.some((existing) => existing.id === message.id);
+  return { ...thread, status, messages: known ? thread.messages : [...thread.messages, message] };
+}
+
+/** Whether the chat is connected, and the other side typing. */
+export function ChatLine(props: {
+  live: { readonly value: boolean };
+  otherTyping: { readonly value: boolean };
+  other: string;
+}): Node {
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs text-muted">
+      <span data-testid="typing" aria-live="polite">
+        {compute(() => (props.otherTyping.value ? `${read(props.other)} is typing...` : ""))}
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span
+          className={compute(() =>
+            cx("size-2 rounded-full", props.live.value ? "bg-cnf" : "bg-regret"),
+          )}
+        />
+        <span data-testid="chat-status">
+          {compute(() => (props.live.value ? "Live" : "Connecting"))}
+        </span>
+      </span>
+    </div>
   ) as Node;
 }
