@@ -360,6 +360,16 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - A payment of the wrong amount or for another booking, or money after a decline or timeout, is refunded, never accepted or dropped.
 - Zod runs `jitless` in the browser to stay inside Fast's default CSP.
 
+### Calls made during M3 (Claude, owner away)
+
+- Each passenger holds their own places (`<pnr>/<seq>`); promotion stays within the quota until charting.
+- GST applies to the flat cancellation charge on AC classes only; the 25% and 50% bands never charge less than the flat charge.
+- Cancellation is timed by the server clock (flow handlers have no engine clock).
+- Refunds above INR 5,000 wait in `needs_approval` with no automatic escalation until M6 adds one.
+- The clock is an hour of one-minute `flow.steps` per run, keyed by the hour, started from the root middleware's first request.
+- A step that promotes other bookings notes them in `booking_updates`; an effect sends each a `promoted` event so open pages refresh.
+- The cancel dialog is a fixed overlay, not a `<Portal>` (handlers inside portal content do not fire).
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.

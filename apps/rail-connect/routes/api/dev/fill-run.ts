@@ -1,0 +1,40 @@
+import { error } from "@fast/core";
+import { route } from "@fast/core/server";
+import { z } from "zod";
+
+import db from "../../../db";
+import { ensureRun } from "../../../server/domain/inventory.server";
+import { emptyMask, occupy } from "../../../server/domain/segments";
+
+// Development only: fills a run's class so a test can reach RAC and the waitlist. Every place
+// of the class, RAC halves included, is taken end to end except `leave` general-quota places.
+export const POST = route(
+  {
+    body: z.object({
+      train: z.string(),
+      date: z.string(),
+      cls: z.enum(["1A", "2A", "3A", "3E", "SL", "CC", "EC", "2S"]),
+      leave: z.number().int().min(0).max(50),
+    }),
+    response: z.object({ run: z.number() }),
+  },
+  ({ body }) => {
+    if (process.env.NODE_ENV === "production") throw error(404, "Not found");
+    const database = db._db;
+    const run = ensureRun(database, body.train, body.date);
+    const full = occupy(emptyMask(run.segments), 0, run.segments);
+    database.run("UPDATE berths SET occupied = ? WHERE run = ? AND cls = ?", [full, run.id, body.cls]);
+    const left = database
+      .query("SELECT coach, berth_no AS berthNo FROM berths WHERE run = ? AND cls = ? AND quota = 'GN' ORDER BY coach, berth_no LIMIT ?")
+      .all(run.id, body.cls, body.leave) as { coach: string; berthNo: number }[];
+    for (const place of left) {
+      database.run("UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = 0", [
+        emptyMask(run.segments),
+        run.id,
+        place.coach,
+        place.berthNo,
+      ]);
+    }
+    return { run: run.id };
+  },
+);

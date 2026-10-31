@@ -1,4 +1,13 @@
-import { compute, error, For, type LoaderArgs, type PageProps, query, Show } from "@fast/core";
+import {
+  compute,
+  error,
+  For,
+  type LoaderArgs,
+  type PageProps,
+  query,
+  Show,
+  state,
+} from "@fast/core";
 
 import { booking } from "../../../../flows/booking.flow";
 import { currentUser } from "../../../../server/auth/session.server";
@@ -7,10 +16,13 @@ import {
   bookingFor,
   myBooking,
   type PassengerRow,
+  refundPreview,
 } from "../../../../server/booking.server";
 import { cx } from "../../../../ui/cx";
 import { formatDate, formatRupees } from "../../../../ui/format";
 import { Card } from "../../../../ui/primitives";
+import { Button } from "../../../../ui/primitives/button";
+import { Dialog } from "../../../../ui/primitives/dialog";
 import { ClassChip } from "../../../../ui/rail/class-chip";
 
 export function loader({ params }: LoaderArgs<"/bookings/[pnr]">): BookingDetails {
@@ -31,6 +43,7 @@ const STATUS_TONE: Record<string, string> = {
   HELD: "text-muted",
   PAYING: "text-muted",
   LAPSED: "text-regret",
+  CANCELLED: "text-regret",
   FAILED: "text-wl",
   ABANDONED: "text-regret",
 };
@@ -38,6 +51,7 @@ const STATUS_TONE: Record<string, string> = {
 function tone(passengerStatus: string): string {
   if (passengerStatus.startsWith("CNF")) return "text-cnf";
   if (passengerStatus.startsWith("RAC")) return "text-rac";
+  if (passengerStatus.startsWith("CAN")) return "text-regret";
   return "text-wl";
 }
 
@@ -52,6 +66,28 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
     { key: `booking-${data.pnr}` },
   );
   const details = compute(() => fresh.data.value ?? data);
+  const cancellable = compute(() =>
+    ["CONFIRMED", "RAC", "WAITLISTED"].includes(details.value.status),
+  );
+  const chosen = state<number[]>([]);
+  const preview = state<{ refund: number; charge: number } | null>(null);
+  const confirming = state(false);
+
+  function toggle(seq: number, on: boolean): void {
+    const rest = chosen.peek().filter((item) => item !== seq);
+    chosen.value = on ? [...rest, seq] : rest;
+  }
+
+  async function review(): Promise<void> {
+    preview.value = await refundPreview(data.pnr, [...chosen.peek()]);
+    confirming.value = true;
+  }
+
+  async function cancel(): Promise<void> {
+    await run.send("cancel", { passengers: [...chosen.peek()] });
+    confirming.value = false;
+    chosen.value = [];
+  }
 
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_20rem] lg:items-start">
@@ -95,16 +131,31 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
             <For each={compute(() => details.value.passengers)}>
               {(passenger: PassengerRow) => (
                 <li
-                  key={String(passenger.seq)}
+                  key={`${passenger.seq}-${passenger.currentStatus}`}
                   data-testid="passenger"
-                  className="grid grid-cols-[1fr_auto] gap-2 py-2"
+                  className="grid grid-cols-[1fr_auto] items-center gap-2 py-2"
                 >
-                  <span>
-                    {passenger.name}{" "}
-                    <span className="text-sm text-muted">
-                      {passenger.age} {passenger.gender}
+                  <label className="flex items-center gap-3">
+                    <Show
+                      when={compute(
+                        () => cancellable.value && !passenger.currentStatus.startsWith("CAN"),
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-[var(--color-action)]"
+                        onChange={(_event: Event, el: HTMLInputElement) =>
+                          toggle(passenger.seq, el.checked)
+                        }
+                      />
+                    </Show>
+                    <span>
+                      {passenger.name}{" "}
+                      <span className="text-sm text-muted">
+                        {passenger.age} {passenger.gender}
+                      </span>
                     </span>
-                  </span>
+                  </label>
                   <span
                     className={cx(
                       "tabular font-mono text-sm font-semibold",
@@ -117,8 +168,63 @@ export default function BookingPage({ data }: PageProps<typeof loader>): Node {
               )}
             </For>
           </ul>
+          <Show when={cancellable}>
+            <div className="flex justify-end">
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={compute(() => chosen.value.length === 0)}
+                onClick={() => void review()}
+              >
+                Cancel selected
+              </Button>
+            </div>
+          </Show>
+          <Show when={compute(() => details.value.refunds.length > 0)}>
+            <div className="grid gap-1 border-t border-line pt-3 text-sm">
+              <h2 className="font-semibold">Refunds</h2>
+              <For each={compute(() => details.value.refunds)}>
+                {(refundRow: { id: string; amount: number; status: string; reason: string }) => (
+                  <p
+                    key={`${refundRow.id}-${refundRow.status}`}
+                    data-testid="refund"
+                    className="flex justify-between gap-2"
+                  >
+                    <span className="text-muted">{refundRow.reason}</span>
+                    <span className="tabular font-semibold">
+                      {formatRupees(refundRow.amount)}{" "}
+                      {refundRow.status === "paid"
+                        ? "refunded"
+                        : refundRow.status.replace("_", " ")}
+                    </span>
+                  </p>
+                )}
+              </For>
+            </div>
+          </Show>
         </Card>
       </section>
+      <Dialog
+        open={confirming}
+        onClose={() => (confirming.value = false)}
+        title="Cancel these passengers?"
+      >
+        <p className="text-sm">
+          {compute(() =>
+            preview.value === null
+              ? ""
+              : `Refund ${formatRupees(preview.value.refund)} (cancellation charge ${formatRupees(preview.value.charge)}).`,
+          )}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => (confirming.value = false)}>
+            Keep booking
+          </Button>
+          <Button variant="danger" disabled={run.pending} onClick={() => void cancel()}>
+            Yes, cancel
+          </Button>
+        </div>
+      </Dialog>
       <aside>
         <Card className="grid gap-2 p-4 text-sm">
           <div className="flex items-center justify-between">

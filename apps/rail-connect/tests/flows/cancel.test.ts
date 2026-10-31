@@ -133,3 +133,18 @@ describe("booking flow: dropped at charting", () => {
     expect(t.state).toBe("cancelled");
   });
 });
+
+describe("booking flow: promotions are announced", () => {
+  it("a cancellation that promotes another booking queues an announcement", async () => {
+    const { t } = await booked(1);
+    await t.send("cancel", { passengers: [1] }, { eventId: "c-ann" });
+    expect(t.effects.names()).toContain("announce");
+  });
+
+  it("a promoted booking moves on without changing state", async () => {
+    const { t } = await booked(1);
+    const result = await t.send("promoted", undefined, { eventId: "p1" });
+    expect(result.applied).toBe(true);
+    expect(t.state).toBe("booked");
+  });
+});

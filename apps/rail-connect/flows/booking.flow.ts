@@ -14,6 +14,7 @@ import { flow, ignore } from "@fast/core/flow";
 import { z } from "zod";
 
 import type { ClassCode, QuotaCode } from "../configs/rail.config";
+import db from "../db";
 import {
   allocate,
   describe,
@@ -71,9 +72,28 @@ function setStatus(tx: Database, pnr: string, status: string): void {
 /** Writes promoted passengers' new statuses (holders are "<pnr>/<seq>"). */
 export function applyPromotions(tx: Database, changes: readonly Promotion[]): void {
   const update = tx.prepare("UPDATE passengers SET current_status = ? WHERE pnr = ? AND seq = ?");
+  const changed = new Set<string>();
   for (const change of changes) {
     const [pnr, seq] = change.holder.split("/");
-    update.run(change.to, pnr ?? "", Number(seq));
+    if (pnr === undefined) continue;
+    update.run(change.to, pnr, Number(seq));
+    changed.add(pnr);
+  }
+  const note = tx.prepare("INSERT INTO booking_updates (pnr) VALUES (?)");
+  for (const pnr of changed) note.run(pnr);
+}
+
+/** Tells every booking a step promoted, so its open page refreshes; each note is sent once. */
+async function announcePromotions(): Promise<void> {
+  const notes = db._db.query("SELECT id, pnr FROM booking_updates ORDER BY id").all() as {
+    id: number;
+    pnr: string;
+  }[];
+  for (const note of notes) {
+    await booking.send({ pnr: note.pnr }, "promoted", undefined, {
+      eventId: `promoted:${note.id}`,
+    });
+    db._db.run("DELETE FROM booking_updates WHERE id = ?", [note.id]);
   }
 }
 
@@ -235,6 +255,7 @@ export const booking = flow("booking", {
   effects: {
     // The cancel step recorded the refund row; this starts its run once, however often it retries.
     requestRefund: ({ refundId }: { refundId: string }) => startRefund(refundId),
+    announce: () => announcePromotions(),
   },
   from: "server",
   initial: "new",
@@ -336,6 +357,7 @@ export const booking = flow("booking", {
             const now = Date.now();
             db.write((tx) => cancelPassengers(tx, data, wanted, refundId, now, everyone));
             effect("requestRefund", { refundId });
+            effect("announce", {});
             return everyone ? to("cancelled", { cancelled }) : to("booked", { cancelled });
           },
         },
@@ -352,6 +374,8 @@ export const booking = flow("booking", {
               : to("booked", { cancelled });
           },
         },
+        // Someone else's cancellation moved these passengers up: a step, so open pages refresh.
+        promoted: { handle: ({ to }) => to("booked") },
         paid: ignore,
         payment_failed: ignore,
       },
@@ -361,17 +385,26 @@ export const booking = flow("booking", {
     lapsed: {
       final: true,
       title: "Booking lapsed",
-      enter: ({ data, db }) => db.write((tx) => releaseSeats(tx, data.pnr, "LAPSED")),
+      enter({ data, db, effect }) {
+        db.write((tx) => releaseSeats(tx, data.pnr, "LAPSED"));
+        effect("announce", {});
+      },
     },
     failed: {
       final: true,
       title: "Payment failed",
-      enter: ({ data, db }) => db.write((tx) => releaseSeats(tx, data.pnr, "FAILED")),
+      enter({ data, db, effect }) {
+        db.write((tx) => releaseSeats(tx, data.pnr, "FAILED"));
+        effect("announce", {});
+      },
     },
     abandoned: {
       final: true,
       title: "Booking cancelled",
-      enter: ({ data, db }) => db.write((tx) => releaseSeats(tx, data.pnr, "ABANDONED")),
+      enter({ data, db, effect }) {
+        db.write((tx) => releaseSeats(tx, data.pnr, "ABANDONED"));
+        effect("announce", {});
+      },
     },
   },
 });

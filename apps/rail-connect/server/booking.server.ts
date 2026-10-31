@@ -157,6 +157,7 @@ export interface BookingDetails {
   status: string;
   intent: string | null;
   passengers: PassengerRow[];
+  refunds: { id: string; amount: number; status: string; reason: string }[];
 }
 
 /** A booking as its owner sees it, or null when it is not theirs. */
@@ -167,7 +168,7 @@ export function bookingFor(pnr: string, userId: number): BookingDetails | null {
          b.to_code AS toCode, b.cls, b.quota, b.fare_paise AS fare, b.status, b.payment_intent AS intent
        FROM bookings b JOIN trains t ON t.number = b.train WHERE b.pnr = ? AND b.user_id = ?`,
     )
-    .get(pnr, userId) as Omit<BookingDetails, "passengers"> | null;
+    .get(pnr, userId) as Omit<BookingDetails, "passengers" | "refunds"> | null;
   if (row === null) return null;
   const passengers = db._db
     .query(
@@ -175,7 +176,10 @@ export function bookingFor(pnr: string, userId: number): BookingDetails | null {
        FROM passengers WHERE pnr = ? ORDER BY seq`,
     )
     .all(pnr) as PassengerRow[];
-  return { ...row, passengers };
+  const refunds = db._db
+    .query("SELECT id, amount, status, reason FROM refunds WHERE pnr = ? ORDER BY created_at")
+    .all(pnr) as BookingDetails["refunds"];
+  return { ...row, passengers, refunds };
 }
 
 const PassengerJson = z.object({
@@ -200,6 +204,9 @@ export const BookingJson = z.object({
   status: z.string(),
   intent: z.string().nullable(),
   passengers: z.array(PassengerJson),
+  refunds: z.array(
+    z.object({ id: z.string(), amount: z.number(), status: z.string(), reason: z.string() }),
+  ),
 });
 
 /** Refreshes the booking page after its run moves (payment confirmed, lapsed). */
