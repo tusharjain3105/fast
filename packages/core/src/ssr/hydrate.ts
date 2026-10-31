@@ -60,6 +60,7 @@ import {
   _setHydrationData,
   _setSSRStringMode,
 } from "../reactivity/env";
+import { _beginPersistedHydration, _restorePersistedAfterHydration } from "../reactivity/persist";
 
 // Coerce signal value to display string.
 function stringify(val: unknown): string {
@@ -414,10 +415,12 @@ export function hydrateApp(Page: FastComponent): void {
 
   // Phase 0: Parse SSR state for hydration
   const stateEl = document.getElementById("fast-state");
+  _beginPersistedHydration({});
   if (stateEl) {
     try {
       const data = JSON.parse(stateEl.textContent || "{}");
       _setHydrationData(data);
+      _beginPersistedHydration(data);
     } catch (e) {
       console.error("[fast] Failed to parse SSR hydration state:", e);
     }
@@ -463,6 +466,8 @@ export function hydrateApp(Page: FastComponent): void {
   // Last, so every handler sees its subtree's events and reactive props attached.
   fireMountLifecycles(root);
   hydrateHoles(holes);
+  // Stored values the server could not render, applied now that the DOM matches (PRD-140).
+  _restorePersistedAfterHydration(true);
 }
 
 const hydratedApps = new WeakMap<ParentNode, CleanupScope>();
@@ -493,6 +498,7 @@ export function _hydrateInto(
   insert?: () => void,
 ): void {
   _setHydrationData(state);
+  _beginPersistedHydration(state);
 
   _resetSSRRegistry();
   _resetEventRegistry();
@@ -527,4 +533,5 @@ export function _hydrateInto(
   for (const el of mountRoots) _markAllLinks(el);
   for (const el of mountRoots) fireMountLifecycles(el);
   hydrateHoles(holes);
+  _restorePersistedAfterHydration(false);
 }
