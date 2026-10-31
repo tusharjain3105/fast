@@ -85,6 +85,12 @@ test.describe("disputes: live chat", () => {
       "Looking at the payment now.",
     );
     await expect(passenger.getByTestId("dispute-status")).toHaveText("Waiting for you");
+    // Typing right after a send still shows: the throttle restarts with each message.
+    await operator.getByLabel("Reply to the passenger").pressSequentially("One more", {
+      delay: 20,
+    });
+    await expect(passenger.getByTestId("typing")).toHaveText("The operator is typing...");
+    await operator.getByLabel("Reply to the passenger").fill("");
 
     await passenger.getByLabel("Write to the operator").fill("<script>alert(1)</script>");
     await passenger.getByRole("button", { name: "Send" }).click();

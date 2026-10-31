@@ -62,7 +62,7 @@ export default function AdminDispute({ data }: PageProps<typeof loader>): Node {
           <h1 className="font-display text-3xl font-bold">
             {DISPUTE_CATEGORIES[data.category as keyof typeof DISPUTE_CATEGORIES]}
           </h1>
-          <DisputeStatus status={compute(() => thread.value.status)} />
+          <DisputeStatus status={compute(() => thread.value.status)} viewer="staff" />
         </div>
         <Card className="grid gap-4 p-4">
           <MessageList messages={compute(() => thread.value.messages)} me="staff" />

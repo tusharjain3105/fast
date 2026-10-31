@@ -33,7 +33,7 @@ export default function Audit({ data }: PageProps<typeof loader>): Node {
         </select>
       </div>
       {data.rows.length === 0 ? <p className="text-muted">Nothing recorded.</p> : null}
-      <Card className="overflow-x-auto">
+      <Card className={data.rows.length === 0 ? "hidden" : "overflow-x-auto"}>
         <table className="w-full min-w-[44rem] text-sm">
           <thead>
             <tr className="bg-sunken text-left text-xs uppercase tracking-wide text-muted">

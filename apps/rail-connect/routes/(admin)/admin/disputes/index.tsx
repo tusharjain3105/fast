@@ -60,7 +60,7 @@ export default function AdminDisputes({ data }: PageProps<typeof loader>): Node 
                   <span className="font-mono">{item.train}</span> {item.zone}
                 </span>
               </span>
-              <DisputeStatus status={item.status} />
+              <DisputeStatus status={item.status} viewer="staff" />
             </a>
           </li>
         ))}

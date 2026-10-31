@@ -32,6 +32,8 @@ export function disputeChat(
     if (frame === undefined) return;
     if (frame.type === "message") {
       otherTyping.value = false;
+      // A message ends a burst of typing: the next keystroke announces itself at once.
+      lastSent = 0;
       onUpdate(frame.message, frame.status);
       return;
     }
