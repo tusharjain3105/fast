@@ -8,6 +8,7 @@ import { dispute } from "../flows/dispute.flow";
 import { canSeeZone, requireStaff } from "./admin/access.server";
 import { currentUser } from "./auth/session.server";
 import { announce } from "./dispute-chat.server";
+import { withinLimit } from "./limits.server";
 
 const OPEN_STATUSES = ["opened", "awaiting_operator", "awaiting_passenger", "escalated"];
 const CATEGORY_KEYS = Object.keys(DISPUTE_CATEGORIES) as [DisputeCategory, ...DisputeCategory[]];
@@ -111,6 +112,7 @@ export const raiseDispute = rpc(
   ]),
   async ({ pnr, category, text }) => {
     const user = requireUser();
+    withinLimit("disputeRaise");
     const check = raiseCheck(user.id, pnr);
     if (!check.ok) throw error(409, check.reason);
     const disputeId = `dp_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -160,6 +162,7 @@ export const passengerWrite = rpc(
   z.tuple([z.object({ id: DisputeId, text: Text, reopen: z.boolean().default(false) })]),
   async ({ id, text, reopen }) => {
     const user = requireUser();
+    withinLimit("disputeMessage");
     if (disputeForUser(id, user.id) === null) throw error(404, "No such dispute.");
     const result = outcome(
       await dispute.send(
@@ -182,6 +185,7 @@ export const staffWrite = rpc(
   ]),
   async ({ id, text, action }) => {
     const staff = requireStaff();
+    withinLimit("disputeMessage");
     if (disputeForStaff(id) === null) throw error(404, "No such dispute.");
     const result = outcome(
       await dispute.send({ disputeId: id }, action, { text }, { actor: `staff:${staff.id}` }),

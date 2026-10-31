@@ -51,12 +51,11 @@ describe("myBooking() and refundPreview()", () => {
 
 describe("myTrip()", () => {
   it("is refused to others", async () => {
-    expect(
-      (await call(MODULE, "myTrip", ["trip_0123456789abcdef"], { as: stranger })).error,
-    ).toBe("No such trip.");
+    expect((await call(MODULE, "myTrip", ["trip_0123456789abcdef"], { as: stranger })).error).toBe(
+      "No such trip.",
+    );
     expect((await call(MODULE, "myTrip", ["trip_0123456789abcdef"])).error).toBe(
       "Sign in to see your trip.",
     );
   });
 });
-

@@ -2,22 +2,19 @@ import { error, type LoaderArgs, type PageProps } from "@fast/core";
 import { route } from "@fast/core/server";
 import { z } from "zod";
 
-import db from "../../../db";
+import { limits } from "../../../configs/limits.config";
 import { publicPnr, type PublicPnr } from "../../../server/domain/pnr.server";
-import { clientKey, rateLimit } from "../../../server/domain/rate-limit.server";
+import { clientAddress, hit, limitMessage } from "../../../server/limits.server";
 import { cx } from "../../../ui/cx";
 import { formatDate } from "../../../ui/format";
 import { Card } from "../../../ui/primitives";
 import { ClassChip } from "../../../ui/rail/class-chip";
 
-const LOOKUPS = 30;
-const WINDOW_MS = 10 * 60_000;
-
 /** Rate limited per client address: PNRs are 10 digits, so they must not be cheap to sweep. */
 function lookup(pnr: string, request: Request): PublicPnr {
-  if (!rateLimit(db._db, `pnr:${clientKey(request)}`, LOOKUPS, WINDOW_MS)) {
-    throw error(429, "Too many PNR checks. Try again in a few minutes.");
-  }
+  // Per address even when signed in: the lookup is public, and sweeping is what it guards.
+  const result = hit(`pnr:addr:${clientAddress(request)}`, limits.pnr);
+  if (!result.allowed) throw error(429, limitMessage(result.retryAfter));
   const view = publicPnr(pnr);
   if (view === null) throw error(404, "No such PNR");
   return view;

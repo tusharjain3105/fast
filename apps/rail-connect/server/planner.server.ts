@@ -11,6 +11,7 @@ import { legOf, trainCache } from "./domain/planner/legs.server";
 import { splitOptions } from "./domain/planner/split.server";
 import { type Itinerary, itinerary } from "./domain/planner/types";
 import { trainsBetween } from "./domain/search.server";
+import { withinLimit } from "./limits.server";
 
 const PlanInput = z.object({
   from: z.string().min(1).max(8),
@@ -40,7 +41,9 @@ function ranked(options: Itinerary[], prefer: Preference): PlannedOption[] {
   });
 }
 
+/** Every batch is limited, and a dev-tools request can make one fail on purpose. */
 function failIfAsked(plan: Plan, batch: string): void {
+  withinLimit("planner");
   if (plan.fail === batch && devToolsEnabled())
     throw error(500, `The ${batch} batch failed on purpose.`);
 }

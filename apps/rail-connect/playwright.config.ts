@@ -21,6 +21,7 @@ export default defineConfig({
     port: PORT,
     timeout: 30_000,
     reuseExistingServer: e2eReuse(),
-    env: { RAIL_DEV_TOOLS: "1" },
+    // One trusted proxy hop, so a test can stand in for different client addresses.
+    env: { RAIL_DEV_TOOLS: "1", RAIL_TRUSTED_PROXY_HOPS: "1" },
   },
 });

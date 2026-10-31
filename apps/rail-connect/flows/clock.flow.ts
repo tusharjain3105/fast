@@ -11,6 +11,7 @@ import {
   pendingDrops,
   requestedRefunds,
 } from "../server/domain/charting.server";
+import { sweepLimits } from "../server/limits.server";
 import { booking } from "./booking.flow";
 import { startRefund } from "./refund.flow";
 
@@ -22,6 +23,7 @@ export const TICKS_PER_RUN = 60;
  * half-way is finished by the next one.
  */
 export async function clockWork(now: number): Promise<void> {
+  sweepLimits(now);
   chartDueRuns(now);
   for (const drop of pendingDrops()) {
     const result = await booking.send(

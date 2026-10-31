@@ -13,7 +13,8 @@ const admin = user("admin");
 describe("chartNow()", () => {
   it("passengers and other zones are refused; a run far from departure is not charted early", async () => {
     const run = ensureRun(db._db, "12951", "2027-09-30");
-    const chart = (as?: number) => call("server/admin/console.server.ts", "chartNow", [run.id], { as });
+    const chart = (as?: number) =>
+      call("server/admin/console.server.ts", "chartNow", [run.id], { as });
     expect((await chart()).error).toBe("Sign in to use the console.");
     expect((await chart(passenger)).error).toBe("The console is for operators.");
     expect((await chart(nr)).error).toBe("No such run.");
@@ -30,7 +31,8 @@ describe("decideRefund() and setRole()", () => {
 
   it("are for admins only", async () => {
     for (const as of [passenger, wr]) {
-      const refused = as === passenger ? "The console is for operators." : "Only admins can do that.";
+      const refused =
+        as === passenger ? "The console is for operators." : "Only admins can do that.";
       expect(
         (await call(MODULE, "decideRefund", [{ id: "rf_x", decision: "approve" }], { as })).error,
       ).toBe(refused);
@@ -47,8 +49,11 @@ describe("decideRefund() and setRole()", () => {
         .error,
     ).toBe("Ask another admin to change your own role.");
     expect(
-      (await call(MODULE, "setRole", [{ id: passenger, role: "operator", zone: "ZZ" }], { as: admin }))
-        .error,
+      (
+        await call(MODULE, "setRole", [{ id: passenger, role: "operator", zone: "ZZ" }], {
+          as: admin,
+        })
+      ).error,
     ).toBe("An operator needs a zone that runs trains.");
     const changed = await call(
       MODULE,
@@ -58,7 +63,9 @@ describe("decideRefund() and setRole()", () => {
     );
     expect(changed.value).toEqual({ role: "operator", zone: "WR" });
     // Rolled back: the user and the audit log are as they were.
-    const row = db._db.query("SELECT role FROM users WHERE id = ?").get(passenger) as { role: string };
+    const row = db._db.query("SELECT role FROM users WHERE id = ?").get(passenger) as {
+      role: string;
+    };
     expect(row.role).toBe("passenger");
   });
 });
