@@ -377,6 +377,14 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - `?at=` replays the simulation from any moment, open in production (it is a simulation); `?every=` and `?once=` shape the stream for tests.
 - Station pages stay static; no "arriving soon" there.
 
+### Calls made during M5 (Claude, owner away)
+
+- The Claude planner is not built: it needs an API key only the owner can give. The rules planner (score by preference plus risk penalties, template explanations) is the real fallback the spec describes, and is what ships.
+- One change of train in v1 (two later); layover 45 minutes to 8 hours; nearby stations within 5 km, road time = km at 15 km/h plus 30 minutes.
+- One split per train: the halt with the most seats on its tighter leg; an RAC second leg is a flagged fallback, a waitlisted one is not offered.
+- Connections are priced earliest-arrival first, at most 20.
+- A trip's payment carries the trip id; a leg that lapses before the money lands gets its share refunded.
+
 ## 21. Left to the builder
 
 - Tailwind setup and component APIs in `ui/`, within the M0 identity.
