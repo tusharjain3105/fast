@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { signInWithPassword } from "./helpers";
+import { inDays, signInWithPassword, untilHydrated } from "./helpers";
 
 test.describe("operations console", () => {
   test("a signed-out visitor is sent to sign in", async ({ page }) => {
@@ -104,5 +104,85 @@ test.describe("console: bookings and runs", () => {
 
     await passenger.reload();
     await expect(passenger.getByTestId("passenger").first()).toContainText("CAN/WL");
+  });
+});
+
+test.describe("console: admin pages", () => {
+  test("an operator cannot reach the admin pages", async ({ page }) => {
+    await signInWithPassword(page, "9000000002", "/");
+    for (const path of ["/admin/refunds", "/admin/users", "/admin/outbox", "/admin/audit"]) {
+      const response = await page.goto(path);
+      expect(response?.status(), path).toBe(403);
+    }
+  });
+
+  test("an admin approves a refund over INR 5,000 once, however often it is clicked", async ({
+    browser,
+  }) => {
+    const passenger = await (await browser.newContext()).newPage();
+    await signInWithPassword(passenger, "9000000010", "/");
+    await passenger.goto(`/book/12952?date=${inDays(40)}&from=NDLS&to=BCT&cls=1A&quota=GN`);
+    await passenger.getByRole("button", { name: "Add passenger" }).click();
+    for (const [index, name] of ["Big Refund", "Second Seat"].entries()) {
+      await passenger.getByLabel("Name", { exact: true }).nth(index).fill(name);
+      await passenger.getByLabel("Age").nth(index).fill("40");
+      await passenger.getByLabel("Gender").nth(index).selectOption("M");
+    }
+    await passenger.getByRole("button", { name: /Continue to pay/ }).click();
+    await passenger.getByRole("button", { name: /^Pay/ }).click();
+    await expect(passenger).toHaveURL(/\/bookings\/\d{10}$/, { timeout: 20_000 });
+    const pnr = passenger.url().split("/").at(-1) ?? "";
+    await untilHydrated(passenger, () => passenger.reload());
+    await passenger.getByRole("checkbox", { name: /Big Refund/ }).check();
+    await passenger.getByRole("checkbox", { name: /Second Seat/ }).check();
+    await passenger.getByRole("button", { name: "Cancel selected" }).click();
+    await passenger.getByRole("button", { name: "Yes, cancel" }).click();
+    await expect(passenger.getByTestId("refund")).toContainText("needs approval");
+
+    const admin = await (await browser.newContext()).newPage();
+    await signInWithPassword(admin, "9000000001", "/");
+    await untilHydrated(admin, () => admin.goto("/admin/refunds"));
+    const row = admin.getByTestId("pending-refund").filter({ hasText: pnr });
+    await row.getByRole("button", { name: "Approve" }).dblclick();
+    await expect(row).toContainText("Paid");
+
+    await passenger.reload();
+    await expect(passenger.getByTestId("refund")).toContainText("refunded");
+
+    await admin.goto(`/admin/audit?entity=refund`);
+    await expect(admin.getByTestId("audit-row").filter({ hasText: "refund.approve" })).toHaveCount(
+      1,
+    );
+  });
+
+  test("an admin changes a role and the change is audited", async ({ page }) => {
+    await signInWithPassword(page, "9000000001", "/");
+    await untilHydrated(page, () => page.goto("/admin/users?q=9000000003"));
+    const row = page.getByTestId("user-row").filter({ hasText: "9000000003" });
+    await row.getByLabel("Zone").fill("CR");
+    await row.getByRole("button", { name: "Save" }).click();
+    await expect(row).toContainText("Saved");
+
+    await page.goto("/admin/audit?entity=user");
+    await expect(page.getByTestId("audit-row").first()).toContainText("user.role");
+    await expect(page.getByTestId("audit-row").first()).toContainText('"zone":"CR"');
+
+    await untilHydrated(page, () => page.goto("/admin/users?q=9000000003"));
+    await row.getByLabel("Zone").fill("NR");
+    await row.getByRole("button", { name: "Save" }).click();
+    await expect(row).toContainText("Saved");
+  });
+
+  test("the outbox shows the messages the app sent", async ({ browser, page }) => {
+    const visitor = await (await browser.newContext()).newPage();
+    await untilHydrated(visitor, () => visitor.goto("/login"));
+    await visitor.getByLabel("Mobile number or email").fill("9000000011");
+    await visitor.getByRole("button", { name: "Continue" }).click();
+    await visitor.getByRole("button", { name: "Text me a code instead" }).click();
+    await expect(visitor.getByLabel("6-digit code")).toBeVisible();
+
+    await signInWithPassword(page, "9000000001", "/");
+    await page.goto("/admin/outbox");
+    await expect(page.getByTestId("outbox-row").first()).toContainText("+919000000011");
   });
 });

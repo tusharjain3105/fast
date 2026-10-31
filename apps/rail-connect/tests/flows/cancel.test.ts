@@ -122,6 +122,25 @@ describe("refund flow", () => {
   });
 });
 
+describe("refund flow: admin decisions", () => {
+  it("an approval is audited, and a second click is a duplicate that pays nothing more", async () => {
+    const t = testFlow(refund, {
+      data: { refundId: "rf-3", pnr: "1", intent: "pi_1", amount: 600_000 },
+      key: { refundId: "rf-3" },
+    });
+    await migrate(t.database);
+    await t.send("submit");
+    await t.send("approve", undefined, { actor: "admin:1", eventId: "approve:rf-3" });
+    const again = await t.send("approve", undefined, { actor: "admin:1", eventId: "approve:rf-3" });
+    expect(again.duplicate).toBe(true);
+    expect(t.effects.names().filter((name) => name === "pay")).toHaveLength(1);
+    const rows = t.database
+      .query("SELECT actor, action FROM audit_log WHERE entity = 'refund' AND entity_id = 'rf-3'")
+      .all();
+    expect(rows).toEqual([{ actor: 1, action: "refund.approve" }]);
+  });
+});
+
 describe("booking flow: dropped at charting", () => {
   it("passengers dropped by the chart count as cancelled, and cannot be cancelled again", async () => {
     const { t } = await booked(2);

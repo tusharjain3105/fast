@@ -8,6 +8,29 @@ import { z } from "zod";
 
 import db from "../db";
 import { payments } from "../server/adapters/payments/index.server";
+import { audit } from "../server/admin/audit.server";
+
+/** Audits an admin's decision in the step's own write; `actor` is `admin:<id>`. */
+function auditDecision(
+  db: { write(fn: (tx: import("bun:sqlite").Database) => void): void },
+  actor: unknown,
+  refundId: string,
+  action: "approve" | "reject",
+  note?: string,
+): void {
+  const id = typeof actor === "string" && actor.startsWith("admin:") ? Number(actor.slice(6)) : NaN;
+  if (!Number.isInteger(id)) return;
+  db.write((tx) =>
+    audit(tx, {
+      actor: id,
+      action: `refund.${action}`,
+      entity: "refund",
+      entityId: refundId,
+      before: { status: "needs_approval" },
+      after: { status: action === "approve" ? "paid" : "rejected", note },
+    }),
+  );
+}
 
 /** Refunds above this many paise wait for an admin. */
 export const APPROVAL_LIMIT = 500_000;
@@ -51,10 +74,18 @@ export const refund = flow("refund", {
       title: "Refund waiting for approval",
       enter: ({ data, db }) => setStatus(db, data.refundId, "needs_approval"),
       on: {
-        approve: { handle: ({ to }) => to("paid") },
+        approve: {
+          handle: ({ data, db, actor, to }) => {
+            auditDecision(db, actor, data.refundId, "approve");
+            return to("paid");
+          },
+        },
         reject: {
           input: z.object({ reason: z.string().min(3) }),
-          handle: ({ to }) => to("rejected"),
+          handle: ({ input, data, db, actor, to }) => {
+            auditDecision(db, actor, data.refundId, "reject", input.reason);
+            return to("rejected");
+          },
         },
       },
     },
