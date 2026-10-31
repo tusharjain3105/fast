@@ -11,6 +11,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { registerRpcModule } from "../../core/src/rpc/registry";
+import { embeddedApp } from "./embedded-app";
 import { isServerModuleSpecifier } from "./server-modules";
 
 // A dependency's own server module is not this project's endpoint, and a built
@@ -68,6 +69,15 @@ export async function registerServerModules(
   onError?: (moduleName: string, error: unknown) => void,
 ): Promise<number> {
   let count = 0;
+  // A compiled binary carries its server modules, already evaluated (PRD-152).
+  const embedded = embeddedApp();
+  if (embedded !== null) {
+    for (const [moduleName, exports] of Object.entries(embedded.serverModules)) {
+      registerRpcModule(moduleName, exports);
+      count++;
+    }
+    return count;
+  }
   for (const filePath of findServerModules(projectPath)) {
     const moduleName = moduleNameFor(projectPath, filePath);
     try {

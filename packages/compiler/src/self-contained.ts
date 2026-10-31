@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 /**
  * Whether a function's source can run on its own (PRD-144): a preference's `apply` is

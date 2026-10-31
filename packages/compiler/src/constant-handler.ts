@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 /**
  * Whether a route handler always answers the same response (PRD-68 round 3).

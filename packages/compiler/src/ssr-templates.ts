@@ -20,10 +20,10 @@
 // ---------------------------------------------------------------------------
 
 import MagicString from "magic-string";
-import { parseSync } from "oxc-parser";
 
 // The runtime's escapers, copied, so static markup is escaped as rendered markup is.
 import { escapeAttr, escapeHtml } from "./escape";
+import { parseSync } from "./oxc";
 
 /**
  * Adds `text` at the top with no newline, so every original line keeps its number

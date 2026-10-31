@@ -70,10 +70,18 @@ export function pagesIgnoredHint(projectPath: string, configured: unknown): stri
 export async function loadFastConfig(
   projectPath: string,
 ): Promise<Record<string, unknown> | undefined> {
+  // Imported here: config.ts imports this module for resolveRoutesDir.
+  const { validateFastConfig } = await import("./config");
+  // A compiled binary carries the config it was built with (PRD-152).
+  const { embeddedApp } = await import("./embedded-app");
+  const embedded = embeddedApp();
+  if (embedded !== null) {
+    return embedded.config === undefined
+      ? undefined
+      : validateFastConfig(embedded.config, projectPath);
+  }
   const path = resolve(projectPath, "fast.config.ts");
   if (!existsSync(path)) return undefined;
   const mod = (await import(`${path}?update=${Date.now()}`)) as { default?: unknown };
-  // Imported here: config.ts imports this module for resolveRoutesDir.
-  const { validateFastConfig } = await import("./config");
   return validateFastConfig(mod.default, projectPath);
 }

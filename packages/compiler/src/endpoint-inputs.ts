@@ -6,7 +6,7 @@
 // has a parameter. Where the source cannot answer (the context is passed on whole, the
 // handler is imported or built by a call), the result says why, and the caller decides.
 
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 export type InputPart = "body" | "query" | "params" | "headers";
 

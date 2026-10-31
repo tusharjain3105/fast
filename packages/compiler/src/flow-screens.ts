@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 // PRD-150 FR7: `screen` on a flow state is UI, but the flow file never reaches the browser.
 // The client stub imports each screen from where the flow file imported it, so a screen

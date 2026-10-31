@@ -4,7 +4,7 @@
 // parameter, typed from its annotation. That is a syntactic question, answered
 // by parsing the module, never by running it.
 
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 export interface RpcParam {
   /** The parameter as written: `title`, `...tags`, `{ q, limit }`. */
