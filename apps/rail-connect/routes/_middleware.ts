@@ -1,5 +1,7 @@
 import type { Middleware } from "@fast/core/server";
 
+import db from "../db";
+import { schemaProblem } from "../db/schema-check";
 import { startClock } from "../flows/clock.flow";
 import { accountFromRequest, SESSION_COOKIE } from "../server/auth/session.server";
 
@@ -7,10 +9,20 @@ import { accountFromRequest, SESSION_COOKIE } from "../server/auth/session.serve
 // startClock() does nothing while a clock run is live, so a restart adds no second chain.
 let clockStarted = false;
 
+// The same missing hook: a database that is missing its schema, or behind this build, is
+// found on the first request and every request is refused with the reason, rather than each
+// page failing in its own way.
+let schema: string | null | undefined;
+
 // Puts the signed-in account on Fast.server for every page, handler, rpc() and flow event.
 // Requests without the session cookie are not read further, so anonymous visitors keep
 // getting cached pages.
 const middleware: Middleware = async (ctx, next) => {
+  if (schema === undefined) {
+    schema = schemaProblem(db._db, db._config.url);
+    if (schema !== null) console.error(`[db] ${schema}`);
+  }
+  if (schema !== null) return new Response(schema, { status: 503 });
   if (!clockStarted) {
     clockStarted = true;
     startClock().catch((error: unknown) => {

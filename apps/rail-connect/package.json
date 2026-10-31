@@ -10,7 +10,9 @@
     "db:migrate": "fast db:migrate",
     "db:seed": "fast db:seed",
     "test": "bun test tests",
-    "test:e2e": "bunx playwright test"
+    "test:e2e": "bunx playwright test",
+    "test:e2e:prod": "fast build && bunx playwright test -c playwright.prod.config.ts",
+    "test:e2e:bin": "fast build --compile && RAIL_E2E_SERVER=binary bunx playwright test -c playwright.prod.config.ts"
   },
   "dependencies": {
     "@fast/cli": "workspace:*",

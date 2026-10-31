@@ -14,7 +14,7 @@ describe("istDayOf()", () => {
     let seed = 7;
     const random = Array.from({ length: 500 }, () => {
       seed = (seed * 48_271) % 2_147_483_647;
-      return Date.parse("2026-01-01T00:00:00Z") + (seed % 1_000) * 3_600_000 + seed % 60_000;
+      return Date.parse("2026-01-01T00:00:00Z") + (seed % 1_000) * 3_600_000 + (seed % 60_000);
     });
     for (const epoch of [...edges, ...random]) expect(istDayOf(epoch)).toBe(intl.format(epoch));
   });

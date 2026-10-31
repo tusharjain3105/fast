@@ -8,7 +8,12 @@ z.config({ jitless: true });
 
 export default function RootLayout({ children }: LayoutProps): Node {
   return (
-    <div className="min-h-screen">
+    <div
+      className="min-h-screen"
+      // A mark that the page is live, for end-to-end tests: Fast notes hydration only in a
+      // development console line (docs/gaps.md). Set a tick later, once the page below is done.
+      onMount={() => setTimeout(() => (document.documentElement.dataset.hydrated = "true"))}
+    >
       <link rel="stylesheet" href="/fonts/fonts.css" />
       {children}
     </div>

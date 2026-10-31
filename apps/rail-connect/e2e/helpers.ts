@@ -53,13 +53,14 @@ export async function bookOne(
   return page.url().split("/").at(-1) ?? "";
 }
 
-/** Runs a navigation and waits until the new page hydrates; Fast marks it only in the console. */
+/**
+ * Runs a navigation and waits until the new page hydrates: the root layout marks <html> once it
+ * mounts (Fast's own sign is a development console line). A client-side navigation keeps the
+ * mark, and needs no wait: the browser rendered that page itself.
+ */
 export async function untilHydrated(page: Page, navigation: () => Promise<unknown>): Promise<void> {
-  const hydrated = page.waitForEvent("console", (message) =>
-    message.text().includes("Fast: Hydrated"),
-  );
   await navigation();
-  await hydrated;
+  await page.waitForFunction(() => document.documentElement.dataset.hydrated === "true");
 }
 
 const appDir = new URL("..", import.meta.url).pathname;
@@ -69,7 +70,7 @@ const cli = new URL("../../../packages/cli/src/index.ts", import.meta.url).pathn
 export function sqlRow<T>(sql: string, ...params: (string | number)[]): T | null {
   const script = `const { Database } = require("bun:sqlite");
 const [sql, ...params] = JSON.parse(process.argv[1]);
-const row = new Database("db/app.db", { readonly: true }).query(sql).get(...params);
+const row = new Database(process.env.RAIL_DB ?? "db/app.db", { readonly: true }).query(sql).get(...params);
 process.stdout.write(JSON.stringify(row ?? null));`;
   const result = spawnSync("bun", ["-e", script, JSON.stringify([sql, ...params])], {
     cwd: appDir,
