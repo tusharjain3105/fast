@@ -1,9 +1,8 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
 
-import { db } from "../helpers/db";
 import { activeHolds, MAX_ACTIVE_HOLDS } from "../../server/booking.server";
+import { db } from "../helpers/db";
 
 describe("activeHolds()", () => {
   it("counts a user's held and paying bookings only", () => {

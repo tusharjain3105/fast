@@ -40,8 +40,8 @@ async function held(data = draft()) {
 
 function heldPlaces(t: ReturnType<typeof testFlow>, pnr: string): number {
   const row = t.database
-    .query("SELECT count(*) AS n FROM allocations WHERE holder = ?")
-    .get(pnr) as { n: number };
+    .query("SELECT count(*) AS n FROM allocations WHERE holder LIKE ?")
+    .get(`${pnr}/%`) as { n: number };
   return row.n;
 }
 

@@ -15,11 +15,13 @@ import { z } from "zod";
 
 import type { ClassCode, QuotaCode } from "../configs/rail.config";
 import {
-  type Allocation,
   allocate,
+  describe,
   availability,
   ensureRun,
-  releaseAll,
+  promote,
+  type Promotion,
+  releaseBooking,
 } from "../server/domain/inventory.server";
 
 const Passenger = z.object({
@@ -48,15 +50,6 @@ const BookingSchema = z.object({
 
 export type BookingData = z.input<typeof BookingSchema>;
 
-export function statusText(allocation: Allocation): string {
-  if (allocation.kind === "CNF")
-    return `CNF/${allocation.coach}/${allocation.berthNo}/${allocation.berthType}`;
-  if (allocation.kind === "RAC")
-    return `RAC ${allocation.position}/${allocation.coach}/${allocation.berthNo}`;
-  if (allocation.kind === "WL") return `WL ${allocation.position}`;
-  return "REGRET";
-}
-
 /** The booking's headline status from its passengers': any waitlisted makes it waitlisted. */
 function overall(statuses: readonly string[]): "CONFIRMED" | "RAC" | "WAITLISTED" {
   if (statuses.some((status) => status.startsWith("WL"))) return "WAITLISTED";
@@ -68,9 +61,34 @@ function setStatus(tx: Database, pnr: string, status: string): void {
   tx.run("UPDATE bookings SET status = ? WHERE pnr = ?", [status, pnr]);
 }
 
+/** Writes promoted passengers' new statuses (holders are "<pnr>/<seq>"). */
+export function applyPromotions(tx: Database, changes: readonly Promotion[]): void {
+  const update = tx.prepare("UPDATE passengers SET current_status = ? WHERE pnr = ? AND seq = ?");
+  for (const change of changes) {
+    const [pnr, seq] = change.holder.split("/");
+    update.run(change.to, pnr ?? "", Number(seq));
+  }
+}
+
+/** Frees a booking's places and hands them on to whoever was waiting for them. */
 function releaseSeats(tx: Database, pnr: string, status: string): void {
-  releaseAll(tx, pnr);
+  const booking = tx
+    .query("SELECT run_date AS runDate, train, cls, quota FROM bookings WHERE pnr = ?")
+    .get(pnr) as {
+    runDate: string;
+    train: string;
+    cls: ClassCode;
+    quota: QuotaCode;
+  } | null;
+  releaseBooking(tx, pnr);
   setStatus(tx, pnr, status);
+  if (booking === null) return;
+  const run = tx
+    .query("SELECT id FROM runs WHERE train = ? AND date = ?")
+    .get(booking.train, booking.runDate) as {
+    id: number;
+  } | null;
+  if (run !== null) applyPromotions(tx, promote(tx, run.id, booking.cls, booking.quota));
 }
 
 /** Writes the booking and its passengers with the places allocated inside this transaction. */
@@ -82,8 +100,10 @@ function holdSeats(tx: Database, data: z.output<typeof BookingSchema>): void {
     quota: data.quota as QuotaCode,
     fromSeq: data.fromSeq,
     toSeq: data.toSeq,
-    holder: data.pnr,
-    passengers: data.passengers.map((passenger) => ({ berthPref: passenger.berthPref })),
+    passengers: data.passengers.map((passenger, index) => ({
+      holder: `${data.pnr}/${index + 1}`,
+      berthPref: passenger.berthPref,
+    })),
   });
   // The pre-check passed but a parallel booking took the last places: the throw rolls the
   // whole step back, allocations included.
@@ -112,7 +132,7 @@ function holdSeats(tx: Database, data: z.output<typeof BookingSchema>): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   data.passengers.forEach((passenger, index) => {
-    const status = statusText(allocations[index] ?? { kind: "REGRET" });
+    const status = describe(allocations[index] ?? { kind: "REGRET" });
     insert.run(
       data.pnr,
       index + 1,

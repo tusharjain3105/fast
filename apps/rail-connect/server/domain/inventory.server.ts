@@ -49,9 +49,8 @@ export interface AllocationRequest {
   quota: QuotaCode;
   fromSeq: number;
   toSeq: number;
-  /** Who holds what is allocated: released together on expiry or cancellation. */
-  holder: string;
-  passengers: { berthPref: string }[];
+  /** One holder per passenger ("<pnr>/<seq>"), so each can be released on their own. */
+  passengers: { holder: string; berthPref: string }[];
 }
 
 interface PlannedPlace {
@@ -317,40 +316,76 @@ function choose(free: PlaceRow[], passengers: { berthPref: string }[]): (PlaceRo
   return chosen.map((place) => place ?? pool.shift());
 }
 
-export function allocate(tx: Database, request: AllocationRequest): Allocation[] {
-  const { runId, cls, quota, fromSeq, toSeq, holder } = request;
-  const save = tx.prepare(
-    `INSERT INTO allocations (run, holder, kind, cls, quota, coach, berth_no, half, from_seq, to_seq)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  const mark = tx.prepare(
-    "UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?",
-  );
-  const take = (place: PlaceRow): void => {
-    mark.run(occupy(place.occupied, fromSeq, toSeq), runId, place.coach, place.berthNo, place.half);
-  };
+/** The status a passenger is shown for an allocation. */
+export function describe(allocation: Allocation): string {
+  if (allocation.kind === "CNF")
+    return `CNF/${allocation.coach}/${allocation.berthNo}/${allocation.berthType}`;
+  if (allocation.kind === "RAC")
+    return `RAC ${allocation.position}/${allocation.coach}/${allocation.berthNo}`;
+  if (allocation.kind === "WL") return `WL ${allocation.position}`;
+  return "REGRET";
+}
 
+const MARK =
+  "UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?";
+
+function take(tx: Database, runId: number, place: PlaceRow, fromSeq: number, toSeq: number): void {
+  tx.run(MARK, [
+    occupy(place.occupied, fromSeq, toSeq),
+    runId,
+    place.coach,
+    place.berthNo,
+    place.half,
+  ]);
+}
+
+export function allocate(tx: Database, request: AllocationRequest): Allocation[] {
+  const { runId, cls, quota, fromSeq, toSeq } = request;
+  const save = tx.prepare(
+    `INSERT INTO allocations (run, holder, kind, cls, quota, coach, berth_no, half, from_seq, to_seq, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
   const free = places(tx, runId, cls, quota).filter((p) => isFree(p.occupied, fromSeq, toSeq));
   const chosen = choose(free, request.passengers);
   const halves = racFor(quota)
     ? places(tx, runId, cls, "RAC").filter((p) => isFree(p.occupied, fromSeq, toSeq))
     : [];
 
-  return chosen.map((place): Allocation => {
+  return chosen.map((place, index): Allocation => {
+    const holder = request.passengers[index]?.holder ?? "";
     if (place !== undefined) {
-      take(place);
-      save.run(runId, holder, "CNF", cls, quota, place.coach, place.berthNo, 0, fromSeq, toSeq);
-      return {
+      take(tx, runId, place, fromSeq, toSeq);
+      const allocation: Allocation = {
         kind: "CNF",
         coach: place.coach,
         berthNo: place.berthNo,
         berthType: place.berthType,
       };
+      save.run(
+        runId,
+        holder,
+        "CNF",
+        cls,
+        quota,
+        place.coach,
+        place.berthNo,
+        0,
+        fromSeq,
+        toSeq,
+        describe(allocation),
+      );
+      return allocation;
     }
     const half = halves.shift();
     if (half !== undefined) {
-      const position = queued(tx, runId, cls, quota, "RAC") + 1;
-      take(half);
+      take(tx, runId, half, fromSeq, toSeq);
+      const allocation: Allocation = {
+        kind: "RAC",
+        coach: half.coach,
+        berthNo: half.berthNo,
+        half: half.half === 1 ? 1 : 2,
+        position: queued(tx, runId, cls, quota, "RAC") + 1,
+      };
       save.run(
         runId,
         holder,
@@ -362,60 +397,179 @@ export function allocate(tx: Database, request: AllocationRequest): Allocation[]
         half.half,
         fromSeq,
         toSeq,
+        describe(allocation),
       );
-      return {
-        kind: "RAC",
-        coach: half.coach,
-        berthNo: half.berthNo,
-        half: half.half === 1 ? 1 : 2,
-        position,
-      };
+      return allocation;
     }
     const position = queued(tx, runId, cls, quota, "WL") + 1;
     if (position > railConfig.classes[cls].maxWaitlist) return { kind: "REGRET" };
-    save.run(runId, holder, "WL", cls, quota, null, null, null, fromSeq, toSeq);
-    return { kind: "WL", position };
+    const allocation: Allocation = { kind: "WL", position };
+    save.run(
+      runId,
+      holder,
+      "WL",
+      cls,
+      quota,
+      null,
+      null,
+      null,
+      fromSeq,
+      toSeq,
+      describe(allocation),
+    );
+    return allocation;
   });
 }
 
-/** Frees everything a holder was given, on whichever run. */
-export function releaseAll(tx: Database, holder: string): void {
-  const runs = tx.query("SELECT DISTINCT run FROM allocations WHERE holder = ?").all(holder) as {
-    run: number;
-  }[];
-  for (const { run } of runs) releaseHolder(tx, run, holder);
+interface AllocationRow {
+  id: number;
+  holder: string;
+  kind: "CNF" | "RAC" | "WL";
+  coach: string | null;
+  berthNo: number | null;
+  half: number | null;
+  fromSeq: number;
+  toSeq: number;
+  status: string;
 }
 
-/** Frees everything a holder was given on a run: places, RAC halves and waitlist slots. */
-export function releaseHolder(tx: Database, runId: number, holder: string): void {
-  const held = tx
-    .query(
-      "SELECT coach, berth_no AS berthNo, half, from_seq AS fromSeq, to_seq AS toSeq FROM allocations WHERE run = ? AND holder = ? AND coach IS NOT NULL",
-    )
-    .all(runId, holder) as {
-    coach: string;
-    berthNo: number;
-    half: number;
-    fromSeq: number;
-    toSeq: number;
-  }[];
-  for (const place of held) {
-    const row = tx
-      .query(
-        "SELECT occupied FROM berths WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?",
-      )
-      .get(runId, place.coach, place.berthNo, place.half) as { occupied: Uint8Array } | null;
-    if (row === null) continue;
-    tx.run(
-      "UPDATE berths SET occupied = ? WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?",
-      [
-        release(row.occupied, place.fromSeq, place.toSeq),
-        runId,
-        place.coach,
-        place.berthNo,
-        place.half,
-      ],
-    );
+const ALLOCATION_COLUMNS =
+  "id, holder, kind, coach, berth_no AS berthNo, half, from_seq AS fromSeq, to_seq AS toSeq, status";
+
+function freePlace(
+  place: { coach: string | null; berthNo: number | null; half: number | null },
+  row: AllocationRow,
+  tx: Database,
+  runId: number,
+): void {
+  const current = tx
+    .query("SELECT occupied FROM berths WHERE run = ? AND coach = ? AND berth_no = ? AND half = ?")
+    .get(runId, place.coach, place.berthNo, place.half) as { occupied: Uint8Array } | null;
+  if (current === null) return;
+  tx.run(MARK, [
+    release(current.occupied, row.fromSeq, row.toSeq),
+    runId,
+    place.coach,
+    place.berthNo,
+    place.half,
+  ]);
+}
+
+/** Frees what the given holders were given on a run: places, RAC halves and waitlist slots. */
+export function releaseHolders(tx: Database, runId: number, holders: readonly string[]): void {
+  for (const holder of holders) {
+    const held = tx
+      .query(`SELECT ${ALLOCATION_COLUMNS} FROM allocations WHERE run = ? AND holder = ?`)
+      .all(runId, holder) as AllocationRow[];
+    for (const row of held) if (row.coach !== null) freePlace(row, row, tx, runId);
+    tx.run("DELETE FROM allocations WHERE run = ? AND holder = ?", [runId, holder]);
   }
-  tx.run("DELETE FROM allocations WHERE run = ? AND holder = ?", [runId, holder]);
+}
+
+/** Frees every passenger of a booking (holders "<pnr>/<seq>"), on whichever run. */
+export function releaseBooking(tx: Database, pnr: string): void {
+  const rows = tx
+    .query("SELECT DISTINCT run, holder FROM allocations WHERE holder LIKE ? ESCAPE '\\'")
+    .all(`${pnr}/%`) as { run: number; holder: string }[];
+  for (const row of rows) releaseHolders(tx, row.run, [row.holder]);
+}
+
+export function statusOf(tx: Database, runId: number, holder: string): string | null {
+  const row = tx
+    .query("SELECT status FROM allocations WHERE run = ? AND holder = ?")
+    .get(runId, holder) as {
+    status: string;
+  } | null;
+  return row?.status ?? null;
+}
+
+export interface Promotion {
+  holder: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * After places were released: RAC passengers move to free confirmed places first, then the
+ * waitlist moves to confirmed places or RAC halves, oldest first, only where the free places
+ * cover their whole journey. RAC and WL numbers then close up. Answers every holder whose
+ * status changed, oldest first.
+ */
+export function promote(
+  tx: Database,
+  runId: number,
+  cls: ClassCode,
+  quota: QuotaCode,
+): Promotion[] {
+  const queue = (kind: "RAC" | "WL"): AllocationRow[] =>
+    tx
+      .query(
+        `SELECT ${ALLOCATION_COLUMNS} FROM allocations WHERE run = ? AND cls = ? AND quota = ? AND kind = ? ORDER BY id`,
+      )
+      .all(runId, cls, quota, kind) as AllocationRow[];
+  const move = tx.prepare(
+    "UPDATE allocations SET kind = ?, coach = ?, berth_no = ?, half = ? WHERE id = ?",
+  );
+  const freeFor = (pool: QuotaCode | "RAC", row: AllocationRow): PlaceRow | undefined =>
+    places(tx, runId, cls, pool).find((place) => isFree(place.occupied, row.fromSeq, row.toSeq));
+
+  for (const row of queue("RAC")) {
+    const place = freeFor(quota, row);
+    if (place === undefined) continue;
+    freePlace(row, row, tx, runId);
+    take(tx, runId, place, row.fromSeq, row.toSeq);
+    move.run("CNF", place.coach, place.berthNo, 0, row.id);
+  }
+  for (const row of queue("WL")) {
+    const place = freeFor(quota, row);
+    if (place !== undefined) {
+      take(tx, runId, place, row.fromSeq, row.toSeq);
+      move.run("CNF", place.coach, place.berthNo, 0, row.id);
+      continue;
+    }
+    const half = racFor(quota) ? freeFor("RAC", row) : undefined;
+    if (half === undefined) continue;
+    take(tx, runId, half, row.fromSeq, row.toSeq);
+    move.run("RAC", half.coach, half.berthNo, half.half, row.id);
+  }
+
+  // Everyone's status from where they now are, numbered in booking order.
+  const berthType = (coach: string | null, berthNo: number | null): BerthType =>
+    (
+      tx
+        .query(
+          "SELECT berth_type AS t FROM berths WHERE run = ? AND coach = ? AND berth_no = ? LIMIT 1",
+        )
+        .get(runId, coach, berthNo) as { t: BerthType } | null
+    )?.t ?? "LB";
+  const all = tx
+    .query(
+      `SELECT ${ALLOCATION_COLUMNS} FROM allocations WHERE run = ? AND cls = ? AND quota = ? ORDER BY id`,
+    )
+    .all(runId, cls, quota) as AllocationRow[];
+  const counters = { RAC: 0, WL: 0 };
+  const changes: Promotion[] = [];
+  for (const row of all) {
+    const now =
+      row.kind === "CNF"
+        ? describe({
+            kind: "CNF",
+            coach: row.coach ?? "",
+            berthNo: row.berthNo ?? 0,
+            berthType: berthType(row.coach, row.berthNo),
+          })
+        : row.kind === "RAC"
+          ? describe({
+              kind: "RAC",
+              coach: row.coach ?? "",
+              berthNo: row.berthNo ?? 0,
+              half: row.half === 2 ? 2 : 1,
+              position: ++counters.RAC,
+            })
+          : describe({ kind: "WL", position: ++counters.WL });
+    if (now === row.status) continue;
+    tx.run("UPDATE allocations SET status = ? WHERE id = ?", [now, row.id]);
+    changes.push({ holder: row.holder, from: row.status, to: now });
+  }
+  return changes;
 }

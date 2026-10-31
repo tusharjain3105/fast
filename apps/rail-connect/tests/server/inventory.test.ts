@@ -7,7 +7,7 @@ import {
   availability,
   ensureRun,
   findRun,
-  releaseHolder,
+  releaseBooking,
 } from "../../server/domain/inventory.server";
 import { db } from "../helpers/db";
 
@@ -43,8 +43,10 @@ function book(
     quota: "GN",
     fromSeq,
     toSeq,
-    holder,
-    passengers: Array.from({ length: count }, (_, index) => ({ berthPref: prefs[index] ?? "any" })),
+    passengers: Array.from({ length: count }, (_, index) => ({
+      holder: `${holder}/${index + 1}`,
+      berthPref: prefs[index] ?? "any",
+    })),
   });
 }
 
@@ -131,8 +133,7 @@ describe("allocate(): CNF, RAC, WL", () => {
         quota: "GN",
         fromSeq: 0,
         toSeq: 5,
-        holder: `h${i}`,
-        passengers: [{ berthPref: "any" }],
+        passengers: [{ holder: `h${i}/1`, berthPref: "any" }],
       });
       results.push(allocation?.kind ?? "");
     }
@@ -172,7 +173,7 @@ describe("allocate(): never twice", () => {
     const holder = "release-me";
     book(runId, 6, 0, 5, holder);
     expect(book(runId, 1, 0, 5)[0]?.kind).toBe("RAC");
-    releaseHolder(tx, runId, holder);
+    releaseBooking(tx, holder);
     expect(book(runId, 1, 0, 5)[0]?.kind).toBe("CNF");
   });
 });
