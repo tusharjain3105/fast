@@ -97,7 +97,9 @@ export function connectionOptions(
     if (!near.has(code)) {
       near.set(
         code,
-        db._db.query("SELECT b, km FROM station_neighbours WHERE a = ? AND km <= ?").all(code, transferKm) as {
+        db._db
+          .query("SELECT b, km FROM station_neighbours WHERE a = ? AND km <= ?")
+          .all(code, transferKm) as {
           b: string;
           km: number;
         }[],
@@ -111,7 +113,10 @@ export function connectionOptions(
     const firstRunDate = addDays(date, 1 - first.depDay);
     const arrives1 = boardingTime(addDays(firstRunDate, first.arrDay - 1), first.arrMin);
     const changes = [{ y: first.x, road: null as { km: number; minutes: number } | null }].concat(
-      neighboursOf(first.x).map((pair) => ({ y: pair.b, road: { km: pair.km, minutes: roadMinutes(pair.km) } })),
+      neighboursOf(first.x).map((pair) => ({
+        y: pair.b,
+        road: { km: pair.km, minutes: roadMinutes(pair.km) },
+      })),
     );
     for (const change of changes) {
       const ready = arrives1 + (change.road?.minutes ?? 0) * MINUTE;
@@ -147,15 +152,30 @@ export function connectionOptions(
     const firstTrain = train(candidate.first.train);
     const secondTrain = train(candidate.second.train);
     if (firstTrain === null || secondTrain === null) continue;
-    const firstLeg = legOf(firstTrain, candidate.first.fromSeq, candidate.first.xSeq, candidate.firstRunDate, cls, quota);
-    const secondLeg = legOf(secondTrain, candidate.second.ySeq, candidate.second.toSeq, candidate.secondRunDate, cls, quota);
+    const firstLeg = legOf(
+      firstTrain,
+      candidate.first.fromSeq,
+      candidate.first.xSeq,
+      candidate.firstRunDate,
+      cls,
+      quota,
+    );
+    const secondLeg = legOf(
+      secondTrain,
+      candidate.second.ySeq,
+      candidate.second.toSeq,
+      candidate.secondRunDate,
+      cls,
+      quota,
+    );
     if (firstLeg === null || secondLeg === null) continue;
     if (firstLeg.seats.kind === "REGRET" || secondLeg.seats.kind === "REGRET") continue;
     const key = `${firstLeg.train}+${secondLeg.train}@${firstLeg.toCode}/${secondLeg.fromCode}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const layover = (secondLeg.departs - firstLeg.arrives) / MINUTE - (candidate.road?.minutes ?? 0);
+    const layover =
+      (secondLeg.departs - firstLeg.arrives) / MINUTE - (candidate.road?.minutes ?? 0);
     const risks: Risk[] = [];
     if (layover < TIGHT_MIN) risks.push("tight-connection");
     if (istDay(firstLeg.arrives) !== istDay(secondLeg.departs)) risks.push("overnight-wait");
@@ -163,9 +183,17 @@ export function connectionOptions(
     const transfer =
       candidate.road === null
         ? undefined
-        : { fromCode: firstLeg.toCode, toCode: secondLeg.fromCode, km: candidate.road.km, minutes: candidate.road.minutes };
+        : {
+            fromCode: firstLeg.toCode,
+            toCode: secondLeg.fromCode,
+            km: candidate.road.km,
+            minutes: candidate.road.minutes,
+          };
     options.push(
-      itinerary(candidate.road === null ? "connection" : "transfer", [firstLeg, secondLeg], { risks, transfer }),
+      itinerary(candidate.road === null ? "connection" : "transfer", [firstLeg, secondLeg], {
+        risks,
+        transfer,
+      }),
     );
   }
   return options
