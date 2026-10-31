@@ -21,6 +21,7 @@ import { join, relative, resolve } from "node:path";
 
 import type { FastFlowsConfig } from "../../core/src/config";
 import type { FlowBundle, FlowRunner, FlowVersions } from "../../core/src/flow";
+import { embeddedApp } from "./embedded-app";
 import { OPERATE_USAGE, runOperateCommand } from "./flows-cli";
 
 const OPERATE_COMMANDS = new Set(["show", "retry", "cancel", "send", "advance"]);
@@ -63,6 +64,15 @@ export function flowsPubsub(config: Record<string, unknown> | undefined): FlowsP
     );
   }
   return pubsub as FlowsPubsub;
+}
+
+/** The app's database module a compiled binary carries, in the form resolveFlowStore takes. */
+function embeddedDb(
+  embedded: ReturnType<typeof embeddedApp>,
+): import("../../core/src/db").DbInstance | undefined {
+  const dbModule = embedded?.db;
+  if (dbModule === undefined) return undefined;
+  return (dbModule.default ?? dbModule.db) as import("../../core/src/db").DbInstance | undefined;
 }
 
 /** Every `*.flow.ts` under the app's `flows/` folder, at any depth, sorted. */
@@ -223,6 +233,8 @@ async function importFlowFiles(
   query: string,
   onImportError: ((file: string, error: unknown) => void) | undefined,
 ): Promise<void> {
+  // A compiled binary evaluated its flow files when it started (PRD-152).
+  if (embeddedApp() !== null) return;
   for (const file of files) {
     try {
       await import(query === "" ? file : `${file}?${query}`);
@@ -240,7 +252,11 @@ async function importFlowFiles(
 export async function startFlows(options: StartFlowsOptions): Promise<FlowsRuntime | null> {
   if (!flowsEnabled(options.config)) return null;
   const { projectPath } = options;
-  const files = findFlowFiles(projectPath);
+  const embedded = embeddedApp();
+  const files =
+    embedded === null
+      ? findFlowFiles(projectPath)
+      : Object.keys(embedded.flows).map((path) => join(projectPath, path));
   if (files.length === 0) return null;
   const isDev = Object.is(options.mode, "dev");
   const pubsub = flowsPubsub(options.config);
@@ -248,7 +264,8 @@ export async function startFlows(options: StartFlowsOptions): Promise<FlowsRunti
   const core = await import("../../core/src/flow");
   await importFlowFiles(files, "", options.onImportError);
   const runner = core.createFlowRunner({
-    store: async () => (await core.resolveFlowStore({ root: projectPath })).store,
+    store: async () =>
+      (await core.resolveFlowStore({ root: projectPath, db: embeddedDb(embedded) })).store,
   });
   const store = await runner.engine.store();
 

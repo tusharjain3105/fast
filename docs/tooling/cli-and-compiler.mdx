@@ -105,13 +105,20 @@ export default { dev: { fastUpdateNotice: false } };
 
 `fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
 
-`fast build --compile` does everything `fast build` does, then bundles the server
-entry and Bun-compiles it into a single executable at `.fast/dist/bin/server-entry`.
-The binary carries the route manifest and the server, so it runs without `bun`, without
-`node_modules` and without the CLI. It is the deployment path for a container or a
-machine you do not want a toolchain on. The intermediate bundle is left at
-`.fast/dist/server-entry-bundled.js` on purpose, for when the binary misbehaves and you
-need something readable to look at.
+`fast build --compile` does everything `fast build` does, then compiles the server into a
+single executable at `.fast/dist/bin/server-entry`. The binary carries the route manifest, the
+server, and the app modules `fast start` would otherwise import from source: `fast.config.ts`,
+`flows/**/*.flow.ts`, `db/index.ts` and every `.server` module. It runs without `bun`, without
+`node_modules` and without the CLI, and reads the same environment as `fast start` (`PORT`,
+`HOST`, `NODE_ENV`, which defaults to `production`, and the app's own variables).
+
+It serves the app folder it sits in (`<app>/.fast/dist/bin/`), or the one `FAST_APP_DIR` names,
+and nothing about the machine it was built on, so the folder can move. From that folder it reads
+the built output (`.fast/dist`) and `public/`; deploy those with it. In the app's own modules,
+`import.meta.dir` (and `dirname`, `path`, `filename`, `url`) point into that folder, so a database
+opened beside `db/index.ts` is found where it is on disk, not inside the binary. The compiler is
+not loaded: the pages were compiled at build time. A build whose bundling or compile step fails
+exits non-zero.
 
 Server rendering compiles each page's markup to string templates, which is faster than walking every element through the JSX runtime and produces the same bytes. Whether it does is decided at `fast build` time: the build reads `ssr.templates` (and `FAST_SSR_TEMPLATES`), records its choice in `.fast/dist/ssr.json`, and `fast start` serves with that choice even if the config has changed since. `FAST_SSR_TEMPLATES` set when running `fast start` against a source tree still overrides it, with a warning when it disagrees with what the build recorded. It has no effect on a bundled server, `.fast/dist/server/index.js` or the `fast build --compile` binary: their pages were compiled into the bundle at build time, so set it for `fast build` instead. `fast dev` reads the config when it starts. To turn templates off:
 

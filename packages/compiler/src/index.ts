@@ -16,10 +16,10 @@ import type {
   VariableDeclarator,
 } from "@oxc-project/types";
 import MagicString from "magic-string";
-import { parseSync, Visitor } from "oxc-parser";
 
 import { expandReactiveAliases } from "./aliases";
 import { compileIconImports, type IconCompileOptions } from "./icons";
+import { parseSync, Visitor } from "./oxc";
 import { isFlowModuleSpecifier } from "./route-exports";
 import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 

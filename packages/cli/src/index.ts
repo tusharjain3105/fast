@@ -51,6 +51,7 @@ import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../cor
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
 import { hiddenResponseFailure, isOwnResponseFailure } from "../../core/src/validation/response";
+import cliPackage from "../package.json" with { type: "json" };
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
 import {
   auditClientBundle,
@@ -84,7 +85,7 @@ import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
-import { findServerModules, registerServerModules } from "./rpc-modules";
+import { findServerModules, moduleNameFor, registerServerModules } from "./rpc-modules";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
   admitsUpgrade,
@@ -162,9 +163,8 @@ const command = positionals[0];
   }
 }
 
-const cliVersion = (
-  JSON.parse(readFileSync(join(pkgCliDir, "package.json"), "utf8")) as { version: string }
-).version;
+// Imported, not read from disk: a `fast build --compile` binary has no package.json beside it.
+const cliVersion = cliPackage.version;
 
 if (globalValues.version === true) {
   console.log(cliVersion);
@@ -468,6 +468,43 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
     });
   },
 };
+
+// PRD-152: the compile build's loader. The app's own modules get their import.meta paths
+// pointed at the app folder the binary finds at runtime; every .tsx is compiled as by
+// fastCompilerPlugin. One plugin, because Bun gives a file to the first onLoad that matches.
+function binaryAppPlugin(projectPath: string): import("bun").BunPlugin {
+  const appPrefix = `${projectPath}/`;
+  const LOADERS = { ts: "ts", tsx: "tsx", js: "js", mjs: "js", jsx: "jsx" } as const;
+  return {
+    name: "fast-binary-app",
+    setup(build) {
+      build.onLoad({ filter: /\.(tsx|ts|jsx|js|mjs)$/ }, async (args: { path: string }) => {
+        const extension = args.path.slice(args.path.lastIndexOf(".") + 1) as keyof typeof LOADERS;
+        let source = await Bun.file(args.path).text();
+        const inApp =
+          args.path.startsWith(appPrefix) &&
+          !args.path.includes("/node_modules/") &&
+          !args.path.startsWith(`${appPrefix}.fast/`);
+        if (inApp) {
+          const { rewriteImportMeta } = await import("./binary-paths");
+          source = rewriteImportMeta(source, args.path.slice(appPrefix.length));
+        }
+        if (extension !== "tsx") return { contents: source, loader: LOADERS[extension] };
+        try {
+          const { transform } = await import("../../compiler/src/index");
+          const { code, ssrFallback } = transform(args.path, source, {
+            ssr: ssrTemplates,
+            icons: iconOptions,
+          });
+          warnSsrFallback(args.path, ssrFallback);
+          return { contents: code, loader: "tsx" };
+        } catch (error) {
+          throw compileError(error);
+        }
+      });
+    },
+  };
+}
 
 // Resolve the SQLite file path the project's db/index.ts is configured with, so
 // `db:migrate`/`db:rollback` target the SAME database the app and Studio read. Falls
@@ -5403,17 +5440,53 @@ import ${JSON.stringify(cliEntryPath)};
 
       const binaryEntry = pathResolve(projectPath, "server-entry.ts");
       const setupEntry = pathResolve(projectPath, "setup.ts");
-      const setupSource = `
-import * as manifest from ${JSON.stringify(manifestPath)};
+      // The app is found when the binary runs, never at the path it was built in (PRD-152):
+      // FAST_APP_DIR, else the app folder the binary sits in (<app>/.fast/dist/bin/), else the
+      // working directory. It changes there first, in a module of its own: imports run before
+      // a module's body, and the app's modules may open files relative to the app.
+      const locateEntry = pathResolve(projectPath, "locate.ts");
+      await Bun.write(
+        locateEntry,
+        `import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+const besideBinary = resolve(dirname(process.execPath), "..", "..", "..");
+const appDir = process.env.FAST_APP_DIR
+  ? resolve(process.env.FAST_APP_DIR)
+  : existsSync(resolve(besideBinary, ".fast", "dist")) ? besideBinary : process.cwd();
+process.chdir(appDir);
+(globalThis as any).__FAST_APP_DIR__ = appDir;
+process.env.FAST_RERUN_IN_APP = "1";
+process.argv = [process.argv[0], "fast", "start", appDir];
+`,
+      );
+      // The app's own files the start path would import from disk travel inside the binary.
+      const { embeddedAppSource } = await import("./embedded-app");
+      const { findFlowFiles } = await import("./flows");
+      const configFile = pathResolve(projectPath, "fast.config.ts");
+      const dbFile = ["db/index.ts", "db/index.js"]
+        .map((file) => pathResolve(projectPath, file))
+        .find((file) => existsSync(file));
+      const setupSource = `import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
-process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
-console.log("[binary] argv spoofed");
+${embeddedAppSource({
+  configFile: existsSync(configFile) ? configFile : null,
+  flowFiles: findFlowFiles(projectPath).map((file) => ({
+    path: relative(projectPath, file),
+    file,
+  })),
+  dbFile: dbFile ?? null,
+  serverModules: findServerModules(projectPath).map((file) => ({
+    name: moduleNameFor(projectPath, file),
+    file,
+  })),
+})}
 `;
       await Bun.write(setupEntry, setupSource);
 
       const cliPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
       const entrySource = [
         "// Fast Standalone Binary Entrypoint",
+        `import ${JSON.stringify(locateEntry)};`,
         `import ${JSON.stringify(setupEntry)};`,
         `import { _isFastCLI } from ${JSON.stringify(cliPath)};`,
         'console.log("⚡ Fast Standalone Server Starting...");',
@@ -5436,7 +5509,7 @@ console.log("[binary] argv spoofed");
           target: "bun",
           packages: "bundle",
           minify: true,
-          plugins: [monorepoStubPlugin, fastCompilerPlugin],
+          plugins: [monorepoStubPlugin, binaryAppPlugin(projectPath)],
         });
 
         if (bundledResult.success) {
@@ -5453,14 +5526,17 @@ console.log("[binary] argv spoofed");
           const { unlinkSync } = await import("node:fs");
           unlinkSync(binaryEntry);
           unlinkSync(setupEntry);
+          unlinkSync(locateEntry);
           // Keep bundled file for inspection
           // unlinkSync(bundledFile);
         } else {
           console.error(kleur.red("Bundling before compilation failed:"));
           for (const log of bundledResult.logs) console.error(log.message);
+          process.exit(1);
         }
       } catch (err) {
         console.error(kleur.red("Binary compilation failed."), err);
+        process.exit(1);
       }
     }
 
