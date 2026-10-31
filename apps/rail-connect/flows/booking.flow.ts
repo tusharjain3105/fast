@@ -14,7 +14,6 @@ import { flow, ignore } from "@fast/core/flow";
 import { z } from "zod";
 
 import type { ClassCode, QuotaCode } from "../configs/rail.config";
-import db from "../db";
 import {
   allocate,
   describe,
@@ -26,7 +25,7 @@ import {
   releaseHolders,
 } from "../server/domain/inventory.server";
 import { refundFor } from "../server/domain/refunds";
-import { refund } from "./refund.flow";
+import { startRefund } from "./refund.flow";
 
 const Passenger = z.object({
   name: z.string(),
@@ -235,18 +234,7 @@ export const booking = flow("booking", {
   per: ({ pnr }: { pnr: string }) => pnr,
   effects: {
     // The cancel step recorded the refund row; this starts its run once, however often it retries.
-    requestRefund: async ({ refundId }: { refundId: string }) => {
-      const row = db._db
-        .query("SELECT pnr, intent, amount FROM refunds WHERE id = ?")
-        .get(refundId) as {
-        pnr: string;
-        intent: string | null;
-        amount: number;
-      } | null;
-      if (row === null) return;
-      await refund.start({ refundId, pnr: row.pnr, intent: row.intent ?? "", amount: row.amount });
-      await refund.send({ refundId }, "submit", undefined, { eventId: `submit:${refundId}` });
-    },
+    requestRefund: ({ refundId }: { refundId: string }) => startRefund(refundId),
   },
   from: "server",
   initial: "new",
@@ -349,6 +337,19 @@ export const booking = flow("booking", {
             db.write((tx) => cancelPassengers(tx, data, wanted, refundId, now, everyone));
             effect("requestRefund", { refundId });
             return everyone ? to("cancelled", { cancelled }) : to("booked", { cancelled });
+          },
+        },
+        // The chart dropped these waitlisted passengers (server/domain/charting.server.ts did
+        // the writes); the run only learns they are gone.
+        dropped: {
+          input: CancelInput,
+          handle({ input, data, to }) {
+            const cancelled = [...new Set([...data.cancelled, ...input.passengers])].sort(
+              (a, b) => a - b,
+            );
+            return cancelled.length >= data.passengers.length
+              ? to("cancelled", { cancelled })
+              : to("booked", { cancelled });
           },
         },
         paid: ignore,

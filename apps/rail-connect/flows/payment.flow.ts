@@ -13,7 +13,7 @@ export const payment = flow("payment", {
   data: z.object({ intent: z.string(), pnr: z.string(), amount: z.number() }),
   per: ({ intent }: { intent: string }) => intent,
   from: "server",
-  // start() does not arm an initial state's timers (docs/gaps.md), so the run opens explicitly.
+  // The run opens with an explicit event once the intent exists at the provider.
   initial: "created",
   external: ["succeeded", "failed"],
 

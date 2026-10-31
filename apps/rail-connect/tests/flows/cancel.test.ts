@@ -1,6 +1,6 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
+
 import { testFlow } from "@fast/core/testing";
 
 import { booking, type BookingData } from "../../flows/booking.flow";
@@ -33,7 +33,11 @@ async function booked(passengers = 2) {
     })),
   };
   // The fake clock starts well before the journey, so cancellations get the 48-hour rule.
-  const t = testFlow(booking, { data, key: { pnr: data.pnr }, now: Date.parse("2027-07-01T10:00:00+05:30") });
+  const t = testFlow(booking, {
+    data,
+    key: { pnr: data.pnr },
+    now: Date.parse("2027-07-01T10:00:00+05:30"),
+  });
   await migrate(t.database);
   await t.send("hold");
   await t.send("pay", { intent: `pi_${counter}` });
@@ -42,7 +46,11 @@ async function booked(passengers = 2) {
 }
 
 const statusOf = (t: ReturnType<typeof testFlow>, pnr: string, seq: number): string =>
-  (t.database.query("SELECT current_status AS s FROM passengers WHERE pnr = ? AND seq = ?").get(pnr, seq) as { s: string }).s;
+  (
+    t.database
+      .query("SELECT current_status AS s FROM passengers WHERE pnr = ? AND seq = ?")
+      .get(pnr, seq) as { s: string }
+  ).s;
 
 describe("booking flow: cancel", () => {
   it("cancelling one of two keeps the booking, frees that berth and records the refund", async () => {
@@ -51,7 +59,9 @@ describe("booking flow: cancel", () => {
     expect(t.state).toBe("booked");
     expect(statusOf(t, data.pnr, 2)).toBe("CAN");
     expect(statusOf(t, data.pnr, 1)).toMatch(/^CNF/);
-    const row = t.database.query("SELECT amount, status FROM refunds WHERE pnr = ?").get(data.pnr) as { amount: number; status: string };
+    const row = t.database
+      .query("SELECT amount, status FROM refunds WHERE pnr = ?")
+      .get(data.pnr) as { amount: number; status: string };
     expect(row).toEqual({ amount: 224_500 - 18_900, status: "requested" });
     expect(t.effects.names()).toContain("requestRefund");
   });
@@ -60,7 +70,9 @@ describe("booking flow: cancel", () => {
     const { t, data } = await booked(2);
     await t.send("cancel", { passengers: [1, 2] }, { eventId: "c2" });
     expect(t.state).toBe("cancelled");
-    const row = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as { status: string };
+    const row = t.database.query("SELECT status FROM bookings WHERE pnr = ?").get(data.pnr) as {
+      status: string;
+    };
     expect(row.status).toBe("CANCELLED");
   });
 
@@ -72,7 +84,9 @@ describe("booking flow: cancel", () => {
     const fresh = await t.send("cancel", { passengers: [1] }, { eventId: "c4" });
     // fail() answers with errors and changes nothing.
     expect(fresh.errors?.passengers).toBeDefined();
-    const rows = t.database.query("SELECT count(*) AS n FROM refunds WHERE pnr = ?").get(data.pnr) as { n: number };
+    const rows = t.database
+      .query("SELECT count(*) AS n FROM refunds WHERE pnr = ?")
+      .get(data.pnr) as { n: number };
     expect(rows.n).toBe(1);
   });
 
@@ -85,7 +99,10 @@ describe("booking flow: cancel", () => {
 
 describe("refund flow", () => {
   it("a refund up to 5,000 rupees is paid at once", async () => {
-    const t = testFlow(refund, { data: { refundId: "rf-1", pnr: "1", intent: "pi_1", amount: 499_900 }, key: { refundId: "rf-1" } });
+    const t = testFlow(refund, {
+      data: { refundId: "rf-1", pnr: "1", intent: "pi_1", amount: 499_900 },
+      key: { refundId: "rf-1" },
+    });
     await migrate(t.database);
     await t.send("submit");
     expect(t.state).toBe("paid");
@@ -93,11 +110,26 @@ describe("refund flow", () => {
   });
 
   it("a larger refund waits for an admin", async () => {
-    const t = testFlow(refund, { data: { refundId: "rf-2", pnr: "1", intent: "pi_1", amount: 500_100 }, key: { refundId: "rf-2" } });
+    const t = testFlow(refund, {
+      data: { refundId: "rf-2", pnr: "1", intent: "pi_1", amount: 500_100 },
+      key: { refundId: "rf-2" },
+    });
     await migrate(t.database);
     await t.send("submit");
     expect(t.state).toBe("needs_approval");
     await t.send("approve", undefined, { actor: "admin:1" });
     expect(t.state).toBe("paid");
+  });
+});
+
+describe("booking flow: dropped at charting", () => {
+  it("passengers dropped by the chart count as cancelled, and cannot be cancelled again", async () => {
+    const { t } = await booked(2);
+    await t.send("dropped", { passengers: [2] }, { eventId: "d1" });
+    expect(t.state).toBe("booked");
+    const again = await t.send("cancel", { passengers: [2] }, { eventId: "c9" });
+    expect(again.errors?.passengers).toBeDefined();
+    await t.send("dropped", { passengers: [1] }, { eventId: "d2" });
+    expect(t.state).toBe("cancelled");
   });
 });
