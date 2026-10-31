@@ -60,7 +60,10 @@ import {
   _setHydrationData,
   _setSSRStringMode,
 } from "../reactivity/env";
-import { _beginPersistedHydration, _restorePersistedAfterHydration } from "../reactivity/persist";
+import {
+  _beginPersistedHydration,
+  _restorePersistedAfterHydration,
+} from "../reactivity/persist-hook";
 
 // Coerce signal value to display string.
 function stringify(val: unknown): string {

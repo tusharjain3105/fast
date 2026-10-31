@@ -8,8 +8,18 @@
 // preference() uses), so it renders the stored value and the browser hydrates with it.
 
 import { onScopeDispose } from "./cleanup";
-import { _isDev, _readBootState, isHydrating, isSSR } from "./env";
-import { currentRequestKey, insideRequest } from "./request-scope";
+import { _isDev, isSSR } from "./env";
+import {
+  _hydrationPending,
+  _installPersistRuntime,
+  _notePersistedCookieRead,
+  _probePersistCookie,
+  _queueRestore,
+  _resetPersistHook,
+  _serverReadCookie,
+  PERSISTED_COOKIES_KEY,
+} from "./persist-hook";
+import { currentRequestKey } from "./request-scope";
 
 export type PersistStorage = "local" | "session" | "cookie";
 
@@ -55,14 +65,11 @@ export const COOKIE_LIMIT = 4096;
 /** The channel a cookie write is announced on, for the other open tabs. */
 export const PERSIST_CHANNEL = "fast-persist";
 /** The hydration state entry listing the cookies a server render read. */
-export const PERSISTED_COOKIES_KEY = "__fastPersisted";
 
 const STORAGE_PREFIX = "fast:";
 // RFC 6265 cookie names are tokens, which cannot hold ":".
 const COOKIE_PREFIX = "fast-state-";
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
-// The attribute fast puts on a root it is about to hydrate (HYDRATE_ROOT_ATTRIBUTE in the CLI).
-const HYDRATE_ROOT_ATTRIBUTE = "data-fast-hydrate";
 
 interface Spec<T> {
   key: string;
@@ -207,24 +214,6 @@ function checkDuplicate(spec: Spec<unknown>): void {
 // Server: cookie storage reads the request's cookie
 // ---------------------------------------------------------------------------
 
-/** The request's cookie; undefined outside a request and in a cache fill. */
-type CookieProbe = (name: string) => { value: string | undefined } | undefined;
-
-let cookieProbe: CookieProbe = () => undefined;
-
-/** Installed by ssr/render.ts, which owns the request scope. */
-export function _setPersistCookieProbe(next: CookieProbe): void {
-  cookieProbe = next;
-}
-
-const cookiesReadByRequest = new WeakMap<object, Set<string>>();
-
-/** The persisted cookies the current request's render read, for the hydration state. */
-export function _persistedCookiesRead(): readonly string[] {
-  if (!insideRequest()) return [];
-  return [...(cookiesReadByRequest.get(currentRequestKey()) ?? [])].sort();
-}
-
 function serverReader<T>(
   spec: Spec<T>,
   initial: T,
@@ -234,16 +223,14 @@ function serverReader<T>(
   // One parse per request, so a store's nested members keep their identity within it.
   const byRequest = new WeakMap<object, T>();
   return () => {
-    const cookie = cookieProbe(name);
+    const cookie = _probePersistCookie(name);
     if (cookie === undefined) return undefined;
     const request = currentRequestKey();
     if (byRequest.has(request)) return byRequest.get(request);
     // Listed only when sent: with none the render shows the initial value, and the browser
     // applies whatever it holds after hydration, as for local storage.
     if (cookie.value !== undefined) {
-      let read = cookiesReadByRequest.get(request);
-      if (read === undefined) cookiesReadByRequest.set(request, (read = new Set()));
-      read.add(name);
+      _notePersistedCookieRead(request, name);
     }
     const value = parse(spec, cookie.value ?? null, fits)?.value ?? initial;
     byRequest.set(request, value);
@@ -254,41 +241,6 @@ function serverReader<T>(
 // ---------------------------------------------------------------------------
 // Browser: restore after hydration
 // ---------------------------------------------------------------------------
-
-// The cookies the hydration running now was rendered from: a navigation partial has its own.
-let hydrationCookies: unknown;
-
-/** Called by hydration with the state it adopts, before the components run. */
-export function _beginPersistedHydration(data: Record<string, unknown>): void {
-  hydrationCookies = Object.hasOwn(data, PERSISTED_COOKIES_KEY) ? data[PERSISTED_COOKIES_KEY] : [];
-}
-
-// Before hydration (a module-level state) the page's own state script says; during it, the
-// state being hydrated.
-function serverReadCookie(name: string): boolean {
-  const list = isHydrating ? hydrationCookies : _readBootState(PERSISTED_COOKIES_KEY);
-  return Array.isArray(list) && list.includes(name);
-}
-
-let pendingRestores: (() => void)[] = [];
-let appHydrated = false;
-
-function hydrationPending(): boolean {
-  if (isHydrating) return true;
-  if (appHydrated || typeof document === "undefined") return false;
-  return document.getElementById("root")?.hasAttribute(HYDRATE_ROOT_ATTRIBUTE) ?? false;
-}
-
-/**
- * Called by hydrateApp() and a navigation's partial hydration once the DOM is adopted:
- * applies the stored values that waited for it.
- */
-export function _restorePersistedAfterHydration(app: boolean): void {
-  if (app) appHydrated = true;
-  const restores = pendingRestores;
-  pendingRestores = [];
-  for (const restore of restores) restore();
-}
 
 // ---------------------------------------------------------------------------
 // Browser: other tabs
@@ -436,12 +388,12 @@ export function _persist<T>(
   }
 
   // A cookie the server rendered from is read now, so hydration matches the server.
-  const serverRendered = spec.storage === "cookie" && serverReadCookie(cookieName(spec.key));
-  const defer = !serverRendered && hydrationPending();
+  const serverRendered = spec.storage === "cookie" && _serverReadCookie(cookieName(spec.key));
+  const defer = !serverRendered && _hydrationPending();
   let start = initial;
   let migratedAtStart = false;
   if (defer) {
-    pendingRestores.push(() => apply(parse(spec, readText(spec), fits)));
+    _queueRestore(() => apply(parse(spec, readText(spec), fits)));
   } else {
     const restored = parse(spec, readText(spec), fits);
     if (restored !== undefined) {
@@ -467,9 +419,7 @@ export function _persist<T>(
 /** Forgets keys, waiting restores and listeners, between tests. */
 export function _resetPersisted(): void {
   sitesByKey.clear();
-  pendingRestores = [];
-  hydrationCookies = undefined;
-  appHydrated = false;
+  _resetPersistHook();
   warnedFailure = false;
   listenersByKey.clear();
   channel?.close();
@@ -479,3 +429,8 @@ export function _resetPersisted(): void {
   }
   listeningToStorage = false;
 }
+
+export { PERSISTED_COOKIES_KEY };
+
+// Importing this module is what makes persist synchronous (see ./persist-hook.ts).
+_installPersistRuntime(_persist);

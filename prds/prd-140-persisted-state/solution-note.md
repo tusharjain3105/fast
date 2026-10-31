@@ -34,3 +34,11 @@
 - `bun run test`: 5524 pass, 16 skip, 2 fail (the known bench CSP nonce tests). New: 30 tests in `packages/core/tests/reactivity/persist.test.ts`, 17 in `packages/core/tests/ssr/persist-ssr.test.ts`.
 - `bun run check` clean.
 - e2e: fast dev 307 passed (`playwright.config.ts`, 4 new); fast build + start 75 passed (`playwright.start.config.ts`, 4 new); `playwright.production.config.ts` 80 passed.
+
+## Bundle cost (found merging, 2026-11-01)
+
+The first version imported `persist.ts` from `state.ts` and `store.ts`, so every app shipped it (landing-v2: +2.8 KB gzip) whether it persisted anything or not. Now:
+
+- `reactivity/persist-hook.ts` is what every page carries: the hook state() and store() call, the hydration bookkeeping, and the server's request-cookie plumbing.
+- `reactivity/persist.ts` registers itself when imported. The CLI imports it on the server; `fast dev` loads it on every page; a build adds it to the client entry only when the app's source contains `persist:` (`packages/cli/src/persist-usage.ts`). A `persist` option the scan cannot see still works: the code is fetched on first use, the state starts from its initial value, and a write made meanwhile is kept and saved (`tests/reactivity/persist-lazy.test.ts`).
+- landing-v2 (no persist): 37,130 B gzip on main, 38,402 B now (+1.3 KB, from +2.8 KB). `apps/landing-v2/data/numbers.ts` re-measured. The remaining cost is the hook, the hydration bookkeeping and the store wiring; moving more behind the load was judged not worth the extra machinery (PM, not asked).
