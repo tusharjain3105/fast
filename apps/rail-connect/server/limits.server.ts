@@ -2,7 +2,12 @@
 // insert share one immediate transaction, so parallel requests cannot all slip under.
 import { error, Fast } from "@fast/core";
 
-import { type LimitName, type LimitRule, limits, LONGEST_WINDOW_MS } from "../configs/limits.config";
+import {
+  type LimitName,
+  type LimitRule,
+  limits,
+  LONGEST_WINDOW_MS,
+} from "../configs/limits.config";
 import db from "../db";
 import { currentUser } from "./auth/session.server";
 

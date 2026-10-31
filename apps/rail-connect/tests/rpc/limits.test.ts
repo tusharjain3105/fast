@@ -13,7 +13,9 @@ describe("planner limit", () => {
       last = await call("server/planner.server.ts", "planDirect", plan, { as: busy });
     }
     expect(last.error).toMatch(/^Too many requests\. Try again in \d+ seconds?\.$/);
-    const other = await call("server/planner.server.ts", "planDirect", plan, { as: user("passenger") });
+    const other = await call("server/planner.server.ts", "planDirect", plan, {
+      as: user("passenger"),
+    });
     expect(other.ok).toBe(true);
   });
 });

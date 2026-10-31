@@ -65,16 +65,29 @@ export async function untilHydrated(page: Page, navigation: () => Promise<unknow
 const appDir = new URL("..", import.meta.url).pathname;
 const cli = new URL("../../../packages/cli/src/index.ts", import.meta.url).pathname;
 
+/** One row of a read-only query on the app's database (Playwright runs on Node, not Bun). */
+export function sqlRow<T>(sql: string, ...params: (string | number)[]): T | null {
+  const script = `const { Database } = require("bun:sqlite");
+const [sql, ...params] = JSON.parse(process.argv[1]);
+const row = new Database("db/app.db", { readonly: true }).query(sql).get(...params);
+process.stdout.write(JSON.stringify(row ?? null));`;
+  const result = spawnSync("bun", ["-e", script, JSON.stringify([sql, ...params])], {
+    cwd: appDir,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) throw new Error(`query failed: ${result.stderr}`);
+  return JSON.parse(result.stdout) as T | null;
+}
+
 /** The live run id of `flow` under `key`, read from the app's store. */
 export function runIdOf(flow: string, key: string): string {
-  const script = `const { Database } = require("bun:sqlite");
-const row = new Database("db/app.db", { readonly: true })
-  .query("SELECT id FROM fast_flow_runs WHERE flow = ? AND run_key = ? AND ended_at IS NULL")
-  .get(process.argv[1], process.argv[2]);
-process.stdout.write(row ? row.id : "");`;
-  const result = spawnSync("bun", ["-e", script, flow, key], { cwd: appDir, encoding: "utf8" });
-  if (result.stdout === "") throw new Error(`no live ${flow} run for ${key}`);
-  return result.stdout;
+  const row = sqlRow<{ id: string }>(
+    "SELECT id FROM fast_flow_runs WHERE flow = ? AND run_key = ? AND ended_at IS NULL",
+    flow,
+    key,
+  );
+  if (row === null) throw new Error(`no live ${flow} run for ${key}`);
+  return row.id;
 }
 
 /** `fast flows advance`: moves a run's timers earlier, as a developer would from the terminal. */

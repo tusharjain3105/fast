@@ -39,9 +39,11 @@ describe("sweepLimits()", () => {
     hit("old", minute, 0);
     hit("fresh", minute, 200_000_000);
     sweepLimits(200_000_000);
-    const keys = (db._db.query("SELECT key FROM rate_hits WHERE key IN ('old', 'fresh')").all() as {
-      key: string;
-    }[]).map((row) => row.key);
+    const keys = (
+      db._db.query("SELECT key FROM rate_hits WHERE key IN ('old', 'fresh')").all() as {
+        key: string;
+      }[]
+    ).map((row) => row.key);
     expect(keys).toEqual(["fresh"]);
   });
 });
