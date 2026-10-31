@@ -27,7 +27,8 @@ Nothing tests the binary, so neither was seen: the docs promise a standalone exe
 | Question | Decision | Alternatives considered |
 |---|---|---|
 | What the binary contains | A dedicated serve entry: the production request handler, the route manifest and the bundled server, with no CLI commands, compiler, dev server, Studio or HMR. Modules only dev needs are imported lazily from the CLI so the serve entry never reaches them (PM, not asked) | Keep bundling the CLI and mark native packages external (the binary would still need `node_modules` beside it) |
-| Where it finds the app's files | Client bundles, prerendered pages and `public/` are embedded in the binary (Bun `--compile` file embedding); one file deploys (PM, not asked) | A sidecar `dist/` directory beside the binary, found relative to `process.execPath` |
+| Where it finds the app's files | Code travels in the binary: the manifest, `fast.config.ts`, the flow files, `db/index.ts` and the `.server` modules, since a binary cannot import an app file from disk (its `@fast/*` imports resolve to nothing). Built output and `public/` are read from the app folder the binary sits in, or `FAST_APP_DIR`, found at runtime (PM, not asked; revised while building, 2026-11-01: embedding every static file as well grows the binary by the whole `dist/` and was not needed to run anywhere) | Embedding every built file too; a fixed build path (the bug) |
+| `import.meta.dir` in app code | Rewritten at compile time, in the app's own modules only, to the app folder found at runtime, so a database beside `db/index.ts` keeps working (PM, not asked) | Requiring apps to use environment variables for every path |
 | Configuration | The same environment as `fast start`: `PORT`, `HOST`, `NODE_ENV` defaulting to `production`, the app's own variables. No flags | Flags parsed by the binary |
 | The app's database and other files it opens itself | Unchanged: paths come from the app's environment (`RAIL_DB=...`); the docs say so | Embedding a database |
 | Off switch | None needed: `--compile` stays opt-in | |
@@ -36,7 +37,7 @@ Nothing tests the binary, so neither was seen: the docs promise a standalone exe
 
 **FR1 The binary starts and serves.** No native module is loaded on startup; a fixture app built with `--compile` answers a page, a static page, an `rpc()`, a route handler, a client bundle and a `public/` file with the same bytes as `fast start`.
 
-**FR2 It runs from anywhere.** Moved to another directory, with the project folder renamed away, it still serves everything in FR1. No absolute build-machine path appears in the binary's strings (a test greps for it).
+**FR2 It runs from anywhere.** After the app folder moves, the binary serves from where it now sits, and a copy elsewhere serves the folder `FAST_APP_DIR` names. No absolute build-machine path appears in the binary (a test checks its bytes).
 
 **FR3 It is tested.** `tests/e2e-prod` gains a binary run of its suite, and `fast build --compile` fails (non-zero exit) when the bundling or compile step fails, instead of printing an error and exiting 0 as now.
 

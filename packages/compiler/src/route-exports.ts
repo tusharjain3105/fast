@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 /** What a route module exports, read from its source without running it. */
 export interface RouteExports {
