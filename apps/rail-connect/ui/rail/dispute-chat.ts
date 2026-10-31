@@ -3,20 +3,22 @@ import { compute, socket, state } from "@fast/core";
 import type { ThreadMessage } from "./dispute-thread";
 
 type Frame =
-  | { type: "message"; message: ThreadMessage; status: string }
+  | { type: "messages"; messages: ThreadMessage[]; status: string }
   | { type: "typing"; role: "passenger" | "staff" };
 
 const TYPING_SHOWN_MS = 3_000;
 const TYPING_SENT_EVERY_MS = 1_500;
 
 /**
- * Joins a dispute's chat. New messages and status changes arrive through `onUpdate`; the
- * other side's typing shows for a few seconds after their last keystroke.
+ * Joins a dispute's chat. New messages and status changes arrive through `onUpdate`; after a
+ * dropped connection comes back, `onReconnect` reloads what was missed. The other side's
+ * typing shows for a few seconds after their last keystroke.
  */
 export function disputeChat(
   disputeId: string,
   me: "passenger" | "staff",
   onUpdate: (message: ThreadMessage, status: string) => void,
+  onReconnect: () => Promise<unknown>,
 ): {
   live: { readonly value: boolean };
   otherTyping: { readonly value: boolean };
@@ -26,15 +28,22 @@ export function disputeChat(
   const otherTyping = state(false);
   let typingTimer: ReturnType<typeof setTimeout> | null = null;
   let lastSent = 0;
+  let opened = false;
+
+  chat.status.subscribe((status) => {
+    if (status !== "open") return;
+    if (opened) void onReconnect();
+    opened = true;
+  });
 
   chat.last.subscribe((value) => {
     const frame = value as Frame | undefined;
     if (frame === undefined) return;
-    if (frame.type === "message") {
+    if (frame.type === "messages") {
       otherTyping.value = false;
       // A message ends a burst of typing: the next keystroke announces itself at once.
       lastSent = 0;
-      onUpdate(frame.message, frame.status);
+      for (const message of frame.messages) onUpdate(message, frame.status);
       return;
     }
     if (frame.role === me) return;

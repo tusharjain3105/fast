@@ -33,7 +33,10 @@ export function dashboardFor(staff: Staff, now: number = Date.now()): Dashboard 
       `SELECT count(*) AS n FROM passengers p JOIN bookings b ON b.pnr = p.pnr JOIN trains t ON t.number = b.train WHERE ${zone.sql} AND p.current_status LIKE 'WL %'`,
       ...zone.params,
     ),
-    openDisputes: 0,
+    openDisputes: count(
+      `SELECT count(*) AS n FROM disputes d WHERE ${zoneCondition(staff, "d").sql} AND d.status IN ('opened','awaiting_operator','awaiting_passenger','escalated')`,
+      ...zone.params,
+    ),
     runsToChart: count(
       `SELECT count(*) AS n FROM runs r JOIN trains t ON t.number = r.train WHERE ${zone.sql} AND r.status = 'scheduled' AND r.charts_at BETWEEN ? AND ?`,
       ...zone.params,

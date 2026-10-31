@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+
 import { expect, type Page } from "@playwright/test";
 
 /** The latest SMS to a number, from the dev-only outbox endpoint. */
@@ -58,4 +60,28 @@ export async function untilHydrated(page: Page, navigation: () => Promise<unknow
   );
   await navigation();
   await hydrated;
+}
+
+const appDir = new URL("..", import.meta.url).pathname;
+const cli = new URL("../../../packages/cli/src/index.ts", import.meta.url).pathname;
+
+/** The live run id of `flow` under `key`, read from the app's store. */
+export function runIdOf(flow: string, key: string): string {
+  const script = `const { Database } = require("bun:sqlite");
+const row = new Database("db/app.db", { readonly: true })
+  .query("SELECT id FROM fast_flow_runs WHERE flow = ? AND run_key = ? AND ended_at IS NULL")
+  .get(process.argv[1], process.argv[2]);
+process.stdout.write(row ? row.id : "");`;
+  const result = spawnSync("bun", ["-e", script, flow, key], { cwd: appDir, encoding: "utf8" });
+  if (result.stdout === "") throw new Error(`no live ${flow} run for ${key}`);
+  return result.stdout;
+}
+
+/** `fast flows advance`: moves a run's timers earlier, as a developer would from the terminal. */
+export function advanceRun(runId: string, duration: string): void {
+  const result = spawnSync("bun", [cli, "flows", "advance", runId, duration], {
+    cwd: appDir,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) throw new Error(`fast flows advance failed: ${result.stderr}`);
 }

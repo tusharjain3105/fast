@@ -42,10 +42,16 @@ export const decideRefund = rpc(
     const admin = requireAdmin();
     if (decision === "reject" && reason === undefined) throw error(400, "Give a reason to reject.");
     // One event id per refund and decision: a double click is a duplicate, never a second payout.
-    await refund.send({ refundId: id }, decision, decision === "reject" ? { reason } : undefined, {
-      actor: `admin:${admin.id}`,
-      eventId: `${decision}:${id}`,
-    });
+    const result = await refund.send(
+      { refundId: id },
+      decision,
+      decision === "reject" ? { reason } : undefined,
+      { actor: `admin:${admin.id}`, eventId: `${decision}:${id}` },
+    );
+    // A replay of this decision is fine; another admin having decided first is not.
+    if (!result.applied && result.duplicate !== true) {
+      throw error(409, "Another admin already decided this refund.");
+    }
     const row = db._db.query("SELECT status FROM refunds WHERE id = ?").get(id) as {
       status: string;
     } | null;

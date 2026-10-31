@@ -17,7 +17,7 @@ const MessageOut = z.object({
 });
 
 export const ChatOut = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("message"), message: MessageOut, status: z.string() }),
+  z.object({ type: z.literal("messages"), messages: z.array(MessageOut), status: z.string() }),
   z.object({ type: z.literal("typing"), role: z.enum(["passenger", "staff"]) }),
 ]);
 export type ChatFrame = z.infer<typeof ChatOut>;
@@ -49,17 +49,24 @@ export async function chatMember(request: Request, disputeId: string): Promise<C
   throw error(403, "Not your dispute.");
 }
 
-/** Tells everyone in the chat about the newest message and where the dispute now stands. */
+// Two writes landing together both read the newest rows, so each announcement carries the
+// last few messages and the pages merge them by id: none is skipped.
+const ANNOUNCED = 5;
+
+/** Tells everyone in the chat about the newest messages and where the dispute now stands. */
 export function announce(disputeId: string): void {
-  const row = db._db
-    .query(
-      `SELECT m.id, m.author_role AS authorRole, m.body, m.at, d.status
-       FROM dispute_messages m JOIN disputes d ON d.id = m.dispute_id
-       WHERE m.dispute_id = ? ORDER BY m.id DESC LIMIT 1`,
-    )
-    .get(disputeId) as (DisputeMessage & { status: string }) | null;
-  if (row === null) return;
-  const { status, ...message } = row;
-  const frame: ChatFrame = { type: "message", message, status };
+  const status = db._db.query("SELECT status FROM disputes WHERE id = ?").get(disputeId) as {
+    status: string;
+  } | null;
+  if (status === null) return;
+  const messages = (
+    db._db
+      .query(
+        `SELECT id, author_role AS authorRole, body, at FROM dispute_messages
+         WHERE dispute_id = ? ORDER BY id DESC LIMIT ?`,
+      )
+      .all(disputeId, ANNOUNCED) as DisputeMessage[]
+  ).reverse();
+  const frame: ChatFrame = { type: "messages", messages, status: status.status };
   publish(chatTopic(disputeId), frame);
 }

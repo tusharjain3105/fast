@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { bookOne, signInWithPassword, untilHydrated } from "./helpers";
+import { advanceRun, bookOne, runIdOf, signInWithPassword, untilHydrated } from "./helpers";
 
 test.describe("disputes: passenger side", () => {
   test("a passenger raises a dispute from their booking and writes to it", async ({ page }) => {
@@ -69,6 +69,25 @@ test.describe("disputes: live chat", () => {
 
     const operator = await (await browser.newContext()).newPage();
     await signInWithPassword(operator, "9000000002", "/");
+    await untilHydrated(operator, () => operator.goto("/admin"));
+    await expect(operator.getByTestId("dashboard-live")).toHaveText("Live");
+    const before = Number(
+      await operator.getByTestId("stat-disputes").locator("span").first().textContent(),
+    );
+
+    // A dispute raised while the dashboard is open shows up without a reload.
+    const second = await (await browser.newContext()).newPage();
+    const secondPnr = await bookOne(second, "9000000011", 27, "Dashboard Mover");
+    await untilHydrated(second, () => second.goto(`/disputes/new?pnr=${secondPnr}`));
+    await second.getByLabel("What went wrong").selectOption("service");
+    await second.getByLabel("What happened").fill("Pantry closed for the whole journey.");
+    await second.getByRole("button", { name: "Raise dispute" }).click();
+    await expect(second).toHaveURL(/\/disputes\/dp_/);
+    await expect(operator.getByTestId("stat-disputes").locator("span").first()).toHaveText(
+      String(before + 1),
+      { timeout: 12_000 },
+    );
+
     await untilHydrated(operator, () => operator.goto("/admin/disputes"));
     await operator.getByTestId("admin-dispute").filter({ hasText: pnr }).click();
     await expect(operator).toHaveURL(new RegExp(`/admin/disputes/${id}$`));
@@ -92,6 +111,8 @@ test.describe("disputes: live chat", () => {
     await expect(passenger.getByTestId("typing")).toHaveText("The operator is typing...");
     await operator.getByLabel("Reply to the passenger").fill("");
 
+    await passenger.getByLabel("Write to the operator").pressSequentially("Hm", { delay: 20 });
+    await expect(operator.getByTestId("typing")).toHaveText("The passenger is typing...");
     await passenger.getByLabel("Write to the operator").fill("<script>alert(1)</script>");
     await passenger.getByRole("button", { name: "Send" }).click();
     await expect(operator.getByTestId("dispute-message").last()).toContainText(
@@ -132,5 +153,43 @@ test.describe("disputes: live chat", () => {
     const otherZone = await (await browser.newContext()).newPage();
     await signInWithPassword(otherZone, "9000000003", "/");
     expect(await otherZone.evaluate(dial, path)).toBe("refused");
+  });
+});
+
+test.describe("disputes: SLA", () => {
+  test("no operator reply in 24 hours escalates the dispute and tells the admins", async ({
+    browser,
+    page,
+  }) => {
+    await bookOne(page, "9000000011", 26, "Sla Waiter");
+    await untilHydrated(page, () =>
+      page.getByRole("link", { name: "Report a problem with this booking" }).click(),
+    );
+    await page.getByLabel("What went wrong").selectOption("payment_no_ticket");
+    await page
+      .getByLabel("What happened")
+      .fill("Money left my account but the ticket shows failed.");
+    await page.getByRole("button", { name: "Raise dispute" }).click();
+    await expect(page).toHaveURL(/\/disputes\/dp_/);
+    const id = page.url().split("/").at(-1) ?? "";
+
+    advanceRun(runIdOf("dispute", id), "24h");
+    // The dev server's runner picks the due timer up on its next poll.
+    await expect
+      .poll(
+        async () => {
+          await page.reload();
+          return page.getByTestId("dispute-status").textContent();
+        },
+        { timeout: 20_000, intervals: [1_000] },
+      )
+      .toBe("Escalated");
+
+    const admin = await (await browser.newContext()).newPage();
+    await signInWithPassword(admin, "9000000001", "/");
+    await admin.goto("/admin/outbox");
+    await expect(admin.getByTestId("outbox-row").filter({ hasText: id }).first()).toContainText(
+      "had no operator reply in 24 hours",
+    );
   });
 });

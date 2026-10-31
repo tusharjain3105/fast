@@ -67,6 +67,14 @@ test.describe("console: bookings and runs", () => {
     await expect(nr.getByText(pnr)).toBeVisible();
   });
 
+  test("a malformed page number falls back to the first page", async ({ page }) => {
+    await signInWithPassword(page, "9000000002", "/");
+    for (const value of ["1.5", "1e300", "-3", "abc"]) {
+      const response = await page.goto(`/admin/bookings?page=${value}`);
+      expect(response?.status(), value).toBe(200);
+    }
+  });
+
   test("an operator prepares a chart early: the waitlist is dropped and the action audited", async ({
     browser,
     request,

@@ -27,9 +27,12 @@ const OPEN = new Set(["opened", "awaiting_operator", "awaiting_passenger", "esca
 
 export default function AdminDispute({ data }: PageProps<typeof loader>): Node {
   const thread = state<DisputeThread>(data);
-  const chat = disputeChat(data.id, "staff", (message, status) => {
-    thread.value = withMessage(thread.value, message, status);
-  });
+  const chat = disputeChat(
+    data.id,
+    "staff",
+    (message, status) => (thread.value = withMessage(thread.value, message, status)),
+    async () => (thread.value = await disputeThread(data.id)),
+  );
   const open = compute(() => OPEN.has(thread.value.status));
   const outcome = state("");
   const deciding = state(false);

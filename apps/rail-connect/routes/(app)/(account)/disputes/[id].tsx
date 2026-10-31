@@ -52,9 +52,12 @@ const REOPENABLE = new Set(["resolved", "rejected"]);
 
 export default function DisputePage({ data }: PageProps<typeof loader>): Node {
   const thread = state<DisputeThread>(data);
-  const chat = disputeChat(data.id, "passenger", (message, status) => {
-    thread.value = withMessage(thread.value, message, status);
-  });
+  const chat = disputeChat(
+    data.id,
+    "passenger",
+    (message, status) => (thread.value = withMessage(thread.value, message, status)),
+    async () => (thread.value = await disputeThread(data.id)),
+  );
   const open = compute(
     () => !REOPENABLE.has(thread.value.status) && thread.value.status !== "closed",
   );
@@ -87,6 +90,7 @@ export default function DisputePage({ data }: PageProps<typeof loader>): Node {
             placeholder="Write to the operator"
             action="Send"
             send={(text) => write(text, false)}
+            typed={chat.typed}
           />
         </Show>
         <Show when={compute(() => REOPENABLE.has(thread.value.status))}>

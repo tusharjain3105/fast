@@ -120,13 +120,19 @@ export const raiseDispute = rpc(
        VALUES (?, ?, ?, ?, ?, 'opened', ?, ?)`,
       [disputeId, pnr, user.id, check.zone, category, now, now],
     );
-    await dispute.start({ disputeId, pnr, userId: user.id, zone: check.zone, category });
-    await dispute.send(
-      { disputeId },
-      "open",
-      { text },
-      { actor: `user:${user.id}`, eventId: `open:${disputeId}` },
-    );
+    try {
+      await dispute.start({ disputeId, pnr, userId: user.id, zone: check.zone, category });
+      await dispute.send(
+        { disputeId },
+        "open",
+        { text },
+        { actor: `user:${user.id}`, eventId: `open:${disputeId}` },
+      );
+    } catch (cause) {
+      // A row without its run would block every later dispute on this booking.
+      db._db.run("DELETE FROM disputes WHERE id = ? AND status = 'opened'", [disputeId]);
+      throw cause;
+    }
     return { id: disputeId };
   },
   { response: z.object({ id: z.string() }) },

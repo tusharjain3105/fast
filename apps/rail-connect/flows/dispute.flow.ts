@@ -130,13 +130,30 @@ export const dispute = flow("dispute", {
     },
     reply: {
       input: Message,
-      handle: ({ input, data, actor, db: database, to, fail }) => {
+      handle: ({ input, data, actor, run, db: database, to, fail }) => {
         const author = who(actor);
         if (author === null || (author.role === "passenger" && author.id !== data.userId)) {
           return fail(NOT_YOURS);
         }
         record(database, data.disputeId, author, input.text);
-        return to(author.role === "staff" ? "awaiting_passenger" : "awaiting_operator");
+        if (author.role === "staff") {
+          database.write((tx) =>
+            audit(tx, {
+              actor: author.id,
+              action: "dispute.reply",
+              entity: "dispute",
+              entityId: data.disputeId,
+              before: { status: run.state },
+              after: { status: "awaiting_passenger" },
+            }),
+          );
+          return to("awaiting_passenger");
+        }
+        // A follow-up while the console owes a reply keeps the state: to() the same state would
+        // re-run its entry and restart the 24-hour clock. fail() with no errors is the engine's
+        // only "stay and save" (docs/gaps.md).
+        if (run.state === "awaiting_operator" || run.state === "escalated") return fail({});
+        return to("awaiting_operator");
       },
     },
     // Only a resolved or rejected dispute takes it; the open states ignore it.
@@ -182,26 +199,11 @@ export const dispute = flow("dispute", {
     },
     escalated: {
       title: "Escalated to admins",
-      enter({ data, db: database, effect, actor }) {
+      enter({ data, db: database, effect }) {
         setStatus(database, data.disputeId, "escalated");
-        // The SLA timer enters this state; a passenger's message re-enters it and must not alert again.
-        if (who(actor) === null) effect("escalate", { disputeId: data.disputeId, pnr: data.pnr });
+        effect("escalate", { disputeId: data.disputeId, pnr: data.pnr });
       },
-      on: {
-        // A passenger adding detail keeps it with the admins rather than resetting the clock.
-        reply: {
-          input: Message,
-          handle: ({ input, data, actor, db: database, to, fail }) => {
-            const author = who(actor);
-            if (author === null || (author.role === "passenger" && author.id !== data.userId)) {
-              return fail(NOT_YOURS);
-            }
-            record(database, data.disputeId, author, input.text);
-            return author.role === "staff" ? to("awaiting_passenger") : to("escalated");
-          },
-        },
-        reopen: ignore,
-      },
+      on: { reopen: ignore },
     },
     resolved: {
       title: "Resolved",

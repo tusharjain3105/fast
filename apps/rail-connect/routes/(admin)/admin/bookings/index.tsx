@@ -24,7 +24,9 @@ export function loader({ query }: LoaderArgs<"/admin/bookings">): {
   more: boolean;
   page: number;
 } {
-  const page = Math.max(1, Number(query.page) || 1);
+  // Whole pages only: a fraction or a huge number would reach SQLite's OFFSET as a non-integer.
+  const asked = Math.floor(Number(query.page));
+  const page = Number.isSafeInteger(asked) && asked >= 1 && asked <= 10_000 ? asked : 1;
   return {
     ...listBookings(requireStaff(), {
       status: query.status,

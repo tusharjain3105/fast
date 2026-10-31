@@ -55,6 +55,15 @@ describe("dispute flow: conversation", () => {
     expect(messages(t, disputeId)).toHaveLength(3);
   });
 
+  it("a staff reply is audited", async () => {
+    const { t, disputeId } = await opened();
+    await t.send("reply", { text: "Checking." }, { actor: "staff:2" });
+    const rows = t.database
+      .query("SELECT actor, action FROM audit_log WHERE entity = 'dispute' AND entity_id = ?")
+      .all(disputeId);
+    expect(rows).toEqual([{ actor: 2, action: "dispute.reply" }]);
+  });
+
   it("a stranger cannot reply", async () => {
     const { t, disputeId } = await opened();
     const result = await t.send("reply", { text: "hi" }, { actor: "user:99" });
@@ -81,6 +90,14 @@ describe("dispute flow: SLA", () => {
     expect(t.state).toBe("escalated");
     expect(t.effects.names().filter((name) => name === "escalate")).toHaveLength(1);
     expect(messages(t, disputeId)).toHaveLength(2);
+  });
+
+  it("a passenger's follow-ups do not push the escalation out", async () => {
+    const { t } = await opened();
+    await t.advance("20h");
+    await t.send("reply", { text: "Any update?" }, { actor: "user:10" });
+    await t.advance("4h");
+    expect(t.state).toBe("escalated");
   });
 
   it("an operator's reply in time stops the clock", async () => {
