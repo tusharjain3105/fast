@@ -14,7 +14,8 @@ export interface Staff {
 export function requireStaff(): Staff {
   const user = currentUser();
   if (user === null) throw error(401, "Sign in to use the console.");
-  if (user.role !== "operator" && user.role !== "admin") throw error(403, "The console is for operators.");
+  if (user.role !== "operator" && user.role !== "admin")
+    throw error(403, "The console is for operators.");
   return { id: user.id, role: user.role, zone: user.zone };
 }
 
@@ -32,5 +33,7 @@ export function canSeeZone(staff: Staff, zone: string | null): boolean {
 
 /** A SQL condition on a trains alias limiting rows to what `staff` may see. */
 export function zoneCondition(staff: Staff, alias = "t"): { sql: string; params: string[] } {
-  return staff.role === "admin" ? { sql: "1 = 1", params: [] } : { sql: `${alias}.zone = ?`, params: [staff.zone ?? ""] };
+  return staff.role === "admin"
+    ? { sql: "1 = 1", params: [] }
+    : { sql: `${alias}.zone = ?`, params: [staff.zone ?? ""] };
 }

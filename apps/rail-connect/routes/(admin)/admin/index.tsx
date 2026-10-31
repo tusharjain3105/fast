@@ -25,7 +25,9 @@ export default function ConsoleHome({ data }: PageProps<typeof loader>): Node {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         {STATS.map((stat) => (
           <Card className="grid gap-1 p-4" data-testid={stat.testid}>
-            <span className="tabular font-display text-3xl font-bold">{String(data[stat.key])}</span>
+            <span className="tabular font-display text-3xl font-bold">
+              {String(data[stat.key])}
+            </span>
             <span className="text-sm text-muted">{stat.label}</span>
           </Card>
         ))}

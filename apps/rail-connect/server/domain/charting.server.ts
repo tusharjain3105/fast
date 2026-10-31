@@ -5,6 +5,7 @@ import type { Database } from "bun:sqlite";
 
 import { railConfig } from "../../configs/rail.config";
 import db from "../../db";
+import { audit } from "../admin/audit.server";
 import { releaseHolders } from "./inventory.server";
 
 export interface Dropped {
@@ -22,7 +23,7 @@ export interface Charted {
 
 const PAID = ["CONFIRMED", "RAC", "WAITLISTED"];
 
-function chartOne(database: Database, runId: number): Charted | null {
+function chartOne(database: Database, runId: number, actor?: number): Charted | null {
   return database
     .transaction((): Charted | null => {
       // Checked again inside the write lock: two ticks can find the same due run.
@@ -31,6 +32,16 @@ function chartOne(database: Database, runId: number): Charted | null {
       } | null;
       if (run?.status !== "scheduled") return null;
       database.run("UPDATE runs SET status = 'charted' WHERE id = ?", [runId]);
+      if (actor !== undefined) {
+        audit(database, {
+          actor,
+          action: "run.chart",
+          entity: "run",
+          entityId: String(runId),
+          before: { status: "scheduled" },
+          after: { status: "charted" },
+        });
+      }
 
       const waiting = database
         .query("SELECT holder FROM allocations WHERE run = ? AND kind = 'WL' ORDER BY id")
@@ -140,4 +151,13 @@ export function pendingDrops(database: Database = db._db): ChartDrop[] {
 
 export function dropDelivered(id: number, database: Database = db._db): void {
   database.run("DELETE FROM chart_drops WHERE id = ?", [id]);
+}
+
+/** Charts one run now, on a staff member's word; null when it was already charted. */
+export function chartRun(
+  runId: number,
+  actor: number,
+  database: Database = db._db,
+): Charted | null {
+  return chartOne(database, runId, actor);
 }

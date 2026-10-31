@@ -1,7 +1,7 @@
 import "../helpers/db";
 import { describe, expect, it } from "bun:test";
 
-import { chartDueRuns } from "../../server/domain/charting.server";
+import { chartDueRuns, chartRun } from "../../server/domain/charting.server";
 import { allocate, ensureRun } from "../../server/domain/inventory.server";
 import { db } from "../helpers/db";
 
@@ -124,5 +124,17 @@ describe("chartDueRuns(): hand-off and closing", () => {
       "INSERT INTO refunds (id, pnr, intent, amount, reason, status, created_at) VALUES ('rf-stuck', '1', 'pi', 100, 'x', 'requested', 0)",
     );
     expect(requestedRefunds(120_000)).toContain("rf-stuck");
+  });
+});
+
+describe("chartRun()", () => {
+  it("charts on a staff member's word, audits it once, and is a no-op the second time", () => {
+    const { runId } = fullRun();
+    expect(chartRun(runId, 2, tx)).not.toBeNull();
+    expect(chartRun(runId, 2, tx)).toBeNull();
+    const rows = tx
+      .query("SELECT actor, action FROM audit_log WHERE entity = 'run' AND entity_id = ?")
+      .all(String(runId));
+    expect(rows).toEqual([{ actor: 2, action: "run.chart" }]);
   });
 });
