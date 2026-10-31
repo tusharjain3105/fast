@@ -1,3 +1,5 @@
+import { addDays, parseDay, todayInIndia } from "./dates";
+
 // Simulated running status. Indian Railways publishes no running-status API (spec 9), so a
 // run's delays come from a random walk seeded by its train and date: the same run tells the
 // same story in every process and at every reload. Pure: safe in a <Dynamic> hole that runs
@@ -97,6 +99,24 @@ export function simulate(input: {
   stops: readonly SimStop[];
   now: number;
 }): RunningStatus {
+  if (parseDay(input.date) === null || !Number.isFinite(input.now)) {
+    const stops = input.stops.map((stop) => ({
+      seq: stop.seq,
+      expectedArr: null,
+      expectedDep: null,
+      passed: false,
+    }));
+    return {
+      phase: "not-started",
+      delayMin: 0,
+      lastSeq: null,
+      nextSeq: null,
+      progress: 0,
+      atStation: false,
+      stops,
+      asOf: 0,
+    };
+  }
   const { stops, date, now } = input;
   const late = delays(input.train, input.type, date, stops.length);
   const expected = stops.map((stop, index) => ({
@@ -179,4 +199,23 @@ export function simulate(input: {
     progress: 0,
     atStation: true,
   };
+}
+
+/**
+ * The run someone asking "where is this train" means when they give no date: one that left on
+ * an earlier day and is still on the way (an overnight train after midnight), else today's.
+ */
+export function defaultRunDate(input: {
+  train: string;
+  type: string;
+  stops: readonly SimStop[];
+  now: number;
+}): string {
+  const today = todayInIndia(new Date(input.now));
+  const lastDay = Math.max(1, ...input.stops.map((stop) => stop.dayOffset));
+  for (let back = 1; back < lastDay + 1; back++) {
+    const date = addDays(today, -back);
+    if (simulate({ ...input, date }).phase === "running") return date;
+  }
+  return today;
 }

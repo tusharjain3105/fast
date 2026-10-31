@@ -144,3 +144,35 @@ describe("runningStatus() adapter", () => {
     expect(runningStatus("99999", "2026-12-01", at("2026-12-01T22:00:00"))).toBeNull();
   });
 });
+
+describe("simulate(): bad input", () => {
+  it("a date that is not a date gives 'not started', never NaN times", () => {
+    const status = simulate({
+      train: "12951",
+      type: "Raj",
+      date: "garbage",
+      stops: STOPS,
+      now: at("2026-12-01T22:00:00"),
+    });
+    expect(status.phase).toBe("not-started");
+    expect(
+      status.stops.every((stop) => stop.expectedArr === null || Number.isFinite(stop.expectedArr)),
+    ).toBe(true);
+  });
+});
+
+describe("defaultRunDate()", () => {
+  it("after midnight, picks yesterday's run while it is still on the way", async () => {
+    const { defaultRunDate } = await import("../../server/domain/running");
+    expect(
+      defaultRunDate({ train: "12951", type: "Raj", stops: STOPS, now: at("2026-12-02T01:00:00") }),
+    ).toBe("2026-12-01");
+  });
+
+  it("otherwise today's run", async () => {
+    const { defaultRunDate } = await import("../../server/domain/running");
+    expect(
+      defaultRunDate({ train: "12951", type: "Raj", stops: STOPS, now: at("2026-12-02T12:00:00") }),
+    ).toBe("2026-12-02");
+  });
+});

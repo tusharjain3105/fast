@@ -1,8 +1,13 @@
 import { compute, Dynamic, error, type LoaderArgs, type PageProps, state, url } from "@fast/core";
 import { live } from "@fast/core/client";
 
-import { todayInIndia } from "../../../../server/domain/dates";
-import { type RunningStatus, type SimStop, simulate } from "../../../../server/domain/running";
+import { parseDay } from "../../../../server/domain/dates";
+import {
+  defaultRunDate,
+  type RunningStatus,
+  type SimStop,
+  simulate,
+} from "../../../../server/domain/running";
 import { trainByNumber } from "../../../../server/repo/trains.server";
 import { formatDate, formatMinutes } from "../../../../ui/format";
 import { Card, Skeleton } from "../../../../ui/primitives";
@@ -49,15 +54,24 @@ function LiveStatus(props: { number: string; type: string; stops: LiveData["stop
   const stops = read(props.stops);
   const number = read(props.number);
   const query = url.query;
-  const date = query.date ?? todayInIndia();
-  const at = Number(query.at);
+  const atParam = Number(query.at);
+  const at = Number.isFinite(atParam) && atParam > 0 ? atParam : 0;
+  const now = at > 0 ? at : Date.now();
+  // A missing or broken date means the run the person most likely wants: one still on the way.
+  const date =
+    query.date !== undefined && parseDay(query.date) !== null
+      ? query.date
+      : defaultRunDate({ train: read(props.number), type: read(props.type), stops, now });
   const status = state<RunningStatus>(
-    simulate({ train: number, type: read(props.type), date, stops, now: at > 0 ? at : Date.now() }),
+    simulate({ train: number, type: read(props.type), date, stops, now }),
   );
   const stream = new URLSearchParams({ date });
   if (at > 0) stream.set("at", String(at));
   if (query.every !== undefined) stream.set("every", query.every);
-  const feed = live(`/api/v1/live/${number}?${stream.toString()}`);
+  // Keep trying for as long as the page is open: a stale position is worse than a retry.
+  const feed = live(`/api/v1/live/${number}?${stream.toString()}`, {
+    reconnect: { maxAttempts: Number.POSITIVE_INFINITY },
+  });
   feed.on("status", (next) => {
     status.value = next as RunningStatus;
   });

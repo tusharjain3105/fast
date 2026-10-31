@@ -71,3 +71,9 @@ test.describe("finding a train's running status", () => {
     await expect(page.getByRole("alert")).toContainText("99999");
   });
 });
+
+test("a bad date or moment never breaks the page", async ({ request }) => {
+  for (const query of ["date=garbage", "date=2026-02-31", "at=Infinity", "at=-5"]) {
+    expect((await request.get(`/trains/12951/live?${query}`)).status()).toBe(200);
+  }
+});

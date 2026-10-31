@@ -63,7 +63,7 @@ export function LiveLine(props: { stops: LineStop[]; status: State<RunningStatus
 }
 
 export function expectedLabel(epochMs: number | null): string {
-  if (epochMs === null) return "";
+  if (epochMs === null || !Number.isFinite(epochMs)) return "";
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Kolkata",
     hour: "2-digit",
