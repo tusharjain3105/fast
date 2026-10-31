@@ -166,6 +166,28 @@ export const railConfig = {
   >,
   classes: CLASSES,
   coachTemplates: COACH_TEMPLATES,
+  cancellation: {
+    /** Paise per passenger when a confirmed ticket is cancelled more than 48 hours out. */
+    flatCharge: {
+      "1A": 24000,
+      EC: 24000,
+      "2A": 20000,
+      "3A": 18000,
+      CC: 18000,
+      "3E": 18000,
+      SL: 12000,
+      "2S": 6000,
+    } satisfies Record<ClassCode, number>,
+    /** Hours before departure, and the share of the fare kept, after the flat-charge band. */
+    bands: [
+      { hoursBefore: 48, share: 0.25 },
+      { hoursBefore: 12, share: 0.5 },
+    ],
+    /** Paise per passenger kept when an RAC or waitlisted ticket is cancelled. */
+    clerkage: 6000,
+    racWlCutoffMinutes: 30,
+    gstOnCharge: 0.05,
+  },
 } as const;
 
 /**

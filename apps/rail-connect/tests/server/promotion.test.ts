@@ -1,9 +1,14 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
 
+import {
+  allocate,
+  ensureRun,
+  promote,
+  releaseHolders,
+  statusOf,
+} from "../../server/domain/inventory.server";
 import { db } from "../helpers/db";
-import { allocate, ensureRun, promote, releaseHolders, statusOf } from "../../server/domain/inventory.server";
 
 const tx = db._db;
 let day = 0;
